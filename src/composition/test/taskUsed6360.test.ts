@@ -1,5 +1,5 @@
 /**
- * amalit-server#6360 — a node write names the role task it followed (`authoredWith`), and the record keeps it as
+ * hadron-server#6360 — a node write names the role task it followed (`authoredWith`), and the record keeps it as
  * `updatedUsing`.
  *
  * Over real HTTP against the assembled server, because the refusal codes, `extensions.warnings` and the worker a

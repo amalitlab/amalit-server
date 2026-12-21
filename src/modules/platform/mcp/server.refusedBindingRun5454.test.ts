@@ -1,5 +1,5 @@
 /**
- * amalit-server#5454 item 5 (Jill, #5441 delta): the refused-binding pin in resolvers.appRun.personalDoor5077.test.ts injects
+ * hadron-server#5454 item 5 (Jill, #5441 delta): the refused-binding pin in resolvers.appRun.personalDoor5077.test.ts injects
  * `sessionBindingRefused: true` through a cast. This file shows REAL MCP auth produces it: over the Streamable HTTP
  * transport (`handleMcpRequest`), an `X-Hadron-Session` header the owner may not bind (another user's session) is refused
  * by `bindPresentedSession` (src/modules/platform/lib/requestSessionBinding.ts), carried on that request as `requestSession.refused`, and folded by

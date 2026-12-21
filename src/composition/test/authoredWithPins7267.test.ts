@@ -1,5 +1,5 @@
 /**
- * amalit-server#7267 — pins for #7086's test gaps (items 1-4) and the NUL-byte refusal of `authoredWith` (item 5),
+ * hadron-server#7267 — pins for #7086's test gaps (items 1-4) and the NUL-byte refusal of `authoredWith` (item 5),
  * cor:dmo:060:16 as built.
  *
  * Over real HTTP against the assembled server, like `updateNodesAuthoredWith7040.test.ts`, whose fixture this repeats:

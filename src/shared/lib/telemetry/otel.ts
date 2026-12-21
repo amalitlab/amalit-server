@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the OpenTelemetry spans of the request and job lines, on a private tracer provider.
+ * hadron-server#7099 (slice 3a) — the OpenTelemetry spans of the request and job lines, on a private tracer provider.
  *
  * Loaded only by src/composition/instrument.ts, with a dynamic import, when telemetry is on (otelSettings.ts). Nothing
  * here is global: no global tracer provider, context manager or propagator is registered, and the provider is never

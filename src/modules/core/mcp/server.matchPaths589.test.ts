@@ -287,7 +287,7 @@ describe('#589 refusals', () => {
     expect((await gql({ p: ['a.dart'], r: 'deep' })).errors).toBeUndefined();
   });
 
-  // GraphQL only: what MCP answers for such a `memoryUrn` is older than this tool and is tracked as amalit-server#7459.
+  // GraphQL only: what MCP answers for such a `memoryUrn` is older than this tool and is tracked as hadron-server#7459.
   it.each([
     ['a NUL', 'hrn:mem:acme.com:ga\u0000tes'],
     ['a lone high surrogate', 'hrn:mem:acme.com:gates\ud800'],

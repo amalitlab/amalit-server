@@ -1,5 +1,5 @@
 /**
- * amalit-server#3951 — retrieval for the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
+ * hadron-server#3951 — retrieval for the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
  * "Retrieval from memories"; the item's mark, hrn:node:hadronmemory.com:specs:cor:dmo:050:09).
  *
  * Before its one model call a turn runs ONE node search (`findNodes`, hrn:node:hadronmemory.com:specs:cor:api:090) in

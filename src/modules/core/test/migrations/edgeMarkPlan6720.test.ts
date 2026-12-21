@@ -1,5 +1,5 @@
 /**
- * amalit-server#6720: the two per-row triggers on `nodes` that keep the edge-set marker (#6049) must read only the changed
+ * hadron-server#6720: the two per-row triggers on `nodes` that keep the edge-set marker (#6049) must read only the changed
  * node's incoming edges. Their first query also filtered the sources by memory, so with old statistics the planner could
  * start from EVERY node of the memory, once per changed row: a delete of 16,000 nodes took 135 s, and a `cleanDb` stalled in CI.
  *

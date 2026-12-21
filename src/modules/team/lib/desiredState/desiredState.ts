@@ -164,7 +164,7 @@ export type HostDesiredState = {
  * absence indistinguishable, so a host key cannot probe the App's roster one name at a time); a retired worker
  * the host still lists keeps its row exactly as the host-wide read shows it. The host, its sweepMode and every
  * row's semantics are unchanged: this is the host-wide read's own composition with fewer rows returned, for C5's
- * per-worker re-reads (amalit-server#4260) — the selector narrows only the rows RETURNED (the issue's bound is
+ * per-worker re-reads (hadron-server#4260) — the selector narrows only the rows RETURNED (the issue's bound is
  * transferred bytes, not server compute); the host-wide composition and its fixed queries still run, which is
  * what keeps selected-row parity with the discovery read. The application itself is `selectRows`, unit-tested
  * there.

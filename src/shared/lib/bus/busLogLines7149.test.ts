@@ -1,5 +1,5 @@
 /**
- * amalit-server#7149 — the bus lines name the NATS host at most: never the user, the password, a token or the query
+ * hadron-server#7149 — the bus lines name the NATS host at most: never the user, the password, a token or the query
  * that a `NATS_URL` may carry. Both lines go through the pino logger (src/shared/lib/log/), with a raw error reduced
  * to its name and code.
  *

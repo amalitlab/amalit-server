@@ -6,7 +6,7 @@
  * tests only (`createServer`, `process.env.NODE_ENV !== 'test'`), and no test setup file registers it. So a test's
  * node write is announced to the handlers the test itself registered and to nothing else. A sample of 50 test files
  * run without their `vi.mock` of the mirror showed the same from outside: none entered the mirror or started `git`
- * (amalit-server#6892, the comment with the sample's results).
+ * (hadron-server#6892, the comment with the sample's results).
  *
  * This file holds that fact, because the removal of those mocks (#6893) stands on it. If the condition in
  * `createServer` goes, or a setup file starts the subscriber, every test that writes a node would run the mirror's

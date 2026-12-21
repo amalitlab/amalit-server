@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 
 /**
  * Client for the generic MCP conduit tool (hadrontool-mcp). Mirrors
- * slackClient.ts / emailClient.ts: amalit-server stays the front door —
+ * slackClient.ts / emailClient.ts: hadron-server stays the front door —
  * the policy chain, grants, and org gates have all run before anything
  * here is called — and this module only ships already-authorized requests
  * to the internal conduit, which speaks MCP to the registered external

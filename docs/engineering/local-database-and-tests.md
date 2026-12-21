@@ -1,4 +1,4 @@
-# Local databases and the test suite (amalit-server)
+# Local databases and the test suite (hadron-server)
 
 Moved out of `AGENTS.md`; the short form stays there.
 
@@ -173,7 +173,7 @@ pnpm db:test-prune-legacy
 pnpm tsc --noEmit
 
 # Inspect dev data
-psql -U holger -h localhost -d amalit -c '\dt'
+psql -U holger -h localhost -d hadron -c '\dt'
 psql postgresql://holger@localhost:5432/hadron   # interactive
 
 # Sync the dev DB to the current schema WITHOUT wiping data (push +

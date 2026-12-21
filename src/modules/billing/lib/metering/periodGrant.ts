@@ -1,5 +1,5 @@
 /**
- * The default monthly grant (amalit-server#5022, Billing A9; hrn:node:hadronmemory.com:specs:cor:dmo:170:12).
+ * The default monthly grant (hadron-server#5022, Billing A9; hrn:node:hadronmemory.com:specs:cor:dmo:170:12).
  *
  * A deployment may give every owner a free grant each UTC calendar month: env `OWNER_DEFAULT_MONTHLY_GRANT`, JSON
  * `{ "user": "<micro-cents>" }` (an `organization` key is accepted only as "0"; a non-zero one refuses boot, cor:dmo:170:12), the amount a base-10 string (every money field is one; a

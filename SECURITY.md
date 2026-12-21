@@ -13,6 +13,6 @@ with you.
 
 ## Scope
 
-This policy covers this repository (`amalit-server`). Reports about other
+This policy covers this repository (`hadron-server`). Reports about other
 Amalit repositories belong in those repositories, under the same private
 route.

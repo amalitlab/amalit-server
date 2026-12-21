@@ -1,5 +1,5 @@
 /**
- * The server's surface, as files a diff can read (amalit-server#6865, part of #6153).
+ * The server's surface, as files a diff can read (hadron-server#6865, part of #6153).
  *
  * Every slice of the module work must leave what a client sees unchanged. This writes that surface, so "unchanged" is
  * an empty `diff -r` of two directories instead of a sentence in a pull request:

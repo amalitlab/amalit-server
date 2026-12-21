@@ -1,5 +1,5 @@
 /**
- * amalit-server#2212 slice A3 remainder (hrn:node:hadronmemory.com:specs:cor:api:120:04, cor:agt:050:21):
+ * hadron-server#2212 slice A3 remainder (hrn:node:hadronmemory.com:specs:cor:api:120:04, cor:agt:050:21):
  * agentTasksPage, the `<field>Page` sibling of agentTasks. Red-first pins:
  *  1. 25 tasks paged at 7 cover every task once, in the old order; each filter's total is the filtered count.
  *  2. A non-participant gets the old field's refusal (APP_NOT_FOUND), exactly like an absent App.

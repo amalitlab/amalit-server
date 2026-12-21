@@ -494,7 +494,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
 // ─── #5614: the entity-named doors, in a session, against the App's team space ─────────────────────────────
 
 /**
- * cor:acl:010:04 (Vera's FIT on amalit-server#5614): inside a session an App key reaches only the session's own memory,
+ * cor:acl:010:04 (Vera's FIT on hadron-server#5614): inside a session an App key reaches only the session's own memory,
  * so a Channel, chat or question log hosted in the App's TEAM SPACE answers as an unknown one, byte-identically to one
  * that does not exist (cor:api:140:03), and never as FORBIDDEN. The expectation comes from the rule, not from what the
  * door answers today. Two controls keep a row from passing by accident: the person's own credential reads the team-space
@@ -754,7 +754,7 @@ const cites = (file: string, name: string) => {
 const EXTERNAL_CONNECTION = (what: string) => `reads ${what} of an external account through an ExchangeConnection (\`connectionRef\`, or \`connectionId\` on the mail doors), not memory-hosted content; the interactive owner reads it, and an App only through a ConnectionGrant that covers the read (requireEmailConnection)`;
 const NOT_READ_DOORS: Record<string, string> = {
   installMemory: 'an install memory is system-class, never a person\'s personal or private memory',
-  // #5614 (Vera's FIT on amalit-server#5614): the connectionRef doors read an EXTERNAL mailbox, calendar or drive through an
+  // #5614 (Vera's FIT on hadron-server#5614): the connectionRef doors read an EXTERNAL mailbox, calendar or drive through an
   // ExchangeConnection, never memory-hosted content; their gate is the owner, or an App holding a covering ConnectionGrant (requireEmailConnection).
   // The corpus has no rule for that read gate beyond the connect rule cor:dmo:080:04 (recorded as a gap, not a requirement here).
   calendarEvent: EXTERNAL_CONNECTION('a calendar event'),

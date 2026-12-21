@@ -1,7 +1,7 @@
 import type { AuthContext } from '../middleware/auth.js';
 
 /**
- * amalit-server#7097 — what kind of credential a request authenticated with, for its request line. A kind, never an
+ * hadron-server#7097 — what kind of credential a request authenticated with, for its request line. A kind, never an
  * identifier: the line carries no user, organization or key id, hashed or not.
  *
  * - `impersonation`: an admin's impersonation JWT (checked first: its `userId` is the target's).

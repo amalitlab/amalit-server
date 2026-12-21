@@ -7,7 +7,7 @@ import { GraphQLError } from 'graphql';
  * / `convertPdfToMarkdown`). Error messages are worded per-direction so a
  * web-page clip doesn't surface a confusing "PDF service" error (#503).
  *
- * amalit-server stays the front door: it has already run access control and
+ * hadron-server stays the front door: it has already run access control and
  * decrypted the node before calling here. This module only ships the rendered
  * Markdown to the stateless renderer and returns base64 PDF bytes. The renderer
  * is internal-only (not exposed to the cloud); auth is a shared bearer token.
@@ -91,7 +91,7 @@ export interface HtmlToMarkdownResult {
 /**
  * Input cap mirrored from hadrontool-pdf's MAX_HTML_CHARS — validated here so
  * an oversized capture fails as a clean typed error instead of surfacing the
- * tool's 413 (#476; amalit-server's express.json allows 25mb, the tool 5M
+ * tool's 413 (#476; hadron-server's express.json allows 25mb, the tool 5M
  * chars).
  */
 export const MAX_HTML_CHARS = 5_000_000;

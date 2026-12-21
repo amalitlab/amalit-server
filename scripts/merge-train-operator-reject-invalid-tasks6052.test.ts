@@ -1,8 +1,8 @@
 /**
- * amalit-server#6052: `merge-train-operator-reject-invalid-tasks.mjs`, moved into `scripts/` so it has a source commit.
+ * hadron-server#6052: `merge-train-operator-reject-invalid-tasks.mjs`, moved into `scripts/` so it has a source commit.
  *
  * The merge-train operator runs it at the start of every base tick (run-a-merge-train step 0). For each of its own
- * PENDING `Merge amalit-server#<n>` tasks it reads the PR, finds the build task (the task carrying the PR whose handle is
+ * PENDING `Merge hadron-server#<n>` tasks it reads the PR, finds the build task (the task carrying the PR whose handle is
  * an ancestor of the merge task's), and asks `pr readiness <build> --head <PR head>`. Only `ready: false` rejects: a PR
  * comment, then `task start` and `task hand-back --code refused` (an assignee cannot cancel, and a hand-back is refused
  * on a pending task, cor:agt:050:29). Everything else is left alone. Dry run unless `--apply`.

@@ -1,5 +1,5 @@
 /**
- * amalit-server#6889 (slice 25 of #6864): the matcher, the stall rules and the lead cadence ask `team` which workers
+ * hadron-server#6889 (slice 25 of #6864): the matcher, the stall rules and the lead cadence ask `team` which workers
  * are stopped or held through `proj`'s slot `stoppedAndHeld` (`src/modules/proj/needs.ts`), and import none of `team`'s
  * stop-signal, host or ticker files.
  *

@@ -1,5 +1,5 @@
 /**
- * amalit-server#6652 — one claim over several transactions. A worker's committed write that names nothing is warned
+ * hadron-server#6652 — one claim over several transactions. A worker's committed write that names nothing is warned
  * (cor:agt:110:02; ruling QGG B), and only a committed write is.
  *
  * No door runs more than one committed transaction under one claim today, so this drives the seam the doors share

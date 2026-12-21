@@ -17,7 +17,7 @@
 #
 # Usage:
 #   scripts/dev-setup.sh              # uses $DATABASE_URL (or .env) — the canonical dev DB
-#   scripts/dev-setup.sh amalit       # short form: passes a DB name
+#   scripts/dev-setup.sh hadron       # short form: passes a DB name
 #   DATABASE_URL=... scripts/dev-setup.sh
 
 set -euo pipefail

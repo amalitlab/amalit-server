@@ -1,6 +1,6 @@
 /**
  * createMemory's org-anchored personal/private arm, reusing the URN of a soft-deleted org-owned memory
- * (amalit-server-private#47, the class rule of hadron-internal#78): reusing an org-owned memory's URN takes
+ * (hadron-server-private#47, the class rule of hadron-internal#78): reusing an org-owned memory's URN takes
  * memory.create in that org, the authority createMemory's org-shared arm already takes. A caller's own
  * personal tombstone stays reusable by them alone (hadron-internal#70).
  */

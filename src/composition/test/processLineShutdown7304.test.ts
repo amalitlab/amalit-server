@@ -1,5 +1,5 @@
 /**
- * amalit-server#7304 — the server's own wiring of the `process.minute` line: a booted server starts it, and a SIGTERM
+ * hadron-server#7304 — the server's own wiring of the `process.minute` line: a booted server starts it, and a SIGTERM
  * writes the time since the last line before the line ends. The real entry point runs as a child process, because the
  * start (`server.ts`) and the stop (`index.ts`) are both left out under `NODE_ENV=test` or live in the entry point.
  * The child lives far less than a minute, so the one line it writes is the one the shutdown flushed.

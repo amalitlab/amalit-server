@@ -1,5 +1,5 @@
 /**
- * amalit-server#6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): an Agent's imports are at most one level deep, in
+ * hadron-server#6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): an Agent's imports are at most one level deep, in
  * either order of publication. Before #6171 `publishAgentImport` refused only an imported Agent that already imports
  * (B→C, then A→B); the parent-first order (A→B, then B→C) succeeded and left a two-level graph, and two concurrent
  * publications could both pass the one-sided check.

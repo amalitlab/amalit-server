@@ -14,7 +14,7 @@
 // or a wrongly closed one, reading the QA outcome, and anything the merge task does not state.
 // Writes wait for a stable API first (a push deploys; 503s for about a minute) and verify state before any retry.
 //
-// amalit-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
+// hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
 // tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `git`, `gh` and `amalit` calls go
 // through an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), and
 // the file system and the sleep are injected too, so scripts/merge-train-operator-close-out-train6052.test.ts drives it

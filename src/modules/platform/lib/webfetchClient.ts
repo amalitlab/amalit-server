@@ -3,7 +3,7 @@ import { GraphQLError } from 'graphql';
 /**
  * Client for the internal hadrontool-webfetch capability tool (#628/#667).
  * The `/ops` plane is stateless; the `/polls` plane owns durable watch jobs.
- * Mirrors pdfClient.ts / emailClient.ts: amalit-server stays the front
+ * Mirrors pdfClient.ts / emailClient.ts: hadron-server stays the front
  * door — the policy chain + grant model have already authorized the run before
  * anything here is called — and this module only ships an already-authorized
  * request to the tool and returns its typed result.
@@ -36,9 +36,9 @@ import { GraphQLError } from 'graphql';
 /**
  * Caller-supplied per-request authentication (inline in the op input). The tool
  * applies it to the outbound request and DROPS it on any redirect hop that
- * leaves the original origin (#628). amalit-server run tools do NOT yet expose
+ * leaves the original origin (#628). hadron-server run tools do NOT yet expose
  * this to LLM runs — the credentials-node indirection lands core-side later
- * (#628 "amalit-server side"). GraphQL/API callers that already hold a secret
+ * (#628 "hadron-server side"). GraphQL/API callers that already hold a secret
  * may set it.
  */
 export type WebFetchAuth =

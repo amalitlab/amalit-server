@@ -1,5 +1,5 @@
 /**
- * amalit-server#3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01, "How results reach the model"): the provider
+ * hadron-server#3951 (hrn:node:hadronmemory.com:specs:cor:cht:020:01, "How results reach the model"): the provider
  * message assembly of the server-owned turn, over a MOCKED AI SDK (blind P2 1 on #7373). The retrieval block is a text
  * part of its own on the current user message, apart from the system prompt, never a second user turn in a row.
  */

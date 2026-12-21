@@ -3,8 +3,8 @@
  * taken, so a decider that runs after lock waits can advance `now` by the time that passed (`afterWaits`, below).
  *
  * It sits in `shared` because it belongs to no module: `proj`'s two job ticks take one per pass and hand it to the
- * steps that decide on stop signals, and `team`'s stop-signal code takes its own (amalit-server#6887, slice 23 of
- * #6864, moved it here from `state.ts`, which re-exports it unchanged; amalit-server#6889, slice 25, moved
+ * steps that decide on stop signals, and `team`'s stop-signal code takes its own (hadron-server#6887, slice 23 of
+ * #6864, moved it here from `state.ts`, which re-exports it unchanged; hadron-server#6889, slice 25, moved
  * `afterWaits` the same way).
  */
 export const anchorNow = (): number => performance.now();

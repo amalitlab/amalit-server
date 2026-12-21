@@ -1715,7 +1715,7 @@ export const sessionMutations = {
           }
           // `team`'s comparison of two holds, read from the slot's record so that the call below answers at once: a
           // comparison that answered with a promise would read as "same hold" wherever its `await` was forgotten
-          // (amalit-server#7130, blind review F1).
+          // (hadron-server#7130, blind review F1).
           const { sameHold } = await platformNeeds.use('launchGrants')();
           // #1709 (Holger via Vera #10775): a launch binds only a worker its
           // holder still holds. A hold released or moved since the start was

@@ -1,5 +1,5 @@
 /**
- * amalit-server#6873, part B (#6153, slice 09): the dashboard's usage widget reaches `analytics`' query through
+ * hadron-server#6873, part B (#6153, slice 09): the dashboard's usage widget reaches `analytics`' query through
  * `platform`'s slot `usageActivity` (`platform/needs.ts`), and `platform` no longer imports `analytics`.
  *
  * The access side (cor:acl:090:01) is what these tests hold. The query's memory read gate judges whoever's context

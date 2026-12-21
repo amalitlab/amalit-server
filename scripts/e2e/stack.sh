@@ -111,7 +111,7 @@ case "$action" in
       # shell whose stdin is an open pipe hung here forever; `incus exec` would
       # forward (and consume) the caller's stdin. None of these calls needs it.
       incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project" </dev/null
-      # DNS guard (#12129/#12157; boot race, amalit-server#2051): see dns-guard.sh.
+      # DNS guard (#12129/#12157; boot race, hadron-server#2051): see dns-guard.sh.
       e2e_dns_guard "$project" || exit 1
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT

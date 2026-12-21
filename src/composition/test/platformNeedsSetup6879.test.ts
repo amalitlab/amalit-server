@@ -1,5 +1,5 @@
 /**
- * amalit-server#6879: the test setup fills `platform`'s slot `runTools` as the composition does
+ * hadron-server#6879: the test setup fills `platform`'s slot `runTools` as the composition does
  * (`src/composition/test/registerHooks.ts`).
  *
  * This file loads nothing of the composition's hooks, so what it reads is what the setup provided: a test that starts a

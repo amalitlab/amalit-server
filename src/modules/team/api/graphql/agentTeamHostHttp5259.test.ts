@@ -3,7 +3,7 @@
  * token from `amalit auth login` admitted to the person-only key mutations?). A user key whose OAuth grant includes
  * `account` (what `amalit auth login` requests) is admitted and joins; one limited to `mcp` is refused at /graphql before
  * any resolver runs. And the raw key appears in the join's response body only, never in a log line.
- * Not a measurement of the CLI: amalit-server#5210 owns U6.
+ * Not a measurement of the CLI: hadron-server#5210 owns U6.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';

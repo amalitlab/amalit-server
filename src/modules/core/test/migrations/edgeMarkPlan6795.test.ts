@@ -1,5 +1,5 @@
 /**
- * amalit-server#6795: the three statement triggers on `edges` that keep the edge-set marker (#6049) must look up each
+ * hadron-server#6795: the three statement triggers on `edges` that keep the edge-set marker (#6049) must look up each
  * changed edge's source and target by primary key. They joined the transition table to `nodes` twice, and PL/pgSQL keeps
  * the plan for the session: one made while `nodes` was last analyzed at about one row scanned `nodes` in full once per
  * edge (40,000 edges: 33 to 49 s on a private cluster, and a `cleanDb` over 100 s in CI). The fault of #6720, on `edges`.

@@ -1,6 +1,6 @@
 /**
  * What `platform`'s App key scopes, team-chat post, task-match instruction and worker check status ask of the module
- * above, through `platform`'s slots (`../needs.ts`, "Five more slots of `team`"; amalit-server#6884).
+ * above, through `platform`'s slots (`../needs.ts`, "Five more slots of `team`"; hadron-server#6884).
  *
  * As in `workerWriteNeeds.ts`: each call has the name and the arguments of the function that answers it, so its
  * callers call it exactly as they called `team`'s function before the slot. The caller's context and transaction are

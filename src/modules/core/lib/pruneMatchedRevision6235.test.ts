@@ -1,5 +1,5 @@
 /**
- * amalit-server#6235 (D3 of #5431; hrn:node:hadronmemory.com:specs:cor:dmo:060:04,
+ * hadron-server#6235 (D3 of #5431; hrn:node:hadronmemory.com:specs:cor:dmo:060:04,
  * hrn:node:hadronmemory.com:specs:cor:dmo:150:07, hrn:node:hadronmemory.com:specs:cor:dmo:130:05) — automatic pruning
  * may remove an older signed or approved revision once a NEWER revision of the node, in the same memory, matches it:
  * the same title, abstract and content, carrying at least every signature and the approval the older one carried

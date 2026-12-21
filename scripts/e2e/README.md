@@ -1,6 +1,6 @@
 # Disposable E2E stack (#1604)
 
-From the **amalit-server checkout whose head you want to test**:
+From the **hadron-server checkout whose head you want to test**:
 
 ```sh
 scripts/e2e/stack.sh up charles 18400 18500

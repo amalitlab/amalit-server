@@ -1,5 +1,5 @@
 /**
- * amalit-server#1716 (display-only slice): the OAuth consent page names the account that is signed in, on all three
+ * hadron-server#1716 (display-only slice): the OAuth consent page names the account that is signed in, on all three
  * variants (browser redirect, loopback redirect, code page), read from the user the server resolved from the cookie and
  * escaped like every other value. The account shown is the account the grant binds to: a form fetched as one account is
  * refused when the browser's account has changed, and no code is issued. Switch account and `prompt=` are #6772.

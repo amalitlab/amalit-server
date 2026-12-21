@@ -53,7 +53,7 @@ V=verified; C=corrected or qualified. Anchors are file:line at baseline32a0b107 
 
 ## Additional regression correction (not one of the34)
 
-`Mutation.deleteAgent` now drops #2327's claim that minted-corpus removal refuses. Source `src/lib/mintedSpecPermanence.ts:57–80` defaults `permanenceEnforced=false` and the removal helper returns early; the resolver call at `resolvers.mutation.agent.ts:903–909` is not evidence of an active refusal. Agent live-reference restrictions remain. The existing `mintMemoryNodes` description already states no removal protection. Finding: `findings:disabled-removal-guard-is-not-a-live-refusal` in amalit-server memory; preflight now routes it. This corrects public prose, with no policy activation or data change.
+`Mutation.deleteAgent` now drops #2327's claim that minted-corpus removal refuses. Source `src/lib/mintedSpecPermanence.ts:57–80` defaults `permanenceEnforced=false` and the removal helper returns early; the resolver call at `resolvers.mutation.agent.ts:903–909` is not evidence of an active refusal. Agent live-reference restrictions remain. The existing `mintMemoryNodes` description already states no removal protection. Finding: `findings:disabled-removal-guard-is-not-a-live-refusal` in hadron-server memory; preflight now routes it. This corrects public prose, with no policy activation or data change.
 
 ## Mechanical coverage and honest limits
 

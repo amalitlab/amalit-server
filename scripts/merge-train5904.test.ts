@@ -1,5 +1,5 @@
 /**
- * amalit-server#5904 (slice 2 of #5901): `merge-train build`.
+ * hadron-server#5904 (slice 2 of #5901): `merge-train build`.
  *
  * `build <n>...` makes a throwaway worktree from fresh `origin/main` under a short on-disk TMPDIR, then `git merge --no-ff`
  * of each PR head fetched from `pull/<n>/head`, with the message `Merge pull request #<n> from <owner>/<head ref>`. A PR
@@ -10,7 +10,7 @@
  * for GitHub's, and a clone the operator runs from. Only `gh` (the head label for the merge message) is faked.
  *
  * The dry-run anchor (#5901 gate delta 4: train 3 batch 6, `341d38318`, #5812 #5832 #5879) needs the real repository and
- * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a amalit-server checkout; the PR gives the command.
+ * the network, so it runs only with MERGE_TRAIN_ANCHOR=1 from a hadron-server checkout; the PR gives the command.
  */
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';

@@ -8,7 +8,7 @@
 // absent — local dev, tests, CI — Sentry.init() is skipped and every Sentry.*
 // call becomes a no-op, so nothing is sent and boot logs stay quiet.
 //
-// One shared Sentry project fronts every amalit service; the `service` tag is
+// One shared Sentry project fronts every hadron service; the `service` tag is
 // how the services are told apart in the issue stream. Errors are reported by
 // default; tracing is opt-in (SENTRY_TRACES_SAMPLE_RATE) because spans multiply
 // event volume against the free-tier quota and, under ESM, need the

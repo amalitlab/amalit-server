@@ -14,7 +14,7 @@
  * v1 has no consuming agent yet: dispatch resolves the connection, logs, and
  * acks. It is the single seam where consumers attach later — per-connection
  * AgentWebhook delivery and/or a spec-039 bus publish (consumer roadmap on
- * amalit-server#396) — WITHOUT touching the tool. The transport is HTTP now
+ * hadron-server#396) — WITHOUT touching the tool. The transport is HTTP now
  * and wraps behind a NATS subject later (D-2026-06-17-004 posture: a missing
  * broker never breaks the path).
  */
@@ -76,7 +76,7 @@ export async function dispatchEmailEvent(event: InboundEmailEvent): Promise<void
     connection_id: connection.id, tool_connection_id: event.connectionId,
   }, 'email event dispatched');
   // Future consumers attach here (per-connection AgentWebhook delivery /
-  // spec-039 bus publish) — consumer roadmap on amalit-server#396.
+  // spec-039 bus publish) — consumer roadmap on hadron-server#396.
 }
 
 /** Mount the internal ingress route. */

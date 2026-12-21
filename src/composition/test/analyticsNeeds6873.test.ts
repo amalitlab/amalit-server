@@ -1,12 +1,12 @@
 /**
- * amalit-server#6873 (#6153, slice 09): `analytics`' register, and who judges a request's activity.
+ * hadron-server#6873 (#6153, slice 09): `analytics`' register, and who judges a request's activity.
  *
  * Whether a request counts as live activity of its session (cor:agt:020:03) is `platform`'s judgment
  * (`platform/lib/requestActivity.ts`). `analytics`' recorder asks it through the slot `requestCountsAsActivity`
  * (`analytics/needs.ts`) and no longer imports `platform`; the composition fills the slot (`src/composition/hooks.ts`).
  * The filler is read from an emptied register that only the composition then fills, because in a test the live
  * register was filled first by the setup file (finding
- * `amalit-server:findings:test-setup-fixes-the-order-of-several-fillers`).
+ * `hadron-server:findings:test-setup-fixes-the-order-of-several-fillers`).
  *
  * The last test pins the SET of requests that can count: every place that asks the judgment, by file. The move
  * must neither add nor drop one.

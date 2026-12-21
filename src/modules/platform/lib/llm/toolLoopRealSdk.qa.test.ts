@@ -1,5 +1,5 @@
 /**
- * QA red test (amalit-server#862 spike point 1): generateWithTools over the REAL
+ * QA red test (hadron-server#862 spike point 1): generateWithTools over the REAL
  * `ai` SDK (only the provider factories are replaced, with a deterministic
  * MockLanguageModelV4). A tool terminal (hadron_fail, policy denial, handler
  * throw) must reject generateWithTools with the un-wrapped error (D-TL-6).

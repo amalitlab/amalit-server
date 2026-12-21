@@ -1,5 +1,5 @@
 /**
- * amalit-server#6049 (BLIND F1 at b04267ed) — a GraphQL node read that returns both `Node.edgeSetSeq` and
+ * hadron-server#6049 (BLIND F1 at b04267ed) — a GraphQL node read that returns both `Node.edgeSetSeq` and
  * `Node.outgoingEdges` reads the marker FIRST and the edges after it.
  *
  * The marker is a promise about the edges: a node read whose marker is at least as large as the one an edge save returned

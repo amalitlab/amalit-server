@@ -1,6 +1,6 @@
 # Logical restore with the event-key rebase — operator runbook
 
-amalit-server#4111. The only supported way to restore an Amalit database from a logical dump (`pg_dump`). It applies
+hadron-server#4111. The only supported way to restore an Amalit database from a logical dump (`pg_dump`). It applies
 to any restore that copies rows into a cluster other than the one that wrote them. Physical restores, PITR and
 `pg_upgrade` keep transaction ids and do not need it.
 

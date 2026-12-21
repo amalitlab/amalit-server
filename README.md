@@ -1,4 +1,4 @@
-# amalit-server
+# hadron-server
 
 The server behind [Amalit](https://hadronmemory.com), a platform for structured memory for people and AI agents.
 It serves a GraphQL API, an [MCP](https://modelcontextprotocol.io) endpoint, and the background jobs that keep both
@@ -52,9 +52,9 @@ databases is not enough, and step 4 fails on it. If your role is not a superuser
 lines as a privileged role, make your role the database owner, then continue as that role:
 
 ```bash
-createdb amalit
-psql -d amalit -c 'CREATE EXTENSION IF NOT EXISTS vector'
-psql -d amalit -c 'ALTER DATABASE amalit OWNER TO YOUR_USER'   # skip if you ran the lines above as YOUR_USER
+createdb hadron
+psql -d hadron -c 'CREATE EXTENSION IF NOT EXISTS vector'
+psql -d hadron -c 'ALTER DATABASE hadron OWNER TO YOUR_USER'   # skip if you ran the lines above as YOUR_USER
 ```
 
 (If your role is a superuser, run them as that role. Step 4 also runs `CREATE EXTENSION IF NOT
@@ -117,7 +117,7 @@ pnpm dev
 The server prints three lines when it is up:
 
 ```
-amalit-server listening on http://localhost:4000
+hadron-server listening on http://localhost:4000
 GraphQL: http://localhost:4000/graphql
 MCP:     http://localhost:4000/mcp
 ```

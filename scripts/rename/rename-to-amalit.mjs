@@ -17,16 +17,16 @@
 //   - the product name "Hadron" as a word, everywhere (prose, comments, SDL and tool descriptions, messages, templates);
 //   - code names with Hadron or hadron in them (`HadronMcpServer`, `hadronSession`, `hadronCreateNode`, …), in code
 //     and in the strings that name them, so a rename and the strings that quote it stay in step;
-//   - the lowercase words "hadron" and "hadron-server" inside comments and Markdown prose (strings keep them: a string
-//     can be a contract, such as the JWT issuer, so later steps judge each one; data files are skipped for that reason);
 //   - the tracked paths that carry one of those names (`hadronMcpServer.ts`, …).
 //
-// What it leaves, each for its own later step (PROTECT below): URNs and hadronmemory.com (the `ama:` scheme and the
-// us.amalit.ai org root), `hadron_*` names (MCP tools and database objects), `HADRON_*` environment variables,
-// `X-Hadron-*` headers and the `_hadron_csrf` cookie, signature and grant domain tags, every URL, package scopes,
-// other repositories' names, the `.hadron/` sync folder, the Prisma model `HadronServer` and its `hadronServerId`
-// fields (a schema change), prisma/migrations/ (applied migrations are never edited) and
-// the other prisma/*.sql files (their function bodies must equal the migrations': a new migration changes both).
+// What it leaves, each for its own later step: the lowercase names "hadron" and "hadron-server" everywhere, comments and
+// Markdown included (there they mostly name something that still has that name: the database, a lock key, the JWT issuer,
+// the `[hadron-server]` commit marker, a memory loc, this repository) and, through PROTECT below, URNs and
+// hadronmemory.com (the `ama:` scheme and the us.amalit.ai org root), `hadron_*` names (MCP tools and database objects),
+// `HADRON_*` environment variables, `X-Hadron-*` headers and the `_hadron_csrf` cookie, signature and grant domain tags,
+// every URL, package scopes, other repositories' names, the `.hadron/` sync folder, the Prisma model `HadronServer` and
+// its `hadronServerId` fields (a schema change), prisma/migrations/ (applied migrations are never edited) and the other
+// prisma/*.sql files (their function bodies must equal the migrations': a new migration changes both).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -48,10 +48,6 @@ const SKIP_PATH = [
 
 /** Files read as text; anything else (images, fonts, archives) is left alone. */
 const TEXT_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|json|md|mdx|txt|ya?ml|sql|sh|graphql|gql|html|css|prisma|patch|toml|tsv|csv|env|example|conf|ini|dockerfile)$|(^|\/)(Dockerfile[^/]*|Makefile|README[^/]*|LICENSE[^/]*|\.[a-z]+rc)$/i;
-
-/** Lines that are comments in code files (good enough: the result is type-checked and tested). */
-const CODE_EXT = /\.(ts|tsx|mts|cts|js|mjs|cjs|prisma|sh|patch|ya?ml|sql|graphql|gql|toml)$/i;
-const PROSE_EXT = /\.(md|mdx|txt)$/i;
 
 /**
  * Spans left exactly as they are. Order matters only for readability: every match of every pattern is protected.
@@ -95,16 +91,6 @@ const ALWAYS = [
   [/\bHADRON\b/g, 'AMALIT'], //                the name in capitals (banners, log tags)
 ];
 
-/**
- * Lowercase names, changed only in comments and prose. A string that holds one can be a contract that only looks like
- * text: the JWT issuer, the `[hadron-server]` commit marker, the `Merge hadron-server#N` task titles the merge train
- * matches, the telemetry service name. Each of those is a later step's own decision.
- */
-const PROSE_ONLY = [
-  [/\bhadron-server\b/g, 'amalit-server'],
-  [/(?<![`\w./:@-])hadron(?![\w`./-])/g, 'amalit'], // not inside `code`, paths or names
-];
-
 /** Apply `rules` to `text` outside the protected spans. */
 function rewrite(text, rules) {
   const keep = [];
@@ -120,45 +106,6 @@ function rewrite(text, rules) {
     at = e;
   }
   return out + free(text.slice(at));
-}
-
-/** The comment part of one code line: from `//`, `#` or a block-comment marker to the end, or the whole line inside a block. */
-function splitComment(line, inBlock, path) {
-  const hashComments = /\.(sh|patch|ya?ml|toml)$/i.test(path);
-  const sqlComments = /\.sql$/i.test(path);
-  if (inBlock.value) {
-    const end = line.indexOf('*/');
-    if (end < 0) return [ '', line ];
-    inBlock.value = false;
-    return [line.slice(end + 2), line.slice(0, end + 2), true];
-  }
-  const t = line.trimStart();
-  if (t.startsWith('*') || t.startsWith('///')) return ['', line];
-  const marks = [];
-  if (hashComments) { const i = line.search(/(^|\s)#/); if (i >= 0) marks.push(i); }
-  else if (sqlComments) { const i = line.indexOf('--'); if (i >= 0) marks.push(i); }
-  else {
-    const i = line.search(/(^|[^:'"`\\])\/\//); if (i >= 0) marks.push(i);
-    const b = line.indexOf('/*');
-    if (b >= 0) { marks.push(b); if (line.indexOf('*/', b + 2) < 0) inBlock.value = true; }
-  }
-  if (!marks.length) return [line, ''];
-  const at = Math.min(...marks);
-  return [line.slice(0, at), line.slice(at)];
-}
-
-function renameText(path, text) {
-  if (PROSE_EXT.test(path)) return rewrite(text, [...ALWAYS, ...PROSE_ONLY]);
-  if (!CODE_EXT.test(path)) return rewrite(text, ALWAYS);
-  const inBlock = { value: false };
-  return text
-    .split('\n')
-    .map((line) => {
-      const [code, comment, closed] = splitComment(line, inBlock, path);
-      if (closed) return rewrite(comment, [...ALWAYS, ...PROSE_ONLY]) + rewrite(code, ALWAYS);
-      return rewrite(code, ALWAYS) + rewrite(comment, [...ALWAYS, ...PROSE_ONLY]);
-    })
-    .join('\n');
 }
 
 /** A tracked path's new name, or the same path. Directories keep their names unless a part is a renamed code name. */
@@ -177,7 +124,7 @@ const leftovers = new Map();
 for (const path of files) {
   if (SKIP_PATH.some((re) => re.test(path)) || !TEXT_EXT.test(path)) continue;
   const before = readFileSync(path, 'utf8');
-  const after = /hadron/i.test(before) ? renameText(path, before) : before;
+  const after = /hadron/i.test(before) ? rewrite(before, ALWAYS) : before;
   const to = renamePath(path);
   if (mode === 'report') {
     for (const m of after.matchAll(/[\w.:@/-]*hadron[\w.-]*/gi)) leftovers.set(m[0], (leftovers.get(m[0]) ?? 0) + 1);

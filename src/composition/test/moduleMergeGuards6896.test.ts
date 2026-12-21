@@ -1,5 +1,5 @@
 /**
- * amalit-server#6896 (PR 1 seats: BLIND F1, BLIND F4 / LOCAL F1): a manifest merges its own resolver maps, and the
+ * hadron-server#6896 (PR 1 seats: BLIND F1, BLIND F4 / LOCAL F1): a manifest merges its own resolver maps, and the
  * composition merges the manifests' cost entries, without letting a repeated key silently win.
  */
 import { describe, expect, it } from 'vitest';

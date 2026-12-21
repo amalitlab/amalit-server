@@ -1,5 +1,5 @@
 /**
- * amalit-server#6483 — the follow-ups of the #6049 edge-set marker (`Node.edgeSetSeq`): the order of the two COMMIT-time
+ * hadron-server#6483 — the follow-ups of the #6049 edge-set marker (`Node.edgeSetSeq`): the order of the two COMMIT-time
  * folds, the lock order of the marker fold itself, a marker that survives a hard delete and re-create of its node, the pins
  * #6470's seats asked for on the target triggers, and the one shared, batched re-read of a node's edges.
  */

@@ -1,5 +1,5 @@
 /**
- * amalit-server#7098 — one `process.minute` log line a minute: how busy this server process was over the minute.
+ * hadron-server#7098 — one `process.minute` log line a minute: how busy this server process was over the minute.
  *
  * - CPU from `process.cpuUsage()`, user and system milliseconds and the share of one core: the process's CPU as Node
  *   reports it (#7294).

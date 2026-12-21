@@ -1,5 +1,5 @@
 /**
- * amalit-server#5546: `recordLlmUsage`'s fail-open catch logged "usage NOT recorded" for every failure, including a
+ * hadron-server#5546: `recordLlmUsage`'s fail-open catch logged "usage NOT recorded" for every failure, including a
  * debit that failed AFTER the usage row was written (the #5522 test 6b interleave). The log now says which half
  * failed:
  *  - the usage write failed: `recordLlmUsage failed (usage NOT recorded): …` (unchanged text);

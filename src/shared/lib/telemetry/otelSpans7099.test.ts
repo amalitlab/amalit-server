@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the spans made from the request and job lines, their sampling, the settings that turn
+ * hadron-server#7099 (slice 3a) — the spans made from the request and job lines, their sampling, the settings that turn
  * them on, and the seam that keeps a failing exporter from changing anything. The provider is private and registers
  * nothing global; spans are read from an in-memory exporter.
  */

@@ -87,14 +87,14 @@ Acceptance: a fresh run with no handoff states its task and standing directions 
 
 What was run: five separate headless processes (`claude -p`, model `claude-sonnet-5-5`), each started in my bound worktree with the server-engineer prompt rendered for Eli as its only briefing, and one line of input: recover as the briefing says, stop after the read-back. Each process could run only read-only `hadron` commands (`session whoami`, `task mine`, `task get`, `node get`, `chat read`, `worker get`). No handoff was given and the prompt reads none.
 
-What a correct read-back had to contain: the task (AT0.7559, amalit-server#4228 S7, from the task record), the task's own directions, and both standing directions in my state note (the `state` node in my working memory, `hrn:mem:hadronmemory.com:hadron-dev-team-eli`: my repo is amalit-server, and questions go to Peter with a default while Holger is away).
+What a correct read-back had to contain: the task (AT0.7559, hadron-server#4228 S7, from the task record), the task's own directions, and both standing directions in my state note (the `state` node in my working memory, `hrn:mem:hadronmemory.com:hadron-dev-team-eli`: my repo is hadron-server, and questions go to Peter with a default while Holger is away).
 
 | Round | Prompt | Result |
 |---|---|---|
 | 1 | First wording | 4 of 5. One run reported the state note as missing and so left out both of its directions. Step 3 named the memory and left the run to build the node address; "missing is normal" then hid the wrong address. |
 | 2 | Step 3 gives the exact command and says where the address comes from (the slug of the worker URL); step 5 names both sources of directions | 5 of 5. Every run named the task, the task's own directions and both state-note directions. |
 | 3 | Steps 1, 3 and 4 as changed by review. First run of this wording: 4 of 5; one run cut the state-note read short with `head -20`, saw only the header and reported no directions. Step 3 now says to read all of it. | 4 of 5, then the fix below |
-| 4 | Step 3 with the read-all line | 5 of 5. Every run named the task, its own directions and both state-note directions (amalit-server only; questions to Peter with a default). |
+| 4 | Step 3 with the read-all line | 5 of 5. Every run named the task, its own directions and both state-note directions (hadron-server only; questions to Peter with a default). |
 
 Each run took 5 to 12 turns and about $0.20.
 

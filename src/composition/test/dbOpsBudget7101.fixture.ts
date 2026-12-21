@@ -1,5 +1,5 @@
 /**
- * amalit-server#7101 — the world the database-operation budget is measured in, and the requests it measures.
+ * hadron-server#7101 — the world the database-operation budget is measured in, and the requests it measures.
  *
  * THE SEED (its size is part of the baseline: change it and the baseline is rebuilt by hand, with the reason in the PR):
  * - one organization with one team App, which installs two Agents of the organization; a second organization with one

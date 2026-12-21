@@ -1,6 +1,6 @@
 /**
  * hadrontool-home-assistant — the HomeAssistantInstance registry GraphQL
- * surface (amalit-server#640, mirrors resolvers.mcpServer.test.ts).
+ * surface (hadron-server#640, mirrors resolvers.mcpServer.test.ts).
  *
  * What this file pins:
  *   - createHomeAssistantInstance: org-ADMIN gate, slug grammar + per-org

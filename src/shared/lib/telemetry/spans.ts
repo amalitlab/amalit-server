@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the seam between the lines of #7097/#7098 and the OpenTelemetry spans made from them.
+ * hadron-server#7099 (slice 3a) — the seam between the lines of #7097/#7098 and the OpenTelemetry spans made from them.
  *
  * This file imports no OpenTelemetry package: it holds one nullable sink, which otel.ts installs only when telemetry is
  * on (src/composition/instrument.ts). With no sink, writing a line costs one null check here and nothing else.

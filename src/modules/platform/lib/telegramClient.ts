@@ -4,7 +4,7 @@ import { toolRegistrationKey } from './toolRegistrationKey.js';
 
 /**
  * Client for the Telegram capability tool (#597; hadrontool-telegram). On the emailClient / slackClient pattern:
- * amalit-server stays the front door, authorization has already run before anything here is called, and this module
+ * hadron-server stays the front door, authorization has already run before anything here is called, and this module
  * only ships already-authorized requests to the internal tool.
  *
  * PROVIDER DISPATCH follows the PROVIDER_TOOLS pattern; v1 knows `telegram`.

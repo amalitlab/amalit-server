@@ -1,5 +1,5 @@
 /**
- * amalit-server#46 seam C: the MCP transport and session registry, moved out of src/mcp/server.ts unchanged.
+ * hadron-server#46 seam C: the MCP transport and session registry, moved out of src/mcp/server.ts unchanged.
  *
  * Holds the per-process state of sessionful `/mcp` serving (the #2261 transport map, its reservations and sweep loop,
  * the per-connection App, worker-session and actor maps), session authentication, `handleMcpRequest` /

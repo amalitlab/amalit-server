@@ -430,7 +430,7 @@ model User {
   // for "find the existing User this chatbot already provisioned for
   // external-7." Dropping it would force every chatbot call to create
   // a new User row (no idempotency) or require the chatbot to track
-  // the amalit user-id itself on every call. That requires a separate
+  // the hadron user-id itself on every call. That requires a separate
   // design discussion — restored `externalId` for now; deferred the
   // drop. See spec.md §"Assumptions" for the deferral note.
   /// App-scoped external user id. Composite-unique with `externalAppId`.
@@ -1192,7 +1192,7 @@ model Memory {
   /// #1325 — this memory's rulebook, at most one row. ABSENT reads as the
   /// empty config: it is materialized on the first rule write, never at memory
   /// creation (there is no shared creation helper to hang that on —
-  /// amalit-server findings:memory-creation-has-no-shared-helper).
+  /// hadron-server findings:memory-creation-has-no-shared-helper).
   config              MemoryConfig?
   defaultSkips        MemoryConfigDefaultSkip[]
   gitMirrorObligations GitMirrorObligation[]
@@ -6833,9 +6833,9 @@ model UsageCostCorrection {
 ///   (hrn:node:hadronmemory.com:specs:cor:dmo:170:08).
 /// - At most one entry per (`sourceType`, `sourceId`), so a payment notification that arrives twice produces one
 ///   entry; the same pair with another organization, amount or kind is refused. A grant or an adjustment must name
-///   its source (amalit-server#5007); entries with no source (a debit written without one, or a grant written
+///   its source (hadron-server#5007); entries with no source (a debit written without one, or a grant written
 ///   before #5007) are not limited.
-/// - `expiresAt` on a grant is enforced (amalit-server#5011): spend draws on the soonest-expiring grant first and on
+/// - `expiresAt` on a grant is enforced (hadron-server#5011): spend draws on the soonest-expiring grant first and on
 ///   credit that never expires last (hrn:node:hadronmemory.com:specs:cor:dmo:170:11), and once a grant has expired
 ///   what is left of it is settled by one `adjustment` entry of minus that amount with the pair (`grant-expiry`,
 ///   <grant id>), written by the server once per grant, also when nothing was left
@@ -6847,13 +6847,13 @@ model CreditLedgerEntry {
   /// The owning organization; null for a person's entry. At most one of this and `ownerUserId` is set
   /// (`chk_credit_ledger_one_owner`, prisma/credit-ledger-invariants.sql); the writers set exactly one. It may become null.
   organizationId   String?   @map("organization_id")
-  /// The owning person; null for an organization's entry (amalit-server#5014).
+  /// The owning person; null for an organization's entry (hadron-server#5014).
   ownerUserId      String?   @map("owner_user_id")
   /// 'grant' | 'debit' | 'adjustment' (validated in src/lib/metering).
   kind             String
   /// Signed micro-cents (1e-8 USD). Grants positive, debits negative.
   amountMicroCents BigInt    @map("amount_micro_cents")
-  /// When a grant expires; enforced by the settlement of amalit-server#5011. Null on debits, adjustments and credit
+  /// When a grant expires; enforced by the settlement of hadron-server#5011. Null on debits, adjustments and credit
   /// that never expires.
   expiresAt        DateTime? @map("expires_at")
   /// Provenance: e.g. ('usage-event', <UsageEvent.id>), ('admin', <userId>),
@@ -6963,7 +6963,7 @@ model MemoryNodePending {
 /// - Kept by triggers on `edges` (prisma/node-edge-mark-invariants.sql), so ONE mechanism covers every edge writer: the
 ///   edge doors, inline edges on node writes, the MCP edge tools, graph and Git sync, derived INCLUDE edges, a restore,
 ///   a node delete or move, a merge.
-/// - Counts only the node's OUTGOING edges held in the source node's own memory (the amalit-server#6049 gate): an incoming
+/// - Counts only the node's OUTGOING edges held in the source node's own memory (the hadron-server#6049 gate): an incoming
 ///   edge can be written from a memory the node's reader cannot read, and counting it would disclose that write
 ///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
 /// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
@@ -9234,7 +9234,7 @@ model HostWorkerAssignment {
 }
 
 /// One login of a model subscription account of a team App: the expiry its host reported, the account's owner and the
-/// warnings the platform has posted for it (amalit-server#6309, the draft rule hrn:node:hadronmemory.com:specs:cor:agt:140:06, Proposed). Kept in its own
+/// warnings the platform has posted for it (hadron-server#6309, the draft rule hrn:node:hadronmemory.com:specs:cor:agt:140:06, Proposed). Kept in its own
 /// record, not on an `account-usage` snapshot: each snapshot is a separate observation (hrn:node:hadronmemory.com:specs:cor:agt:140:01) and any writer of
 /// the usage memory could rewrite a value kept there.
 ///

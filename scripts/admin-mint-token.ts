@@ -1,7 +1,7 @@
 /**
  * Host-side bootstrap-token CLI (issue #300, Option 3; service users #5012).
  *
- * Mint the first `hdr_user_*` credential for a portal-less `amalit-server`
+ * Mint the first `hdr_user_*` credential for a portal-less `hadron-server`
  * directly against the database — no browser, no external IdP. After this,
  * `amalit auth token create` (hadron-cli#68) covers everything else.
  *

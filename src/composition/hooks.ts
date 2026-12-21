@@ -360,9 +360,9 @@ const teamRegisterAnswers: RegisterAnswers = Object.freeze<RegisterAnswers>({ op
 
 /**
  * `proj`'s five slots (`proj/needs.ts`), required: the steps of `team` that `proj`'s matcher tick and stall tick run,
- * each at its place in the pass (amalit-server#6887), `team`'s answers about stopped and held workers
- * (amalit-server#6889), what the alarm and availability doors ask of `team` (amalit-server#6888), and the register
- * answer of a task warning (amalit-server#6891). The test setup fills them under the same name
+ * each at its place in the pass (hadron-server#6887), `team`'s answers about stopped and held workers
+ * (hadron-server#6889), what the alarm and availability doors ask of `team` (hadron-server#6888), and the register
+ * answer of a task warning (hadron-server#6891). The test setup fills them under the same name
  * (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {

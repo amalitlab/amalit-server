@@ -1,5 +1,5 @@
 /**
- * amalit-server#7131: the five places in `platform` that announce the nodes a request used (`nodesUsed`, then a usage
+ * hadron-server#7131: the five places in `platform` that announce the nodes a request used (`nodesUsed`, then a usage
  * row each) had no test. Each test names one door, drains the usage writes and expects the usage row of the node the
  * door read or wrote, with its type and the caller. Removing the announcement at that door alone turns its test red.
  *

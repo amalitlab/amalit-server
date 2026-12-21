@@ -1,5 +1,5 @@
 /**
- * auth's type resolvers (amalit-server#6153, slice Y): the fields of auth's own types that need more than the default
+ * auth's type resolvers (hadron-server#6153, slice Y): the fields of auth's own types that need more than the default
  * read. Cut out of composition's resolvers.types.ts with no statement changed; the request context is auth's own
  * type (AuthRequest), which core's Context extends.
  *

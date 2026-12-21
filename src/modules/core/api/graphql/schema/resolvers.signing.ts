@@ -19,7 +19,7 @@ import { loadSignatureStatuses, type NodeSignatureStatusView, type SignatureView
 
 /**
  * #1632 / cor:dmo:130 (S2b-1) — signing requests and the signatureStatus
- * projection on GraphQL. Contract: amalit-server#1632 issuecomment-6148958707.
+ * projection on GraphQL. Contract: hadron-server#1632 issuecomment-6148958707.
  *
  * Who may do what (cor:dmo:130:02/:03):
  * - request a signature: any READER of the node, agents included, never a host key (#6256);

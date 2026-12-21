@@ -1,5 +1,5 @@
 /**
- * amalit-server#5020 (Billing A13), library and database level: a unit of AI spend names exactly one billable account, the
+ * hadron-server#5020 (Billing A13), library and database level: a unit of AI spend names exactly one billable account, the
  * owner of the work (hrn:node:hadronmemory.com:specs:cor:dmo:170:05). The account is an organization or a person, the
  * database refuses a unit naming both, an embedding unit is never debited, and an account merge moves the units billed to
  * the merged-away person to the survivor.

@@ -1,5 +1,5 @@
 /**
- * amalit-server#5695 — `App.keys` and `resolveUrn`'s `appkey` arm refuse an actor that carries an agent and no worker
+ * hadron-server#5695 — `App.keys` and `resolveUrn`'s `appkey` arm refuse an actor that carries an agent and no worker
  * (the shape a bound non-worker agent session publishes), as `appKeysPage` refuses it (`requireInstructedAct`). Whoever
  * manages the App manages its keys, and nobody else sees them (hrn:node:hadronmemory.com:specs:cor:dmo:050:05); the
  * only non-person arm is an instructed worker (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6), which this shape is

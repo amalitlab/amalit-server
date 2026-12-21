@@ -37,7 +37,7 @@ function deriveIdPseudonymKey(): Buffer {
  * parsed request bodies into error events. That includes bearer credentials,
  * encrypted-memory keys and GraphQL variables. An allow-list is intentional:
  * a deny-list silently becomes incomplete whenever a new credential header or
- * body field is introduced. See cor:sec:040:01 and amalit-server#1268.
+ * body field is introduced. See cor:sec:040:01 and hadron-server#1268.
  */
 export function scrubSentryEvent(event: ErrorEvent): ErrorEvent {
   scrubFreeformPayload(event);

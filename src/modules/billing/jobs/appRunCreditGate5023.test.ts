@@ -1,5 +1,5 @@
 /**
- * amalit-server#5023 (Billing A3): the credit gate (hrn:node:hadronmemory.com:specs:cor:acl:050:05). With debits and the gate
+ * hadron-server#5023 (Billing A3): the credit gate (hrn:node:hadronmemory.com:specs:cor:acl:050:05). With debits and the gate
  * switch on, platform-key work of an owner at zero credit is refused BEFORE it starts: at run launch (before any quota
  * counter moves), at each model hop (stored DENIED_CREDITS), and never for own-key work, a script hop, or work with no
  * billable account.

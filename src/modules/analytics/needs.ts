@@ -1,5 +1,5 @@
 /**
- * What `analytics` needs from the modules above it (#6153, slice 09 of the remainder epic, amalit-server#6873).
+ * What `analytics` needs from the modules above it (#6153, slice 09 of the remainder epic, hadron-server#6873).
  *
  * `analytics` records usage rows and imports no module above it. One column of a row is not its to decide:
  * `countsAsActivity` says whether the request counts as live activity of the session it is attributed to
@@ -11,7 +11,7 @@
  * |---|---|---|---|
  * | `requestCountsAsActivity` | Does a request attributed to this session count as its live activity, judged at this instant? | `platform` | `use` throws and the server does not start (`NeedsUnfilledError`) |
  *
- * **Why an empty slot refuses** (decided when the slot was proposed, amalit-server#6873, 2026-12-17). The answer
+ * **Why an empty slot refuses** (decided when the slot was proposed, hadron-server#6873, 2026-12-17). The answer
  * decides whether a session is live (cor:agt:020:03). A default of "does not count" would make a missed wiring
  * silent: every usage row would stop counting and sessions would lapse while their workers work. So a composition
  * that leaves the slot empty has not said who judges activity, and it does not start. No composition runs
@@ -28,7 +28,7 @@
  * `scripts/modules/check-slot-readers.mjs` names such a script before it is run.
  *
  * The ruling for this slot is the blanket one for slots that carry existing behaviour unchanged (question QOS of
- * the remainder epic amalit-server#6864, answered by Holger on 2026-12-16).
+ * the remainder epic hadron-server#6864, answered by Holger on 2026-12-16).
  */
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { NodeUser } from '../core/needs.js';

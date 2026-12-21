@@ -1,5 +1,5 @@
 /**
- * amalit-server#6057: the platform posts no worker-availability notices in the team chat. Every removed post (the
+ * hadron-server#6057: the platform posts no worker-availability notices in the team chat. Every removed post (the
  * dark-worker line, the host repair notices, the host sweep summary and the stall probe) went through
  * `postSystemNotice`, and the repair notices went out after the host's report had been answered. A runtime test that
  * reads the chat right after the call cannot see a post that is still pending (blind review of #6524). This guard

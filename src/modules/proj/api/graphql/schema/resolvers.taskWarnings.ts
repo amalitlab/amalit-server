@@ -322,7 +322,7 @@ export async function flushTaskWarningHistory(ctx: TaskWarningsContext, erroredP
  * deadline is checked between codes (the aggregate bound); a code not reached, or any failure, is `withheld`.
  * #3491 (ruling 0176): every system memory on the chains looked up (the Team Agent's and the caller Agent's) must be
  * readable by the CALLER under the canonical memory read gate, else `withheld`; `team`'s shared `answerWithLookup`
- * is the one gate, the same as for every action answer. amalit-server#6891: asked through `proj`'s slot
+ * is the one gate, the same as for every action answer. hadron-server#6891: asked through `proj`'s slot
  * `registerAnswers` (`proj/needs.ts`), which opens the one lookup of this read.
  */
 async function resolveRegistersIn(

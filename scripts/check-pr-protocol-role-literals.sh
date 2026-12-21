@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI gate (amalit-server#4921, run as a script by #5804): the PR protocol names no team role. Who may link a defect or
+# CI gate (hadron-server#4921, run as a script by #5804): the PR protocol names no team role. Who may link a defect or
 # withdraw a verdict is the App's role list (appProtocolRoleList), never a role name in code, comments or refusal text.
 #
 # Coverage is ONE file, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts. A word (case-insensitive) of `coordinator` or

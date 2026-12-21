@@ -1,5 +1,5 @@
 /**
- * amalit-server#6153: the schema text is in several files, and every schema check reads the list of them
+ * hadron-server#6153: the schema text is in several files, and every schema check reads the list of them
  * (scripts/sdl-part-files.mjs). A part that is not in the list is checked by nobody, so the list must name every
  * `typeDefs.ts` under an `api/graphql/schema` folder, and each must hold a `#graphql` literal.
  */

@@ -1,5 +1,5 @@
 /**
- * amalit-server#5454: the optional review P3s from #5441 (#5077 F3a-2, cor:dmo:050:12), per the CHECKED gate (T1, text and
+ * hadron-server#5454: the optional review P3s from #5441 (#5077 F3a-2, cor:dmo:050:12), per the CHECKED gate (T1, text and
  * tests only, no gate or refusal changes).
  *
  * - Items 1 and 2 (SDL text): `cancelAppRun`'s description states what a platform admin's masked cancel returns (register is

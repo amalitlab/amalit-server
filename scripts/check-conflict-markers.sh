@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI gate: no tracked file carries a committed conflict-marker line (amalit-server#5655; the
+# CI gate: no tracked file carries a committed conflict-marker line (hadron-server#5655; the
 # same gate as hadron-cli#3446, whose approved shape this copies). In the CLI a merge resolved by
 # hand once left one in help text, and build, test, lint and the help-inventory check all passed
 # (cli#3257). Nothing in this repository's CI greps for one either.

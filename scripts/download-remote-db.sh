@@ -2,8 +2,8 @@
 # Dump the Amalit DB from a remote host and restore it into a local DB.
 #
 # Usage:
-#   scripts/restore-db-from-remote.sh                          # alpha → amalit
-#   scripts/restore-db-from-remote.sh <ssh-host>               # <host> → amalit
+#   scripts/restore-db-from-remote.sh                          # alpha → hadron
+#   scripts/restore-db-from-remote.sh <ssh-host>               # <host> → hadron
 #   scripts/restore-db-from-remote.sh <ssh-host> <local-db>    # <host> → <local-db>
 #
 # The remote runs PG 17, so the local client tools must also be PG 17 — the

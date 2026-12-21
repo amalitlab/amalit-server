@@ -1,8 +1,8 @@
 # Finishing an OAuth login on a host with no browser
 
 Governing rule: `cor:aut:030:01`, "A code-entry completion for a host with no browser"
-(Decided by Holger 2026-11-25 on amalit-server#5125, built in the server by #5177). This page is
-the parameter documentation that rule lists as "Not built, stated" (amalit-server#5508).
+(Decided by Holger 2026-11-25 on hadron-server#5125, built in the server by #5177). This page is
+the parameter documentation that rule lists as "Not built, stated" (hadron-server#5508).
 
 ## The problem
 
@@ -49,7 +49,7 @@ When the approval will redirect to a loopback address (host `localhost`, an addr
 consent page shows one line under "Returns to:". It says what to do if the next page can't be
 reached: copy the full address from the address bar into the client if it asks for one, or, for the
 Amalit CLI, use `amalit auth login --no-browser`. The line is chosen from the registered redirect
-address alone, and the redirect, the code and its lifetime are unchanged (amalit-server#5508).
+address alone, and the redirect, the code and its lifetime are unchanged (hadron-server#5508).
 
 ## Clients
 
@@ -58,7 +58,7 @@ address alone, and the redirect, the code and its lifetime are unchanged (amalit
 | Amalit CLI (`amalit auth login`) | `http://127.0.0.1:<random port>/callback` | **Yes.** It sends it with `--no-browser`, and by itself when no browser can be opened (hadron-cli `internal/auth/code_entry.go`, `LoginOptions.CodeEntry` in `internal/auth/strategy.go`, built by hadron-cli#3191). | Run `amalit auth login --no-browser`, open the printed address on any device, type the code shown back into the terminal. |
 | Claude Code (remote MCP server, `claude mcp add --transport http …`) | `http://localhost:<random port>/callback` | **No.** Its documented OAuth settings are the metadata URL, scopes, client id and callback port; it adds no authorize parameters. | Paste the **full callback URL** from the browser's address bar into Claude Code's prompt, or run `claude mcp login <name>` (or `--no-browser`) in an interactive terminal, which prints the authorization address and asks for that URL. (Claude Code's MCP documentation, https://code.claude.com/docs/en/mcp, read 2026-11-29.) |
 
-The screenshot on amalit-server#5508 shows `localhost:<port>/callback?code=…` with a random port and
+The screenshot on hadron-server#5508 shows `localhost:<port>/callback?code=…` with a random port and
 names no client. That is Claude Code's documented form, not the Amalit CLI's (which uses
 `127.0.0.1`). It is therefore most likely Claude Code, and its user completes the login by pasting
 the address-bar URL into Claude Code, which the consent page's loopback line now says.

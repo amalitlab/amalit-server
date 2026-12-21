@@ -16,7 +16,7 @@
  * | `beforeMemoryReconfigured` | A memory is about to be given a Git mirror, or to be encrypted: does a module above hold it against that change? | `platform` (a memory that contains a question log) | **Refused.** The slot is required: the server does not start, and the two doors that ask throw. |
  * | `ownedNodeFamilies` | Which families of nodes do the modules above own, and what does each claim at `core`'s generic node doors? (see "Node families a module above owns" below) | `platform` (the boot-prompt family, the question family, the message family and the chat-root family, in that order) | **Refused.** The slot is required: the server does not start, and every generic node door that asks throws. |
  *
- * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of amalit-server#6273):
+ * **Why an empty slot refuses** (Holger, 2026-12-08, turn 137 of the discussion; the LOCAL review of hadron-server#6273):
  * `cor:dmo:140:04` refuses destroying a memory that holds a question log on every path, and no rule says a server
  * composed without `platform` cannot serve a database that holds one. An absent module must not mean an absent check.
  * So a composition that leaves this slot empty is not a server with nothing to protect; it is one that has not said

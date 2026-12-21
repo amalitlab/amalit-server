@@ -4,7 +4,7 @@
  *
  * Two readers list the tools for exactly these: the tool-surface golden
  * (`src/modules/platform/mcp/server.sharedToolShapes2260.test.ts`) and the surface export
- * (`scripts/modules/export-surface.ts`, amalit-server#6865). They share this one record so that the export cannot
+ * (`scripts/modules/export-surface.ts`, hadron-server#6865). They share this one record so that the export cannot
  * compare a different set of principals than the golden pins. A new kind of principal that changes registration is
  * added here, once.
  *

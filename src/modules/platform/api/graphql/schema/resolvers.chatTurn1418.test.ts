@@ -1,5 +1,5 @@
 /**
- * amalit-server#1418 — the server-owned chat turn and judge (`runChatTurn`, `judgeChatReply`).
+ * hadron-server#1418 — the server-owned chat turn and judge (`runChatTurn`, `judgeChatReply`).
  *
  * Holger's six rulings of 2026-11-11 (issue comment 6794472861) and the CHECKED body's A1-A10. Every model call here goes
  * to a fake provider (the `chatTurnDeps` seam): no real provider, no production data.

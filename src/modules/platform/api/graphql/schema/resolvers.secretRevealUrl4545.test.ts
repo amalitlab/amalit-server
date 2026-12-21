@@ -1,5 +1,5 @@
 /**
- * amalit-server#4545 (hrn:node:hadronmemory.com:specs:cor:sec:060:02) — SecretReadClient.revealUrl: the server-built link to the
+ * hadron-server#4545 (hrn:node:hadronmemory.com:specs:cor:sec:060:02) — SecretReadClient.revealUrl: the server-built link to the
  * person reveal page, mirroring GrantSigningRequest.ceremonyUrl. Red-first pins:
  *  1. a person holder reads the URL from one field: the server origin plus /secret-reveal/<clientId>;
  *  2. it widens nobody's reach: an outsider, an impersonation and a run still see no client; a worker session, an App key and

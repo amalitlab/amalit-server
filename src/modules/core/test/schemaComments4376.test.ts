@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 // #4376 / #4396: the comments of prisma/schema.prisma are documentation that nothing else checks.
 // Two rules keep them from drifting back:
 //   R1. every model and every enum has a `///` block directly above it (a declaration inserted between a block
-//       and its declaration silently takes the block; see amalit-server
+//       and its declaration silently takes the block; see hadron-server
 //       findings:schema-doc-comment-drifts-onto-inserted-declaration);
 //   R2. a spec citation in a `///` comment is the full node URN, never a bare `cor:` loc.
 

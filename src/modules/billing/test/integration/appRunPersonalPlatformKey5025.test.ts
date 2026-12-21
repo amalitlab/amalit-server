@@ -1,5 +1,5 @@
 /**
- * amalit-server#5025 (Billing A8): the platform's own AI provider key for a person with no organization, open ONLY while
+ * hadron-server#5025 (Billing A8): the platform's own AI provider key for a person with no organization, open ONLY while
  * charging and the credit gate are both on (`creditGateActive()`, src/lib/metering/gate.ts), so every such use is debited
  * to the person and gated on the person's balance (cor:dmo:050:10 as amended, cor:dmo:170:05, cor:acl:050:05).
  *

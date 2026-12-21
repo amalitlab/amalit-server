@@ -1,4 +1,4 @@
-/** amalit-server#7162 — how the GraphQL mounts are matched, for the request scope and for the large-body parser. */
+/** hadron-server#7162 — how the GraphQL mounts are matched, for the request scope and for the large-body parser. */
 import { describe, expect, it } from 'vitest';
 import { graphqlMountMatcher } from './requestMounts.js';
 

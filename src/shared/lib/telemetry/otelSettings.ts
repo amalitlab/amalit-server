@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the OpenTelemetry settings, read once at boot by src/composition/instrument.ts.
+ * hadron-server#7099 (slice 3a) — the OpenTelemetry settings, read once at boot by src/composition/instrument.ts.
  *
  * This file imports no OpenTelemetry package: it decides whether telemetry is on before anything of it is loaded.
  * A malformed value throws an error that names the variable and never echoes the value (the pattern of

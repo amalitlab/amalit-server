@@ -1,5 +1,5 @@
 /**
- * amalit-server#6208 (hardening from #6041): `build` and `push` refuse unless the checkout's fetch URL and push URL
+ * hadron-server#6208 (hardening from #6041): `build` and `push` refuse unless the checkout's fetch URL and push URL
  * (`git remote get-url --all origin`, with and without `--push`) all name the batch repository.
  *
  * Refusals run REAL git against checkouts whose `origin` is set to the URL under test; nothing is fetched, because a

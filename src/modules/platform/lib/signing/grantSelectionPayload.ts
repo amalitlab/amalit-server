@@ -25,7 +25,7 @@ export type GrantSelectionPayloadVersion = typeof GRANT_SELECTION_PAYLOAD_V1;
 /** The selection payload version new selection requests pin. */
 export const CURRENT_GRANT_SELECTION_PAYLOAD_VERSION: GrantSelectionPayloadVersion = GRANT_SELECTION_PAYLOAD_V1;
 
-/** The most grants one selection holds (cor:acl:140:09; Decided, Holger, 2026-11-24, amalit-server#5001). */
+/** The most grants one selection holds (cor:acl:140:09; Decided, Holger, 2026-11-24, hadron-server#5001). */
 export const GRANT_SELECTION_CAP = 25;
 
 export interface GrantSelectionItem {

@@ -1,5 +1,5 @@
 /**
- * amalit-server#7098 — the `job.pass` line and its steps, `jobStep` as a pass-through outside a pass, the
+ * hadron-server#7098 — the `job.pass` line and its steps, `jobStep` as a pass-through outside a pass, the
  * `HADRON_LOG_DETAIL` switch, and the `process.minute` line. #7184: the pins the #7098 seats asked for.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';

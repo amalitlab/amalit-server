@@ -29,7 +29,7 @@ export const DEFAULT_MAX_INFLIGHT_PER_PRINCIPAL = 50;
 export const MAX_INFLIGHT_CEILING = 100_000;
 /** #6356: how long a tool call may hold its slot before it is abandoned. */
 export const CALL_DEADLINE_ENV = 'MCP_CALL_DEADLINE_MS';
-/** A chosen starting value: no amalit tool waits on purpose, so two minutes is far past any answer that is coming. */
+/** A chosen starting value: no hadron tool waits on purpose, so two minutes is far past any answer that is coming. */
 export const DEFAULT_CALL_DEADLINE_MS = 120_000;
 export const CALL_DEADLINE_CEILING_MS = 3_600_000;
 

@@ -355,7 +355,7 @@ describe('#1329 a failure while judging readability', () => {
 
 /**
  * Xan's ruling 6661007376, option (a). The MCP read gate and GraphQL's disagree for
- * user-backed principals (amalit-server#3519). On MCP, READABLE promises that
+ * user-backed principals (hadron-server#3519). On MCP, READABLE promises that
  * hadron_get_node loads the task, so the MCP gate decides there; GraphQL keeps its
  * own gate. The memory here: a holding the writer created, in an App they aren't in.
  */

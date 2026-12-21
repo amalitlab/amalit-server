@@ -19,7 +19,7 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 useTeamEventHorizonTimeout();
 /**
  * #5804: the role check's one read (`workerHasRole`: `worker.findFirst` selecting only `role`), seen on the caller's
- * own client, so a pin can tell whether it ran and for which worker and App. amalit-server#6891: the check is `proj`'s
+ * own client, so a pin can tell whether it ran and for which worker and App. hadron-server#6891: the check is `proj`'s
  * file now, and this replaces no file: the door runs on `watched`, and its transaction carries the extension.
  */
 const roleReads: unknown[] = [];

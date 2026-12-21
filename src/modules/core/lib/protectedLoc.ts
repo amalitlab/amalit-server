@@ -20,7 +20,7 @@
  *
  * A Channel row declares an address (`chats:team`) whose subtree is written by
  * ONE owning operation (`createTeamChatMessage` and its Channel-addressed
- * successors) and by nothing else — that is amalit-server#1047's closure: the
+ * successors) and by nothing else — that is hadron-server#1047's closure: the
  * team chat's guarantees (atomic seq, derived authorship, write-time mentions)
  * were enforced by one write path while the loc stayed writable by several,
  * so authorship was forgeable and not tamper-evident.

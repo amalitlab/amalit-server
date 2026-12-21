@@ -1,4 +1,4 @@
-/** amalit-server#7162 — the schema-root guard of `rootFieldNames` (the request line names only fields the schema has). */
+/** hadron-server#7162 — the schema-root guard of `rootFieldNames` (the request line names only fields the schema has). */
 import { describe, expect, it } from 'vitest';
 import { buildSchema, parse, type OperationDefinitionNode } from 'graphql';
 import { newWorkScope, runInWorkScope } from '../../../shared/lib/telemetry/workScope.js';

@@ -1,5 +1,5 @@
 /**
- * RED-FIRST pins for amalit-server#2610 — `emitEventCodeUrnV2` in src/lib/urnEmit.ts
+ * RED-FIRST pins for hadron-server#2610 — `emitEventCodeUrnV2` in src/lib/urnEmit.ts
  * (Vera's Proposed cor:urn:010:01 amendment, issue comment 6447611964; the attach's
  * emit bullet: `emitEventCodeUrnV2(agentBareUrn, code)`, code validated against the slug
  * charset and 64 characters — an invalid code emits nothing and is refused).

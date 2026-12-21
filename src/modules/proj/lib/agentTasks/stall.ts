@@ -1252,7 +1252,7 @@ export async function alarmEpisodeEnds(
 }
 
 /**
- * #3934 (cor:agt:050:20, V77; gate disposition on amalit-server#3939) — record, once, the end of each alarm's escalation.
+ * #3934 (cor:agt:050:20, V77; gate disposition on hadron-server#3939) — record, once, the end of each alarm's escalation.
  * A read never works an end out: it takes the recorded one (`alarm_escalation_ends`) and the acknowledgement. This pass
  * is the writer: for every unacknowledged alarm with no record it asks the shared answer ({@link alarmEpisodeEnds}) and
  * writes the end it gives, the earliest the available history supports, for any kind of alarm. An alarm still in effect

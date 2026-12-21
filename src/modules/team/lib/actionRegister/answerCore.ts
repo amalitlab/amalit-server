@@ -28,7 +28,7 @@ export async function answerWithLookup(lookup: RegisterLookup, c: Context, code:
 }
 
 /**
- * amalit-server#6891 (slice 27 of #6864): the register answers of ONE bounded read, for a caller below `team` (`proj`'s
+ * hadron-server#6891 (slice 27 of #6864): the register answers of ONE bounded read, for a caller below `team` (`proj`'s
  * task warnings, through its slot `registerAnswers`). It opens one {@link RegisterLookup} on the read's transaction,
  * gated as the caller `c` (never an ungated worker lookup), and answers each code through {@link answerWithLookup}, the
  * one gate. `teamMemoryHint` is the App's team memory when the caller already knows it (null: it has none); `teamMemory`

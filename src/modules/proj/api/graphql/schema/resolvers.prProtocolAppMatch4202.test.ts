@@ -1,5 +1,5 @@
 /**
- * #4202 (§10 P2 on amalit-server#4212, Rook; folded in by Peter's ruling, team chat #111177) — the PR-protocol reads
+ * #4202 (§10 P2 on hadron-server#4212, Rook; folded in by Peter's ruling, team chat #111177) — the PR-protocol reads
  * count an event for a task only when the task is in the EVENT's App (hrn:node:hadronmemory.com:specs:cor:agt:050:01,
  * :21, :28). `agent_team_events.task_id` has no foreign key, so a legacy or hand-made row of another App can name this
  * App's build or seat task. No write path makes one; the reads must count it for nothing: it freezes no head, sets no

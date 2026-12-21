@@ -15,7 +15,7 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { requestReadCachesPlugin } from '../api/graphql/requestReadCachesPlugin.js';
 import { NODE_GET, NODE_ID, RAW_KEY, addAppOnlyNode, addComments, addDeepNode, addEdges, appOnly, seedNodeGet } from './nodeGetStatements7053.fixture.js';
 
-/** The bound for the whole read (amalit-server#7053). */
+/** The bound for the whole read (hadron-server#7053). */
 const MAX_STATEMENTS = 210;
 /** Outside authentication and transactions: what reading a row once per query can reach. */
 const MAX_OUTSIDE_TRANSACTIONS = 80;

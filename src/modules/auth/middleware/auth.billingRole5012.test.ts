@@ -1,5 +1,5 @@
 /**
- * amalit-server#5012 (Billing A5), pin R3: the auth middleware carries a stored
+ * hadron-server#5012 (Billing A5), pin R3: the auth middleware carries a stored
  * BILLING role into the request context on every path that reads `User.roles`
  * (an `hdr_user_` key, a sign-in JWT, and `getCurrentUserRoles`, the per-request
  * refresh of a long-lived MCP transport), and its allowed set is the generated

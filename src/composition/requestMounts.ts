@@ -1,5 +1,5 @@
 /**
- * amalit-server#7162 — how the server matches a GraphQL mount, in one place, for the request scope of the request line
+ * hadron-server#7162 — how the server matches a GraphQL mount, in one place, for the request scope of the request line
  * (#7097) and for the large-body parser.
  *
  * Express serves `app.use('/graphql', …)` for `/graphql`, for any case of it, with or without a trailing slash and for

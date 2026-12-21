@@ -1,5 +1,5 @@
 /**
- * The format of a host's id (amalit-server#6884, slice 20 of #6153: moved down from
+ * The format of a host's id (hadron-server#6884, slice 20 of #6153: moved down from
  * `team/lib/hostOperations/types.ts`, which re-exports it).
  *
  * A format belongs to the lowest module that reads it: `platform` checks it when a person grants an App key the

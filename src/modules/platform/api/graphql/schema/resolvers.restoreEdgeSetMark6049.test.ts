@@ -1,5 +1,5 @@
 /**
- * amalit-server#6049: an Agent system-memory restore (`restoreRevision`) rewrites the memory's edges, so it advances the
+ * hadron-server#6049: an Agent system-memory restore (`restoreRevision`) rewrites the memory's edges, so it advances the
  * edge-set freshness marker of each node whose outgoing edges it rewrites (cor:dmo:060:04: "a different record", but it
  * still changes the edge set).
  */

@@ -418,7 +418,7 @@ platformNeeds.provide('modelGroups', 'proj', async () => {
   return Object.freeze({ effectiveModelGroups: m.effectiveModelGroups, matchingModelGroupNames: m.matchingModelGroupNames });
 });
 
-// `proj`'s two slots (`proj/needs.ts`, amalit-server#6887), the same way: `team`'s steps of the matcher tick and the
+// `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
 // stall tick, its own functions, loaded on the call, so a test that mocks one of `team`'s files gets its mock.
 projNeeds.provide('matcherTickSteps', 'team', async () => {
   const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
@@ -446,7 +446,7 @@ projNeeds.provide('stallTickSteps', 'team', async () => {
     sweepUnreportedHostOperations: settle.sweepUnreportedHostOperations, sweepContextResets: contextReset.sweepContextResets,
   });
 });
-// `proj`'s slot `stoppedAndHeld` (amalit-server#6889), the same way: `team`'s own functions and values, loaded on the call.
+// `proj`'s slot `stoppedAndHeld` (hadron-server#6889), the same way: `team`'s own functions and values, loaded on the call.
 projNeeds.provide('stoppedAndHeld', 'team', async () => {
   const state = await import('../../modules/team/lib/stopSignals/state.js');
   const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
@@ -460,7 +460,7 @@ projNeeds.provide('stoppedAndHeld', 'team', async () => {
     loadLaunchable: hosts.loadLaunchable, loadPendingReasons: checkPending.loadPendingReasons, exemptPending: darkWorker.EXEMPT_PENDING,
   });
 });
-// `proj`'s slot `alarmDoors` (amalit-server#6888), the same way: `team`'s own functions, loaded on the call.
+// `proj`'s slot `alarmDoors` (hadron-server#6888), the same way: `team`'s own functions, loaded on the call.
 projNeeds.provide('alarmDoors', 'team', async () => {
   const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
   const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
@@ -470,7 +470,7 @@ projNeeds.provide('alarmDoors', 'team', async () => {
     holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
   });
 });
-// `proj`'s slot `registerAnswers` (amalit-server#6891), the same way: `team`'s own function, loaded on the call.
+// `proj`'s slot `registerAnswers` (hadron-server#6891), the same way: `team`'s own function, loaded on the call.
 projNeeds.provide('registerAnswers', 'team', async () => {
   const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
   return Object.freeze<RegisterAnswers>({ openRegisterAnswers: answerCore.openRegisterAnswers });

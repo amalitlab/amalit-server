@@ -1,5 +1,5 @@
 /**
- * amalit-server#7097 — one log line per GraphQL request and per MCP tool call, on the real server over HTTP.
+ * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, on the real server over HTTP.
  *
  * Lines are read from the logger itself (redirectLogOutput), and matched to a request by the `X-Request-Id` the server
  * minted for it. Each pin plants what must never reach a line, proves it reached the server, and then looks for it in

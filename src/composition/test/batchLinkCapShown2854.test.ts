@@ -1,5 +1,5 @@
 /**
- * amalit-server#2854 (cor:api:040:02, cor:api:140:03): the links `hadron_get_nodes` counts against its cap are the links it
+ * hadron-server#2854 (cor:api:040:02, cor:api:140:03): the links `hadron_get_nodes` counts against its cap are the links it
  * SHOWS, for the two shapes a stored-edge fixture does not reach.
  *  - An inherited node (#1885): its edges come through the child it is read through. Links into a memory the caller cannot
  *    read are neither shown nor counted, so the cap refusal says nothing of them; readable ones are counted and refuse.

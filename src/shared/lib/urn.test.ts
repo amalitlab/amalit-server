@@ -919,7 +919,7 @@ describe('parseFor — per-row gate dispatch (FR-032)', () => {
 // canonicalizing to `urn:agent:micromentor.org::coding-agent`. The fix
 // skips index 0; the first-segment-must-be-one-atom validator now
 // catches this. Same bug existed in this parser (the code was ported
-// across amalit-server / hadron-portal / hadron-client); this regression
+// across hadron-server / hadron-portal / hadron-client); this regression
 // test locks the fix here.
 describe('parseUrn — type-markers are NOT stripped from the org segment (index 0)', () => {
   it('rejects urn:agent:app:org::slug as invalid-segment-shape (not silently canonicalized)', () => {

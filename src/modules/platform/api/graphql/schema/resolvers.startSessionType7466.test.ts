@@ -1,5 +1,5 @@
 /**
- * amalit-server#7466: `SessionInput.type` is a `String` on the wire and a `SessionType` in the database. A value that is
+ * hadron-server#7466: `SessionInput.type` is a `String` on the wire and a `SessionType` in the database. A value that is
  * not one of the four reached Prisma and came back as INTERNAL_SERVER_ERROR. A client's bad value is its typed
  * refusal (cor:api:140:01): BAD_USER_INPUT naming the four allowed values, judged before any write, and never
  * repeating the value sent (#5225). Omitted or null still means DEVELOPER; the SDL type stays `String`.

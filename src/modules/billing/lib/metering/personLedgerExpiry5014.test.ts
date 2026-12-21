@@ -1,5 +1,5 @@
 /**
- * amalit-server#5014 (Billing A6), pin 15: grant expiry (#5011, A4; hrn:node:hadronmemory.com:specs:cor:dmo:170:10) works for a
+ * hadron-server#5014 (Billing A6), pin 15: grant expiry (#5011, A4; hrn:node:hadronmemory.com:specs:cor:dmo:170:10) works for a
  * person's ledger exactly as for an organization's. A4 refused a person owner "until A6" (`ownerOrganizationId` threw); this slice
  * removes that refusal and adapts the probe, the replay window, the settlement writer and the hourly job's owner search.
  */

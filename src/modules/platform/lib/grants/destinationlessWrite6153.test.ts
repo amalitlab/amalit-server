@@ -1,5 +1,5 @@
 /**
- * #6153 follow-up (SECURITY's P3 on amalit-server#6347): the write gate asks an App's `memory.write` grant only for a write that
+ * #6153 follow-up (SECURITY's P3 on hadron-server#6347): the write gate asks an App's `memory.write` grant only for a write that
  * names its DESTINATION. `canWriteToMemory` (core/mcp/access-control.ts) reaches `userlessRunHoldsMemoryWriteGrant` behind
  * `opts.destination &&`; a write that names no destination must not be admitted by a grant, even one covering the whole memory,
  * and must be REFUSED, not thrown. This file pins the GATE only: it calls `canWriteToMemory` with and without a destination, and

@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the Sentry isolation test: with OpenTelemetry on, Sentry is never weakened.
+ * hadron-server#7099 (slice 3a) — the Sentry isolation test: with OpenTelemetry on, Sentry is never weakened.
  *
  * The process boots as production does: instrument.ts starts our telemetry (its real OTLP proto exporter, pointed at a
  * loopback collector, with the backend key in OTEL_EXPORTER_OTLP_HEADERS) and then initialises Sentry with its own
@@ -7,7 +7,7 @@
  *
  * (a) an unexpected GraphQL fault is still captured and sent, with its request-scoped data intact: two concurrent
  *     requests each set a tag and a breadcrumb on their isolation scope, and each event carries its own only;
- * (b) the collector receives only our spans (scope `amalit-server`, the request lines' names), none of Sentry's or a
+ * (b) the collector receives only our spans (scope `hadron-server`, the request lines' names), none of Sentry's or a
  *     library's;
  * (c) Sentry's envelopes hold no span or transaction at all (its tracing is null) and none of our trace ids.
  */

@@ -1,5 +1,5 @@
 /**
- * amalit-server#7099 (slice 3a) — the OpenTelemetry bootstrap in instrument.ts: nothing of it is imported unless an
+ * hadron-server#7099 (slice 3a) — the OpenTelemetry bootstrap in instrument.ts: nothing of it is imported unless an
  * endpoint is set and the SDK is not disabled; a malformed setting refuses boot without echoing its value; the boot
  * line says on or off and the ratio, never the endpoint or the headers; and a failure to start leaves Sentry as it was.
  */

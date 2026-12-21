@@ -1,5 +1,5 @@
 /**
- * amalit-server#2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05, cor:api:120:04, cor:agt:050:21): cursor paging on
+ * hadron-server#2753 (hrn:node:hadronmemory.com:specs:cor:api:120:05, cor:api:120:04, cor:agt:050:21): cursor paging on
  * agentTasksPage. Red-first pins, one per acceptance line of the issue's "Body revised 2026-12-15":
  *  1. A cursor walk covers every task once in the offset order; nextCursor is null exactly at the end; total stays whole.
  *  2. after + offset is BAD_USER_INPUT, and so is after with a limit of 0 or less, before the App read gate.

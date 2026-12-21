@@ -1,5 +1,5 @@
 /**
- * amalit-server#6049 — a node's edge-set freshness marker (`node_edge_marks`, kept by the triggers in
+ * hadron-server#6049 — a node's edge-set freshness marker (`node_edge_marks`, kept by the triggers in
  * prisma/node-edge-mark-invariants.sql).
  *
  * Contract (the #6049 gate, amended for `removeEdge` in chat #174715):

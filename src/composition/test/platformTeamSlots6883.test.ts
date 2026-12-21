@@ -1,5 +1,5 @@
 /**
- * amalit-server#6883, part B (#6153, slice 19): a session start and a worker write reach `team`'s stop signals,
+ * hadron-server#6883, part B (#6153, slice 19): a session start and a worker write reach `team`'s stop signals,
  * context resets, launch grants, tickers, role repositories and terminal view through six slots of `platform`
  * (`platform/needs.ts`, "The six slots of `team`"), and `platform`'s two resolver files no longer import `team`.
  *
@@ -83,7 +83,7 @@ describe("platform's six slots of team (hadron-server#6883)", () => {
         const record = await asked(slot as TeamSlot);
         expect(Object.keys(record).sort(), slot).toEqual(Object.keys(own).sort());
         for (const [member, fn] of Object.entries(own)) expect(record[member], `${slot}.${member}`).toBe(fn);
-        // Every caller is handed the same record, so none may change it (amalit-server#7130, blind review F10).
+        // Every caller is handed the same record, so none may change it (hadron-server#7130, blind review F10).
         expect(Object.isFrozen(record), `${slot} is frozen`).toBe(true);
       }
       expect(Object.isFrozen(await platformNeeds.use('workerTerminal')())).toBe(true);
@@ -247,7 +247,7 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       // The four refusal classes and the two views of a reasons list, read where they are used.
       [WORKER]: ['generatedTickers'],
     });
-    // amalit-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
+    // hadron-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
     expect(importers.sort()).toEqual([SESSION, WORKER, 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts'].sort());
   });
 

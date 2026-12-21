@@ -4,7 +4,7 @@
  * of the repository (source, scripts, docs, SQL, GraphQL, JSON; the extensions below) may quote the old binary followed by
  * a CLI command. The scan reads the whole repository, not `src/` alone.
  *
- * What does not match, by construction: `[amalit chat]` (the chat line prefix, cor:agt:080:26), the `hadron_*` MCP tool
+ * What does not match, by construction: `[hadron chat]` (the chat line prefix, cor:agt:080:26), the `hadron_*` MCP tool
  * names (cor:api:020:01), `hrn:` and `hadronmemory.com` (cor:urn:010:01), `x-hadron-memory-keys` and a slash command such
  * as Slack's `/hadron find`: the lookbehind skips a name that continues a path, a word, a bracket, a dot or a dash.
  * Flag-first forms (the old binary, then `--server <url>`, then the command) match too.

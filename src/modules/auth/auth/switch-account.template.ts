@@ -1,5 +1,5 @@
 /**
- * amalit-server#6772 — the pages of the consent screen's "Switch account" control.
+ * hadron-server#6772 — the pages of the consent screen's "Switch account" control.
  *
  * - `SWITCH_CHOICE_TEMPLATE`: the answer to `POST /oauth/authorize/switch`, after the browser's `hadron_token` is
  *   cleared. It offers every configured provider and email, even when the request named a provider or is for `/mcp`,

@@ -3,7 +3,7 @@ import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
 /**
- * Field-level user-visibility rules — amalit-server#384.
+ * Field-level user-visibility rules — hadron-server#384.
  * Spec: cor:acl:070:01 (field-visibility matrix), cor:acl:070:02 (discovery).
  *
  * What fields of a *target* user a *viewer* may see depends on their

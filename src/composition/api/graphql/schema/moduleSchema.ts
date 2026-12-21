@@ -1,5 +1,5 @@
 /**
- * A module's own schema, as its endpoint serves it (amalit-server#6153, slice Y; decisions D15 and D15a): the schema
+ * A module's own schema, as its endpoint serves it (hadron-server#6153, slice Y; decisions D15 and D15a): the schema
  * base (the scalars), the bare root types its part extends, and the module's part of the schema text from its
  * manifest; with the resolvers of that part and the scalar's implementation.
  *

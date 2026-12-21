@@ -1,4 +1,4 @@
-# Local and QA object store: replacement comparison (amalit-server#5167, step 1)
+# Local and QA object store: replacement comparison (hadron-server#5167, step 1)
 
 For Holger to decide from. **Nothing is chosen.** Step 2 (the swap) waits on that choice.
 Probed 2026-11-28 from a host with no Docker, so **no candidate was run against our client**.

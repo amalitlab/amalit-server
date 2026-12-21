@@ -1,6 +1,6 @@
 /**
  * What a session start and a worker write ask of the module above, through `platform`'s slots (`../needs.ts`, "The
- * six slots of `team`"; amalit-server#6883).
+ * six slots of `team`"; hadron-server#6883).
  *
  * Each call here has the name and the arguments of the function that answers it, so the resolvers call it exactly as
  * they called `team`'s function before the slot: the same client, the same place in the transaction, the same lock

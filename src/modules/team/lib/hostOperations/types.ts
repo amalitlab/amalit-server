@@ -37,9 +37,9 @@ export const isHostCapability = (v: unknown): v is HostCapability =>
 export const HOST_OPERATION_STATUSES = ['issued', 'collected', 'succeeded', 'failed'] as const;
 export type HostOperationStatus = (typeof HOST_OPERATION_STATUSES)[number];
 
-/** A name argument. Same shape as `host_operation_token_ok` in prisma/agent-task-matching-invariants.sql. The format is `platform`'s (`platform/lib/hostToken.ts`, amalit-server#6882). */
+/** A name argument. Same shape as `host_operation_token_ok` in prisma/agent-task-matching-invariants.sql. The format is `platform`'s (`platform/lib/hostToken.ts`, hadron-server#6882). */
 export { HOST_TOKEN_PATTERN, isHostToken } from '../../../platform/lib/hostToken.js';
-/** A host's id within its App (cor:agt:070:04). The format is `platform`'s (`platform/lib/hostId.ts`, amalit-server#6884). */
+/** A host's id within its App (cor:agt:070:04). The format is `platform`'s (`platform/lib/hostId.ts`, hadron-server#6884). */
 export { HOST_ID_PATTERN } from '../../../platform/lib/hostId.js';
 /** An id argument (a worker, session, event or task id). */
 export const HOST_ID_ARG_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;

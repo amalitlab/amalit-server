@@ -87,7 +87,7 @@ export function splitNodeUrnTolerant(
  * A fragment names a resource OF the node. Until a surface can act on that
  * resource, the honest answer is to refuse and say which is which — never to
  * act on the parent because it is the nearest thing we can find
- * (amalit-server#994, whose whole subject is silently resolving to the parent).
+ * (hadron-server#994, whose whole subject is silently resolving to the parent).
  */
 export function nodeFragmentRefusal(input: string, fragment?: string): string | null {
   if (!fragment) return null;

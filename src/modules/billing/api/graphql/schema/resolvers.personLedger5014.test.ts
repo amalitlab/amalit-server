@@ -1,5 +1,5 @@
 /**
- * amalit-server#5014 (Billing A6): a person has a credit ledger.
+ * hadron-server#5014 (Billing A6): a person has a credit ledger.
  *
  * An entry names exactly one owner, an organization or a person (hrn:node:hadronmemory.com:specs:cor:dmo:170:01);
  * `creditBalance`, `creditLedgerEntries`, `grantCredits` and `adjustCredits` take `userRef` beside `orgRef`. A person

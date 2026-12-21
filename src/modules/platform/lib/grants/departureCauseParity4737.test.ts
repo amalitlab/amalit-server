@@ -1,5 +1,5 @@
 /**
- * #4737 (follow-up of #4180 / amalit-server#4706, Antonio's BLIND delta P2-1 and P2-2, Rodolfo's §10 note): the departure cause list
+ * #4737 (follow-up of #4180 / hadron-server#4706, Antonio's BLIND delta P2-1 and P2-2, Rodolfo's §10 note): the departure cause list
  * is kept by hand in several places, and the database's cause check ends in `ELSE TRUE`, so a code added to one list and not another
  * would pass silently. These pins read the LIVE database (the CHECK and the functions as applied, not the source file) and the SDL,
  * and assert one set:

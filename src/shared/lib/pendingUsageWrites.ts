@@ -1,5 +1,5 @@
 /**
- * The wait for usage writes in flight (#1189; moved here by #6153 slice 09, amalit-server#6873).
+ * The wait for usage writes in flight (#1189; moved here by #6153 slice 09, hadron-server#6873).
  *
  * A usage row is written off the request path and never awaited, by `analytics`' recorder and by the few rows
  * `platform` and the composition write themselves. A test boundary must still be able to wait for them before it

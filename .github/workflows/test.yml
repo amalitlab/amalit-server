@@ -75,7 +75,7 @@ jobs:
         env:
           # #6684: the `vitest list --changed` child (scripts/ci/unit-test-scope.mjs, inherits this env) walks the
           # dependency graph and runs out of Node's default heap (about 2 GB on the private mirror's runners,
-          # amalit-server-private run 49516630709: V8 OOM before any test ran). Measured 2026-12-15 at 1146d61c1e
+          # hadron-server-private run 49516630709: V8 OOM before any test ran). Measured 2026-12-15 at 1146d61c1e
           # (`vitest list --filesOnly --changed HEAD~1 --json`): 4096 MB passes (87 s), 2048 MB and 1536 MB
           # fail with heap out of memory. Same class as #5685 (tsc.yml, scripts/ step).
           NODE_OPTIONS: --max-old-space-size=4096

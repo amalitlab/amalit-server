@@ -1,5 +1,5 @@
 /**
- * amalit-server#6049 (gate amended for removeEdge, chat #174715): MCP parity for the edge-set freshness marker. The three edge
+ * hadron-server#6049 (gate amended for removeEdge, chat #174715): MCP parity for the edge-set freshness marker. The three edge
  * tools return the marker their own transaction left (`Source edge set: N`), the node read carries it (`Edge set: N`), and the
  * inline edges of `hadron_update_node` advance it like every other writer.
  */

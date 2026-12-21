@@ -1,5 +1,5 @@
 /**
- * amalit-server#46 seam A: the read/URN/edge helpers moved out of src/mcp/server.ts into purpose-named modules
+ * hadron-server#46 seam A: the read/URN/edge helpers moved out of src/mcp/server.ts into purpose-named modules
  * (urnResolution.ts, edgeWriters.ts, readProjection.ts), unchanged.
  *
  * Pinned here:

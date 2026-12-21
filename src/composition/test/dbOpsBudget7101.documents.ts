@@ -1,5 +1,5 @@
 /**
- * amalit-server#7101 — the GraphQL documents of the common requests, copied verbatim (comments dropped) from hadron-cli main
+ * hadron-server#7101 — the GraphQL documents of the common requests, copied verbatim (comments dropped) from hadron-cli main
  * 80d867254 (internal/api/queries/*.graphql), each with the fragments it spreads. The node read's five requests come from
  * nodeGetStatements7053.fixture.ts. Refresh a document here when the CLI changes the one it sends.
  */

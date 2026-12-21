@@ -1,5 +1,5 @@
 /**
- * amalit-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Edge case "An entry is never written for a deleted owner",
+ * hadron-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Edge case "An entry is never written for a deleted owner",
  * Decided, Holger 2026-11-27): an append (a debit, a grant, an adjustment, a period grant, an expiry settlement) that finds
  * its owner deleted when it commits is refused and writes nothing, and the usage behind a debit stays recorded. The owner is
  * judged under a lock the deletion also takes, so an append that waited for a deletion sees it. In the other order, an append

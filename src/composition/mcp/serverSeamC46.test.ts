@@ -1,5 +1,5 @@
 /**
- * amalit-server#46 seam C: the MCP transport and session registry moved out of src/mcp/server.ts into
+ * hadron-server#46 seam C: the MCP transport and session registry moved out of src/mcp/server.ts into
  * transportRegistry.ts, unchanged.
  *
  * Pinned here:

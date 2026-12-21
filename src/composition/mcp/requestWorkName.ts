@@ -5,7 +5,7 @@ import { log } from '../../shared/lib/log/index.js';
 import { addRefusedChild, noteCaller, rootWorkScope, type WorkScope } from '../../shared/lib/telemetry/workScope.js';
 
 /**
- * amalit-server#7097 — the name of an MCP request's line when it called no tool (a tool call names its own line in the
+ * hadron-server#7097 — the name of an MCP request's line when it called no tool (a tool call names its own line in the
  * `tools/call` wrapper of server.ts). The JSON-RPC method only when it is one of the protocol's own methods: a client
  * chooses the method string, so anything else is `other`, and a batch is `batch`. DELETE closes a session.
  */

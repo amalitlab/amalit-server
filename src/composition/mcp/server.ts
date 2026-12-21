@@ -2175,7 +2175,7 @@ export function createMcpServerInstance(
 
       // #187 / #190 — include the bound deployment URL + server version
       // in the success message so an agent (or a transcript reader) can
-      // notice they've reached the wrong amalit-server when two
+      // notice they've reached the wrong hadron-server when two
       // namespaces (`mcp__hadron__*` vs `mcp__claude_ai_Hadron__*`) are
       // bound to different deployments. Cheap to surface, hard to
       // ignore in transcripts. Full diagnostic dump lives on
@@ -2306,7 +2306,7 @@ export function createMcpServerInstance(
 
   // ── hadron_server_info ────────────────────────────────────────────────────────
   //
-  // #187 / #190 — exposes the bound deployment URL + amalit-server
+  // #187 / #190 — exposes the bound deployment URL + hadron-server
   // version so an agent can answer "which server am I talking to?"
   // without needing to issue any other tool calls. Doesn't require an
   // active App, doesn't require an active memory, doesn't even require
@@ -3800,7 +3800,7 @@ export function createMcpServerInstance(
       // urn-lib-js 0.0.15 bump the fragment stayed glued to the loc, so such a
       // read simply missed. Now it decomposes, and returning the parent's
       // projection with no word said would answer a question the caller did not
-      // ask — the amalit-server#994 harm (resolving to the parent) arriving on
+      // ask — the hadron-server#994 harm (resolving to the parent) arriving on
       // a read surface. This tool has no data view, so it serves the node and
       // SAYS which resource that is; `resolveUrn` tags its result the same way.
       // No notice when the LITERAL row matched: nothing was resolved away, the

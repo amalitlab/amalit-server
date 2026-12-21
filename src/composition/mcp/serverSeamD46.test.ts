@@ -1,5 +1,5 @@
 /**
- * amalit-server#46 seam D: the MCP input shapes (SHAPE_HADRON_*) and their shared constants moved out of
+ * hadron-server#46 seam D: the MCP input shapes (SHAPE_HADRON_*) and their shared constants moved out of
  * src/composition/mcp/toolShapes.ts to sit beside their tools, one file per owning module, unchanged.
  *
  * Pinned here:

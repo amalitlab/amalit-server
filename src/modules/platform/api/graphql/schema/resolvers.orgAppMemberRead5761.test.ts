@@ -466,7 +466,7 @@ describe('#5761 SEC10 P2-1: a deleted organization\'s App is refused to its memb
       const strangers = await surfaces(stranger.id);
       if (who() === boss) {
         // App.properties also admits whoever manages the App (managesApp), whose owner-role arm predates #5761 and does not
-        // test a live organization: amalit-server#5978. Every surface of this PR's member arm is pinned; that one is not.
+        // test a live organization: hadron-server#5978. Every surface of this PR's member arm is pinned; that one is not.
         const { properties: _theirs, ...rest } = theirs;
         const { properties: _strangers, ...strangerRest } = strangers;
         expect(rest).toEqual(strangerRest);

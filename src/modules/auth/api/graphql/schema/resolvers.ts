@@ -1,5 +1,5 @@
 /**
- * auth's resolver map (amalit-server#6153, slice Y): the resolvers of auth's part of the schema text
+ * auth's resolver map (hadron-server#6153, slice Y): the resolvers of auth's part of the schema text
  * (./typeDefs.ts) and of nothing else. Its manifest (src/modules/auth/module.ts) holds it; the composition reads
  * it from there, for the whole schema (/graphql) and for auth's own endpoint (/auth/v1/graphql).
  */

@@ -1,5 +1,5 @@
 /**
- * amalit-server#6896 (slice 32 of #6864; decisions D7 and D10): the composition reaches the `specs` module only through
+ * hadron-server#6896 (slice 32 of #6864; decisions D7 and D10): the composition reaches the `specs` module only through
  * its manifest. D10 makes `specs` the pilot from above; exit condition 2 says the composition reaches a piloted module
  * only through its manifest, so the one composition file that names `specs` is the list of modules.
  *

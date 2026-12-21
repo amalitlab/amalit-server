@@ -1,5 +1,5 @@
 /**
- * amalit-server#7040 — `updateNodes` takes ONE `authoredWith` claim for the whole batch (cor:dmo:060:16).
+ * hadron-server#7040 — `updateNodes` takes ONE `authoredWith` claim for the whole batch (cor:dmo:060:16).
  *
  * Over real HTTP against the assembled server: the refusal codes and `extensions.warnings` exist only on the wire.
  *

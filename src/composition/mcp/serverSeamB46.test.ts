@@ -1,5 +1,5 @@
 /**
- * amalit-server#46 seam B: inline tool families moved out of createMcpServerInstance (server.ts) into one module each,
+ * hadron-server#46 seam B: inline tool families moved out of createMcpServerInstance (server.ts) into one module each,
  * registered at the same position, unchanged.
  *
  * Pinned here:

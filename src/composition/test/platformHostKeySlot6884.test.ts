@@ -1,5 +1,5 @@
 /**
- * amalit-server#6884, part B (#6153, slice 20): `platform`'s session write gate and `updateApp` ask about host keys
+ * hadron-server#6884, part B (#6153, slice 20): `platform`'s session write gate and `updateApp` ask about host keys
  * through `platform`'s slot `hostKeys` (`platform/needs.ts`, "`hostKeys`"), and `platform` no longer imports
  * `team`'s `hostKey.ts`.
  *
@@ -244,8 +244,8 @@ describe('where host keys are asked about, and with what', () => {
       if (/from ['"][^'"]*\/hostKeyNeeds\.js['"]|import\(['"][^'"]*\/hostKeyNeeds\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual([CALLS]);
-    // amalit-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
-    // amalit-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
+    // hadron-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
+    // hadron-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
     expect(importers.sort()).toEqual([APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts', 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
   });
 

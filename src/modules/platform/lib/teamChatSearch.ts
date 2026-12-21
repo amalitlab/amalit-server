@@ -3,7 +3,7 @@
  * numbers, the query and page-size rules, and the cursor. No database here, so the one place the numbers live is also
  * the one place a test can pin them.
  *
- * The numbers are Proposed contract values (Patrick, amalit-server#2299, adopted by the gate), anchored to what the
+ * The numbers are Proposed contract values (Patrick, hadron-server#2299, adopted by the gate), anchored to what the
  * platform already ships: the MCP chat read's own page (20, cap 50) and a bounded scan. They are tunable, so they are
  * constants in ONE file, quoted by the SDL and the MCP tool, never re-typed.
  */

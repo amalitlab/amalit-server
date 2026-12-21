@@ -1045,7 +1045,7 @@ async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?:
 /**
  * `team`'s four refusal classes, as the slot `generatedTickers` hands them over (`platform/needs.ts`). A caller reads
  * the slot's record BEFORE its `try` and passes it in, so the error path waits for nothing and this function answers
- * at once: a refusal that answered with a promise could be thrown unawaited (amalit-server#7130, blind review F1, F2).
+ * at once: a refusal that answered with a promise could be thrown unawaited (hadron-server#7130, blind review F1, F2).
  */
 type TickerRefusals = Pick<
   GeneratedTickersNeed,

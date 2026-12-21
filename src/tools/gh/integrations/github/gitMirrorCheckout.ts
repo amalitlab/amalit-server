@@ -88,7 +88,7 @@ export async function withMirrorCheckout(
     memoryId?: string;
     ownerRepo?: string;
     clientId?: string | null;
-    /** Commit subject line; `[amalit-server]` is appended as the body. */
+    /** Commit subject line; `[hadron-server]` is appended as the body. */
     commitSubject: string;
     /** Log-line prefix identifying the calling mirror path. */
     logPrefix: string;

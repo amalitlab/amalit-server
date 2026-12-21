@@ -1,5 +1,5 @@
 /**
- * GET /modules: the list of module endpoints this server serves (amalit-server#6153, slice Y; decision D15a of the
+ * GET /modules: the list of module endpoints this server serves (hadron-server#6153, slice Y; decision D15a of the
  * backend-module-surface discussion, Holger, turn 035: the server serves each module at a path and publishes the
  * list; a client is configured with one address and reads the list from it; a module that is not there is not in
  * the list).

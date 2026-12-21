@@ -1,7 +1,7 @@
 import { callSettingsFor } from '../../lib/llm/callSettings.js';
 import { CHAT_LIMIT_MAXIMUMS, effectiveChatLimits, type ChatLimits } from '../../lib/chatTurnLimits.js';
 /**
- * amalit-server#1418 — the server-owned chat turn (`runChatTurn`) and judge (`judgeChatReply`): the model call runs on
+ * hadron-server#1418 — the server-owned chat turn (`runChatTurn`) and judge (`judgeChatReply`): the model call runs on
  * the server, and the config's key never leaves it.
  *
  * Holger's six rulings of 2026-11-11 (issue comment 6794472861), as the CHECKED body restates them:

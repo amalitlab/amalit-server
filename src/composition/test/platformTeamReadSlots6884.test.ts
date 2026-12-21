@@ -1,5 +1,5 @@
 /**
- * amalit-server#6884, part A (#6153, slice 20): `platform`'s App key scopes, team-chat post, task-match instruction
+ * hadron-server#6884, part A (#6153, slice 20): `platform`'s App key scopes, team-chat post, task-match instruction
  * and worker check status reach `team` through five more slots of `platform` (`platform/needs.ts`, "Five more slots
  * of `team`"), and the host id's format moved down to `platform`.
  *
@@ -180,7 +180,7 @@ describe('where the five slots are asked, and with what', () => {
       if (/from ['"][^'"]*\/needsCalls\.js['"]|import\(['"][^'"]*\/needsCalls\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual({ [CALLS]: SLOTS });
-    // amalit-server#6891 (slice 27): `proj`'s PR protocol asks for an action answer through the calls (`resolveActionAnswer`).
+    // hadron-server#6891 (slice 27): `proj`'s PR protocol asks for an action answer through the calls (`resolveActionAnswer`).
     expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK, 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
   });
 

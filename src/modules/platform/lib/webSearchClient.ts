@@ -4,7 +4,7 @@ import { GraphQLError } from 'graphql';
  * Client for the internal, stateless hadrontool-websearch capability tool
  * (#647). The core-side counterpart to webfetchClient.ts (#628) — and, per the
  * spec, a SEPARATE capability delivered by a SEPARATE tool, not a mode of
- * fetch (`cor:web:020:00`). amalit-server stays the front door: the policy
+ * fetch (`cor:web:020:00`). hadron-server stays the front door: the policy
  * chain has already authorized the run under `tool.web_search` before anything
  * here is called, and this module only ships an already-authorized query to the
  * tool and returns its typed, normalized result.

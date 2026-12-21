@@ -1,5 +1,5 @@
 /**
- * amalit-server#7318 — `isSessionLiveNow` gives exactly `isSessionLive`'s verdict, reading the session's last usage
+ * hadron-server#7318 — `isSessionLiveNow` gives exactly `isSessionLive`'s verdict, reading the session's last usage
  * event only when the row alone does not prove the session live.
  *
  * The probe is two operations (the planner setting and the per-session probe of `loadLastEventBySession`), run once per

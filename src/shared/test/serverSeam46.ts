@@ -1,5 +1,5 @@
 /**
- * amalit-server#46: the source checks the seam pins share (serverSeamA46.test.ts, serverSeamC46.test.ts), moved here
+ * hadron-server#46: the source checks the seam pins share (serverSeamA46.test.ts, serverSeamC46.test.ts), moved here
  * unchanged from the seam A pin so each later seam reuses one reviewed walker instead of a copy.
  *
  * - `chainTo`: the relative-import chain from a module to `src/composition/mcp/server.ts`, every import form followed, resolved by

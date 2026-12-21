@@ -1,5 +1,5 @@
 /**
- * The schema base (amalit-server#6153, slice Y): the scalars every part of the schema text uses. They belong to
+ * The schema base (hadron-server#6153, slice Y): the scalars every part of the schema text uses. They belong to
  * no module, so they live here beside the DateTime scalar's implementation (dateTimeScalar.ts). The composition
  * puts this text in front of the whole schema (/graphql) and in front of each module's part where a module is
  * served at its own endpoint.

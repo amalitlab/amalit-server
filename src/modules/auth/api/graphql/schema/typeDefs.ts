@@ -1,5 +1,5 @@
 /**
- * auth's part of the schema text (amalit-server#6153, slice Y; decisions D7 and D15 of the backend-module-surface
+ * auth's part of the schema text (hadron-server#6153, slice Y; decisions D7 and D15 of the backend-module-surface
  * discussion): its types, and the queries and mutations it answers. Served at /auth/v1/graphql, and as one part
  * of /graphql.
  *

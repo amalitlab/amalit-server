@@ -1,5 +1,5 @@
 /**
- * amalit-server#6891 (slice 27 of #6864): three small things `proj` used from `team` are `proj`'s own now, and `team`
+ * hadron-server#6891 (slice 27 of #6864): three small things `proj` used from `team` are `proj`'s own now, and `team`
  * reads them from there, downward. Each of `team`'s files still hands out the same value or function under its name.
  */
 import { describe, expect, it } from 'vitest';

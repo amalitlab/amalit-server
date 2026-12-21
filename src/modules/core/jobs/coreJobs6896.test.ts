@@ -1,5 +1,5 @@
 /**
- * amalit-server#6896: `core`'s jobs, as its manifest lists them, keep the order and the switches they had in
+ * hadron-server#6896: `core`'s jobs, as its manifest lists them, keep the order and the switches they had in
  * `src/composition/server.ts`: off in tests, otherwise off only when their own switch is `true`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';

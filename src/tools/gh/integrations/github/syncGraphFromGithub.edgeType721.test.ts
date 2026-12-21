@@ -1,5 +1,5 @@
 /**
- * amalit-server#721 (BLIND P2 at 52709275): a Git sync parks an edge whose target is not synced yet as a PendingEdge; the parked
+ * hadron-server#721 (BLIND P2 at 52709275): a Git sync parks an edge whose target is not synced yet as a PendingEdge; the parked
  * row keeps the file's `type:`, and a later sync whose file dropped `type:` puts it back to the default `relation`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

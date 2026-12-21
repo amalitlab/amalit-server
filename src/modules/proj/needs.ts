@@ -1,5 +1,5 @@
 /**
- * What `proj` needs from the modules above it (#6153; amalit-server#6887, slice 23 of the remainder epic #6864).
+ * What `proj` needs from the modules above it (#6153; hadron-server#6887, slice 23 of the remainder epic #6864).
  *
  * `proj` runs two background ticks every minute, the task matcher (`jobs/taskMatcher.ts`) and the stall evaluator
  * (`jobs/taskStallEvaluator.ts`). Some of their steps are `team`'s: host registrations that lapsed, stop signals whose
@@ -24,14 +24,14 @@
  * **Why an empty slot refuses.** A default of "no steps" would make a missed wiring silent: lost hosts would not be
  * written down, stop signals would not end, and no team alarm would be raised, with nothing to show it. So a
  * composition that leaves either slot empty does not start. If `team` ever runs apart from `proj` (Holger's
- * direction of 2026-12-19, amalit-server#6864), the composition without it fills these slots on purpose.
+ * direction of 2026-12-19, hadron-server#6864), the composition without it fills these slots on purpose.
  *
  * **What a filler may rely on, and must keep to.** The slot's function is called once per step, inside that step's
  * `try`, so a filler that throws fails that step only and the pass goes on. Each member is called with the tick's
  * own client and clock, and the stop-signal steps with the pass's one monotonic anchor (`shared/lib/clockAnchor.ts`);
  * it opens its own transactions, as it did when `proj` imported it.
  *
- * ## `stoppedAndHeld`: which workers are stopped or held now (amalit-server#6889, slice 25)
+ * ## `stoppedAndHeld`: which workers are stopped or held now (hadron-server#6889, slice 25)
  *
  * The matcher, the stall rules and the lead cadence decide about workers, and `team` knows which of them a stop signal
  * covers (cor:agt:090:02), which a lapsed host holds, which wait on a session end and which a live host can launch.
@@ -49,7 +49,7 @@
  *
  * A filler that throws fails the caller's own step or transaction, as the imported function did.
  *
- * ## `alarmDoors`: what the alarm and availability doors ask of `team` (amalit-server#6888, slice 24)
+ * ## `alarmDoors`: what the alarm and availability doors ask of `team` (hadron-server#6888, slice 24)
  *
  * `api/graphql/schema/resolvers.agentTaskAlarms.ts` is the door of the App's alarm settings, of availability and of
  * the team's health. Three of its doors need `team`, and ask through this slot. Its record holds `team`'s own
@@ -72,7 +72,7 @@
  * settings and the role-list words are not asked: they are `proj`'s own (`lib/agentTasks/alarmWords.ts`,
  * `lib/agentTasks/appRoleLists.ts`). A host key's recorded read goes through `platform`'s slot `hostKeys`.
  *
- * ## `registerAnswers`: the register answer of a task warning (amalit-server#6891, slice 27)
+ * ## `registerAnswers`: the register answer of a task warning (hadron-server#6891, slice 27)
  *
  * A task warning tells its reader which role task answers it: the action register maps the warning's code to a task
  * for the caller's Agent (cor:agt:110:03). The register, its chains of system memories and its read gate are `team`'s

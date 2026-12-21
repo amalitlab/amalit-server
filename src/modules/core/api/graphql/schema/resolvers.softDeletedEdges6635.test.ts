@@ -1,5 +1,5 @@
 /**
- * amalit-server#6635 (cor:dmo:010:04): an edge whose own row is soft-deleted reads as not-found, so no GraphQL node read lists it, in either
+ * hadron-server#6635 (cor:dmo:010:04): an edge whose own row is soft-deleted reads as not-found, so no GraphQL node read lists it, in either
  * direction. A LIVE edge whose far node is soft-deleted is a different case and stays listed, with that end null (cor:dmo:060:03).
  */
 import { beforeEach, describe, expect, it } from 'vitest';

@@ -15,7 +15,7 @@
  * ({@link settleSigningFieldUse}, from `signingFieldUsePlugin` at `willSendResponse`) writes what is still parked. That row
  * stands for the OPERATION, so it carries NO count (a field's own row count is one parent's, not the operation's, and which
  * field runs first is not stable). A nested
- * read is not a use of its own (amalit-server#5989, QCM: one call is one use), so this is the rule, one row per operation,
+ * read is not a use of its own (hadron-server#5989, QCM: one call is one use), so this is the rule, one row per operation,
  * and the task family's `AgentTask.clonedFrom` follows it too ({@link operationFieldReadCall}). It assumes one context object per operation (the server builds a fresh one per request): a context
  * shared by several operations (an HTTP batch) records the first of them only.
  */

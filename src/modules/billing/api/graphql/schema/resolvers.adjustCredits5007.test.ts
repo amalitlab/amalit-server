@@ -1,5 +1,5 @@
 /**
- * amalit-server#5007 (Billing A1): ledger adjustments (`adjustCredits`), and
+ * hadron-server#5007 (Billing A1): ledger adjustments (`adjustCredits`), and
  * every entry names its source.
  *
  * Specs: hrn:node:hadronmemory.com:specs:cor:dmo:170:03 (a credit ledger entry:

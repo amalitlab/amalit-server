@@ -1,5 +1,5 @@
 /**
- * amalit-server#7097 — names a GraphQL request's work scope (src/shared/lib/telemetry/workScope.ts) and records its
+ * hadron-server#7097 — names a GraphQL request's work scope (src/shared/lib/telemetry/workScope.ts) and records its
  * outcome, for the one request line written when the response closes (requestLine.ts).
  *
  * The name is the operation type and the root fields of the operation Apollo resolved, taken from the SCHEMA's root

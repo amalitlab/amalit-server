@@ -2,7 +2,7 @@
  * Ticker-only wake delivery for an Orca host (Hugo, 2026-10-18; corrected after
  * the #2070 gate, 2026-10-19).
  *
- * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from amalit dueWakes
+ * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from hadron dueWakes
  * to the worker's terminal, then acks the wake by proof. Mentions are not
  * relayed: chat posts reach terminals through hadron-chat-send. Interim until
  * hadron-cli#907 (C1); shares no token, ledger or lock with the attention router.
@@ -208,7 +208,7 @@ export const APP_ORG_ADMINS = `query($a:ID!){app(ref:$a){organization{members{ro
 // so the wake is not retyped and not acked (deliveryEvidence; "needs a person" after NEEDS_PERSON_AFTER_MS), and a failed
 // ALARM_EVENT page is "held (the alarm cannot be read)" for that pass and retried on the next (findAlarm never reads a
 // partial history as absent). So skew delays alarm wakes; it never repeats a wake or acks the wrong alarm. Update any host
-// running this script to main at the server deploy (amalit-server#4782 ship order, precedent 0274).
+// running this script to main at the server deploy (hadron-server#4782 ship order, precedent 0274).
 export const TASK_STATE = `query($t:ID!){agentTask(ref:$t){id status assignee{kind id}}}`;
 /** #2138 (Hugo #26221): every live ticker of the App and its live subscribers, the first page of each. */
 export const SUBSCRIBERS = `query($a:String!){tickers(appRef:$a){id subscribers(first:200){items{worker{id name}} hasNextPage endCursor}}}`;
@@ -835,7 +835,7 @@ function priorReceiverGone(p: Ambiguous, inventory: ReturnType<typeof terminalIn
  * (#2070 LOCAL P2-2). A code is kept only if it looks like one.
  */
 const PUBLIC_CODES: ReadonlySet<string> = new Set([
-  // amalit server (GraphQL extensions.code): Apollo built-ins and the wake refusals this loop can meet
+  // hadron server (GraphQL extensions.code): Apollo built-ins and the wake refusals this loop can meet
   'BAD_USER_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'APP_NOT_FOUND', 'APP_UNINSTALLED', 'GRAPHQL_VALIDATION_FAILED',
   'GRAPHQL_PARSE_FAILED', 'INTERNAL_SERVER_ERROR', 'PERSISTED_QUERY_NOT_FOUND', 'WAKE_PROOF_INVALID',
   'WAKE_PROOF_REQUESTER_MISMATCH', 'WAKE_PROOF_STALE',

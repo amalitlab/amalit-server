@@ -1,5 +1,5 @@
 /**
- * amalit-server#7097 — the unit of work a request line describes: one GraphQL request, or one MCP request and each tool
+ * hadron-server#7097 — the unit of work a request line describes: one GraphQL request, or one MCP request and each tool
  * call it carries. An AsyncLocalStorage holder shaped like requestActor.ts, free of any telemetry library.
  *
  * The route opens a scope ({@link runInWorkScope}); the code that knows what the work is names it ({@link nameWork},

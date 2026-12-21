@@ -1,5 +1,5 @@
 /**
- * amalit-server#6052 (the gate's second script): `merge-train-operator-close-out-train.mjs`, moved into `scripts/` so it
+ * hadron-server#6052 (the gate's second script): `merge-train-operator-close-out-train.mjs`, moved into `scripts/` so it
  * has a source commit.
  *
  * The mechanical close-out of a pushed train (run-a-merge-train steps 9 to 12): verify every PR merged and is on main,

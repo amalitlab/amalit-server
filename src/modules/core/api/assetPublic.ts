@@ -34,7 +34,7 @@
  * Implementation note: the route 302s to a short-TTL presigned GET
  * rather than streaming bytes through the server. The public URL stays
  * stable while the credential the object store actually sees expires
- * in minutes, and amalit-server never proxies file traffic.
+ * in minutes, and hadron-server never proxies file traffic.
  */
 
 import type { Express } from 'express';

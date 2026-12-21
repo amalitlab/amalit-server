@@ -1,5 +1,5 @@
 /**
- * amalit-server#6896 (slice 32 of #6864; decision D7): the composition reaches `core`'s jobs, its two HTTP mounts and
+ * hadron-server#6896 (slice 32 of #6864; decision D7): the composition reaches `core`'s jobs, its two HTTP mounts and
  * the slots it fills below it only through `core` itself: the jobs and mounts through its manifest
  * (`src/modules/core/module.ts`, read from the list in `modules.ts`), the fills through `core`'s own `fill.ts`, which
  * `hooks.ts` imports because it is the first import of every stand-alone script.

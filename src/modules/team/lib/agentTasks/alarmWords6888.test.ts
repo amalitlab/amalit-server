@@ -1,5 +1,5 @@
 /**
- * amalit-server#6888 (slice 24 of #6864): the bounds of the App's alarm settings and the type word of the dark-team
+ * hadron-server#6888 (slice 24 of #6864): the bounds of the App's alarm settings and the type word of the dark-team
  * alarm are `proj`'s words (`src/modules/proj/lib/agentTasks/alarmWords.ts`), and `team` reads them from there. The
  * values did not move with them, and each of `team`'s files still hands out the same value under the same name.
  */
@@ -14,7 +14,7 @@ import * as settle from '../hostOperations/settle.js';
 
 describe('#6888 the alarm settings\' bounds are proj\'s words', () => {
   it('each bound has the value it had', () => {
-    // amalit-server#6891 added the list of subscribable alarm types to the file; `projWords6891.test.ts` holds it.
+    // hadron-server#6891 added the list of subscribable alarm types to the file; `projWords6891.test.ts` holds it.
     const { SUBSCRIBABLE_ALARM_TYPES: _subscribable, ...bounds } = words;
     expect(bounds).toEqual({
       HOST_LAPSE_CHECK_INS_DEFAULT: 3, HOST_LAPSE_CHECK_INS_MIN: 2, HOST_LAPSE_CHECK_INS_MAX: 10,

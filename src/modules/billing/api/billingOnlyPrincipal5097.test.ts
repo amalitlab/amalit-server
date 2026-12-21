@@ -1,5 +1,5 @@
 /**
- * amalit-server#5097 (Billing A5 follow-up; hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided by Holger
+ * hadron-server#5097 (Billing A5 follow-up; hrn:node:hadronmemory.com:specs:cor:api:010:01, Decided by Holger
  * 2026-11-24, "Refuse (Recommended)"): a principal whose ONLY platform role is BILLING does the ledger writes and
  * nothing else. It is refused on every authenticated surface that checks no role, with the gate's ordinary answer:
  *

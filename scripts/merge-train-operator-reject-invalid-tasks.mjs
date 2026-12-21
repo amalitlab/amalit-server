@@ -3,7 +3,7 @@
 // Own file; the saved merge-train scripts are not touched. Dry run unless --apply.
 // Run from your own bound worktree (team commands answer null elsewhere).
 //   merge-train-operator-reject-invalid-tasks.mjs --operator Maren [--apply]
-// Per PENDING task "Merge amalit-server#<n>": the PR must be open; the build task is the task carrying the PR whose
+// Per PENDING task "Merge hadron-server#<n>": the PR must be open; the build task is the task carrying the PR whose
 // handle is an ancestor of the merge task's handle; `pr readiness <build> --head <PR head> --json` must answer
 // ready === false. Anything else (closed PR, no build task, an error, ready true, ready null) is left alone.
 // The reject is `task hand-back --code refused` (an assignee cannot cancel): the task is started first, then
@@ -11,7 +11,7 @@
 // another operator and never returns to this one (cor:agt:050:29; a hand-back is refused on a pending task, hence the
 // start). A PR comment gives the reason.
 //
-// amalit-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
+// hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
 // tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `gh` and `amalit` calls go through
 // an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), so
 // scripts/merge-train-operator-reject-invalid-tasks6052.test.ts drives it with fake output.

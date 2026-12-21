@@ -1,5 +1,5 @@
 /**
- * amalit-server#5077 (Billing F3a, first PR F3a-1): a run of an App a person owns carries ONE owner value, never a nullable
+ * hadron-server#5077 (Billing F3a, first PR F3a-1): a run of an App a person owns carries ONE owner value, never a nullable
  * organization id (finding hrn:node:hadronmemory.com:hadron-server:findings:org-xor-owner-null-comparison-bypass).
  *
  * F3a-1 builds no door: these pins reach a person's run through `mintAppRun` with `PERSONAL_APP_RUNS_ENABLED=true`. The

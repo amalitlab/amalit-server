@@ -1,5 +1,5 @@
 /**
- * The words of the App's alarm settings (amalit-server#6888, slice 24 of the #6153 remainder epic #6864).
+ * The words of the App's alarm settings (hadron-server#6888, slice 24 of the #6153 remainder epic #6864).
  *
  * `AgentTaskStallSchedule` is `proj`'s table, and its set door (`setAgentTaskStallSchedule`) and its read
  * (`agentTaskStallSchedule`) are `proj`'s, so the bounds each setting is judged against and the default each read
@@ -43,6 +43,6 @@ export const TEAM_DARK_EVENT_TYPE = 'team.dark';
 /**
  * The alarm types a worker may subscribe to (#5794; cor:agt:080:01, :10), in `ALARM_EVENT_TYPES` order: every alarm
  * type but the dark-team alarm, which wakes nobody (cor:agt:050:34). `proj`'s task wakes filter a subscription by it;
- * `team`'s ticker reasons are built on it (amalit-server#6891).
+ * `team`'s ticker reasons are built on it (hadron-server#6891).
  */
 export const SUBSCRIBABLE_ALARM_TYPES: readonly string[] = ALARM_EVENT_TYPES.filter((t) => t !== TEAM_DARK_EVENT_TYPE);

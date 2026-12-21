@@ -1,5 +1,5 @@
 /**
- * amalit-server#6469: every refusal of `hadron_get_nodes` is a tool error (`isError`), including the three node-cap paths
+ * hadron-server#6469: every refusal of `hadron_get_nodes` is a tool error (`isError`), including the three node-cap paths
  * (explicit refs, a prefix over a whole memory, and a prefix read only under a branch grant), and the wrong-type refusal
  * spells the memory kind `hrn:mem:`. A success, even one with an Unavailable list, is not an error.
  */

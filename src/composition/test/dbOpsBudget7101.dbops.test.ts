@@ -1,5 +1,5 @@
 /**
- * amalit-server#7101 (control 5 of #7091, under #7095) — the database-operation budget of the most common requests.
+ * hadron-server#7101 (control 5 of #7091, under #7095) — the database-operation budget of the most common requests.
  *
  * Every row of scripts/dbops/dbops-baseline.tsv is one GraphQL request of a common command, for one caller, in the world
  * of dbOpsBudget7101.fixture.ts. The count is the request's `dbOps` (#7097). The rule is the one of

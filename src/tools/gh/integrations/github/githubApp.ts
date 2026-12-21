@@ -101,7 +101,7 @@ export class ScopedMintError extends Error {
  *
  * Same App, same installation as the sync credential, narrowed per call:
  * Holger ruled that this is "the existing integration", not a new GitHub
- * credential (amalit-server#2485, comment 6432580535). GitHub only grants a
+ * credential (hadron-server#2485, comment 6432580535). GitHub only grants a
  * subset of what the installation holds, so an installation that has not
  * accepted a permission refuses the mint (REFUSED).
  *

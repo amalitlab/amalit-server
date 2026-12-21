@@ -76,7 +76,7 @@ describe('#140 on-demand sync, MCP beside GraphQL', () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  // amalit-server#1376: an Agent's item admits no userless App key, so this caller is refused before the gate.
+  // hadron-server#1376: an Agent's item admits no userless App key, so this caller is refused before the gate.
   it('an App key starts nothing on either surface', async () => {
     const { organizationId } = await db.memory.findUniqueOrThrow({ where: { id: groupMemory.id } });
     const agent = await db.agent.create({ data: { id: generateId(), organizationId, name: 'sync140', urn: 'sync140:agent' } });

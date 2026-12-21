@@ -5,7 +5,7 @@
 # is healthy), so the guard probes resolution before anything needs the network
 # and, if the stub stays dead, seeds a public resolver.
 #
-# Boot race (Hugo, 2026-10-19, amalit-server#2051 QA): `incus launch` returns
+# Boot race (Hugo, 2026-10-19, hadron-server#2051 QA): `incus launch` returns
 # before the instance has booted. In the first second /etc/resolv.conf is a
 # symlink into /run/systemd/resolve/, which does not exist yet, so the SEED
 # write fails with "cannot create /etc/resolv.conf: Directory nonexistent" —

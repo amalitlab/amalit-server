@@ -1,5 +1,5 @@
 /**
- * amalit-server#6887 (slice 23 of #6864): the matcher tick and the stall tick run `team`'s steps through `proj`'s slots
+ * hadron-server#6887 (slice 23 of #6864): the matcher tick and the stall tick run `team`'s steps through `proj`'s slots
  * `matcherTickSteps` and `stallTickSteps` (`src/modules/proj/needs.ts`), at the places they ran before.
  *
  * Each test fills the two slots with recorders, under `team`'s name as the composition does, and puts the setup's own

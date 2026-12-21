@@ -1,5 +1,5 @@
 /**
- * amalit-server#6362: a module's bare `type Query` / `type Mutation` is decided on its parsed, pruned part. Decided on
+ * hadron-server#6362: a module's bare `type Query` / `type Mutation` is decided on its parsed, pruned part. Decided on
  * the raw text, a module whose every field of a root is switched off would be left with an empty root type, and the
  * server would refuse to start.
  */

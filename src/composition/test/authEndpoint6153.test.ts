@@ -1,5 +1,5 @@
 /**
- * amalit-server#6153, slice Y: auth's own endpoint, /auth/v1/graphql, on the real server (decisions D15 and D15a of
+ * hadron-server#6153, slice Y: auth's own endpoint, /auth/v1/graphql, on the real server (decisions D15 and D15a of
  * the backend-module-surface discussion: an endpoint per module, versioned, beside /graphql, which keeps serving
  * everything; the server publishes the list of module endpoints).
  *

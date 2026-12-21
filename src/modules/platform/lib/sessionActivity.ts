@@ -213,7 +213,7 @@ export function isSessionLive(
 }
 
 /**
- * amalit-server#7318: {@link isSessionLive} with the session's last usage event read only when the row alone does not
+ * hadron-server#7318: {@link isSessionLive} with the session's last usage event read only when the row alone does not
  * already prove the session live. The verdict is the same one, exactly, not an approximation: the event enters it only
  * through {@link sessionActivityAt}, as one more term of a `max`, so a later event can only move the idle deadline later;
  * the end cap, the ended refusal and the promised hard expiry do not depend on it. A session the row proves live is

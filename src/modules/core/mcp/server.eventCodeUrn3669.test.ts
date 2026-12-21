@@ -1,5 +1,5 @@
 /**
- * amalit-server#3669 — the MCP twins of the `hrn:action` to `hrn:eventcode` rename (ruling 0240 point 12; old
+ * hadron-server#3669 — the MCP twins of the `hrn:action` to `hrn:eventcode` rename (ruling 0240 point 12; old
  * links name nothing, ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01). The GraphQL side is pinned in
  * resolvers.eventCodeUrn3669.test.ts.
  *

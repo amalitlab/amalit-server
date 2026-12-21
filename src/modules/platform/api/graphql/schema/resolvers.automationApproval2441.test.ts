@@ -26,7 +26,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 // idle host its 37 tests take 17 s: the median test 0.4 s, 'approve equals reAdoptAutomation…' 0.85 s, the
 // account-erasure test 2.3 s. On a slow hosted runner (2026-12-17) the file took 91.5 s, seven tests took 3.0 to
 // 4.3 s and 'approve equals reAdoptAutomation…' failed vitest's 5 s default at 5.29 s; the tracker
-// amalit-server#2727 lists the same timeout once before. Pinned to two cores shared with fourteen busy loops the file
+// hadron-server#2727 lists the same timeout once before. Pinned to two cores shared with fourteen busy loops the file
 // took 185 s and 248 s, 14 and then 26 of its tests ran longer than 5 s, and the longest took 23.1 s. The default was
 // never a bound on this work. A test that hangs, or waits for something that never comes, still fails at this limit.
 vi.setConfig({ testTimeout: 30_000 });

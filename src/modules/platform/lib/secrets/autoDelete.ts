@@ -6,7 +6,7 @@ import { recordSecretEvent, type SecretActor } from './appSecrets.js';
 /**
  * The signed, activated delete mark that is due, as ONE fragment for the candidate statement and the after-lock recheck
  * below, so the two can never judge due-ness differently (a one-statement shift of the expiry was an equivalent mutant,
- * amalit-server#4984 QA). Judged on the database clock. Callers add the secret id condition.
+ * hadron-server#4984 QA). Judged on the database clock. Callers add the secret id condition.
  */
 const SIGNED_DELETE_MARK_DUE = Prisma.sql`g.action IN ('secret.reveal', 'secret.use')
   AND g.action_values->>'auto-delete' = 'delete' AND g.activated_at IS NOT NULL AND g.signature_id IS NOT NULL

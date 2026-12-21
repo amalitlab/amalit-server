@@ -1,5 +1,5 @@
 /**
- * amalit-server#5023 (Billing A3): `hadron_spawn` mints its children through the real launch gate, so an item refused for want of
+ * hadron-server#5023 (Billing A3): `hadron_spawn` mints its children through the real launch gate, so an item refused for want of
  * credit is recorded among the denials as `CREDITS_EXHAUSTED: ...` (a denial is data, D-SP-5; a fan-out that fans out nothing
  * is a malfunction and throws with the reasons).
  */

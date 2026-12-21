@@ -1,5 +1,5 @@
 /**
- * amalit-server#7097 — the request line's fields, its slow warning, its threshold variable, and the logger under it.
+ * hadron-server#7097 — the request line's fields, its slow warning, its threshold variable, and the logger under it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { log, readLogLevel, redirectLogOutput } from '../log/index.js';

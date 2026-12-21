@@ -1,4 +1,4 @@
-# Agent dev guide — amalit-server
+# Agent dev guide — hadron-server
 
 The server behind Amalit (a platform for structured memory for people and AI agents):
 a GraphQL API (`/graphql`), an MCP endpoint (`/mcp`) and background job loops, on PostgreSQL

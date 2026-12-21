@@ -1,5 +1,5 @@
 /**
- * amalit-server#7385 F13 — `FindNodesArgs.excludeSubtrees`, `declareUnindexedScope` and `excludeNodeTypes` are internal:
+ * hadron-server#7385 F13 — `FindNodesArgs.excludeSubtrees`, `declareUnindexedScope` and `excludeNodeTypes` are internal:
  * the server-owned chat turn sets them (hrn:node:hadronmemory.com:specs:cor:cht:020:01) and a caller never does. This pins
  * that no GraphQL, MCP or REST surface can carry them: they are in no SDL, no MCP tool input schema, and the only source
  * files that name them are the three that define and read them and the one caller.

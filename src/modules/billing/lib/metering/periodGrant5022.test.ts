@@ -1,5 +1,5 @@
 /**
- * amalit-server#5022 (Billing A9): the default monthly grant, at the library (hrn:node:hadronmemory.com:specs:cor:dmo:170:12).
+ * hadron-server#5022 (Billing A9): the default monthly grant, at the library (hrn:node:hadronmemory.com:specs:cor:dmo:170:12).
  *
  * One grant per owner and UTC calendar month, of the deployment's amount (`OWNER_DEFAULT_MONTHLY_GRANT`), written through
  * the ledger's `grantCredits` with source type `period-grant` and an opaque source id (cor:dmo:170:08), expiring at the

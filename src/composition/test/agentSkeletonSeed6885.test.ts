@@ -1,5 +1,5 @@
 /**
- * amalit-server#6885: the Agent retrofit no longer imports `chatbot`; it asks `core`'s slot `containerParents` for the
+ * hadron-server#6885: the Agent retrofit no longer imports `chatbot`; it asks `core`'s slot `containerParents` for the
  * parents a chatbot Agent's nodes lack (member `seed`). Three pins: the record `chatbot` fills seeds through the
  * retrofit, a composition with no filler seeds nothing (the stated default, not a failure), and both backfill scripts
  * load the composition, which is what fills the slot in a process that runs them (`pnpm modules:slots` names one that

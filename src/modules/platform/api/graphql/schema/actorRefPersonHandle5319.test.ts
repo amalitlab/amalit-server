@@ -1,5 +1,5 @@
 /**
- * amalit-server#5319: Ticker.owner (an ActorRef) exposes the person owner's handle and a URN.
+ * hadron-server#5319: Ticker.owner (an ActorRef) exposes the person owner's handle and a URN.
  *
  * A person is addressed as hrn:user:<handle> (hrn:node:hadronmemory.com:specs:cor:urn:010:01; composed by userUrn in
  * src/lib/userHandle.ts, the single source the User.urn field and the comment projections use). A person with no handle

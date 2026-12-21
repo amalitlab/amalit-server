@@ -1,5 +1,5 @@
 /**
- * amalit-server#5302 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Victor's reading "requires", gate 7204592331): when the
+ * hadron-server#5302 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Victor's reading "requires", gate 7204592331): when the
  * billable account is deleted, its credit ledger entries are kept "with the link to the deleted owner removed". The organization
  * delete (`deleteOrganization` and `deleteUserAccount`'s sole-member-org branch, both through `softDeleteOrganizationCore`) and
  * the person delete / erasure (`deleteUserAccount`) clear `organization_id` / `owner_user_id` on that owner's entries in the

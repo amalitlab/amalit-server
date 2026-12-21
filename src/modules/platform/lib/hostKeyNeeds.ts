@@ -1,6 +1,6 @@
 /**
  * What `platform`'s session write gate and `updateApp` ask about host keys, through `platform`'s slot `hostKeys`
- * (`../needs.ts`, "`hostKeys`"; amalit-server#6884, part B; cor:agt:070:04, cor:agt:070:07).
+ * (`../needs.ts`, "`hostKeys`"; hadron-server#6884, part B; cor:agt:070:04, cor:agt:070:07).
  *
  * Each call has the name and the arguments of `team`'s function that answers it, and all three answered with a
  * promise in `team` already, so their callers call them exactly as before. Each asks the slot each time.

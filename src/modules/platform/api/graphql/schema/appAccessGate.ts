@@ -1,4 +1,4 @@
-// The App access gate (amalit-server#6881, slice 17 of #6864): who acts in an App, whether they may read or manage it, and
+// The App access gate (hadron-server#6881, slice 17 of #6864): who acts in an App, whether they may read or manage it, and
 // the refusals those answers share. Moved out of proj's task resolver byte-identically: the same checks in the same order,
 // the same errors, no new reading. The task-level gates and the write transaction (`inTaskWriteTx`, which takes the team's
 // stop fence and the task graph lock) stay in `proj/api/graphql/schema/resolvers.agentTask.ts`, which re-exports these

@@ -1,5 +1,5 @@
 /**
- * amalit-server#721 slice 1 (cor:dmo:060:03): `Edge.type`, additive. A free string, default `relation`, trimmed and never
+ * hadron-server#721 slice 1 (cor:dmo:060:03): `Edge.type`, additive. A free string, default `relation`, trimmed and never
  * empty; nothing routes on it yet. Pins 2 (default and omitted), 3 (label-less identity), 4 (authored loc), 5 (carry) and
  * 7 / 8 (a type change appends no revision and moves the edge-set marker).
  */
