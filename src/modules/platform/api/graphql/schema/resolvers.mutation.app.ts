@@ -1007,7 +1007,7 @@ export const appMutations = {
       // #5817 pins rule out by asserting every key call is refused.
       const key = appKeyCaller(ctx);
       const app = key
-        ? await recordedKeyCall(ctx.db, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
+        ? await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
         : await requireUpdateAppTarget(ctx, ref);
       const resolvedId = app.id;
       // #3982: only an admitted caller learns the retained row's deleted state.

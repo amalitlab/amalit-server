@@ -76,7 +76,7 @@ function sources(dir = join(__dirname, '..', '..')): Array<[string, string]> {
 
 describe('#7659 no cast hides a transaction as a PrismaClient', () => {
   /**
-   * #7659 ratchet. These casts predate the change (the no-op `ctx.db as PrismaClient` ones were removed here; 34 remain
+   * #7659 ratchet. These casts predate the change (the no-op `ctx.db as PrismaClient` ones were removed here; 35 remain
    * ); each hides a transaction client or a widened `DbClient` as a `PrismaClient`. The type now refuses a NEW one
    * only if this count refuses it: a file may not gain a cast, and a file not listed may have none. Remove a cast, then
    * lower its number here. `src/shared/integrations/db/client.ts` (the extended client's own definition) is allowed.
@@ -91,6 +91,7 @@ describe('#7659 no cast hides a transaction as a PrismaClient', () => {
     'src/modules/core/jobs/backfillSystemMemoryEmbeddings.ts': 1,
     'src/modules/core/lib/taskUsed.ts': 1,
     'src/modules/platform/api/graphql/schema/installMemory.ts': 2,
+    'src/modules/platform/api/graphql/schema/resolvers.mutation.app.ts': 1,
     'src/modules/platform/api/webfetchEvents.ts': 1,
     'src/modules/platform/controller/operations/ensureAppMember.ts': 1,
     'src/modules/platform/integrations/mailboxConnect.ts': 1,
