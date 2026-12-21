@@ -28,7 +28,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { NeedsNotComposedError, NeedsSlotTakenError, uncomposeNeedsForTests, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
-import { coreNeeds, NO_INHERITANCE, type MemoryInheritance } from '../../modules/core/needs.js';
+import { coreNeeds, NO_INHERITANCE, type InheritedEdgesAsk, type InheritedEdgesReader, type MemoryInheritance } from '../../modules/core/needs.js';
 import { effectiveScope, inheritedEdges, inheritedNodeAtLoc, markInherited, retainEffective, stillInherited } from '../../modules/core/lib/memoryInheritance.js';
 import { agentBaseInheritance } from '../../modules/platform/lib/agentBaseInheritance.js';
 import * as platformInheritance from '../../modules/platform/lib/effectiveSystemMemory.js';
@@ -289,7 +289,7 @@ describe('#6153 who answers what a memory inherits', () => {
     // The read projection hands the record the read's own gate for the far ends of an inherited node's edges: the
     // reader's, who reads the plain memory and not the closed one. (A second check after it conceals the same ends.)
     let gate: ((memoryId: string) => Promise<boolean>) | null = null;
-    fillWith({ ...agentBaseInheritance, inheritedEdges: async (client, ask) => { gate = ask.canReadMemory; return agentBaseInheritance.inheritedEdges(client, ask); } });
+    fillWith({ ...agentBaseInheritance, inheritedEdges: (async (client: InheritedEdgesReader, ask: InheritedEdgesAsk) => { gate = ask.canReadMemory; return agentBaseInheritance.inheritedEdges(client, ask); }) as MemoryInheritance['inheritedEdges'] });
     await createTestableMcpServer({ userId: reader, roles: ['READER'], clientId: `user:${reader}` }).callToolText('hadron_get_node', { urn: childUrn('processes:release') });
     expect(gate).not.toBeNull();
     expect([await gate!(plain.id), await gate!(closed.id), await gate!(backend.mem), await gate!(engineer.mem)]).toEqual([true, false, true, false]);

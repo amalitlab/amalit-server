@@ -344,6 +344,8 @@ export async function stillInherited(
  * inherited. Anything else drops the edge; it is never served under the
  * selection's stale stamp. Exported for #1941: the Agent lists resolve
  * in-chain sources the same way and run the same check (Andi's P2 on #1949).
+ * `core`'s `inheritedEndpointInEffect` (`core/lib/memoryInheritance.ts`) makes the same check for `Edge.source` and
+ * `Edge.target`: change the two together (`src/composition/test/coreTypeResolvers6898.test.ts` compares them).
  */
 export async function servedEndpointInEffect(
   db: Db,

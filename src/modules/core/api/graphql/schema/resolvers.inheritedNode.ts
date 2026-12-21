@@ -22,7 +22,7 @@
  *
  * #1893: an inherited node's EDGES are the exception. Read through a child
  * (a stamp carrying `via`), they resolve through that child the way bare-loc
- * links do (resolveInheritedEdges): an overridden endpoint becomes the
+ * links do (inheritedEdges): an overridden endpoint becomes the
  * child's node, an endpoint not in effect drops the edge, and an endpoint
  * outside the chain shows only when the reader may read its memory. An
  * inherited node without `via` still reads as having none.
@@ -34,7 +34,7 @@
 
 import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
-import { inheritedEdges as resolveInheritedEdges } from '../../../lib/memoryInheritance.js';
+import { inheritedEdges } from '../../../lib/memoryInheritance.js';
 import { isMemoryReadableCached } from './resolvers.helpers.js';
 import type { Context } from './resolvers.helpers.js';
 import { batchReadEdgeOverflow, loadBatchReadEdges, markBatchInheritedEndpoint } from './resolvers.nodeBatchEdges.js';
@@ -45,7 +45,7 @@ const none = () => null;
 const empty = () => [];
 
 /** An inherited node's edges in one direction, resolved through its child. */
-async function inheritedEdges(parent: { id: string; inheritedFrom?: InheritedFrom }, ctx: Context, direction: 'out' | 'in') {
+async function edgesThroughChild(parent: { id: string; inheritedFrom?: InheritedFrom }, ctx: Context, direction: 'out' | 'in') {
   const via = parent.inheritedFrom?.via;
   if (!via) return [];
   const load = async (remaining?: number) => {
@@ -55,8 +55,8 @@ async function inheritedEdges(parent: { id: string; inheritedFrom?: InheritedFro
       onLimit: batchReadEdgeOverflow,
     };
     const resolved = remaining === undefined
-      ? await resolveInheritedEdges(ctx.db, { ...args, ends: 'whole' })
-      : await resolveInheritedEdges(ctx.db, { ...args, maxResults: remaining, ends: 'identity' });
+      ? await inheritedEdges(ctx.db, { ...args, ends: 'whole' })
+      : await inheritedEdges(ctx.db, { ...args, maxResults: remaining, ends: 'identity' });
     return resolved.map(({ edge, endpoint }) => {
       if (remaining === undefined) return direction === 'out'
         ? { ...edge, sourceId: parent.id, source: parent, targetId: endpoint.id, target: endpoint }
@@ -78,10 +78,10 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
   // Ordinary inherited reads admit only live nodes; recovery never inherits.
   deletedAt: none,
   memory: none,
-  outgoingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'out'),
+  outgoingEdges: (_value, parent, ctx) => edgesThroughChild(parent, ctx, 'out'),
   // hadron-server#6049: the base node's marker does not describe the edges an inherited read lists.
   edgeSetSeq: none,
-  incomingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'in'),
+  incomingEdges: (_value, parent, ctx) => edgesThroughChild(parent, ctx, 'in'),
   moveLinkWarnings: none,
   moveEdgeUrnChanges: none,
   // #2048: an inherited boot prompt's link state belongs to the base owner; the child never gets it computed here.

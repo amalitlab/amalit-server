@@ -23,25 +23,25 @@ const isFromAbove = (field: string): boolean => (NODE_FIELDS_FROM_ABOVE as reado
 const guarded = <T extends Record<string, any>>(fields: T): T =>
   withInstallConcealment(withBranchNodeGuard(withInheritedNodeProjection(fields)));
 
-const only = <T extends Record<string, any>>(fields: T, keep: (field: string) => boolean): T =>
-  Object.fromEntries(Object.entries(fields).filter(([field]) => keep(field))) as T;
+const only = <T extends Record<string, any>, K extends keyof T>(fields: T, keep: (field: string) => boolean): Pick<T, K> =>
+  Object.fromEntries(Object.entries(fields).filter(([field]) => keep(field))) as Pick<T, K>;
 
 /** `core`'s `Node` map as it is served: every field guarded, and no entry for a field a module above answers. */
-export function guardCoreNodeFields<T extends Record<string, any>>(fields: T): T {
+export function guardCoreNodeFields<T extends Record<string, any>>(fields: T): Omit<T, NodeFieldFromAbove> {
   const stray = Object.keys(fields).filter(isFromAbove);
   if (stray.length > 0) throw new Error(`core's Node map states fields of a module above: ${stray.join(', ')}`);
-  return only(guarded(fields), (field) => !isFromAbove(field));
+  return only<T, Exclude<keyof T, NodeFieldFromAbove>>(guarded(fields), (field) => !isFromAbove(field));
 }
 
 /**
  * The fields a module above adds to `Node`, guarded, and nothing else. All of {@link NODE_FIELDS_FROM_ABOVE} at once:
  * a field given that is not in that list, or one of the list left out, is refused when the server is built.
  */
-export function guardNodeFieldsFromAbove<T extends Record<NodeFieldFromAbove, any>>(fields: T): T {
+export function guardNodeFieldsFromAbove<T extends Record<NodeFieldFromAbove, any>>(fields: T): Pick<T, NodeFieldFromAbove> {
   const stray = Object.keys(fields).filter((field) => !isFromAbove(field));
   const missing = NODE_FIELDS_FROM_ABOVE.filter((field) => !(field in fields));
   if (stray.length > 0 || missing.length > 0) {
-    throw new Error(`Node's fields from the modules above must be exactly NODE_FIELDS_FROM_ABOVE: not in the list: [${stray.join(', ')}]; missing: [${missing.join(', ')}]`);
+    throw new Error(`Node's fields from the modules above must be exactly NODE_FIELDS_FROM_ABOVE (edit that list in src/modules/core/api/graphql/schema/nodeFieldGuards.ts): not in the list: [${stray.join(', ')}]; missing: [${missing.join(', ')}]`);
   }
-  return only(guarded(fields), isFromAbove);
+  return only<T, NodeFieldFromAbove>(guarded(fields), isFromAbove);
 }

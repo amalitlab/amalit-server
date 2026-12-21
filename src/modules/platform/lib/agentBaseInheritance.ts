@@ -10,9 +10,30 @@
  * read projection renders (#6898: `Node.outgoingEdges` and `Node.incomingEdges` ask for the whole node, or, for a batch
  * read under a budget, the identity alone).
  */
-import type { InheritedEdge, InheritedEdgeEnds, MemoryInheritance } from '../../core/needs.js';
+import type { InheritedEdge, InheritedEdgeEnds, InheritedEdgesAsk, InheritedEdgesReader, MemoryInheritance } from '../../core/needs.js';
 
 const body = () => import('./effectiveSystemMemory.js');
+
+function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'identity'>): Promise<InheritedEdge<'identity'>[]>;
+function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'whole'>): Promise<InheritedEdge<'whole'>[]>;
+function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'named'>): Promise<InheritedEdge<'named'>[]>;
+function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk): Promise<InheritedEdge<keyof InheritedEdgeEnds>[]>;
+async function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk): Promise<InheritedEdge<keyof InheritedEdgeEnds>[]> {
+  const { resolveInheritedEdges } = await body();
+  if (ask.ends === 'whole') {
+    const { ends: _ends, ...walk } = ask;
+    return resolveInheritedEdges(db, walk);
+  }
+  if (ask.ends === 'identity') {
+    const { ends: _ends, ...walk } = ask;
+    // The type asks for the budget; a caller past the type is refused. Without one the walk reads whole rows whatever it
+    // is asked, so this ask would hand over more than it names.
+    if (walk.maxResults === undefined) throw new Error('inheritedEdges: `ends: identity` needs `maxResults`.');
+    return resolveInheritedEdges(db, { ...walk, identityOnly: true });
+  }
+  const { ends: _ends, ...walk } = ask;
+  return resolveInheritedEdges(db, { ...walk, endpointMetadataOnly: true });
+}
 
 export const agentBaseInheritance: MemoryInheritance = {
   effectiveScope: async (db, memoryIds) => (await body()).effectiveScope(db, memoryIds),
@@ -22,17 +43,5 @@ export const agentBaseInheritance: MemoryInheritance = {
   },
   retainEffective: async (db, rows, scope) => (await body()).retainEffective(db, rows, scope),
   stillInherited: async (db, from, row) => (await body()).stillInherited(db, from, row),
-  inheritedEdges: async <E extends keyof InheritedEdgeEnds = 'named'>(
-    db: Parameters<MemoryInheritance['inheritedEdges']>[0],
-    { ends, ...ask }: Parameters<MemoryInheritance['inheritedEdges']>[1],
-  ): Promise<InheritedEdge<E>[]> => {
-    const { resolveInheritedEdges } = await body();
-    if (ends === 'whole') return await resolveInheritedEdges(db, ask) as InheritedEdge<E>[];
-    if (ends === 'identity') {
-      // Without a budget the walk reads whole rows whatever it is asked, so this ask would hand over more than it names.
-      if (ask.maxResults === undefined) throw new Error('inheritedEdges: `ends: identity` needs `maxResults`.');
-      return await resolveInheritedEdges(db, { ...ask, maxResults: ask.maxResults, identityOnly: true }) as unknown as InheritedEdge<E>[];
-    }
-    return await resolveInheritedEdges(db, { ...ask, endpointMetadataOnly: true }) as unknown as InheritedEdge<E>[];
-  },
+  inheritedEdges,
 };
