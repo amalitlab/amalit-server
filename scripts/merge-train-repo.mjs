@@ -6,13 +6,12 @@
  * and a frozen payload cannot be rewritten. So a PR's tasks are looked up under every name its owner has had, and a
  * `pr.frozen` payload matches when it names the PR under any of them. `gh` calls keep the one name the caller gave.
  *
- * The repository itself becomes `amalitlab/amalit-server` (hadron-server#4534). The scripts work on both sides of that
- * rename: they read a PR URL, a preflight receipt, a merge-task title and `origin` under either name. DEFAULT_REPO stays
- * the old name until GitHub has the new one (which answers 404 before the rename); after it, GitHub redirects the old
- * name, `--repo amalitlab/amalit-server` works at once, and the default changes in a pull request of its own.
+ * The repository itself was renamed from `amalitlab/hadron-server` to `amalitlab/amalit-server` on 2026-12-21 (#4534), and
+ * DEFAULT_REPO is the new name (#7594). What was recorded before keeps the old one, so the scripts read a PR URL, a
+ * preflight receipt, a merge-task title and `origin` under either name; GitHub redirects the old name.
  */
 
-export const DEFAULT_REPO = 'amalitlab/hadron-server';
+export const DEFAULT_REPO = 'amalitlab/amalit-server';
 
 /** Earlier names of a GitHub owner, keyed by its current name (lower case). */
 export const FORMER_OWNERS = Object.freeze({ amalitlab: Object.freeze(['hadron-memory']) });
