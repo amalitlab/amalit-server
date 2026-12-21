@@ -2,7 +2,9 @@
  * hadron-internal#144 (QUR A, Holger 2026-12-21; cor:dmo:050:13): `updateAgent` takes the definition gate
  * (`requireAgentDefinitionAccess`) for a change of an Agent's visibility TO PUBLIC, judged before its transaction and
  * again under the Agent's row lock against the visibility stored there. Every other change keeps the Agent-management
- * gate (`requireAgentAccess`), so a platform admin still takes an Agent out of public view.
+ * gate (`requireAgentAccess`), so a platform admin still takes an Agent out of public view. `createAgent` into an
+ * organization at PUBLIC is the same act through the other door that writes visibility (Peter's scope ruling on
+ * hadron-internal#144): it takes the definition gate for that organization, before anything is resolved or written.
  *
  * Cast: Acme owns Agent R (ORGANIZATION); Ana owns Agent N (PERSONAL); Pat is a platform ADMIN and Olga a platform
  * OWNER, neither in Acme; Acme's ADMIN and OWNER manage R.
@@ -115,6 +117,45 @@ describe('hadron-internal#144: what the platform role keeps on updateAgent', () 
       const out = await M.updateAgent({}, { ref: R, name: `named by ${who}`, description: 'by the platform role', visibility: 'ORGANIZATION' }, ctxOf(caller));
       expect(out.name, who).toBe(`named by ${who}`);
       expect(out.visibility, who).toBe('ORGANIZATION');
+    }
+  });
+});
+
+describe('hadron-internal#144: createAgent into an organization at PUBLIC', () => {
+  const acmeAgents = () => db.agent.count({ where: { organizationId: acme.id } });
+  const knowledge = async () => (await M.createMemory({}, { orgRef: acme.id, name: `Acme knowledge ${generateId().slice(-6)}` }, ctxOf(acmeAdmin))).id as string;
+  const memoryRow = (id: string) => db.memory.findUniqueOrThrow({ where: { id }, select: { class: true, organizationId: true, urn: true } });
+
+  it('is refused to the platform role alone, with or without a system memory of that organization, and nothing is written', async () => {
+    const memory = await knowledge();
+    const memBefore = await memoryRow(memory);
+    const count = await acmeAgents();
+    for (const [who, caller] of platformCallers()) {
+      expect(await codeOf(M.createAgent({}, { orgRef: acme.id, name: `Public by ${who}`, visibility: 'PUBLIC' }, ctxOf(caller))), who).toBe('FORBIDDEN');
+      expect(await codeOf(M.createAgent({}, { orgRef: acme.id, name: `Promoted by ${who}`, visibility: 'PUBLIC', systemMemoryRef: memory }, ctxOf(caller))), who).toBe('FORBIDDEN');
+    }
+    expect(await acmeAgents()).toBe(count);
+    expect(await memoryRow(memory)).toEqual(memBefore);
+  });
+
+  it('is refused before the system memory is resolved: a missing and an existing ref get the same answer', async () => {
+    for (const [who, caller] of platformCallers()) {
+      expect(await codeOf(M.createAgent({}, { orgRef: acme.id, name: 'X', visibility: 'PUBLIC', systemMemoryRef: 'no-such-memory' }, ctxOf(caller))), who).toBe('FORBIDDEN');
+    }
+  });
+
+  it('is kept by the organization\'s ADMINs and OWNERs', async () => {
+    for (const [who, manager] of managers()) {
+      expect((await M.createAgent({}, { orgRef: acme.id, name: `Public by ${who}`, visibility: 'PUBLIC' }, ctxOf(manager))).visibility, who).toBe('PUBLIC');
+      const memory = await knowledge();
+      expect((await M.createAgent({}, { orgRef: acme.id, name: `Promoted by ${who}`, visibility: 'PUBLIC', systemMemoryRef: memory }, ctxOf(manager))).visibility, who).toBe('PUBLIC');
+    }
+  });
+
+  it('leaves the platform role its create below PUBLIC (unchanged by #144)', async () => {
+    for (const [who, caller] of platformCallers()) {
+      expect((await M.createAgent({}, { orgRef: acme.id, name: `Org agent by ${who}`, visibility: 'ORGANIZATION' }, ctxOf(caller))).visibility, who).toBe('ORGANIZATION');
+      expect((await M.createAgent({}, { orgRef: acme.id, name: `Default by ${who}` }, ctxOf(caller))).visibility, who).toBe('PERSONAL');
     }
   });
 });
