@@ -43,6 +43,7 @@ export const TEAM_DARK_EVENT_TYPE = 'team.dark';
 /**
  * The alarm types a worker may subscribe to (#5794; cor:agt:080:01, :10), in `ALARM_EVENT_TYPES` order: every alarm
  * type but the dark-team alarm, which wakes nobody (cor:agt:050:34). `proj`'s task wakes filter a subscription by it;
- * `team`'s ticker reasons are built on it (hadron-server#6891).
+ * `team`'s ticker reasons are built on it (hadron-server#6891). Frozen (hadron-server#7539): it is one array shared by
+ * both modules, so `readonly` alone would leave a cast or a `push` in either one able to change the other's list.
  */
-export const SUBSCRIBABLE_ALARM_TYPES: readonly string[] = ALARM_EVENT_TYPES.filter((t) => t !== TEAM_DARK_EVENT_TYPE);
+export const SUBSCRIBABLE_ALARM_TYPES: readonly string[] = Object.freeze(ALARM_EVENT_TYPES.filter((t) => t !== TEAM_DARK_EVENT_TYPE));

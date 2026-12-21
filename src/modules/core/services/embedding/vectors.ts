@@ -786,6 +786,21 @@ function nodeVectorEligibility(opts: NodeVectorScope): Prisma.Sql {
 }
 
 /**
+ * #7605 — runs the exact ranking statement with nested-loop joins off. The statement reads every eligible row, so a hash join
+ * is never worse; but with no planner statistics (a bulk load before autovacuum's analyze) it is planned for ONE row, and
+ * the eligibility subquery on `nodes` became a nested loop that scanned `nodes` once per candidate: quadratic in the memory's
+ * node count. The setting is transaction-local and put back to `on` (the server default; nothing in this code sets it otherwise) after the statement (a failed statement
+ * aborts the transaction, so there is nothing to put back then). Hash joins are safe here because the statement is bounded by
+ * `ne.memory_id IN (…)` (an index range on `node_embeddings`) and reads every row that range holds.
+ */
+async function withoutNestedLoops<T>(tx: Prisma.TransactionClient, run: () => Promise<T>): Promise<T> {
+  await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = off');
+  const rows = await run();
+  await tx.$executeRawUnsafe('SET LOCAL enable_nestloop = on');
+  return rows;
+}
+
+/**
  * #4994 — how deep the rank lookup reads, in nodes: the deepest page the walk can stand behind
  * ({@link VECTOR_INDEX_ORDER_WINDOW}). A certification bound only, never a page bound: the page is still chosen from every
  * match (cor:api:090:04, no candidate cap).
@@ -960,12 +975,12 @@ export async function vectorSearchNodes(
       LIMIT ${kk}`,
     // A MATERIALIZED CTE has no ORDER BY, so the HNSW index cannot serve it on any plan: every eligible row is
     // ranked, at any size (no row bound), under the work budget.
-    exact: (tx) => tx.$queryRaw<NodeRow[]>`
+    exact: (tx) => withoutNestedLoops(tx, () => tx.$queryRaw<NodeRow[]>`
       WITH cand AS MATERIALIZED (
         SELECT ne.node_id, ne.embedding <=> ${qvec}::vector AS distance
         ${eligibleFrom}
       )
-      SELECT node_id, MIN(distance) AS distance FROM cand GROUP BY node_id ORDER BY distance ASC, node_id ASC LIMIT ${kAsk}`,
+      SELECT node_id, MIN(distance) AS distance FROM cand GROUP BY node_id ORDER BY distance ASC, node_id ASC LIMIT ${kAsk}`),
     count: async (tx, cap) => opts.knownLargeScope ? cap
       : Number((await tx.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM (SELECT 1 ${eligibleFrom} LIMIT ${cap}) capped`)[0]?.n ?? 0),
   });

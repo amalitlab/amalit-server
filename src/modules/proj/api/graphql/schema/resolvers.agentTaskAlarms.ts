@@ -94,6 +94,7 @@ import { projNeeds } from '../../../needs.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { applyTeamReadStatementBudget, isPrismaBusyExhaustion, TeamReadBusyError } from '../../../lib/agentTasks/teamReadBudget.js';
 import { updateTeamEvent, upsertWorkerAvailability } from '../../../../platform/lib/agentTasks/teamLogStore.js';
+import { hasCurrentScheme } from '../../../../../shared/lib/urnScheme.js';
 
 /**
  * #6888: what these doors ask of `team` (`proj/needs.ts`, `alarmDoors`): the host-lapse lock, the end of a live context
@@ -182,7 +183,7 @@ export async function resolveAvailabilityWorker(
     if (!workerId || !row || row.appId !== app.id) throw workerNotFound(r);
     return { workerId, app, actor };
   }
-  if (!isId(r) && !r.startsWith('hrn:')) throw badInput('Name the worker by id or URN, or pass appRef with its name.');
+  if (!isId(r) && !hasCurrentScheme(r)) throw badInput('Name the worker by id or URN, or pass appRef with its name.');
   const workerId = await resolveTaskWorkerId(ctx, '', r);
   const row = workerId ? await ctx.db.worker.findUnique({ where: { id: workerId }, select: { appId: true } }) : null;
   const app = row ? await loadApp(ctx, row.appId) : null;

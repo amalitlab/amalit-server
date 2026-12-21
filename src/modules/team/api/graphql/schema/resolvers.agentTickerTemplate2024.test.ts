@@ -106,6 +106,19 @@ describe('#2024 template CRUD', () => {
     expect(toPct.name).toBe('Pct%');
   });
 
+  it('a template name is compared as written, on create and on update', async () => {
+    await declare('Daily run');
+    for (const name of ['Daily_run', 'Daily%', 'Daily run\\']) {
+      expect((await declare(name)).name).toBe(name);
+      expect(await refusal(declare(name.toUpperCase()))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    }
+    const t = await declare('Other');
+    const rename = (name: string, expectedRevision: number) => M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision, input: { name } }, ctx);
+    expect((await rename('Dail_ run', 1)).name).toBe('Dail_ run');
+    expect((await rename('Daily ru\\', 2)).name).toBe('Daily ru\\');
+    expect(await refusal(rename('DAILY_RUN', 3))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+  });
+
   it('update: omitted fields preserved, revision increments, a stale revision refuses and writes nothing', async () => {
     const t = await declare('Beat', { reasons: ['EVERY_TICK'], relevance: 'MENTIONS' });
     const u = await M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision: 1, input: { cadenceSeconds: 3600 } }, ctx);
@@ -258,6 +271,16 @@ describe('#2024 cast instantiation', () => {
     await db.ticker.create({ data: { tickCode: 'tick.fixture', appId, name: 'base tick · iris', slug: 'taken', cadenceSeconds: 600, ownerUserId: ctx.userId } });
     expect(await refusal(cast('Iris'))).toBe('TICKER_NAME_TAKEN');
     expect(await db.worker.count({ where: { appId } })).toBe(0);
+  });
+
+  it('a generated name is compared as written with the live tickers', async () => {
+    await declare('Base%');
+    const live = (name: string, slug: string) =>
+      db.ticker.create({ data: { tickCode: 'tick.fixture', appId, name, slug, cadenceSeconds: 600, ownerUserId: ctx.userId } });
+    await live('Base tick · Iris', 'look-alike');
+    await expect(cast('Iris')).resolves.toMatchObject({ name: 'Iris' });
+    await live('base% · anne', 'same-name');
+    expect(await refusal(cast('Anne'))).toBe('TICKER_NAME_TAKEN');
   });
 
   it('a later template edit or removal reaches only future casts', async () => {

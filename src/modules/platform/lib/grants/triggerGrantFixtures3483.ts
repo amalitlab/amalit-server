@@ -10,6 +10,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { newSigningRequestId } from '../../../core/lib/signing/requests.js';
 import { upsertPlatformActions } from './actions.js';
 import { DB_NOW, insertGrant, seedWorld, type World } from './grantFixtures3668.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 export interface TriggerWorld extends World {
   entryNodeId: string; entryNodeUrn: string; otherEntryNodeId: string; otherEntryNodeUrn: string;
@@ -35,8 +36,8 @@ export async function seedTriggerWorld(): Promise<TriggerWorld> {
   await db.session.update({ where: { id: w.sessionId }, data: { userId: w.userId } as never });
   return {
     ...w,
-    entryNodeId: entry.id, entryNodeUrn: `hrn:node:${org.urn}:flow:entry`,
-    otherEntryNodeId: other.id, otherEntryNodeUrn: `hrn:node:${org.urn}:flow:other`,
+    entryNodeId: entry.id, entryNodeUrn: `${urnPrefix('node')}${org.urn}:flow:entry`,
+    otherEntryNodeId: other.id, otherEntryNodeUrn: `${urnPrefix('node')}${org.urn}:flow:other`,
     person: { db, userId: w.userId, roles: [] },
     workerCtx: { db, userId: w.userId, roles: [], sessionId: w.sessionId },
   };

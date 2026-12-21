@@ -534,10 +534,10 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
   }
 
   /** Submit the entry form with the demo address; returns the response. */
-  async function submitDemoEmail() {
+  async function submitDemoEmail(email = DEMO_EMAIL) {
     const { csrfToken, csrfCookieValue, returnTo } = await startEmailEntryFlow();
     const res = await postAuthorizeEmail(
-      { _csrf: csrfToken, return_to: returnTo, email: DEMO_EMAIL },
+      { _csrf: csrfToken, return_to: returnTo, email },
       { csrfCookieValue },
     );
     return { res, returnTo };
@@ -626,6 +626,20 @@ describe('POST /oauth/authorize/email — App Review demo bypass', () => {
     expect(payload.sub).toBe(demoUser.id);
     // Bypass never creates users.
     expect(await db.user.count({ where: { email: DEMO_EMAIL } })).toBe(1);
+  });
+
+  it('the configured address is matched as written, ignoring case', async () => {
+    enableBypass();
+    process.env.REVIEW_DEMO_EMAIL = 'Review_Demo@example.test';
+    const signIn = async () => {
+      const { res, returnTo } = await submitDemoEmail('review_demo@example.test');
+      const { csrfToken, csrfCookieValue } = parseCodePage(await res.text(), res.headers.get('set-cookie'));
+      return postCode({ _csrf: csrfToken, return_to: returnTo, email: 'review_demo@example.test', code: DEMO_CODE }, csrfCookieValue);
+    };
+    await createDemoUser(); // review-demo@example.test, another address
+    expect((await signIn()).status).toBe(400);
+    await db.user.create({ data: { id: generateId(), handle: 'review-demo-2', email: 'review_demo@example.test', roles: ['READER'] } });
+    expect((await signIn()).status).toBe(302);
   });
 
   it('correct code but NO existing user → generic 400 (never auto-creates)', async () => {

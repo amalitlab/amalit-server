@@ -34,6 +34,29 @@ export async function personalOrgAgentLicenseHolds(db: Db, app: AppScope, agentI
 }
 
 /**
+ * #3464 slice B: the owner-eligibility half of {@link personalOrgAgentLicenseBatch}, apart from the subscription, so the
+ * reason `OWNER_NOT_ELIGIBLE` (cor:dmo:050:22) can be told from a missing or lapsed licence. True outside the rule. False
+ * for a non-PUBLIC organization Agent that is deleted, not ORGANIZATION-visible, or whose App owner is not a CURRENT member
+ * of that organization. One answer per check in order, the reads shared. The licence decision stays one function:
+ * `appInstallVerdictsForAgents` (appAgent.ts) combines this with the subscription.
+ */
+export async function personalOrgAgentOwnerEligibleBatch(db: Db, checks: PersonalOrgAgentCheck[]): Promise<boolean[]> {
+  const agents = await agentFacts(db, checks);
+  const out = checks.map(() => true);
+  const pending: Array<{ i: number; owner: string; org: string }> = [];
+  checks.forEach(({ app, agentId }, i) => {
+    if (app.organizationId !== null || !app.ownerUserId) return;
+    const agent = agents.get(agentId);
+    if (!agent || !agent.organizationId || agent.visibility === 'PUBLIC') return;
+    if (agent.deletedAt || agent.visibility !== 'ORGANIZATION') { out[i] = false; return; }
+    pending.push({ i, owner: app.ownerUserId, org: agent.organizationId });
+  });
+  const members = await currentMemberships(db, pending.map(p => ({ userId: p.owner, organizationId: p.org })));
+  for (const p of pending) out[p.i] = members.has(`${p.owner}:${p.org}`);
+  return out;
+}
+
+/**
  * #3653 / cor:agt:040:10 (ruling 0235): may this caller be SERVED this install's prompt? Serving checks the App owner's
  * licence, not the caller, so a caller with no person (an App key, in a session or not) is judged on that licence alone.
  * It gets no more than on any other install. A person keeps {@link personalOrgAgentTextAllowed}: the participant outside
