@@ -33,7 +33,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 let nextIdToken: () => Promise<string> = async () => '';
 
 function stubProviderHosts(): void {
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     if (url.href === 'https://github.com/login/oauth/access_token') return json({ access_token: 'synthetic-gh-token' });
     if (url.href === 'https://api.github.com/user') return json({ id: 7679001, login: 'former-cookie-gh', name: 'Former Cookie', avatar_url: '' });
