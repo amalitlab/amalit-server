@@ -22,7 +22,7 @@ export interface EdgeFilterInput {
  * (hadron-internal#79). Shared with the reverse-link advice, which asks it about a link a write has since replaced
  * (hadron-internal#152), so the two cannot drift.
  */
-export async function edgeMemoriesReadable(ctx: Context, memories: { edge: string; source: string; target: string }): Promise<boolean> {
+export async function edgeMemoriesReadable(ctx: ContextBase, memories: { edge: string; source: string; target: string }): Promise<boolean> {
   const access = await memoryAccessFilter(ctx);
   if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
     if (!(access.memoryId.in as string[]).includes(memories.edge)) return false;
