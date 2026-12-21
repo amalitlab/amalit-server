@@ -1,11 +1,9 @@
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
 
-/** #2644: after stop-fence, before reportsTo/worker/task rows, on every task decision. */
-export async function lockTaskGraph(tx: Prisma.TransactionClient, appId: string, mode: 'shared' | 'exclusive' = 'exclusive'): Promise<void> {
-  if (mode === 'shared') await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtextextended(${'task-blockers:' + appId}, 0))`;
-  else await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'task-blockers:' + appId}, 0))`;
-}
+// #7497: the two App locks of a task write live in platform; this path keeps its name.
+export { lockTaskGraph } from '../../../platform/lib/agentTasks/appLocks.js';
+import { lockTaskGraph } from '../../../platform/lib/agentTasks/appLocks.js';
 /** The single range rule used by creates, dedicated mutations and future edit calls. */
 export function taskPriority(value: number | null | undefined): number {
   if (value == null) return 1;

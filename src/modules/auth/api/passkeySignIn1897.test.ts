@@ -131,6 +131,16 @@ describe('portal continuation, switch on', () => {
     expect(tls.cookies[0]!.opts).toMatchObject({ httpOnly: true, sameSite: 'lax', secure: true });
   });
 
+  it('a browser that holds only the former pending cookie (begun before the rename) still renders the page and gets options, and the current name decides when both are sent (#4534)', async () => {
+    const { cookie } = await begin();
+    const former = cookie!.replace('amalit_pending_signin=', 'hadron_pending_signin=');
+    expect(former).not.toBe(cookie);
+    expect((await fetch(`${base}/auth/passkey/sign-in`, { headers: { cookie: former } })).status).toBe(200);
+    expect((await post('/options', former)).status).toBe(200);
+    // The current name decides, even when it is wrong: the former one never rescues it.
+    expect((await fetch(`${base}/auth/passkey/sign-in`, { headers: { cookie: `amalit_pending_signin=forged; ${former}` } })).status).toBe(400);
+  });
+
   it('the page renders only for the cookie holder, with the security headers, and never completes anything', async () => {
     const { cookie } = await begin();
     const ok = await fetch(`${base}/auth/passkey/sign-in`, { headers: { cookie: cookie! } });
