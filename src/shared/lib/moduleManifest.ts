@@ -11,7 +11,7 @@
  * |---|---|
  * | `name` | The module's name, as in `src/modules/<name>`; it is the first part of the endpoint's path |
  * | `graphql` | The module's part of the public API (decisions D15 and D15a): the version of that part, its part of the schema text, and the resolvers of exactly that part |
- * | `schema` | Resolver maps the module adds to the composed schema that `/graphql` serves, by type name (#6896). The schema text stays where it is; this carries only resolvers, for a module that has no endpoint of its own |
+ * | `composedResolvers` | Resolver maps the module adds to the composed schema that `/graphql` serves, by type name (#6896). The schema text stays where it is; this carries only resolvers, for a module that has no endpoint of its own. The composition merges them by type name and refuses a type the schema does not declare and a field defined twice (#7519) |
  * | `admission` | The module's entries in the GraphQL cost tables (#6896): a list field's fixed size and a field's fixed cost, keyed `Type.field` |
  * | `mcpTools` | Registers the module's MCP tools on the composed server (#6896). It is handed a host: the server and what a tool needs from the call. The module types the host it needs; the composition's host satisfies it |
  * | `jobs` | The module's background jobs, in the order they start (#6896): each names itself, says why it is off (`null` when it runs) and starts. The composition starts them in one loop |
@@ -63,7 +63,7 @@ export interface ModuleJob {
 export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
   readonly name: string;
   readonly graphql?: ModuleGraphql<R>;
-  readonly schema?: Readonly<Record<string, ModuleResolvers>>;
+  readonly composedResolvers?: Readonly<Record<string, ModuleResolvers>>;
   readonly admission?: ModuleAdmission;
   /**
    * Registers the module's MCP tools. `never` here, so that any host a module declares fits the list's type; the
@@ -130,13 +130,13 @@ type MergedMaps<T extends readonly object[]> = T extends readonly [infer H, ...i
 
 /**
  * #6896: merges a module's resolver maps for one type into one object, as spreading them would, but refuses a field
- * that two of them define (the later would silently win). `where` names the module and type for the error.
+ * that two of them define (the later would silently win). `where` names the module and type for the error. The composition uses it too, for the modules' `composedResolvers` (#7519).
  */
 export function mergeResolverMaps<const T extends readonly object[]>(where: string, ...maps: T): MergedMaps<T> {
   const out: Record<string, unknown> = {};
   for (const map of maps) {
     for (const key of Object.keys(map)) {
-      if (key in out) throw new Error(`${where}: the field ${key} is defined by two of the module's resolver maps.`);
+      if (key in out) throw new Error(`${where}: the field ${key} is defined by two of the merged resolver maps.`);
       out[key] = (map as Record<string, unknown>)[key];
     }
   }

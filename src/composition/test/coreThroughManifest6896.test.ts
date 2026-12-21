@@ -10,11 +10,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative } from 'node:path';
+import { importsOf, reaches, REPO } from './moduleImports.js';
 
-const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const REPO = resolve(COMPOSITION, '../..');
+const COMPOSITION = join(REPO, 'src/composition');
 
 /** The names `core` now starts, mounts or fills itself. */
 const CORES_OWN = new Set([
@@ -33,34 +32,20 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Each relative import or re-export of a file: its target, from the repository root, and the names it binds. */
-function imports(file: string): Array<{ target: string; names: string[] }> {
-  const text = readFileSync(file, 'utf8');
-  const out: Array<{ target: string; names: string[] }> = [];
-  for (const m of text.matchAll(/(?:import|export)\s+(?:type\s+)?([^'";]*?)\s*from\s*['"](\.[^'"]+)['"]/g)) {
-    const names = [...m[1].matchAll(/([A-Za-z_$][\w$]*)(?:\s+as\s+[\w$]+)?/g)].map((n) => n[1]).filter((n) => n !== 'type');
-    out.push({ target: relative(REPO, resolve(dirname(file), m[2])), names });
-  }
-  for (const m of text.matchAll(/import\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g)) {
-    out.push({ target: relative(REPO, resolve(dirname(file), m[1])), names: ['<dynamic>'] });
-  }
-  return out;
-}
-
 describe('#6896 the composition reaches core\'s jobs, mounts and fills only through core', () => {
-  const all = sourceFiles(COMPOSITION).map((file) => ({ file: relative(REPO, file), imports: imports(file) }));
+  const all = sourceFiles(COMPOSITION).map((file) => ({ file: relative(REPO, file), imports: importsOf(file) }));
 
   it('imports none of the names core starts, mounts or fills itself', () => {
     const hits = all.flatMap(({ file, imports: list }) =>
-      list.filter((i) => i.target.startsWith('src/modules/core/'))
-        .flatMap((i) => i.names.filter((n) => CORES_OWN.has(n)).map((n) => `${file}: ${n} from ${i.target}`)));
+      list.filter((i) => reaches(i, 'src/modules/core/'))
+        .flatMap((i) => i.names.filter((n) => n === '*' || CORES_OWN.has(n)).map((n) => `${file}: ${n} from ${i.target}`)));
     expect(hits).toEqual([]);
   });
 
   it('imports core\'s manifest only in the list of modules, and core\'s fill only in hooks.ts', () => {
     const by = (target: string) => all.filter((f) => f.imports.some((i) => i.target === target)).map((f) => f.file).sort();
-    expect(by('src/modules/core/module.js')).toEqual(['src/composition/modules.ts']);
-    expect(by('src/modules/core/fill.js')).toEqual(['src/composition/hooks.ts']);
+    expect(by('src/modules/core/module')).toEqual(['src/composition/modules.ts']);
+    expect(by('src/modules/core/fill')).toEqual(['src/composition/hooks.ts']);
   });
 
   // LOCAL F1 on #7501: deleting a mount call failed no test. Every mount core's manifest names is called by server.ts.
