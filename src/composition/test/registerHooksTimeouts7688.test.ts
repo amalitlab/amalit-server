@@ -7,12 +7,12 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
-const file = ts.createSourceFile('registerHooks.ts', readFileSync(new URL('./registerHooks.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
+const file = ts.createSourceFile('fillAboveCore.ts', readFileSync(new URL('./fillAboveCore.ts', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);
 const nodes: ts.Node[] = [];
 const collect = (node: ts.Node) => { nodes.push(node); ts.forEachChild(node, collect); };
 collect(file);
 
-describe('#7688 the setup hooks of registerHooks.ts', () => {
+describe('#7688 the setup hooks of fillAboveCore.ts', () => {
   it('each beforeAll passes the cold-import limit', () => {
     const hooks = nodes.filter((n): n is ts.CallExpression => ts.isCallExpression(n) && n.expression.getText() === 'beforeAll');
     expect(hooks.length).toBeGreaterThan(0);
