@@ -71,9 +71,9 @@
  * |---|---|
  * | `runTools`, required | the composition (`lib/runner/tools/index.ts`: the run tools of every module) |
  * | `usageActivity`, required | `analytics` (the `usageActivity` query and its bucket-size guard, for the dashboard's widget) |
- * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write) |
- * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status) |
- * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`) |
+ * | `stopSignals`, `workerResets`, `launchGrants`, `generatedTickers`, `roleRepoAffinity`, `workerTerminal`, all required | `team` (its own functions, for a session start and a worker write; `workerResets` is also asked by `proj`'s task doors) |
+ * | `teamHosts`, `hostKeyUseReads`, `postStamps`, `actionAnswers`, `pendingChecks`, all required | `team` (its own functions, for App key scopes, a team-chat post, the task-match instruction and the worker check status; `actionAnswers` is also asked by `proj`'s task doors) |
+ * | `hostKeys`, required | `team` (which App keys are host keys, and the record of a host key's use; for the session write gate and `updateApp`, and for `proj`'s task doors) |
  * | `projectZero`, `modelGroups`, both required | `proj` (its own functions: the App's reserved project `AT0` made in `createApp`'s transaction, and the model groups a worker shows) |
  * | `taskRefs`, required | `proj` (its `resolveTaskRef`: the task a reference names, for the instruction and question-task doors) |
  *

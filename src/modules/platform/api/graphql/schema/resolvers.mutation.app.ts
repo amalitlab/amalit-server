@@ -73,7 +73,6 @@ import { requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
-  type AppMembershipRole,
 } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
@@ -433,7 +432,6 @@ export const appMutations = {
         name,
         urn,
         appType,
-        role, // accepted and ignored (#4464)
         description,
         agentTools,
         aiProvider,
@@ -455,7 +453,6 @@ export const appMutations = {
         name: string;
         urn?: string;
         appType?: AppType;
-        role?: AppMembershipRole;
         description?: string;
         agentTools?: string[];
         aiProvider?: string;
@@ -954,7 +951,6 @@ export const appMutations = {
         name,
         urn,
         appType,
-        role, // accepted and ignored (#4464)
         description,
         agentTools,
         aiProvider,
@@ -976,7 +972,6 @@ export const appMutations = {
       }: {
         ref: string; name?: string; urn?: string;
         appType?: AppType;
-        role?: AppMembershipRole;
         description?: string;
         agentTools?: string[];
         // GraphQL nullable args: explicit null is meaningful here
