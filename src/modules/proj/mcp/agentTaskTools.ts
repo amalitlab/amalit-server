@@ -77,7 +77,7 @@ export function taskListFooter(page: { total: number; hasMore: boolean; nextCurs
 }
 
 // proj's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
