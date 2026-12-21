@@ -25,6 +25,7 @@
  * | `hostKeys` | Has this App key ever been a host key; record a host key's use apart from the call; run a call and record it as one use (asked by `platform` and by `proj`'s task doors). | `team` | the same |
  * | `projectZero` | Make the App's reserved project `AT0`, in the transaction that creates the App. | `proj` | the same |
  * | `modelGroups` | The model groups in effect for an App (and an Agent), and which of them a model falls in. | `proj` | the same |
+ * | `taskRefs` | The task id a task reference (an id, or a handle bare or qualified by the App's URN) names, or none. | `proj` | the same |
  *
  * **Why an empty slot refuses.** A run that names a tool the server does not have fails loud before any model call.
  * A server that has not said which tools it has cannot tell an unknown name from a known one, so it must not answer
@@ -113,10 +114,20 @@
  * | `projectZero` | `ensureProjectZero` | creates the App's reserved project `AT0` and its counter when the App has an owner, else nothing (cor:agt:050:01); idempotent | none of its own: it reads the App's `AT0`, then inserts its counter and task rows with ON CONFLICT DO NOTHING, which waits only on a concurrent insert of the same row; `createApp` holds the App row it just made |
  * | `modelGroups` | `effectiveModelGroups` | the groups in effect for an App and an Agent, read on the client it is handed | none (reads) |
  * | | `matchingModelGroupNames` | which of the groups a model falls in | none (no database) |
+ * | `taskRefs` | `resolveTaskRef` | the task id a reference names, or null (see below) | none (one read of `agent_tasks`, and of the App row for a qualified handle, on the context's client) |
  *
  * **Required, because an empty one would answer wrongly.** Without `projectZero` an App made while the slot is empty
  * would get no `AT0` until its first task; without `modelGroups` a worker would show no groups, silently. Both are
  * `proj`'s own functions, handed over as they are (`src/composition/hooks.ts`); no member opens a transaction.
+ *
+ * **`taskRefs` (hadron-server#7497, tie B of slice 17; QSR, decided answer A, 2026-12-20).** Two doors of `platform`
+ * take a task by reference: the instruction gate (`resolvers.instruction.ts`) and the question-task door
+ * (`resolvers.questions.ts`). A reference is an id or a handle, and a handle is looked up by (App, number) in
+ * `agent_tasks`, a `proj` table, with `proj`'s handle grammar. So `platform` asks, through `lib/projNeedsCalls.ts`
+ * (`resolveTaskRef`, called as it was, with the `await` both callers already had). **The filler is `proj`'s
+ * `resolveTaskRef` itself, nothing added and nothing removed.** It decides nothing about access: every caller still
+ * runs its own readable-task gate on the id. Required: an empty slot would otherwise read as "no such task" and
+ * conceal every task from the instruction and question doors, silently.
  *
  * **`hostKeys` (hadron-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
  * key did, are `team`'s (cor:agt:070:04, cor:agt:070:07). Two places of `platform` need them: the session write gate
@@ -320,8 +331,9 @@ export interface PendingChecksNeed {
  * What a host key did, as the callers of this slot record it today. `session` and `app_write` are `platform`'s own
  * (a refused session write, a refused App write). `read` is recorded by `proj`'s `teamHealth` door for the App's own key
  * (hadron-server#6888) and by `proj`'s task doors (hadron-server#6890). `task_write` is recorded by `proj`'s task doors
- * (hadron-server#6890) and by `proj`'s defect-link door (hadron-server#6891), which never admits a key and records
- * only its refusal. `team` knows more actions than these four.
+ * (hadron-server#6890) and by `proj`'s defect-link door (hadron-server#6891, `linkDefectToPullRequest` in
+ * `resolvers.prProtocol.ts`), which never admits a key and records only its refusal. `team` knows more actions than
+ * these four.
  */
 export type PlatformHostKeyAction = 'session' | 'app_write' | 'read' | 'task_write';
 
@@ -363,6 +375,15 @@ export type ModelGroupOrigin = 'AGENT' | 'APP_OVERRIDE' | 'APP';
 /** A model group in effect for an App: its name, its model patterns and where it comes from. */
 export type EffectiveModelGroup = { name: string; patterns: string[]; origin: ModelGroupOrigin };
 
+/** A task reference to the task it names. See "`taskRefs`" at the head of this file. */
+export interface TaskRefsNeed {
+  /**
+   * `ref` to the canonical task id, or null when it names nothing (an id passes through; a handle is looked up by App
+   * and number). `inApp` fixes the App when the surface already names one. It decides nothing about access.
+   */
+  resolveTaskRef: (ctx: Context, ref: unknown, inApp?: string) => Promise<string | null>;
+}
+
 /** Model groups. See "Two slots of `proj`" at the head of this file. */
 export interface ModelGroupsNeed {
   effectiveModelGroups: (db: Db, appId: string, agentId: string | null) => Promise<EffectiveModelGroup[]>;
@@ -388,6 +409,7 @@ export interface PlatformNeeds {
   hostKeys: () => Promise<HostKeysNeed>;
   projectZero: () => Promise<ProjectZeroNeed>;
   modelGroups: () => Promise<ModelGroupsNeed>;
+  taskRefs: () => Promise<TaskRefsNeed>;
 }
 
 export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
@@ -407,4 +429,5 @@ export const platformNeeds = defineNeeds<PlatformNeeds>('platform', {
   hostKeys: { required: true },
   projectZero: { required: true },
   modelGroups: { required: true },
+  taskRefs: { required: true },
 });
