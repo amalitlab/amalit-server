@@ -7777,7 +7777,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -9241,7 +9241,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
