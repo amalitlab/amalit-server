@@ -17,7 +17,6 @@ import { enrichTickWakes } from '../../../lib/tickers/tickActions.js';
 import type { WorkerWake } from '../../../lib/tickers/wakeRule.js';
 import { tickFixture2733, tickTaskLoc2733 } from '../../../test/tickRegister2733.js';
 
-
 const HOST = 'hx';
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 beforeAll(() => server.start());
@@ -96,7 +95,12 @@ describe('#6400 a host key is told the role task of a worker on its own host', (
     await register(HOST, [w.id]);
     await read(key.ctx);
     expect(await memoryGate.canReadMemory(db, { ...key.ctx }, f.roleA.systemMemoryId)).toBe(false);
-    const out = await wire('query($ref: ID!) { node(ref: $ref) { content } }', { ref: taskUrn }, { ...key.ctx });
+    const NODE = 'query($ref: ID!) { node(ref: $ref) { content } }';
+    // Positive control: a reader who may read the memory gets the content through the very same query.
+    const allowed = await wire(NODE, { ref: taskUrn }, f.context());
+    expect(allowed.errors).toBeUndefined();
+    expect((allowed.data as any).node.content).toContain('Synthetic task');
+    const out = await wire(NODE, { ref: taskUrn }, { ...key.ctx });
     expect((out.data as any)?.node ?? null).toBeNull();
     expect(JSON.stringify(out)).not.toContain('Synthetic task');
   });
@@ -108,6 +112,13 @@ describe('#6400 a host key is told the role task of a worker on its own host', (
     // A key with no host reads only unhosted workers, so the door hands it nothing here: ask the enrichment.
     const ticker = await db.ticker.findFirstOrThrow({ where: { appId: f.app.id } });
     expect(await enrich(ctx, w.id, ticker.id)).toEqual({ code: 'tick.shared', state: 'WITHHELD' });
+  });
+
+  it.each([true, false])('control: enrich() names the task to the on-host key (held: %s), so the refusals below are real', async (held) => {
+    const { w, t } = await due({ held });
+    const key = await appKey(HOST);
+    await register(HOST, [w.id]);
+    expect(await enrich(key.ctx, w.id, t.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn });
   });
 
   it.each(['another host', 'no host', 'a lost registration', 'a revoked host scope'])('stays withheld for a worker on %s', async (where) => {
@@ -180,5 +191,12 @@ describe('#6400 a host key is told the role task of a worker on its own host', (
   it('answers a person who can read the chain as before', async () => {
     await due();
     expect((await read(f.context())).action).toEqual(mapped());
+  });
+
+  it.each([['UNMAPPED', { entry: false }], ['UNRESOLVED', { task: false }]] as const)('answers a person %s, not withheld, on the fixtures a host key sees as withheld', async (state, opts) => {
+    await due(opts);
+    const got = await read(f.context());
+    expect(got.action.state).toBe(state);
+    expect(got.action.code).toBe('tick.shared');
   });
 });

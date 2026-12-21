@@ -104,9 +104,9 @@ export async function enrichTickWakes(ctx: Context, app: App, items: Item[], ref
           // #6400 (cor:agt:080:23, QGR C): a host key is told the MAPPED role task of a worker on its own host, so the
           // reader's read checks are not asked for it. The holder's own checks still are; a worker nobody holds is
           // resolved as the reader, so those are reader checks too. The key gains no read on any memory or node.
-          const hostTold = answer.state === 'MAPPED' && onReadersHost.has(item.workerId);
-          const readerMay = async (id: string) => hostTold || readerLookup.readable(txCtx, id, 'reader');
-          const workerMay = async (id: string) => (hostTold && !worker?.heldByUserId) || readerLookup.readable(auth!, id, principal);
+          const namedForOwnHost = answer.state === 'MAPPED' && onReadersHost.has(item.workerId);
+          const readerMay = async (id: string) => namedForOwnHost || readerLookup.readable(txCtx, id, 'reader');
+          const principalMay = async (id: string) => (namedForOwnHost && !worker?.heldByUserId) || readerLookup.readable(auth!, id, principal);
           let disclose = answer.state !== 'UNKNOWN' && !!answer.disclosureMemoryIds && (!!auth || answer.state === 'UNMAPPED' && answer.entryMemoryIds?.length === 0);
           // R1 refinement requires complete chains, including empty and farther memories.
           // Gate the complete stored topology for the reader, while preserving worker-side resolution.
@@ -116,12 +116,12 @@ export async function enrichTickWakes(ctx: Context, app: App, items: Item[], ref
           }
           for (const id of answer.entryMemoryIds ?? []) {
             if (!disclose) break;
-            disclose = await readerMay(id) && await workerMay(id);
+            disclose = await readerMay(id) && await principalMay(id);
           }
           // A worker-side unreadable nearest task is UNRESOLVED, not a farther task (acceptance 11).
           // This never relaxes the entry gate, even when entry and task share one memory.
           if (disclose && answer.taskMemoryId) disclose = await readerMay(answer.taskMemoryId) &&
-            (answer.state === 'UNRESOLVED' || await workerMay(answer.taskMemoryId));
+            (answer.state === 'UNRESOLVED' || await principalMay(answer.taskMemoryId));
           visible.set(k, disclose ? { code: answer.code, state: answer.state as PublicTickAction['state'], ...(answer.taskLoc ? { taskLoc: answer.taskLoc } : {}), ...(answer.taskUrn ? { taskUrn: answer.taskUrn } : {}) } : { code: answer.code, state: 'WITHHELD' });
         }
       }
