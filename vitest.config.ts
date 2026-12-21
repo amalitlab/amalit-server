@@ -73,6 +73,17 @@ export default defineConfig({
       EMAIL_FROM: 'Test Sender <noreply@example.test>',
       CONTACT_EMAIL: '',
       AMALIT_MULTIPLE_APPS_DOCS_URL: '',
+      // #4534/#7575 — the former names are still read, so a dev machine's .env would reach any test that blanks or unsets the
+      // new name. Blank is unset for readRenamedEnv; tests that need a former name set it explicitly.
+      HADRON_ENCRYPTION_KEY: '',
+      HADRON_MULTIPLE_APPS_DOCS_URL: '',
+      HADRON_PORT_FILE: '',
+      HADRON_LOG_DETAIL: '',
+      HADRON_SLOW_REQUEST_MS: '',
+      HADRON_MIGRATIONS_REFUSED: '',
+      HADRON_COMMIT_SHA: '',
+      HADRON_CHAT_ON_COMPLETE_SKIP_METRICS: '',
+      HADRON_ASSET_SCAN_AUTO_CLEAN: '',
       // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
       PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the
