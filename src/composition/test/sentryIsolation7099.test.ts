@@ -21,6 +21,12 @@ import { randomBytes } from 'node:crypto';
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const OTLP_KEY = 'mk7099otlpkey';
+const originalNodeEnv = process.env.NODE_ENV;
+// Vitest already runs with NODE_ENV=test, which beforeAll sets, so a missing restore would leave the value unchanged and
+// unseen. A marker in its place gives the restore something to put back.
+process.env.NODE_ENV = 'mk7490marker';
+const savedNodeEnv = process.env.NODE_ENV;
+const savedConsoleLog = console.log;
 const envelopes: string[] = [];
 type ScopedEvent = { tags?: Record<string, string>; breadcrumbs?: Array<{ category?: string; message?: string }> };
 const scoped: ScopedEvent[] = [];
@@ -86,6 +92,8 @@ afterAll(async () => {
   await closeServer?.(collector);
   await sentry.close(0);
   for (const k of ['SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_TRACES_SAMPLER_ARG']) delete process.env[k];
+  if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = originalNodeEnv;
 });
 
 // --- a minimal OTLP protobuf reader: ExportTraceServiceRequest → spans (name, scope, trace id, parent, attributes, status).
@@ -151,6 +159,13 @@ function itemsOf(envelope: string): Array<[{ type?: string }, unknown]> {
 }
 
 describe('#7099 Sentry with OpenTelemetry on', () => {
+  // Restored in the describe's own hook, so the test after it can see the result (a top-level afterAll runs after every test).
+  afterAll(() => {
+    vi.restoreAllMocks(); // the console.log spy
+    vi.doUnmock('@sentry/node');
+    process.env.NODE_ENV = savedNodeEnv;
+  });
+
   it('still reports a request\'s error with its own scope, and no span crosses between the two', async () => {
     const { db } = await import('../../shared/integrations/db/client.js');
     const { USER_API_KEY_PREFIX, hashUserApiKey } = await import('../../modules/auth/middleware/auth.js');
@@ -225,5 +240,12 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     const sent = envelopes.join('\n');
     for (const s of ours) expect(sent).not.toContain(s.traceId);
     expect(sent).not.toContain(OTLP_KEY);
+  });
+});
+
+describe('#7490 the Sentry isolation test leaves the process as it found it', () => {
+  it('console.log is not a spy and NODE_ENV is what it was', () => {
+    expect(console.log).toBe(savedConsoleLog);
+    expect(process.env.NODE_ENV).toBe(savedNodeEnv);
   });
 });

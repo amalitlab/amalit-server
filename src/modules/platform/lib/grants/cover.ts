@@ -31,6 +31,7 @@
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { ACT_TEXT_TYPE, isActText } from './actText.js';
 import { CLOSED_VALUE_PARAMETER_TYPES, PLATFORM_ACTIONS, REFERENCE_PARAMETER_TYPES, type ActionParameter, type GrantReach } from './actions.js';
 import { GRANT_DB_NOW, chargeGrantUse, grantLiveSql } from './live.js';
 import { workersReachedByGrant } from './reach.js';
@@ -65,6 +66,9 @@ export function valueCovers(action: CoverableAction, param: string, stored: unkn
   // the type's set (the act's value is judged too, so a value outside the set covers nothing, the wildcard included).
   const closed = CLOSED_VALUE_PARAMETER_TYPES.get(p.type);
   if (closed) return typeof stored === 'string' && closed.includes(id) && stored === id;
+  // #6406: the words of a described act cover those words and nothing else: EXACT equality, no trimming, no case folding, no Unicode
+  // normalization, never a list. The given words are judged too, so a stored value no door admits (the wildcard) covers nothing.
+  if (p.type === ACT_TEXT_TYPE) return typeof stored === 'string' && isActText(id) && stored === id;
   if (!REFERENCE_TYPES.has(p.type)) return false;
   if (typeof stored === 'string') return stored === WILDCARD ? !p.refusesWildcard : stored === id;
   if (Array.isArray(stored)) return id !== WILDCARD && (action.listParameters ?? []).includes(param) && stored.some((x) => typeof x === 'string' && x === id);
@@ -92,10 +96,12 @@ export function coverSql(action: CoverableAction, alias: string, values: Record<
   for (const p of action.parameters) {
     const id = values[p.name];
     const closed = CLOSED_VALUE_PARAMETER_TYPES.get(p.type);
-    if (typeof id !== 'string' || (!closed && !REFERENCE_TYPES.has(p.type))) return Prisma.sql`FALSE`;
-    if (closed) {
-      // #6405: the SQL spelling of the closed-set rule in {@link valueCovers}: the stored value is the one string equal to the act's value.
-      parts.push(closed.includes(id) ? Prisma.sql`(jsonb_typeof((${a}.action_values -> ${p.name})) = 'string' AND ((${a}.action_values -> ${p.name}) #>> '{}') = ${id})` : Prisma.sql`FALSE`);
+    const isActTextParam = p.type === ACT_TEXT_TYPE;
+    if (typeof id !== 'string' || (!closed && !isActTextParam && !REFERENCE_TYPES.has(p.type))) return Prisma.sql`FALSE`;
+    if (closed || isActTextParam) {
+      // #6405, #6406: the SQL spelling of the two exact rules in {@link valueCovers}: the stored value is the one string equal to the act's
+      // value, and that value is one its type admits.
+      parts.push((closed ? closed.includes(id) : isActText(id)) ? Prisma.sql`(jsonb_typeof((${a}.action_values -> ${p.name})) = 'string' AND ((${a}.action_values -> ${p.name}) #>> '{}') = ${id})` : Prisma.sql`FALSE`);
       continue;
     }
     parts.push(valueCoversSql(action, p, Prisma.sql`(${a}.action_values -> ${p.name})`, id));

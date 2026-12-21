@@ -22,12 +22,16 @@
  * missing reason gets NO grant and is REPORTED in the result; the node stays as it was. A request with blank values is, today, a
  * request with values the action does not accept (who fills blanks is not ruled).
  *
+ * A DESCRIBED ACT (#6406, cor:acl:140:02). A request for `act.described` gets no grant, whatever its words, and is reported with a reason of
+ * its own: at install the signer never reads the author's wording (ruling 0240, point 9).
+ *
  * Every grant is written by `createPendingGrant`, the one writer, so every shape rule (values, bounds, registered action, installed and
  * licensed holder) is the one every other grant gets; a refusal there skips only that request. The caller holds the install's anchors
  * and calls this after its own install write, inside its transaction.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { resolveAppInstallation } from '../appInstallations.js';
+import { DESCRIBED_ACT_ACTION } from './actText.js';
 import { createPendingGrant, GrantCreateRefusal } from './create.js';
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
@@ -42,7 +46,7 @@ function isGrantShapeRefusal(e: unknown): boolean {
 }
 const MAX_CHAIN = 32;
 
-export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED' | 'REQUEST_UNREADABLE';
+export type SkippedReason = 'NO_ACTION' | 'ACTION_NOT_REGISTERED' | 'VALUES_INVALID' | 'TERMS_INVALID' | 'NOT_ALLOWED' | 'REQUEST_UNREADABLE' | 'DESCRIBED_ACT';
 export interface InstallGrantRequestsReport {
   written: Array<{ appId: string; requestNodeId: string; grantId: string }>;
   alreadyPending: Array<{ appId: string; requestNodeId: string; grantId: string }>;
@@ -159,6 +163,7 @@ export async function writeInstallGrantRequests(
       if (typeof p.action !== 'string' || p.action === '') { skip('NO_ACTION'); continue; }
       const registered = await tx.$queryRaw<Array<{ name: string }>>`SELECT name FROM actions WHERE name = ${p.action}`;
       if (registered.length === 0) { skip('ACTION_NOT_REGISTERED'); continue; }
+      if (p.action === DESCRIBED_ACT_ACTION) { skip('DESCRIBED_ACT'); continue; }
       const startsAt = asDate(p.startsAt); const expiresAt = asDate(p.expiresAt);
       const maxUses = p.maxUses === undefined || p.maxUses === null ? null : p.maxUses;
       const reason = (n.content ?? '').trim();

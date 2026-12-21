@@ -52,6 +52,7 @@ import { lockAppTickers } from '../../../lib/tickers/appTickerLock.js';
 import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
+import { liveTickerNameTaken } from '../../../lib/tickers/nameClash.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { launchAfterTeamResume } from '../../../lib/hostOperations/launch.js';
@@ -72,6 +73,7 @@ import {
   inHostKeyTickerReadTx,
   withHostKeyTickerApp,
 } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { writeInApp } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
@@ -144,19 +146,6 @@ function createdStamp(ctx: ContextBase) {
 function updatedStamp(ctx: ContextBase) {
   const s = stamp(ctx);
   return { updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId };
-}
-
-/** Run a write on an App under the shared transaction gate; a refusal is concealed as `refused()`. */
-export async function writeInApp<T>(
-  ctx: Context,
-  app: TaskApp,
-  actor: TaskActor,
-  refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp, actor: TaskActor) => Promise<T>,
-  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
-): Promise<T> {
-  requireWritable(ctx, app);
-  return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
 }
 
 // ── Validation ────────────────────────────────────────────────────────────
@@ -374,10 +363,7 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
 }
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
-  const clash = await tx.ticker.findFirst({
-    where: { appId, deletedAt: null, name: { equals: escapePrismaLikePattern(name), mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
-    select: { id: true },
-  });
+  const clash = await liveTickerNameTaken(tx, appId, name, exceptId);
   if (clash) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);
 }
 
