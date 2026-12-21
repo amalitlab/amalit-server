@@ -11,7 +11,7 @@
  *
  * Attribution needs nothing from this module either: the author key and the
  * node's `createdBy*` both come from `currentActor()`, which the request
- * handler fills from the validated session binding — the `X-Hadron-Session`
+ * handler fills from the validated session binding — the `X-Amalit-Session`
  * header or, since #1665 (DAC), the connection a worker bound with
  * `hadron_start_session`.
  *

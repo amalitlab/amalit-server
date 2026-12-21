@@ -7,7 +7,7 @@
  * re-derives any of them; the renderer reads every field through `questionFieldResolvers` as the portal does.
  *
  * WHO ACTS (cor:dmo:140:03): the caller as the server took it, never supplied. The actor comes from `currentActor()`,
- * which the request handler fills from the validated session binding (the `X-Hadron-Session` header a worker session the
+ * which the request handler fills from the validated session binding (the `X-Amalit-Session` header a worker session the
  * CLI started presents), so a worker asks AS that worker and a person on a plain session acts as themselves. No tool takes
  * an identity argument. The answer surface (`via`) is set to MCP by the handler and is not an argument either.
  *

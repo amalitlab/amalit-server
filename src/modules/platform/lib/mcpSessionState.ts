@@ -17,7 +17,7 @@
  *
  * `(userId, clientKey)`, never the MCP session id — that id is precisely what
  * does not survive. `clientKey` is the CALLER'S OWN stable instance id, sent as
- * the `X-Hadron-Client-Id` header; the server treats it as opaque.
+ * the `X-Amalit-Client-Id` header; the server treats it as opaque.
  *
  * Per-CLIENT, not per-user (Holger, 2026-08-16): one person may drive Claude
  * Desktop, Cursor and the CLI at once. A per-user row would let one of them
@@ -57,9 +57,6 @@ import { canReadMemory } from '../../core/mcp/access-control.js';
 import { getMemberOrgIds } from '../../auth/lib/auth/memberOrgIds.js';
 import { canReadScope } from '../../core/lib/scopes.js';
 
-/** Header carrying the caller's stable client-instance id. */
-export const CLIENT_KEY_HEADER = 'x-hadron-client-id';
-
 /**
  * Longest accepted `clientKey`. Opaque to us, so the only real constraint is
  * that a caller cannot use it to write unbounded data.
@@ -83,7 +80,7 @@ export function normalizeClientKey(raw: unknown): string | null {
 /**
  * #2605 (ruling 6) — the key a caller's selections are stored under.
  *
- * The caller's own `X-Hadron-Client-Id` when it sends a usable one: that is a client INSTANCE and the narrowest key
+ * The caller's own `X-Amalit-Client-Id` when it sends a usable one: that is a client INSTANCE and the narrowest key
  * there is. Otherwise the OAuth client its credential was issued to, as `oauth:<client_id>`: no client application
  * sends the header, and a connector user cannot add one, so without this their selections were lost on every
  * reconnect. Otherwise null, which means "do not persist", as before.
@@ -106,7 +103,7 @@ export function selectionClientKey(header: unknown, auth: Pick<AuthContext, 'oau
 /**
  * #2605 (ruling 7) — the key of a user's own record: the last explicit selection they made from an OAuth client.
  *
- * The empty string, which `normalizeClientKey` never returns, so no `X-Hadron-Client-Id` header can address it.
+ * The empty string, which `normalizeClientKey` never returns, so no `X-Amalit-Client-Id` header can address it.
  * Read and written for OAUTH callers only (`auth.oauthClientId`): a person in a chat app. A caller on a portal or
  * legacy API key neither reads nor feeds it, because the agents sharing one account through API keys must not all
  * follow one record.

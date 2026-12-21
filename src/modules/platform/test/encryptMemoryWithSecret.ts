@@ -11,7 +11,7 @@ export type EncryptionSecret = { dataKey?: string | null; passphrase?: string | 
  * #1796 step 2: `encryptMemory` takes no secret argument, so a direct resolver fixture hands its
  * secret over the way a request does, beside the operation.
  *
- * NOT equivalent to the header parser: it skips `x-hadron-memory-keys` parsing (an empty string reads
+ * NOT equivalent to the header parser: it skips `x-amalit-memory-keys` parsing (an empty string reads
  * as absent, and an entry may carry both a `dataKey` and a `passphrase`, which the resolver then
  * refuses). The channel itself (parsing, staging, scrubbing) is pinned over real HTTP in
  * `resolvers.encryptMemoryHeader1796.test.ts` (first encryption, owner completion, App completion,
@@ -19,7 +19,7 @@ export type EncryptionSecret = { dataKey?: string | null; passphrase?: string | 
  *
  * The secret goes as:
  *  - the request's first-encryption entry (what the header stages), for an owner or a plaintext memory;
- *  - `x-hadron-operation-key` (`withTestOperationKey`, the App's real channel) for an App key principal
+ *  - `x-amalit-operation-key` (`withTestOperationKey`, the App's real channel) for an App key principal
  *    completing an already-encrypted memory with a `dataKey`.
  *
  * The memory is resolved with the unwrapped client, never `ctx.db`, so a fixture that proxies or spies

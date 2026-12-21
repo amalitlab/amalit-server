@@ -68,7 +68,7 @@ const post = (path: string, body: unknown, cookie?: string, extra: Record<string
 async function challenge() {
   const r = await post('/passkeys/revoke/challenge', {});
   expect(r.status).toBe(200);
-  return { ceremonyId: ((await r.json()) as { ceremonyId: string }).ceremonyId, ceremony: cookieNamed(r, 'hadron_ceremony') };
+  return { ceremonyId: ((await r.json()) as { ceremonyId: string }).ceremonyId, ceremony: cookieNamed(r, 'amalit_ceremony') };
 }
 const proofBody = (key: SoftPasskey, ceremonyId: string) => {
   const a = key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(ceremonyId, 'base64url'), origin: ORIGIN, rpId: RP, counter: 1 });
@@ -82,13 +82,13 @@ async function githubLeg(): Promise<string> {
   const start = await realFetch(`${base}/passkeys/sign-in/github/start`, {
     method: 'POST', redirect: 'manual', headers: { origin: ORIGIN, 'content-type': 'application/x-www-form-urlencoded' }, body: 'next=revoke',
   });
-  const browser = cookieNamed(start, 'hadron_ceremony_browser');
-  expect(cookieNamed(start, 'hadron_ceremony_next')).toBe('hadron_ceremony_next=revoke');
+  const browser = cookieNamed(start, 'amalit_ceremony_browser');
+  expect(cookieNamed(start, 'amalit_ceremony_next')).toBe('amalit_ceremony_next=revoke');
   const state = new URL(start.headers.get('location')!).searchParams.get('state')!;
   const cb = await realFetch(`${base}/auth/github/callback?code=c&state=${state}`, { redirect: 'manual' });
   const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${cookieNamed(cb, 'hadron_ceremony_leg')}` }, body: '',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${browser}; ${cookieNamed(cb, 'amalit_ceremony_leg')}` }, body: '',
   });
   expect(ok.status).toBe(200);
   return browser;
@@ -104,7 +104,7 @@ describe('revoke with another passkey (040:08 S1)', () => {
     const fin = await post('/passkeys/revoke/finish', { ceremonyId, credentialId: laptop.credentialId.toString('base64url') }, ceremony);
     expect(fin.status).toBe(200);
     expect(await fin.json()).toEqual({ ok: true, windowCancelled: false });
-    expect(fin.headers.getSetCookie().some((c) => c.startsWith('hadron_ceremony=;'))).toBe(true);
+    expect(fin.headers.getSetCookie().some((c) => c.startsWith('amalit_ceremony=;'))).toBe(true);
     expect((await rec(laptopId)).revokedAt).not.toBeNull();
     expect((await rec(phoneId)).revokedAt).toBeNull();
   });
@@ -113,7 +113,7 @@ describe('revoke with another passkey (040:08 S1)', () => {
     const { ceremonyId, ceremony } = await challenge();
     await post('/passkeys/revoke/start', proofBody(phone, ceremonyId), ceremony);
     expect((await post('/passkeys/revoke/finish', { ceremonyId, credentialId: phone.credentialId.toString('base64url') }, ceremony)).status).toBe(403);
-    expect((await post('/passkeys/revoke/finish', { ceremonyId, credentialId: laptop.credentialId.toString('base64url') }, 'hadron_ceremony=other')).status).toBe(403);
+    expect((await post('/passkeys/revoke/finish', { ceremonyId, credentialId: laptop.credentialId.toString('base64url') }, 'amalit_ceremony=other')).status).toBe(403);
     expect((await rec(laptopId)).revokedAt).toBeNull();
   });
 });
@@ -129,7 +129,7 @@ describe('revoke with an identity provider (040:08 S2)', () => {
     expect(((await start.json()) as Listed).passkeys.every((p) => !p.prover)).toBe(true);
     const fin = await post('/passkeys/revoke/finish', { ceremonyId, credentialId: phone.credentialId.toString('base64url') }, `${ceremony}; ${browser}`);
     expect(fin.status).toBe(200);
-    expect(fin.headers.getSetCookie().some((c) => c.startsWith('hadron_ceremony_browser=;'))).toBe(true);
+    expect(fin.headers.getSetCookie().some((c) => c.startsWith('amalit_ceremony_browser=;'))).toBe(true);
     expect((await rec(phoneId)).revokedAt).not.toBeNull();
   });
 
@@ -137,7 +137,7 @@ describe('revoke with an identity provider (040:08 S2)', () => {
     const { token } = await startEmailSignIn(db, { userId: ana, browserNonceHash: h('mailbrowser') });
     expect(await confirmFreshSignIn(db, { legSecret: token, browserNonceHash: h('mailbrowser'), channel: 'email' })).toBe(true);
     const { ceremonyId, ceremony } = await challenge();
-    expect((await post('/passkeys/revoke/start', { ceremonyId }, `${ceremony}; hadron_ceremony_browser=mailbrowser`)).status).toBe(403);
+    expect((await post('/passkeys/revoke/start', { ceremonyId }, `${ceremony}; amalit_ceremony_browser=mailbrowser`)).status).toBe(403);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: ana } })).consumedAt).toBeNull();
   });
 });
@@ -190,7 +190,7 @@ describe('never by a bearer, and only on the server origin', () => {
   it('a bearer credential proves nothing and names nobody (040:08 S3)', async () => {
     const jwt = await signJwt({ sub: ana, roles: [] });
     const { ceremonyId, ceremony } = await challenge();
-    expect((await post('/passkeys/revoke/start', { ceremonyId, userId: ana }, `${ceremony}; hadron_token=${jwt}`, { authorization: `Bearer ${jwt}` })).status).toBe(403);
+    expect((await post('/passkeys/revoke/start', { ceremonyId, userId: ana }, `${ceremony}; amalit_token=${jwt}`, { authorization: `Bearer ${jwt}` })).status).toBe(403);
     expect((await post('/passkeys/revoke/finish', { ceremonyId, credentialId: laptop.credentialId.toString('base64url') }, ceremony, { authorization: `Bearer ${jwt}` })).status).toBe(403);
     expect((await rec(laptopId)).revokedAt).toBeNull();
   });
