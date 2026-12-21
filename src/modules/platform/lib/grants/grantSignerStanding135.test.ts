@@ -13,10 +13,11 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { getAccessibleMemoryIds, holdsContentReadIndependently } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
+import { registerOwnRightReader } from '../appMemoryLinks.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { upsertPlatformActions } from './actions.js';
 import { requireActionIssuer } from './issuers.js';
@@ -40,7 +41,7 @@ async function person(name: string, roles: string[] = []): Promise<Person> {
   const row = await db.user.create({ data: { id: generateId(), name, handle: `${name}-${generateId().slice(-6).toLowerCase()}`, roles: roles as never } });
   return { id: row.id, roles };
 }
-const setRole = (p: Person, role: 'READER' | 'ADMIN' | 'OWNER') => db.orgMember.upsert({
+const setRole = (p: Person, role: 'READER' | 'CONTRIBUTOR' | 'ADMIN' | 'OWNER') => db.orgMember.upsert({
   where: { organizationId_userId: { organizationId: acme.id, userId: p.id } },
   create: { organizationId: acme.id, userId: p.id, role }, update: { role },
 });
@@ -190,6 +191,22 @@ describe('a memory.read grant on an Agent\'s system memory reads while its signe
     expect(await reads(agentR.systemMemoryId), 'ADMIN again').toBe(true);
     await db.orgMember.updateMany({ where: { organizationId: acme.id, userId: admin.id }, data: { deletedAt: new Date() } });
     expect(await reads(agentR.systemMemoryId), 'removed').toBe(false);
+  });
+
+  it('reading the memory is not enough: a signer who reads it and does not manage the Agent counts for nothing', async () => {
+    // Today only an Agent's managers read its system memory in their own right, so the read alone would give the same answers. The
+    // stand-in reader says yes to everyone, which leaves the managing rule as the only one that can refuse.
+    const member = await person('member');
+    await setRole(member, 'CONTRIBUTOR');
+    registerOwnRightReader(async () => true);
+    try {
+      await readGrant(member, { memory: agentR.systemMemoryId });
+      expect(await reads(agentR.systemMemoryId)).toBe(false);
+      await setRole(member, 'ADMIN');
+      expect(await reads(agentR.systemMemoryId)).toBe(true);
+    } finally {
+      registerOwnRightReader((ctx, memoryId) => holdsContentReadIndependently(ctx as Context, memoryId));
+    }
   });
 
   it('a branch grant is judged alike', async () => {
