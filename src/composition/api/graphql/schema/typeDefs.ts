@@ -1662,7 +1662,7 @@ const restTypeDefs = `#graphql
     approvalStatus: NodeApprovalStatus!
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
-    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
+    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a body that ends inside an unterminated raw-HTML construct or an open code fence is an ERROR; a body too long to check for that, or reached after the request had spent its time on other specs, is a WARNING that says it was not checked; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
     specLint: [SpecLintFinding!]
     "#1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:06) — the node's signatures and their derived states, current signers first. Batch-loaded on list and search reads. An encrypted node reads NOT_APPLICABLE and lists none."
     signatureStatus: NodeSignatureStatus!
@@ -2843,6 +2843,10 @@ const restTypeDefs = `#graphql
     RULE_WHY_MISSING
     "A Rule spec has the section, but it is empty or only whitespace."
     RULE_WHY_EMPTY
+    "#7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02) — the spec body ends inside an unterminated raw-HTML construct or an open code fence, which would swallow the next part of the assembled document. An ERROR."
+    BODY_END_UNTERMINATED
+    "#7388 — the end of the spec body was not checked, so BODY_END_UNTERMINATED is unknown for it: the body is too long, or the request had already spent its time on other specs (read alone, the spec is checked). A WARNING."
+    BODY_END_NOT_CHECKED
     "A sentence restricts something and gives no reason in its paragraph or through a link to a ruling or a Why section."
     LIMIT_WITHOUT_REASON
   }
@@ -2862,7 +2866,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph or of the Why heading; null when there is none."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct (when the body holds that line once; an open code fence has none); null when there is none."
     line: Int
   }
 
@@ -3626,9 +3630,13 @@ const restTypeDefs = `#graphql
     sweepMode: SweepMode
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
-    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
-    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
-    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
+    dark-alarm window. null means withheld, not "unset". Three readers get null (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
+    owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
+    one who just set the window through updateApp; and a user who reads an organization's App without reading the
+    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
@@ -7784,7 +7792,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -8821,7 +8829,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null, and it reads null once that account is erased."
+    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -9248,7 +9256,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -13996,7 +14004,8 @@ const restTypeDefs = `#graphql
     the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
     2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
     recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
-    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively.
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose ancestry is a cycle, or more than
+    32 ancestors deep (legacy or corrupted data), is refused with TASK_ANCESTRY_INVALID; nothing changes on that refusal.
     """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
@@ -17925,6 +17934,11 @@ const restTypeDefs = `#graphql
     licence refusal is MissingGrantError, and only a PUBLIC Agent of
     another org with no grant is answered with "Subscribe to it first".
 
+    A parent Agent with no organization (a user-owned Agent) cannot import
+    (#7667; built as, not ruled: the licence model is organization-to-organization):
+    refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
+    definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
     Accepts the entity's ID or URN for both Agent ids.
     """
     publishAgentImport(
@@ -17934,7 +17948,7 @@ const restTypeDefs = `#graphql
       required: Boolean = true
     ): AgentImport!
 
-    "Publish an import and report visible install grant requests (#5525)."
+    "Publish an import and report visible install grant requests (#5525). Refuses exactly as publishAgentImport does, including AGENT_IMPORT_USER_PARENT_UNSUPPORTED for a user-owned parent (#7667)."
     publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """

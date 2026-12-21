@@ -13,7 +13,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeResolvers } from '../../../../composition/api/graphql/schema/resolvers.types.js';
+import { coreTypeResolvers as typeResolvers } from '../../../core/api/graphql/schema/resolvers.types.js';
 import { amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;

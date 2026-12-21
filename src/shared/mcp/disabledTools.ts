@@ -20,8 +20,10 @@
  *
  * What does NOT change: GraphQL (every operation behind these tools still works; the CLI and the portal call it), and
  * a worker session the CLI created may still ATTRIBUTE core MCP calls, through the `X-Amalit-Session` header and the
- * `session` argument (#1081). Binding a worker through MCP is refused by `amalit_start_session`
- * (MCP_WORKER_BINDING_UNSUPPORTED, cor:agt:020:03).
+ * `session` argument (#1081).
+ *
+ * #7430 (cor:agt:020:03; Holger's QSE and QTK) reversed one part of the cut: `amalit_start_session` binds a chat to an
+ * Agent, or to a named worker. The 71 tools stay disabled; only a host's launch grant is still refused there.
  */
 import type { AmalitMcpServer as McpServer } from './amalitMcpServer.js';
 
@@ -34,5 +36,5 @@ export const offTeamTool = (_server: McpServer): McpServer['tool'] =>
     if (!DISABLED_TEAM_TOOLS.includes(name)) DISABLED_TEAM_TOOLS.push(name);
   }) as never;
 
-/** The typed refusal code of `amalit_start_session` for a worker binding (V7 R2). A cross-repo contract: CLI and docs name it. */
+/** The typed refusal code of `amalit_start_session` for a host's launch grant (V7 R2, narrowed by #7430). A cross-repo contract: CLI and docs name it. */
 export const MCP_WORKER_BINDING_UNSUPPORTED = 'MCP_WORKER_BINDING_UNSUPPORTED';

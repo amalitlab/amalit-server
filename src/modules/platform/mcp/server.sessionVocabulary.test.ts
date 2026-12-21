@@ -157,12 +157,13 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
   it('amalit_start_session says both terms exist and that ending one does not end the other', () => {
     const d = srv().toolDescription('amalit_start_session');
 
-    // #3082: MCP no longer binds a worker, so start_session no longer carries the worker-taken consequence; it still
-    // names both terms, says ending the chat does not end the session, and points at the refusal and the CLI.
+    // #7430: a chat binds to an Agent or a worker here again. It names both terms, says ending the chat does not end the
+    // session, and names the one thing still refused, a host's launch grant.
     expect(d.toLowerCase()).toContain('worker session');
     expect(d.toLowerCase()).toContain('chat session');
     expect(d).toMatch(/ending the chat does not end it/);
-    expect(d).toContain('MCP_WORKER_BINDING_UNSUPPORTED');
+    expect(d).toContain('launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED');
+    expect(d).toContain('Pass `agent` to work as an Agent');
   });
 
   it('amalit_end_session says THIS is what ends the worker session, and closing a window is not', () => {
@@ -185,7 +186,7 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
     const start = flat(srv().toolDescription('amalit_start_session'));
     const end = flat(srv().toolDescription('amalit_end_session'));
 
-    // #3082: the start-side liveness/hold lines went with the worker bind (MCP binds no worker); the end side stays.
+    // The liveness and hold lines live on the end side; the start side names WORKER_TAKEN only (#7430).
     expect(end).toMatch(/while open and recently active inside its idle window/);
     expect(end).toMatch(/session block falls away/);
     expect(end).toMatch(/human hold remains independent until explicit release/);
@@ -232,10 +233,10 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
     // whoami is where a compacted agent lands, so it is the one place the
     // distinction has to be learnable cold rather than assumed known — which
     // means naming both terms is not enough here either.
-    // #3082: MCP starts no worker session, so the chat-session independence wording left this description with the
-    // bind; what stays pinned is that a bound row is the CLI's and that not every row is a worker session.
+    // #7430: a bound row may be this surface's or the CLI's, and a row may be bound to an Agent alone; what stays pinned
+    // is that not every row is a worker session.
     expect(d.toLowerCase()).toContain('worker session');
-    expect(d).toMatch(/MCP does not start worker sessions/);
+    expect(d).toMatch(/one bound to an Agent alone names the Agent/);
     // The result set includes UNBOUND sessions, and this description must not
     // read as though every row is a worker session — an LLM recovering context
     // would otherwise treat a general session as a binding it does not have.

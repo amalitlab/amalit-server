@@ -122,9 +122,15 @@ describe('#4441 the withdraw verb: who, on what, and the record', () => {
   });
   it('#5804 a listed App reads the role once, of the acting worker in this App', async () => {
     const { blind } = await negativeBlind();
+    // hadron-server#7539: the listed roles decide on that one read. A worker whose role is not listed (sam, a
+    // server-engineer; the list names only coordinator) is refused on the same watched client, after one read of its role.
+    roleReads.length = 0;
+    expect(await code(asWorker(sam, (c) => withdraw(blind, onWatched(c))))).toBe('REVIEW_WITHDRAW_FORBIDDEN');
+    expect(roleReads).toEqual([{ id: sam.id, appId: app.id, retiredAt: null }]);
+    expect(await withdrawals(blind)).toHaveLength(0);
     roleReads.length = 0;
     expect(await code(asWorker(peter, (c) => withdraw(blind, onWatched(c))))).toBe('RESOLVED');
-    // One read, of this worker in this App, not retired; the listed roles decide on its answer (the refusals above).
+    // One read, of this worker in this App, not retired; its listed role admits it.
     expect(roleReads).toEqual([{ id: peter.id, appId: app.id, retiredAt: null }]);
   });
   it('#5804 a renamed role: refused while the worker has not taken the listed role, withdrawn once the worker is recast into it', async () => {

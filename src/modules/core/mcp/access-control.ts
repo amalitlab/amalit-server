@@ -33,6 +33,7 @@ import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
 import { getOrgWritableMemoryIds } from '../lib/auth/orgWritableMemory.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
+import { isPlatformAdmin } from '../../auth/lib/auth/platformRole.js';
 import { isForeignUserHolding, isUserHolding } from '../lib/auth/userHolding.js';
 import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
@@ -567,8 +568,7 @@ export async function filterWritableMemoryIds(
   const ids = [...new Set(memoryIds)];
   if (ids.length === 0) return new Set();
   const memories = await db.memory.findMany({ where: { id: { in: ids } }, select: MEMORY_WRITE_ROW_SELECT });
-  const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');
-  const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
+  const definitionIds = isPlatformAdmin(auth) ? await agentDefinitionIds(db, memories) : undefined;
   const access = opts.access ?? await getMemoryAccess(db, auth);
   // #6958: the caller's shares and memberships among the rows, read once, so a shared row costs no lookup of its own.
   const knownShares = await loadKnownShares(db, auth, memories);
@@ -869,24 +869,23 @@ export async function filterReadableMemoryIds(
     select: MEMORY_READ_ROW_SELECT,
   });
 
-  const isPlatformAdmin = auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER');
   const sessionBoundKey = Boolean(auth.appId && auth.sessionId && !auth.userId);
   // #6715: a platform admin's role shortcut skips an Agent's instructions, so the access map is needed for such a row.
-  const definitionIds = isPlatformAdmin ? await agentDefinitionIds(db, memories) : undefined;
+  const definitionIds = isPlatformAdmin(auth) ? await agentDefinitionIds(db, memories) : undefined;
   // #6715 fix forward: the install memories' read audience once for the batch, not once per row.
   const installedReadIds = memories.some((memory) => isInstallMemoryRow(memory))
     ? new Set(await memoryAccessRules().installedRow.readable({ db, caller: auth })) : undefined;
   // #6715 fix forward: a platform admin's batch needs the access map only for an Agent's instructions the caller does not
   // manage. `managed(userId)` is inside every map built for a caller with a user (getOrgReadableMemoryIds carries it), so a
   // managed row is admitted here exactly as the map would admit it; the map, when needed, is the call's one map.
-  const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin && definitionIds!.size > 0
+  const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin(auth) && definitionIds!.size > 0
     ? new Set(auth.userId
       ? await memoryAccessRules().definitionManagers.managed({ db, userId: auth.userId, onlyMemoryId: [...definitionIds!] })
       : [])
     : undefined;
   const access = sessionBoundKey
     ? await getMemoryAccess(db, auth)
-    : opts.access ?? (!isPlatformAdmin
+    : opts.access ?? (!isPlatformAdmin(auth)
       ? await getMemoryAccess(db, auth)
       : [...definitionIds!].some((id) => !managedDefinitionIds!.has(id))
         ? await memoizedMemoryAccess(db, auth, () => getMemoryAccess(db, auth))
@@ -900,6 +899,8 @@ export async function filterReadableMemoryIds(
   // function over the same candidate ids, so a row is admitted exactly when the per-row call would have admitted it.
   const grantReachIds = memories.length > 0 && isPureAppKeyShape(auth)
     ? await memoryAccessRules().readGrantReach.reach({ db, caller: auth, onlyIds: memories.map((memory) => memory.id) }) : undefined;
+  // #7552: handed in by a caller, it is used whether or not a row is personal; the row gate reads it only for a personal row
+  // (`memory.class === 'personal' && ...`), so it changes no answer.
   const personalAppKeyIds = opts.personalAppKeyIds ?? (memories.some(memory => memory.class === 'personal')
     ? new Set(await memoryAccessRules().personalKeyReach.reach({ db, caller: auth })) : undefined);
   const ownCandidates = memories.filter((memory) => memoryAccessRules().ownAppIdMemory.mayBe(auth, memory));
@@ -949,7 +950,9 @@ export async function getAccessibleMemoryIds(
   db: PrismaClient,
   auth: AuthContext,
 ): Promise<string[]> {
-  if (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) {
+  // #7552: `isPlatformAdmin` is the one test of the platform role; `amalit_run_task`'s discovery (`listRunnableMemories`) skips
+  // its second row gate on the same test, because this branch has already judged every candidate with that gate.
+  if (isPlatformAdmin(auth)) {
     const all = await db.memory.findMany({
       where: { deletedAt: null, NOT: foreignIdentityScopedMemoryFilter(auth.userId) },
       select: { id: true },

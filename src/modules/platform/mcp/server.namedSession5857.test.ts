@@ -107,6 +107,11 @@ describe('#5857 H1: a named session resolves the call from its record (M1)', () 
     expect(toolText(await post(call('amalit_list_memories', { session: 'amber-heron-11' }), { key, headers: client }))).toContain(appA.urn);
     expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-hadron-session': s1.id } }))).toContain(appA.urn);
     expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-hadron-session': 'brisk-otter-22' } }))).toContain(appB.urn);
+    // #4534: the header's current name alone binds the session over sessionless HTTP, and decides when both names are sent.
+    expect(toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id } }))).toContain(appA.urn);
+    const both = toolText(await post(call('amalit_list_memories'), { key, headers: { ...client, 'x-amalit-session': s1.id, 'x-hadron-session': s2.id } }));
+    expect(both).toContain(appA.urn);
+    expect(both).not.toContain(appB.urn);
     // A call that names no session still reads the client's stored selection (H3's stored defaults are not touched).
     expect(toolText(await post(call('amalit_list_memories'), { key, headers: client }))).toContain(appB.urn);
   });

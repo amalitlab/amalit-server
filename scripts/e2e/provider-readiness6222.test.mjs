@@ -50,9 +50,12 @@ const DECORATIONS = /(?<=^|[\s[{,])(?:!<[^>\s]*>|![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/
 // #7554: inside a flow collection a colon right after a quoted key needs no space (`{"a":[1]`, `{"a":"b"`, JSON style), so the
 // value starts there too. `out` holds a quoted key as `""` by then. Outside a flow collection the colon needs its space.
 const JSON_KEY_COLON = /(^|\n|[[{,])[ \t]*(?:(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+)*""\n*[ \t]*:$/;
+// #7592: the same tags and anchors may follow a quoted key's unspaced colon (`{"a":!!str "x # y"`, `{"a":&z "x # y"`), where no
+// space stands before them, so DECORATIONS does not see them. They are dropped for the quoted-key test only.
+const JSON_VALUE_DECORATIONS = /(?<=:)(?:(?:!<[^>\s]*>|![^\s,\]}]*|&[^\s,\]}]+)[ \t]+)+$/;
 const atNodeStart = (out, inFlow = false) => {
   const bare = out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), '');
-  return NODE_START.test(bare) || (inFlow && JSON_KEY_COLON.test(bare));
+  return NODE_START.test(bare) || (inFlow && JSON_KEY_COLON.test(bare.replace(JSON_VALUE_DECORATIONS, '')));
 };
 // #7537: what a finished block line says about the plain scalar the lines below may continue. A plain scalar starts after
 // `key: text`, `"key": text`, `key: !!str text`, `- text` or on the line after `key:`; a quote on a deeper line is text.
@@ -148,11 +151,12 @@ function structure(mapping, where = 'the mapping') {
   return out.replace(/\r/g, '');
 }
 
+// An alias is also one right after a quoted key's colon with no space (`{"a":*off}`, #7592); `out` holds the key as `""`.
 function refuseMergeKeyOrAlias(mapping, where) {
   const written = mapping.replace(/\r/g, '').split('\n');
   structure(mapping, where).split('\n').forEach((line, i) => {
     assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
-    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
+    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*|""[ \t]*:[ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
   });
 }
 
@@ -499,4 +503,39 @@ test('#7554 gap 2: a colon inside a tag is not the key of a sequence item with a
   // A real key keeps the key's column, tagged or not.
   refuses('    list:\n      - k: !local:tag |\n          text\n        <<: *off', /merge key/);
   accepts('    list:\n      - k: !local:tag |\n          <<: *off\n        z: 1');
+});
+
+// #7592: the unspaced forms #7554 left open. After a quoted key's colon with no space, a tag or an anchor before the quote
+// still reads the string (so its `#` hides nothing), and an alias is an alias (`{"a":*off}`), as with the space.
+test('#7592: an unspaced alias after a quoted key is refused, as the spaced one is', () => {
+  refuses('    inline: {"a":*off}', /alias/);
+  refuses("    inline: {'a':*off}", /alias/);
+  refuses('    inline: {"a":!!str *off}', /alias/);
+  refuses('    inline: {"a": *off}', /alias/);
+  accepts('    inline: {"a":"b"}');
+});
+
+test('#7592: a tag or an anchor after a quoted key\'s unspaced colon still reads the string, so its # hides nothing', () => {
+  refuses('    inline: {"a":!!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a":&z "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a":&z !!str "x # y", <<: *off}', /merge key/);
+  refuses("    inline: {'a':!!str 'x # y', <<: *off}", /merge key/);
+  refuses('    inline: {"a":!<tag:a,b> "x # y", <<: *off}', /merge key/);
+  // The spaced forms stay refused, and the same shapes with no merge key or alias pass.
+  refuses('    inline: {"a": !!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a": &z "x # y", <<: *off}', /merge key/);
+  accepts('    inline: {"a":!!str "x # y"}');
+  accepts('    inline: {"a":&z "x # y", "b":&y 2}');
+});
+
+test('#7592: outside a flow collection an unspaced colon still opens nothing, tagged or not', () => {
+  accepts('    a: x\n      "q:!!str\n    b: y"');
+  accepts('    a: x\n      "q:&z\n    b: y"');
+});
+
+test('#7592: the current compose.yaml passes the guard, on LF and on CRLF', () => {
+  for (const text of [source, source.replace(/\r?\n/g, '\r\n')]) {
+    assert.doesNotThrow(() => checkDependency(text));
+    assert.doesNotThrow(() => checkReadinessProbe(text));
+  }
 });

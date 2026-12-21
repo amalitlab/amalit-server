@@ -266,11 +266,11 @@
   ],
   [
    "amalit_create_node",
-   "84026f33c1c0457b2778fe0dfb4478287416bb81c0415494237ec8bd9e62b437"
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
    "amalit_update_node",
-   "e94f93d88ab8b917f723034af74360df2b2f97b7a05dc5f01a782bca3f9fa900"
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
    "amalit_create_task",
@@ -326,11 +326,11 @@
   ],
   [
    "amalit_create_edge",
-   "f98ab1c7bfef3eed13cec7ba6080205c4ac8d3c5bb7ca51ce2ec1e68a7fced91"
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
    "amalit_update_edge",
-   "e9455f9ac20962e99a94f8157dc772304f39a81dff70f354ed44361a41b15931"
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
    "amalit_delete_edge",
@@ -358,7 +358,7 @@
   ],
   [
    "amalit_start_session",
-   "27d2f0bb4117c28ee129132e40c9ca811f511d1b05c15c91ba1f37c465a5b54d"
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
    "amalit_end_session",
@@ -366,7 +366,7 @@
   ],
   [
    "amalit_whoami",
-   "a686bd3abea7c18d3daccf50d4a445a8f9acf54f20ae82f72d3d4eca5bceb81b"
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
    "amalit_validate",
@@ -648,11 +648,11 @@
   ],
   [
    "amalit_create_node",
-   "84026f33c1c0457b2778fe0dfb4478287416bb81c0415494237ec8bd9e62b437"
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
    "amalit_update_node",
-   "e94f93d88ab8b917f723034af74360df2b2f97b7a05dc5f01a782bca3f9fa900"
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
    "amalit_create_task",
@@ -708,11 +708,11 @@
   ],
   [
    "amalit_create_edge",
-   "f98ab1c7bfef3eed13cec7ba6080205c4ac8d3c5bb7ca51ce2ec1e68a7fced91"
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
    "amalit_update_edge",
-   "e9455f9ac20962e99a94f8157dc772304f39a81dff70f354ed44361a41b15931"
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
    "amalit_delete_edge",
@@ -740,7 +740,7 @@
   ],
   [
    "amalit_start_session",
-   "27d2f0bb4117c28ee129132e40c9ca811f511d1b05c15c91ba1f37c465a5b54d"
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
    "amalit_end_session",
@@ -748,7 +748,7 @@
   ],
   [
    "amalit_whoami",
-   "a686bd3abea7c18d3daccf50d4a445a8f9acf54f20ae82f72d3d4eca5bceb81b"
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
    "amalit_validate",
@@ -1030,11 +1030,11 @@
   ],
   [
    "amalit_create_node",
-   "84026f33c1c0457b2778fe0dfb4478287416bb81c0415494237ec8bd9e62b437"
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
    "amalit_update_node",
-   "e94f93d88ab8b917f723034af74360df2b2f97b7a05dc5f01a782bca3f9fa900"
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
    "amalit_create_task",
@@ -1090,11 +1090,11 @@
   ],
   [
    "amalit_create_edge",
-   "f98ab1c7bfef3eed13cec7ba6080205c4ac8d3c5bb7ca51ce2ec1e68a7fced91"
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
    "amalit_update_edge",
-   "e9455f9ac20962e99a94f8157dc772304f39a81dff70f354ed44361a41b15931"
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
    "amalit_delete_edge",
@@ -1122,7 +1122,7 @@
   ],
   [
    "amalit_start_session",
-   "27d2f0bb4117c28ee129132e40c9ca811f511d1b05c15c91ba1f37c465a5b54d"
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
    "amalit_end_session",
@@ -1130,7 +1130,7 @@
   ],
   [
    "amalit_whoami",
-   "a686bd3abea7c18d3daccf50d4a445a8f9acf54f20ae82f72d3d4eca5bceb81b"
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
    "amalit_validate",
@@ -1412,11 +1412,11 @@
   ],
   [
    "amalit_create_node",
-   "84026f33c1c0457b2778fe0dfb4478287416bb81c0415494237ec8bd9e62b437"
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
    "amalit_update_node",
-   "e94f93d88ab8b917f723034af74360df2b2f97b7a05dc5f01a782bca3f9fa900"
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
    "amalit_create_task",
@@ -1472,11 +1472,11 @@
   ],
   [
    "amalit_create_edge",
-   "f98ab1c7bfef3eed13cec7ba6080205c4ac8d3c5bb7ca51ce2ec1e68a7fced91"
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
    "amalit_update_edge",
-   "e9455f9ac20962e99a94f8157dc772304f39a81dff70f354ed44361a41b15931"
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
    "amalit_delete_edge",
@@ -1504,7 +1504,7 @@
   ],
   [
    "amalit_start_session",
-   "27d2f0bb4117c28ee129132e40c9ca811f511d1b05c15c91ba1f37c465a5b54d"
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
    "amalit_end_session",
@@ -1512,7 +1512,7 @@
   ],
   [
    "amalit_whoami",
-   "a686bd3abea7c18d3daccf50d4a445a8f9acf54f20ae82f72d3d4eca5bceb81b"
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
    "amalit_validate",

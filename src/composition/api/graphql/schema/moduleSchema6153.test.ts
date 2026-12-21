@@ -159,7 +159,8 @@ describe('one resolver for a field, at both endpoints', () => {
       PublicOrganization: ['publicAgents', 'publicAgentsPage', 'publicMemories', 'publicMemoriesPage', 'urn'],
       User: [
         'appleId', 'email', 'externalAppId', 'externalId', 'githubId', 'googleId', 'identityProvider', 'linkedAt',
-        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'roles', 'sharedOrganizations', 'urn',
+        'maxReferrals', 'name', 'organizationMemberships', 'organizationMembershipsWithheld', 'policy', 'roles',
+        'sharedOrganizations', 'urn',
       ],
     };
     const fieldResolversOf = (map: typeof mine): Record<string, string[]> => Object.fromEntries(

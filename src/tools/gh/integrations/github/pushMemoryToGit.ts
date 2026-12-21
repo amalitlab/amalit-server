@@ -1,8 +1,7 @@
-import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { decryptToken } from '../../../../shared/lib/tokenCrypto.js';
 import { preflightNodeFile } from './writeNodeToGit.js';
 import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
 import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
-import { createDecipheriv } from 'crypto';
 import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot, ProjectionPathError } from '../localFs/pathUnderGraphsRoot.js';
@@ -411,17 +410,4 @@ async function restoreRemote(localPath: string, originalUrl: string): Promise<vo
       mirrorFailureMetadata(err, 'restore', 'REMOTE_RESTORE'),
     );
   }
-}
-
-function decryptToken(ciphertext: string): string {
-  const key = readRenamedEnv('ENCRYPTION_KEY');
-  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
-  const keyBuf = Buffer.from(key, 'hex');
-  const buf = Buffer.from(ciphertext, 'base64');
-  const iv = buf.subarray(0, 12);
-  const tag = buf.subarray(12, 28);
-  const data = buf.subarray(28);
-  const decipher = createDecipheriv('aes-256-gcm', keyBuf, iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
 }
