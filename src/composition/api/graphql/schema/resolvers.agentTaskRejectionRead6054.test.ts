@@ -1,15 +1,12 @@
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../modules/platform/lib/workerSignature.js';
 /** #6054: assignee rejection parks the task and records its reason. */
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { GraphQLError } from 'graphql';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from './resolvers.js';
-import { pendingTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 import { typeDefs } from './typeDefs.js';
 
 
@@ -17,22 +14,10 @@ const M = resolvers.Mutation as any;
 
 const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 
-async function expectCode(p: Promise<unknown>, code: string) {
-  try {
-    await p;
-    expect.fail(`expected rejection with extensions.code=${code}`);
-  } catch (e) {
-    expect(e).toBeInstanceOf(GraphQLError);
-    expect((e as GraphQLError).extensions?.code).toBe(code);
-  }
-}
-
 let teamAgent: { id: string };
 let app: { id: string };
 let mia: { id: string };
 let anne: { id: string };
-let liam: { id: string };
-let rook: { id: string };
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId: teamAgent.id }, fn);
 const events = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
@@ -54,8 +39,6 @@ beforeEach(async () => {
       select: { id: true },
     });
   anne = await worker('Anne');
-  liam = await worker('Liam');
-  rook = await worker('Rook');
 });
 
 /** A task owned by Mia, assigned to Anne; started unless `start: false`. */
@@ -63,18 +46,6 @@ async function anneTask(opts: { start?: boolean } = {}) {
   const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Fix the widget', assignee: { worker: anne.id } } }, ctx(mia.id));
   if (opts.start !== false) await asWorker(anne, () => M.startAgentTask({}, { taskRef: t.id }, ctx(mia.id)));
   return t as { id: string };
-}
-
-/** Bind `w` in a live session of `family`, driven now, so the event-driven matcher sees it free for work. */
-async function bind(w: { id: string }, family = 'codex') {
-  const now = new Date();
-  await db.session.create({ data: { id: generateId(), appId: app.id, workerId: w.id, agentId: teamAgent.id, family, startedAt: now, updatedAt: now } });
-}
-
-/** The comparable state of a task row plus its events: what "nothing changed" means. */
-async function snapshot(id: string) {
-  const { updatedAt: _u, ...r } = await row(id);
-  return { r, ev: (await events(id)).map((e) => e.id) };
 }
 
 describe('#6054 rejection reason read field', () => {

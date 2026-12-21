@@ -1662,7 +1662,7 @@ const restTypeDefs = `#graphql
     approvalStatus: NodeApprovalStatus!
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
-    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
+    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a body that ends inside an unterminated raw-HTML construct or an open code fence is an ERROR; a body too long to check for that, or reached after the request had spent its time on other specs, is a WARNING that says it was not checked; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
     specLint: [SpecLintFinding!]
     "#1632 (hrn:node:hadronmemory.com:specs:cor:dmo:130:06) — the node's signatures and their derived states, current signers first. Batch-loaded on list and search reads. An encrypted node reads NOT_APPLICABLE and lists none."
     signatureStatus: NodeSignatureStatus!
@@ -2843,6 +2843,10 @@ const restTypeDefs = `#graphql
     RULE_WHY_MISSING
     "A Rule spec has the section, but it is empty or only whitespace."
     RULE_WHY_EMPTY
+    "#7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02) — the spec body ends inside an unterminated raw-HTML construct or an open code fence, which would swallow the next part of the assembled document. An ERROR."
+    BODY_END_UNTERMINATED
+    "#7388 — the end of the spec body was not checked, so BODY_END_UNTERMINATED is unknown for it: the body is too long, or the request had already spent its time on other specs (read alone, the spec is checked). A WARNING."
+    BODY_END_NOT_CHECKED
     "A sentence restricts something and gives no reason in its paragraph or through a link to a ruling or a Why section."
     LIMIT_WITHOUT_REASON
   }
@@ -2862,7 +2866,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph or of the Why heading; null when there is none."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct (when the body holds that line once; an open code fence has none); null when there is none."
     line: Int
   }
 
@@ -3624,6 +3628,13 @@ const restTypeDefs = `#graphql
     teamPausedAt: DateTime
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
     sweepMode: SweepMode
+    """
+    #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
+    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
+    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
+    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    """
+    teamDarkWindowSeconds: Int
     """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
@@ -8797,7 +8808,7 @@ const restTypeDefs = `#graphql
     state: GrantState!
     "#3649 slice D (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — its signatures, each re-verified on this read from the stored assertion. Readable by exactly those who may read the grant; it adds no reach."
     signatureStatus: GrantSignatureStatus!
-    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by exactly whoever may read the grant (hrn:node:hadronmemory.com:specs:cor:acl:140:05): whoever manages the App (appGrants), a holder, its own (grant, grants, myGrants). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
+    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by the grant's holder, on its own grants (grant, grants, myGrants), and by whoever manages the App and may read its content (appGrants) (hrn:node:hadronmemory.com:specs:cor:acl:140:05). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
     uses(limit: Int, offset: Int): GrantUsesPage!
   }
 
@@ -13392,7 +13403,7 @@ const restTypeDefs = `#graphql
     """
     #1705 — create an agent task (hrn:node:hadronmemory.com:specs:cor:agt:050:06 root, :07 child). Writes
     task.created, and task.assigned when an assignee is named. A worker acts
-    through its session (X-Hadron-Session); a person acts as themselves.
+    through its session (X-Amalit-Session); a person acts as themselves.
     A root task's creator may name its owner at creation — any participating
     worker or person (#1757, hrn:node:hadronmemory.com:specs:cor:agt:050:01, ruled 2026-10-11).
     Typed refusals: TASK_NOT_FOUND (a parent the caller cannot read, or in
@@ -13989,7 +14000,8 @@ const restTypeDefs = `#graphql
     the matcher (hrn:node:hadronmemory.com:specs:cor:agt:050:02). The optional reason text is trimmed and limited to
     2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
     recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
-    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively.
+    refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose ancestry is a cycle, or more than
+    32 ancestors deep (legacy or corrupted data), is refused with TASK_ANCESTRY_INVALID; nothing changes on that refusal.
     """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
@@ -17918,6 +17930,11 @@ const restTypeDefs = `#graphql
     licence refusal is MissingGrantError, and only a PUBLIC Agent of
     another org with no grant is answered with "Subscribe to it first".
 
+    A parent Agent with no organization (a user-owned Agent) cannot import
+    (#7667; built as, not ruled: the licence model is organization-to-organization):
+    refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
+    definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
     Accepts the entity's ID or URN for both Agent ids.
     """
     publishAgentImport(
@@ -17927,7 +17944,7 @@ const restTypeDefs = `#graphql
       required: Boolean = true
     ): AgentImport!
 
-    "Publish an import and report visible install grant requests (#5525)."
+    "Publish an import and report visible install grant requests (#5525). Refuses exactly as publishAgentImport does, including AGENT_IMPORT_USER_PARENT_UNSUPPORTED for a user-owned parent (#7667)."
     publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """
@@ -18053,7 +18070,7 @@ const restTypeDefs = `#graphql
     Multi-user-agent session lifecycle (renamed to avoid collision with
     the developer/guided startSession and endSession mutations).
     Supply a base64-encoded 32-byte key beside the operation through the
-    x-hadron-operation-key header when identifyUserMethod is SECRET.
+    x-amalit-operation-key header when identifyUserMethod is SECRET.
     The key is verified for an existing encrypted memory and held only
     after the new session commits; USER_ID mode rejects key supply.
     Only one key-consuming operation may use the header in a request;
@@ -18093,7 +18110,7 @@ const restTypeDefs = `#graphql
 
     """
     Link this App's live plaintext anonymous memory to a real user.
-    Providing x-hadron-operation-key in the request header claims private
+    Providing x-amalit-operation-key in the request header claims private
     ownership and encrypts live nodes; remaining fields and history complete
     in bounded passes. Only one key-consuming operation may use the header
     per request; a second is BAD_UNLOCK_INPUT. After a committed claim,
@@ -18144,10 +18161,10 @@ const restTypeDefs = `#graphql
     material is ever in the error.
 
     The secret travels beside the operation, never in it (hrn:node:hadronmemory.com:specs:cor:sec:040:04, #1796).
-    The strict owner sends exactly one of dataKey or passphrase in an x-hadron-memory-keys entry
+    The strict owner sends exactly one of dataKey or passphrase in an x-amalit-memory-keys entry
     naming this memory; on a first encryption that entry establishes the verifier, and it counts only
     when encryptMemory is the operation's sole root field. The owning App sends its key in
-    x-hadron-operation-key, for completion only.
+    x-amalit-operation-key, for completion only.
 
     Accepts the entity's ID or URN.
     """
@@ -20668,6 +20685,8 @@ const restTypeDefs = `#graphql
     no_screen
     "#4558 (hadron-cli#2677): more than one agent terminal is bound to the worker. The CLI reports it with status locked, as it does unrecognized; like every reason, it is accepted with locked or dark."
     multiple_terminals
+    "#6402 (hadron-cli#3782): the host is holding a chat delivery because the prompt holds a draft; like every reason, it is accepted with locked or dark."
+    draft_held
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

@@ -35,7 +35,7 @@ export {
 //
 // WHO THE ACTOR IS. A request acts either as a WORKER or as a PERSON:
 //   - a WORKER when the request's validated session binding names a Worker
-//     (#1610 `currentActor()` — filled from the X-Hadron-Session header on
+//     (#1610 `currentActor()` — filled from the X-Amalit-Session header on
 //     GraphQL, or from the MCP tool's `session` argument). Workers are App
 //     participants through their session (Holger, team chat #7489): only a
 //     participant can cast a worker or drive its session. That holds at bind
@@ -225,6 +225,15 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
     : ' This request acted as a person: it carried no worker session, and a worker\'s task is acted on only with that worker\'s session.';
   return taskError('TASK_NOT_ASSIGNEE', message + note, { ...ext, actor: actor.kind === 'worker' ? 'worker' : 'person' });
 }
+/**
+ * #6577: the most ancestors a rejection's owner walk visits. A task handle is at most 16 levels (the database refuses more,
+ * prisma/agent-task-number-invariants.sql), so a real ancestry never reaches this; it only stops a legacy or corrupted
+ * ancestry from keeping the transaction walking until its timeout.
+ */
+export const MAX_OWNER_WALK_DEPTH = 32;
+/** #6577: the coded refusal for an ancestry the owner walk cannot finish (a cycle, or deeper than the bound). Nothing is written. */
+const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
+  taskError('TASK_ANCESTRY_INVALID', `This task's ancestry ${why}, so it cannot be rejected.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -3015,11 +3024,17 @@ export const agentTaskMutations = {
       });
       if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
       // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
+      // #6577: bounded and cycle-aware. Task creation constrains ancestry, but a legacy or corrupted cycle must end in a
+      // coded refusal, not a walk that runs until the transaction's timeout; the refusal rolls the rejection back.
       let root = task;
+      const walked = new Set<string>([task.id]);
       while (root.parentTaskId) {
+        if (walked.size > MAX_OWNER_WALK_DEPTH) throw ancestryRefused(taskRef, 'is deeper than the owner walk allows');
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
         if (!parent) throw new Error('Task parent missing');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
+        if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'is its own ancestor');
+        walked.add(parent.id);
         root = parent;
       }
       const recipientIds = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null && id !== task.assigneeWorkerId))];

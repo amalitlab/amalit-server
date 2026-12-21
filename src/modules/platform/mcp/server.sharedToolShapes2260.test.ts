@@ -29,6 +29,8 @@
  * position, and no longer promises an unqualified-only batch has none.
  * #7381 amended exactly six (hadron_create_edge / _create_node / _end_session / _start_session / _update_edge / _update_node): their
  * description text names the CLI command `amalit` (was `hadron`, renamed in amalit-cli v2.0.0). Tool names are unchanged.
+ * #7430 amended exactly two (hadron_start_session / hadron_whoami): start takes `agent` and binds a worker again, and whoami names an
+ * agent-only row.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

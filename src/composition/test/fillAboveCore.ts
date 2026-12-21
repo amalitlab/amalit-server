@@ -21,7 +21,7 @@ import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
-  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type WakeBudget,
 } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -37,6 +37,7 @@ import { skillExportMergedKeys } from '../../modules/platform/lib/skilldoc/expor
 import { agentTaskCreateExtras } from '../../modules/platform/lib/taskCreateExtras.js';
 import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 import { appInstallTargetWrites } from '../../modules/platform/lib/installTarget.js';
+import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
 
 const handlers = () => import('../../modules/platform/lib/ownerRootHandlers.js');
 
@@ -439,19 +440,7 @@ projNeeds.provide('stallTickSteps', 'team', async () => {
   });
 });
 // `proj`'s slot `stoppedAndHeld` (hadron-server#6889), the same way: `team`'s own functions and values, loaded on the call.
-projNeeds.provide('stoppedAndHeld', 'team', async () => {
-  const state = await import('../../modules/team/lib/stopSignals/state.js');
-  const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');
-  const hostDelivery = await import('../../modules/team/lib/agentTasks/hostDelivery.js');
-  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
-  const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
-  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
-  return Object.freeze<StoppedAndHeld>({
-    lockStopFence: state.lockStopFence, coveringSignals: state.coveringSignals, timeStoppedWorkers: state.timeStoppedWorkers,
-    liveSql: state.liveSql, pendingSessionEndSql: sessionEnd.PENDING_SESSION_END_SQL, heldWorkerSql: hostDelivery.heldWorkerSql,
-    loadLaunchable: hosts.loadLaunchable, loadPendingReasons: checkPending.loadPendingReasons, exemptPending: darkWorker.EXEMPT_PENDING,
-  });
-});
+projNeeds.provide('stoppedAndHeld', 'team', loadTeamStoppedAndHeld);
 // `proj`'s slot `alarmDoors` (hadron-server#6888), the same way: `team`'s own functions, loaded on the call.
 projNeeds.provide('alarmDoors', 'team', async () => {
   const hosts = await import('../../modules/team/lib/agentTasks/hosts.js');

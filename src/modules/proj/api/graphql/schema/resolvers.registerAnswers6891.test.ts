@@ -19,7 +19,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { projNeeds, type RegisterAnswers } from '../../../needs.js';
-import { resolveRegisters, type TaskWarningCode } from './resolvers.taskWarnings.js';
+import { emitTaskWarnings, REGISTER_TOTAL_BUDGET_MS, resolveRegisters, type TaskWarningCode, type TaskWarningsContext } from './resolvers.taskWarnings.js';
 
 /** Every member of the slot's record: a member added to `RegisterAnswers` fails to compile here until it is listed. */
 const MEMBERS: Record<keyof RegisterAnswers, true> = { openRegisterAnswers: true };
@@ -38,8 +38,8 @@ const agentId = generateId();
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });
 const asAgent = <T>(fn: () => Promise<T>) => runAsActor({ workerId: null, agentId, userId }, fn);
 
-/** Fill the slot with a recorder whose lookups answer through `answer`. */
-function fillSlot(answer: (code: string) => Answer | Promise<Answer>): void {
+/** Fill the slot with a recorder whose lookups answer through `answer`, and whose team memory is `team` (an id, or null for an App with none). */
+function fillSlot(answer: (code: string) => Answer | Promise<Answer>, team: string | null = 'team-memory-id'): void {
   expect(Object.keys(MEMBERS)).toEqual(['openRegisterAnswers']);
   const filled: RegisterAnswers = Object.freeze({
     openRegisterAnswers: (...args: Parameters<RegisterAnswers['openRegisterAnswers']>) => {
@@ -47,7 +47,7 @@ function fillSlot(answer: (code: string) => Answer | Promise<Answer>): void {
       opened.push(mine);
       return {
         answer: async (code: string, agent: string) => { mine.asked.push([code, agent]); return answer(code); },
-        teamMemory: async () => { mine.teamMemoryAsked += 1; return 'team-memory-id'; },
+        teamMemory: async () => { mine.teamMemoryAsked += 1; return team; },
       };
     },
   });
@@ -78,12 +78,16 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
     fillSlot((code) => states[code]!);
     const before = Date.now();
     const out = await asAgent(() => resolveRegisters(ctx(), appId, CODES));
+    const after = Date.now();
     expect(opened).toHaveLength(1);
     const [lookup] = opened;
     expect(lookup!.inTransaction).toBe(true);
     expect((lookup!.args[1] as Context).db).toBe(lookup!.args[0]); // the context handed over reads on that transaction
     expect(lookup!.args[2]).toBe(appId);
-    expect(lookup!.args[3]).toBeGreaterThan(before); // the read's deadline, in the future when it opened
+    // The read's own deadline (#7563): `boundedRead` hands `Date.now() + REGISTER_TOTAL_BUDGET_MS`, taken after `before` and
+    // before `after`. A lower bound alone passes a deadline of `Number.MAX_SAFE_INTEGER`; the upper bound does not.
+    expect(lookup!.args[3]).toBeGreaterThanOrEqual(before + REGISTER_TOTAL_BUDGET_MS);
+    expect(lookup!.args[3]).toBeLessThanOrEqual(after + REGISTER_TOTAL_BUDGET_MS);
     expect(lookup!.args[4]).toBeUndefined(); // no team memory known yet
     expect(lookup!.asked).toEqual(CODES.map((code) => [code, agentId]));
     expect(lookup!.teamMemoryAsked).toBe(1);
@@ -93,6 +97,34 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
       [CODES[2], { state: 'unresolved' }],
       [CODES[3], WITHHELD],
     ]);
+  });
+
+  it('a second read in one request hands the team memory the first read found back to the slot (#7563)', async () => {
+    fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }));
+    const shared = ctx() as TaskWarningsContext; // one request: both emits share its `taskWarningState`
+    await asAgent(async () => {
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.create.no-source'] });
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.cancel.open-children'] });
+    });
+    expect(opened).toHaveLength(2);
+    expect(opened[0]!.args[4]).toBeUndefined(); // nothing known on the first read
+    expect(opened[0]!.teamMemoryAsked).toBe(1);
+    expect(opened[1]!.args[4]).toBe('team-memory-id'); // the memory the first read stored, passed on rather than dropped
+    expect(opened[1]!.teamMemoryAsked).toBe(0); // and so not asked for again
+  });
+
+  it('a second read hands back a null team memory as null, not as unknown: an App with no team memory is not looked up again (#7638)', async () => {
+    fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), null);
+    const shared = ctx() as TaskWarningsContext;
+    await asAgent(async () => {
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.create.no-source'] });
+      await emitTaskWarnings(shared, null, appId, { codes: ['task.cancel.open-children'] });
+    });
+    expect(opened).toHaveLength(2);
+    expect(opened[0]!.args[4]).toBeUndefined(); // nothing known on the first read
+    expect(opened[0]!.teamMemoryAsked).toBe(1);
+    expect(opened[1]!.args[4]).toBeNull(); // the first read found none: `null`, which `undefined` ("not looked up") must not replace
+    expect(opened[1]!.teamMemoryAsked).toBe(0);
   });
 
   it('a failed answer withholds that code and the codes after it, and the call still answers', async () => {

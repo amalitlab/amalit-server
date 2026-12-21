@@ -245,4 +245,35 @@ describe('memoryMembers, an ambiguous legacy address (#6901, cor:urn:030:02, cor
       expect(e.message).toBe('AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.');
     }
   });
+
+  // #7529 (the P3s of #7506): the two branches of the claimant callback, pinned through the fold. Each fails against the
+  // mutant named in its comment.
+  it('a claimant the caller is a member of is not read by an impersonation bound to another organization: MEMORY_NOT_FOUND, no ambiguity', async () => {
+    // Mutant: the callback is `memoryMembersArm(ctx, claimant) !== null`, without canReadMemoryRecord: the member arm
+    // admits `mine`, and the caller gets AMBIGUOUS_LEGACY_URN, which confirms that two memories hold the address.
+    const mine = await mkGroup(acme.id, 'amb-g-7529');
+    const theirs = await mkGroup(elsewhere.id, 'amb-h-7529');
+    await addMember(mine.id, memberU.id, 'reader');
+    await claim(mine.id, ONE);
+    await claim(theirs.id, ONE);
+    const bound = { sessionId: 's', actorUserId: 'a', orgId: elsewhere.id, expiresAt: new Date() } as any;
+    await refusal(memoryMembers({ memoryRef: ONE }, ctx({ userId: memberU.id, impersonation: bound })));
+    // Control: the same caller, not impersonated, reads `mine`, so the ambiguity stands.
+    const e: any = await memoryMembers({ memoryRef: ONE }, ctx({ userId: memberU.id })).then(() => null, (x: unknown) => x as any);
+    expect(e?.message).toMatch(/AMBIGUOUS_LEGACY_URN/);
+  });
+
+  it('a claimant of another class the caller can open counts as read: the ambiguity refusal, not MEMORY_NOT_FOUND', async () => {
+    // Mutant: the callback drops the class branch (every claimant goes through the member-list audience): a non-group
+    // claimant admits nobody who is not a member or an organization admin, so the CONTRIBUTOR gets MEMORY_NOT_FOUND.
+    const know = await mkGroup(acme.id, 'amb-i-7529', 'knowledge');
+    const theirs = await mkGroup(elsewhere.id, 'amb-j-7529');
+    await claim(know.id, ONE);
+    await claim(theirs.id, ONE);
+    const e: any = await memoryMembers({ memoryRef: ONE }, ctx({ userId: contribU.id })).then(() => null, (x: unknown) => x as any);
+    expect(e?.message).toMatch(/AMBIGUOUS_LEGACY_URN/);
+    expect(e?.code).not.toBe('MEMORY_NOT_FOUND');
+    // Control: a caller who can open neither claimant is concealed.
+    await refusal(memoryMembers({ memoryRef: ONE }, ctx({ userId: outsider.id, impersonation: { sessionId: 's', actorUserId: 'a', orgId: acme.id, expiresAt: new Date() } as any })));
+  });
 });
