@@ -83,8 +83,16 @@ let userId: string;
 let restoreLog: () => void;
 let exporter: InMemorySpanExporter;
 
+/** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
+const providers: Array<{ shutdown(): Promise<void> }> = [];
+/** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
+const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
 function telemetry(target: SpanExporter | null) {
-  setSpanSink(target ? createTelemetry({ ratio: 1, exporter: target, processor: 'simple' }).sink : null);
+  if (!target) return setSpanSink(null);
+  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple' });
+  madeProviders.push({ shutdown: vi.spyOn(made.provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
+  providers.push(made.provider);
+  setSpanSink(made.sink);
 }
 
 beforeEach(async () => {
@@ -104,6 +112,7 @@ beforeEach(async () => {
 afterEach(async () => {
   restoreLog();
   await shutdownSpanSink();
+  await Promise.all(providers.splice(0).map((p) => p.shutdown().catch(() => undefined)));
   vi.restoreAllMocks();
   for (const k of ['MCP_SERVING_MODE', 'WEBFETCH_TOOL_URL', 'AMALIT_ENCRYPTION_KEY', 'SECRET_ROOT_KEY']) {
     if (savedEnv[k] === undefined) delete process.env[k];
@@ -133,12 +142,16 @@ async function mcp(body: unknown, credential: string) {
 }
 const toolCall = (name: string, args: Record<string, unknown>, id = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 
-/** The spans are made when the response closes, just after the client has read it. */
+/**
+ * The spans are made when the response closes, just after the client has read it: wait for the count to be reached, then
+ * for the event loop to turn twice (the close handlers of a request all run within that), instead of a fixed sleep.
+ */
 async function spansSettled(count: number): Promise<ReadableSpan[]> {
   await vi.waitFor(() => expect(exporter.getFinishedSpans().length).toBeGreaterThanOrEqual(count));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await turnEventLoop();
   return exporter.getFinishedSpans();
 }
+const turnEventLoop = async () => { for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
 
 describe('#7099 root spans on the real server', () => {
   it('a GraphQL operation is one root span with the line\'s name and fields only; an inbound traceparent is not continued', async () => {
@@ -260,9 +273,8 @@ describe('#7099 planted markers reach no span', () => {
     await expect(secretUse()).resolves.toMatchObject({ status: 200 });
     expect(sidecarBodies.join('\n')).toContain(MARK.credential); // the credential was sent
 
-    await vi.waitFor(() => expect(exporter.getFinishedSpans().length).toBeGreaterThanOrEqual(8));
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const spans = exporter.getFinishedSpans();
+    const spans = await spansSettled(8);
+    // The eight the requests and the pass made; a ninth would be a span nobody planned for, and the names below pin each.
     expect(spans).toHaveLength(8);
     const names = spans.map((s) => s.name);
     for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret', 'ot-secret-use', 'use']) {
@@ -278,6 +290,14 @@ describe('#7099 planted markers reach no span', () => {
     }
     expect(seen).not.toContain('mk7099');
     for (const s of spans) expect(s.events).toEqual([]);
+  });
+});
+
+describe('#7490 test hygiene, read by the last test of the file', () => {
+  it('every provider an earlier test made was shut down by the afterEach hook', () => {
+    expect(madeProviders.length).toBeGreaterThan(3);
+    // The last one is this test's own, made by beforeEach and shut down by the afterEach still to come.
+    for (const made of madeProviders.slice(0, -1)) expect(made.shutdown).toHaveBeenCalled();
   });
 });
 
