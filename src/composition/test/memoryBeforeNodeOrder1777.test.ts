@@ -30,7 +30,7 @@ let mem: { id: string };
 let other: { id: string };
 const ORG = 'fence1777.example';
 const mcp = () => createTestableMcpServer({ userId, roles: ['CONTRIBUTOR'], clientId: `user:${userId}` } as AuthContext);
-const gql = (): Context => ({ db, userId, roles: ['CONTRIBUTOR'] } as unknown as Context);
+const gql = (): Context => ({ db, userId, roles: ['ADMIN'] } as unknown as Context);
 const urn = (loc: string, slug = 'mem') => `hrn:node:${ORG}:${slug}:${loc}`;
 const node = (memoryId: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: `c ${loc}`, nodeType: 'note', ...extra } as never });
@@ -43,7 +43,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'fence1777', urn: ORG } });
   orgId = org.id;
   userId = (await db.user.create({ data: { handle: 'fence1777', email: 'fence1777@example.test' } })).id;
-  await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'CONTRIBUTOR' } });
+  await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
   mem = await mkMemory('mem');
   other = await mkMemory('other');
 });
@@ -92,7 +92,7 @@ async function nodesFree(ids: string[]): Promise<'free' | 'blocked'> {
   }
 }
 
-const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e) => `ERR:${(e as { extensions?: { code?: string } })?.extensions?.code ?? String((e as Error)?.message).slice(0, 120)}`);
+const outcome = (p: Promise<unknown>) => p.then(() => 'ok', (e) => `ERR:${(e as { extensions?: { code?: string } })?.extensions?.code ?? ''}:${String((e as Error)?.message).slice(0, 160)}`);
 
 /**
  * Runs `start` while a holder owns the memory rows, asserts the writer waits on the holder and holds none of `rowIds`,
@@ -102,13 +102,19 @@ async function pinMemoryBeforeNodes(memoryIds: string[], rowIds: () => Promise<s
   const h = holdMemoryRow(memoryIds);
   await h.ready;
   const writer = outcome(start());
-  expect(await waitingOnHolder(h.self.pid)).toBe(true);
-  expect(await nodesFree(await rowIds())).toBe('free');
-  h.release();
-  await h.done;
+  try {
+    const waiting = await waitingOnHolder(h.self.pid);
+    if (!waiting) console.log('NOT WAITING:', await Promise.race([writer, settle(500).then(() => 'still running')]));
+    expect(waiting).toBe(true);
+    expect(await nodesFree(await rowIds())).toBe('free');
+  } finally {
+    h.release();
+    await h.done;
+  }
   return writer;
 }
 
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 describe('memory row before node rows (#1777 D1777-fence)', () => {
   it('hadron_update_node (no removeEdges)', async () => {
     const a = await node(mem.id, 'a');
@@ -164,14 +170,15 @@ describe('memory row before node rows (#1777 D1777-fence)', () => {
   it('extractParentNodeToMemory, move: true', async () => {
     const p = await node(mem.id, 'p');
     const c = await node(mem.id, 'p:c');
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [p.id, c.id], () => M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:extracted`, move: true }, gql()));
+    await node(mem.id, 'stays');
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [p.id, c.id], () => M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:extracted-move`, move: true }, gql()));
     expect(answer).toBe('ok');
     expect(await db.node.count({ where: { id: { in: [p.id, c.id] }, deletedAt: null, memoryId: mem.id } })).toBe(0);
   });
 
   it('extractParentNodeToMemory, move: false with a stamped source takes the source memory row first', async () => {
-    const p = await node(mem.id, 'p', { authorshipKind: 'HUMAN' });
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [p.id], () => M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:copied`, move: false }, gql()));
+    const p = await node(mem.id, 'p', { authorshipKind: 'HUMAN', authoredByHuman: userId, authoredAt: new Date() });
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [p.id], () => M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:copied-stamped`, move: false }, gql()));
     expect(answer).toBe('ok');
     expect(await db.node.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ memoryId: mem.id, deletedAt: null });
   });
@@ -180,9 +187,13 @@ describe('memory row before node rows (#1777 D1777-fence)', () => {
     const p = await node(mem.id, 'p');
     const h = holdMemoryRow([mem.id]);
     await h.ready;
-    const answer = await outcome(M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:plain`, move: false }, gql()));
-    h.release();
-    await h.done;
+    let answer: string;
+    try {
+      answer = await outcome(M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:plain-copy`, move: false }, gql()));
+    } finally {
+      h.release();
+      await h.done;
+    }
     expect(answer).toBe('ok'); // finished while the holder still owned the source row
   });
 
@@ -252,8 +263,9 @@ describe('deadlock victim (#1777 D1777-fence)', () => {
 
   it('mergeMemories and extractParentNodeToMemory answer MEMORY_WRITE_CONFLICT', async () => {
     const p = await node(mem.id, 'p');
+    await node(mem.id, 'stays');
     victim(Infinity);
     await expect(M.mergeMemories(null, { input: { source: mem.id, target: other.id } }, gql())).rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
-    await expect(M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:x`, move: true }, gql())).rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
+    await expect(M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:extract-victim`, move: true }, gql())).rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
   });
 });

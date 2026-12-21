@@ -1775,7 +1775,7 @@ export const memoryMutations = {
       // The parent becomes the new memory's root — its rebased loc is the
       // slug (a valid loc), and the display name is the slug the caller chose.
       const vectorIndexEnabled = newClass === 'knowledge';
-      const { memoryId } = await mapDeadlockToWriteConflict(source.id, () => extractParentNodeGraph(ctx.db, {
+      const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
         sourceMemoryId: source.id,
         parentLoc: parent.loc,
