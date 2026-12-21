@@ -882,6 +882,12 @@ export const agentMutations = {
         : await resolveReadableAgentRef(ctx, ref);
       const { id } = agent;
       await requireAgentAccess(ctx, agent, 'ADMIN');
+      // hadron-internal#144 (QUR A; cor:dmo:050:13): a change of the Agent's visibility TO PUBLIC takes the definition gate,
+      // so the platform role alone does not make it (it would open the clone of a non-PUBLIC Agent, cor:dmo:050:18). Any
+      // other change, a takedown from PUBLIC included, keeps the Agent-management gate above. Judged again in the
+      // transaction, under the Agent's row lock, against the visibility stored there.
+      const publishes = visibility === 'PUBLIC';
+      if (publishes && agent.visibility !== 'PUBLIC') await requireAgentDefinitionAccess(ctx, agent);
       const validatedChatLimits = validateChatLimitSettings(chatTurnLimits);
       // #2171 (R211): validated after the gate, so a caller who may not edit sees the refusal, not a shape error.
       // Omitted and null both mean unchanged; an empty list is refused, not a reset.
@@ -1060,10 +1066,12 @@ export const agentMutations = {
           : [];
         // #5902: the "edit any task" setting widens a task write gate, so, like memberRoles, its authority is re-judged
         // here behind the anchors, and the worker-session refusal follows the person re-check (agentManagementWorkerSession.ts).
-        const rejudged = memberRolesNorm !== undefined || setsMayEditAnyTask;
+        // hadron-internal#144: so is a change to PUBLIC (the definition gate, judged after the Agent row lock below).
+        const rejudged = memberRolesNorm !== undefined || setsMayEditAnyTask || publishes;
         if (!rejudged && promotionAnchors.length > 0) {
           await lockAuthorityAnchors(tx, promotionAnchors, 'shared');
         }
+        let live: Context | undefined;
         if (rejudged) {
           const anchors: AuthorityAnchor[] = [
             { kind: 'agent', id },
@@ -1076,7 +1084,7 @@ export const agentMutations = {
           for (const uid of new Set(anchors.filter((a) => a.kind === 'user').map((a) => a.id)).values()) {
             await tx.$queryRaw`SELECT id FROM users WHERE id = ${uid} FOR SHARE`;
           }
-          const live = await liveTxContext(ctx, tx);
+          live = await liveTxContext(ctx, tx);
           const current = await tx.agent.findUnique({ where: { id } });
           if (!current || current.deletedAt) throw authorizationDenied();
           if (current.organizationId !== agent.organizationId || current.ownerUserId !== agent.ownerUserId) {
@@ -1146,10 +1154,15 @@ export const agentMutations = {
         for (const memoryId of lockedMemoryIds) {
           await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR UPDATE`;
         }
-        const [lockedRow] = await tx.$queryRaw<{ urn: string }[]>`
-          SELECT urn FROM agents WHERE id = ${id} FOR UPDATE
+        const [lockedRow] = await tx.$queryRaw<{ urn: string; visibility: string }[]>`
+          SELECT urn, visibility FROM agents WHERE id = ${id} FOR UPDATE
         `;
         predecessorUrn = lockedRow?.urn;
+        // hadron-internal#144: the stored visibility, read under the lock, decides: a takedown that committed after the
+        // read above makes this call a change to PUBLIC again, judged by the definition gate on the live caller.
+        if (publishes && lockedRow?.visibility !== 'PUBLIC') {
+          await requireAgentDefinitionAccess(live!, { organizationId: agent.organizationId, ownerUserId: agent.ownerUserId });
+        }
         // #2171: the roles edit is a read-modify-write of the policy JSON, so it
         // reads the stored policy HERE, under the agent row lock, and merges
         // memberRoles only: maxMembers and selfJoinRole survive, and a concurrent
