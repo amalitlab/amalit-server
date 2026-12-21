@@ -85,9 +85,12 @@ let exporter: InMemorySpanExporter;
 
 /** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
+/** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
+const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
 function telemetry(target: SpanExporter | null) {
   if (!target) return setSpanSink(null);
   const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple' });
+  madeProviders.push({ shutdown: vi.spyOn(made.provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
   providers.push(made.provider);
   setSpanSink(made.sink);
 }
@@ -287,6 +290,14 @@ describe('#7099 planted markers reach no span', () => {
     }
     expect(seen).not.toContain('mk7099');
     for (const s of spans) expect(s.events).toEqual([]);
+  });
+});
+
+describe('#7490 test hygiene, read by the last test of the file', () => {
+  it('every provider an earlier test made was shut down by the afterEach hook', () => {
+    expect(madeProviders.length).toBeGreaterThan(3);
+    // The last one is this test's own, made by beforeEach and shut down by the afterEach still to come.
+    for (const made of madeProviders.slice(0, -1)) expect(made.shutdown).toHaveBeenCalled();
   });
 });
 

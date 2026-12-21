@@ -130,7 +130,8 @@ export class FailureReportingExporter implements SpanExporter {
     const failed = this.failures;
     this.failures = 0;
     try {
-      log.warn({ event: 'telemetry.export_failed', error: stableCode((error as { name?: unknown } | null | undefined)?.name) ?? 'Error', failed }, 'a span export failed; those spans are lost');
+      // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
+      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode((error as { name?: unknown } | null | undefined)?.name) ?? 'Error', failed }, 'a span export failed; those spans are lost');
     } catch {
       // A failing logger loses the warning only.
     }

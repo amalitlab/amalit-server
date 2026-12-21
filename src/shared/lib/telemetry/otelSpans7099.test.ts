@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
 import { randomBytes } from 'node:crypto';
+import type { Request, Response } from 'express';
+import { bindRequestId } from '../requestContext.js';
 import { log, redirectLogOutput } from '../log/index.js';
 import { createTelemetry, EXPORT_FAILURE_WARNING_INTERVAL_MS, FailureReportingExporter, MAX_SPAN_NAME_LENGTH, REQUEST_SPAN_FIELDS, startTelemetry } from './otel.js';
 import { DEFAULT_TRACE_RATIO, readOtelSettings } from './otelSettings.js';
@@ -18,6 +20,12 @@ import { addRefusedChild, nameWork, newWorkScope, noteCaller, runInChildWorkScop
 const undo: Array<() => void> = [];
 /** Every provider a test made, shut down after it, so none keeps a processor alive past its test. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
+/** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
+const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
+const track = (provider: { shutdown(): Promise<void> }) => {
+  madeProviders.push({ shutdown: vi.spyOn(provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
+  providers.push(provider);
+};
 afterEach(async () => {
   while (undo.length) undo.pop()!();
   await shutdownSpanSink();
@@ -28,7 +36,7 @@ const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
 
 function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter()) {
   const t = createTelemetry({ ratio, exporter, processor: 'simple' });
-  providers.push(t.provider);
+  track(t.provider);
   setSpanSink(t.sink);
   return { exporter: exporter as InMemorySpanExporter, ...t };
 }
@@ -296,6 +304,15 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(result).toHaveBeenCalledTimes(1);
   });
 
+  it('the warning of a batch carries no request id, even when it is written inside a request context', () => {
+    const lines = capture();
+    const exporter = new FailureReportingExporter(failing(new Error('x')), () => 0);
+    bindRequestId({} as Request, { locals: { requestId: 'mk7490requestid' } } as unknown as Response, () => exporter.export(spansOf(), () => undefined));
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]).requestId).toBeNull();
+    expect(lines[0]).not.toContain('mk7490requestid');
+  });
+
   it('createTelemetry wraps its exporter: a failing one leaves the line through a real request span', () => {
     const lines = capture();
     telemetryAt(1, failing(Object.assign(new Error('mk7490'), { name: 'AggregateError' })));
@@ -344,7 +361,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
       vi.spyOn(propagation, 'setGlobalPropagator'),
     ];
     const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
-    providers.push(ours);
+    track(ours);
     for (const setter of setters) {
       expect(setter).not.toHaveBeenCalled();
       setter.mockRestore();
@@ -357,7 +374,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     // A library's span reaches the global provider, never ours.
     const exporter = new InMemorySpanExporter();
     const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
-    providers.push(own.provider);
+    track(own.provider);
     setSpanSink(own.sink);
     trace.getTracer('some-library').startSpan('library span').end();
     expect(exporter.getFinishedSpans()).toEqual([]);
@@ -407,5 +424,12 @@ describe('#7442 the shutdown flush is bounded', () => {
     await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
     setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => Promise.reject(new Error('down')) });
     await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
+  });
+});
+
+describe('#7490 test hygiene, read by the last test of the file', () => {
+  it('every provider an earlier test made was shut down by the afterEach hook', () => {
+    expect(madeProviders.length).toBeGreaterThan(10);
+    for (const made of madeProviders) expect(made.shutdown).toHaveBeenCalled();
   });
 });
