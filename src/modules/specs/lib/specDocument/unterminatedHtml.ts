@@ -2415,6 +2415,76 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
   return open !== null ? 'open' : 'not-open';
 }
 
+/** #7453 — a line of a paragraph with nothing a reader could read as markup. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
+const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
+
+/**
+ * #7453 (cor:spc:030:02 (b)) — the run of the top-level fence that is certainly open at the end of `text`, or null. It reads past the two
+ * things {@link outerFenceOpenAtEnd} answers 'cannot-tell' for: a backtick run with a backtick in its info string, which is a paragraph's
+ * line, and a list item with a fence of its own, which ends with the item at the first non-blank line outside it (CommonMark 4.5, 5.2). A
+ * bare run after either OPENS a fence, every line behind it is code, whatever it looks like, and the same run closes it in every reader.
+ *
+ * Certain means that each line before that opener is modelled (blank and plain text lines, fences, and items one level deep that start with
+ * plain text) and that marked reads it as CommonMark does. Marked keeps an item open past a plain line that CommonMark ends it at (`held`),
+ * until a fence run, a marker or a line after a blank stands outside the item. Null for everything else: the caller keeps its decision.
+ */
+export function topFenceOpenPastItems(text: string): string | null {
+  let open: { run: string; inItem: boolean } | null = null;
+  let item = 0; // the content column of the item the walk is in; 0 for none
+  let held = 0; // the content column of an item that ended for CommonMark and may still be open for marked; 0 for none
+  let paragraph = false; // whether the line above is a paragraph's, which a plain line continues, even from outside the item
+  let afterBlank = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\r$/, '');
+    const lead = /^[ \t]*/.exec(line)![0];
+    const rest = line.slice(lead.length);
+    const col = columnAfter(lead);
+    const blankAbove = afterBlank;
+    afterBlank = rest === '';
+    if (open !== null && (rest === '' || !open.inItem || col >= item)) {
+      const inner = open.inItem ? col - item : col;
+      if (inner < 4 && /^(?:`{3,}|~{3,})[ \t]*$/.test(rest) && rest.startsWith(open.run)) open = null;
+      continue;
+    }
+    open = null; // an item's fence, and this line is outside the item: the fence ends with it
+    if (rest === '') { paragraph = false; continue; }
+    const plain = PLAIN_TEXT_LINE.test(rest);
+    const run = /^(?:`{3,}|~{3,})/.exec(rest)?.[0];
+    if (col < item) {
+      if (plain && run !== undefined) return null; // marked ends the item at any fence run, CommonMark reads on in its paragraph
+      if (paragraph && plain) continue;
+      held = item;
+      item = 0;
+      paragraph = false;
+    }
+    if (held > 0) {
+      if (col >= held) return null;
+      if (blankAbove || !plain) held = 0;
+    }
+    if (col - item >= 4) { // indented code, or a paragraph's continuation: it opens nothing
+      if (!plain && run === undefined) return null;
+      continue;
+    }
+    if (plain) { paragraph = true; continue; }
+    if (run !== undefined) {
+      if (run[0] === '`' && rest.slice(run.length).includes('`')) return null;
+      open = { run, inItem: item > 0 };
+      paragraph = false;
+      continue;
+    }
+    const marker = /^([-*+]|(\d{1,9})[.)])([ \t]+)(.*)$/.exec(rest);
+    if (!marker || item > 0 || !PLAIN_TEXT_LINE.test(marker[4]!)) return null;
+    // An ordered marker interrupts a paragraph only when it is 1 (CommonMark 5.2).
+    if (paragraph && marker[2] !== undefined && Number(marker[2]) !== 1) return null;
+    const markerEnd = col + marker[1]!.length;
+    const content = columnAfter(marker[3]!, markerEnd);
+    if (content - markerEnd > 4) return null; // the item starts with indented code
+    item = content;
+    paragraph = true;
+  }
+  return open !== null && !open.inItem ? open.run : null;
+}
+
 /**
  * #5523 (cor:spc:030:02, option (b): the server "escapes or closes such a construct at a body's end"): `text` with the closing lines
  * a fence needs, when one is still open at its end in a reader, so that the server's anchor after the body is a block of its own.
@@ -2461,7 +2531,15 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // #6580: a fence opened at column 0 and never closed holds every later line as code, whatever the lines in it look like.
   // #7241: 'cannot-tell' is handled as 'not-open' (the container walk judges it), as it was when the answer was a boolean.
   const container = outerFenceOpenAtEnd(text, legacy) === 'open' ? false : lastFenceInContainer(text, legacy);
-  if (container === true) return text;
+  const sep = text.endsWith('\n') ? '' : '\n';
+  if (container === true) {
+    // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
+    const run = legacy ? null : topFenceOpenPastItems(text);
+    if (run === null) return text;
+    // Taken only where both walks then find the anchor live: marked can still hold a fence open here, and half a rescue is none.
+    const t = `${text}${sep}${run}`;
+    return hidden(t, 'commonmark') || hidden(t, 'marked') ? null : t;
+  }
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;
   const bare = (c: string): string => c.repeat(k);
@@ -2488,7 +2566,6 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
         // CommonMark and markdown-it an empty bullet holding an empty code block. A visible stray is the price of a live anchor.
         { closingLines: ['', '-', `  ${bare('~')}`], commonmarkProbeLines: ['', `- ${bare('~')}`] },
       ];
-  const sep = text.endsWith('\n') ? '' : '\n';
   for (const { closingLines, commonmarkProbeLines } of candidates.slice(0, MAX_CLOSE_CANDIDATES)) {
     const t = `${text}${sep}${closingLines.join('\n')}`;
     const probe = commonmarkProbeLines ? `${text}${sep}${commonmarkProbeLines.join('\n')}` : t;
