@@ -353,7 +353,7 @@ const BINDING_COOKIE = 'amalit_connect_bind';
 const BINDING_PATTERN = /^[0-9a-f]{32}$/;
 
 /** The browser-binding value a request carries, or null (absent or malformed). Cookies are parsed by hand: no parser is mounted. */
-function readBindingCookie(req: Request): string | null {
+function readBindingCookie(req: Parameters<typeof readRenamedCookie>[0]): string | null {
   const value = readRenamedCookie(req, BINDING_COOKIE);
   return value !== null && BINDING_PATTERN.test(value) ? value : null;
 }

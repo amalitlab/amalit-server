@@ -39,7 +39,7 @@ describe('the renamed cookies (#4534)', () => {
   });
 
   it('parsed cookies: the same rule', () => {
-    const read = (cookies: unknown) => readRenamedParsedCookie({ cookies }, 'amalit_token');
+    const read = (cookies: Record<string, string> | undefined) => readRenamedParsedCookie({ cookies: cookies as Record<string, string> }, 'amalit_token');
     expect(read({ amalit_token: 'new', hadron_token: 'old' })).toBe('new');
     expect(read({ hadron_token: 'old' })).toBe('old');
     expect(read({ amalit_token: '', hadron_token: 'old' })).toBe('');
