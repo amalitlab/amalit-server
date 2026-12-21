@@ -1,4 +1,4 @@
-// URN compose/parse/normalize — EXTRACTED to @hadron-memory/urn-lib-js.
+// URN compose/parse/normalize — EXTRACTED to @amalit/urn-lib-js.
 //
 // Per #693 / design decision D-2026-07-15-005, this module moved to a
 // standalone, fixture-corpus-driven package (paired with urn-lib-go) to end the
@@ -8,5 +8,5 @@
 // this file's own former implementation before extraction.
 //
 // This re-export keeps every existing `./urn.js` import working unchanged.
-// New code may import from '@hadron-memory/urn-lib-js' directly.
-export * from '@hadron-memory/urn-lib-js';
+// New code may import from '@amalit/urn-lib-js' directly.
+export * from '@amalit/urn-lib-js';

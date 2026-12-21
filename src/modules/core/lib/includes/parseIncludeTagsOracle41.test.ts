@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '@amalit/urn-lib-js';
 import {
   IncludeSyntaxError, TooManyIncludeTags, locateIncludeTags, locateLiteralIncludeTags, maskCode,
 } from './parseIncludeTags.js';

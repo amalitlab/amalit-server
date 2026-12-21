@@ -34,7 +34,7 @@
  */
 
 import { includeUrnTarget } from '../../../core/lib/includes/includeUrnTarget.js';
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '@amalit/urn-lib-js';
 import { isLifecycleActive } from '@hadron-memory/access-control';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { agentBaseChain } from '../agentBase.js';

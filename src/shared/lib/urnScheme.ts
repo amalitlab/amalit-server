@@ -12,12 +12,13 @@
  *     handles, worker refs of tasks, skill-file headers, the role-task lint, instruction refs). Moving a door from one
  *     set to the other changes what it accepts.
  */
-import { CANONICAL_SCHEME, LEGACY_SCHEME } from './urn.js';
+import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from './urn.js';
 
 /** The scheme of every URN the server writes. */
 export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
 
-const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME];
+/** `hrn:` was written until the rename to Amalit, so URNs that carry it are everywhere; it is read forever. */
+const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME];
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
 const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
@@ -30,6 +31,13 @@ export const ANY_SCHEME = oneOf(ANY_SCHEMES);
 export const ANY_SCHEME_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
 /** Pattern source, one non-capturing group without the colon: the current schemes, never the legacy `urn`. */
 export const CURRENT_SCHEME = oneOf(CURRENT_SCHEMES);
+
+/**
+ * A URN the server has just written, under the scheme it wrote before the rename. Only for a value that goes into a stored
+ * hash: a record hashed under `hrn:` can be recomputed only under `hrn:`. Never for output.
+ */
+export const underPreRenameScheme = (urn: string): string =>
+  urn.startsWith(`${EMITTED_SCHEME}:`) ? `${PRE_RENAME_SCHEME}${urn.slice(EMITTED_SCHEME.length)}` : urn;
 
 /** What a URN of `type` that the server writes starts with, both colons included. */
 export const urnPrefix = (type: string): string => `${EMITTED_SCHEME}:${type}:`;

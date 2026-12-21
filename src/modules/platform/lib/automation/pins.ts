@@ -1,6 +1,6 @@
 /** #1719 R5b interim consent artifact. Replace this mechanism with signed
  * compiled automation; never remove the exact-automation execution gate. */
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '@amalit/urn-lib-js';
 import { storedIncludeTags } from '../../../core/lib/includes/writeIncludes.js';
 import { isRoutingName, routingNameOf } from '../runner/selectNextEdge.js';
 import { executionIdentities, configSelection, aiIdentity, mcpIdentity, haIdentity, type ExecutionSelection, type ExecutionIdentities } from './identities.js';
@@ -13,6 +13,7 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { NodeNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveNodeRef } from '../../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { underPreRenameScheme } from '../../../../shared/lib/urnScheme.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, requireOwnerRefOf } from '../../../auth/lib/owner.js';
 
 export class AutomationPinError extends Error {
@@ -45,6 +46,12 @@ export interface AutomationPinV4 extends PinBase {
   nodes: Record<string, string>;
 }
 export type ParsedAutomationPin = AutomationPin | AutomationPinV4;
+/**
+ * A node's URN as a pin holds it: FROZEN under `hrn:` in both formats. A v3 pin hashes the URN of every node, and a pin of
+ * either format hashes the URN of each missing partial, so with the current scheme every such stored pin would read as
+ * changed and stop its automation (hadron-server#4534).
+ */
+const pinnedNodeUrn = (memoryUrn: string, loc: string): string => underPreRenameScheme(emitNodeUrnV2(memoryUrn, loc));
 const hash = (value: unknown) => createHash('sha256').update(canonicalizeAutomationJson(value)).digest('hex');
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 /** An edge's v4 fingerprint drops its derived loc (the address moveNode
@@ -149,7 +156,7 @@ export async function captureAutomationPin(db: PrismaClient, appId: string, user
     // Routing targets and instruction partials are definitions; document
     // and dot-reference inputs are mutable data, authorized at their read boundary.
     const { outgoingEdges, ...rowState } = node;
-    nodes[id] = { urn: emitNodeUrnV2(node.memory.urn, node.loc), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
+    nodes[id] = { urn: pinnedNodeUrn(node.memory.urn, node.loc), hash: definitionHash(format, rowState), state: json(stripAddresses(format, rowState)) };
     // Include tombstones in the edge fingerprint: add/delete/revive must not
     // erase evidence of a post-adoption graph edit.
     if (flow) {
@@ -184,7 +191,7 @@ export async function captureAutomationPin(db: PrismaClient, appId: string, user
           loc = parts.loc;
         }
       } else {
-        urn = emitNodeUrnV2(node.memory.urn, loc);
+        urn = pinnedNodeUrn(node.memory.urn, loc);
       }
       if (partialRefs.has(urn)) continue;
       partialRefs.add(urn);

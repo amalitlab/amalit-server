@@ -1,4 +1,4 @@
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '@amalit/urn-lib-js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 /** Settings an include tag may carry. Parsed and kept verbatim; S3 (#1838) owns qualification. */

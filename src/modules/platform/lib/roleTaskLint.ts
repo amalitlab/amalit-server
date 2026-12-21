@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '@amalit/urn-lib-js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { memoryAccessFilter, type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
