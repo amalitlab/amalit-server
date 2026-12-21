@@ -35,6 +35,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import { absDirsOf } from '../../../../shared/test/layout.js';
 import { join } from 'path';
+import ts from 'typescript';
 
 
 /**
@@ -71,12 +72,73 @@ const MUTATION_MODULE = /^resolvers\.mutation\./;
  * be ideal, but an explicit justified one beats a silently wrong rule.
  */
 const ALLOWLIST: Record<string, string> = {
+  'resolvers.agentTask.ts':
+    'every task write runs inTaskWriteTx, which re-runs requireWritable on the transaction client; requireWritable refuses ctx.impersonation and lives in platform/appAccessGate.ts since #6881 (typeDefs.refusalDescriptions2325 pins both), so this file no longer names it; task reads gate on participation (resolveTaskActor, same file) or the App key, never on a bare identity predicate',
   'resolvers.appRun.ts':
     'createdBy is an audit-actor stamp on run writes (plugin-blocked); appRuns/appRun/latestAppRun reads are org-gated; quotaCounters/setQuotaLimit refuse an impersonated session on a person-owned App and on userRef (#5074)',
   'resolvers.metering.ts':
     'createdBy is an audit-actor stamp on grantCredits/adjustCredits/setAiModelPrice (platform-admin or BILLING mutations); organization ledger reads are org-derived, and a person\'s ledger reads go through requirePersonRecordRead, which refuses an impersonated session first (#5014)',
   'resolvers.helpers.agentInstall.ts':
     'createdBy is an audit-actor stamp in the data of two install writes (the app_agents row and the action-register rows), never a where clause; the file has no read keyed on the caller, and its install and uninstall cores are called only by the four install mutations in resolvers.mutation.app.ts (plugin-blocked). The code moved here unchanged from core resolvers.helpers.ts (#6153), where this file-level sweep could not see it',
+};
+
+/**
+ * #6191: every identity-predicate hit in a source file, classified from the parsed tree and matched to the original text by
+ * position. A hit is a regex match in the file's own text. If the match lies inside a property assignment (judged on its
+ * original source span, so an intervening comment or reflow changes nothing), it is classed by the call that receives it,
+ * the index of the argument and the property path: `tx.appAgent.create#arg0.data.createdBy`,
+ * `ensureInstallRegisterRows#arg2.createdBy`. The path is accepted only through object literals and property assignments all
+ * the way to that argument; any other node on the way (a function, a spread, a conditional, a call) makes the class
+ * `<call>#(via <node kind>)`, so a stamp behind an expression never equals a pinned class. A match outside every property
+ * is `(not a property)`, and each match is judged on its own span, so hits cannot cancel against one another.
+ */
+const IDENTITY_PREDICATE_GLOBAL = new RegExp(IDENTITY_PREDICATES.map((re) => `(?:${re.source})`).join('|'), 'g');
+export function classifyIdentityHits(source: string): string[] {
+  const file = ts.createSourceFile('hit.ts', source, ts.ScriptTarget.Latest, true);
+  const properties: Array<{ start: number; end: number; cls: string }> = [];
+  const classify = (node: ts.PropertyAssignment): string => {
+    const path = [node.name.getText(file)];
+    let call = 'none', arg = '';
+    let child: ts.Node = node;
+    for (let up: ts.Node | undefined = node.parent; up; child = up, up = up.parent) {
+      if (ts.isCallExpression(up)) {
+        call = up.expression.getText(file);
+        const index = up.arguments.findIndex((a) => a === child);
+        return index < 0 ? `${call}#(callee)` : `${call}#arg${index}.${path.join('.')}`;
+      }
+      if (ts.isObjectLiteralExpression(up)) continue;
+      if (ts.isPropertyAssignment(up)) { path.unshift(up.name.getText(file)); continue; }
+      return `${ts.SyntaxKind[up.kind]}#(via ${ts.SyntaxKind[up.kind]})`;
+    }
+    return `${call}#${arg}`;
+  };
+  const visit = (node: ts.Node) => {
+    // Detected from the tree (name and initializer, so a comment or reflow inside the property cannot hide it), then
+    // credited with every text match inside its own span.
+    if (ts.isPropertyAssignment(node) && !ts.isObjectLiteralExpression(node.initializer)
+        && IDENTITY_PREDICATES.some((re) => re.test(`${node.name.getText(file)}: ${node.initializer.getText(file)}`))) {
+      properties.push({ start: node.getStart(file), end: node.getEnd(), cls: classify(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const classes: string[] = properties.map((p) => p.cls);
+  // Each text match is judged on its own span: inside a detected property it is that property's; anywhere else it is not a
+  // property. Positions, not counts, so one hit can never cancel another.
+  for (const match of source.matchAll(IDENTITY_PREDICATE_GLOBAL)) {
+    const at = match.index ?? 0;
+    if (!properties.some((p) => at >= p.start && at < p.end)) classes.push('(not a property)');
+  }
+  return classes.sort();
+}
+
+/**
+ * #6191: an allowlist entry covers a whole file, so a caller-keyed read added to it later would pass the sweep unseen.
+ * A file listed here is allowlisted for exactly these classified hits (see classifyIdentityHits). Add one only if it is
+ * another write stamp.
+ */
+const PINNED_HITS: Record<string, string[]> = {
+  'resolvers.helpers.agentInstall.ts': ['ensureInstallRegisterRows#arg2.createdBy', 'tx.appAgent.create#arg0.data.createdBy'],
 };
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
@@ -112,6 +174,16 @@ describe('#876 — identity-keyed resolver modules must consider impersonation',
           offenders.map((o) => `  - ${o.file} (matched ${o.predicate})`).join('\n') +
           `\n\nGuard the surface (see resolvers.query.chat.ts) or add it to ALLOWLIST with a reason.`,
     ).toEqual([]);
+  });
+
+  it('#6191: a pinned allowlist entry covers only its listed identity-predicate lines', () => {
+    for (const [file, pinned] of Object.entries(PINNED_HITS)) {
+      expect(Object.keys(ALLOWLIST), `pinned file is not allowlisted: ${file}`).toContain(file);
+      const paths = swept.filter((entry) => entry.file === file).map((entry) => entry.path);
+      expect(paths, `pinned file is not under a swept schema folder: ${file}`).toHaveLength(1);
+      const hits = classifyIdentityHits(readFileSync(paths[0], 'utf8'));
+      expect(hits, `${file}: identity-predicate hits differ from the pinned write stamps`).toEqual([...pinned].sort());
+    }
   });
 
   it('the allowlist stays justified (every entry names a real file and a reason)', () => {
@@ -155,5 +227,49 @@ describe('#3999 secret request query actor sweep', () => {
         expect(await secretChangeQueries.secretChangeRequest({}, { id: 'known-or-missing' }, ctx)).toBeNull();
       }
     } finally { process.env.PASSKEY_SIGNING_ENABLED = previous; }
+  });
+});
+
+describe('#6191 classifyIdentityHits', () => {
+  const stamp = 'createdBy: ctx.userId ?? ctx.appId ?? ctx.clientId ?? null';
+  const write = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await register(tx, { ${stamp} }); }`;
+  it('classes a write stamp by its call, argument index and property path', () => {
+    expect(classifyIdentityHits(write)).toEqual(['register#arg1.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
+  });
+  it('is not moved by blank lines, comments or a reflow', () => {
+    const edited = write.replace(/\{ /g, '{\n\n  // note\n  ').replace(/ \}/g, '\n}');
+    expect(classifyIdentityHits(edited)).toEqual(classifyIdentityHits(write));
+  });
+  it('changes when a stamp moves into a read\'s where', () => {
+    const moved = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ${stamp} } }); await tx.node.findMany({ where: { ${stamp} } }); }`;
+    expect(classifyIdentityHits(moved)).toEqual(['tx.appAgent.create#arg0.data.createdBy', 'tx.node.findMany#arg0.where.createdBy']);
+  });
+  it('changes when the stamp moves to another argument of the same call', () => {
+    const moved = write.replace('register(tx, {', 'register(tx, 0, {');
+    expect(classifyIdentityHits(moved)).toEqual(['register#arg2.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
+  });
+  it('does not equal a pinned class when the stamp sits behind an expression (an uncalled function in a spread)', () => {
+    const behind = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { ...(() => ({ ${stamp} })) } }); await register(tx, { ${stamp} }); }`;
+    expect(classifyIdentityHits(behind)).not.toContain('tx.appAgent.create#arg0.data.createdBy');
+    expect(classifyIdentityHits(behind)).toContain('register#arg1.createdBy');
+    const named = `async function f(tx: any, ctx: any) { await tx.appAgent.create({ data: { unused: () => ({ ${stamp} }) } }); }`;
+    expect(classifyIdentityHits(named)).not.toContain('tx.appAgent.create#arg0.data.createdBy');
+  });
+  it('a reformatted stamp (a comment inside) beside a separate hit on the same line does not cancel it', () => {
+    const src = `await register(tx, { createdBy: /*\n*/ ctx.userId ?? ctx.appId ?? ctx.clientId ?? null }); const principalId = ctx.userId;`;
+    expect(classifyIdentityHits(src)).toEqual(['(not a property)', 'register#arg1.createdBy']);
+    const same = `const principalId = ctx.userId; await register(tx, { createdBy: /*\n*/ ctx.userId ?? null });`;
+    expect(classifyIdentityHits(same)).toEqual(['(not a property)', 'register#arg1.createdBy']);
+  });
+  it('replacing the stamp with another identity predicate gives exactly that class and keeps the other', () => {
+    expect(classifyIdentityHits(write.replace(stamp, 'uploadedBy: ctx.userId')))
+      .toEqual(['register#arg1.createdBy', 'tx.appAgent.create#arg0.data.uploadedBy'].sort());
+  });
+  it('counts a hit that is not a property', () => {
+    expect(classifyIdentityHits('const principalId = ctx.userId;')).toEqual(['(not a property)']);
+  });
+  it('does not let a non-property hit cancel against stamps put on one line', () => {
+    const oneLine = `await tx.appAgent.create({ data: { ${stamp} } }); await register(tx, { ${stamp} });\nconst principalId = ctx.userId;`;
+    expect(classifyIdentityHits(oneLine)).toEqual(['(not a property)', 'register#arg1.createdBy', 'tx.appAgent.create#arg0.data.createdBy']);
   });
 });

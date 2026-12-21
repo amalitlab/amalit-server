@@ -6,7 +6,7 @@
  * access gate and default exclusions are the existing ones), and page and count like any findNodes read.
  */
 import { randomUUID } from 'node:crypto';
-import { describe, it, expect, beforeEach, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, beforeAll, afterAll } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,10 +16,6 @@ import { embedNode } from '../../../jobs/embedNodes.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: 'admin-2832' } as Context);
 const findNodes = (args: Record<string, unknown>, ctx: Context = admin()) => (resolvers.Query as any).findNodes(null, args, ctx);
@@ -34,7 +30,7 @@ const kids = (childrenOf: string, extra: Record<string, unknown> = {}) =>
 
 beforeEach(async () => {
   await cleanDb(db);
-  graph = (await createDbOrgAndGraph(db, { orgName: 'kids-org', graphName: 'kids/graph' })).graph as any;
+  graph = (await createDbOrgAndGraph(db, { orgName: 'kids-org', graphName: 'kids/graph', visibility: 'ORGANIZATION' })).graph as any;
   for (const l of ['top1', 'top2', 'top1:a', 'top1:b', 'top1:a:x', 'top1:a:y', 'deep:x:y:z', 'deep:x:y:w', 'orphan:child',
     'findings:auth', 'findings:auth:oauth', 'findings:authz:x', 'a_b:c', 'axb:c', 'a%b:c']) {
     await mk(l);
@@ -81,7 +77,7 @@ describe('#2832 the direct-children rule (filter-only)', () => {
   });
 
   it('is scoped to the memory: another memory\'s same loc is not listed', async () => {
-    const other = await createDbOrgAndGraph(db, { orgName: 'kids-other', graphName: 'kids/other' });
+    const other = await createDbOrgAndGraph(db, { orgName: 'kids-other', graphName: 'kids/other', visibility: 'ORGANIZATION' });
     await db.node.create({ data: { id: generateId(), memoryId: other.graph.id, loc: 'top1:zzz', name: 'zzz' } as any });
     expect(sorted(await kids('top1'))).toEqual(['top1:a', 'top1:b']);
   });

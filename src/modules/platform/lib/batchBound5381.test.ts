@@ -28,7 +28,6 @@ import { reconcileOrphanedChatToolConnections } from './chatToolTeardown.js';
 import { sweepPasskeyCeremonies } from '../../auth/jobs/sweepPasskeyCeremonies.js';
 import { insertSoftPasskey, softPasskey } from '../../auth/test/softPasskey.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -204,7 +203,7 @@ describe('#5381 purgeSupersededVersions (the version retention purge)', () => {
   let memberId: string;
   const ctx = (): Context => ({ db, userId: memberId, roles: [] }) as unknown as Context;
   beforeEach(async () => {
-    process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+    process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
     process.env.SECRET_ROOT_KEY = '22'.repeat(32);
     delete process.env.SECRET_VERSION_RETENTION_DAYS;
     resetSecretRetentionWarningsForTests();

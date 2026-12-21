@@ -14,7 +14,7 @@ vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async (
 
 import { mintAppRun } from '../../platform/jobs/appRuns.js';
 import { runContext } from '../../platform/jobs/appRunDeps.js';
-import { hadronSpawn } from '../../../composition/lib/runner/tools/index.js';
+import { amalitSpawn } from '../../../composition/lib/runner/tools/index.js';
 
 let orgId: string, appId: string, agentId: string;
 beforeEach(async () => {
@@ -37,7 +37,7 @@ describe('#5023 hadron_spawn at a zero balance', () => {
     vi.stubEnv('BILLING_DEBIT_ENABLED', 'true');
     vi.stubEnv('BILLING_CREDIT_GATE_ENABLED', 'true');
     const ctx = { log: vi.fn(), db, run: parent, principal: runContext(db, parent) };
-    await expect(hadronSpawn.execute(ctx, { items: ['a', 'b'], process_item: 'spawn-cg-org::m::flow:item', item_key: 'note' } as never))
+    await expect(amalitSpawn.execute(ctx, { items: ['a', 'b'], process_item: 'spawn-cg-org::m::flow:item', item_key: 'note' } as never))
       .rejects.toThrow(`CREDITS_EXHAUSTED: ${CREDITS_EXHAUSTED_MESSAGE}`);
     expect(await db.appRun.count({ where: { parentRunId: parent.id } })).toBe(0);
   });

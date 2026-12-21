@@ -7,8 +7,11 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { loadWorkerWorkStates } from '../../../proj/lib/agentTasks/matcher.js';
-import { tierOf, type ModelTier } from '../../../proj/lib/agentTasks/family.js';
+import type { ModelTier } from '../../../platform/lib/family.js';
 import { latestMatchOutcomes, type LatestMatchOutcome } from '../../../proj/lib/agentTasks/matchOutcomes.js';
+import {
+  combinationKey, groupWorkerCombinations, type UtilizationFilters, type WorkerCombination,
+} from '../../../proj/lib/agentTasks/workerCombinations.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 /** The latest no-worker outcome of a combination inside the window: when it was decided and its coarse reason. */
@@ -25,7 +28,7 @@ export interface UtilizationCombination {
   /** Null unless the combination's LATEST outcome inside the window is no worker (the record is latest-only). */
   lastMatchFailure: MatchFailure | null;
 }
-export interface UtilizationFilters { family?: string | null; tier?: ModelTier | null; role?: string | null }
+export type { UtilizationFilters };
 const HOUR = 3_600_000;
 const ASSIGNMENTS = ['task.assigned', 'task.reassigned', 'assignment.matched'];
 
@@ -38,7 +41,7 @@ function workerParty(value: Prisma.JsonValue | undefined): string | null {
 /**
  * V2: held pending/started work at any instant in the window, or finished in it. Current rows cover old assignments
  * still held and end-state holders; the append-only windowed events retain reassigned-away and handed-back holders.
- * A hand-back's last assignment identifies its former holder; event actors are attribution, not task ownership.
+ * A hand-back or rejection's last assignment identifies its former holder; event actors are attribution, not task ownership.
  */
 async function busyWorkersInWindow(db: Db, appId: string, since: Date, now: Date): Promise<Set<string>> {
   const [tasks, events, handedBack] = await Promise.all([
@@ -64,7 +67,7 @@ async function busyWorkersInWindow(db: Db, appId: string, since: Date, now: Date
           AND (a.created_at, a.id) < (h.created_at, h.id)
         ORDER BY a.created_at DESC, a.id DESC LIMIT 1
       ) previous ON true
-      WHERE h.app_id = ${appId} AND h.type = 'task.handed-back'
+      WHERE h.app_id = ${appId} AND h.type IN ('task.handed-back', 'task.rejected')
         AND h.created_at >= ${since} AND h.created_at <= ${now}`,
   ]);
   const busy = new Set(tasks.flatMap(t => t.assigneeWorkerId ? [t.assigneeWorkerId] : []));
@@ -93,41 +96,9 @@ export function compareUtilization(a: UtilizationCombination, b: UtilizationComb
     || nameCompare(a.family, b.family) || nameCompare(a.tier, b.tier) || nameCompare(a.role, b.role);
 }
 
-/**
- * The key a combination has in both worlds: a worker row's (family, tier, role) and a match outcome's, where an open
- * dimension is none (V41) and the role compares case-insensitively (`combinationsOf`).
- */
-export const combinationKey = (c: { family: string | null; tier: string | null; role: string | null }): string =>
-  JSON.stringify([c.family ?? '', c.tier ?? '', (c.role ?? '').toLowerCase()]);
-
-type WorkerState = Awaited<ReturnType<typeof loadWorkerWorkStates>>[number];
-export interface WorkerCombination { family: string; tier: ModelTier | null; role: string | null; workers: string[]; eligible: string[] }
-
-/**
- * The current, non-retired workers of one App grouped by family/tier/role, with which of them are eligible: not marked
- * unavailable themselves and their family not paused (`ModelFamilyAvailability`, V42). The ONE eligibility predicate the
- * read and the saturation evaluator share. An unbound multi-host worker contributes to each family it can run.
- */
-export function groupWorkerCombinations(workers: WorkerState[], filters: UtilizationFilters = {}): Map<string, WorkerCombination> {
-  const groups = new Map<string, WorkerCombination>();
-  for (const worker of workers) {
-    const tier = tierOf(worker.bindingModel);
-    for (const family of worker.families) {
-      if ((filters.family != null && filters.family !== family) || (filters.tier != null && filters.tier !== tier)
-          || (filters.role != null && filters.role !== worker.role)) continue;
-      const key = combinationKey({ family, tier, role: worker.role });
-      let group = groups.get(key);
-      if (!group) {
-        group = { family, tier, role: worker.role, workers: [], eligible: [] };
-        groups.set(key, group);
-      }
-      group.workers.push(worker.id);
-      if (worker.availability.ownInEffect || worker.availability.familyAvailable.get(family) !== true) continue;
-      group.eligible.push(worker.id);
-    }
-  }
-  return groups;
-}
+/** #6891: the key and the grouping are `proj`'s (`proj/lib/agentTasks/workerCombinations.ts`); handed out here under the same names. */
+export { combinationKey, groupWorkerCombinations };
+export type { WorkerCombination };
 
 /**
  * One admitted App/read snapshot. Current binding or live host families and the shared effective-availability

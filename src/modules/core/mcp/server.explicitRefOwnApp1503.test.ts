@@ -14,7 +14,7 @@
  * - a bound session, an impersonation, an AppRun, a pure App key and a
  *   platform OWNER get nothing from it.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -23,10 +23,6 @@ import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js'
 import { generateId } from '../../../shared/lib/id.js';
 import { deriveEdgeLoc } from '../lib/edgeLoc.js';
 import { canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds } from './access-control.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let org: { id: string };
 let owner: { id: string };
@@ -313,11 +309,21 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     expect(await canReadMemory(db, impersonating, mem.id, EXPLICIT_REF)).toBe(false);
   });
 
-  it('CONTROL: inside a bound session the owner is not substituted (a session must not leave its App)', async () => {
-    const { mem } = await ownedAppAMemory(memoryClass);
-    const inSession = userSelecting(owner.id, appB.id, { sessionId: generateId() });
+  // hadron-internal#120: every form a session binding takes on the call counts, a refused one included.
+  it.each([
+    ['a stored session binding', () => ({ sessionId: generateId() })],
+    ['a per-request session binding', () => ({ requestSession: { sessionId: generateId(), refused: false } })],
+    ['a refused per-request binding', () => ({ requestSession: { refused: true } })],
+    ['a binding refused at initialization', () => ({ sessionBindingRefused: true })],
+  ] as const)('CONTROL: with %s the owner is not substituted (a session must not leave its App)', async (_label, binding) => {
+    const { mem, node, urn } = await ownedAppAMemory(memoryClass);
+    const inSession = userSelecting(owner.id, appB.id, binding());
     expect(await canWriteToMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
+    const read = await createTestableMcpServer(inSession).callToolText('hadron_get_node', { urn });
+    expect(read).not.toContain('cat sentinel');
+    expect(read).toMatch(/Memory not found/);
+    expect(await tryBothWrites(inSession, urn, node.id)).toBe('cat sentinel');
   });
 
   it('CONTROL: an AppRun on the owner\'s behalf in App B is not substituted (a run acts for its App)', async () => {
@@ -326,5 +332,23 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     const run: AuthContext = { appId: appB.id, userId: owner.id, organizationId: org.id, clientId: `run:${generateId()}` };
     expect(await canWriteToMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, run, mem.id, EXPLICIT_REF)).toBe(false);
+  });
+
+  // #6413: the App-key exclusion. No credential builds this shape today (an App key carries no user); the gate
+  // refuses it anyway, so an explicit reference never moves an App's key into another App.
+  it('CONTROL: an App key of App B that carries the owner is not substituted, read and write', async () => {
+    const { mem } = await ownedAppAMemory(memoryClass);
+    const appKey: AuthContext = { userId: owner.id, appId: appB.id, appKeyId: generateId(), roles: [], clientId: `app:${appB.id}` };
+    expect(await canReadMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
+    expect(await canWriteToMemory(db, appKey, mem.id, EXPLICIT_REF)).toBe(false);
+  });
+
+  it.each(['user-key', 'sign-in'] as const)('CONTROL: the owner by %s with App B selected still reaches it by explicit reference, read and write', async (kind) => {
+    const { mem } = await ownedAppAMemory(memoryClass);
+    const auth: AuthContext = kind === 'sign-in'
+      ? userSelecting(owner.id, appB.id)
+      : userSelecting(owner.id, appB.id, { signInCredential: undefined, apiKeyId: generateId() });
+    expect(await canReadMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
+    expect(await canWriteToMemory(db, auth, mem.id, EXPLICIT_REF)).toBe(true);
   });
 });

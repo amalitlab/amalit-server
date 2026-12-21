@@ -1,12 +1,12 @@
 /** #3998: MCP exposes App-secret metadata only. Values, writes and read-client reveals have no MCP door. */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { secretFields, secretQueries } from '../api/graphql/schema/resolvers.secret.js';
-import { toolErrorResult } from '../../../composition/mcp/toolError.js';
+import { toolErrorResult } from '../../core/mcp/toolError.js';
 
 /** Shared shapes contain no connection state (#2260). */
 export const SHAPE_LIST_SECRETS = {

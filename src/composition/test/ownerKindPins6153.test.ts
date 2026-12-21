@@ -10,12 +10,11 @@
  * person's App, of an uninstalled App). Owners: an organization, a live App with two installed Agents (one PUBLIC), an
  * uninstalled App, a soft-deleted App, a foreign App, a person's App, an Agent of each of those shapes.
  *
- * The ODDITIES the design of #6153 keeps (pinned, not fixed; each test says ODDITY in its name):
- *  - createScope(appRef) and createMemoryConfigTemplate(APP) tell an unknown App (APP_NOT_FOUND) from one the caller may
- *    not manage (FORBIDDEN);
- *  - the scope list shows an uninstalled App's scope to its participants while `scope(ref)` answers null;
- *  - a platform administrator's scope list shows a soft-deleted organization App's scope;
- *  - `resolveNamedScopeForQuery` folds ANY failure of the App ref (a database fault too) into "no App context";
+ * The ODDITIES the design of #6153 kept were fixed by #6373 (QGL B, QGM B; each pin below says so): `scope(ref)` reads an
+ * uninstalled App's scope for its participants; a platform administrator's list omits a soft-deleted App's and Agent's
+ * scopes; `resolveNamedScopeForQuery` lets a database fault propagate; `createScope` answers APP_NOT_FOUND to a caller who
+ * cannot read the App. Still kept (pinned, not fixed; ODDITY in the test name):
+ *  - createMemoryConfigTemplate(APP) tells an unknown App (APP_NOT_FOUND) from one the caller may not manage (FORBIDDEN);
  *  - a platform administrator may create a scope on a person's Agent (the `requireAgentAccess` bypass) and then cannot
  *    read or change it.
  */
@@ -24,7 +23,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
-import { formatGraphQLError } from '../api/graphql/formatError.js';
+import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import {
   resolveNamedScopeForQuery,
@@ -211,6 +210,7 @@ describe('A3: scope(ref) per caller, every owner shape', () => {
           "sAgentOut",
           "sAgentPub",
           "sAppA",
+          "sAppGone",
           "sOrgA",
         ],
         "anonymous": [
@@ -221,6 +221,7 @@ describe('A3: scope(ref) per caller, every owner shape', () => {
           "sAgentOut",
           "sAgentPub",
           "sAppA",
+          "sAppGone",
           "sOrgA",
         ],
         "impPersonPinA": [
@@ -253,6 +254,7 @@ describe('A3: scope(ref) per caller, every owner shape', () => {
         "memberOnly": [
           "sAgentPub",
           "sAppA",
+          "sAppGone",
         ],
         "personP": [
           "sAgentP",
@@ -266,6 +268,7 @@ describe('A3: scope(ref) per caller, every owner shape', () => {
           "sAgentPub",
           "sAppA",
           "sAppB",
+          "sAppGone",
           "sOrgA",
           "sOrgB",
         ],
@@ -352,12 +355,10 @@ describe('A6, B1: the scope list per caller', () => {
         "platformAdmin": [
           "sAgentA",
           "sAgentB",
-          "sAgentDel",
           "sAgentOut",
           "sAgentPub",
           "sAppA",
           "sAppB",
-          "sAppDel",
           "sAppGone",
           "sOrgA",
           "sOrgB",
@@ -379,17 +380,20 @@ describe('A6, B1: the scope list per caller', () => {
     `);
   });
 
-  it('ODDITY: an uninstalled App\'s scope is LISTED to its participants while scope(ref) answers null', async () => {
+  // #6373 (QGL B): was an ODDITY (listed, but scope(ref) answered null). The point read is widened, read-only.
+  it('an uninstalled App\'s scope is listed to its participants AND read by scope(ref)', async () => {
     for (const who of ['contribA', 'memberOnly'] as const) {
       const page = await Q.scopes({}, { filter: { name: 'shared' }, limit: 200 }, CALLERS[who]!());
       expect(page.items.map((x: { id: string }) => x.id), who).toContain(w.sAppGone.id);
-      expect(await Q.scope({}, { ref: w.sAppGone.id }, CALLERS[who]!()), who).toBeNull();
+      expect((await Q.scope({}, { ref: w.sAppGone.id }, CALLERS[who]!()))?.id, who).toBe(w.sAppGone.id);
     }
   });
 
-  it('ODDITY: a platform administrator lists a soft-deleted organization App\'s scope, not a foreign person\'s App or Agent scope', async () => {
+  // #6373 item 2: was an ODDITY (the list showed a soft-deleted App's scope). Both removed owners are now omitted.
+  it('a platform administrator lists neither a soft-deleted App\'s or Agent\'s scope nor a foreign person\'s App or Agent scope', async () => {
     const ids = (await Q.scopes({}, { filter: { name: 'shared' }, limit: 200 }, CALLERS.platformAdmin!())).items.map((x: { id: string }) => x.id);
-    expect(ids).toContain(w.sAppDel.id);
+    expect(ids).not.toContain(w.sAppDel.id);
+    expect(ids).not.toContain(w.sAgentDel.id);
     expect(ids).not.toContain(w.sAppP.id);
     expect(ids).not.toContain(w.sAgentP.id);
     expect(await Q.scope({}, { ref: w.sAppDel.id }, CALLERS.platformAdmin!())).toBeNull();
@@ -720,9 +724,9 @@ describe('A1: createScope with an App or an Agent owner', () => {
         "platformAdminOrgApp": "created",
         "platformAdminPersonApp": {
           "extensions": {
-            "code": "FORBIDDEN",
+            "code": "APP_NOT_FOUND",
           },
-          "message": "Forbidden",
+          "message": "APP_NOT_FOUND: nothing found for the given ref.",
         },
         "readerAMember": {
           "extensions": {
@@ -732,9 +736,9 @@ describe('A1: createScope with an App or an Agent owner', () => {
         },
         "stranger": {
           "extensions": {
-            "code": "FORBIDDEN",
+            "code": "APP_NOT_FOUND",
           },
-          "message": "Forbidden",
+          "message": "APP_NOT_FOUND: nothing found for the given ref.",
         },
         "uninstalledById": {
           "extensions": {
@@ -752,7 +756,8 @@ describe('A1: createScope with an App or an Agent owner', () => {
     `);
   });
 
-  it('ODDITY: appRef tells an unknown App (APP_NOT_FOUND) from one the caller may not manage (FORBIDDEN); a malformed ref is the parser\'s', async () => {
+  // #6373 item 4 (QGM B): was an ODDITY (an existing App the caller may not read answered FORBIDDEN, an unknown one APP_NOT_FOUND).
+  it('appRef: an unknown App and one the caller may not read answer alike (APP_NOT_FOUND); one the caller reads but may not manage is FORBIDDEN; a malformed ref is the parser\'s', async () => {
     expect(norm(await refusal(create('stranger', { appRef: `${w.orgA.urn}:nope` })))).toMatchInlineSnapshot(`
       {
         "extensions": {
@@ -761,7 +766,8 @@ describe('A1: createScope with an App or an Agent owner', () => {
         "message": "APP_NOT_FOUND: nothing found for the given ref.",
       }
     `);
-    expect(await refusal(create('stranger', { appRef: w.appA.urn }))).toEqual({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
+    expect(await refusal(create('stranger', { appRef: w.appA.urn }))).toEqual(await refusal(create('stranger', { appRef: `${w.orgA.urn}:nope` })));
+    expect(await refusal(create('readerA', { appRef: w.appA.urn }))).toEqual({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
     expect(norm(await refusal(create('stranger', { appRef: 'not a ref' })))).toMatchInlineSnapshot(`
       {
         "extensions": {
@@ -890,9 +896,9 @@ describe('A1: createScope with an App or an Agent owner', () => {
         },
         "ownerBeforeMemories": {
           "extensions": {
-            "code": "FORBIDDEN",
+            "code": "APP_NOT_FOUND",
           },
-          "message": "Forbidden",
+          "message": "APP_NOT_FOUND: nothing found for the given ref.",
         },
       }
     `);
@@ -1127,7 +1133,8 @@ describe('A2: updateScope and deleteScope of an App\'s or an Agent\'s scope', ()
     const b = await mkScope({ agentId: extraAgent.id });
     expect(await tryUpdate('adminA', a.id)).toBe('updated');
     await db.app.update({ where: { id: extraApp.id }, data: { uninstalledAt: new Date() } });
-    expect(await tryUpdate('adminA', a.id)).toEqual({ message: 'No match for scopeRef.', extensions: { code: 'NOT_FOUND' } });
+    // #6373 (QGL B): an uninstalled App's scope is still READ by its admin (a participant), so the write is refused, not hidden.
+    expect(await tryUpdate('adminA', a.id)).toEqual({ message: 'Forbidden', extensions: { code: 'FORBIDDEN' } });
     await db.app.update({ where: { id: extraApp.id }, data: { uninstalledAt: null, deletedAt: new Date() } });
     expect(await tryDelete('adminA', a.id)).toEqual({ message: 'No match for scopeRef.', extensions: { code: 'NOT_FOUND' } });
     expect(await tryDelete('adminA', b.id)).toBe('deleted');
@@ -1264,13 +1271,12 @@ describe('A11: resolveNamedScopeForQuery', () => {
     `);
   });
 
-  it('ODDITY: a database fault while resolving the App ref reads as "no App context", not as a fault', async () => {
+  // #6373 item 3: was an ODDITY (a database fault read as "no App context"). A fault now propagates.
+  it('a database fault while resolving the App ref propagates', async () => {
     const pass = (t: any, k: PropertyKey) => { const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; };
     const appModel = new Proxy((db as any).app, { get: (t, k) => (k === 'findFirst' ? () => Promise.reject(new Error('fault 6153')) : pass(t, k)) });
     const faulty = new Proxy(db, { get: (t, k) => (k === 'app' ? appModel : pass(t, k)) }) as any;
-    expect(await run({ ...CALLERS.readerA!(), db: faulty }, 'app', w.appA.urn)).toEqual({
-      ok: false, message: 'scope "app" needs an App context.', extensions: { code: 'BAD_USER_INPUT', missing: 'appContext' },
-    });
+    expect(await run({ ...CALLERS.readerA!(), db: faulty }, 'app', w.appA.urn)).toMatchObject({ ok: false, message: 'Internal server error.', extensions: { code: 'INTERNAL_SERVER_ERROR' } });
   });
 });
 

@@ -8,12 +8,15 @@
  * one. A stored kind that is later retired still reads back, and never matches.
  */
 
-import { ALARM_EVENT_TYPES } from '../../../proj/lib/agentTasks/events.js';
+import { SUBSCRIBABLE_ALARM_TYPES } from '../../../proj/lib/agentTasks/alarmWords.js';
 
 export const ALARM_REASON_PREFIX = 'alarm:';
 
-/** The event types a ticker may subscribe to, in `ALARM_EVENT_TYPES` order. */
-export const SUBSCRIBABLE_ALARM_TYPES: readonly string[] = ALARM_EVENT_TYPES.filter((t) => t !== 'team.dark');
+/**
+ * The event types a ticker may subscribe to, in `ALARM_EVENT_TYPES` order. #6891: the list is `proj`'s word (its task
+ * wakes filter by it); handed out here under the same name.
+ */
+export { SUBSCRIBABLE_ALARM_TYPES };
 
 /** Every writable alarm reason, canonical order. */
 export const ALARM_REASONS: readonly string[] = SUBSCRIBABLE_ALARM_TYPES.map((t) => `${ALARM_REASON_PREFIX}${t}`);

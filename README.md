@@ -1,28 +1,27 @@
 # hadron-server
 
-The server behind [Hadron](https://hadronmemory.com), a platform for structured memory for people and AI agents.
+The server behind [Amalit](https://hadronmemory.com), a platform for structured memory for people and AI agents.
 It serves a GraphQL API, an [MCP](https://modelcontextprotocol.io) endpoint, and the background jobs that keep both
 running, on top of PostgreSQL with the pgvector extension.
 
 This repository is public and AGPL-3.0-licensed (see [LICENSE](LICENSE)). It is the server only:
 the web portal and the command-line client live in their own repositories.
 
-> **Public and private material.** Everything in this repository is public. Hadron itself,
+> **Public and private material.** Everything in this repository is public. Amalit itself,
 > including the team's internal memories and some linked repositories, requires a login.
 > References in code comments to issue numbers (`#1234`) point at this repository's GitHub
-> issues; references to "specs" or Hadron memories may not be readable without an account.
+> issues; references to "specs" or Amalit memories may not be readable without an account.
 > A change should never depend on you being able to open one of those.
 
 ## What is in here
 
 | Path | What it holds |
 |------|---------------|
-| `src/modules/<name>/` | The source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`, `chatbot`, `analytics`, `fed`, `billing`). Each keeps the same layout inside: `api/graphql/` (the GraphQL resolvers served at `/graphql`), `mcp/` (the MCP tools served at `/mcp`), `lib/`, `jobs/` (background loops), `test/`. A module with a manifest (`module.ts`; `auth` is the first) also holds its part of the schema text and is served at its own endpoint as well (`/auth/v1/graphql`); see `scripts/modules/README.md` |
+| `src/modules/<name>/` | The source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`, `chatbot`, `analytics`, `fed`, `billing`). Modules usually share this layout inside: `api/graphql/` (the GraphQL resolvers served at `/graphql`), `mcp/` (the MCP tools served at `/mcp`), `lib/`, `jobs/` (background loops), `test/`. A module with a manifest (`module.ts`; `auth` is the first) also holds its part of the schema text and is served at its own endpoint as well (`/auth/v1/graphql`); see `scripts/modules/README.md` |
 | `src/modules/auth/auth/` | Sign-in, tokens and OAuth |
 | `src/composition/` | What wires the modules into one server: `index.ts`, `server.ts`, the list of module manifests (`modules.ts`), the GraphQL schema text that is not yet cut by module (`api/graphql/schema/typeDefs.ts`) and the MCP server (`mcp/server.ts`) |
 | `src/shared/` | Code every module may use, and the test harness (`test/`) |
 | `src/tools/gh/` | The GitHub integration |
-| `scripts/modules/map.tsv` | Which folder each source file belongs to |
 | `prisma/` | The database schema (`schema.prisma`), migrations and raw SQL that Prisma cannot express |
 | `scripts/` | Development, CI and disposable-test-stack scripts |
 
@@ -74,7 +73,7 @@ optional for a first run. The server refuses to start without the last one.
 |----------|-------------------|
 | `DATABASE_URL` | Your connection string, for example `postgresql://YOUR_USER@localhost:5432/hadron` |
 | `JWT_SECRET` | Any random string of 32 or more characters. Generate one with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
-| `HADRON_ENCRYPTION_KEY` | 32 random bytes as hex, generated with the same command |
+| `AMALIT_ENCRYPTION_KEY` | 32 random bytes as hex, generated with the same command |
 | `RATE_LIMIT_KEYRING` | A one-key JSON keyring for the rate limiter. `.env.example` has a commented example of its shape; this command generates a complete line: `node -e "console.log('RATE_LIMIT_KEYRING=' + JSON.stringify({current:'dev1',keys:{dev1:require('crypto').randomBytes(32).toString('hex')}}))"` and paste it into `.env` as printed |
 
 `.env` is ignored by git. Never commit it, and never paste its contents into an issue.
@@ -84,8 +83,8 @@ the key's fingerprint in the database, and a different key under the same id is 
 boot with `RateConfigurationError` (rotate with the two-key overlap described in `.env.example`,
 or start from a new database). A first boot on an empty database serves `/health` and `/ready`
 with only `DATABASE_URL` and `RATE_LIMIT_KEYRING` set, but set `JWT_SECRET` and
-`HADRON_ENCRYPTION_KEY` before real use: `NODE_ENV=production` refuses to boot without a
-`JWT_SECRET` of at least 32 bytes, and `HADRON_ENCRYPTION_KEY` encrypts secrets at rest. A
+`AMALIT_ENCRYPTION_KEY` before real use: `NODE_ENV=production` refuses to boot without a
+`JWT_SECRET` of at least 32 bytes, and `AMALIT_ENCRYPTION_KEY` encrypts secrets at rest. A
 database that already holds data from before migration `20261019090000_worker_signature` needs
 the fix tracked in #4524 first.
 
@@ -150,7 +149,7 @@ You need a local PostgreSQL with pgvector installed and a superuser role (the te
 step is needed: the test run builds a template database from an empty one for the schema in
 your checkout and clones it for each worker, and it never touches the database named in
 your `.env`. If you have little memory or share the machine, limit the workers with
-`HADRON_TEST_MAX_WORKERS=2`.
+`AMALIT_TEST_MAX_WORKERS=2`.
 
 Other checks that CI runs:
 
@@ -174,7 +173,7 @@ database, for trying a change end to end without touching your development datab
 | `pnpm dev` | Start the server with hot reload |
 | `pnpm build` / `pnpm start` | Compile, then run the compiled server |
 | `pnpm db:dev-setup` | Sync your development database to the current schema without wiping it |
-| `pnpm db:generate` | Generate (or regenerate) the Prisma client; required before the first `pnpm dev` |
+| `pnpm db:generate` | Generate (or regenerate) the Prisma client; required before the first `pnpm dev` or `pnpm test` |
 | `pnpm db:studio` | Browse your development database in Prisma Studio |
 | `pnpm test` | Run the test suite |
 

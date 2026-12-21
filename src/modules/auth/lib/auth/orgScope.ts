@@ -1,4 +1,4 @@
-import { resolveOrgRef } from '../entityRef/orgRef.js';
+import { isOrgRefResolutionFailure, resolveOrgRef } from '../entityRef/orgRef.js';
 import type { AuthRequest } from './authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
@@ -46,7 +46,9 @@ export async function resolveOrgScope(
   let resolvedOrgId: string;
   try {
     ({ id: resolvedOrgId } = await resolveOrgRef(ctx.db, orgId));
-  } catch {
+  } catch (e) {
+    // #6213: only a reference that names nothing reads as a foreign org; a fault propagates.
+    if (!isOrgRefResolutionFailure(e)) throw e;
     return null;
   }
   if (!memberOrgIds.includes(resolvedOrgId)) return null;

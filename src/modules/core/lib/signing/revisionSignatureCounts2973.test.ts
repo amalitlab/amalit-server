@@ -45,6 +45,7 @@ import { clearSignatureVerifyCache } from '../../../auth/lib/signing/verify.js';
 import { loadSignatureStatuses } from './status.js';
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction, newSigningRequestId } from './requests.js';
 import { revisionSignatureCounts, lazyRevisionSignatureCounts } from './revisionSignatureCounts.js';
+import { newestApprovedAndSignedRevisionForServe } from '../nodeApproval.js';
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';
@@ -265,6 +266,26 @@ describe('#2973 coverage (cor:dmo:130:09 — from the revision history, never th
     await editContent('v2'); // revision 2
     await editContent('v1'); // revision 3 restores the signed text
     expect(await counts(3)).toBe(false);
+  });
+
+  it('the signed serve walk does not serve a recompile of earlier signed text (#5615)', async () => {
+    await signLive(); // signed v1 at revision 1
+    const original = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
+    const hash = computeApprovalHash({ title: original.name, abstract: original.abstract, content: original.content });
+    await editContent('v2');
+    await editContent('v1'); // revision 3 restores v1, but the revision-2 witness broke coverage
+    // Seed approvals for the two candidates, so the signature leg decides which one is served.
+    await db.nodeRevision.updateMany({ where: { nodeId, revNo: 1 }, data: {
+      approvalHash: hash, approvedAt: new Date(), approvedBy: signerId, approvedRevNo: 1,
+    } });
+    await db.node.update({ where: { id: nodeId }, data: {
+      approvalHash: hash, approvedAt: new Date(), approvedBy: signerId, approvedRevNo: 3,
+    } });
+    const signed = lazyRevisionSignatureCounts(db, nodeId);
+    expect(await signed(1)).toBe(true);
+    expect(await newestApprovedAndSignedRevisionForServe(db, nodeId, signed))
+      .toMatchObject({ found: { revNo: 1 }, approvedUnsigned: true, truncated: false });
+    expect(await signed(3)).toBe(false);
   });
 
   it('a signature made at a LATER revision never covers an earlier one, even one holding the same text (M07)', async () => {
@@ -624,17 +645,17 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
     expect(await counts(1)).toBe(true);
     const { rewrapStampSigningKeys } = await import('./stampKeys.js');
     const before = (await db.stampSigningKey.findMany({ orderBy: { id: 'asc' } }))[0]!.keyMaterial;
-    const rootA = process.env.HADRON_ENCRYPTION_KEY!;
+    const rootA = process.env.AMALIT_ENCRYPTION_KEY!;
     const rootB = 'b'.repeat(64);
     await rewrapStampSigningKeys(db, rootA, rootB);
     const after = (await db.stampSigningKey.findMany({ orderBy: { id: 'asc' } }))[0]!.keyMaterial;
     expect(after).not.toBe(before); // re-wrapped under the new root, not left behind
-    process.env.HADRON_ENCRYPTION_KEY = rootB;
+    process.env.AMALIT_ENCRYPTION_KEY = rootB;
     try {
       expect(await counts(1)).toBe(true); // verification keys are retained: rotation never stops a signature counting
       await rewrapStampSigningKeys(db, rootB, rootA); // the rollback is the inverse call
     } finally {
-      process.env.HADRON_ENCRYPTION_KEY = rootA;
+      process.env.AMALIT_ENCRYPTION_KEY = rootA;
     }
     expect(await counts(1)).toBe(true);
   });

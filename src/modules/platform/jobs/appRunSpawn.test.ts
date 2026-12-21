@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 
@@ -25,8 +26,11 @@ import {
   type RunExecutionDeps,
 } from './appRuns.js';
 import { runContext } from './appRunDeps.js';
-import { hadronSpawn, hadronChildRuns } from '../../../composition/lib/runner/tools/index.js';
+import { amalitSpawn, amalitChildRuns } from '../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
+
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
 
 let orgId: string;
 let appId: string;
@@ -63,7 +67,7 @@ function toolCtx(run: AppRun) {
 }
 
 async function spawn3(parent: AppRun, extra: Record<string, unknown> = {}) {
-  return hadronSpawn.execute(toolCtx(parent), {
+  return amalitSpawn.execute(toolCtx(parent), {
     items: ['a', 'b', 'c'],
     process_item: CHILD_ENTRY,
     item_key: 'note',
@@ -274,7 +278,7 @@ describe('hadron_child_runs (D-SP-6)', () => {
 
     // From the callback run's perspective: zero args.
     const cb = (await callbackRuns(parent.id, CALLBACK))[0];
-    const listed = (await hadronChildRuns.execute(toolCtx(cb as AppRun), {})) as Array<{ id: string; status: string }>;
+    const listed = (await amalitChildRuns.execute(toolCtx(cb as AppRun), {})) as Array<{ id: string; status: string }>;
     expect(listed).toHaveLength(3); // the callback itself is not in the list
     expect(listed.every((c) => c.status === 'COMPLETED')).toBe(true);
   });
@@ -290,7 +294,7 @@ describe('hadron_child_runs (D-SP-6)', () => {
       owner: { organizationId: orgId }, appId: otherApp.id, agentId, triggerKind: 'MANUAL', entryNodeUrn: ENTRY,
     });
     await expect(
-      hadronChildRuns.execute(toolCtx(foreign as AppRun), { parentRunId: parent.id }),
+      amalitChildRuns.execute(toolCtx(foreign as AppRun), { parentRunId: parent.id }),
     ).rejects.toThrow(/not found for this App/);
   });
 });

@@ -1,7 +1,7 @@
 /**
  * #499 — GraphQL schema discovery route.
  *
- * Apollo introspection is off in production, but `hadron api <raw GraphQL>` is
+ * Apollo introspection is off in production, but `amalit api <raw GraphQL>` is
  * the documented CLI fallback for anything the curated commands don't cover —
  * which needs the schema. GET /graphql/schema serves the SDL to any
  * authenticated principal; anonymous callers get 401.

@@ -1,6 +1,6 @@
 /**
  * #5606 (S1 of #1443) — team-chat DELIVERY over the real `/graphql` transport:
- * the door the CLI actually reads through (`hadron team chat read` posts here
+ * the door the CLI actually reads through (`amalit team chat read` posts here
  * with `X-Hadron-Session`), and — since the #3082 MCP team cut closed the MCP
  * chat-read tools — the only real transport door left for a chat read. The
  * resolver-level pins live in `schema/resolvers.teamChatUsage5606.test.ts`.
@@ -31,14 +31,12 @@ import { serveEveryAgent } from '../../test/servedBootPrompt.js';
 import { ensureChannelWithRoot } from '../../lib/channels.js';
 import { appendChatMessage } from '../../lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
-import { drainNodeUsage } from '../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
 import { APP_KEY_PREFIX, hashAppKey, mintUserApiKey } from '../../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 let server: Server;
 let baseUrl: string;
@@ -77,21 +75,21 @@ async function say(body: string, c: { id: string; chatRootNodeId: string; memory
 const QUERY = `query($app: ID!) { teamChatMessages(appRef: $app) { items { seq body } total } }`;
 const CHANNEL_QUERY = `query($ch: ID!) { channelMessages(channelRef: $ch) { items { seq body } total } }`;
 
-async function gql(key: string, query: string, variables: Record<string, string>, hadronSession?: string): Promise<{ status: number; body: any }> {
+async function gql(key: string, query: string, variables: Record<string, string>, amalitSession?: string): Promise<{ status: number; body: any }> {
   const res = await fetch(`${baseUrl}/graphql`, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
       authorization: `Bearer ${key}`,
-      ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}),
+      ...(amalitSession ? { 'x-hadron-session': amalitSession } : {}),
     },
     body: JSON.stringify({ query, variables }),
   });
   return { status: res.status, body: await res.json() };
 }
 
-async function readTeamChat(key: string, hadronSession?: string): Promise<{ status: number; body: any }> {
-  return gql(key, QUERY, { app: app.id }, hadronSession);
+async function readTeamChat(key: string, amalitSession?: string): Promise<{ status: number; body: any }> {
+  return gql(key, QUERY, { app: app.id }, amalitSession);
 }
 
 const sessionRow = () => db.session.findUniqueOrThrow({ where: { id: sessionId } });

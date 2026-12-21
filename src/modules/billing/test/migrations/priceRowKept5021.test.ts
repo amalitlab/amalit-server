@@ -12,7 +12,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MIGRATION = read('migrations/20261126080400_ai_model_prices_kept/migration.sql');
 const SOURCE = read('ai-model-price-invariants.sql');
-const MIGRATION_5213 = read('migrations/20261127230000_ai_model_prices_not_past_dated/migration.sql');
+const MIGRATION_5505 = read('migrations/20261215120000_ai_model_prices_lead_contract/migration.sql');
 
 let pg: Client;
 beforeAll(async () => { pg = new Client({ connectionString: process.env.DATABASE_URL }); await pg.connect(); });
@@ -68,7 +68,7 @@ describe('#5021 migration', () => {
   });
 
   it('pin 13: the latest migration ends with the shared invariants file, which post-push.sql includes', () => {
-    expect(MIGRATION_5213.endsWith(SOURCE)).toBe(true);
+    expect(MIGRATION_5505.endsWith(SOURCE)).toBe(true);
     expect(read('post-push.sql')).toContain('\\ir ai-model-price-invariants.sql');
   });
 
@@ -79,7 +79,7 @@ describe('#5021 migration', () => {
       { proname: 'hadron_ai_model_prices_kept', proconfig: ['search_path=public, pg_temp'] },
     ]);
     expect(MIGRATION.match(/SET search_path = public, pg_temp/g)).toHaveLength(2);
-    expect(MIGRATION_5213.match(/SET search_path = public, pg_temp/g)).toHaveLength(2);
+    expect(MIGRATION_5505.match(/SET search_path = public, pg_temp/g)).toHaveLength(2);
   });
 
   it('pin 15: the new foreign keys restrict (price row) and set null (run), and are validated', async () => {
@@ -116,12 +116,12 @@ describe('#5213 past-dated price rows', () => {
   };
 
   for (const tz of ['UTC', 'Pacific/Kiritimati', 'Pacific/Pago_Pago']) { // +14 h and -11 h from UTC
-    it(`B1/B2 under session TimeZone ${tz}: yesterday and one second ago are refused, one second ahead is accepted`, async () => {
+    it(`B1/B2 under session TimeZone ${tz}: yesterday and one second ago are refused, 61 s ahead is accepted (the #5505 bound is now + 60 s)`, async () => {
       await inTx(async () => {
         await pg.query(`SET LOCAL TimeZone = '${tz}'`);
         await refused(`(clock_timestamp() AT TIME ZONE 'UTC') - interval '1 day'`);
         await refused(`(clock_timestamp() AT TIME ZONE 'UTC') - interval '1 second'`);
-        await ins(`(clock_timestamp() AT TIME ZONE 'UTC') + interval '1 second'`);
+        await ins(`(clock_timestamp() AT TIME ZONE 'UTC') + interval '61 seconds'`);
       });
     });
   }
@@ -150,7 +150,7 @@ describe('#5213 past-dated price rows', () => {
       await pg.query('SET LOCAL ROLE hadron_b4_serve');
       await pg.query(`SET LOCAL hadron.allow_past_price_row = 'on'`);
       await refused(`'2020-01-01'`);
-      await ins(`(clock_timestamp() AT TIME ZONE 'UTC') + interval '1 minute'`);
+      await ins(`(clock_timestamp() AT TIME ZONE 'UTC') + interval '2 minutes'`);
     });
   });
 

@@ -14,7 +14,7 @@
  * refusal (code AND text), that the swap happened in the one transaction the door opened, and, for the control, that the act
  * took effect; the grantee-site pins enforce that no door acts on the bystander; hookQuery matches one statement only.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -23,7 +23,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;
@@ -69,7 +68,15 @@ const createdSince = <T extends { id: string }>(before: T[], after: T[]): T[] =>
 };
 const grantName = (door: Door) => (door === 'add' || door === 'remove' || door === 'leave' ? 'APP_MEMBERS' : 'WORKERS_STAFF');
 const storedName = (door: Door) => (grantName(door) === 'APP_MEMBERS' ? 'app.members' : 'workers.staff');
-const give = (door: Door, workerId = f.worker.id) => M.grantApp({}, { appRef: f.app.id, workerRef: workerId, name: grantName(door) }, ctx());
+const give = async (door: Door, workerId = f.worker.id, action = storedName(door)) => {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction(action);
+  const id = await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+    user_id: null, worker_id: workerId, action, action_values: {}, max_uses: null,
+    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.holder.id, issuer_user_id: f.holder.id,
+  });
+  return { id };
+};
 /**
  * What each door acts on, by KIND (#4740 N7, F1). The grantee-site pins put a live grant on the BYSTANDER, a worker, and read a refusal
  * as the grantee predicate alone; that holds only while no door names that worker. A door names a worker by id (retire, delete,
@@ -156,18 +163,13 @@ describe('#3347 each locked grant predicate is isolated (name, grantee)', () => 
   for (const door of DOORS) {
     for (const site of ['name', 'grantee'] as const) {
       it(`${door}: a live grant differing only in ${site} cannot stand in for the revoked one at the locked check`, async () => {
-        await give(door);
+        const original = await give(door);
         const replacementName = storedName(door) === 'app.members' ? 'workers.staff' : 'app.members';
-        const { client, fired } = hookQuery(/FROM app_grants[\s\S]*FOR SHARE/, async (tx) => {
-          // The precheck and every unlocked read already passed on the real grant. Immediately before the LOCKED grant read,
-          // revoke it and leave exactly one live grant that differs from it in ONE predicate.
-          await tx.appGrant.updateMany({ where: { appId: f.app.id, granteeWorkerId: f.worker.id, revokedAt: null }, data: { revokedAt: new Date() } });
-          await tx.appGrant.create({ data: {
-            appId: f.app.id,
-            granteeWorkerId: site === 'grantee' ? f.bystander.id : f.worker.id,
-            name: site === 'name' ? replacementName : storedName(door),
-            grantedBy: f.holder.id,
-          } });
+        await give(door, site === 'grantee' ? f.bystander.id : f.worker.id, site === 'name' ? replacementName : storedName(door));
+        const { client, fired } = hookQuery(/FROM grants g[\s\S]*FOR UPDATE/, async (tx) => {
+          // Revoke the original immediately before the final locked read. The only
+          // other live grant differs at exactly the named holder or action site.
+          await tx.grant.update({ where: { id: original.id }, data: { revokedAt: new Date(), revokedBy: f.holder.id } });
         }, 'before');
         const before = await snapshot();
         const bystander = await bystanderRow();
@@ -204,14 +206,15 @@ describe('#3347 the cast reporting head drifting after the plan is refused', () 
     // right after it is exactly the 'post-plan' change; if that order moves, `fired()` or the CAST_TARGET_CHANGED assertion fails.
     const { client, fired } = hookQuery(/FROM app_members[\s\S]*FOR SHARE/, async (tx) => {
       // Post-plan, inside the locked transaction: the name now resolves to a different worker.
-      await tx.worker.update({ where: { id: planned.id }, data: { name: 'HeadOld', slug: 'headold' } });
+      // Only a deleted casting frees its name (#1077: a rename never does), so that is how it moves.
+      await tx.worker.delete({ where: { id: planned.id } });
       await tx.worker.update({ where: { id: stranger.id }, data: { name: 'Head', slug: 'head' } });
     });
     const before = await snapshot();
     const a = await M.castWorker({}, { appRef: f.app.id, agentRef: f.agent.id, name: DRIFT_NAME, reportsTo: 'Head' }, ctx({ db: client })).then(() => null, (e: any) => e);
     expect(fired()).toBe(true);
     expect(a?.extensions).toMatchObject({ code: 'CAST_TARGET_CHANGED', retryable: true });
-    // nothing written: the refused cast rolled the whole transaction back, the hook's own renames included, so the
+    // nothing written: the refused cast rolled the whole transaction back, the hook's own delete and rename included, so the
     // workers (and so the reporting graph), the events and the grants are exactly as they were
     expect(await snapshot()).toEqual(before);
     expect(await db.worker.count({ where: { name: DRIFT_NAME } })).toBe(0);

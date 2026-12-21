@@ -151,7 +151,7 @@ async function sameAppAttachAdmitted(
       await ctx.db.$queryRaw`SELECT 1 FROM org_members WHERE organization_id = ${app.organizationId} AND user_id = ${ctx.userId} FOR SHARE`;
     }
   }
-  return managesApp(ctx, app);
+  return managesApp(ctx, app, 'content');
 }
 
 /**
@@ -396,7 +396,7 @@ export const agentMemoryMutations = {
 
     addMemoryToAgent: async (
       _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role?: string },
+      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role?: string; retrieval?: boolean | null },
       ctx: Context,
     ) => {
       requireCallerIdentity(ctx);
@@ -434,16 +434,29 @@ export const agentMemoryMutations = {
           grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
         },
         async (tx) => {
+          // #3951 (Jorge's blind P2 7 on #7373): a soft-deleted item (the congruence sweep's detach) revived here
+          // starts unmarked unless this call marks it; only a live item keeps its mark when the argument is omitted.
+          const prior = retrieval == null
+            ? await tx.agentMemoryItem.findUnique({
+              where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
+              select: { deletedAt: true },
+            })
+            : null;
+          const mark = retrieval != null ? retrieval : prior?.deletedAt != null ? false : undefined;
           await tx.agentMemoryItem.upsert({
         where: { agentId_memoryId: { agentId: resolvedAgentId, memoryId: resolvedMemoryId } },
         create: {
           agentId: resolvedAgentId,
           memoryId: resolvedMemoryId,
           role: grantedRole,
+          // #3951 (cor:dmo:050:09): the retrieval mark rides the attach and its gate above, which already requires
+          // read access to the memory; omitted is unmarked on a new or revived item and unchanged on a live one.
+          retrieval: retrieval === true,
           createdBy: ctx.userId ?? ctx.clientId ?? null,
         },
         update: {
           role: grantedRole,
+          ...(mark !== undefined ? { retrieval: mark } : {}),
           deletedAt: null,
           deletedBy: null,
           updatedAt: new Date(),
@@ -460,9 +473,12 @@ export const agentMemoryMutations = {
 
     updateAgentMemoryRole: async (
       _: unknown,
-      { agentRef, memoryRef, role }: { agentRef: string; memoryRef: string; role: string },
+      { agentRef, memoryRef, role, retrieval }: { agentRef: string; memoryRef: string; role?: string | null; retrieval?: boolean | null },
       ctx: Context,
     ) => {
+      // #3951 (cor:dmo:050:09): with no role the item keeps its role and the caller is judged at `read`, the level the
+      // retrieval mark needs; a role, when sent, is judged as before.
+      const keepRole = role == null;
       // #1944: an Agent the caller can't read answers as absent.
       const agent = await resolveReadableAgentRef(ctx, agentRef);
       const resolvedAgentId = agent.id;
@@ -491,7 +507,11 @@ export const agentMemoryMutations = {
             throw new Error('Agent ownership changed; retry the operation');
           }
           await requireAgentAccess(txCtx, lockedPair.agent, 'ADMIN');
-          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, role, memoryRef);
+          grantedRole = await requireAgentMemoryGrant(txCtx, lockedPair.agent, lockedPair.memory, keepRole ? 'read' : role, memoryRef);
+          // After the gate and its concealment, so the refusal says nothing about a memory the caller cannot read.
+          if (keepRole && retrieval == null) {
+            throw new GraphQLError('Send role, retrieval or both.', { extensions: { code: 'BAD_USER_INPUT' } });
+          }
         },
         async (tx) => {
       // #501: only a LIVE grant is updatable — updateMany + deletedAt:null
@@ -506,7 +526,8 @@ export const agentMemoryMutations = {
         // nowhere, so a later audit could not tell an original grant from a
         // re-role — which is what made a delegator-attribution containment
         // strategy unworkable.
-        data: { role: grantedRole, updatedBy: ctx.userId ?? ctx.clientId ?? null },
+        // #3951: the retrieval mark, under the same gate as the role (omitted: unchanged).
+        data: { ...(keepRole ? {} : { role: grantedRole }), ...(retrieval != null ? { retrieval } : {}), updatedBy: ctx.userId ?? ctx.clientId ?? null },
           });
         },
         { lockMode: 'exclusive', afterLock: async (tx) => {

@@ -17,6 +17,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * unauthenticated, pure App-key, hybrid user+selection, impersonation.
  */
 
+import { UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 import { GraphQLError } from 'graphql';
@@ -29,13 +30,6 @@ import { deleteUserAccount } from '../../../../auth/controller/operations/delete
 import { sessionActivityAt, loadLastEventBySession, isSessionLive } from '../../../lib/sessionActivity.js';
 import { lockWorkerNames } from '../../../lib/workerName.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -397,10 +391,10 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     });
 
   it('resolves the affinity of the worker\'s role', async () => {
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(admin.id))).toEqual([
-      'hadron-memory/hadron-server',
+      'amalitlab/hadron-server',
     ]);
   });
 
@@ -591,7 +585,7 @@ describe('#1024 — Worker.repos (resolved role affinity)', () => {
     // green. The mask is defence-in-depth against those two gates diverging
     // (see the field's JSDoc); this test guarantees the outsider sees nothing,
     // by whichever gate gets there first.
-    await roleNodeRepos('backend-engineer', ['hadron-memory/hadron-server']);
+    await roleNodeRepos('backend-engineer', ['amalitlab/hadron-server']);
     const worker = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     expect(await W.repos(worker, {}, ctx(outsider.id))).toEqual([]);
   });
@@ -606,7 +600,7 @@ describe('castWorker — naming (#1050: the register is gone)', () => {
       await cast({ role: 'backend-engineer' });
       expect.fail('expected WORKER_NAME_REQUIRED');
     } catch (e) {
-      expect((e as GraphQLError).message).toMatch(/permanent within the App/);
+      expect((e as GraphQLError).message).toMatch(/stays bound to its worker within the App/);
     }
   });
 
@@ -1100,10 +1094,8 @@ describe('#1344 — heldWorkers across readable Apps', () => {
         },
       ],
     });
-    expect(await Q.heldWorkers({}, { userRef: 'AMBHELD@example.com' }, ctx(outsider.id))).toEqual({
-      items: [],
-      total: 0,
-    });
+    // hadron-internal#117: an email is refused by shape, so two accounts that differ only by case are never compared.
+    await expect(Q.heldWorkers({}, { userRef: 'AMBHELD@example.com' }, ctx(outsider.id))).rejects.toThrow(UrnNotQualifiedError);
   });
 
   it('uses current holder only: released and reassigned workers do not match the former holder', async () => {
@@ -1159,20 +1151,18 @@ describe('#1344 — heldWorkers across readable Apps', () => {
     }
   });
 
-  it('an EMAIL userRef resolves only for a caller who may see that user\'s personal fields (#1347 review)', async () => {
+  it('an EMAIL userRef is refused for every caller (hadron-internal#117)', async () => {
     await db.user.update({ where: { id: admin.id }, data: { handle: 'mail-target', email: 'mail-target@example.com' } });
     const held = await createHeld(app.id, 'Mail Held', admin.id);
     const ids = (page: { items: { id: string }[] }) => page.items.map((row) => row.id);
-    // A direct App member from no shared org reads the App's workers, but not
-    // the holder's email: the email must name nobody for them.
-    expect(await Q.heldWorkers({}, { userRef: 'mail-target@example.com' }, ctx(appMember.id))).toEqual({ items: [], total: 0 });
+    // A direct App member from no shared org, a pure App key, the user and a co-member alike.
+    for (const caller of [ctx(appMember.id), ctx(undefined, app.id), ctx(admin.id), ctx(contrib.id)]) {
+      for (const userRef of ['mail-target@example.com', 'MAIL-TARGET@example.com']) {
+        await expect(Q.heldWorkers({}, { userRef }, caller)).rejects.toThrow(UrnNotQualifiedError);
+      }
+    }
     expect(ids(await Q.heldWorkers({}, { userRef: 'mail-target' }, ctx(appMember.id)))).toEqual([held.id]);
-    // A pure App key has no personal-field reach at all.
-    expect(await Q.heldWorkers({}, { userRef: 'mail-target@example.com' }, ctx(undefined, app.id))).toEqual({ items: [], total: 0 });
     expect(ids(await Q.heldWorkers({}, { userRef: admin.id }, ctx(undefined, app.id)))).toEqual([held.id]);
-    // Self, and a caller sharing an org, still resolve it.
-    expect(ids(await Q.heldWorkers({}, { userRef: 'mail-target@example.com' }, ctx(admin.id)))).toEqual([held.id]);
-    expect(ids(await Q.heldWorkers({}, { userRef: 'MAIL-TARGET@example.com' }, ctx(contrib.id)))).toEqual([held.id]);
   });
 
   it('impersonation reads only the shared org\'s Apps, and never a user-owned App', async () => {
@@ -1340,7 +1330,7 @@ describe('Worker field resolvers', () => {
   it('prompt binds {{worker.name}}/{{worker.role}} in the served text', async () => {
     const worker = await cast({ agentRef: roleAgent.id, name: 'Zoe' });
     const prompt = await W.prompt(worker, {}, ctx(admin.id));
-    expect(prompt).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
+    expect(prompt.replace(/\n\n## Working memory\n[^\n]*$/, '')).toBe('You are Zoe, a backend-engineer on this team.\nWork from your own memories.');
   });
 
   it('prompt binds the CASTING role, which is the agent personaRole (#2458, R222)', async () => {

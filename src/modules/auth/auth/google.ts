@@ -46,9 +46,15 @@ export function isGoogleConfigured(): boolean {
 
 /**
  * Build the Google authorization redirect URL for the given state-CSRF token. `reauthenticate` (#1631 PR1b, R154)
- * asks Google for a fresh authentication with `max_age=0`; the callback must then check `auth_time`.
+ * asks Google for a fresh authentication with `max_age=0`; the callback must then check `auth_time`. `selectAccount`
+ * (#6772, after "Switch account" on the OAuth consent page) asks Google for its account chooser
+ * (`prompt=select_account`).
  */
-export function buildGoogleAuthUrl(state: string, nonce: string, opts: { reauthenticate?: boolean } = {}): string {
+export function buildGoogleAuthUrl(
+  state: string,
+  nonce: string,
+  opts: { reauthenticate?: boolean; selectAccount?: boolean } = {},
+): string {
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID!,
     redirect_uri: getGoogleCallbackUrl(),
@@ -59,6 +65,7 @@ export function buildGoogleAuthUrl(state: string, nonce: string, opts: { reauthe
     nonce,
   });
   if (opts.reauthenticate) params.set('max_age', '0');
+  if (opts.selectAccount) params.set('prompt', 'select_account');
   return `${GOOGLE_AUTH_URL}?${params}`;
 }
 

@@ -1,4 +1,5 @@
 import { lockMemoryStructures } from '../../lib/memoryStructureLock.js';
+import { assertCopiesNoSpec } from '../../lib/specPlacement.js';
 import { memoryOwnerInTx, sameOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { assertCopiedIncludesWritable, resyncDerivedIncludesForNodes, type ReadableMemoryIds } from '../../lib/includes/writeIncludes.js';
 import { assertRoleWritersForNodes, type RoleWriterPrincipal } from '../../lib/nodeRoleWriters.js';
@@ -246,6 +247,11 @@ export async function extractParentNodeGraph(
         refreshed.set(n.id, current);
       }
       const nodes = selectedNodes.map((n) => refreshed.get(n.id) ?? n);
+      // The row each copy takes its governed signals from; why the gate's snapshot and not `n` is at its use below.
+      const signalsOf = (n: (typeof nodes)[number]) => (refreshed.has(n.id) ? n : freshSignals?.get(n.loc) ?? n);
+      // #6248 — every copied node is an arrival in the new memory, which has no App: a spec is refused in a personal or
+      // private one, before the first insert. The role is the one the copy will carry.
+      assertCopiesNoSpec({ class: args.newClass, isInstallMemory: false, appId: null }, nodes.map((n) => ({ role: signalsOf(n).role, tags: n.tags })));
 
       // Rebase a source loc onto the new root: parentLoc → rootLoc,
       // parentLoc:x → rootLoc:x. `slice(parentLoc.length)` yields '' for the
@@ -367,7 +373,7 @@ export async function extractParentNodeGraph(
         // soft-deleted, so the ungoverned copy is all that survives. Falling
         // back to `n` keeps the copy correct if a row vanished from the
         // re-read.
-        ...carryGovernedSignals(refreshed.has(n.id) ? n : freshSignals?.get(n.loc) ?? n),
+        ...carryGovernedSignals(signalsOf(n)),
         // Content and attribution both come from the reconciled source; a
         // rebound node's content is no longer what its author wrote (cor:api:150:01).
         ...(contentChanged ? clearNodeAuthorship() : carryNodeAuthorship(n)),
@@ -410,7 +416,7 @@ export async function extractParentNodeGraph(
       });
       const usedEdgeLocs = new Set<string>();
       const edgeRows: Prisma.EdgeCreateManyInput[] = edges.map((e) => {
-        const base = deriveEdgeLoc(newLocById.get(e.sourceId)!, e.name, newLocById.get(e.targetId)!);
+        const base = deriveEdgeLoc(newLocById.get(e.sourceId)!, e.name, newLocById.get(e.targetId)!, e.type);
         let loc = base;
         for (let n = 2; usedEdgeLocs.has(loc); n++) loc = `${base}:${n}`;
         usedEdgeLocs.add(loc);
@@ -422,6 +428,7 @@ export async function extractParentNodeGraph(
           loc,
           locAuthored: false, // #2947: the copy's loc is derived from its own rebased endpoints
           name: e.name,
+          type: e.type, // #721
           description: e.description,
           isRunnable: e.isRunnable,
           condition: jsonOrDbNull(e.condition),

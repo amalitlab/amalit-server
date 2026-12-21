@@ -29,9 +29,9 @@ import type {
 import type { VectorHit, ChunkHit } from '../../services/embedding/vectors.js';
 import { vectorSearchNodes, vectorSearchChunks, vectorRanksOf, type NodeVectorScope } from '../../services/embedding/vectors.js';
 import { UnindexableQueryError, compileBooleanQuery } from './tsquery.js';
-import { compileNodeWhere, compileNodePropertySort } from './nodeWhere.js';
+import { compileNodeWhere, compileNodePropertySort, NODE_TIE_BREAK } from './nodeWhere.js';
 import { regexSearchTimeoutMs } from './regexTimeout.js';
-import { defaultExcludedNodeTypes } from './defaultNodeTypes.js';
+import { defaultNodeTypeClause } from './defaultNodeTypes.js';
 import { PARENT_LOC_SQL } from '../childLoc.js';
 import { branchSqlClause } from '../auth/branchRead.js';
 
@@ -48,16 +48,22 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   // #5412 section 5: the branch arm first, so every leg (lexical, regex, browse, counts, vector) carries it.
   const branch = branchSqlClause(flt.branches, bind);
   if (branch) parts.push(branch);
+  // #1885: and what the effective memory leaves out of its bases, on every leg too.
+  if (flt.excludeNodeIds?.length) parts.push(`id <> ALL(${bind([...flt.excludeNodeIds])}::text[])`);
   if (flt.tombstoneMemoryIds !== undefined) {
     parts.push(`(deleted_at IS NULL OR (node_type <> 'comment' AND memory_id = ANY(${bind(flt.tombstoneMemoryIds)}::text[])))`);
   }
-  // Explicit nodeType wins; otherwise exclude the unqualified-search defaults,
-  // system and chat-message (#2836; node_type is NOT NULL, default 'info').
+  // Explicit nodeType wins; otherwise the unqualified-search default: `info` only (#5452; node_type is NOT NULL, default 'info').
   // #3113 — an explicit list is also explicit: it narrows to the named types and replaces the default.
   if (flt.nodeTypes) parts.push(`node_type = ANY(${bind(flt.nodeTypes)}::text[])`);
   else if (flt.nodeType) parts.push(`node_type = ${bind(flt.nodeType)}`);
-  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions lifts `system` from it.
-  else if (!flt.allNodeTypes) parts.push(`node_type <> ALL(${bind([...defaultExcludedNodeTypes(flt)])}::text[])`);
+  // #3951 — an internal exclusion list replaces the default (the server-owned chat turn's search, cor:cht:020:01).
+  else if (flt.excludeNodeTypes?.length) parts.push(`node_type <> ALL(${bind([...flt.excludeNodeTypes])}::text[])`);
+  // #5637 — allNodeTypes lifts exactly this default and nothing else. #5485 — asking for instructions keeps every type but chat-message.
+  else if (!flt.allNodeTypes) {
+    const dflt = defaultNodeTypeClause(flt);
+    parts.push('in' in dflt ? `node_type = ANY(${bind(dflt.in)}::text[])` : `node_type <> ALL(${bind(dflt.notIn)}::text[])`);
+  }
   if (flt.objectType) parts.push(`object_type = ${bind(flt.objectType)}`); // #725 collection facet
   if (flt.isRunnable != null) parts.push(`is_runnable = ${bind(flt.isRunnable)}`);
   if (flt.role != null) {
@@ -89,6 +95,10 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
   if (threads) parts.push(threads);
   const scope = contentScopeSql(effectiveContentScope(flt));
   if (scope) parts.push(scope);
+  // #3951 — starts_with is literal (no LIKE), so `_` and `%` in a loc never widen the exclusion.
+  for (const t of flt.excludeSubtrees ?? []) {
+    parts.push(`NOT (memory_id = ${bind(t.memoryId)} AND starts_with(loc, ${bind(`${t.loc}:`)}))`);
+  }
   return parts.length ? ' AND ' + parts.join(' AND ') : '';
 }
 
@@ -99,9 +109,9 @@ function filterClause(f: NodeSqlFilter | undefined, bind: (v: unknown) => string
 function browseOrderByClause(sort: BrowseSort | undefined, propertySort?: NodePropertySort): string {
   if (propertySort) return compileNodePropertySort(propertySort);
   switch (sort) {
-    case 'seq': return 'seq ASC NULLS LAST, loc ASC';
-    case 'updatedAt': return 'updated_at DESC, loc ASC';
-    default: return 'loc ASC';
+    case 'seq': return `seq ASC NULLS LAST, loc ASC${NODE_TIE_BREAK}`;
+    case 'updatedAt': return `updated_at DESC, loc ASC${NODE_TIE_BREAK}`;
+    default: return `loc ASC${NODE_TIE_BREAK}`;
   }
 }
 
@@ -112,9 +122,9 @@ function browseOrderByClause(sort: BrowseSort | undefined, propertySort?: NodePr
 function orderByClause(sort: LexicalSort | undefined, propertySort?: NodePropertySort): string {
   if (propertySort) return compileNodePropertySort(propertySort);
   switch (sort) {
-    case 'loc': return 'loc ASC';
-    case 'seq': return 'seq ASC NULLS LAST, loc ASC';
-    case 'updatedAt': return 'updated_at DESC';
+    case 'loc': return `loc ASC${NODE_TIE_BREAK}`;
+    case 'seq': return `seq ASC NULLS LAST, loc ASC${NODE_TIE_BREAK}`;
+    case 'updatedAt': return `updated_at DESC, loc ASC${NODE_TIE_BREAK}`;
     default: return 'score DESC, loc ASC';
   }
 }

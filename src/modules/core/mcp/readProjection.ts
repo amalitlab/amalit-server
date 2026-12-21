@@ -6,6 +6,7 @@
  * lines, the edge-end concealment, and the renderers themselves (`renderNodeReadProjection`, `renderBranchOnlyProjection`,
  * `noteFragment`). server.ts imports what its handlers use; this module never imports ./server.js.
  */
+import { readEdgeSetMarks } from '../lib/edgeSetMark.js';
 import { liveTxContext, liveReadSnapshotContext } from '../../auth/api/graphql/schema/authorizedTx.js';
 import { withReconciledNodeRead } from '../lib/includes/reconciledNodeRead.js';
 import { mcpBranchPrefixesFor } from './branchRead.js';
@@ -106,11 +107,14 @@ export type ReadProjectionNode = {
   memory: { isEncrypted: boolean };
   outgoingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; target: { id: string; loc: string; memoryId: string; name: string } }>;
   incomingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; source: { id: string; loc: string; memoryId: string; name: string } }>;
+  /** hadron-server#6049: the edge-set marker, read in the row's own snapshot before its edges ({@link loadCurrentReadProjection}). */
+  edgeSetSeq?: number;
 };
 
+/** Live edges (#6635, cor:dmo:010:04) with a live far node. */
 export const readProjectionInclude = {
-  outgoingEdges: { include: { target: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { target: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
-  incomingEdges: { include: { source: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { source: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
+  outgoingEdges: { include: { target: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { deletedAt: null, target: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
+  incomingEdges: { include: { source: { select: { id: true, loc: true, memoryId: true, name: true } } }, where: { deletedAt: null, source: { deletedAt: null } }, orderBy: edgeDisplayOrder() },
   memory: { select: { isEncrypted: true } },
 } as const;
 
@@ -138,6 +142,14 @@ export async function loadCurrentReadProjection(
     if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
     return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
   }, async (tx) => {
+    // hadron-server#6049 (BLIND F1 at b04267ed): the edge-set marker is read in this snapshot and BEFORE the node and its
+    // edges, so it can lag the edges served but never count a save they do not show.
+    const edgeSetSeq = (await readEdgeSetMarks(tx, [nodeId])).get(nodeId) ?? 0;
+    const row = await loadProjectionRow(tx);
+    return row ? { ...row, edgeSetSeq } : null;
+  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+
+  async function loadProjectionRow(tx: Prisma.TransactionClient): Promise<ReadProjectionNode | null> {
     const args = { where: { id: nodeId, deletedAt: null }, include: readProjectionInclude };
     // The batch provenance pass retains only metadata. Its render pass reads
     // one current body under the same reconciliation and authorization gate.
@@ -157,7 +169,7 @@ export async function loadCurrentReadProjection(
     // Fingerprinted, encrypted and expanded abstracts retain their exact
     // plaintext predicate. Only one such body survives to the next render.
     return tx.node.findFirst(args) as Promise<ReadProjectionNode | null>;
-  }, { timeoutMs: 5_000, maxWaitMs: 2_000 });
+  }
 }
 
 /**
@@ -374,6 +386,60 @@ export async function concealUnreadableEdgeEnds<N extends {
 }
 
 /**
+ * The edge set a node read SHOWS, in one place for the renderer and the #2854 link cap (so the two cannot drift): an
+ * inherited node's edges come through the child it was read through (#1893), never the base's raw edges, and then every
+ * node has the edges whose far end the caller cannot read dropped (#1647). Not for a branch-only read, which serves none.
+ */
+export async function resolveShownEdges<N extends {
+  id: string;
+  memoryId: string;
+  outgoingEdges: Array<{ memoryId: string; target: { memoryId: string } }>;
+  incomingEdges: Array<{ memoryId: string; source: { memoryId: string } }>;
+}>(auth: AuthContext | undefined, node: N, opts: { maxResults?: number } = {}): Promise<N> {
+  const inheritedFrom = (node as { inheritedFrom?: InheritedFrom }).inheritedFrom;
+  if (inheritedFrom) {
+    const via = inheritedFrom.via;
+    const canRead = (memoryId: string) =>
+      auth ? canReadMemory(db, auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
+    const resolve = (direction: 'out' | 'in') => via
+      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead, ...(opts.maxResults !== undefined ? { maxResults: opts.maxResults, concealFrom: { nodeMemoryId: node.memoryId } } : {}) })
+      : Promise.resolve([]);
+    const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
+    node = {
+      ...(inheritedReadRow(node as unknown as ReadProjectionNode) as object),
+      outgoingEdges: outgoing.map(({ edge, endpoint }) => ({ ...edge, target: endpoint })),
+      incomingEdges: incoming.map(({ edge, endpoint }) => ({ ...edge, source: endpoint })),
+    } as unknown as N;
+  }
+  return concealUnreadableEdgeEnds(auth, node);
+}
+
+/**
+ * hadron-server#2854 (cor:api:040:02): how many links the batch read would SHOW for this node: none for a branch-only
+ * read (it serves no edges), otherwise the size of `resolveShownEdges`, the very set the renderer prints. A link to or
+ * from a memory the caller cannot read adds nothing, so the cap refusal never reveals one (cor:api:140:03). Run on the
+ * metadata pass, before any body is read.
+ */
+export async function batchShownLinkCount(
+  auth: AuthContext | undefined,
+  node: Parameters<typeof resolveShownEdges>[1],
+  opts: { viaBranch?: boolean; remaining?: number } = {},
+): Promise<number> {
+  if (opts.viaBranch) return 0;
+  const { remaining } = opts;
+  try {
+    // An inherited node's edges cost several queries each, so the walk is bounded at what the budget still allows (as
+    // nodeBatch bounds it). `concealFrom` makes the walk judge the same concealment `concealUnreadableEdgeEnds` applies
+    // BEFORE an edge counts, so a bound hit means "more shown links than the budget", never hidden ones.
+    const shown = await resolveShownEdges(auth, node, remaining === undefined ? {} : { maxResults: remaining });
+    return shown.outgoingEdges.length + shown.incomingEdges.length;
+  } catch (e) {
+    if (remaining !== undefined && e instanceof Error && e.message === 'Inherited edge result limit exceeded.') return remaining + 1;
+    throw e;
+  }
+}
+
+/**
  * #2610 / #3669 — the register entry's event code address
  * (`hrn:eventcode:<root>:<agent-slug>:<code>`) for the read projection's
  * `Event code URN:` line. Non-null only for a `register:<code>`
@@ -476,28 +542,10 @@ export async function renderNodeReadProjection(
   } = {},
 ): Promise<string> {
   if (opts.viaBranch) return renderBranchOnlyProjection(node, scope, opts);
-  // #1885 (cor:dmo:050:14) — a node read through a child's effective system
-  // memory is the base tenant's: its content is served, its edges and the
-  // people and records behind it are not (resolvers.inheritedNode.ts has the
-  // GraphQL side and the reasons). Stripped here, once, before any line reads them.
+  // #1885 (cor:dmo:050:14) / #1893 / #1647: the shown edge set (an inherited node's come through the child it was read
+  // through, never the base's raw edges; unreadable far ends are dropped), shared with the #2854 link cap.
   const inheritedFrom = (node as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-  if (inheritedFrom) {
-    // #1893 — its edges come through the child it was read through, resolved
-    // like bare-loc links; never the base's raw edges.
-    const via = inheritedFrom.via;
-    const canRead = (memoryId: string) =>
-      opts.auth ? canReadMemory(db, opts.auth, memoryId, EXPLICIT_REF) : Promise.resolve(false);
-    const resolve = (direction: 'out' | 'in') => via
-      ? inheritedEdges(db, { nodeId: node.id, via, direction, canReadMemory: canRead })
-      : Promise.resolve([]);
-    const [outgoing, incoming] = await Promise.all([resolve('out'), resolve('in')]);
-    node = {
-      ...inheritedReadRow(node),
-      outgoingEdges: outgoing.map(({ edge, endpoint }) => ({ ...edge, target: endpoint })),
-      incomingEdges: incoming.map(({ edge, endpoint }) => ({ ...edge, source: endpoint })),
-    } as typeof node;
-  }
-  node = await concealUnreadableEdgeEnds(opts.auth, node);
+  node = await resolveShownEdges(opts.auth, node);
   const revision = node.revSeq;
   const memoryUrnOf = opts.memoryUrnOf ?? memoizedMemoryUrnLookup();
   const { urn, fellBack: urnFellBack } = await nodeUrnResult(node.loc, node.memoryId, memoryUrnOf);
@@ -654,6 +702,12 @@ export async function renderNodeReadProjection(
     }
   }
 
+  // hadron-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
+  // with. Omitted before any recorded edge write, and on an inherited read (the base node's marker does not describe the
+  // edges such a read lists).
+  // The row carries it (read before its edges); a row loaded any other way shows none rather than one read after its edges.
+  const edgeSetSeq = inheritedFrom ? 0 : node.edgeSetSeq ?? 0;
+
   // #1610: the Worker (else the Agent) behind the node's creation and its
   // last authored edit. Omitted when none was; the user is not repeated here.
   const createdByLine = await actorMetaLine(db, 'Created by', node.createdByWorkerId, node.createdByAgentId, opts.batch);
@@ -668,6 +722,7 @@ export async function renderNodeReadProjection(
     // the id never does. Surfaced so callers can prefer it as the reference.
     `ID: ${node.id}`,
     `Revision: ${revision}`,
+    edgeSetSeq > 0 ? `Edge set: ${edgeSetSeq}` : '',
     portalUrl ? `URL: ${portalUrl}` : '',
     // #3669 gate decision 4: user-facing text says event code.
     eventCodeUrn ? `Event code URN: ${eventCodeUrn}` : '',

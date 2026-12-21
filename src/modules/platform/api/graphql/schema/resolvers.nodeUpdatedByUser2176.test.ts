@@ -17,10 +17,6 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const N = resolvers.Node as any;
 
 let u1: { id: string; handle: string };
@@ -170,6 +166,7 @@ describe('raw-SQL Node writers: the covered and the intentionally exempt (#2176 
   // Every `UPDATE nodes` in src/ bypasses the central stamp. Each listed one touches no authored field
   // (or is a delete), so leaving attribution alone is correct. A new one must be added HERE, with a reason.
   const EXEMPT: Record<string, string> = {
+    'src/modules/core/lib/taskUsed.ts': '#6360 stores the role-task claim of a save that authored nothing (the three updated_using columns only), so attribution must not move; not updated_at',
     'src/modules/platform/lib/chatRootEngineState.ts': '#3501 strips only valid operational legacy engine keys; leaves authored title/editor attribution intact and conditionally refreshes an already-current fingerprint; rollback mirror edits still reconcile honestly',
     'src/modules/platform/lib/chatRootCounters.ts': '#3496 strips operational counter keys only, preserves authored fields and editor attribution, and conditionally refreshes an already-current fingerprint',
     'src/modules/core/services/embedding/enqueue.ts': 'internal4 backfill/retry change embedding obligation metadata only, never authored fields or attribution',

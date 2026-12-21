@@ -8,7 +8,7 @@
  *
  * ## This restores the design; it does not reverse it
  *
- * The 2026-02-21 usage-data design is usually quoted as "Hadron doesn't care
+ * The 2026-02-21 usage-data design is usually quoted as "Amalit doesn't care
  * who sends it", which reads as deliberately open. That is a lossy summary of
  * a document which specifies `Authorization: Bearer <api-key>` and says the
  * key "is still required (it's the access control layer)". "Doesn't care who"

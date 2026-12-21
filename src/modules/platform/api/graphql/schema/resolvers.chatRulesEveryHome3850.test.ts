@@ -17,9 +17,6 @@ import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { dataViewFor, declaredMemoryWideFields } from '../../../../core/lib/memoryDataView.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 let orgId: string, adminId: string, aliceId: string, bobId: string, agentId: string, systemId: string, appId: string;
 const as = (userId: string): Context => ({ db, roles: ['READER'], userId });

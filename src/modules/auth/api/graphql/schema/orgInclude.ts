@@ -13,5 +13,5 @@
  * same way.
  */
 export const ORG_OWN_INCLUDE = {
-  members: { where: { deletedAt: null }, include: { user: true }, orderBy: { createdAt: 'asc' as const } },
+  members: { where: { deletedAt: null }, include: { user: true }, orderBy: [{ createdAt: 'asc' as const }, { id: 'asc' as const }] },
 };

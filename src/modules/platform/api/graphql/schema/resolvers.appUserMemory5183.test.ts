@@ -3,7 +3,7 @@
  * (`<app>-<handle>-<class>`), limits a user to one per class per App, makes the person the tenant, and refuses every
  * principal but the signed-in member.
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -16,7 +16,7 @@ import { detachAppOwnerMemories } from '../../../controller/operations/detachApp
 import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { appUserMemorySlug } from '../../../lib/appUserMemoryName.js';
 import { coreNeeds } from '../../../../core/needs.js';
-import { assertMemoryMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../../../core/lib/memoryRemoval.js';
 import { questionsBeforeMemoryRemoved } from '../../../lib/questions/memoryContainment.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { isUrnUniqueViolation } from './resolvers.mutation.appMemory.js';
@@ -37,14 +37,12 @@ async function withReclaimFault(code: string, fn: () => Promise<void>): Promise<
   coreNeeds.provide('ownedNodeFamilies', 'platform', families);
   coreNeeds.provide('beforeMemoryReconfigured', 'platform', reconfigured);
   coreNeeds.provide('beforeMemoryRemoved', 'test-reclaim-fault', async (tx, removal) => {
-    if (removal.op.startsWith('reclaim the address')) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
+    if (removal.op === MEMORY_REMOVAL_OPS.reclaimTombstone) { raised++; throw new GraphQLError('fault', { extensions: { code } }); }
     await questionsBeforeMemoryRemoved(tx, removal);
   });
   try { await fn(); } finally { restore(); }
   return raised;
 }
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 type Fn = (_: unknown, a: Record<string, unknown>, c: Context) => Promise<any>;
 const create = resolvers.Mutation.createMemoryInApp as Fn;

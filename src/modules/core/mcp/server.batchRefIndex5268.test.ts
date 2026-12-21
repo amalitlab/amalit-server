@@ -13,31 +13,20 @@
  *     for a duplicated wrong-type ref, first failing ref in caller order.
  *   - The index is decided in a synchronous pre-pass before any resolution
  *     (#5268 spec-FIT condition): a resolvable URN — or a PK, which skips URN
- *     parsing — around the bad ref changes nothing. MIXED shape input too: a
- *     wrong-type ref is named even when an unqualified ref precedes it. That
- *     is a deliberate precedence change on THIS surface (before #5268 the
- *     split loop reached the unqualified ref first and answered the
- *     no-position 'neither a node id' refusal), made to match nodeBatch,
- *     where the wrong-type screen always won the Promise.all race.
+ *     parsing — around the bad ref changes nothing. Since #6116 the pre-pass judges EVERY bad shape in caller
+ *     order (an earlier unqualified ref is named before a later wrong-type one: server.batchRefIndex6116.test.ts).
  *   - No echo: the refusal names the URN KIND and the position, not the value.
  *   - The quiet path is untouched (cor:api:040:03): denied/not-found refs keep
  *     reporting through the Unavailable list, with no position anywhere.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let admin: { id: string };
 let memory: { id: string; urn: string };
@@ -107,20 +96,17 @@ describe('hadron_get_nodes — wrong-type refusal names the failing ref by posit
     expect(out.trimEnd()).toMatch(/\(the ref at index 1\)$/);
   });
 
-  it('mixed shape: the wrong-type ref is named even when an unqualified ref precedes it', async () => {
+  it('mixed shape: the FIRST bad ref in caller order is named, whatever its kind (#6116 replaces the wrong-type-first rule)', async () => {
     await addNode('one');
 
-    // 'relative-loc' is unqualified and sits first. Pre-#5268 the split loop
-    // reached it before the wrong-type ref and answered the no-position
-    // 'neither a node id nor a fully-qualified node URN' refusal; the
-    // pre-pass now names the wrong-type ref at index 1, matching nodeBatch.
-    // The spec-FIT left unqualified refs out of #5268, so an unqualified-only
-    // batch keeps the old refusal (pinned in server.batchRead.test.ts).
+    // Until #6116 the wrong-type screen covered the whole list first, so index 1 was named here. Ruling QDG A: the first
+    // bad ref in caller order is named. 'relative-loc' is unqualified and first, so it is the one named, with the
+    // "neither a node id" refusal; the reverse order is pinned in server.batchRefIndex6116.test.ts.
     const out = await batchRead({ refs: ['relative-loc', wrongType()] });
 
-    expect(out).toContain('Expected node URN');
-    expect(out).not.toContain('neither a node id');
-    expect(out.trimEnd()).toMatch(/\(the ref at index 1\)$/);
+    expect(out).toContain('neither a node id');
+    expect(out).not.toContain('Expected node URN');
+    expect(out.trimEnd()).toMatch(/\(the ref at index 0\)$/);
     expect(out).not.toContain('relative-loc');
   });
 

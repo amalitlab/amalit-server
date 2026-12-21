@@ -3,12 +3,13 @@ import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import { appendCredentialInstructionEvent, type CredentialAct } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent, type CredentialAct } from '../../../lib/agentTasks/events.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { resolveTaskRef, mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { mayReadAppTasks } from './appAccessGate.js';
+import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { readableInstructionMessageApp } from './resolvers.teamChat.js';
 
 /** #3307: reuse the actual task/channel read gates on the transaction's caller, then narrow to this App. */
@@ -68,7 +69,7 @@ export async function admitAppManagement(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // The authority/membership lock set belongs to this ownership scope; a transfer must be retried with new anchors.
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) throw refuse();
-  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app), readActInstruction, refuse);
+  const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app, 'manage'), readActInstruction, refuse);
   // The lock set came from the first admission. Never adopt a different principal after those locks were taken.
   if (expected && (expected.kind !== admission.kind || expected.userId !== admission.userId
     || (expected.kind === 'instructed-worker' && admission.kind === 'instructed-worker' && (expected.workerId !== admission.workerId || expected.agentId !== admission.agentId)))) throw refuse();

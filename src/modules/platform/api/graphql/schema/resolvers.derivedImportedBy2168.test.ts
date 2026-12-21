@@ -1,5 +1,5 @@
 /** #2168: an import witness is not authority to read a foreign parent's import edges. */
-import {afterAll,beforeEach,expect,it,vi} from 'vitest';
+import { afterAll, beforeEach, expect, it } from 'vitest';
 import {ApolloServer} from '@apollo/server';
 import {db} from '../../../../../shared/integrations/db/client.js';
 import {cleanDb} from '../../../../../shared/test/helpers.js';
@@ -7,7 +7,6 @@ import {generateId} from '../../../../../shared/lib/id.js';
 import {resolveAppInstallation} from '../../../lib/appInstallations.js';
 import {resolvers,type Context} from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {typeDefs} from '../../../../../composition/api/graphql/schema/typeDefs.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js',()=>({writeNodeToGit:vi.fn().mockResolvedValue(undefined)}));
 const server=new ApolloServer<Context>({typeDefs,resolvers});
 let appId:string,holderOrgId:string,vendorOrgId:string,installedId:string,privateId:string,publicId:string;
 const createdAt=new Date('2026-01-07T00:00:00Z');

@@ -9,8 +9,12 @@ import {
   requireRole,
   granteeShareAccess,
   canReadMemoryRecord,
+  MEMORY_RECORD_GATE_SELECT,
+  pageArgs,
+  pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
   resolveNodeReadableMemoryRef,
@@ -26,7 +30,9 @@ import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
+import { liveShareWhere } from '../../../lib/memoryShareEnd.js';
 
 /** Compose a node URN, tolerating a memory urn the flat v2 shape can't express. */
 function safeCanonicalNodeUrn(memoryUrn: string, loc: string): string | null {
@@ -85,7 +91,7 @@ export const memoryQueries = {
      * two surfaces cannot drift on what "healthy" means.
      *
      * Typed findings rather than the tool's prose: a caller has to be able to
-     * branch, and `hadron memory validate` has to be able to gate CI on a
+     * branch, and `amalit memory validate` has to be able to gate CI on a
      * count.
      *
      * Findings are CAPPED (default 200, max 1000) because a large memory can
@@ -354,7 +360,7 @@ export const memoryQueries = {
           // A memory the caller owns AND was granted: narrows this slice
           // instead of replacing it, so the two clauses compose by AND like
           // every other pair.
-          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId } } } : {}),
+          ...(f.sharedWithMe ? { shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } } } : {}),
         });
       }
 
@@ -379,7 +385,9 @@ export const memoryQueries = {
         if (!ctx.userId) return empty;
         // Impersonation: personal shares are identity-scoped — invisible to
         // the shared-org-only session even though the TARGET is the grantee.
-        if (ctx.impersonation) return empty;
+        // hadron-internal#149: so is every context refused the share arm (a bound or refused session, a run, an App
+        // key, a narrowed context), as getAccessibleMemoryIds and the two single-memory doors refuse it.
+        if (shareArmRefusedTo(ctx)) return empty;
         const memberOrgIds = await getMemberOrgIds(ctx.db, ctx.userId);
         return page({
           deletedAt: null,
@@ -388,7 +396,8 @@ export const memoryQueries = {
           // granteeShareAccess and getAccessibleMemoryIds.
           ...(f.visibility ? { visibility: f.visibility as any } : {}),
           // `shares` is the Prisma relation field on Memory → MemoryShare.
-          shares: { some: { granteeId: ctx.userId } },
+          // #6561: a share past its end time is not listed.
+          shares: { some: { granteeId: ctx.userId, ...(await liveShareWhere(ctx.db)) } },
           OR: [{ organizationId: null }, { organizationId: { in: memberOrgIds } }],
         });
       }
@@ -725,6 +734,53 @@ export const memoryQueries = {
           }),
         ),
       };
+    },
+
+    // #6784: the paged member list of a group memory. The audience is that of Memory.members (one shared predicate,
+    // memoryMembersArm), and on the member and platform-admin arms this door also requires canReadMemoryRecord (an
+    // impersonation bound to one organization must not list another's group memory); Memory.members sits behind its
+    // parent record's gate. The organization-role arm refuses an App key, a run and an impersonation: kept by the
+    // coordinator on #6813; proposed, not ruled by Holger. Unlike Query.memory it reaches an organization ADMIN or OWNER
+    // who is not a member. Refusal is the typed MEMORY_NOT_FOUND for a missing, deleted or unreadable memory alike
+    // (cor:api:140:03); for a memory of another class, a caller who can open its record gets an empty page.
+    memoryMembers: async (
+      _: unknown,
+      { memoryRef, limit, offset }: { memoryRef: string; limit?: number | null; offset?: number | null },
+      ctx: Context,
+    ) => {
+      const load = (id: string) =>
+        ctx.db.memory.findFirst({
+          where: { id, deletedAt: null },
+          select: { ...MEMORY_RECORD_GATE_SELECT, organizationId: true },
+        });
+      const admits = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) =>
+        m.class === 'group' ? admitsMembers(m) : canReadMemoryRecord(ctx, m);
+      // The member and platform-admin arms also pass the record gate (an impersonation bound to one organization must not
+      // list another organization's group memory); the organization-role arm is the one Query.memory does not reach.
+      const admitsMembers = async (m: NonNullable<Awaited<ReturnType<typeof load>>>) => {
+        const arm = await memoryMembersArm(ctx, m);
+        return arm === 'org-admin' || (arm !== null && (await canReadMemoryRecord(ctx, m)));
+      };
+      // The callback runs only for an ambiguous address, and that call always throws (memoryRef.ts), so an ordinary
+      // call loads the memory once, below: this `load` is not a duplicate of that one.
+      const { id } = await resolveReadableMemoryRef(ctx.db, memoryRef, async (claimantId) => {
+        const claimant = await load(claimantId);
+        return !!claimant && (await admits(claimant));
+      });
+      const memory = await load(id);
+      if (!memory || !(await admits(memory))) throw new MemoryNotFoundError(memoryRef);
+      const { take, skip } = pageArgs({ limit, offset });
+      if (memory.class !== 'group') return pageEnvelope([], 0, skip);
+      const where = { memoryId: memory.id };
+      // count and findMany are two reads: under a concurrent member change total and hasMore may disagree with items by a row,
+      // the same as every other paged list here.
+      const [total, rows] = await Promise.all([
+        ctx.db.memoryMember.count({ where }),
+        take === 0
+          ? Promise.resolve([])
+          : ctx.db.memoryMember.findMany({ where, orderBy: [{ createdAt: 'asc' }, { userId: 'asc' }], skip, take }),
+      ]);
+      return pageEnvelope(rows, total, skip);
     },
 
     // #466: slim, paginated edge list for the graph view. Phase two — endpoint

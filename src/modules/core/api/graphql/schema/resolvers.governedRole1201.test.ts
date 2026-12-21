@@ -32,7 +32,7 @@
  * tests cannot assert a strength, so the point is made where it is readable.
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -43,10 +43,6 @@ import {
   governedKindsOf,
   mergedGovernedState,
 } from '../../../lib/governedRole.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let orgId: string;
 let memoryId: string;
@@ -331,7 +327,7 @@ describe('the MCP surface — the threat this exists for', () => {
   it('SPEC has no MCP tool, and task/review DO — the rule follows the threat', async () => {
     // The absence rule was written for one threat: an agent reaching for the
     // GENERIC tool by habit. That is still exactly right for spec, whose
-    // authoring surface is `hadron spec` in the CLI — so neither spec door
+    // authoring surface is `amalit spec` in the CLI — so neither spec door
     // appears here. It was wrong for the other two, and the register's own
     // strength column says why:
     //
@@ -376,32 +372,28 @@ describe('the MCP surface — the threat this exists for', () => {
     expect(args).not.toContain('isRunnable:');
   });
 
-  it('hadron_create_node and hadron_update_node carry the gate themselves', async () => {
-    // They are INLINE parity implementations of writeNodeCore (#206), not
-    // delegates — so a gate added only to the resolver would leave the agent
-    // surface open. Asserted structurally because driving the MCP handlers
-    // needs a full auth context; what matters is that the call exists in both.
-    const mcpSource = await import('node:fs/promises').then((fs) =>
-      fs.readFile(new URL('../../../../../composition/mcp/server.ts', import.meta.url), 'utf8'),
-    );
-    const calls = mcpSource.split('assertGovernedWrite(').length - 1;
-    expect(calls).toBeGreaterThanOrEqual(2);
-
-    // ...and neither ever claims to own a kind: there is no MCP door.
+  it('no MCP source claims to own a kind; each handler\'s refusal is driven below', async () => {
+    // #6160 p09f1: this used to count `assertGovernedWrite(` occurrences in composition/mcp/server.ts, which
+    // two calls in one handler could satisfy while another handler lost its guard. The per-handler proof is
+    // the "MCP handlers, driven for real" block below: hadron_create_node, hadron_update_node and
+    // hadron_create_parent_node are each called and each must answer [role_governed] and write nothing.
     //
-    // Checked against CODE, not the file — the first version of this assertion
-    // failed on the word `ownsKind` inside the comment explaining that MCP
-    // never passes one. A guard that cannot tell prose from code reports the
-    // documentation as the defect (@Gil's #564 lesson, reached from the other
-    // side). Stripping comments is the cheap version of parsing and is enough
-    // here: what would matter is the property form, `ownsKind:`.
-    const codeOnly = mcpSource
+    // What stays here is the absence of a door: no MCP code passes `ownsKind`. Checked against CODE, not the
+    // file (the first version failed on the word inside a comment, @Gil's #564 lesson), and over every
+    // production file under every mcp/ directory, so a handler moved out of server.ts is still read.
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const { REPO_ROOT } = await import('../../../../../shared/test/layout.js');
+    const files = readdirSync(join(REPO_ROOT, 'src'), { recursive: true, encoding: 'utf8' })
+      .filter((f) => /(?:^|\/)mcp\//.test(f) && f.endsWith('.ts') && !f.endsWith('.test.ts'));
+    expect(files).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'modules/core/mcp/edgeWriters.ts']));
+    const offenders = files.filter((f) => readFileSync(join(REPO_ROOT, 'src', f), 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, '')
       .split('\n')
       .map((l) => l.replace(/\/\/.*$/, ''))
-      .join('\n');
-    expect(codeOnly).toContain('assertGovernedWrite(');
-    expect(codeOnly).not.toContain('ownsKind');
+      .join('\n')
+      .includes('ownsKind'));
+    expect(offenders).toEqual([]);
   });
 });
 

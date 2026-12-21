@@ -300,13 +300,17 @@ describe('T064: removeAgentImport leaves existing Apps in place; future installs
 // ─────────────────────────────────────────────────────────────────────────
 
 describe('T065: integration — full Suite/Calendar/Notes scenario (SC-006)', () => {
-  it('publishing Suite without a grant for Calendar fails; with the grant, Org X gets cascaded installs', async () => {
+  it('publishing Suite with an inactive own-org grant for Calendar fails; with the grant active, Org X gets cascaded installs', async () => {
     await subscribe(orgX.id, suite.id, calendar.id, notes.id);
     await subscribe(orgY.id, suite.id, calendar.id);
-    // SC-006: publish-time grant gate. Drop the calendar grant first so
-    // Bea has no license to bundle Calendar. Publishing should fail.
-    await db.agentOrgGrant.delete({
+    // SC-006: publish-time grant gate. Revoke the calendar grant first so
+    // Bea has no license to bundle Calendar. Publishing should fail. #6970:
+    // Calendar is Bea's own org's Agent, so a MISSING grant would now be
+    // provisioned by the publish (cor:dmo:050:07); a revoked one still
+    // refuses and is never reactivated.
+    await db.agentOrgGrant.update({
       where: { orgId_agentId: { orgId: beaOrg.id, agentId: calendar.id } },
+      data: { revokedAt: new Date() },
     });
     await expect(
       publishAgentImport(db, {
@@ -317,7 +321,10 @@ describe('T065: integration — full Suite/Calendar/Notes scenario (SC-006)', ()
     ).rejects.toThrow(/license to bundle/);
 
     // Restore the grant. Publish succeeds.
-    await createDbAgentOrgGrant(db, beaOrg.id, calendar.id);
+    await db.agentOrgGrant.update({
+      where: { orgId_agentId: { orgId: beaOrg.id, agentId: calendar.id } },
+      data: { revokedAt: null },
+    });
     await publishAgentImport(db, {
       parentAgentId: suite.id,
       importedAgentId: calendar.id,

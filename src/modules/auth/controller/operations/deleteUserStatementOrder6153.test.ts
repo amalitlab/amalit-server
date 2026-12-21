@@ -8,8 +8,9 @@
  * fresh-snapshot reads). Rows a foreign key or a trigger removes are the database's own work and follow from them.
  *
  * To record again ON PURPOSE (the deletion's order of locks and writes is being changed, which is a change of
- * behaviour): `HADRON_RECORD_DELETION_ORDER=1 pnpm vitest run <this file>`, and say why in the pull request.
+ * behaviour): `AMALIT_RECORD_DELETION_ORDER=1 pnpm vitest run <this file>`, and say why in the pull request.
  */
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -77,16 +78,16 @@ describe('account deletion sends the same operations in the same order as before
   });
 
   // Not while recording: there the comparison writes the file instead.
-  it.skipIf(process.env.HADRON_RECORD_DELETION_ORDER === '1')('a sequence that differs fails, naming the first operation that does', async () => {
+  it.skipIf(readRenamedEnv('RECORD_DELETION_ORDER') === '1')('a sequence that differs fails, naming the first operation that does', async () => {
     await person(ANA, 'ana6153');
     const { client, lines } = recording();
     await deleteUserAccount(client, { targetUserId: ANA, actorUserId: ANA });
     // Two neighbours that differ, swapped: the first of them is named.
     const i = lines.findIndex((line, k) => k >= 10 && line !== lines[k + 1]);
     const swapped = [...lines]; [swapped[i], swapped[i + 1]] = [swapped[i + 1], swapped[i]];
-    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (52 sent, 52 recorded)`);
-    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 52 differs from the recording \(51 sent, 52 recorded\)/);
-    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 53 differs from the recording \(53 sent, 52 recorded\)/);
+    expect(() => holdAgainstRecording('plain', swapped)).toThrow(`"plain": operation ${i + 1} differs from the recording (53 sent, 53 recorded)`);
+    expect(() => holdAgainstRecording('plain', lines.slice(0, -1))).toThrow(/operation 53 differs from the recording \(52 sent, 53 recorded\)/);
+    expect(() => holdAgainstRecording('plain', [...lines, 'User.count {}'])).toThrow(/operation 54 differs from the recording \(54 sent, 53 recorded\)/);
   });
 
   it('an administrator erasing another person, with a reason (the audit row and the notice)', async () => {

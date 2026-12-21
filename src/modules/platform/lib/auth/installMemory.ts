@@ -31,9 +31,10 @@ import { resolveAppInstallation } from '../appInstallations.js';
  */
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import { managesApp } from './appManagement.js';
+import { managesApp, platformAdminManagesPersonalApp, OWNER_MEMBER_OF_LIVE_APP_OWNER } from './appManagement.js';
 import { participantAppWhere } from './appParticipation.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
+import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
 
@@ -45,6 +46,8 @@ export type InstallPrincipal = {
   /** A pure App key bound to a session: confined to its session reach, never an install memory. */
   appId?: string | null;
   sessionId?: string | null;
+  /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
+  membershipReadsCache?: MembershipReads;
 };
 
 export type InstallAudience = {
@@ -103,14 +106,14 @@ export async function installMemoryAudience(
   if (!app || app.organizationId !== memory.organizationId || app.ownerUserId !== memory.ownerUserId) {
     return NO_INSTALL_AUDIENCE;
   }
-  const manages = await managesApp(
-    { db: client, userId: principal.userId, impersonation: principal.impersonation ?? undefined, roles: principal.roles },
-    app,
-  );
+  const caller = { db: client, userId: principal.userId, impersonation: principal.impersonation ?? undefined, roles: principal.roles };
+  const manages = await managesApp(caller, app, 'content');
+  // #1734: a platform admin deletes the install memory of a person's App as part of managing it, and learns nothing of it.
+  const mayDelete = manages || platformAdminManagesPersonalApp(caller, app, 'manage');
   const live = app.deletedAt === null && app.uninstalledAt === null;
   if (!live) {
     // Participation died with the App; only a manager may still find and delete the record.
-    return { read: false, record: manages, write: false, delete: manages };
+    return { read: false, record: manages, write: false, delete: mayDelete };
   }
   const textAllowed = !memory.installOfAgentId || await personalOrgAgentTextAllowed(db,app,memory.installOfAgentId,principal.userId);
   const participates = (await participantAppIds(client, principal, app)).length > 0 && textAllowed;
@@ -123,7 +126,7 @@ export async function installMemoryAudience(
     read: participates,
     record: participates || manages,
     write: manages && installed && textAllowed,
-    delete: manages,
+    delete: mayDelete,
   };
 }
 
@@ -147,12 +150,15 @@ async function participantAppIds(
 export async function readableInstallMemoryIds(
   db: PrismaClient,
   principal: InstallPrincipal,
+  /** #7109: judge only these memories. */
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (!principal.userId || isRunPrincipal(principal)) return [];
   const where = await participantAppWhere(db, principal, { includeMemberships: true });
   if (!where) return [];
   const rows = await db.memory.findMany({
     where: {
+      ...(onlyIds ? { id: { in: [...onlyIds] } } : {}),
       class: 'system', deletedAt: null, isInstallMemory: true, appId: { not: null },
       app: { is: where },
     },
@@ -210,7 +216,8 @@ export async function listableInstallMemoryIds(
           is: {
             OR: [
               { ownerUserId: principal.userId },
-              { members: { some: { userId: principal.userId, role: 'owner' } } },
+              // #6007: an owner-role member counts only while the App's owner is live (a deleted organization's App lists nothing).
+              { members: { some: { userId: principal.userId, ...OWNER_MEMBER_OF_LIVE_APP_OWNER } } },
               ...(admins.length ? [{ ownerUserId: null, organizationId: { in: admins.map((a) => a.organizationId) } }] : []),
               ...(platform ? [{ ownerUserId: null }] : []),
             ],

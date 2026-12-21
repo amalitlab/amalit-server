@@ -29,7 +29,9 @@
  */
 
 import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
+import { loadDeliverySettings } from '../tickers/deliverySettings.js';
 import { loadHostAssignments, loadHostSetupSource } from '../hostOperations/assignments.js';
 import { coveringSignals, strongestLevel, type StopLevel } from '../stopSignals/state.js';
 import { selectRows } from './selectRows.js';
@@ -130,9 +132,19 @@ export type WorkerDesiredState = DesiredStateVerdict & {
   openSessionId: string | null;
   family: string;
   worktrees: string[];
+  /** #6262 — the due wakes' own dormancy rule (cor:agt:080:07). */
+  dormant: boolean;
+  /** #6262 — the worker's wake pause while it still runs (cor:agt:080:03), else null. */
+  wakePausedUntil: Date | null;
 };
 
-export type HostDesiredState = { hostId: string; sweepMode: SweepMode; workers: WorkerDesiredState[] };
+export type HostDesiredState = {
+  hostId: string;
+  sweepMode: SweepMode;
+  workers: WorkerDesiredState[];
+  /** #6262 — the App's delivery setting (cor:agt:070:11). */
+  hostAlarmWindowSeconds: number;
+};
 
 /**
  * The desired state of every worker `hostId` runs in `appId` at `now`, by name; null when the App has no such
@@ -145,7 +157,7 @@ export type HostDesiredState = { hostId: string; sweepMode: SweepMode; workers: 
  * (app_id, lower(name)) that Prisma's schema cannot express; prisma/post-push.sql and migration 20260814130000),
  * and the name match itself is exact-case, so a differently-cased selector selects nothing. An exact id match
  * wins over a name match, so a worker whose name equals another listed worker's id yields the id's row alone.
- * Names are stored trimmed (the cast path trims a name before storing it, and there is no rename), and a
+ * Names are stored trimmed (a cast and a rename both trim a name before storing it), and a
  * non-empty selector is trimmed the same way, so an exact name comparison always reaches a stored name. A worker
  * the host does not run (another host's, a retired worker not on this host, an unknown id or name) answers the
  * same empty `workers` list as an unknown worker (hrn:node:hadronmemory.com:specs:cor:agt:020:08: denial and
@@ -166,12 +178,13 @@ export async function loadHostDesiredState(
 ): Promise<HostDesiredState | null> {
   const listed = await hostWorkers(db, appId, hostId);
   if (listed === null) return null;
-  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true } });
+  const app = await db.app.findUnique({ where: { id: appId }, select: { sweepMode: true, teamPausedAt: true, sessionDormancyDays: true } });
   if (!app) return null;
+  const { hostAlarmWindowSeconds } = await loadDeliverySettings(db, appId);
   const ids = listed.map((w) => w.workerId);
-  if (ids.length === 0) return { hostId, sweepMode: app.sweepMode, workers: [] };
+  if (ids.length === 0) return { hostId, sweepMode: app.sweepMode, workers: [], hostAlarmWindowSeconds };
 
-  const [workers, tasks, covering, marks, sessions] = await Promise.all([
+  const [workers, tasks, covering, marks, sessions, pauses, lastActivity] = await Promise.all([
     db.worker.findMany({
       where: { id: { in: ids }, appId },
       select: { id: true, name: true, retiredAt: true, leaveAlone: true, agent: { select: { lifecycle: true } } },
@@ -192,14 +205,15 @@ export async function loadHostDesiredState(
       FROM sessions s
       WHERE s.worker_id IN (${Prisma.join(ids)}) AND s.ended_at IS NULL AND s.deleted_at IS NULL
       ORDER BY s.worker_id, s.started_at DESC, s.id DESC`),
+    db.workerWakeSettings.findMany({ where: { workerId: { in: ids }, pausedUntil: { gt: now } }, select: { workerId: true, pausedUntil: true } }),
+    lastActivityOf(db, ids, now),
   ]);
 
   const taskOf = new Map(tasks.map((t) => [t.workerId, t]));
   const sessionOf = new Map(sessions.map((s) => [s.workerId, s.id]));
+  const pauseOf = new Map(pauses.map((p) => [p.workerId, p.pausedUntil]));
   // The relaunched agent's first activity ends a `resetting` mark before the reset's own report clears it
-  // (cor:agt:050:27). Only a mark that is waiting for that activity needs the worker's last activity read.
-  const needActivity = marks.filter((m) => m.clearsOnActivityAfter !== null).map((m) => m.workerId);
-  const lastActivity = await lastActivityOf(db, needActivity, now);
+  // (cor:agt:050:27).
   const resetting = new Set(
     marks.filter((m) => recordInEffect(m, now, lastActivity.get(m.workerId) ?? null)).map((m) => m.workerId),
   );
@@ -225,19 +239,20 @@ export async function loadHostDesiredState(
       openSessionId: sessionOf.get(w.id) ?? null,
       family: setup.family,
       worktrees: setup.worktrees,
+      dormant: isWorkerDormant(lastActivity.get(w.id), app.sessionDormancyDays, now),
+      wakePausedUntil: pauseOf.get(w.id) ?? null,
     };
   });
   rows.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.workerId < b.workerId ? -1 : 1));
   // #4260: selectRows applies the selector — one row by id, at most one by name — with the full
   // contract (precedence, concealment) stated in the function doc above and in the SDL.
-  return { hostId, sweepMode: app.sweepMode, workers: selectRows(rows, selector) };
+  return { hostId, sweepMode: app.sweepMode, workers: selectRows(rows, selector), hostAlarmWindowSeconds };
 }
 
-/** Each worker's last activity (the roster's own aggregate), for the few workers whose reset mark waits on it. */
+/** Each worker's last activity (the roster's own aggregate). */
 async function lastActivityOf(db: Db, workerIds: string[], now: Date): Promise<Map<string, Date | null>> {
   if (workerIds.length === 0) return new Map();
-  const { loadWorkersActivity } = await import('../../../platform/api/graphql/schema/resolvers.worker.js');
-  type Ctx = Parameters<typeof loadWorkersActivity>[0];
-  const activity = await loadWorkersActivity({ db } as unknown as Ctx, workerIds, now);
+  const { loadWorkersActivity } = await import('../../../platform/lib/workerActivity.js');
+  const activity = await loadWorkersActivity(db, workerIds, now);
   return new Map(workerIds.map((id) => [id, activity.get(id)?.lastActiveAt ?? null]));
 }

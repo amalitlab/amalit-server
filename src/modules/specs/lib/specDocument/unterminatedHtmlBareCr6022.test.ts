@@ -75,8 +75,10 @@ describe('#6022: the variants are built without touching the walk', () => {
 });
 
 describe.each([
-  ['bareCr6022.bareCrAsLf.json', 45],
-  ['bareCr6022.narrow.json', 3],
+  // #7289: 31 -> 28. Main now keeps the anchor of `\n<!-[\n\n<!<style><xmp></title><?` (a start behind a bare `<!` and a blank line), so its
+  // bare-CR twin's three pairs are no regression of the variant any more.
+  ['bareCr6022.bareCrAsLf.json', 28],
+  ['bareCr6022.narrow.json', 2],
   ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {
   const fx = load(name);
@@ -107,8 +109,7 @@ describe('#6022: the LF-text losses that block the narrow variant (main, no CR; 
   it.each([
     // marked: a declaration continuing a paragraph, then a blank line and a raw-text start (marked residue, #5288).
     ['x\n<!x\n\n<script>', ['marked']],
-    // marked: a mid-line `<?>` after a paragraph line (the marked-after-`<?>` class of #5336's re-measure).
-    ['x\n<?></<script>', ['marked']],
+    // (#6421 fixed the `<?>` after a paragraph line that stood here.)
   ] as Array<[string, string[]]>)('%j', (body, lose) => {
     expect(losers(escapeUnterminatedHtml(body))).toEqual(lose);
   });

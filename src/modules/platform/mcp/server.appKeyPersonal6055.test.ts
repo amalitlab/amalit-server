@@ -1,13 +1,13 @@
 /** #6055: a personal App key reads its owner's personal class, including shares, but never private or another user's unshared memory. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
+import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 let owner: { id: string }, member: { id: string }, other: { id: string };
@@ -72,25 +72,35 @@ describe('#6055 personal App key reads', () => {
     expect(await client(otherApp.id).callToolText('hadron_list_memories', {})).not.toContain(own.urn);
   });
   it('the read-only reach never permits writing', async () => {
-    const result = await client(app.id).callToolText('hadron_create_node', { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' });
-    expect(result).not.toContain('Node saved:');
+    const mcp = client(app.id);
+    const args = { urn: `hrn:node:${own.urn}:intrusion`, name: 'intrusion' };
+    for (const [key, value] of Object.entries(args)) mcp.toolParamSchema('hadron_create_node', key).parse(value);
+    const result = await mcp.callTool('hadron_create_node', args);
+    expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Write access denied for this memory.' }] });
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'intrusion' } })).toBe(0);
   });
   it('GraphQL and MCP write doors refuse the new personal read reach', async () => {
     const node = await db.node.findFirstOrThrow({ where: { memoryId: own.id, loc: 'probe' } });
     const ctx = keyCtx(app.id);
-    for (const action of [
-      () => M.createNode(null, { input: { memoryRef: own.id, loc: 'forbidden', name: 'forbidden' } }, ctx),
-      () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx),
-      () => M.deleteNode(null, { nodeRef: node.id }, ctx),
-      () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx),
-      () => M.createMemoryShare(null, { memoryRef: own.id, granteeRef: other.id, role: 'reader' }, ctx),
-      () => M.attachMemoryToApp(null, { memoryRef: own.id, appRef: app.id }, ctx),
-    ]) await expect(action()).rejects.toThrow();
+    const actions = [
+      { code: 'FORBIDDEN', run: () => M.createNode(null, { input: { memoryRef: own.id, loc: 'forbidden', name: 'forbidden' } }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.updateNode(null, { input: { ref: node.id, content: 'changed' } }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.deleteNode(null, { nodeRef: node.id }, ctx) },
+      { code: 'FORBIDDEN', run: () => M.updateMemory(null, { ref: own.id, name: 'changed' }, ctx) },
+      { code: 'UNAUTHENTICATED', run: () => M.createMemoryShare(null, { memoryRef: own.id, granteeRef: other.id, role: 'reader' }, ctx) },
+      { code: 'UNAUTHENTICATED', run: () => M.attachMemoryToApp(null, { memoryRef: own.id, appRef: app.id }, ctx) },
+    ];
+    for (const { code, run } of actions) await expect(run()).rejects.toMatchObject({ extensions: { code } });
     const mcp = client(app.id);
-    await mcp.callToolText('hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' });
-    await mcp.callToolText('hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` });
-    await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` });
+    for (const [tool, args, refusal] of [
+      ['hadron_update_node', { urn: `hrn:node:${own.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+      ['hadron_delete_node', { urn: `hrn:node:${own.urn}:probe` }, 'Node not found.'],
+      ['hadron_move_node', { urn: `hrn:node:${own.urn}:probe`, targetUrn: `hrn:node:${own.urn}:moved` }, 'Write access denied for source memory.'],
+    ] as const) {
+      for (const [key, value] of Object.entries(args)) mcp.toolParamSchema(tool, key).parse(value);
+      const result = await mcp.callTool(tool, args);
+      expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: refusal }] });
+    }
     const after = await db.node.findUniqueOrThrow({ where: { id: node.id } });
     expect(after.content).toBe('sentinel6055');
     expect(after.deletedAt).toBeNull();
@@ -100,6 +110,107 @@ describe('#6055 personal App key reads', () => {
     expect(await db.node.count({ where: { memoryId: own.id, loc: 'forbidden' } })).toBe(0);
     expect((await db.memory.findUniqueOrThrow({ where: { id: own.id } })).name).not.toBe('changed');
   });
+
+  it('findNodes and nodeBatch preserve personal-key read scope and the audit caller gate', async () => {
+    const ownerContext = { ...userCtx(owner.id), appId: app.id };
+    const keyContext = keyCtx(app.id);
+    const freeOwned = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:free-6157', name: 'free', class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+    const legacy = await db.memory.create({ data: { id: generateId(), urn: 'owner6055:legacy-6157', name: 'legacy', class: 'personal', userId: owner.id, ownerUserId: owner.id, userMemoryOfAgentId: agent.id } });
+    const anotherApp = await db.app.create({ data: { id: generateId(), urn: 'owner6055:other-6157', name: 'other', ownerUserId: owner.id } });
+    await createDbAppAgent(db, anotherApp.id, agent.id);
+    const anotherAppMemory = await M.createMemoryInApp(null, { appRef: anotherApp.id, agentRef: agent.id, memoryClass: 'personal' }, userCtx(owner.id));
+    for (const mem of [freeOwned, legacy, anotherAppMemory]) await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+    const visible = await db.node.findMany({ where: { memoryId: { in: [own.id, shared.id, freeOwned.id, legacy.id] }, loc: 'probe' }, select: { id: true, memoryId: true } });
+    const hidden = await db.node.findMany({ where: { memoryId: { in: [privateMem.id, memberMem.id, memberPrivate.id, unshared.id, anotherAppMemory.id] }, loc: 'probe' }, select: { id: true, memoryId: true } });
+    expect(visible).toHaveLength(4);
+    expect(hidden).toHaveLength(5);
+    for (const ctx of [ownerContext, keyContext]) {
+      for (const memory of [own, shared, freeOwned, legacy]) {
+        const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ctx);
+        expect(result.hits.map((hit: { node: { memoryId: string } }) => hit.node.memoryId)).toContain(memory.id);
+      }
+      const batch = await Q.nodeBatch(null, { refs: visible.map(n => n.id) }, ctx);
+      expect(batch.nodes.map((n: { id: string }) => n.id).sort()).toEqual(visible.map(n => n.id).sort());
+      expect(batch.unavailable).toEqual([]);
+    }
+    // #6468: owner controls are separate: private is the owner's own memory; the second App is a distinct scope.
+    for (const memory of [privateMem, anotherAppMemory]) {
+      const node = hidden.find(n => n.memoryId === memory.id)!;
+      expect(node).toBeDefined();
+      const found = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ownerContext);
+      expect(found.hits.map((hit: { node: { id: string } }) => hit.node.id)).toContain(node.id);
+      const ownerBatch = await Q.nodeBatch(null, { refs: [node.id] }, ownerContext);
+      expect(ownerBatch.nodes.map((n: { id: string }) => n.id)).toEqual([node.id]);
+      expect(ownerBatch.unavailable).toEqual([]);
+    }
+    for (const memory of [memberMem, memberPrivate, unshared]) {
+      const node = hidden.find(n => n.memoryId === memory.id)!;
+      const found = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, ownerContext);
+      expect(found.hits).toEqual([]);
+      const ownerBatch = await Q.nodeBatch(null, { refs: [node.id] }, ownerContext);
+      expect(ownerBatch.nodes).toEqual([]);
+      expect(ownerBatch.unavailable).toEqual([node.id]);
+    }
+
+    // The unavailable field echoes the submitted ref; normalize only that echo before comparing the full response.
+    const missingNode = generateId();
+    const missingBatch = await Q.nodeBatch(null, { refs: [missingNode] }, keyContext);
+    expect(missingBatch.nodes).toEqual([]);
+    expect(missingBatch.unavailable).toEqual([missingNode]);
+    const normalizedBatch = (result: { nodes: unknown[]; unavailable: string[] }) => ({ ...result, unavailable: result.unavailable.map(() => '<ref>') });
+    for (const node of hidden) {
+      const result = await Q.nodeBatch(null, { refs: [node.id] }, keyContext);
+      expect(result.unavailable).toEqual([node.id]);
+      expect(normalizedBatch(result)).toEqual(normalizedBatch(missingBatch));
+    }
+    const missingMemory = generateId();
+    const missingSearch = await Q.findNodes(null, { filter: { memoryRefs: [missingMemory] } }, keyContext);
+    for (const memory of [privateMem, memberMem, memberPrivate, unshared, anotherAppMemory]) {
+      const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, keyContext);
+      expect(result).toEqual(missingSearch);
+    }
+
+    const batch = await Q.nodeBatch(null, { refs: hidden.map(n => n.id) }, keyContext);
+    expect(batch.nodes).toEqual([]);
+    expect(batch.unavailable.sort()).toEqual(hidden.map(n => n.id).sort());
+    for (const memory of [privateMem, memberMem, memberPrivate, unshared, anotherAppMemory]) {
+      const result = await Q.findNodes(null, { filter: { memoryRefs: [memory.id] } }, keyContext);
+      expect(result.hits).toEqual([]);
+    }
+    const args = { user: owner.id, resource: `hrn:mem:${own.urn}` };
+    expect((await Q.effectiveAccess(null, args, ownerContext)).canRead).toBe(true);
+    await expect(Q.effectiveAccess(null, args, keyContext)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  }, 15_000);
+
+  // #6958 item 7: a `writer` share the key's owner holds. The key reads the memory through its own reach
+  // (`personalAppKeyReadIds`, #6055), never through the share arm, and the share's role does not reach the key.
+  // The write half is BUILT, NOT RULED: cor:dmo:060:20 gives the key its App owner's rights, yet says that today it gains
+  // no edit right on any memory (#6121). This pins today's behaviour; it is not a rule to cite.
+  it('a writer share to the owner: the key reads it, and every write to it is refused', async () => {
+    const writerShared = await db.memory.create({ data: { id: generateId(), urn: 'member6055:writer-shared', name: 'writer shared', class: 'personal', userId: member.id, ownerUserId: member.id } });
+    await db.memoryShare.create({ data: { memoryId: writerShared.id, grantorId: member.id, granteeId: owner.id, role: 'writer' } });
+    await db.node.create({ data: { id: generateId(), memoryId: writerShared.id, loc: 'probe', name: 'probe', content: 'sentinel6958' } });
+    // The owner, as themselves, writes it: the share is a live writer share.
+    expect(await canWriteToMemory(db, { userId: owner.id, clientId: `user:${owner.id}`, signInCredential: true, roles: [] } as never, writerShared.id)).toBe(true);
+    const key = { appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}` } as never;
+    expect(await personalAppKeyReadIds(db, key, writerShared.id)).toEqual([writerShared.id]);
+    expect(await canReadMemory(db, key, writerShared.id)).toBe(true);
+    expect(await canWriteToMemory(db, key, writerShared.id)).toBe(false);
+    const mcp = client(app.id);
+    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${writerShared.urn}:probe` })).toContain('sentinel6958');
+    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(writerShared.urn);
+    for (const [tool, args, refusal] of [
+      ['hadron_create_node', { urn: `hrn:node:${writerShared.urn}:intrusion`, name: 'intrusion' }, 'Write access denied for this memory.'],
+      ['hadron_update_node', { urn: `hrn:node:${writerShared.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+    ] as const) {
+      const result = await mcp.callTool(tool, args);
+      expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: refusal }] });
+    }
+    await expect(M.createNode(null, { input: { memoryRef: writerShared.id, loc: 'forbidden', name: 'forbidden' } }, keyCtx(app.id)))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.node.count({ where: { memoryId: writerShared.id, loc: { in: ['intrusion', 'forbidden'] } } })).toBe(0);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: writerShared.id, loc: 'probe' } })).content).toBe('sentinel6958');
+  }, 15_000);
 
   it('a refused session binding does not fall back to the owner', async () => {
     expect(await Q.memory(null, { ref: own.id }, { ...keyCtx(app.id), sessionBindingRefused: true })).toBeNull();
@@ -284,4 +395,93 @@ describe('#6055 personal App key reads', () => {
     expect((await Q.memories(null, {}, ctx)).items.map((m: { id: string }) => m.id)).toContain(shared.id);
   });
 
+});
+
+describe('#6157 measurement', () => {
+  const KINDS = ['list', 'point', 'helperList', 'helperPoint'] as const;
+  type Counts = { queries: number; ownerLookups: number; operations: number; rawQueries: number };
+
+  /**
+   * Measure each read kind through a client whose counters are synchronous (#6477). Model operations come from
+   * `$allModels.$allOperations`; raw queries (`$queryRaw`, `$executeRaw` and the unsafe variants) never pass that hook,
+   * so the top-level `$allOperations` counts the calls it sees with no `model`. `$on('query')` SQL events are
+   * asynchronous and stay diagnostic only. `mutantRawPerMemory` adds one raw query per memory the read returned, the
+   * shape of the regression this guard exists to catch.
+   */
+  async function measureAll(mutantRawPerMemory: boolean): Promise<Record<(typeof KINDS)[number], Counts>> {
+    const { PrismaClient } = await import('../../../generated/prisma/index.js');
+    const raw = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    let queries: string[] = [];
+    let operations = 0;
+    let ownerLookups = 0;
+    let rawQueries = 0;
+    raw.$on('query', event => { queries.push(event.query); });
+    const observed = raw.$extends({ query: {
+      async $allOperations({ model, args, query }) {
+        // Model operations arrive here too, with a model; only a call with none is a raw query.
+        if (model === undefined) rawQueries++;
+        return query(args);
+      },
+      $allModels: { async $allOperations({ model, operation, args, query }) {
+        operations++;
+        const selection = (args as { select?: { ownerUserId?: boolean } }).select;
+        if (model === 'App' && operation === 'findFirst' && selection?.ownerUserId === true) ownerLookups++;
+        return query(args);
+      } },
+    } });
+    const observedDb = observed as unknown as typeof db;
+    const out = {} as Record<(typeof KINDS)[number], Counts>;
+    try {
+      for (const kind of KINDS) {
+        // SQL events are diagnostic; the synchronous query extensions above own the assertions.
+        await new Promise<void>(resolve => setImmediate(resolve));
+        queries = [];
+        operations = 0;
+        ownerLookups = 0;
+        rawQueries = 0;
+        const ctx = { ...keyCtx(app.id), db: observedDb };
+        let readCount = 0;
+        if (kind === 'list') readCount = (await Q.memories(null, {}, ctx)).items.length;
+        else if (kind === 'point') { await Q.node(null, { ref: 'probe', memoryRef: own.id }, ctx); readCount = 1; }
+        else readCount = (await personalAppKeyReadIds(observedDb, ctx, kind === 'helperPoint' ? own.id : undefined)).length;
+        if (mutantRawPerMemory) for (let i = 0; i < readCount; i++) await observedDb.$queryRaw`SELECT 1`;
+        await new Promise<void>(resolve => setImmediate(resolve));
+        out[kind] = { queries: queries.length, ownerLookups, operations, rawQueries };
+      }
+    } finally { await raw.$disconnect(); }
+    return out;
+  }
+
+  async function addOwnerPersonalMemories(count: number, prefix: string) {
+    for (let i = 0; i < count; i++) {
+      const mem = await db.memory.create({ data: { id: generateId(), urn: `owner6055:${prefix}${i}`, name: `${prefix}${i}`, class: 'personal', userId: owner.id, ownerUserId: owner.id } });
+      await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'probe', name: 'probe', content: 'sentinel6055' } });
+    }
+  }
+
+  it('records query count with small and larger owner-personal fixtures', async () => {
+    const small = await measureAll(false);
+    await addOwnerPersonalMemories(8, 'extra');
+    const large = await measureAll(false);
+    if (process.env.PERSONAL_APP_KEY_MEASURE === '1') process.stdout.write(`6157 query counts: ${JSON.stringify({ small, large })}\n`);
+    for (const kind of KINDS) {
+      // Count the owner lookup without freezing today's duplicated resolver lookup as a requirement.
+      expect(small[kind].ownerLookups).toBeGreaterThan(0);
+      expect(large[kind].ownerLookups).toBe(small[kind].ownerLookups);
+      expect(large[kind].operations).toBe(small[kind].operations);
+      // #6477: raw queries are outside the model-operation count; they stay bounded on their own.
+      expect(large[kind].rawQueries).toBe(small[kind].rawQueries);
+    }
+  });
+
+  it('the raw-query counter sees a per-memory raw query (#6477 mutant)', async () => {
+    const small = await measureAll(true);
+    await addOwnerPersonalMemories(8, 'mutant');
+    const large = await measureAll(true);
+    // The guard compares large to small with toBe; these are the numbers it would see for the mutant, and it must be red.
+    expect(large.list.rawQueries).toBeGreaterThan(small.list.rawQueries);
+    expect(large.helperList.rawQueries).toBeGreaterThan(small.helperList.rawQueries);
+    // The model-operation count does not move for the mutant, which is exactly why the raw count is needed.
+    expect(large.list.operations).toBe(small.list.operations);
+  });
 });

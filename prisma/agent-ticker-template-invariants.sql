@@ -28,7 +28,10 @@ ALTER TABLE agent_ticker_templates ADD CONSTRAINT chk_agent_ticker_templates_sha
     'alarm:alarm.relaunch-stuck',
     'alarm:alarm.stale-sweep',
     'alarm:alarm.host-delivery',
-    'alarm:alarm.saturation'
+    'alarm:alarm.saturation',
+    'alarm:alarm.wake-ceiling',
+    'alarm:alarm.wake-budget',
+    'alarm:alarm.host-lapsed'
   ]::text[]
 );
 

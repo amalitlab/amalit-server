@@ -5,8 +5,11 @@
 // ONE App query and ONE membership query per chunk, fresh from the database exactly as before: the re-read is still the
 // source of the lifecycle and ownership columns, never the parent row (BLIND P2-2 of #4743). The decision itself
 // (`resolveSelfJoinRole`, two reads) is NOT batched here: it is joinApp's own function, called per App that reaches it, and
-// a member, an uninstalled App and an unreadable App never reach it.
+// a member, an uninstalled App and an unreadable App never reach it. `App.selfJoin` is joinApp's gate decision read from the
+// roles the REQUEST carries, where joinApp reads the live ones: a token older than a role change can make the two disagree,
+// and joinApp's answer decides (#7242).
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { appsManagedOnlyByPlatformRole } from '../../../lib/auth/appManagement.js';
 
 const APP_CHUNK = 500;
 
@@ -17,7 +20,15 @@ export interface SelfJoinApp {
   deletedAt: Date | null;
   uninstalledAt: Date | null;
 }
-export interface SelfJoinFacts { app: SelfJoinApp; isMember: boolean }
+export interface SelfJoinFacts {
+  app: SelfJoinApp;
+  isMember: boolean;
+  /**
+   * #7044: only the platform role manages this App for the caller, so joinApp refuses them whatever its policy. #7242: read
+   * for an App that is not the caller's own, not uninstalled and not deleted; `false` for the rest, which answer before it.
+   */
+  closedToCaller: boolean;
+}
 
 type Batch = { ids: Set<string>; done: Promise<Map<string, SelfJoinFacts>> };
 
@@ -42,7 +53,12 @@ async function evaluate(ctx: Context, userId: string, ids: string[]): Promise<Ma
       ctx.db.appMember.findMany({ where: { appId: { in: chunk }, userId }, select: { appId: true } }),
     ]);
     const member = new Set(members.map((m) => m.appId));
-    for (const app of apps) out.set(app.id, { app, isMember: member.has(app.id) });
+    // The platform-role decision, batched (two reads per chunk, and none for a caller without the platform role). Asked only
+    // for an App whose answer still depends on it: `App.selfJoin` answers MEMBER for a member and CLOSED for an uninstalled
+    // App before it reads `closedToCaller`, and answers nothing for a deleted one, so no answer changes by skipping those.
+    const undecided = apps.filter((app) => !member.has(app.id) && !app.uninstalledAt && !app.deletedAt);
+    const closed = await appsManagedOnlyByPlatformRole(ctx, undecided);
+    for (const app of apps) out.set(app.id, { app, isMember: member.has(app.id), closedToCaller: closed.has(app.id) });
   }
   return out;
 }

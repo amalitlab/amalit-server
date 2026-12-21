@@ -67,7 +67,16 @@ describe('#1744 mint/revoke/rotate audience', () => {
         else expect(result).toBe(true);
       });
     }
-    for (const name of ['admin', 'orgOwner', 'platformAdmin', 'platformOwner', 'userOwner']) {
+    // #7044: the platform role alone revokes an organization's App key too, and never gets a new secret there either.
+    const byPlatformRole = op === 'revoke' ? ['platformAdmin', 'platformOwner'] : [];
+    if (op !== 'revoke') for (const [name, role] of [['platformAdmin', 'ADMIN'], ['platformOwner', 'OWNER']] as const) {
+      it(`${op}: ${name} by that role alone is refused on an org-owned App`, async () => {
+        const before = await snapshot();
+        await forbidden(write(op, ctx(name, { roles: [role] })));
+        expect(await snapshot()).toEqual(before);
+      });
+    }
+    for (const name of ['admin', 'orgOwner', ...byPlatformRole, 'userOwner']) {
       it(`${op}: existing ${name} manager remains admitted`, async () => {
         const target = name === 'userOwner' ? personalAppId : appId;
         const roles: Role[] = name === 'platformAdmin' ? ['ADMIN'] : name === 'platformOwner' ? ['OWNER'] : ['READER'];
@@ -93,8 +102,11 @@ describe('#1744 mint/revoke/rotate audience', () => {
       await forbidden(write(op, ctx('admin', { impersonation: { sessionId: generateId(), actorUserId: users.platformAdmin!, orgId, expiresAt: new Date(Date.now() + 60000) } })));
       expect(await snapshot()).toEqual(before);
     });
-    it(`${op}: platform admin on user-owned App remains outside #1734`, async () => {
-      await forbidden(write(op, ctx('platformAdmin', { roles: ['ADMIN'] }), personalAppId));
+    // #1734: the platform role revokes a person's App key; it never gets a new secret, which would read what the owner reads.
+    it(`${op}: platform admin on user-owned App is ${op === 'revoke' ? 'admitted' : 'refused'}`, async () => {
+      const call = write(op, ctx('platformAdmin', { roles: ['ADMIN'] }), personalAppId);
+      if (op === 'revoke') expect(await call).toBe(true);
+      else await forbidden(call);
     });
   }
   it('a key id belonging to an unmanaged App cannot be revoked', async () => {
@@ -110,7 +122,7 @@ describe('#1744 key inventory, direct and nested (including eager rows)', () => 
       it(`${personal ? 'user' : 'org'} App inventory for ${name}`, async () => {
         const target = personal ? personalAppId : appId;
         const context = ctx(name, { roles: name === 'platformAdmin' ? ['ADMIN'] : ['READER'] });
-        const allowed = personal ? ['owner', 'userOwner'].includes(name) : ['owner', 'admin', 'platformAdmin'].includes(name);
+        const allowed = personal ? ['owner', 'userOwner', 'platformAdmin'].includes(name) : ['owner', 'admin', 'platformAdmin'].includes(name);
         const keys = await db.appKey.findMany({ where: { appId: target } });
         for (const read of [() => Q.appKeys({}, { appRef: target }, context), () => typeResolvers.App.keys({ id: target }, {}, context), () => typeResolvers.App.keys({ id: target, keys }, {}, context)]) {
           const promise = read();

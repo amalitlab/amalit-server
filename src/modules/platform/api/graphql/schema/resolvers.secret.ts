@@ -2,7 +2,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { requireProtectedSecretHolder } from '../../../lib/secrets/protection.js';
 /**
  * General-secret-store GraphQL surface (#677) — the write path backing the
- * v1 CLI (`hadron secret create/ls/rm`) plus the inspectable read surface.
+ * v1 CLI (`amalit secret create/ls/rm`) plus the inspectable read surface.
  * The value is WRITE-ONLY: `valueEncrypted` is a column no field here ever
  * selects or exposes (redaction by construction — same posture as the
  * aiConfig / HA / Resend / MCP registries); `kind` + `metadata` are the
@@ -61,13 +61,13 @@ import {
   secretActorOf,
 } from '../../../lib/secrets/appSecrets.js';
 import { stageSecretChange, requireStagingPerson, changeSnapshot, changeSnapshotFor, needsPasskey, deliverStaged } from '../../../lib/secrets/changeRequests.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import { withAuthorizedTx, assertAuthorityAnchorsLive } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createPendingGrant, GrantCreateRefusal } from '../../../lib/grants/create.js';
 import { requireSecretReadClientIssuer } from '../../../lib/secrets/readClientIssuer.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { revealWithReadClient } from '../../../lib/secrets/readClientReveal.js';
-import { readClientPage, myReadClients } from '../../../lib/secrets/readClientList.js';
-import { tickBatch } from '../../../../team/api/graphql/schema/tickBatch.js';
+import { myReadClients, readClientPages, readClientViewer, type ReadClientPageRequest } from '../../../lib/secrets/readClientList.js';
+import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 
 function badInput(message: string): GraphQLError {
   return new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -614,7 +614,8 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
       ctx,
       [...appAnchors(app), ...(agentAnchor ? [{ kind: 'agent' as const, id: agentAnchor }] : [])],
       async (txCtx) => {
-        if (!(await lockSecretRow(txCtx.db as never, found.id))) throw authorizationDenied();
+        // Gone since the lookup (a concurrent delete won): the same uniform refusal as a missing secret, marked or not (#4635).
+        if (!(await lockSecretRow(txCtx.db as never, found.id))) throw denied();
         await requireSecretReadClientIssuer(txCtx, found.id, input.autoDelete);
       },
       async (tx, txCtx) => {
@@ -647,6 +648,20 @@ async function issueSecretReadClient(ctx: Context, input: IssueReadClientInput) 
         });
         return { clientId, grantId, secretName: issuance.secretName, selfIssued, issuedToOwnWorker:null };
       },
+      {
+        // #6781: an App deleted or uninstalled between the lookup and the anchor check is a missing App: the same uniform refusal
+        // `denied()` gives (marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN; cor:sec:060:01), never the generic anchor FORBIDDEN
+        // only a marked request could tell apart. Judged under the anchors' row locks, just before the shared liveness check.
+        // `appAnchors(app)` is the App row and its organization row, exactly the two things `loadLiveApp` (LIVE_APP: not deleted, not uninstalled,
+        // organization not deleted) already answers `denied()` for, so a delete of either in the race window answers the same. `afterLock` is an
+        // existing `withAuthorizedTx` option, run after the anchor row locks and before the shared liveness check, which this does not change.
+        afterLock: async (tx) => {
+          try { await assertAuthorityAnchorsLive(tx, appAnchors(app)); } catch (e) {
+            if (e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN') throw denied();
+            throw e;
+          }
+        },
+      },
     );
   } catch (error) {
     if (error instanceof GrantCreateRefusal) throw readClientRefusal(error.code, error.message);
@@ -675,7 +690,7 @@ export const secretQueries = {
   },
 
   /**
-   * Paginated list for ONE owner scope (the `hadron secret ls` surface).
+   * Paginated list for ONE owner scope (the `amalit secret ls` surface).
    * An unresolvable ref or a non-entitled owner yields an EMPTY page — no
    * existence disclosure (cor:api:100:01 posture).
    */
@@ -801,14 +816,24 @@ const versionsPageBatch = tickBatch<string, VersionsPageResult>(async (ctx, keys
   return out;
 }, { items: [], total: 0 });
 
+/**
+ * #4567: `Secret.readClients` pages raised in the same tick share one person read, one manager read and one statement per
+ * distinct window. The key is the whole request as JSON, with the viewer in it: the flush runs in the first caller's async
+ * context, so who is looking is taken when the field is asked and two viewers never share an answer.
+ */
+const readClientsBatch = tickBatch<string, Awaited<ReturnType<typeof readClientPages>>[number] | null>(async (ctx, keys) => {
+  const found = await readClientPages(ctx, keys.map((k) => JSON.parse(k) as ReadClientPageRequest));
+  return new Map(keys.map((k, i) => [k, found[i]]));
+}, null);
+
 /** `Secret` field resolvers for the App half: versions are metadata only, newest first. Org and user secrets have none. */
 export const secretFields = {
   /** Separate audience from Secret metadata: current issuer or manager; prefix-only for other managers. */
   readClients: async (s: { id: string; ownerType: string; ownerId: string }, args: { activeOnly?: boolean; limit?: number | null; offset?: number | null }, ctx: Context) => {
-    // readClientPage's SQL joins apps and organizations, so liveness is judged there; appManager is false for a dead App.
+    // The page's SQL judges the App's liveness itself, and no one manages a dead App.
     if (s.ownerType !== 'app') return pageEnvelope([], 0, 0);
-    const manager = !!(await appManager(ctx, s.ownerId));
-    return readClientPage(ctx, s.id, args, manager);
+    const request: ReadClientPageRequest = { secretId: s.id, appId: s.ownerId, ...pageArgs(args), activeOnly: !!args.activeOnly, ...readClientViewer() };
+    return readClientsBatch(ctx, JSON.stringify(request));
   },
   currentVersion: async (s: { id: string; ownerType: string }, _: unknown, ctx: Context) => {
     if (s.ownerType !== 'app') return null;

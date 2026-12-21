@@ -11,7 +11,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../lib/webFetch.js', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   fetchWebPage: vi.fn(async (url: string) => ({ html: `<html><body><p>fetched ${url}</p></body></html>`, finalUrl: url })),

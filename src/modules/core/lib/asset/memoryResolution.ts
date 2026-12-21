@@ -14,9 +14,8 @@
  * Used by:
  *  - The MCP tool `h-asset-request-upload` when the agent omits
  *    `memoryId` (per contracts/mcp-asset.md).
- *  - The v1 GraphQL `beginAssetUpload(agentUrn, ...)` deprecation path,
- *    which fails with AMBIGUOUS_MEMORY_TARGET when the agent has
- *    multiple writable memories rather than guessing (per FR-023).
+ *  (The v1 GraphQL `beginAssetUpload(agentUrn, ...)` was listed here; it
+ *  never called this, and it was removed, #6153.)
  */
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';

@@ -1,23 +1,24 @@
 /**
  * AES-256-GCM token encryption for small secrets stored at rest
  * (AI-config API keys, exchange refresh tokens). Key: the
- * HADRON_ENCRYPTION_KEY env var (hex). Wire format:
+ * AMALIT_ENCRYPTION_KEY env var (hex). Wire format:
  * base64( iv[12] | gcm-tag[16] | ciphertext ).
  *
  * Extracted from the private helpers in resolvers.ts for spec 036 so
  * src/lib/aiConfig.ts and the resolver layer share one implementation.
  */
 
-import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { readRenamedEnv } from './renamedEnv.js';
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'crypto';
 
 function getEncryptionKey(): Buffer {
-  const key = process.env.HADRON_ENCRYPTION_KEY;
-  if (!key) throw new Error('HADRON_ENCRYPTION_KEY env var is required');
+  const key = readRenamedEnv('ENCRYPTION_KEY');
+  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
   // Fail deterministically on misconfiguration: Buffer.from(.., 'hex')
   // silently truncates at the first non-hex char, and a wrong-length key
   // only surfaces later as a cryptic createCipheriv error.
   if (!/^[0-9a-fA-F]{64}$/.test(key)) {
-    throw new Error('HADRON_ENCRYPTION_KEY must be 64 hex characters (a 32-byte AES-256 key)');
+    throw new Error('AMALIT_ENCRYPTION_KEY must be 64 hex characters (a 32-byte AES-256 key)');
   }
   return Buffer.from(key, 'hex');
 }
@@ -83,7 +84,16 @@ export function decryptBytesAad(ciphertext: string, aad: string, key: Buffer = g
 /** {@link getEncryptionKey} for an explicit hex root (the re-wrap path holds both). */
 export function encryptionKeyFromHex(hex: string): Buffer {
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
-    throw new Error('HADRON_ENCRYPTION_KEY must be 64 hex characters (a 32-byte AES-256 key)');
+    throw new Error('AMALIT_ENCRYPTION_KEY must be 64 hex characters (a 32-byte AES-256 key)');
   }
   return Buffer.from(hex, 'hex');
+}
+
+/**
+ * #5276: a purpose-bound 32-byte subkey of the AMALIT_ENCRYPTION_KEY root, HMAC-SHA256(root, label). A use that needs its own
+ * key (the App link handle's IV and cipher keys) takes a subkey under a label of its own, never the root itself, so no two uses
+ * share key material. Rotating the root rotates every subkey with it.
+ */
+export function derivedKey(label: string): Buffer {
+  return createHmac('sha256', getEncryptionKey()).update(label, 'utf8').digest();
 }

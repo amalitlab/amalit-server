@@ -1,7 +1,7 @@
 /**
  * #5259 (V1 of #5209) — the hosts of a team App: the platform's own record that a machine is a host of the App, and
  * that host's settings (hrn:node:hadronmemory.com:specs:cor:agt:070:01, the host itself and its settings, Proposed).
- * The doors are in src/api/graphql/schema/resolvers.agentTeamHost.ts; this file holds the rules they share.
+ * The doors are in src/modules/team/api/graphql/schema/resolvers.agentTeamHost.ts; this file holds the rules they share.
  *
  * A host is LIVE while its row exists with no `removedAt`. Joining creates it (or revives a removed one, gate decision
  * Q6); removing stamps it. Placing a worker on a host and granting a key `host:operate` for a host need a live row
@@ -18,7 +18,7 @@
 import { Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { appendHostEvent } from '../../../proj/lib/agentTasks/events.js';
+import { appendHostEvent } from '../../../platform/lib/agentTasks/events.js';
 import { HOST_ID_PATTERN } from './types.js';
 import { sessionRunsOn } from './agentlessEnd.js';
 import { settleAsFailedReport } from './settle.js';

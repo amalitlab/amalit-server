@@ -8,14 +8,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { contextCapTick, __capSweepTesting } from '../../../lib/contextReset/capSweep.js';
 import { issueReset } from '../../../lib/contextReset/contextReset.js';
-import { PLATFORM_ACTOR } from '../../../../proj/lib/agentTasks/events.js';
+import { PLATFORM_ACTOR } from '../../../../platform/lib/agentTasks/events.js';
 import { buildASTSchema, parse } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { M, MIN, PROC, NEW_PROC, ctx, code, setUpResetFixture, type ResetFixture } from '../../../test/contextResetFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let F: ResetFixture;

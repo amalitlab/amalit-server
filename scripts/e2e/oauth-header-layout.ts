@@ -7,13 +7,14 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { loadTemplates } from './oauthTemplates.js';
 
 const [baselineArg, playwrightArg, outputArg] = process.argv.slice(2);
 if (!baselineArg || !playwrightArg || !outputArg) throw new Error('Need baseline checkout, Playwright module path, output directory');
 const output = resolve(outputArg);
-const load = (root: string, name: string) => import(pathToFileURL(resolve(root, `src/modules/auth/auth/${name}.template.ts`)).href);
 async function render(root: string, kind: string) {
-  const [sign, email, consent, error] = await Promise.all(['signin-prompt', 'email-entry', 'consent', 'login-error'].map(name => load(root, name)));
+  // Each checkout from its own layout (#6160): a baseline from before the folder move keeps them in src/auth/.
+  const [sign, email, consent, error] = (await loadTemplates(root)) as Array<Record<string, string>>;
   const pages = { signin: sign.SIGNIN_PROMPT_TEMPLATE, email: email.EMAIL_ENTRY_TEMPLATE,
     sent: email.EMAIL_SENT_TEMPLATE, review: email.REVIEW_CODE_TEMPLATE,
     consent: consent.CONSENT_TEMPLATE, error: error.LOGIN_ERROR_TEMPLATE };
@@ -23,7 +24,7 @@ async function render(root: string, kind: string) {
     // Static synthetic stand-ins; this is not a production-renderer parity test.
     const text = String(html).replace(/{{clientName}}/g, 'Example MCP client')
       .replace(/{{grantHeading}}/g, 'MCP access only')
-      .replace(/{{grantBody}}/g, 'This connection is limited to Hadron’s MCP interface.')
+      .replace(/{{grantBody}}/g, 'This connection is limited to Amalit’s MCP interface.')
       .replace(/{{grantSub}}/g, 'Review this request before approving.')
       .replace(/{{providerLinks}}/g, '').replace(/{{redirectAnchor}}/g, 'client.example')
       .replace(/{{resource}}/g, 'https://hadron.example/mcp').replace(/{{scope}}/g, 'mcp')

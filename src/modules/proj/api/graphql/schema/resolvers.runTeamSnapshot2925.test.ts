@@ -15,11 +15,10 @@ import { resolveRunTools } from '../../../../../composition/lib/runner/tools/ind
 import { inRunTeamReadTx, loadApp, mayReadAppTasks, runMayReadTeam, resolveTaskActor, withReadableApp } from './resolvers.agentTask.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import { testRunAgentId } from '../../../../platform/test/runAgent.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn(async () => {}) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError, includeStacktraceInErrorResponses: false });
@@ -127,6 +126,14 @@ it('an enabled own-App run reads tasks without becoming an actor; other Apps rem
   expect(page.map((t: { id: string }) => t.id)).toContain(taskId);
   await denied(Q.agentTasks({}, { appRef: otherAppId }, principal), 'APP_NOT_FOUND');
   expect(await Q.agentTask({}, { ref: taskId }, principal)).toMatchObject({ id: taskId });
+});
+it("#6988: the App-task read refuses a context that names another App than the one read, grant and run notwithstanding", async () => {
+  // A granted run of the other App, under a context whose appId is this one. The gate's condition itself is pinned
+  // beside it (platform's runTeamRead.test.ts); here the read that asks it.
+  await enable(otherAppId);
+  const principal = runContext(db, await mintRun(null, otherAppId));
+  expect(await mayReadAppTasks(principal, otherAppId), 'control: the granted run reads its own App').toBe(true);
+  expect(await mayReadAppTasks({ ...principal, appId }, otherAppId)).toBe(false);
 });
 it('an opted-in foreign App remains concealed on every run team read', async () => {
   await enable();

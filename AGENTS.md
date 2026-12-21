@@ -1,6 +1,6 @@
 # Agent dev guide — hadron-server
 
-The server behind Hadron (a platform for structured memory for people and AI agents):
+The server behind Amalit (a platform for structured memory for people and AI agents):
 a GraphQL API (`/graphql`), an MCP endpoint (`/mcp`) and background job loops, on PostgreSQL
 with pgvector. Public, AGPL-3.0. The portal and the CLI live in their own repos.
 
@@ -10,7 +10,7 @@ Refer to the [README.md](./README.md) for setup and how to run it locally.
 
 - `src/modules/<name>/` holds the source, one folder per module (`auth`, `core`, `specs`, `platform`, `proj`, `team`,
   `chatbot`, `analytics`, `fed`, `billing`), each with `api/graphql/`, `mcp/`, `lib/`, `jobs/`, `test/`;
-  `scripts/modules/map.tsv` says which module a file belongs to.
+  a file's path says which module it belongs to.
 - `src/composition/` wires them into one server (`server.ts`, `api/graphql/schema/typeDefs.ts`, `mcp/server.ts`).
 - `src/shared/` holds code every module may use, and the test harness.
 - `prisma/` holds the schema, the migrations and the raw SQL Prisma can't express; `scripts/` holds dev, CI and E2E
@@ -30,27 +30,27 @@ The source is split into modules (#6153). The rules, the tools and what to do wh
   `scripts/modules/boundary-baseline.tsv` to let a new tie pass: move the code or ask through a slot instead. A rise
   that is right is a hand edit with its reason in the pull request, for the reviewers to judge (README, "The boundary
   check"). When a count fell, lower it in the same pull request (`node scripts/modules/check-boundaries.mjs --lower`).
-- **Rows travel with files.** A new or moved file has its row in `scripts/modules/map.tsv`, a new Prisma model its
-  owner in `scripts/modules/table-owners.tsv`. No check enforces these: `pnpm modules:report` lists what is missing.
+- **A new table has an owner.** A new Prisma model has its row in `scripts/modules/table-owners.tsv`; `modules:check`
+  stops on a model with no owner.
 - **Tests** sit in the folder of the highest module they need and do not `vi.mock` another module's file.
 - **A stand-alone entry point** (a script, a seed, a hand-run job) that uses the shared database client starts with a
   static `import '<path>/src/composition/hooks.js';`. `pnpm modules:slots` names one that does not.
 
-The `Module Boundaries` workflow runs `modules:check` and `modules:slots` on every pull request. It is not a required
-check, so a red run does not block the merge queue: it is still yours to fix before the merge.
+The `Module Boundaries` workflow runs `modules:check` and `modules:slots` on every pull request and queue entry. Its
+check `module-boundaries` is required (#6868): a red run blocks the merge.
 
-## Use of Hadron
+## Use of Amalit
 
-Hadron is this project's institutional memory — assume it covers things that aren't
+Amalit is this project's institutional memory — assume it covers things that aren't
 obvious from code alone (past incidents, decisions whose rationale isn't in the code,
 conventions baked into several places). Relevant memories:
 
 - `hrn:mem:hadronmemory.com:dev` — findings, conventions, ops, tasks (the routing index)
 - `hrn:mem:hadronmemory.com:hadron-server` — newer server findings/conventions
-- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `hadron spec …`)
+- `hrn:mem:hadronmemory.com:specs` — product specs (loc-as-citation; `amalit spec …`)
 - `hrn:mem:hadronmemory.com:hadron-portal` — portal-specific info
 
-(1) **Before you read the code for a change or draft its plan, check Hadron for the area you'll touch.**
+(1) **Before you read the code for a change or draft its plan, check Amalit for the area you'll touch.**
 
 - Read `hrn:node:hadronmemory.com:dev:preflight`, a routing index from symptoms to findings and conventions.
 - Run `hadron_find_nodes` with 2–4 specific terms (the module, entity, function or error text), in
@@ -60,15 +60,15 @@ conventions baked into several places). Relevant memories:
 - Cite what you used by its full URN (`hrn:node:<org>:<memory>:<loc>`), never a bare loc.
 
 (2) Call `hadron_get_node` with `urn: "hrn:node:hadronmemory.com:dev:instructions"` to load
-the project introduction (what Hadron is, URN grammar, the specs corpus
+the project introduction (what Amalit is, URN grammar, the specs corpus
 (`hrn:mem:hadronmemory.com:specs`), core architecture). Read it once per session.
 
 (3) When a non-obvious finding emerges — a convention you discovered, a gotcha you hit, a
 node that turned out to be wrong — capture, fix, or delete it immediately via
 `hadron_create_node` / `hadron_update_node` (don't batch to end-of-session; context decays).
 
-(4) The **Hadron CLI is a superset of the MCP tools** — use it as needed, e.g.
-`hadron node get hrn:node:hadronmemory.com:dev:preflight`, `hadron spec ls -m hadronmemory.com:specs`.
+(4) The **Amalit CLI is a superset of the MCP tools** — use it as needed, e.g.
+`amalit node get hrn:node:hadronmemory.com:dev:preflight`, `amalit spec ls -m hadronmemory.com:specs`.
 (A **bare** v2 node URN is ambiguous to the CLI — keep the `hrn:node:` prefix, or pass
 `-m <org:memory>` with a bare loc.)
 When referring a human to a node, link `https://hadronmemory.com/app/u/<URN>`.
@@ -88,9 +88,9 @@ the PR body.
 
 How production is reached (the access recipe), the two-credential model (the owner role
 that migrates and the serve role the app runs as), which URL each procedure uses, and where
-the production cutover stands all live in Hadron, not in this public file:
+the production cutover stands all live in Amalit, not in this public file:
 [`ops:alpha:db-access`](https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:dev:ops:alpha:db-access)
-(a link that needs a Hadron login).
+(a link that needs an Amalit login).
 
 What stays here, because it governs what you may do:
 
@@ -121,7 +121,7 @@ dev, the test databases and the disposable E2E stacks run **single-role**: `holg
   deprecated.
 - Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test`. Parallel runs (the default) clone
   a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
-  template by hand. Serial mode (`HADRON_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
+  template by hand. Serial mode (`AMALIT_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
 - **Never run a bare `prisma db push` / `pnpm db:push`**: it drops the pgvector HNSW index and fails on the generated
   `app_runs.duration_ms` column. Use `pnpm db:dev-setup` (additive sync) or `pnpm db:dev-reset` (wipe + reseed, the
   human runs it).
@@ -147,7 +147,7 @@ psql postgresql://holger@localhost:5432/hadron
 
 - A test that opens its own raw pg connection must read `process.env.DATABASE_URL` (the per-worker URL), not
   `TEST_DATABASE_URL`.
-- On a shared host cap the forks with `HADRON_TEST_MAX_WORKERS=<n>`.
+- On a shared host cap the forks with `AMALIT_TEST_MAX_WORKERS=<n>`.
 - More (prod snapshot restore, bootstrap token minting, backfills, legacy clone pruning):
   `docs/engineering/local-database-and-tests.md`.
 
@@ -155,16 +155,16 @@ psql postgresql://holger@localhost:5432/hadron
 
 Every variable, its default and meaning: `docs/engineering/environment-variables.md`. Read the row before you add,
 change or rely on a variable, and add a row there for a new one. Deployment state (where a variable is registered,
-endpoints, buckets) is in Hadron: `ops:alpha:env-registration`. Two that govern what you may do:
+endpoints, buckets) is in Amalit: `ops:alpha:env-registration`. Two that govern what you may do:
 `DATABASE_URL` is the serve credential wherever `MIGRATE_DATABASE_URL` (the owner credential) is set; local dev keeps
 one role and leaves `MIGRATE_DATABASE_URL` unset.
 
 ## Merge notes (merge queue, #4819)
 
 `main` merges through a GitHub merge queue. Required checks: `test`, `tsc`, `no-agent-specific-code`,
-`no-station-refs`, `urn-rename-aliased` (the live ruleset is authoritative). A `merge_group` run has no PR number, so
-its `concurrency` group is its own `run_id` and it is never cancelled. A new workflow needs an entry in
-`scripts/check-merge-queue-workflows.test.ts`. Never re-run a red required check hoping it turns green. Details:
+`no-station-refs`, `urn-rename-aliased`, `module-boundaries` (the live ruleset is authoritative). A `merge_group` run
+has no PR number, so its `concurrency` group is its own `run_id` and it is never cancelled. A new workflow needs an
+entry in `scripts/check-merge-queue-workflows.test.ts`. Never re-run a red required check hoping it turns green. Details:
 `docs/engineering/merge-queue.md`.
 
 ## Seed fixtures
@@ -179,7 +179,7 @@ personal-memory isolation). It prints each App's raw `hdr_app_…` key at the en
   `prisma/*.sql`, applied by `post-push.sql`.
 - **Migrations**: `prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, hand-edited where Prisma can't express it,
   with a hand-typed timestamp prefix.
-- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`hadron spec get <citation>`). The old Spec Kit
+- **Specs**: the platform law corpus `hrn:mem:hadronmemory.com:specs` (`amalit spec get <citation>`). The old Spec Kit
   trees and the server constitution were retired on 2026-09-22; code comments citing them are history, not law.
   `no-agent-specific-code` exemptions: `.github/no-agent-specific-exemptions.txt`.
 
@@ -232,5 +232,5 @@ they are **first-class review criteria**, not "general security" to defer:
   on the composite-PK `OrgMember` (a `findUnique` can't filter `deletedAt`), per
   `requireOrgRole`. (PR #475)
 
-The Hadron review flow (`hrn:node:hadronmemory.com:hadron-server:review`) carries the
+The Amalit review flow (`hrn:node:hadronmemory.com:hadron-server:review`) carries the
 runnable checklists for these; the `findings:` branch has the incidents.

@@ -39,7 +39,7 @@ import { CreditsExhaustedError, gateCredit } from '../../billing/lib/metering/ga
 import { billableAccountOfRun } from '../../billing/lib/metering/billableAccount.js';
 // Spec 049 Phase 3b — the trigger's scope snapshot on the run.
 import { parseRunScopeSnapshot, snapshotScopeForTrigger } from '../../core/lib/scopes.js';
-import { snapshotRegisterForRun } from '../../team/lib/resolveRegister.js';
+import { snapshotRegisterForRun } from '../lib/resolveRegister.js';
 import { advanceCapturedReadStates, renderAttentionSection } from '../lib/channelReadState.js';
 import {
   generateText,
@@ -1222,7 +1222,7 @@ async function executeAppRunInner(
             modelConfig(),
             {
               system: serve(
-                'You are executing one step of a Hadron automation flow. ' +
+                'You are executing one step of an Amalit automation flow. ' +
                 'Use the available tools as the step instructions direct, ' +
                 'then reply with a concise result of what you did.'),
               prompt: instructions,
@@ -1253,7 +1253,7 @@ async function executeAppRunInner(
             modelConfig(),
             {
               system: serve(
-                'You are executing one step of a Hadron automation flow. ' +
+                'You are executing one step of an Amalit automation flow. ' +
                 'Extract the requested fields from the task context below.'),
               prompt: instructions,
               ...maxTokens,
@@ -1271,7 +1271,7 @@ async function executeAppRunInner(
         } else {
           result = await deps.llm(modelConfig(), {
             system: serve(
-              'You are executing a scheduled Hadron task. Follow the task instructions below. ' +
+              'You are executing a scheduled Amalit task. Follow the task instructions below. ' +
               'Produce ONLY the requested output document — no preamble, no meta-commentary.'),
             prompt: instructions,
             ...maxTokens,

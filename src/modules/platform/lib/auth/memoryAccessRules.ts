@@ -15,7 +15,6 @@ import { mayBeOwnAppMemory } from '../appOwnMemory.js';
 import { createSystemMemoryGrantBatch, type SystemMemoryGrantBatch } from './systemMemoryGrantBatch.js';
 
 const definitions = () => import('./managedSystemMemory.js');
-const personOwnedDefinitions = () => import('./userOwnedAgentDefinition.js');
 const strictOwner = () => import('./strictOwnerHold.js');
 const installAudience = () => import('./installMemory.js');
 // The one body outside `lib/`: the fenced audience and the write-authority locks live beside the install memory's write
@@ -43,9 +42,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     operation: ['write', 'read', 'record'],
     effect: 'widens',
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
-    managed: async ({ db, userId, onlyMemoryId, restrictToOrgId }) =>
-      (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId),
-    personOwnedDefinition: async ({ db, memoryId }) => (await personOwnedDefinitions()).isUserOwnedAgentDefinition(db, memoryId),
+    managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
+      (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
+    definitions: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',
@@ -61,7 +60,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     effect: 'replaces',
     audience: async ({ db, caller, row }) => (await installAudience()).installMemoryAudience(db, caller, row),
     fencedAudience: async ({ ctx, row }) => (await installFence()).fencedInstallAudience(ctx, row),
-    readable: async ({ db, caller }) => (await installAudience()).readableInstallMemoryIds(db, caller),
+    readable: async ({ db, caller, onlyIds }) => (await installAudience()).readableInstallMemoryIds(db, caller, onlyIds),
     listable: async ({ db, caller }) => (await installAudience()).listableInstallMemoryIds(db, caller),
   },
   appIdReach: {
@@ -76,7 +75,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     kind: 'app-row',
     operation: ['read', 'write', 'list', 'record'],
     effect: 'widens',
-    reach: async ({ db, caller }) => (await workingMemory()).getWorkerMemoryAccess(db, caller),
+    reach: async ({ db, caller, onlyIds }) => (await workingMemory()).getWorkerMemoryAccess(db, caller, onlyIds),
   },
   personOwnedAppIdMembers: {
     kind: 'app-row',

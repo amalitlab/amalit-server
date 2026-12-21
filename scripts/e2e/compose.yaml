@@ -48,7 +48,7 @@ services:
     volumes:
       - ./provider-mock.mjs:/mock/provider-mock.mjs:ro
     healthcheck:
-      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/status').then(r => process.exit(r.status === 404 ? 0 : 1)).catch(() => process.exit(1))\""]
+      test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:8080/__test/ready').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))\""]
       interval: 2s
       timeout: 5s
       retries: 30
@@ -107,8 +107,8 @@ services:
       ASSET_STORAGE_ACCESS_KEY_ID: hadron-dev
       ASSET_STORAGE_SECRET_ACCESS_KEY: hadron-dev-secret
       # The stack has no scanner (SCAN_TOOL_URL unset), so an upload is born CLEAN through the dev/test hatch (docs/engineering/environment-variables.md,
-      # HADRON_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
-      HADRON_ASSET_SCAN_AUTO_CLEAN: 'true'
+      # AMALIT_ASSET_SCAN_AUTO_CLEAN); without it every upload would stay PENDING and never download.
+      AMALIT_ASSET_SCAN_AUTO_CLEAN: 'true'
     ports:
       - '${E2E_BIND:-127.0.0.1}:${E2E_PORT}:4100'
     volumes:

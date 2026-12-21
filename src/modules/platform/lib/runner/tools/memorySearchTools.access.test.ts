@@ -4,16 +4,16 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
-import { hadronFindNodes } from './memorySearchTools.js';
-import { hadronReadNode } from './nodeTools.js';
+import { amalitFindNodes } from './memorySearchTools.js';
+import { amalitReadNode } from './nodeTools.js';
 import type { RunToolContext } from './types.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-const Q = resolvers.Query as unknown as { findNodes: (...args: any[]) => Promise<any> };
+// The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.
+const Q = nodeQueries as unknown as { findNodes: (...args: any[]) => Promise<any> };
 let orgId: string, otherOrgId: string, userId: string, otherUserId: string, appId: string, agentId: string;
 let memories: Record<string, { id: string; urn: string }>;
 const queryText = 'orchard';
@@ -24,7 +24,7 @@ async function context(withUser: boolean): Promise<RunToolContext> {
   return { db, run, principal: runContext(db, run), log: vi.fn() };
 }
 async function call(c: RunToolContext, args: Record<string, unknown> = {}) {
-  return hadronFindNodes.execute(c, { query: queryText, ...args }) as Promise<{ hits: Hit[]; truncated?: true }>;
+  return amalitFindNodes.execute(c, { query: queryText, ...args }) as Promise<{ hits: Hit[]; truncated?: true }>;
 }
 async function node(memoryId: string, loc: string, extra: Record<string, unknown> = {}) {
   return db.node.create({ data: { id: generateId(), memoryId, loc, name: `orchard ${loc}`, content: 'orchard body', ...extra } });
@@ -89,12 +89,13 @@ describe('#632 real principal access matrix', () => {
       expect(actual.hits.map(h => h.urn)).toContain(emitNodeUrnV2(memories.mine.urn, 'mine'));
       const broad = await Q.findNodes({}, { query: queryText, mode: 'keyword', limit: 30 }, c.principal);
       expect(broad.hits.some((h: any) => h.node.memoryId === memories.subscribed.id)).toBe(true);
-      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(true);
+      // #470: a broad search leaves out a PUBLIC memory the caller has no tie to (a subscription is a tie).
+      expect(broad.hits.some((h: any) => h.node.memoryId === memories['foreign-public'].id)).toBe(false);
     } else {
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories['org-only'].urn, 'org-only'));
       expect(actual.hits.map(h => h.urn)).not.toContain(emitNodeUrnV2(memories.attached.urn, 'attached')); // an item is a limit, never a grant (#1376)
     }
-    for (const hit of actual.hits) await expect(hadronReadNode.execute(c, { urn: hit.urn })).resolves.toHaveProperty('name');
+    for (const hit of actual.hits) await expect(amalitReadNode.execute(c, { urn: hit.urn })).resolves.toHaveProperty('name');
   });
 
   it.each(['missing', 'encrypted', 'subscribed', 'foreign-public', 'others', 'private-other', 'no-org', 'deleted'])('named %s scope is empty without an existence/error oracle', async label => {
@@ -151,7 +152,7 @@ describe('#632 adapter fences, inherited-base scoping and paging (shares the mod
   it('retains an owner’s readable memory even without org membership (no extra org-catalogue gate)', async () => {
     const c = await context(true);
     await db.orgMember.delete({ where: { organizationId_userId: { organizationId: orgId, userId } } });
-    await expect(hadronReadNode.execute(c, { urn: emitNodeUrnV2(memories.mine.urn, 'mine') })).resolves.toHaveProperty('name');
+    await expect(amalitReadNode.execute(c, { urn: emitNodeUrnV2(memories.mine.urn, 'mine') })).resolves.toHaveProperty('name');
     expect((await call(c, { memoryUrn: memories.mine.urn })).hits.map(h => h.urn)).toEqual([emitNodeUrnV2(memories.mine.urn, 'mine')]);
   });
 

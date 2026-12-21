@@ -4,7 +4,7 @@
  * Reads stay the reader's: this file pins that they did not move. A run has no case here, because it can't exist on a
  * personal App: see the last pin, and the trace on #3653 (6702873777).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -16,8 +16,6 @@ import { serveAgentBootPrompt } from '../servedBootPrompt.js';
 import { canReadMemory } from '../../../core/mcp/access-control.js';
 import { sessionScopedMemoryIds } from '../../lib/auth/sessionScopedMemoryIds.js';
 import { mintAppRun, RunLaunchDeniedError } from '../../jobs/appRuns.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const SENTINEL = 'SYNTHETIC ORG BRIEFING 3653';
 const mutation = resolvers.Mutation as any;
@@ -125,23 +123,27 @@ describe('chat serve', () => {
     return appKey(appId, session.id);
   };
 
-  it.each([['its session user', () => ownerId], ['an anonymous session', () => null]])(
-    'serves a session-bound App key with %s through startChat', async (_label, sessionUser) => {
-      await seedConversation();
-      const started = await mutation.startChat({}, { agentRef: agentId, scope: 'private' }, await keyInSession(sessionUser()));
-      expect(started.systemMessage).toContain(SENTINEL);
-    },
-  );
+  it('serves a session-bound App key with its session user through startChat', async () => {
+    await seedConversation();
+    const started = await mutation.startChat({}, { agentRef: agentId, scope: 'private' }, await keyInSession(ownerId));
+    expect(started.systemMessage).toContain(SENTINEL);
+  });
 
-  // A chat needs a target memory, which only a session gives a key. So a key with no session passes the gate here and
-  // stops where it stops on any install: no more than on an ordinary one, and no longer as an unknown Agent.
-  it('stops a key with no session at the target memory, the same as an ordinary install', async () => {
+  // A user-owned App refuses a start with no acting user (hadron-internal#101).
+  it('refuses a session-bound App key with no session user through startChat', async () => {
+    await seedConversation();
+    await expect(mutation.startChat({}, { agentRef: agentId, scope: 'private' }, await keyInSession(null)))
+      .rejects.toMatchObject({ extensions: { code: 'BAD_USER_INPUT' } });
+  });
+
+  // A key with no session passes the gate here and is stopped after it, never as an unknown Agent (hadron-internal#101).
+  it('stops a key with no session after the gate: an organization install at the target memory, a user-owned App typed', async () => {
     await seedConversation();
     const ordinaryAppId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'Ordinary', urn: 'publisher3653.test:ordinary' } })).id;
     await db.appAgent.create({ data: { appId: ordinaryAppId, agentId } });
     const answer = (ctx: Context) => mutation.startChat({}, { agentRef: agentId, scope: 'private' }, ctx).catch((error: Error) => error.message);
     expect(await answer(appKey(ordinaryAppId))).toBe('No target memory available for this chat');
-    expect(await answer(appKey())).toBe('No target memory available for this chat');
+    expect(await answer(appKey())).toBe('A user-owned App has no anonymous chats; pass userId for a user of this App.');
   });
 
   it('admits a pure App key at the gate and at the serve', async () => {

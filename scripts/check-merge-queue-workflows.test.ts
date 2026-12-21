@@ -40,7 +40,8 @@ const DECISIONS: Record<string, Decision> = {
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
   'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
-  'module-boundaries.yml': { queue: true, why: 'advisory in the queue (not required yet): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree. Making it required is a ruleset change (ruled for the day the team resumes) and then it also belongs in REQUIRED below' },
+  'module-boundaries.yml': { queue: true, why: 'REQUIRED (#6868): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree; about a minute' },
+  'db-ops-budget.yml': { queue: true, why: 'advisory in the queue (not required): the database operations of the most common requests may only fall (#7101, scripts/dbops/dbops-baseline.tsv), so two PRs that each hold are judged together on the merged tree; unfiltered, about 3 minutes beside the shards. Making it required is a ruleset change, the project lead\'s decision, and then it also belongs in REQUIRED below' },
   'restore-private-cluster.yml': {
     queue: false,
     why: 'NOT in the queue: advisory (the queue would not wait on it), and a queue run adds nothing a PR-head run does not already show. It installs PostgreSQL 16 and 17 server binaries with sudo apt and runs a private-cluster suite; it has no event-specific logic, so it could be added later, but the queue surface is kept to what gates a merge or has caught a clash.',
@@ -55,6 +56,7 @@ const DECISIONS: Record<string, Decision> = {
     queue: false,
     why: 'NOT in the queue yet: its base logic is event-specific. On a non-pull_request event it compares with HEAD^ and looks up the MERGED PR\'s labels by commit SHA to learn whether baseline growth was approved; a queue commit has no associated PR, so a growth the change manager approved by label would fail in the queue. It needs a merge_group branch of its own (the queue\'s base_sha, and a label source), not a one-line trigger.',
   },
+  'graphql-breaking-report.yml': { queue: false, why: 'PR-only advisory summary; a merge-group has no PR to report to' },
   'graphql-sdl-parse.yml': {
     queue: false,
     why: 'NOT in the queue yet: its citation gate resolves the base from github.base_ref, which is empty on merge_group, then falls through to github.event.before (also empty) and HEAD~1. It checks out full history, so HEAD~1 is READABLE on a queue commit, but what it POINTS AT depends on how GitHub builds the merge-group branch (for a group of several entries it may be the previous entry rather than main), so the gate could silently check only part of the change. The file itself says a wrong base is silent. It needs github.event.merge_group.base_sha and a test for it first.',
@@ -72,6 +74,7 @@ const REQUIRED: Record<string, string> = {
   'no-agent-specific-code.yml': 'no-agent-specific-code',
   'no-station-refs.yml': 'no-station-refs',
   'urn-rename-aliased.yml': 'urn-rename-aliased',
+  'module-boundaries.yml': 'module-boundaries',
 };
 
 type Doc = { on?: unknown; true?: unknown; jobs?: Record<string, { name?: string }> };
@@ -205,6 +208,20 @@ describe('merge queue workflow contract (#4819)', () => {
     }
   });
 
+  // The two prose lists of the required checks (AGENTS.md, which CLAUDE.md imports, and the merge-queue guide) are
+  // read by every agent before a merge; they drifted from this table once already (#6868 found both still at five).
+  // The span from the opening words to the ruleset phrase is read; every backticked word in it counts as a check name,
+  // so put no other backticked text (a file name, a command) inside that span.
+  it.each([
+    ['AGENTS.md', /Required checks: ([\s\S]*?)the live ruleset/],
+    ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)read the live ruleset/],
+  ])('%s lists exactly the required checks of REQUIRED', (doc, re) => {
+    const m = readFileSync(join(process.cwd(), doc), 'utf8').match(re);
+    expect(m, `${doc}: no match for ${re}: the required-checks sentence, its opening words or its ruleset phrase changed`).not.toBeNull();
+    const listed = [...(m as RegExpMatchArray)[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]).sort();
+    expect(listed, `${doc}: mirror REQUIRED`).toEqual(Object.values(REQUIRED).sort());
+  });
+
   it('tsc runs on pull_request, merge_group and push to main', () => {
     const t = triggers(load('tsc.yml'));
     expect(Object.keys(t).sort()).toEqual(['merge_group', 'pull_request', 'push']);
@@ -240,7 +257,7 @@ it('related shard keeps the full shard watchdog limits and worker settings', () 
   expect(full['timeout-minutes']).toBe(45);
   expect(full.env.WATCHDOG_MINUTES).toBe('40');
   expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
-  for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
+  for (const key of ['AMALIT_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
   expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');
   expect(readFileSync('scripts/ci/run-related-tests.mjs', 'utf8')).toContain('scripts/ci/vitest-watchdog.sh');
 });

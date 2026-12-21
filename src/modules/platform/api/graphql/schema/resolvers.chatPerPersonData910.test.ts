@@ -15,17 +15,10 @@ import { compileTemplate } from '../../../../core/lib/includes/template.js';
 import { buildPrismaMemoryLayer } from '../../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { computeRevisionStateHash } from '../../../../core/lib/nodeRevisionSnapshot.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-import { drainNodeUsage } from '../../../../analytics/lib/usageRecorder.js';
+import { drainNodeUsage } from '../../../../../shared/lib/pendingUsageWrites.js';
 import { parseDataKey } from '../../../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey, isAuthenticatedDataEnvelope } from '../../../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let org: { id: string; urn: string };
 let alice: { id: string };

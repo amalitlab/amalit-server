@@ -14,10 +14,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
+import { requestHostKeyUseStorage } from '../../shared/lib/requestHostKeyUse.js';
 import { coreNeeds, type KeyCallUse } from '../../modules/core/needs.js';
 import { recordedCallByKey, countListOrOne } from '../../modules/core/lib/keyCallUse.js';
 import { recordedKeyRead, type Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { signingFieldReadCall, signingReadCall, signingWriteCall } from '../../modules/core/api/graphql/schema/signingKeyUse5815.js';
+import { settleSigningFieldUse, signingFieldReadCall, signingReadCall, signingWriteCall } from '../../modules/core/api/graphql/schema/signingKeyUse5815.js';
 import { recordedKeyCall, countListOrOne as teamCountListOrOne } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { provideCoreNeeds } from '../hooks.js';
 
@@ -106,8 +107,12 @@ describe('at the doors', () => {
     await expect(signingWriteCall(keyCtx(), async () => 'w')).resolves.toBe('w');
     await expect(signingReadCall(keyCtx(), async () => ['r'])).resolves.toEqual(['r']);
     const operation = keyCtx();
-    await signingFieldReadCall(operation, async () => 'f');
-    await signingFieldReadCall(operation, async () => 'f');
+    // #7045: a field parks only inside a request whose settlement will write it.
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, async () => {
+      await signingFieldReadCall(operation, async () => 'f');
+      await signingFieldReadCall(operation, async () => 'f');
+      await settleSigningFieldUse(operation); // #6147: a field parks its outcome; the operation's end hands the slot its one call
+    });
     expect(seen.map((s) => [s.use, s.caller])).toEqual([['signing', key], ['read', key], ['read', key]]);
     expect(seen[1].countOf).toBe(countListOrOne);
     expect((seen[0].countOf as (a: unknown) => unknown)('w')).toBeNull();

@@ -28,7 +28,7 @@ import {
   type Context,
 } from '../../api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedMemoryTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { canReadMemory } from '../../mcp/access-control.js';
+import { canReadMemory, EXPLICIT_REF } from '../../mcp/access-control.js';
 import { AssetUploadError } from '../../controller/operations/beginAssetUpload.js';
 import { logAssetEvent } from './audit.js';
 import { unauthenticatedError } from '../../../../shared/lib/refusals.js';
@@ -116,13 +116,18 @@ async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Pr
     case 'personal':
     case 'private':
       // cor:acl:010:02 — strictly the owner; a platform admin never gets it. The owner must also pass
-      // the memory read gate's App fold (008 isolation, #1719 R5a): ownership alone must not let a
-      // caller pinned to App A publish an asset in its owner's App B memory (Rico's P1 on #2287).
+      // the memory read gate (008 isolation, #1719 R5a), judged as an explicit reference: the decision is
+      // always about one asset the call names (cor:acl:020:01). #6413 (cor:dmo:060:15; settled reading
+      // https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766): so the owner
+      // calling as themselves (`directMemoryOwner`: a sign-in or user key, no bound or refused session, no
+      // impersonation, run or App key) switches it whichever App is selected, as D-2026-12-01-R1 reaches every
+      // memory they own. Every other principal keeps the selected App's fold (Rico's P1 on #2287).
       if (memory.userId !== ctx.userId) return false;
       return canReadMemory(
         ctx.db,
         projectAuthContext(ctx),
         memory.id,
+        EXPLICIT_REF,
       );
     case 'knowledge':
     case 'group': {
@@ -247,10 +252,13 @@ export async function setAssetPublicLink(
   if (!observed || observed.deletedAt) throw notFound();
   // A manager who cannot read the memory's content (an org ADMIN over a group they are not in,
   // cor:dmo:060:15's table) still manages it; anyone else who cannot read gets the missing-asset answer.
+  // `assetRef` is the caller's explicit reference to the asset's memory (cor:acl:020:01, #6413), so the
+  // read is judged as one: it agrees with the owner arm of the admission above.
   const readsMemory = (db: Context['db']) => canReadMemory(
     db,
     projectAuthContext(ctx),
     seen.memoryId!,
+    EXPLICIT_REF,
   );
   // #90: a holding's link may be switched OFF (never ON) by an organisation or platform admin; that act needs no read of the asset or
   // the memory, and its result is redacted. Every other caller keeps the refusal of the admission above.

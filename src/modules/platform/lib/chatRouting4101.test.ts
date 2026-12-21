@@ -15,7 +15,7 @@ const snapshot = (kind: 'absent' | 'false' | 'non_boolean', decisions = 1, rules
   skippedRules: { absent: 0, false: 0, non_boolean: 0, [kind]: rules },
 });
 beforeEach(async () => {
-  vi.resetModules(); vi.stubEnv('HADRON_CHAT_ON_COMPLETE_SKIP_METRICS', 'true'); now = 1000;
+  vi.resetModules(); vi.stubEnv('AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS', 'true'); now = 1000;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   info = vi.spyOn(console, 'info').mockImplementation(() => {});
   route = (await import('./chatRouting.js')).decideChatRouting;
@@ -30,7 +30,7 @@ describe('#4101 skipped on_complete observability', () => {
     expect(info.mock.calls.flat().join('')).not.toMatch(/PRIVATE|private-/);
   });
   it('defaults off and records no warning/error for a normal incomplete turn', async () => {
-    vi.stubEnv('HADRON_CHAT_ON_COMPLETE_SKIP_METRICS', '');
+    vi.stubEnv('AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS', '');
     const warn = vi.spyOn(console, 'warn'), error = vi.spyOn(console, 'error');
     await decide(); expect(info).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled();
   });
@@ -39,15 +39,15 @@ describe('#4101 skipped on_complete observability', () => {
   it.each([
     ['unset', undefined], ['1', '1'], ['yes', 'yes'], ['TRUE', 'TRUE'], ['false', 'false'], ['leading space', ' true'], ['trailing space', 'true '],
   ] as const)('stays off when the switch is %s: routing unchanged, nothing logged', async (_label, value) => {
-    vi.stubEnv('HADRON_CHAT_ON_COMPLETE_SKIP_METRICS', value as string);
-    if (value === undefined) delete process.env.HADRON_CHAT_ON_COMPLETE_SKIP_METRICS;
+    vi.stubEnv('AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS', value as string);
+    if (value === undefined) delete process.env.AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS;
     const warn = vi.spyOn(console, 'warn'), error = vi.spyOn(console, 'error');
     const result = await decide(false, [rule('one'), rule('two')]);
     expect(result.result.conversationHandoff).toBeNull();
     expect(info).not.toHaveBeenCalled(); expect(warn).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled();
   });
   it('the exact lowercase `true` is the one spelling that turns it on (the positive control for the rows above)', async () => {
-    vi.stubEnv('HADRON_CHAT_ON_COMPLETE_SKIP_METRICS', 'true');
+    vi.stubEnv('AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS', 'true');
     await decide(false, [rule('one'), rule('two')]);
     expect(info).toHaveBeenCalledExactlyOnceWith(JSON.stringify(snapshot('false', 1, 2)));
   });

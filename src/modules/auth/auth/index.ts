@@ -1,4 +1,4 @@
-export { signJwt, type HadronJwtPayload } from './jwt.js';
+export { signJwt, type AmalitJwtPayload } from './jwt.js';
 export { verifyAuthenticatedJwt, SignInNotLive } from './signIn.js';
 export {
   buildAuthUrl,

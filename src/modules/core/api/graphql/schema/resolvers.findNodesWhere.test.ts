@@ -4,15 +4,11 @@
  * (keyword) path, scope intersection, the datetime guard end-to-end, and the
  * BAD_USER_INPUT surfaces (malformed tree; where + vector/hybrid).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-where' });
@@ -26,7 +22,7 @@ const locs = (res: any): string[] => res.hits.map((h: any) => h.node.loc).sort()
 
 beforeEach(async () => {
   await cleanDb(db);
-  const made = await createDbOrgAndGraph(db, { orgName: 'nww-org', graphName: 'nww/graph' });
+  const made = await createDbOrgAndGraph(db, { orgName: 'nww-org', graphName: 'nww/graph', visibility: 'ORGANIZATION' });
   graph = made.graph;
   await mkNode({ loc: 'insight.a', name: 'Letta memory insight', properties: { sourceKind: 'substack', extractedAt: '2026-07-10T00:00:00Z' } });
   await mkNode({ loc: 'insight.b', name: 'Reddit memory insight', properties: { sourceKind: 'reddit', extractedAt: '2026-06-01T00:00:00Z' } });
@@ -57,7 +53,7 @@ describe('findNodes where — no-query browse', () => {
   });
 
   it('intersects the predicate with the memoryIds scope', async () => {
-    const other = await createDbOrgAndGraph(db, { orgName: 'other-org', graphName: 'other/graph' });
+    const other = await createDbOrgAndGraph(db, { orgName: 'other-org', graphName: 'other/graph', visibility: 'ORGANIZATION' });
     await db.node.create({
       data: { id: generateId(), memoryId: other.graph.id, loc: 'x', name: 'x', properties: { sourceKind: 'substack' } } as any,
     });

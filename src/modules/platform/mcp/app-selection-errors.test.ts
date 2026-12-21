@@ -50,7 +50,7 @@ describe('appSelectionError envelope builder (spec 026 §T008)', () => {
   it('preserves the literal "multiple_apps_resolved" token in the un-engaged-fallthrough envelope', () => {
     const e = appSelectionError(
       APP_SELECTION_ERROR_CODES.MULTIPLE_APPS_RESOLVED,
-      'User has more than one Hadron App; this MCP client does not support App selection.',
+      'User has more than one Amalit App; this MCP client does not support App selection.',
     );
     expect(e.content[0].text).toMatch(/^\[multiple_apps_resolved\]/);
     expect(e.content[0].text).toContain('multiple_apps_resolved');

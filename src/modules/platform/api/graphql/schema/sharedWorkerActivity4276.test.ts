@@ -10,10 +10,10 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
-import { loadAppWorkerActivity, loadWorkersActivity, withSharedWorkerActivity } from './resolvers.worker.js';
+import { loadAppWorkerActivity } from './resolvers.worker.js';
+import { loadWorkersActivity, withSharedWorkerActivity } from '../../../lib/workerActivity.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -32,7 +32,7 @@ let zed: string;
 const now = new Date();
 const later = new Date(now.getTime() + 60_000);
 
-const read = (c: unknown, ids: string[], at = now) => loadWorkersActivity({ db: c } as unknown as Context, ids, at);
+const read = (c: unknown, ids: string[], at = now) => loadWorkersActivity(c as Parameters<typeof loadWorkersActivity>[0], ids, at);
 /** One transaction on the traced client; the fold count starts at zero inside it. */
 // The extended client's transaction is a TransactionClient at runtime; its static type is the extension's.
 const inTx = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>

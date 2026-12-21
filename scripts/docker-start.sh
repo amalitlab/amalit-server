@@ -10,6 +10,16 @@ if [ -z "${MIGRATE_DATABASE_URL:-}" ]; then
   echo 'db.runtime_role.owner_serving: MIGRATE_DATABASE_URL unset; legacy single-role boot' >&2
 fi
 migration_url=${MIGRATE_DATABASE_URL:-$DATABASE_URL}
+# #7157: a production deploy without its own addresses (#7110) must not apply its schema changes and only then refuse to
+# start, so the server's own check runs first (it asks for nothing outside production). Its message names the missing variables and never a value.
+if [ "${NODE_ENV:-}" = production ]; then
+  if ! address_check=$(node --import tsx -e "import('./src/shared/lib/ownAddresses.ts').then((m) => m.assertProductionAddresses())" 2>&1); then
+    echo 'db.boot.addresses_missing: no migration ran' >&2
+    # Anything but the address refusal (a broken toolchain) is shown whole: it carries no value of ours.
+    printf '%s\n' "$address_check" | grep 'not set:' >&2 || printf '%s\n' "$address_check" >&2
+    exit 1
+  fi
+fi
 # Do not pass the owner credential to the serving process as a second env var.
 unset MIGRATE_DATABASE_URL
 
@@ -46,7 +56,7 @@ run_setup db.runtime_role.generate_failed "$DATABASE_URL" pnpm prisma generate |
 # rolled back, say so once, and serve the schema that exists; the next boot tries
 # it again. Any other failure, or one we cannot classify, still stops boot.
 # Never inherit a refusal list from outside: only this boot's own refusals reach the server.
-unset HADRON_MIGRATIONS_REFUSED
+unset AMALIT_MIGRATIONS_REFUSED HADRON_MIGRATIONS_REFUSED
 refused_file=$(mktemp "${TMPDIR:-/tmp}/hadron-refused.XXXXXX")
 failed_file=$(mktemp "${TMPDIR:-/tmp}/hadron-failed.XXXXXX")
 trap 'rm -f "$startup_log" "$refused_file" "$failed_file"' EXIT
@@ -85,8 +95,8 @@ while ! run_setup db.runtime_role.migrate_failed "$migration_url" pnpm prisma mi
     # P3018: the refusal just happened in THIS deploy, so say so (once per migration per boot).
     # P3009 is a failure an earlier boot left: clear it silently and try the migration again below.
     if [ "$failed_code" = P3018 ]; then
-      HADRON_MIGRATIONS_REFUSED="${HADRON_MIGRATIONS_REFUSED:+$HADRON_MIGRATIONS_REFUSED }$refused_name"
-      export HADRON_MIGRATIONS_REFUSED
+      AMALIT_MIGRATIONS_REFUSED="${AMALIT_MIGRATIONS_REFUSED:+$AMALIT_MIGRATIONS_REFUSED }$refused_name"
+      export AMALIT_MIGRATIONS_REFUSED
       echo "db.migration.refused_preflight migration=$refused_name action=rolled_back_and_serving_existing_schema: later migrations were not applied; fix the data it reported, the next boot retries" >&2
     fi
   done
@@ -105,6 +115,24 @@ fi
 rm -f "$startup_log" "$refused_file" "$failed_file"
 trap - EXIT INT TERM HUP QUIT
 unset migration_url setup_url startup_log startup_umask refused_file failed_file
+# Epic #7095: run the server, and none of the steps above, on jemalloc: musl's allocator doubles the CPU of Prisma's engine
+# threads. SERVER_ALLOCATOR=system (a restart, no rebuild) goes back to musl's. A missing library never stops boot.
+server_allocator=jemalloc
+case ${SERVER_ALLOCATOR:-} in
+  ''|jemalloc) ;;
+  system) server_allocator=system ;;
+  *) echo 'server.allocator.unknown_value: SERVER_ALLOCATOR takes jemalloc or system; using jemalloc' >&2 ;;
+esac
+if [ "$server_allocator" = jemalloc ] && [ ! -r /usr/lib/libjemalloc.so.2 ]; then
+  echo 'server.allocator.jemalloc_missing: /usr/lib/libjemalloc.so.2 is not readable; using the system allocator' >&2
+  server_allocator=system
+fi
+echo "server.allocator=$server_allocator"
+if [ "$server_allocator" = jemalloc ]; then
+  LD_PRELOAD=/usr/lib/libjemalloc.so.2
+  export LD_PRELOAD
+fi
+unset server_allocator
 # #3021: exec node itself, not `pnpm tsx`. Under the pnpm and tsx CLI wrappers a SIGTERM ended the whole
 # container in about 0.36 s (exit 143) and src/composition/index.ts's graceful path (stopping drain window, request drain,
 # disconnect) never ran; `node --import tsx` leaves node as PID 1 to handle the signal itself.

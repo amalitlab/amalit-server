@@ -15,10 +15,25 @@ import { validateLoc } from '../../../../modules/core/lib/validateLoc.js';
 import { nodeUrnRoundTrips } from '../../../../shared/lib/urnEmit.js';
 import { syncGraphFromGithub, type MemoryWithOrg } from './syncGraphFromGithub.js';
 
-vi.mock('child_process', () => ({ execFile: vi.fn((...args: unknown[]) => {
-  // rev-list --count answers 0: nothing unpublished (#2308).
-  (args.at(-1) as Function)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
-}) }));
+vi.mock('child_process', async () => {
+  const { EventEmitter } = await import('node:events');
+  const { PassThrough } = await import('node:stream');
+  const execFile = vi.fn((...args: unknown[]) => {
+    // rev-list --count answers 0: nothing unpublished (#2308).
+    (args.at(-1) as Function)(null, { stdout: (args[1] as string[]).includes('rev-list') ? '0\n' : '', stderr: '' });
+  });
+  return { execFile, spawn: (file: string, argv: string[], options: object) => {
+      const child = new EventEmitter() as InstanceType<typeof EventEmitter> & { stdout: InstanceType<typeof PassThrough>; stderr: InstanceType<typeof PassThrough>; kill: () => boolean };
+      child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.kill = () => { queueMicrotask(() => child.emit('close', null, 'SIGKILL')); return true; };
+      queueMicrotask(() => execFile(file, argv, options, (error: Error | null, output: { stdout: string; stderr: string }) => {
+        if (error) child.emit('error', error);
+        else { child.stdout.end(output.stdout); child.stderr.end(output.stderr); }
+        child.emit('close', error ? 1 : 0, null);
+      }));
+      return child;
+    } };
+});
 vi.mock('./githubApp.js', () => ({
   getInstallationToken: vi.fn(async () => 'fake-token'),
   toHttpsUrl: vi.fn((source: string) => source),
@@ -70,6 +85,16 @@ describe('#1228 root README', () => {
     expect(await db.edge.findUniqueOrThrow({ where: { id: edge.id } })).toMatchObject({ sourceId: child.id, targetId: root.id, loc: deriveEdgeLoc('child', 'uses', 'root-memory') });
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await db.node.count({ where: { memoryId: graph.id, loc: 'root-memory' } })).toBe(1);
+  });
+  it('#721: a re-typed derived label-less edge rekeys to its current type\'s loc; an authored label-less loc is left alone', async () => {
+    const root = await legacyRoot();
+    const child = await db.node.create({ data: { memoryId: graph.id, loc: 'child', name: 'Child' } });
+    const derived = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:mentions:', name: null, type: 'cites', locAuthored: false } });
+    const authored = await db.edge.create({ data: { memoryId: graph.id, sourceId: child.id, targetId: root.id, loc: 'child:kept:', name: null, type: 'cites', locAuthored: true } });
+    readme();
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect((await db.edge.findUniqueOrThrow({ where: { id: derived.id } })).loc).toBe(deriveEdgeLoc('child', null, 'root-memory', 'cites'));
+    expect((await db.edge.findUniqueOrThrow({ where: { id: authored.id } })).loc).toBe('child:kept:');
   });
   it('#4583: a migrated edge and its runtime twin (both spellings of a non-BMP name) each keep their own spelling when the root moves', async () => {
     // The root's loc changes from '' to the memory slug, so both derived locs are re-derived. If both went to the SAME

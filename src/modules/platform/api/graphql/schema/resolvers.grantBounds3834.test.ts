@@ -12,7 +12,6 @@ import { dropTestActions, insertGrant, seedReadableNodes, seedWorld, type World 
 import { grantTermsBytes, grantTermsHash } from '../../../lib/grants/terms.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 let http: Server, base: string, w: World, sessionId: string, key: string;
 let pubNodes: string[]; // #4067: nodes the requester can read

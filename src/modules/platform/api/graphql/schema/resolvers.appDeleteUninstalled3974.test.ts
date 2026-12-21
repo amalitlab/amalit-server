@@ -2,14 +2,12 @@
  * #3974 — deleteApp admits an authorized caller on an UNINSTALLED App named by id (cor:dmo:050:21, Uninstalled → Deleted while uninstalled).
  * Red on main: the app anchor's liveness re-read in withAuthorizedTx refuses an uninstalled row, so the caller the gate admits is refused last.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });

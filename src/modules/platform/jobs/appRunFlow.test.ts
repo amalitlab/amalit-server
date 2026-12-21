@@ -25,16 +25,10 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 import { mintAppRun, executeAppRun, type RunExecutionDeps } from './appRuns.js';
 import { makeProdRunDeps, runContext } from './appRunDeps.js';
-import { resolveRunTools, hadronCreateNode, hadronUpdateNode, hadronReadNode } from '../../../composition/lib/runner/tools/index.js';
+import { resolveRunTools, amalitCreateNode, amalitUpdateNode, amalitReadNode } from '../../../composition/lib/runner/tools/index.js';
 import { ToolDeniedError } from '../lib/llm/index.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
 import { splitNodeUrn } from '../../../shared/lib/urn.js';
@@ -461,14 +455,14 @@ describe('3-node flow through production deps (§10)', () => {
     const toolCtx = { log: vi.fn(), db, run: r, principal: runContext(db, r) };
     const urn = `${ORG_URN}::flowmem::notes:standup`;
 
-    await hadronCreateNode.execute(toolCtx, {
+    await amalitCreateNode.execute(toolCtx, {
       urn, name: 'Standup note', content: 'first', data: { a: 1, b: 2 }, nodeType: 'info', seq: 7, // #2987: record + seq is refused outside a Channel
     });
     // Create on an occupied loc must point authors at update, not clobber.
-    await expect(hadronCreateNode.execute(toolCtx, { urn, name: 'again' })).rejects.toThrow(/already exists/);
+    await expect(amalitCreateNode.execute(toolCtx, { urn, name: 'again' })).rejects.toThrow(/already exists/);
 
     // Shallow data merge: patch wins, unmentioned keys survive, name preserved.
-    await hadronUpdateNode.execute(toolCtx, { urn, content: 'second', data: { b: 9 } });
+    await amalitUpdateNode.execute(toolCtx, { urn, content: 'second', data: { b: 9 } });
     const node = await db.node.findUniqueOrThrow({
       where: { loc_memoryId: { loc: 'notes:standup', memoryId } },
     });
@@ -478,7 +472,7 @@ describe('3-node flow through production deps (§10)', () => {
     expect(node.seq).toBe(7);
 
     // Read round-trips under the principal.
-    const read = (await hadronReadNode.execute(toolCtx, { urn })) as { content: string };
+    const read = (await amalitReadNode.execute(toolCtx, { urn })) as { content: string };
     expect(read.content).toBe('second');
 
     // Class gates (D-2026-07-04-C): the run has NO on-behalf-of user, so a
@@ -493,7 +487,7 @@ describe('3-node flow through production deps (§10)', () => {
       },
     });
     await expect(
-      hadronCreateNode.execute(toolCtx, { urn: `${ORG_URN}::diary::notes:x`, name: 'x' }),
+      amalitCreateNode.execute(toolCtx, { urn: `${ORG_URN}::diary::notes:x`, name: 'x' }),
     ).rejects.toThrow();
 
     // Encrypted memories are denied on every tool touch, read included.
@@ -504,7 +498,7 @@ describe('3-node flow through production deps (§10)', () => {
       },
     });
     await expect(
-      hadronReadNode.execute(toolCtx, { urn: `${ORG_URN}::vault2::notes:x` }),
+      amalitReadNode.execute(toolCtx, { urn: `${ORG_URN}::vault2::notes:x` }),
     ).rejects.toThrow(/encrypted/);
   });
 

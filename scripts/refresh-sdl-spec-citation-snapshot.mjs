@@ -10,7 +10,7 @@
  *     node scripts/refresh-sdl-spec-citation-snapshot.mjs          # rewrite the file
  *     node scripts/refresh-sdl-spec-citation-snapshot.mjs --check  # compare, write nothing
  *
- * Needs the `hadron` CLI, logged in with a token that can read
+ * Needs the `amalit` CLI, logged in with a token that can read
  * `hadronmemory.com:specs`. Run it when the check says a citation "names no
  * written spec" and the rule has since been written, and in any PR that cites
  * a rule newer than the snapshot. Commit the rewritten file, and name the
@@ -18,9 +18,9 @@
  *
  * ## What goes in
  *
- * Every node `hadron spec list` returns whose loc is a whole citation
+ * Every node `amalit spec list` returns whose loc is a whole citation
  * (`cor:<module>:<feature>:<rule>…`), EXCEPT the placeholders
- * `hadron spec describe` reports (reserved citations: a status the server sets; the corpus rules ABOUT them, `cor:spc:020:06` and `:11`, are written specs and stay in): a reserved citation
+ * `amalit spec describe` reports (reserved citations: a status the server sets; the corpus rules ABOUT them, `cor:spc:020:06` and `:11`, are written specs and stay in): a reserved citation
  * is not a written spec and must fail like a missing one. Superseded nodes stay
  * in (they are written). If either command fails, or `describe` does not carry
  * a `placeholders` list, this script FAILS and leaves the file alone: an
@@ -39,8 +39,8 @@ export const SNAPSHOT_FILE = join(HERE, 'sdl-spec-citations-snapshot.txt');
 export { SPECS_MEMORY };
 
 /**
- * Build the snapshot text from `hadron spec list --json` (an array) and
- * `hadron spec describe --json` (an object with `placeholders`). `today` is the
+ * Build the snapshot text from `amalit spec list --json` (an array) and
+ * `amalit spec describe --json` (an object with `placeholders`). `today` is the
  * run date, `YYYY-MM-DD`. Pure: the tests drive it with fixtures.
  */
 export function buildSnapshot(list, describe, today) {
@@ -57,19 +57,19 @@ export function buildSnapshot(list, describe, today) {
   const newest = list.map((n) => n?.updatedAt).filter(Boolean).sort().at(-1) ?? 'unknown';
   return [
     `# Written spec citations in ${SPECS_MEMORY}: what scripts/check-sdl-spec-citations.mjs checks SDL citations against (#4508).`,
-    `# Source: hadron spec list + describe, run ${today}; newest node updatedAt ${newest}; ${citations.length} citations; ${placeholders.size} placeholder(s) excluded.`,
-    '# GENERATED. Do not edit by hand: node scripts/refresh-sdl-spec-citation-snapshot.mjs (needs the hadron CLI and a token).',
+    `# Source: amalit spec list + describe, run ${today}; newest node updatedAt ${newest}; ${citations.length} citations; ${placeholders.size} placeholder(s) excluded.`,
+    '# GENERATED. Do not edit by hand: node scripts/refresh-sdl-spec-citation-snapshot.mjs (needs the amalit CLI and a token).',
     ...citations,
     '',
   ].join('\n');
 }
 
-function hadronJson(...args) {
+function amalitJson(...args) {
   try {
-    return JSON.parse(execFileSync('hadron', ['spec', ...args, '-m', SPECS_MEMORY, '--json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
+    return JSON.parse(execFileSync('amalit', ['spec', ...args, '-m', SPECS_MEMORY, '--json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
   } catch (e) {
     if (e?.code === 'ENOENT') {
-      throw new Error('the `hadron` CLI is not on PATH. Install it and log in with a token that can read ' + SPECS_MEMORY + ', then run this again.');
+      throw new Error('the `amalit` CLI is not on PATH. Install it and log in with a token that can read ' + SPECS_MEMORY + ', then run this again.');
     }
     throw e;
   }
@@ -90,7 +90,7 @@ function main() {
   }
   let text;
   try {
-    text = buildSnapshot(hadronJson('list'), hadronJson('describe'), new Date().toISOString().slice(0, 10));
+    text = buildSnapshot(amalitJson('list'), amalitJson('describe'), new Date().toISOString().slice(0, 10));
   } catch (e) {
     console.error(`✗ ${String(e?.message ?? e).split('\n')[0]}`);
     process.exit(1);

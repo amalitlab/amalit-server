@@ -61,7 +61,7 @@ export type AppResolution =
   | { kind: 'multi-app' };
 
 /**
- * Returns the **active** Hadron Apps the given user has access to via
+ * Returns the **active** Amalit Apps the given user has access to via
  * AppMember rows. Order is by `createdAt` ascending (deterministic
  * but not load-bearing — the caller cares about cardinality).
  *

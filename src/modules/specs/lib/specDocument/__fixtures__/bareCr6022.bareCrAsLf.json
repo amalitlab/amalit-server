@@ -10,29 +10,9 @@
   "count": 8000,
   "maxLen": 8,
   "bodies": 24000,
-  "fixedPairs": 668,
-  "newOverEscapes": 63,
+  "fixedPairs": 670,
+  "newOverEscapes": 64,
   "regressions": [
-    {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "commonmark.js",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "markdown-it",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "marked",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
-      "body": "<style></script>\r<?<![CDATA[<div/<?></<style><script>",
-      "reader": "marked",
-      "lfTwin": "<style></script>\n<?<![CDATA[<div/<?></<style><script>"
-    },
     {
       "body": "=\r<div/\r<![CDATA[```](/>",
       "reader": "commonmark.js",
@@ -64,31 +44,6 @@
       "lfTwin": "\n<!x<!<script><?><plaintext><b>\n    <!--"
     },
     {
-      "body": "</script>\r<?><?<script><div/<!x<!<textarea>",
-      "reader": "marked",
-      "lfTwin": "</script>\n<?><?<script><div/<!x<!<textarea>"
-    },
-    {
-      "body": "\r<??><template></<script>",
-      "reader": "marked",
-      "lfTwin": "\n<??><template></<script>"
-    },
-    {
-      "body": "</textarea><noscript>\r<?<?></<script>'\r\nx",
-      "reader": "marked",
-      "lfTwin": "</textarea><noscript>\n<?<?></<script>'\r\nx"
-    },
-    {
-      "body": "\r<?\r<!x?></b><!<style><a ",
-      "reader": "marked",
-      "lfTwin": "\n<?\n<!x?></b><!<style><a "
-    },
-    {
-      "body": "\r<![CDATA[</]]></<script>",
-      "reader": "marked",
-      "lfTwin": "\n<![CDATA[</]]></<script>"
-    },
-    {
       "body": "]]>\r<!x\r\n- <!<textarea><![CDATA[",
       "reader": "marked",
       "lfTwin": "]]>\n<!x\r\n- <!<textarea><![CDATA["
@@ -102,11 +57,6 @@
       "body": "</style></pre></<style><!<title>\r<script>\r<!x\n\n<xmp>",
       "reader": "marked",
       "lfTwin": "</style></pre></<style><!<title>\n<script>\n<!x\n\n<xmp>"
-    },
-    {
-      "body": " \r<?<?>x<plaintext><!<title>\n\n[",
-      "reader": "marked",
-      "lfTwin": " \n<?<?>x<plaintext><!<title>\n\n["
     },
     {
       "body": "=\r    </div></<style><p><!<script>\r<!x<!DOCTYPE html>",
@@ -144,11 +94,6 @@
       "lfTwin": "=\n<!x<!--<xmp></template><!-\n\n<?"
     },
     {
-      "body": "\n\n\r<?- <?><!<style>",
-      "reader": "marked",
-      "lfTwin": "\n\n\n<?- <?><!<style>"
-    },
-    {
       "body": "x--><!-[\r<?<!<template><!<style>",
       "reader": "commonmark.js",
       "lfTwin": "x--><!-[\n<?<!<template><!<style>"
@@ -157,16 +102,6 @@
       "body": "x--><!-[\r<?<!<template><!<style>",
       "reader": "markdown-it",
       "lfTwin": "x--><!-[\n<?<!<template><!<style>"
-    },
-    {
-      "body": "\r<![CDATA[<a ]]>- </template><!<title></style>~~~",
-      "reader": "marked",
-      "lfTwin": "\n<![CDATA[<a ]]>- </template><!<title></style>~~~"
-    },
-    {
-      "body": "<!<style>\r<?><!x\r    ]]></title><noscript>",
-      "reader": "marked",
-      "lfTwin": "<!<style>\n<?><!x\n    ]]></title><noscript>"
     },
     {
       "body": "\r\r<div/</style></xmp>- </<script>",
@@ -182,11 +117,6 @@
       "body": "\r\r<div/</style></xmp>- </<script>",
       "reader": "marked",
       "lfTwin": "\n\n<div/</style></xmp>- </<script>"
-    },
-    {
-      "body": "\r<??><!<textarea><style><?/><script>",
-      "reader": "marked",
-      "lfTwin": "\n<??><!<textarea><style><?/><script>"
     },
     {
       "body": "= \r    <!<script>'# <a ",
@@ -214,11 +144,6 @@
       "lfTwin": "<?><!<style></div>](<![CDATA[\n    <div/"
     },
     {
-      "body": "\r<script>\r<?></textarea></b></<script>\r<script>\r",
-      "reader": "marked",
-      "lfTwin": "\n<script>\n<?></textarea></b></<script>\n<script>\n"
-    },
-    {
       "body": "=\r<!x- \\</<script># <a </xmp>",
       "reader": "marked",
       "lfTwin": "=\n<!x- \\</<script># <a </xmp>"
@@ -227,16 +152,6 @@
       "body": "<?# \r<!x\r\n<title><!<script>",
       "reader": "marked",
       "lfTwin": "<?# \n<!x\r\n<title><!<script>"
-    },
-    {
-      "body": "</<script><!-> \r<??></b><!<script>",
-      "reader": "marked",
-      "lfTwin": "</<script><!-> \n<??></b><!<script>"
-    },
-    {
-      "body": "\r<?<?><title></<style><iframe></template>\\",
-      "reader": "marked",
-      "lfTwin": "\n<?<?><title></<style><iframe></template>\\"
     }
   ]
 }

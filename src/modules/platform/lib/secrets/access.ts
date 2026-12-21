@@ -1,20 +1,30 @@
 /** Shared App-secret reach and management gates (#3997, #3999; cor:sec:020:02). */
+import { Prisma } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
-import { managesApp } from '../auth/appManagement.js';
+import { managesApp, managesAppBatch } from '../auth/appManagement.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 type AppSecretRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 
-/** The App when it is live (not deleted, not uninstalled); null otherwise. */
+/**
+ * A live App: not deleted, not uninstalled, and its organization, when it has one, not deleted (cor:sec:020:02). The one
+ * statement of that rule for App secrets, in its two spellings (#4567): this filter and {@link liveAppSql}.
+ */
+const LIVE_APP: Prisma.AppWhereInput = {
+  deletedAt: null, uninstalledAt: null, OR: [{ organizationId: null }, { organization: { deletedAt: null } }],
+};
+
+/** {@link LIVE_APP} over the apps table aliased `alias`. `alias` is interpolated: pass a literal, never input. */
+export function liveAppSql(alias: string): Prisma.Sql {
+  const a = Prisma.raw(`"${alias.replace(/"/g, '')}"`);
+  return Prisma.sql`(${a}.deleted_at IS NULL AND ${a}.uninstalled_at IS NULL AND (${a}.organization_id IS NULL
+    OR EXISTS (SELECT 1 FROM organizations live_org WHERE live_org.id = ${a}.organization_id AND live_org.deleted_at IS NULL)))`;
+}
+
+/** The App when it is live ({@link LIVE_APP}); null otherwise. */
 export async function loadLiveApp(ctx: Context, appId: string): Promise<AppSecretRow | null> {
-  const app = await ctx.db.app.findUnique({
-    where: { id: appId },
-    select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
-  });
-  if (!app || app.deletedAt || app.uninstalledAt) return null;
-  if (app.organizationId && !(await ctx.db.organization.findFirst({ where: { id: app.organizationId, deletedAt: null }, select: { id: true } }))) return null;
-  return app;
+  return ctx.db.app.findFirst({ where: { id: appId, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
 }
 
 /**
@@ -40,7 +50,23 @@ export async function appManager(ctx: Context, appId: string): Promise<AppSecret
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app) return null;
-  return (await managesApp(ctx, app)) ? app : null;
+  return (await managesApp(ctx, app, 'secret')) ? app : null;
+}
+
+/**
+ * {@link appManager} for many Apps at once, judged per App: the live App rows the caller manages (#4567; the rows, for a
+ * caller that reads them next, #7312). For a read; a write keeps {@link appManager} under its held anchors.
+ */
+export async function managedApps(ctx: Context, appIds: string[]): Promise<AppSecretRow[]> {
+  if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
+  const apps = await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
+  const manages = await managesAppBatch(ctx, apps, 'secret');
+  return apps.filter((app) => manages.get(app.id) === true);
+}
+
+/** {@link managedApps}, as the ids. */
+export async function appsManaged(ctx: Context, appIds: string[]): Promise<Set<string>> {
+  return new Set((await managedApps(ctx, appIds)).map((app) => app.id));
 }
 
 /** The authority anchors an App secret write depends on: the App, and its organization when it has one. */

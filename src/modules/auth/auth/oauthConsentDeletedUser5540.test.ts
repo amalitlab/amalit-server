@@ -12,7 +12,7 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -20,6 +20,7 @@ import { signJwt } from './jwt.js';
 import { createSignIn } from './signIn.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 import { authorizeUrl as authorizeUrlOf, openConsent, type ConsentParams } from '../test/oauthConsentFixture.js';
+import { stubGitHubSignIn } from '../test/signInProviderEnv.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -62,6 +63,13 @@ const CASES: Array<{ name: string; roles: Roles; withSid: boolean }> = [
   { name: 'ADMIN, live sign-in', roles: ['ADMIN'], withSid: true },
   { name: 'BILLING-only, legacy cookie', roles: ['BILLING'], withSid: false },
 ];
+
+// #7191: "not signed in" shows as the sign-in bounce (302 to /auth/github) only where GitHub sign-in is configured;
+// the test env configures no provider, where the default is the email page (200). So this file configures GitHub.
+beforeEach(() => {
+  stubGitHubSignIn();
+});
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#5540 OAuth consent: a soft-deleted user is not signed in', () => {
   it.each(CASES)('authorize GET answers the anonymous sign-in bounce, no consent page ($name)', async ({ roles, withSid }) => {

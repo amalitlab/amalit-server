@@ -1,6 +1,6 @@
 /** #4039 (cor:cht:020:02 step 1, Q14/Q14a): the author's order, as a pure function. */
 import { describe, expect, it } from 'vitest';
-import { byAuthorOrder, hasEntryCondition, pickEntryConversation, pickUnnamedStartConversation } from './chatConversationOrder.js';
+import { byAuthorOrder, hasEntryCondition, pickEntryConversation } from './chatConversationOrder.js';
 
 const n = (loc: string, seq: number | null = null, data: Record<string, unknown> = {}) => ({ loc: `conversations:${loc}`, seq, data });
 
@@ -22,10 +22,10 @@ describe('pickEntryConversation', () => {
     expect(pick?.loc).toBe('conversations:b');
     expect(calls).toEqual(['conversations:a']);
   });
-  it('none holds: setup, then fallback, then null; setup and fallback are never in the scan', async () => {
+  it('none holds: setup, then fallback, then null', async () => {
     const never = async () => false;
     const gated = { entryCondition: { x: 1 } };
-    expect((await pickEntryConversation([n('a', 1, gated), n('fb', 0, { isFallback: true }), n('su', 5, { isSetup: true })], never))?.loc).toBe('conversations:su');
+    expect((await pickEntryConversation([n('a', 1, gated), n('fb', 0, { ...gated, isFallback: true }), n('su', 5, { ...gated, isSetup: true })], never))?.loc).toBe('conversations:su');
     expect((await pickEntryConversation([n('a', 1, gated), n('fb', 0, { isFallback: true, entryCondition: { x: 1 } })], never))?.loc).toBe('conversations:fb');
     expect(await pickEntryConversation([n('a', 1, gated)], never)).toBeNull();
   });
@@ -34,9 +34,8 @@ describe('pickEntryConversation', () => {
   });
 });
 
-describe('the unconditioned pick', () => {
-  it('is seq-aware and ignores conditions', () => {
-    expect(pickUnnamedStartConversation([n('a'), n('z', 1)])?.loc).toBe('conversations:z');
+describe('condition presence', () => {
+  it('treats null as absent', () => {
     expect(hasEntryCondition(n('a', null, { entryCondition: null }))).toBe(false);
     expect(hasEntryCondition(n('a', null, { entryCondition: { x: 1 } }))).toBe(true);
   });

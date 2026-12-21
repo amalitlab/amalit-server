@@ -147,6 +147,8 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
         urn: `${org.urn}:role-refresh-secret`,
         name: 'RoleRefreshSecret',
         class: 'knowledge',
+        // #470: an admin's unscoped search leaves out a PUBLIC memory they have no tie to; this one is not public.
+        visibility: 'ORGANIZATION',
       },
     });
     await db.node.create({
@@ -187,6 +189,8 @@ describe('#1251 — existing MCP sessions refresh platform roles', () => {
         urn: `${org.urn}:role-refresh-secret`,
         name: 'RoleRefreshSecret',
         class: 'knowledge',
+        // #470: an admin's unscoped search leaves out a PUBLIC memory they have no tie to; this one is not public.
+        visibility: 'ORGANIZATION',
       },
     });
     await db.node.create({

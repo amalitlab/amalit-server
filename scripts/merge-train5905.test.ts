@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { testTrain } from './merge-train-test.mjs';
 
 const batch = {
-  repo: 'hadron-memory/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
+  repo: 'amalitlab/hadron-server', base: 'a'.repeat(40), head: 'b'.repeat(40),
   worktree: '/disk/train', historical: false, diagnostic: false,
   merged: Array.from({ length: 6 }, (_, i) => ({ number: i + 1, head: String(i + 1).repeat(40), ref: `w/p${i + 1}`, commit: 'c'.repeat(40) })),
   dropped: [],
@@ -84,14 +84,14 @@ describe('#5905 suite runner', () => {
     ]);
     expect(run.mock.calls.map((c: unknown[]) => c[0])).toEqual(['pnpm', 'pnpm', 'tsc-slot', 'pnpm']);
     expect((run.mock.calls[2][2] as {env: Record<string,string>}).env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
-    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.HADRON_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_MAX_WORKERS === '12' && (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_PARALLEL === '1' && (c[2] as {env: Record<string,string>}).env.TMPDIR === '/disk/tmp')).toBe(true);
     // The train is a merge gate: its whole-suite run includes the slow tests a plain local run leaves out
     // (src/test/slowTests.ts), whatever the operator's own environment says.
-    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.HADRON_TEST_SLOW === '1')).toBe(true);
+    expect(run.mock.calls.every((c: unknown[]) => (c[2] as {env: Record<string,string>}).env.AMALIT_TEST_SLOW === '1')).toBe(true);
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' });
     expect(run.mock.calls.map((c: unknown[]) => c[1])).toEqual([['vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/report.json', 'src/a.test.ts']]);
-    expect((run.mock.calls[0][2] as {env: Record<string,string>}).env.HADRON_TEST_SLOW).toBe('1');
+    expect((run.mock.calls[0][2] as {env: Record<string,string>}).env.AMALIT_TEST_SLOW).toBe('1');
   });
   it('fails closed if a runner fails before a trustworthy report', async () => {
     // @ts-expect-error — plain .mjs module without declarations
@@ -326,7 +326,7 @@ describe('#5905 host-managed worker cap', () => {
     await runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
     expect(run.mock.calls.at(-1)?.[0]).toBe('test-slot');
     expect(run.mock.calls.at(-1)?.[1]).toEqual(['run', '--', 'pnpm', 'vitest', 'run', '--reporter=json', `--reporter=${REPORTER}`, '--outputFile', '/disk/tmp/report.json']);
-    expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.HADRON_TEST_MAX_WORKERS).toBe('4');
+    expect((run.mock.calls.at(-1)?.[2] as {env:Record<string,string>}).env.AMALIT_TEST_MAX_WORKERS).toBe('4');
     run.mockClear();
     await runBuiltSuite(batch, ['src/a.test.ts'], { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json', workers: 4, useTestSlot: true });
     expect(run.mock.calls[0][0]).toBe('test-slot');

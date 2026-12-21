@@ -1,7 +1,7 @@
 /** #5508: registered redirect addresses that are, and are not, loopback (shared by the render and helper pins). */
 export const LOOPBACK = [
   'http://localhost:64061/callback', // the issue's screenshot (Claude Code's MCP client shape)
-  'http://127.0.0.1:8765/callback', // the hadron CLI's loopback listener
+  'http://127.0.0.1:8765/callback', // the amalit CLI's loopback listener
   'http://127.10.0.1:9000/cb',
   'http://[::1]:7000/callback',
   'http://LOCALHOST:5000/callback',

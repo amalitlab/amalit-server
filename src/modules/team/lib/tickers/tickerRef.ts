@@ -9,7 +9,7 @@
  * Answers IDENTITY only, never authorization. A malformed URN and an absent
  * ticker are indistinguishable.
  *
- * SEAM: urn-lib-js has no `ticker` type until hadron-memory/urn-lib-js#20
+ * SEAM: urn-lib-js has no `ticker` type until amalitlab/urn-lib-js#20
  * ships, so the shape is composed and parsed here against the same grammar
  * (`composeWorkerUrn`'s sibling: exactly two segments after the root). Switch
  * to `composeTickerUrnV2` / `parseUrnV2` when the library bump lands.

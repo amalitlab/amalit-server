@@ -77,7 +77,7 @@ ${HADRON_HEADER_STYLE}
     <textarea id="code" rows="5" readonly autocomplete="off" spellcheck="false">{{code}}</textarea>
     <button id="copy" type="button" hidden>Copy code</button>
     <p id="status" role="status" aria-live="polite"></p>
-    <p class="warn"><strong>Do not share this code.</strong> Use it only if you started this sign-in yourself. No one from Hadron will ask you for it.</p>
+    <p class="warn"><strong>Do not share this code.</strong> Use it only if you started this sign-in yourself. No one from Amalit will ask you for it.</p>
   </main>
   <script nonce="{{nonce}}">
     (function () {

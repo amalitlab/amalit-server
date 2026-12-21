@@ -146,9 +146,9 @@ describe('loadGraphFromFs', () => {
     writeNodeFiles(rootNode, { name: 'a' });
 
     // .hadron node
-    const hadronNode = join(graphRoot, '.hadron', 'org', 'b');
-    mkdirSync(hadronNode, { recursive: true });
-    writeNodeFiles(hadronNode, { name: 'b' });
+    const amalitNode = join(graphRoot, '.hadron', 'org', 'b');
+    mkdirSync(amalitNode, { recursive: true });
+    writeNodeFiles(amalitNode, { name: 'b' });
 
     const { graph } = await loadGraphFromFs(graphRoot, 'org/graph', 'test/repo');
     const locs = graph.nodes.map((n) => n.loc).sort();
@@ -242,7 +242,7 @@ describe('a path that cannot be a loc (#1224)', () => {
   });
 
   it('loads the root at the memory slug after #1228, without a validation exemption', async () => {
-    writeMd('README', { id: 'root-id', name: 'Hadron Graph' });
+    writeMd('README', { id: 'root-id', name: 'Amalit Graph' });
     writeMd('server', { id: 'child-id', name: 'server' });
     const { graph, skippedInvalidLoc } = await loadGraphFromFs(graphRoot, 'org:graph', 'test/repo');
     expect(graph.nodes.map((n) => n.loc).sort()).toEqual(['graph', 'server']);

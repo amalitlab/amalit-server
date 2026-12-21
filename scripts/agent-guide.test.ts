@@ -15,7 +15,7 @@ const AGENTS_MD_MAX_CHARS = 16_000;
 const WHERE_THINGS_GO =
   'AGENTS.md is loaded into every agent session: keep it to rules an agent needs in every session. ' +
   'Environment variables go in docs/engineering/environment-variables.md; other reference material ' +
-  '(commands, database and test details, procedures) goes in docs/engineering/ or a Hadron node, linked from AGENTS.md.';
+  '(commands, database and test details, procedures) goes in docs/engineering/ or an Amalit node, linked from AGENTS.md.';
 
 describe('the agent guide', () => {
   it('CLAUDE.md only imports AGENTS.md', () => {
