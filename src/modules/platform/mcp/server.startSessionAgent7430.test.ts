@@ -3,6 +3,7 @@
  * Agent, alone or as a named worker, through hadron_start_session. The numbers are the issue's acceptance criteria; 6a to 6g
  * are its "Who may bind" list. Criterion 5 (none of the disabled tools returns) is pinned in server.mcpTeamCut3082.test.ts.
  */
+import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -11,6 +12,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 
 type Row = { id: string; urn: string };
@@ -152,6 +154,16 @@ describe('#7430 criterion 2: a named worker binds as the CLI binds it', () => {
 
   it('takes the App from the worker when none is named or selected', async () => {
     expect((await sessionOf(await start(authOf(member), { workerRef: iris.id }))).appId).toBe(team.id);
+  });
+
+  it('with an Agent named too: the worker\'s own is redundant, a different bindable one is refused, and neither replaces the casting', async () => {
+    const before = await state();
+    const out = await start(authOf(member), { app: team.urn, workerRef: iris.id, agent: licensed.id });
+    expect(out).toContain('agentRef and workerRef disagree');
+    expect(await state()).toEqual(before);
+    await expectRefused(authOf(member), { app: team.urn, workerRef: iris.id, agent: pub.id });
+    expect(await sessionOf(await start(authOf(member), { app: team.urn, workerRef: iris.id, agent: guide.id })))
+      .toMatchObject({ workerId: iris.id, agentId: guide.id });
   });
 
   it('mints no credential: the answer is a transcript, so there is nowhere to hand it back', async () => {
@@ -297,6 +309,13 @@ describe('#7430 criterion 6: who may bind', () => {
     startedId(await start(authOf(manager), { app: team.urn, workerRef: irisLoose.id }));
   });
 
+  it('a run binds to nothing, not even an Agent the person it acts for manages', async () => {
+    const run = authOf(manager, { clientId: `run:${generateId()}` });
+    await expectRefused(run, { agent: loose.id });
+    await expectRefused(run, { app: team.urn, agent: guide.id });
+    startedId(await start(authOf(manager), { agent: loose.id }));
+  });
+
   it('an impersonated session binds to nothing', async () => {
     const auth = authOf(manager, { impersonation: { sessionId: 's', actorUserId: admin, orgId: acme.id, expiresAt: new Date('2099-01-01') } as never });
     const before = await state();
@@ -324,5 +343,37 @@ describe('#7430: judged again inside the bind\'s own transaction', () => {
     await expect(bind(input())).rejects.toThrow('AGENT_NOT_FOUND');
     expect(await db.session.count()).toBe(0);
     expect(await db.worker.count({ where: { heldByUserId: { not: null } } })).toBe(0);
+  });
+});
+
+describe('#7430: what the bind gate leaves alone', () => {
+  const impersonation = () => ({ sessionId: 's', actorUserId: admin, orgId: acme.id, expiresAt: new Date('2099-01-01') }) as never;
+
+  it('a plain start by an App key or in a support view is recorded as before: the App or the viewed person, and no Agent', async () => {
+    const key = { appId: team.id, appKeyId: generateId(), roles: [] } as unknown as AuthContext;
+    expect(await sessionOf(await start(key, {}))).toMatchObject({ appId: team.id, userId: null, agentId: null, workerId: null });
+    expect(await sessionOf(await start(authOf(member, { impersonation: impersonation() }), { app: team.urn })))
+      .toMatchObject({ appId: team.id, userId: member, agentId: null, workerId: null });
+  });
+
+  it('GraphQL cannot name agentBindGate, as an argument or in the input, and keeps its own read gate', async () => {
+    const gql = new ApolloServer<Context>({ typeDefs, resolvers });
+    const run = async (query: string, input: Record<string, unknown>) => {
+      const res = await gql.executeOperation(
+        { query, variables: { input: { id: generateId(), ...input } } },
+        { contextValue: { ...authOf(member), db } as unknown as Context },
+      );
+      if (res.body.kind !== 'single') throw new Error('unexpected');
+      return res.body.singleResult;
+    };
+    const plain = 'mutation($input: SessionInput!) { startSession(input: $input) { id } }';
+    const asArgument = await run('mutation($input: SessionInput!) { startSession(input: $input, agentBindGate: true) { id } }', {});
+    expect(asArgument.errors?.[0].message).toContain('Unknown argument "agentBindGate"');
+    const inInput = await run(plain, { agentBindGate: true });
+    expect(inInput.errors?.[0].message).toContain('"agentBindGate" is not defined');
+    expect(await db.session.count()).toBe(0);
+    // The read gate admits a PUBLIC Agent as provenance, which the bind gate refuses (criterion 6b).
+    expect((await run(plain, { agentRef: pub.id })).errors).toBeUndefined();
+    expect(await db.session.count({ where: { agentId: pub.id } })).toBe(1);
   });
 });

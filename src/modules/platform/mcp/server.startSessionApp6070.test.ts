@@ -18,6 +18,7 @@ import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../test/appWithKey.js';
+import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
@@ -254,8 +255,25 @@ describe('#6070 (d): an argument that disagrees with another reference in the re
     const r = await post(start({ app: appA.urn, workerRef: 'Iris' }), { key });
     expect(isToolError(r)).toBe(true);
     expect(toolText(r)).not.toContain('MCP_WORKER_BINDING_UNSUPPORTED');
-    expect(toolText(r)).toMatch(/^Error/);
+    expect(toolText(r)).toMatch(/^Error[^\n]*[Ww]orker/);
     expect(await sessionCount()).toBe(0);
+  });
+});
+
+describe('#7430: an Agent bind without `app`', () => {
+  it('a caller with one App binds in it an Agent only its install admits; a caller with two must name one', async () => {
+    sessionless();
+    const key = await mintKey();
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:guide`, name: 'guide', visibility: 'ORGANIZATION' } });
+    await serveAgentBootPrompt(db, agent.id, 'PROMPT-OF-guide');
+    await db.appAgent.create({ data: { appId: appA.id, agentId: agent.id } });
+    const two = await post(start({ agent: agent.id }), { key });
+    expect(toolText(two)).toContain('[AGENT_NOT_FOUND]');
+    expect(toolText(two)).toContain('The session\'s App is the one `app` names');
+    expect(await sessionCount()).toBe(0);
+    await db.appMember.delete({ where: { appId_userId: { appId: appB.id, userId: user.id } } });
+    const one = await post(start({ agent: agent.id }), { key });
+    expect(await db.session.findUniqueOrThrow({ where: { id: startedId(toolText(one))! } })).toMatchObject({ appId: appA.id, agentId: agent.id });
   });
 });
 
