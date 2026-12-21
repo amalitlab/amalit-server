@@ -12,7 +12,9 @@ import { attestationRefusalResult } from '../lib/authoringAttestation.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
-import { concealRefEcho } from '../../../shared/lib/refEcho.js';
+import { concealRefEcho, refusalText } from '../../../shared/lib/refEcho.js';
+import { parseUrn, parseUrnV2, UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
+import { EVENT_CODE_REF_RE } from './eventCodeRef.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
@@ -62,6 +64,38 @@ function moduleRefusalResult(error: unknown): ToolRefusalResult | null {
 /** A refusal is a tool failure, not a success that happens to say "no": isError is set on every one (#1789). */
 export function refusalResult(text: string) {
   return { isError: true as const, ...textResult(text) };
+}
+
+/**
+ * #700: a caught URN library refusal as a tool result. A federated `<urn>@<instance>` is led by its code,
+ * `[federation_not_supported]`; any other refusal keeps its text. #7499: the composition's `urnRefusalResult`
+ * (`composition/mcp/toolRefusals.ts`) for `core`'s tools, with the same answer: the federated one is the slot
+ * `toolRefusal`'s, whose filler answers it with that very function.
+ */
+export function urnRefusalResult(error: UrnParseError | UrnNotQualifiedError): ToolRefusalResult {
+  return moduleRefusalResult(error) ?? refusalResult(refusalText(error));
+}
+
+/** #700: the `[federation_not_supported]` answer when `error` is the URN library's federation refusal, or null (#7499: the slot answers it). */
+export function federationRefusalResult(error: unknown): ToolRefusalResult | null {
+  return error instanceof UrnParseError || error instanceof UrnNotQualifiedError ? moduleRefusalResult(error) : null;
+}
+
+/**
+ * #700: the `[federation_not_supported]` answer for `ref` when the URN library refuses it as federated, or null. For a
+ * door whose own shape test would otherwise answer a miss, so it is judged first. An event code URN is a flat-v2 type
+ * `parseUrn` does not know, so it is judged by `parseUrnV2`. #7499: `fed`'s `federationRefusalOf`, with the answer the
+ * slot `toolRefusal` gives for the error it finds.
+ */
+export function federatedRefResult(ref: string): ToolRefusalResult | null {
+  if (!ref.includes('@')) return null;
+  try {
+    (EVENT_CODE_REF_RE.test(ref) ? parseUrnV2 : parseUrn)(ref);
+    return null;
+  } catch (err) {
+    if (!(err instanceof UrnParseError)) throw err;
+    return moduleRefusalResult(err);
+  }
 }
 
 /** #4096: the typed `[bad_user_input]` refusal for caller text that cannot be stored (a NUL or unpaired surrogate; field named, value never echoed), or null. */
