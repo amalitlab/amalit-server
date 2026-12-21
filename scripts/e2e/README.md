@@ -80,9 +80,17 @@ No CI wiring or production snapshots are used.
 
 The private `provider-mock` service implements the tool-side connection exchange for Gmail,
 Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
-state; it never reads the stack database or calls Hadron, and it makes no authorization
-choices. Each code is single-use and bound to the provider that issued it. Unknown or
-explicitly failing codes are refused. No real provider tokens are returned or stored.
+state; it never reads the stack database or calls Amalit, and it makes no authorization
+choices. Each code is bound to the provider that issued it, and a successful exchange
+consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
+the mock restarts. No real provider tokens are returned or stored.
+A request body over 16 KiB gets a 413, and the mock closes the connection about a second later.
+Malformed input gets a 400; a fault inside the mock gets a 500 with no error text.
+
+`POST /__test/issue` has no authentication and is reachable by peers on the private stack
+network. The mock also does not verify bearer tokens on tool requests, so this walk does
+not test tool bearer authentication. Use only synthetic values and disposable private
+stacks, never real provider credentials.
 
 Run the full link → mock code → callback → connection-row walk from the app container:
 
@@ -93,33 +101,37 @@ incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-
 
 Each HTTP step of the walk has a deadline (30 s; `PROVIDER_WALK_TIMEOUT_MS` sets it, a positive integer of milliseconds), so an unresponsive app or mock fails the walk with `provider walk step "<step>" timed out after N ms` instead of hanging it. The message names the step only: never the URL, a credential, a code or an OAuth state. `PROVIDER_WALK_BASE`, `PROVIDER_WALK_MOCK` and `PROVIDER_WALK_CREDENTIALS` point the walk at a local stub for its own test (`provider-walk-timeout6221.test.mjs`).
 
-The walk opens the real Hadron consent link and obtains the state from the real provider
+The walk opens the real Amalit consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
 provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.
-Issue codes from within the stack network; the mock has no published host port. Use a fresh
-stack for independent runs. The walk uses the stack's synthetic admin credential without
-printing it.
+Issue codes from within the stack network; the mock has no published host port. The walk
+can be repeated on the same stack: successful reconnects upsert the existing row for the
+same organization, provider and synthetic mailbox. Use a fresh stack when an independent
+clean state is needed; repeating the walk is not a clean-state run. The walk uses the
+stack's synthetic admin credential without printing it.
 
 The Compose defaults are synthetic client IDs and internal tool URLs. Override them using
 `E2E_MICROSOFT_CLIENT_ID`, `E2E_GMAIL_CLIENT_ID`, `E2E_GOOGLE_CAL_CLIENT_ID`,
 `E2E_GOOGLE_DRIVE_CLIENT_ID`, `E2E_MS_EXCHANGE_TOOL_URL`, `E2E_GMAIL_TOOL_URL`,
 `E2E_GOOGLE_CAL_TOOL_URL`, `E2E_GOOGLE_DRIVE_TOOL_URL` and matching `E2E_*_TOOL_TOKEN`
 variables. For Incus these may be host exports or entries in `E2E_PRIVATE_ENV_FILE`;
-host-set values take precedence. Use only synthetic values and stack-local tools. These
-settings and defaults are limited to this disposable Compose stack.
+host-set values take precedence. On Incus, host-exported synthetic tool tokens can appear
+in process arguments passed to `incus exec`; use the private env file when appropriate.
+Use only synthetic values and stack-local tools. These settings and defaults are limited
+to this disposable Compose stack.
 
 ## Object store
 
 Every stack runs its own SeaweedFS (#5167; the same pinned image as local dev): the `s3` service, with the bucket
 `hadron-assets-e2e` created by the one-shot `s3-init` service, whose CORS rule allows the stack's own portal origin
 (`http://localhost:<portal-port>`). The app's `ASSET_STORAGE_*` point at `http://s3:8333` with dev-only credentials
-(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `HADRON_ASSET_SCAN_AUTO_CLEAN=true` makes an
+(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `AMALIT_ASSET_SCAN_AUTO_CLEAN=true` makes an
 upload born CLEAN, and a download works straight after `completeAssetUpload`.
 
 Nothing is published: a presigned URL names the host `s3:8333`, which resolves only on the stack's network, and its
 SigV4 signature covers that host. So run the QA leg's `curl` inside the `s3` container (the image ships curl), with
-the URLs from `beginAssetUpload`'s `putUrl` and `assetDownloadUrl`'s `url`:
+the URLs from `beginAssetUploadV2`'s `putUrl` and `assetDownloadUrl`'s `url`:
 
 ```bash
 # Incus backend (the default here); on the Docker backend drop the `incus exec ... --` prefix.
@@ -238,7 +250,7 @@ Credentials are freshly random on every new stack.
 checks. Only hashes are stored in DB, with raw values in a stack-scoped
 credential volume for check scripts. Seed and application logs do not print
 the raw credentials. Capture the final output privately if needed; `down`
-removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `HADRON_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
+removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `AMALIT_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
 app launch, so a JWT from one stack does not authenticate to another, and App secrets can be stored on a fresh stack with no manual change. The root key is
 never logged and never a development, test or production value; it is safe per launch because a stack's database is empty when it starts. These
 fixtures belong only in this local environment.
@@ -277,8 +289,8 @@ Use a fixture user token from the final output. A one-command environment
 avoids replacing your team's normal CLI login or server configuration:
 
 ```sh
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 auth whoami
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 memory list
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 auth whoami
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 memory list
 ```
 
 GraphQL is `http://localhost:18400/graphql`; MCP is

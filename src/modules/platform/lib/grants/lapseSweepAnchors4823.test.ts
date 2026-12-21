@@ -12,8 +12,8 @@
  * anchors are exclusive, name EVERY agent of the page across Apps, and come BEFORE the installation locks.
  *
  * The door's lock sequence that pin (1) stands in for is owned by `uninstallAgentFromAppCore`
- * (src/api/graphql/schema/resolvers.helpers.ts): `withAuthorizedTx` takes the exclusive anchors and the anchor rows FOR SHARE
- * (src/api/graphql/schema/authorizedTx.ts), then its afterLock takes the App FOR NO KEY UPDATE. The anchor keys come from
+ * (src/modules/core/api/graphql/schema/resolvers.helpers.ts): `withAuthorizedTx` takes the exclusive anchors and the anchor rows FOR SHARE
+ * (src/modules/auth/api/graphql/schema/authorizedTx.ts), then its afterLock takes the App FOR NO KEY UPDATE. The anchor keys come from
  * `authorityAnchorDomain`, the scheme `lockAuthorityAnchors` uses, so a change to the scheme moves both (#4874).
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

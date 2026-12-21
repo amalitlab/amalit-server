@@ -12,6 +12,7 @@
 import { z } from 'zod';
 import { questionError } from './index.js';
 import { jsonObjectInput } from '../../../../shared/lib/jsonObjectInput.js';
+import { findUnstorableText } from '../../../../shared/lib/unstorableTextInput.js';
 
 export const QUESTION_CODEC = 'hadron.dev/question/v1';
 /** The pre-#4426 stored codec: never written again; read only to purge a stranded node. */
@@ -260,6 +261,29 @@ export function invalidQuestion(pointers: QuestionPointer[], what = 'question'):
     `Invalid ${what}${first ? ` at ${first.pointer || '/'}: ${first.message}` : ''}.`,
     { pointers: pointers.slice(0, 50) },
   );
+}
+
+const CITATION_LISTS = ['blocks', 'sources', 'specsTouched', 'specsMustChange'] as const;
+
+/**
+ * #7478 (cor:api:260:01, cor:api:140:01): a NUL byte or a lone UTF-16 surrogate in the `spec` of a reference item cannot be part
+ * of a citation and cannot be stored, so it failed at the write as an untyped INTERNAL_SERVER_ERROR. It is the caller's bad
+ * citation: refused here, typed (QUESTION_INVALID), before any read, naming the field by its pointer and the expected shape and
+ * quoting nothing the caller sent. This is the one check for all four lists, on both `askQuestion` and `amendQuestion` (and so
+ * the MCP tools, which delegate to them). Validity only: whether a well-formed citation names a spec is not judged.
+ */
+export function refuseMalformedCitations(input: Record<string, unknown> | null | undefined): void {
+  if (input == null) return;
+  for (const list of CITATION_LISTS) {
+    const items = input[list];
+    if (!Array.isArray(items)) continue;
+    items.forEach((item, i) => {
+      const spec = item !== null && typeof item === 'object' ? (item as Record<string, unknown>).spec : undefined;
+      if (typeof spec === 'string' && findUnstorableText({ spec }) !== null) {
+        invalidQuestion([{ pointer: `/${list}/${i}/spec`, message: 'The spec citation is not valid: it must be text a citation can hold, with no NUL byte or unpaired UTF-16 surrogate' }]);
+      }
+    });
+  }
 }
 
 /** Parse `input` with `schema`, or throw `QUESTION_INVALID` with pointers. */

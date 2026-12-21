@@ -2,7 +2,7 @@
 import { ApolloServer } from '@apollo/server';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../../../shared/mcp/hadronMcpServer.js';
+import { withPositionalTool } from '../../../../../shared/mcp/amalitMcpServer.js';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { buildSchema } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -12,11 +12,10 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignat
 import { requestActorStorage, runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../../mcp/automationTeamSnapshotGrantTools.js';
 import { createMcpServerInstance } from '../../../../../composition/mcp/server.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn(async () => {}) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 const FIELDS = 'id appId triggerKind triggerId grantedBy createdAt revokedAt revokedBy';
 const QUERY = `query($id:ID!){automationTeamSnapshotGrant(id:$id){${FIELDS}}}`;

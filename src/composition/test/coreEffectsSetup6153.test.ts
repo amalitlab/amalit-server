@@ -11,7 +11,8 @@
  * The test after it holds it for the answer slot `memoryInheritance` (stated default: nothing is inherited), the next
  * one for the answer slot `mergedPropertyKeys` (stated default: no key of `properties` merges member by member), the
  * next one for the record `taskCreateExtras` (stated default: none, so the task create refuses its two Agent extras),
- * and the last one for the record `containerParents` (stated default: a write adds no parent above its node).
+ * the next one for the record `containerParents` (stated default: a write adds no parent above its node), and the last
+ * one for the record `installTarget` (stated default: none, so a write that names an App's install memory is refused).
  */
 import { describe, expect, it, vi } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
@@ -148,5 +149,13 @@ describe("the test setup fills core's effect slots", () => {
     const { chatbotContainerParents } = await import('../../modules/chatbot/lib/containerParents.js');
     expect(coreNeeds.use('containerParents')()).toBe(chatbotContainerParents);
     expect(coreNeeds.use('containerParents')()).not.toBe(NO_CONTAINER_PARENTS);
+  });
+
+  it("installTarget: under the composition's name, answered by platform's record", async () => {
+    // With the setup's filler missing, a test that never loads the composition would read the stated default (none) and
+    // every write that names an App's install memory would be refused.
+    expect(coreNeeds.providers().installTarget).toEqual(['platform']);
+    const { appInstallTargetWrites } = await import('../../modules/platform/lib/installTarget.js');
+    expect(coreNeeds.use('installTarget')()).toBe(appInstallTargetWrites);
   });
 });

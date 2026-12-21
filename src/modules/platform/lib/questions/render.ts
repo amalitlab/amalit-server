@@ -13,7 +13,7 @@
  * verified with the renderer it declares, so a new renderer never marks
  * history tampered, and an unknown one is UNVERIFIABLE (fail closed).
  */
-import { canonicalizeTeamJson } from '../../../team/lib/teamSpec/canonicalize.js';
+import { canonicalizeTeamJson } from '../../../../shared/lib/canonicalizeTeamJson.js';
 import { currentAnswer, type AnswerEntry, type QuestionActor, type QuestionData, type QuestionLogData, type QuestionOption, type QuestionRef } from './codec.js';
 
 /** The renderer every door writes with today. */

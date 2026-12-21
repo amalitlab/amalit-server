@@ -2,9 +2,9 @@
  * #1707 — the team roster, derived (plan design:agent-tasks §7.4).
  *
  * One state per worker, computed server-side from T1–T3 so the CLI and the
- * portal render one answer rather than each re-deriving it. PLAN-DERIVED, NOT
- * A SPEC: cor:agt:050 leaves the roster out of scope, and whether it becomes
- * one is Vera's #7485 Q7 for Holger. Each state is built only from the
+ * portal render one answer rather than each re-deriving it. The states are
+ * defined by cor:agt:050:22 (Proposed); their displayed priority is built,
+ * not ruled. Each state is built only from the
  * platform's own predicates — free for work (src/lib/agentTasks/matcher.ts),
  * availability (availability.ts), the owner-unreactive episode (stall.ts) —
  * never a second copy of one.
@@ -28,21 +28,24 @@
  *                         (`liveSession` tells them apart)
  *   NO_FAMILY             bound, but its session reported no model family, so
  *                         it can't be matched until one is given (060:04)
- *   NOT_LAUNCHABLE        unbound, and no live host registers it
+ *   UNBOUND               no live session and no live host registers it
+ *                         (cor:agt:050:22); reserved for a later emission switch
+ *   NOT_LAUNCHABLE        current emitted spelling for the UNBOUND fallback
  */
 
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
-import { tierOf, type ModelTier } from './family.js';
+import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.js';
 import { loadWorkerWorkStates, type WorkerWorkState } from './matcher.js';
-import { alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes, loadStallInputs, unreactedChildren } from './stall.js';
 import { SATURATION_EVENT_TYPE } from './saturation.js';
-import type { EffortLevel, WorkerRunRecord } from './runSettings.js';
-import { withSharedWorkerActivity } from '../../../platform/api/graphql/schema/resolvers.worker.js';
+import { WAKE_BUDGET_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
+import type { EffortLevel, WorkerRunRecord } from '../../../platform/lib/agentTasks/runSettings.js';
+import { withSharedWorkerActivity } from '../../../platform/lib/workerActivity.js';
 
 export const ROSTER_STATES = [
-  'YOUR_MOVE', 'UNAVAILABLE', 'WAITING', 'WORKING', 'ASSIGNED_NOT_STARTED', 'AVAILABLE', 'NO_FAMILY', 'NOT_LAUNCHABLE',
+  'YOUR_MOVE', 'UNAVAILABLE', 'WAITING', 'WORKING', 'ASSIGNED_NOT_STARTED', 'AVAILABLE', 'NO_FAMILY', 'NOT_LAUNCHABLE', 'UNBOUND',
 ] as const;
 export type RosterState = (typeof ROSTER_STATES)[number];
 
@@ -131,9 +134,14 @@ async function loadWokenAlarms(db: Db, appId: string, now: Date): Promise<Map<st
     JOIN agent_team_alarm_schedule s ON s.event_id = e.id
     WHERE e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
       AND s.woken_at IS NOT NULL
+      -- #7108 (cor:agt:050:20, :22): only an alarm in effect is anyone's move, and an alarm with a recorded escalation end
+      -- is out of effect for good (the end is written once and never moves). This is the only out-of-effect answer the
+      -- task-less alarms (dark worker, lead cadence, ...) have here; the task alarms still go through the live
+      -- classification below, which also catches an end no pass has recorded yet.
+      AND NOT ${ALARM_HAS_RECORDED_END_SQL}
       -- #4777 (cor:agt:060:16): a saturation alarm's wake is an offer to the listed workers, not a move they owe: only a
       -- manager acknowledges it, so it would hold them YOUR_MOVE with nothing they could do to clear it.
-      AND e.type <> ${SATURATION_EVENT_TYPE}
+      AND e.type NOT IN (${SATURATION_EVENT_TYPE}, ${WAKE_BUDGET_EVENT_TYPE})
       -- #4202: an alarm naming a task of another App is nobody's move here (a missing task is left as it was).
       AND NOT EXISTS (SELECT 1 FROM agent_tasks ft WHERE ft.id = e.task_id AND ft.app_id <> e.app_id)
     ORDER BY e.created_at, e.id`;

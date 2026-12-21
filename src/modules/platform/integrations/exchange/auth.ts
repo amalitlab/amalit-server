@@ -7,7 +7,7 @@
  * registered redirect URI — which the tool's token exchange must repeat
  * verbatim, hence the export.
  *
- * Hadron owns ONE multi-tenant Azure AD app. Users sign in with their
+ * Amalit owns ONE multi-tenant Azure AD app. Users sign in with their
  * Microsoft account — no Azure Portal visit needed.
  */
 import { getProjectBaseUrl } from '../../../../shared/lib/baseUrl.js';

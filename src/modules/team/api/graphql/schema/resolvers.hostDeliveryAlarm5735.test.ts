@@ -26,7 +26,6 @@ import { evaluateDarkWorkers, unackedWakeAges } from '../../../lib/agentTasks/da
 import { wakeDueOwners } from '../../../../proj/lib/agentTasks/stall.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 // #6139: this file's slowest tests (dark notices held while the host alarm is open) run several stall passes after a heavy fixture and take
@@ -426,11 +425,11 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     // Ada works again; Kit's wake is still undelivered.
     await db.session.updateMany({ where: { workerId: w.Ada.id }, data: { updatedAt: after(61) } });
     await tick(62);
-    expect(await darkPosts()).toEqual(['Kit has gone dark (wake unacknowledged).']);
+    expect(await darkPosts()).toEqual([]); // #6057: the release wakes the chain and posts nothing
     expect(await woken(kit.id)).toEqual([true]);
     expect(await woken(ada.id)).toEqual([false]);
     await tick(63);
-    expect(await darkPosts()).toHaveLength(1);
+    expect(await darkPosts()).toEqual([]);
   });
 
   it('times the chain from the release, not from the raise', async () => {
@@ -457,7 +456,7 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     await tick(20);
     const kit = (await darkAlarmOf('Kit'))!;
     expect(await woken(kit.id)).toEqual([true, false]);
-    expect(await darkPosts()).toHaveLength(2);
+    expect(await darkPosts()).toEqual([]);
     await setWindows({ deliveryHostAlarmWindowSeconds: 600 });
     await tick(25);
     expect(await hostsAlarmed()).toEqual(['orca1']);
@@ -467,7 +466,7 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     await setWindows({ deliveryHostAlarmWindowSeconds: 86_400 });
     await tick(92);
     expect(await woken(kit.id)).toEqual([true, false]);
-    expect(await darkPosts()).toHaveLength(2);
+    expect(await darkPosts()).toEqual([]);
     await tick(108);
     expect(await woken(kit.id)).toEqual([true, true]);
   });
@@ -493,7 +492,8 @@ describe('dark notices are held while the host alarm is open (R7, acceptance 6)'
     await tick(11);
     await tick(20);
     expect(await hostsAlarmed()).toEqual(['orca1']);
-    expect((await darkPosts()).sort()).toEqual(['Ada has gone dark (wake unacknowledged).', 'Rook has gone dark (wake unacknowledged).']);
+    expect(await darkPosts()).toEqual([]);
+    expect(await woken((await darkAlarmOf('Rook'))!.id)).toEqual([true]);
     expect(await woken((await darkAlarmOf('Ada'))!.id)).toEqual([true]);
     expect(await woken((await darkAlarmOf('Kit'))!.id)).toEqual([false]);
   });

@@ -33,6 +33,8 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 15_000): Pro
         // Inert: nothing in this test should reach Prisma.
         DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/__nonexistent__',
         BASE_URL: 'http://127.0.0.1:4000',
+        FRONTEND_URL: 'http://127.0.0.1:5173',
+        RESEND_API_KEY: '',
         PORT: '0',
         NODE_ENV: 'production',
         CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',

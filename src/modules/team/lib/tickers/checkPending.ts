@@ -2,7 +2,7 @@
 //
 // One source for the ticker's `live-check` rule (never due for a PENDING worker) and the roster status
 // (PENDING + reason): a worker is PENDING when it has no task, is paused, its App
-// is under a team pause, or (#2022) a `pause` or `halt` stop signal covers it, which stops its ticks (R68). A worker HAS a task when a Hadron task assigned to it is pending or started, or when its
+// is under a team pause, or (#2022) a `pause` or `halt` stop signal covers it, which stops its ticks (R68). A worker HAS a task when an Amalit task assigned to it is pending or started, or when its
 // Agent has `usesTasks: false`. Pure reads; the caller supplies `now`.
 
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';

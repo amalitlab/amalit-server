@@ -1,7 +1,7 @@
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // #1707 — Task Management slice T3: the team roster (plan
 // design:agent-tasks §7.4). Matching itself has no public surface: the
-// platform assigns (src/lib/agentTasks/matcher.ts). Host registration is a
+// platform assigns (src/modules/proj/lib/agentTasks/matcher.ts). Host registration is a
 // `host:operate` App key's (T6, #1709: registerHost, resolvers.hostOperation.ts).
 //
 // AUTHORIZATION: the roster reads with the App's task audience — its
@@ -10,18 +10,29 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 // exactly like an absent one (APP_NOT_FOUND). Each worker is rendered through
 // the same sanitized party projection as tasks, never the Worker object.
 
+import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
 import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
+import { loadWorkerWorkStates, underOpenTaskLimit, WEIGHT_SCALE } from '../../../lib/agentTasks/matcher.js';
+import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
 import type { WorkerCheckStatus } from '../../../../platform/lib/workerCheckStatus.js';
 import { loadAppModelGroups, loadAppWorkerCheckStatuses, maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { workerTerminalView, type StoredWorkerTerminal } from '../../../../team/lib/workerTerminal.js';
+import { workerTerminalView } from '../../../../platform/lib/workerWriteNeeds.js';
+
+/**
+ * A worker's stored terminal report (`workers.terminal`, JSON), carried as it is stored. #6891: its shape is `team`'s;
+ * the roster only hands it to the view, which `team` answers through `platform`'s slot `workerTerminal`.
+ */
+type StoredWorkerTerminal = Prisma.JsonValue;
 import { groupComposition } from '../../../lib/agentTasks/composition.js';
 import { applyTeamReadStatementBudget, TEAM_READ_TX_MAX_WAIT_MS, TEAM_READ_TX_TIMEOUT_MS, TeamReadBusyError, isPrismaBusyExhaustion } from '../../../lib/agentTasks/teamReadBudget.js';
 import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
@@ -137,7 +148,38 @@ async function projectTeamRoster(readCtx: Context, app: TaskApp) {
   };
 }
 
+/**
+ * #6113 (slice 1 of #6106): one worker's open-task load as the matcher reads it. Gate: the App's task audience through
+ * `withReadableApp` (cor:agt:050:21, the App's own key as cor:agt:050:23 allows); anyone else is refused APP_NOT_FOUND, as
+ * for an App that does not exist. A worker that is not in the App (or is retired) is WORKER_NOT_FOUND, judged after the gate.
+ * The sum is `loadWorkerWorkStates`' own, so the preview and the matcher cannot disagree. A reason names the cor:agt:050:04
+ * fact the weight used and never a child's title.
+ */
+async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: string) {
+  return withReadableApp(ctx, appRef, async (c, app) => {
+    const found = await resolveWorkerRef(c.db, workerRef, { scope: { appId: app.id, retiredAt: null } }).catch((err: unknown) => {
+      if (err instanceof WorkerNotFoundError) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+      throw err;
+    });
+    const asOf = new Date();
+    const state = (await loadWorkerWorkStates(c.db, app.id, asOf, { bySession: true })).find((w) => w.id === found.id);
+    if (!state) throw new GraphQLError('Worker not found.', { extensions: { code: 'WORKER_NOT_FOUND' } });
+    return {
+      appId: app.id, workerId: found.id, asOf,
+      openTaskLimit: state.openTaskLimit, waitingTaskWeight: state.waitingTaskWeightHundredths / WEIGHT_SCALE,
+      load: state.openTaskLoadHundredths / WEIGHT_SCALE, openTaskCount: state.openTaskCount, holdsSessionEndingTask: state.holdsSessionEndingTask,
+      hasRoom: underOpenTaskLimit(state),
+      // The rows the load was summed from, so the breakdown cannot disagree with the total.
+      tasks: state.openTasks.map((t) => ({
+        taskId: t.id, handle: t.handle, status: t.status.toUpperCase(), weight: t.weightHundredths / WEIGHT_SCALE,
+        reason: t.openChildren > 0 ? `waiting: ${t.openChildren} open ${t.openChildren === 1 ? 'child' : 'children'}` : t.status === 'started' ? 'started: no open child' : 'pending',
+      })),
+    };
+  });
+}
+
 export const agentTaskMatchingQueries = {
+  teamWorkerLoad: (_: unknown, { appRef, workerRef }: { appRef: string; workerRef: string }, ctx: Context) => readTeamWorkerLoad(ctx, appRef, workerRef),
   teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef),
   teamComposition: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const roster = await readTeamRoster(ctx, appRef);
@@ -172,7 +214,7 @@ async function loadRosterWorkingState(
     where: { id: { in: workerIds } },
     select: { id: true, heldByUserId: true, heldAt: true, terminal: true },
   });
-  for (const r of rows) if (r.terminal) terminals.set(r.id, r.terminal as unknown as StoredWorkerTerminal);
+  for (const r of rows) if (r.terminal) terminals.set(r.id, r.terminal);
   const holds = rows.filter((r) => r.heldByUserId !== null);
   const holderIds = [...new Set(holds.map((h) => h.heldByUserId!))];
   if (holderIds.length === 0) return { holders, terminals };

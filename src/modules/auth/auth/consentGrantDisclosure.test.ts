@@ -19,12 +19,13 @@ const consentBase = {
   state: 'state',
   csrfToken: 'csrf',
   grantProof: 'proof',
+  account: { handle: 'synthetic', email: null },
 };
 
 describe('#1261 — consent copy matches the effective OAuth grant', () => {
   it('describes mcp as limited and explicitly rules out account interfaces + key minting', () => {
     const html = renderConsent({ ...consentBase, oauthScopes: ['mcp'] });
-    expect(html).toContain('limited to Hadron&#39;s MCP interface');
+    expect(html).toContain('limited to Amalit&#39;s MCP interface');
     expect(html).toContain('refuse this token at GraphQL and other account interfaces');
     expect(html).toContain('It cannot create further API keys');
     expect(html).not.toContain('same account access you do');

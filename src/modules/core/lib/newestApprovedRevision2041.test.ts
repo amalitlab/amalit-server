@@ -6,12 +6,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { endApprovalsOnEncryptedEntry, newestApprovedRevisionForServe, newestApprovedRevisionOf, NEWEST_APPROVED_REVISION_SCAN_BATCHES } from './nodeApproval.js';
+import { endApprovalsOnEncryptedEntry, newestApprovedRevisionForServe, newestApprovedRevisionOf, NEWEST_APPROVED_REVISION_SCAN_BATCHES, NEWEST_APPROVED_REVISION_SCAN_CAP } from './nodeApproval.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let admin: { id: string };
 let orgId: string;
@@ -151,6 +147,59 @@ describe('newestApprovedRevisionForServe (#3801)', () => {
     await db.node.update({ where: { id: n.id }, data: { revSeq: depth, content: 'unapproved head' } });
     return n;
   };
+
+  /**
+   * A retained carrier of the CURRENT approval beneath many valid, superseded approved snapshots. The chronology is the
+   * approval flow's: the superseded approval is recorded first (revision 1, text A); the node is then edited and
+   * re-approved (revision 2, text B), and that later re-approval is the current one. History is pruned the way D3 prunes
+   * it: revision 1's own row is gone and only rows that carry its approval forward remain, above the current carrier.
+   */
+  const buriedCurrentApproval = async (loc: string, olderCarriers: number) => {
+    const n = await mk(loc);
+    await approve(n.id); // rev 1: the approval that will be superseded
+    const superseded = await db.node.findUniqueOrThrow({ where: { id: n.id } });
+    await edit(n.id, 'current text');
+    await approve(n.id); // rev 2: the later re-approval, the current one
+    const current = await db.node.findUniqueOrThrow({ where: { id: n.id } });
+    // Each old row is a valid approval of its own text (the superseded one), recorded before the current approval;
+    // the live approval belongs to revision 2. No test relies on the hash alone to establish approval.
+    await db.nodeRevision.deleteMany({ where: { nodeId: n.id } });
+    await db.nodeRevision.createMany({ data: [
+      { id: generateId(), nodeId: n.id, memoryId: memory.id, loc: n.loc, name: current.name,
+        abstract: current.abstract, content: current.content, tags: [], revNo: 2,
+        approvedAt: current.approvedAt, approvedBy: current.approvedBy, approvedByInfo: current.approvedByInfo,
+        approvalHash: current.approvalHash, approvedRevNo: 2 },
+      ...Array.from({ length: olderCarriers }, (_, i) => ({
+        id: generateId(), nodeId: n.id, memoryId: memory.id, loc: n.loc, name: superseded.name,
+        abstract: superseded.abstract, content: superseded.content, tags: [], revNo: i + 3,
+        approvedAt: superseded.approvedAt, approvedBy: superseded.approvedBy, approvedByInfo: superseded.approvedByInfo,
+        approvalHash: superseded.approvalHash, approvedRevNo: 1,
+      })),
+    ] });
+    await db.node.update({ where: { id: n.id }, data: {
+      revSeq: olderCarriers + 3, content: 'unapproved live text', approvalHash: current.approvalHash,
+      approvedAt: current.approvedAt, approvedBy: current.approvedBy, approvedByInfo: current.approvedByInfo,
+      approvedRevNo: 2,
+    } });
+    return n;
+  };
+
+  it('keeps the current-approval rule when resuming past a batch of superseded approvals (#5615)', async () => {
+    const n = await buriedCurrentApproval('resume:current', NEWEST_APPROVED_REVISION_SCAN_CAP + 4);
+    const first = await newestApprovedRevisionOf(db, n.id, NEWEST_APPROVED_REVISION_SCAN_CAP, undefined, undefined, true);
+    expect(first).toMatchObject({ found: null, truncated: true });
+    expect((await newestApprovedRevisionOf(db, n.id, NEWEST_APPROVED_REVISION_SCAN_CAP, undefined, first.resumeBelow)).found)
+      .toMatchObject({ revNo: 7 }); // negative control: dropping the rule revives the superseded approval
+    expect((await newestApprovedRevisionForServe(db, n.id)).found).toMatchObject({ revNo: 2 });
+  }, 60_000);
+
+  it('refuses at the serve scan ceiling rather than serving a superseded approval (#5615)', async () => {
+    const n = await buriedCurrentApproval('resume:ceiling', NEWEST_APPROVED_REVISION_SCAN_CAP * NEWEST_APPROVED_REVISION_SCAN_BATCHES);
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await newestApprovedRevisionForServe(db, n.id)).toMatchObject({ found: null, truncated: true });
+    } finally { warning.mockRestore(); }
+  }, 120_000);
 
   it('continues past the cap and finds the buried approved revision', async () => {
     const n = await buried('n:11', 6);

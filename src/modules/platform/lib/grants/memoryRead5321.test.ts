@@ -3,7 +3,7 @@
  * memories (org ADMIN and OWNER approve, create/issue anyone) or the grant names one or more memories. Then owner of that memory
  * approves."): the doors that make a `memory.read` grant. Creation admits exactly the two forms and only the grant's own App as
  * holder; the signer is judged by `MEMORY_READ_APPROVER`; the summary says which form the signer is giving. The READ these grants
- * allow is pinned in src/api/graphql/schema/resolvers.appReadGrant5321.test.ts.
+ * allow is pinned in src/modules/platform/api/graphql/schema/resolvers.appReadGrant5321.test.ts.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -17,8 +17,6 @@ import { renderGrantSummary, GrantSummaryError } from './summary.js';
 import { dropTestActions, seedWorld, type World } from './grantFixtures3668.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let w: World;
 let manager: string; // manages `kb` (OWNER of its own organization); a READER of the App's organization
@@ -122,7 +120,7 @@ describe('creation admits the two forms (cor:acl:140:02)', () => {
       expect(await memoryReadTargetRefusal(db as never, w.appId, { ...row, class: cls, ownerUserId: null, organizationId: w.orgId })).toBeNull();
     }
     // At creation: the door takes it like any other admissible target. The read it allows is pinned in
-    // src/api/graphql/schema/resolvers.userOwnedReadGrant5418.test.ts.
+    // src/modules/platform/api/graphql/schema/resolvers.userOwnedReadGrant5418.test.ts.
     const personsOwn = await db.memory.create({ data: { id: generateId(), name: 'po', urn: `p-${generateId().slice(-8)}:kb`, class: 'knowledge', visibility: null, ownerUserId: manager } as never });
     expect(await code(create({ memory: personsOwn.id }))).toBe('OK');
   });

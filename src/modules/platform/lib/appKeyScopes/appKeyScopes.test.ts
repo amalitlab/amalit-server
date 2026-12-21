@@ -8,6 +8,7 @@ import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { pinClockToUtcMidday } from '../../../../shared/test/pinUtcMidday.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../channels.js';
 import { appendChatMessage } from '../chatRoot.js';
@@ -20,9 +21,10 @@ import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { emptyActor, requestActorStorage } from '../../../../shared/lib/requestActor.js';
 import { randomBytes } from 'node:crypto';
 
+// #7013: the daily buckets this file asserts on roll at 00:00 UTC; keep the run away from it.
+pinClockToUtcMidday();
+
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
@@ -439,13 +441,13 @@ describe('the wake-budget notice is posted by the platform, key-only reads inclu
     await due(keyCtx(key, app.id));
     const [n] = await systemOnes();
     const data = n!.data as Record<string, unknown>;
-    expect(data).toMatchObject({ authorSystem: true, authorName: 'Hadron (platform)' });
+    expect(data).toMatchObject({ authorSystem: true, authorName: 'Amalit (platform)' });
     for (const k of ['authorUserId', 'authorWorkerId', 'sessionId', 'authorAppId', 'mentions', 'broadcastWakes', 'managerPost']) expect(data[k]).toBeUndefined();
     expect(n!.createdBy).toBeNull();
     // As a reader sees it.
     const page = await Q.teamChatMessages({}, { appRef: app.id }, userCtx(holder.id));
     const shown = page.items.find((m: any) => m.authorSystem);
-    expect(shown).toMatchObject({ authorSystem: true, authorUserId: null, authorWorkerId: null, authorName: 'Hadron (platform)', mentions: [] });
+    expect(shown).toMatchObject({ authorSystem: true, authorUserId: null, authorWorkerId: null, authorName: 'Amalit (platform)', mentions: [] });
     expect(page.items.filter((m: any) => !m.authorSystem).every((m: any) => m.authorSystem === false)).toBe(true);
   });
 

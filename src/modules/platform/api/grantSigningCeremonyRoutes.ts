@@ -113,7 +113,7 @@ function render(out){
  row(dl,'Uses',v.maxUses===null?'No limit':String(v.maxUses));
  what.appendChild(dl);view.appendChild(what);
  const why=el('section');why.appendChild(el('h2','The requester\\'s reason'));
- why.appendChild(el('p','In their own words. Hadron did not write or check this text.'));
+ why.appendChild(el('p','In their own words. Amalit did not write or check this text.'));
  why.appendChild(el('blockquote',v.requesterReason));
  why.appendChild(el('p',v.reasonAuthor.agent?'Written by the author of the agent '+(v.reasonAuthor.agent.name||'(deleted)')+', which asked for this grant when it was installed in this App.':v.reasonAuthor.run?'Written by an automated run of this App, which asked for this grant.':'Written by '+(v.reasonAuthor.name||'a deleted user')+(v.reasonAuthor.via?' via '+v.reasonAuthor.via:'')+', who asked for this grant.'));view.appendChild(why);
  const meta=el('section');meta.appendChild(el('h2','This request'));
@@ -129,6 +129,7 @@ function render(out){
  const answer=(j)=>{
   if(j.error==='SIGNING_REQUEST_ENDED'){ended(j.state);return true;}
   if(j.error==='SIGNER_NOT_ELIGIBLE'){finish('Not signed','You can no longer issue this grant, so nothing was recorded.');return true;}
+  if(j.error==='SECRET_AUTO_DELETE_NEEDS_LIMIT'){finish('Not signed','A secret grant that deletes its secret needs an end date or a read limit, so nothing was recorded. Ask for a new signature request that has one.');return true;}
   if(j.error==='PASSKEY_COOLING_OFF'){finish('Not signed yet','This passkey was added recently and is still in its waiting period. Nothing was recorded. Sign again once the waiting period ends.');return true;}
   return false;};
  sign.addEventListener('click',async()=>{
@@ -276,12 +277,13 @@ function parseAssertion(req: Request) {
   return { requestId, ceremonyId, browserNonceHash: sha256Hex(nonce), credentialId, assertion: { authenticatorData, clientDataJson, signature } };
 }
 
-/** The completion's own refusals are typed; a ceremony problem, and anything unexpected, is the uniform 403. */
+/** The completion's own refusals are typed; a ceremony problem, and anything unexpected, is the uniform 403 (a marked grant with no limit is typed, #4635). */
 function refusal(res: Response, e: unknown): void {
   if (e instanceof GrantSigningRefusal) {
     if (e.code === 'SIGNING_REQUEST_ENDED') return void json(res, 409, { error: 'SIGNING_REQUEST_ENDED', state: String(e.details.state ?? 'ENDED') });
     if (e.code === 'SIGNATURE_NOT_VERIFIED') return void json(res, 403, { error: 'SIGNATURE_NOT_VERIFIED' });
     if (e.code === 'SIGNER_NOT_ELIGIBLE') return void json(res, 403, { error: 'SIGNER_NOT_ELIGIBLE' });
+    if (e.code === 'SECRET_AUTO_DELETE_NEEDS_LIMIT') return void json(res, 409, { error: 'SECRET_AUTO_DELETE_NEEDS_LIMIT' });
     if (e.code === 'PASSKEY_COOLING_OFF') return void json(res, 409, { error: 'PASSKEY_COOLING_OFF' });
   }
   if (e instanceof CeremonyRefused || e instanceof GrantSigningRefusal || e instanceof SigningNotConfiguredError) return void refuse(res);

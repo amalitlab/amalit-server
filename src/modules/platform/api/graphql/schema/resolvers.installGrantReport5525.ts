@@ -3,6 +3,7 @@ import { emptyInstallGrantReport, type InstallGrantReportContext } from '../../.
 import { appMutations } from './resolvers.mutation.app.js';
 import { agentMutations } from './resolvers.mutation.agent.js';
 import { agentCloneMutations } from './resolvers.mutation.agentClone.js';
+import { reinstallAppWithGrantReport } from './appInstallState.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 
 async function run(
@@ -22,5 +23,7 @@ export const installGrantReportMutations = {
   addAgentToAppWithGrantReport: (parent: unknown, args: any, ctx: Context) => run(parent, args, ctx, appMutations.addAgentToApp, 'app'),
   publishAgentImportWithGrantReport: (parent: unknown, args: any, ctx: Context) => run(parent, args, ctx, agentMutations.publishAgentImport, 'agentImport'),
   createAgentOrgGrantWithGrantReport: (parent: unknown, args: any, ctx: Context) => run(parent, args, ctx, agentMutations.createAgentOrgGrant, 'agentOrgGrant'),
+  /** #5547: `reinstallApp`'s successor. */
+  reinstallAppWithGrantReport: (_parent: unknown, { ref }: { ref: string }, ctx: Context) => reinstallAppWithGrantReport(ctx, ref),
   cloneAgentWithGrantReport: (parent: unknown, args: any, ctx: Context) => run(parent, args, ctx, agentCloneMutations.cloneAgent, 'agent'),
 };

@@ -6,7 +6,7 @@
  * assignee's `pr.ready` at the head, the open MERGE task (a child of the completion task, assigned to the operator) and
  * its `properties.priority`, and for a migration PR Hugo's preflight receipt at the head.
  *
- * Every test drives the script through its injectable runner with fake `gh` and `hadron` output shaped like the live
+ * Every test drives the script through its injectable runner with fake `gh` and `amalit` output shaped like the live
  * output it was confirmed against on 2026-12-02 (hadron-server#5860 and its build task AT0.12170.1; task JSON from
  * AT46.1.8; Hugo's receipt on hadron-server#5833). Each HELD reason has a named test below; removing its check turns that
  * test red (the mutant list is in the PR).
@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/amalit-server';
 const N = 5999;
 const URL = `https://github.com/${REPO}/pull/${N}`;
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
@@ -61,6 +61,8 @@ interface World {
   comments: Comment[];
   /** Every task; `via` says how the PR is attached: 'ref' (a pull-request reference), 'source', or 'none'. */
   tasks: Task[];
+  /** When set, the PR URL the tasks were recorded under: a --ref or --source lookup by any other URL finds none. */
+  recordedUnder?: string;
   hasMore: boolean;
   /** pr.frozen events per task id, newest first. */
   frozen: Record<string, { head: string; pullRequest: string }[]>;
@@ -132,22 +134,23 @@ function runnerFor(w: World) {
       const tree = /^repos\/[^/]+\/[^/]+\/git\/trees\/([^:]+):prisma\/migrations$/.exec(path);
       if (tree && w.trees[tree[1]]) return ok(JSON.stringify({ truncated: w.treeTruncated === true, dirs: w.trees[tree[1]] }));
     }
-    if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+    if (cmd === 'amalit' && args[1] === 'task' && args[2] === 'list') {
       const page = (tasks: Task[], hasMore: boolean, code = 0) => ok(JSON.stringify({ tasks: tasks.map(strip), total: tasks.length, hasMore }), code);
       if (args.includes('--parent')) {
         const parent = args[args.indexOf('--parent') + 1];
         return page(w.tasks.filter((t) => t.parentTaskId === parent), w.childrenHasMore ?? false);
       }
-      if (args.includes('--ref')) return page(w.tasks.filter((t) => t.via === 'ref'), w.hasMore, w.taskListCode ?? 0);
-      if (args.includes('--source')) return page(w.tasks.filter((t) => t.via === 'source'), false);
+      const under = (t: Task) => w.recordedUnder === undefined || args.includes(w.recordedUnder) ? [t] : [];
+      if (args.includes('--ref')) return page(w.tasks.filter((t) => t.via === 'ref').flatMap(under), w.hasMore, w.taskListCode ?? 0);
+      if (args.includes('--source')) return page(w.tasks.filter((t) => t.via === 'source').flatMap(under), false);
     }
-    if (cmd === 'hadron' && args[1] === 'events') {
+    if (cmd === 'amalit' && args[1] === 'events') {
       const task = args[args.indexOf('--task') + 1];
       const type = args[args.indexOf('--type') + 1];
       if (type === 'pr.frozen') return ok(JSON.stringify({ events: (w.frozen[task] ?? []).map((payload) => ({ type, taskId: task, payload })), hasMore: false }));
       if (type === 'pr.ready') return ok(JSON.stringify({ events: task === BUILD ? w.readyHeads.map((head) => ({ type, taskId: task, actor: { name: 'Braxton' }, payload: { head } })) : [], hasMore: false }));
     }
-    if (cmd === 'hadron' && args[1] === 'pr' && args[2] === 'readiness') return ok(JSON.stringify(w.readiness), w.readinessCode);
+    if (cmd === 'amalit' && args[1] === 'pr' && args[2] === 'readiness') return ok(JSON.stringify(w.readiness), w.readinessCode);
     throw new Error(`unexpected command: ${line}`);
   };
   return { run, calls };
@@ -246,6 +249,22 @@ describe('#5903 merge-train list: each HELD reason', () => {
     expect(codes(listOne(v).row)).toEqual(['NO_BUILD_TASK']);
   });
 
+  it('hadron-internal#147: tasks and pr.frozen recorded under the old owner hadron-memory still count for amalitlab', () => {
+    const OLD_URL = `https://github.com/hadron-memory/hadron-server/pull/${N}`;
+    const w = eligibleWorld(); w.recordedUnder = OLD_URL; w.frozen = { [BUILD]: [{ head: HEAD, pullRequest: OLD_URL }] };
+    const { row, calls } = listOne(w);
+    expect(row.reasons).toEqual([]);
+    expect(row.status).toBe('ELIGIBLE');
+    expect(row.merge).toBe('AT0.1.9.1');
+    for (const how of ['--ref', '--source']) expect(calls.some((c: string[]) => c.includes(how) && c.includes(OLD_URL))).toBe(true);
+    // under the new owner too: the same tasks recorded under amalitlab, with an old-owner pr.frozen payload
+    const v = eligibleWorld(); v.frozen = { [BUILD]: [{ head: HEAD, pullRequest: OLD_URL }] };
+    expect(listOne(v).row.status).toBe('ELIGIBLE');
+    // an owner that is not a name of this one does not match
+    const x = eligibleWorld(); x.frozen = { [BUILD]: [{ head: HEAD, pullRequest: `https://github.com/someone/hadron-server/pull/${N}` }] };
+    expect(codes(listOne(x).row)).toEqual(['NO_BUILD_TASK']);
+  });
+
   it('BUILD_TASK_AMBIGUOUS: two root tasks froze this PR', () => {
     const w = eligibleWorld();
     const other = buildTask({ id: '01a2300000000000000000000other', handle: 'AT0.2' });
@@ -280,12 +299,12 @@ describe('#5903 merge-train list: each HELD reason', () => {
   it("NO_READY_CALL: pr.ready is the BUILD ASSIGNEE's recordReadyCall; one at another head does not count", () => {
     // Confirmed live on AT0.12170.1 (hadron-server#5860, 2026-12-02): the event type is `pr.ready`, its payload is
     // {head}, and its actor is the build task's assignee, because only that assignee may call recordReadyCall
-    // (src/api/graphql/schema/resolvers.prProtocol.ts). A coordinator's ready call is a different act and is NOT read here.
+    // (src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts). A coordinator's ready call is a different act and is NOT read here.
     const w = eligibleWorld(); w.readyHeads = [OLD];
     const { row, calls } = listOne(w);
     expect(codes(row)).toEqual(['NO_READY_CALL']);
     expect(row.reasons[0].detail).toContain("build assignee's ready call");
-    expect(calls).toContainEqual(['hadron', 'team', 'events', '--task', BUILD, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']);
+    expect(calls).toContainEqual(['amalit', 'team', 'events', '--task', BUILD, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']);
   });
 
   it('NO_MERGE_TASK: none, one finished or cancelled, one under a finished completion task, one not under the build task', () => {
@@ -325,7 +344,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
       const { row, calls } = listOne(w);
       expect(row.reasons).toEqual([]);
       expect(row.merge).toBe('AT0.1.9.1');
-      expect(calls).toContainEqual(['hadron', 'team', 'task', 'list', '--source', URL, '--limit', '200', '--json']);
+      expect(calls).toContainEqual(['amalit', 'team', 'task', 'list', '--source', URL, '--limit', '200', '--json']);
     }
     // a merge task that does not carry the PR at all is not this PR's merge task
     const w = eligibleWorld(); w.tasks = [buildTask(), seatTask(), completionTask(), mergeTask({ via: 'none' })];
@@ -393,7 +412,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
 });
 
 /**
- * #5954 item 2: `hadron` exit 7 is the transport/unavailable class (one gateway 503 during a run held every PR). A read
+ * #5954 item 2: `amalit` exit 7 is the transport/unavailable class (one gateway 503 during a run held every PR). A read
  * that exits 7 is tried at most twice more, after a short fixed wait; every other code, and a third 7, stays
  * DATA_UNAVAILABLE with the exit code in the detail. `wait` is injected so the tests do not sleep.
  */
@@ -422,7 +441,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
   };
 
   it('a task list that exits 7 once, then answers, is ELIGIBLE after one wait', () => {
-    const { run, seen } = flaky(eligibleWorld(), '--ref', [7]);
+    const { run, seen } = flaky(eligibleWorld(), `--ref ${URL} `, [7]);
     const { row, waits } = listWith(run);
     expect(row.reasons).toEqual([]);
     expect(row.status).toBe('ELIGIBLE');
@@ -432,7 +451,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
   });
 
   it('exit 7 twice, then an answer, is still read (three tries in all); a gh read is retried the same way', () => {
-    const t = flaky(eligibleWorld(), '--ref', [7, 7]);
+    const t = flaky(eligibleWorld(), `--ref ${URL} `, [7, 7]);
     expect(listWith(t.run).row.status).toBe('ELIGIBLE');
     expect(t.seen).toHaveLength(3);
     const g = flaky(eligibleWorld(), '/comments', [7]);
@@ -444,7 +463,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
   });
 
   it('exit 7 on every try is DATA_UNAVAILABLE naming exit 7, after exactly three tries and two waits', () => {
-    const { run, seen } = flaky(eligibleWorld(), '--ref', [7, 7, 7, 7, 7]);
+    const { run, seen } = flaky(eligibleWorld(), `--ref ${URL} `, [7, 7, 7, 7, 7]);
     const { row, waits } = listWith(run);
     expect(codes(row)).toContain('DATA_UNAVAILABLE');
     expect(row.reasons.find((r: { code: string }) => r.code === 'DATA_UNAVAILABLE').detail).toMatch(/exited 7 \(transport error after 3 tries; run again\)/);
@@ -454,7 +473,7 @@ describe('#5954 merge-train list: a read that exits 7 is retried, at most twice'
 
   it('any other non-zero exit is final: tried once, no wait', () => {
     for (const code of [1, 2, 4, 6, 8]) {
-      const { run, seen } = flaky(eligibleWorld(), '--ref', [code]);
+      const { run, seen } = flaky(eligibleWorld(), `--ref ${URL} `, [code]);
       const { row, waits } = listWith(run);
       expect(codes(row), `exit ${code}`).toContain('DATA_UNAVAILABLE');
       expect(seen, `exit ${code}`).toHaveLength(1);
@@ -755,8 +774,8 @@ describe('#5903 the command line', () => {
     expect(JSON.parse(json[0]).rows[0]).not.toHaveProperty('manualCheck');
   });
 
-  it('runs only gh and hadron, never git or a shell', () => {
+  it('runs only gh and amalit, never git or a shell', () => {
     const { calls } = listOne(eligibleWorld());
-    expect(new Set(calls.map((c) => c[0]))).toEqual(new Set(['gh', 'hadron']));
+    expect(new Set(calls.map((c) => c[0]))).toEqual(new Set(['gh', 'amalit']));
   });
 });

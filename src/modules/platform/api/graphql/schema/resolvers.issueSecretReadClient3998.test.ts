@@ -1,5 +1,7 @@
 /** #3998 S3: issueSecretReadClient makes the pending secret.reveal grant and its client together, for a person who may issue. */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as secretRows from '../../../lib/secrets/appSecrets.js';
+import * as appRows from '../../../lib/secrets/access.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -16,8 +18,10 @@ const issue = (userId: string, over: Record<string, unknown> = {}) => resolvers.
 }, ctxOf(userId));
 const code = (p: Promise<unknown>) => p.then(() => 'OK', (e: { extensions?: { code?: string } }) => e.extensions?.code ?? String(e));
 
+afterEach(() => { vi.restoreAllMocks(); });
+
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s3.test` } })).id;
@@ -137,6 +141,69 @@ describe('#3998 issueSecretReadClient', () => {
   it('refuses a missing secret exactly as it refuses someone who may not issue', async () => {
     const missing = await code(resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: generateId(), holderKind: 'USER', autoDelete: false, reason: 'r' } }, ctxOf(ownerId)));
     expect(missing).toBe(await code(issue(outsiderId)));
+  });
+
+  it.each([
+    [true, 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'FORBIDDEN'],
+  ])('#4635 a secret deleted before the row lock (autoDelete %s) answers %s, as a missing secret does', async (autoDelete, expected) => {
+    const original = secretRows.lockSecretRow;
+    vi.spyOn(secretRows, 'lockSecretRow').mockImplementation(async (tx, id) => {
+      await db.secret.delete({ where: { id: secretId } });
+      return original(tx, id);
+    });
+    const raced = await code(issue(ownerId, { autoDelete, maxReads: 1 }));
+    vi.restoreAllMocks();
+    expect(raced).toBe(expected);
+    expect(raced).toBe(await code(issue(ownerId, { autoDelete, maxReads: 1 })));
+    expect(await db.secretReadClient.count()).toBe(0);
+  });
+
+  // #6781 item 2: the App goes between the lookup and the anchor check inside the transaction. The answer is the missing-App answer
+  // (cor:sec:060:01 Spec FIT): marked SECRET_AUTO_DELETE_NOT_ALLOWED, unmarked FORBIDDEN, whether deleted or uninstalled.
+  it.each([
+    [true, 'deleted', 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'deleted', 'FORBIDDEN'],
+    [true, 'uninstalled', 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'uninstalled', 'FORBIDDEN'],
+  ])('#6781 an App race between the lookup and the anchor check (autoDelete %s, App %s) answers %s, as a missing App does', async (autoDelete, how, expected) => {
+    const original = appRows.loadLiveApp;
+    const spy = vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
+      const row = await original(c, id);
+      await db.app.update({ where: { id: appId }, data: how === 'deleted' ? { deletedAt: new Date() } : { uninstalledAt: new Date() } });
+      return row;
+    });
+    let raced: string;
+    try { raced = await code(issue(ownerId, { autoDelete, maxReads: 1 })); } finally { vi.restoreAllMocks(); }
+    // The race really ran: the spy fired (the App was flipped after the lookup), and the row is in the state the case names.
+    expect(spy).toHaveBeenCalledTimes(1);
+    const row = await db.app.findUniqueOrThrow({ where: { id: appId } });
+    expect(how === 'deleted' ? row.deletedAt : row.uninstalledAt).not.toBeNull();
+    expect(raced).toBe(expected);
+    expect(raced).toBe(await code(issue(ownerId, { autoDelete, maxReads: 1 })));
+    expect(await db.secretReadClient.count()).toBe(0);
+  });
+
+  // #6781 (Logan F2): the App's ORGANIZATION deleted in the same window is a missing App too (LIVE_APP reads the organization).
+  it.each([
+    [true, 'SECRET_AUTO_DELETE_NOT_ALLOWED'],
+    [false, 'FORBIDDEN'],
+  ])('#6781 an App\'s organization deleted between the lookup and the anchor check (autoDelete %s) answers %s, as a missing App does', async (autoDelete, expected) => {
+    const org = await db.organization.create({ data: { name: `o-${generateId()}`, urn: `${generateId().toLowerCase()}:org` } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: ownerId, role: 'ADMIN' } });
+    const orgApp = await db.app.create({ data: { name: 'S3org', organizationId: org.id, urn: `${org.urn}:app` } });
+    const orgSecret = await db.secret.create({ data: { ownerType: 'app', ownerId: orgApp.id, name: 'otok', kind: 'revealable' } as never });
+    const original = appRows.loadLiveApp;
+    const spy = vi.spyOn(appRows, 'loadLiveApp').mockImplementation(async (c, id) => {
+      const row = await original(c, id);
+      await db.organization.update({ where: { id: org.id }, data: { deletedAt: new Date() } });
+      return row;
+    });
+    let raced: string;
+    try { raced = await code(resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: orgSecret.id, holderKind: 'USER', autoDelete, maxReads: 1, reason: 'r' } }, ctxOf(ownerId))); } finally { vi.restoreAllMocks(); }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(raced).toBe(expected);
+    expect(await db.secretReadClient.count()).toBe(0);
   });
 
   it('input refusals do not tell an outsider whether a secret exists (existence oracle)', async () => {

@@ -5,14 +5,12 @@
  * They are re-homed here, in this diff, so a reader sees them run rather than a pointer to other files.
  * (Wider coverage of the same two rules: resolvers.agentTaskAppKey1755, resolvers.agentTaskExternalId3125 / 4217.)
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 let app: any, member: any, anne: any, key: any, taskId: string;
@@ -60,7 +58,7 @@ describe('an App key makes no task write (cor:agt:050:23), nine mutations', () =
 });
 
 describe('a live externalId is held by one task per App (cor:agt:120:02)', () => {
-  const X = 'https://github.com/hadron-memory/hadron-server/issues/4085';
+  const X = 'https://github.com/amalitlab/hadron-server/issues/4085';
   const create = (title: string) => M.createAgentTask({}, { input: { appRef: app.id, title, externalId: X } }, userCtx());
 
   it('a second create with the same externalId is TASK_EXTERNAL_ID_TAKEN and writes no task', async () => {

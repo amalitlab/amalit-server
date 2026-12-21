@@ -33,15 +33,15 @@ async function activate(id: string) {
 const issue = (holderKind: 'AGENT' | 'APP' | 'USER' | 'WORKER', holderRef: string | null, maxReads = 3): Promise<any> =>
   resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: secretId, holderKind, holderRef, autoDelete: false, maxReads, reason: 'need it' } }, ctxOf(ownerId));
 
-const savedEnv = { enc: process.env.HADRON_ENCRYPTION_KEY, root: process.env.SECRET_ROOT_KEY };
+const savedEnv = { enc: process.env.AMALIT_ENCRYPTION_KEY, root: process.env.SECRET_ROOT_KEY };
 afterEach(() => {
-  for (const [k, v] of [['HADRON_ENCRYPTION_KEY', savedEnv.enc], ['SECRET_ROOT_KEY', savedEnv.root]] as const) {
+  for (const [k, v] of [['AMALIT_ENCRYPTION_KEY', savedEnv.enc], ['SECRET_ROOT_KEY', savedEnv.root]] as const) {
     if (v === undefined) delete process.env[k]; else process.env[k] = v;
   }
 });
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s4.test` } })).id;

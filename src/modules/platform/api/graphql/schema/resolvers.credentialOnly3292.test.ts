@@ -1,5 +1,5 @@
 /** #3292: authority defaults fail closed without a user; candidate inventory remains explicit. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent } from '../../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../../../test/appWithKey.js';
@@ -10,7 +10,6 @@ import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-con
 import { getAppMemoryAccess, getAppMemoryCandidates, getPrincipalAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutations = resolvers.Mutation as any;
 let fixture: Awaited<ReturnType<typeof seed>>;
 

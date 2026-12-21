@@ -84,7 +84,7 @@ describe('compileTemplate', () => {
 
   it('resolves partials', async () => {
     const db = mockDb([
-      { loc: 'prompts:partials:greeting', content: 'Welcome to Hadron!' },
+      { loc: 'prompts:partials:greeting', content: 'Welcome to Amalit!' },
     ]);
     const result = await compileTemplate(
       '{{> prompts:partials:greeting}} How can I help?',
@@ -93,7 +93,7 @@ describe('compileTemplate', () => {
       db,
       {},
     );
-    expect(result).toBe('Welcome to Hadron! How can I help?');
+    expect(result).toBe('Welcome to Amalit! How can I help?');
   });
 
   it('renders Mustache conditionals (sections)', async () => {
@@ -194,7 +194,7 @@ describe('compileTemplate', () => {
     const db = mockDb([
       { loc: 'data', data: { app_name: 'Juno' } },
       { loc: 'user-profile', data: { name: 'Maria', industry: 'construction' } },
-      { loc: 'prompts:partials:footer', content: 'Powered by Hadron' },
+      { loc: 'prompts:partials:footer', content: 'Powered by Amalit' },
     ]);
     const result = await compileTemplate(
       'Welcome to {{app_name}}, {{user-profile.name}}! Industry: {{user-profile.industry}}. Local: {{local_var}}. {{> prompts:partials:footer}}',
@@ -203,6 +203,6 @@ describe('compileTemplate', () => {
       db,
       {},
     );
-    expect(result).toBe('Welcome to Juno, Maria! Industry: construction. Local: hello. Powered by Hadron');
+    expect(result).toBe('Welcome to Juno, Maria! Industry: construction. Local: hello. Powered by Amalit');
   });
 });

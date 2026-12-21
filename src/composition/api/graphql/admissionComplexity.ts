@@ -57,7 +57,8 @@ import { getComplexity, simpleEstimator, type ComplexityEstimator } from 'graphq
 import type { GraphqlAdmissionConfig } from './admission.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
 import { listPageTake } from '../../../shared/lib/listPage.js';
-import { SPEC_DOCUMENT_MAX_NODES, SPEC_DOCUMENT_CALL_COST } from '../../../modules/specs/lib/specDocument/limits.js';
+import type { ModuleAdmission } from '../../../shared/lib/moduleManifest.js';
+import { modules } from '../../modules.js';
 
 export const QUERY_TOO_COMPLEX = 'QUERY_TOO_COMPLEX';
 
@@ -87,6 +88,9 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.sessionsPage',
   'Query.nodeRevisionsPage',
   'Query.usageEventsPage',
+  // #3232: both gained a cursor argument `after`; it is not a size argument (`PAGE_ARG` above), and the resolvers still size
+  // through `pageTake` (the cursor decode in `listPageArgs` never sets the size), so these stay here at the 200 cap. Pinned in
+  // resolvers.keyListCursor3232.test.ts (a cursor costs what the same page without one does).
   'Query.appKeysPage',
   'Query.myUserApiKeysPage',
   'Query.myAgentSubscriptionsPage',
@@ -96,6 +100,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.tickersPage',
   // #2213 S3: the same pageArgs cap (pinned in resolvers.hostAndDashboardPages2213.test.ts).
   'Query.hostRegistrationsPage',
+  // #6367: pageArgs on the host-by-worker view (pinned in resolvers.hostWorkerView6367.test.ts).
+  'Query.hostWorkerView',
   'Query.dashboardWidgetsPage',
   // #3873: pageArgs on the PublicOrganization footprint pages (pinned in resolvers.publicOrgPage3873.test.ts).
   'PublicOrganization.publicMemoriesPage',
@@ -118,6 +124,8 @@ export const PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
   'Query.specUnresolvedReferencesPage',
   // #2817 (cor:api:120:04): the legacy list clamps through pageArgs too; pinned in resolvers.usageEventsScope2817.test.ts.
   'Query.usageEvents',
+  // #6784: pageArgs on the group-memory member list; pinned in resolvers.memoryMembers6784.test.ts (limit 0, offset walk).
+  'Query.memoryMembers',
 ]);
 
 /**
@@ -133,12 +141,29 @@ export const LIST_PAGE_ARGS_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
- * `GRAPHQL_LIST_FACTOR`. #1302: `specDocument` refuses a document over its cap, so `entries` never exceeds it.
+ * #6896: the entries the modules' manifests add to one cost table, in the list's order. A `Type.field` two modules (or a
+ * module and the table here) both state is a mistake, so it throws at load instead of one silently winning.
  */
-export const FIXED_LIST_SIZE: Readonly<Record<string, number>> = {
-  'SpecDocument.entries': SPEC_DOCUMENT_MAX_NODES,
-};
+export function withModuleEntries(
+  table: keyof ModuleAdmission,
+  own: Readonly<Record<string, number>>,
+  manifests: ReadonlyArray<{ readonly name: string; readonly admission?: ModuleAdmission }> = modules,
+): Readonly<Record<string, number>> {
+  const out: Record<string, number> = { ...own };
+  for (const m of manifests) {
+    for (const [key, value] of Object.entries(m.admission?.[table] ?? {})) {
+      if (key in out) throw new Error(`Admission ${table}: ${key} is stated twice (module ${m.name}).`);
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Lists with no page argument whose length is bounded by a refusal instead: costed at that bound, not at
+ * `GRAPHQL_LIST_FACTOR`. Today only modules state them: #1302, specs' `SpecDocument.entries` (its manifest).
+ */
+export const FIXED_LIST_SIZE: Readonly<Record<string, number>> = withModuleEntries('fixedListSize', {});
 
 /**
  * Fields whose resolver does heavy work whatever is selected: a fixed cost added to the children's.
@@ -176,13 +201,13 @@ export const APP_SELF_JOIN_COST = 8;
  */
 export const APP_VIEWER_USER_MEMORY_CLASSES_COST = 22;
 
-export const FIXED_FIELD_COST: Readonly<Record<string, number>> = {
-  'Query.specDocument': SPEC_DOCUMENT_CALL_COST,
+// #1302: specs' `Query.specDocument` comes from its manifest (#6896).
+export const FIXED_FIELD_COST: Readonly<Record<string, number>> = withModuleEntries('fixedFieldCost', {
   // #4758: `App.selfJoin` pays the shared read gate and joinApp's own decision (two reads) for each App it reaches, on top of the
   // batched App and membership reads; selected per row on a list, the parent's list factor multiplies this.
   'App.selfJoin': APP_SELF_JOIN_COST,
   'App.viewerAppUserMemoryClasses': APP_VIEWER_USER_MEMORY_CLASSES_COST,
-};
+});
 
 export const DEFAULT_OMITTED_PAGE_SIZE = 100;
 /** Explicit resolver defaults that differ from the common fallback (reviewed against the resolvers). */
@@ -214,7 +239,7 @@ function pageSizeOf(
 }
 
 /** The first estimator: returns undefined for a field it has no opinion on, so `simpleEstimator` scores it as 1. */
-export function hadronListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>): ComplexityEstimator {
+export function amalitListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>): ComplexityEstimator {
   const ceiling = limits.maxCost + 1;
   return ({ type, field, args, childComplexity }) => {
     if (field.name === '__schema' || field.name === '__type' || field.name === '__typename') return 0;
@@ -303,7 +328,7 @@ export function complexityAdmissionPlugin(
 ): ApolloServerPlugin<{ userId?: string; appId?: string; apiKeyId?: string }> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.now ?? Date.now;
-  const estimators = deps.estimators ?? [hadronListEstimator(config), simpleEstimator({ defaultComplexity: 1 })];
+  const estimators = deps.estimators ?? [amalitListEstimator(config), simpleEstimator({ defaultComplexity: 1 })];
 
   // At most one line per (outcome, query hash) per window, and at most LOG_GLOBAL_BUDGET lines per window overall, so a
   // caller cannot flood the log by repeating a query or by varying it. Suppressed requests only increment bounded

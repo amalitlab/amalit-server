@@ -1,5 +1,5 @@
 /** #5907: a pushed batch gets one PR receipt and one batch announcement. */
-import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, unlinkSync, rmdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 // @ts-expect-error — plain .mjs module without declarations
@@ -8,6 +8,10 @@ import * as train from './merge-train.mjs';
 import { testTrain } from './merge-train-test.mjs';
 
 const HEAD = 'a'.repeat(40);
+/** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
+const LOCKS = mkdtempSync(join(tmpdir(), 'mt5907-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
+const recordTrain = (run: unknown, b: unknown) => train.recordTrain(run, b, undefined, { recordLockRoot: LOCKS });
 const TASK1 = '1'.repeat(32);
 const TASK2 = '2'.repeat(32);
 const batch = { head: HEAD, prs: [5812, 5832], suite: 'PASS', wallSeconds: 240, dropped: [5879], pushedAt: '2026-12-02T15:00:00Z', signature: '— Test Operator', prHeads: { 5812: 'c'.repeat(40), 5832: 'e'.repeat(40) }, mergeTasks: { 5812: 'AT0.1.1', 5832: 'AT0.2.1' } };
@@ -19,16 +23,16 @@ describe('#5907 record', () => {
     const calls: string[] = [];
     const run = (cmd: string, args: string[]) => {
       calls.push([cmd, ...args].join(' '));
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'session' && args[2] === 'whoami')
         return { code: 0, stdout: JSON.stringify({ workerName: 'Maren', workerId: 'worker-id', checked: true, active: true }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'worker')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'worker')
         return { code: 0, stdout: JSON.stringify({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:maren', portalUrl: 'https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren' }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'events') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'events') {
         const id = args[args.indexOf('--task') + 1];
         const number = id === 'build5812' ? 5812 : 5832;
-        return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/hadron-memory/hadron-server/pull/${number}` } }] }), stderr: '' };
+        return { code: 0, stdout: JSON.stringify({ events: [{ payload: { head: batch.prHeads[number as 5812 | 5832], pullRequest: `https://github.com/amalitlab/amalit-server/pull/${number}` } }] }), stderr: '' };
       }
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
         const parent = args.includes('--parent') ? args[args.indexOf('--parent') + 1] : '';
         const url = args.includes('--ref') ? args[args.indexOf('--ref') + 1] : args[args.indexOf('--source') + 1];
         const number = parent ? Number(parent.slice(5)) : Number(url.split('/').at(-1));
@@ -47,9 +51,9 @@ describe('#5907 record', () => {
         if (args.includes('POST')) { comments.get(n)!.push(args[args.indexOf('-f') + 1].slice(5)); return { code: 0, stdout: '{}', stderr: '' }; }
         return { code: 0, stdout: JSON.stringify(comments.get(n)!.map(body => ({ body, assoc: 'MEMBER' }))), stderr: '' };
       }
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'read')
         return { code: 0, stdout: JSON.stringify({ messages: messages.map(body => ({ body, at: '2026-12-02T15:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } }), stderr: '' };
-      if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'post') {
+      if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'chat' && args[2] === 'post') {
         messages.push(args[3]); return { code: 0, stdout: '{}', stderr: '' };
       }
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
@@ -58,8 +62,8 @@ describe('#5907 record', () => {
   }
   it('records each merged PR and announces the batch once, including on retry', () => {
     const w = world();
-    const result = train.recordTrain(w.run, batch);
-    train.recordTrain(w.run, batch);
+    const result = recordTrain(w.run, batch);
+    recordTrain(w.run, batch);
     expect(result.finishCommands).toHaveLength(2);
     expect(result.finishCommands[0]).toContain('AT0.1.1');
     expect(result.finishCommands[0]).toContain(HEAD);
@@ -76,7 +80,7 @@ describe('#5907 record', () => {
     const w = world();
     const dir = mkdtempSync(join(tmpdir(), 'record5907-'));
     const path = join(dir, 'result.json');
-    const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
+    const result = { version: 1, repo: 'amalitlab/amalit-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
       historical: false, diagnostic: false, prs: batch.prs.map((number, i) => ({ number, head: (i ? 'e' : 'c').repeat(40) })), dropped: [{ number: 5879 }] };
     const receipt = { version: 1, verified: true, repo: result.repo, batchHead: HEAD, baseMain: 'd'.repeat(40), pushedAt: batch.pushedAt,
       prs: result.prs.map(({ number, head }) => ({ number, head })) };
@@ -84,9 +88,9 @@ describe('#5907 record', () => {
       writeFileSync(path, JSON.stringify(result));
       writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify(receipt));
       const output: string[] = [], errors: string[] = [];
-      expect(train.main(['record', '--result', path, '--signature', '— [Maren, Operator](https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren) · Model'], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s) })).toBe(0);
+      expect(train.main(['record', '--result', path, '--signature', '— [Maren, Operator](https://hadronmemory.com/app/u/hrn:worker:acme.com:team:maren) · Model'], { run: w.run, out: (s: string) => output.push(s), err: (s: string) => errors.push(s), recordLockRoot: LOCKS })).toBe(0);
       expect(errors).toEqual([]);
-      expect(output.join('\n')).toContain(`hadron team task finish ${TASK1}`);
+      expect(output.join('\n')).toContain(`amalit team task finish ${TASK1}`);
       expect(w.messages).toHaveLength(1);
     } finally { unlinkSync(path); unlinkSync(join(dir, 'merge-train-push.json')); rmdirSync(dir); }
   });
@@ -94,7 +98,7 @@ describe('#5907 record', () => {
     const w = world();
     w.comments.get(5812)!.push(`Train batch landed on main: ${HEAD}; suite passed.`);
     w.comments.get(5832)!.push(`Merge train batch ${HEAD}\nSuite: PASS; wall time: 240 seconds; dropped: #5879.\n\n${batch.signature}`);
-    train.recordTrain(w.run, batch);
+    recordTrain(w.run, batch);
     expect(w.comments.get(5812)).toHaveLength(2);
     expect(w.comments.get(5812)![1]).toContain(batch.signature);
     expect(w.comments.get(5832)).toHaveLength(1);
@@ -102,14 +106,14 @@ describe('#5907 record', () => {
   it('recognises a receipt signed by a prior operator on takeover', () => {
     const w = world();
     w.comments.get(5812)!.push(`Merge train batch ${HEAD}\nSuite: PASS; wall time: 240 seconds; dropped: #5879.\n\n— Previous Operator`);
-    train.recordTrain(w.run, batch);
+    recordTrain(w.run, batch);
     expect(w.comments.get(5812)).toHaveLength(1);
   });
   it('does not accept an unsigned or quoted marker as a receipt', () => {
     const w = world();
     w.comments.get(5812)!.push(`Merge train batch ${HEAD}\nAn unsigned note`);
     w.comments.get(5832)!.push(`Discussion of Merge train batch ${HEAD}\n\n${batch.signature}`);
-    train.recordTrain(w.run, batch);
+    recordTrain(w.run, batch);
     expect(w.comments.get(5812)).toHaveLength(2);
     expect(w.comments.get(5832)).toHaveLength(2);
   });
@@ -120,7 +124,7 @@ describe('#5907 record', () => {
         return { code: 0, stdout: JSON.stringify({ body: `batch ${HEAD}`, assoc: 'NONE' }), stderr: '' };
       return w.run(cmd, args);
     };
-    train.recordTrain(run, batch);
+    recordTrain(run, batch);
     expect(w.comments.get(5812)).toHaveLength(1);
     expect(w.comments.get(5812)![0]).toContain(batch.signature);
   });
@@ -134,10 +138,10 @@ describe('#5907 record', () => {
       }
       return w.run(cmd, args);
     };
-    expect(() => train.recordTrain(run, batch)).toThrow(/comment/);
+    expect(() => recordTrain(run, batch)).toThrow(/comment/);
     expect(w.comments.get(5812)).toHaveLength(1);
     expect(w.messages).toEqual([]);
-    train.recordTrain(run, batch);
+    recordTrain(run, batch);
     expect(w.comments.get(5812)).toHaveLength(1);
     expect(w.comments.get(5832)).toHaveLength(1);
     expect(w.messages).toHaveLength(1);
@@ -145,7 +149,7 @@ describe('#5907 record', () => {
   it('finds an earlier batch announcement across chat pages without posting again', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
-      if (cmd === 'hadron' && args[2] === 'read') {
+      if (cmd === 'amalit' && args[2] === 'read') {
         const page = args.includes('--before')
           ? { messages: [{ body: `Merge train batch ${HEAD}: prior announcement`, at: '2026-12-02T15:01:00Z' }], prevBefore: null, readState: { suspectedStale: false } }
           : { messages: [{ body: 'other work', at: '2026-12-02T15:02:00Z' }], prevBefore: 12, readState: { suspectedStale: false } };
@@ -153,7 +157,7 @@ describe('#5907 record', () => {
       }
       return w.run(cmd, args);
     };
-    train.recordTrain(run, batch);
+    recordTrain(run, batch);
     expect(w.messages).toEqual([]);
     expect(w.comments.get(5812)).toHaveLength(1);
   });
@@ -161,7 +165,7 @@ describe('#5907 record', () => {
     const w = world();
     const run = (cmd: string, args: string[]) => {
       const r = w.run(cmd, args);
-      if (cmd === 'hadron' && args[2] === 'list' && args.includes('--ref')) {
+      if (cmd === 'amalit' && args[2] === 'list' && args.includes('--ref')) {
         const page = JSON.parse(r.stdout);
         const merge = page.tasks.find((t: { id: string }) => t.id === TASK1);
         page.tasks.push({ ...merge, id: 'another-merge', handle: 'AT0.3.1' });
@@ -169,7 +173,7 @@ describe('#5907 record', () => {
       }
       return r;
     };
-    expect(() => train.resolveRecordTask(run, 'hadron-memory/hadron-server', 5812, batch.prHeads[5812], 'Maren')).toThrow(/merge task/i);
+    expect(() => train.resolveRecordTask(run, 'amalitlab/amalit-server', 5812, batch.prHeads[5812], 'Maren')).toThrow(/merge task/i);
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
   });
@@ -180,12 +184,12 @@ describe('#5907 record', () => {
         return { code: 0, stdout: JSON.stringify({ merged: true, merge_commit_sha: 'b'.repeat(40), head: { sha: 'f'.repeat(40) } }), stderr: '' };
       return w.run(cmd, args);
     };
-    expect(() => train.recordTrain(run, batch)).toThrow(/head/i);
+    expect(() => recordTrain(run, batch)).toThrow(/head/i);
     expect(w.comments.get(5812)).toEqual([]);
   });
   it('refuses a PR whose merge commit is not in the pushed batch', () => {
     const w = world(true, false);
-    expect(() => train.recordTrain(w.run, batch)).toThrow(/batch/i);
+    expect(() => recordTrain(w.run, batch)).toThrow(/batch/i);
     expect(w.comments.get(5812)).toEqual([]);
   });
   it('fails closed on an unreadable comment page, without writing any receipt', () => {
@@ -194,7 +198,7 @@ describe('#5907 record', () => {
       if (cmd === 'gh' && args[1].includes('/issues/5832/comments')) return { code: 1, stdout: '', stderr: 'unavailable' };
       return w.run(cmd, args);
     };
-    expect(() => train.recordTrain(run, batch)).toThrow();
+    expect(() => recordTrain(run, batch)).toThrow();
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
   });
@@ -204,25 +208,25 @@ describe('#5907 record', () => {
       const run = (cmd: string, args: string[]) => {
         if (kind === 'comments' && cmd === 'gh' && args[1].includes('/issues/5812/comments'))
           return { code: 0, stdout: JSON.stringify({ wrong: 'shape' }), stderr: '' };
-        if (kind === 'chat' && cmd === 'hadron' && args[2] === 'read')
+        if (kind === 'chat' && cmd === 'amalit' && args[2] === 'read')
           return { code: 0, stdout: JSON.stringify({ messages: [] }), stderr: '' };
         return w.run(cmd, args);
       };
-      expect(() => train.recordTrain(run, batch)).toThrow();
+      expect(() => recordTrain(run, batch)).toThrow();
       expect(w.comments.get(5812)).toEqual([]);
       expect(w.messages).toEqual([]);
     }
   });
   it('refuses a result missing its task or push time before calling external tools', () => {
     const w = world();
-    expect(() => train.recordTrain(w.run, { ...batch, pushedAt: null })).toThrow(/invalid/);
-    expect(() => train.recordTrain(w.run, { ...batch, signature: 'unsigned' })).toThrow(/invalid/);
-    expect(() => train.recordTrain(w.run, { ...batch, mergeTasks: {} })).toThrow(/invalid/);
+    expect(() => recordTrain(w.run, { ...batch, pushedAt: null })).toThrow(/invalid/);
+    expect(() => recordTrain(w.run, { ...batch, signature: 'unsigned' })).toThrow(/invalid/);
+    expect(() => recordTrain(w.run, { ...batch, mergeTasks: {} })).toThrow(/invalid/);
     expect(w.calls).toEqual([]);
   });
   it('refuses an unpushed batch before any comment or chat post', () => {
     const w = world(false);
-    expect(() => train.recordTrain(w.run, batch)).toThrow(/push|ancestor/i);
+    expect(() => recordTrain(w.run, batch)).toThrow(/push|ancestor/i);
     expect(w.comments.get(5812)).toEqual([]);
     expect(w.messages).toEqual([]);
   });
@@ -230,7 +234,7 @@ describe('#5907 record', () => {
 
 describe('#5907 result and push receipt', () => {
   const result = {
-    version: 1, repo: 'hadron-memory/hadron-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
+    version: 1, repo: 'amalitlab/amalit-server', batchHead: HEAD, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 240,
     historical: false, diagnostic: false,
     prs: [{ number: 5812, head: 'c'.repeat(40) }], dropped: [{ number: 5879, reason: 'conflict' }],
   };

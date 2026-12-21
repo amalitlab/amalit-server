@@ -19,10 +19,9 @@ import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, 
 import { isGrantLive } from '../../../lib/grants/live.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let http: Server;
@@ -253,12 +252,14 @@ describe('the projection', () => {
     const state = grant!.fields.find((f) => f.name === 'state');
     expect(state && leaf(state.type)).toMatchObject({ kind: 'ENUM', name: 'GrantState' });
     expect(state!.type.kind).toBe('NON_NULL');
-    // #3649 slice D: the ONE object field is signatureStatus, the grant's own signature records as a sanitized projection
-    // (#552): ids, scalars, enums and the signer as handle and URN only. No other entity's object is reachable from a Grant.
+    // #3649 slice D: signatureStatus is the grant's own signature records as a sanitized projection (#552): ids, scalars, enums
+    // and the signer as handle and URN only. #6518 adds uses, the grant's own USE events, scalars only (GrantUse has no object
+    // field). No other entity's object is reachable from a Grant.
     const objects = grant!.fields.filter((f) => !['SCALAR', 'ENUM'].includes(leaf(f.type).kind));
-    expect(objects.map((f) => `${f.name}:${leaf(f.type).name}`)).toEqual(['signatureStatus:GrantSignatureStatus']);
+    expect(objects.map((f) => `${f.name}:${leaf(f.type).name}`)).toEqual(['signatureStatus:GrantSignatureStatus', 'uses:GrantUsesPage']);
     const allowed: Record<string, string[]> = {
       GrantSignatureStatus: ['signatures:GrantSignature'], GrantSignature: ['signer:NodeRevisionEditor'], NodeRevisionEditor: [],
+      GrantUsesPage: ['items:GrantUse'], GrantUse: [],
     };
     for (const [name, nested] of Object.entries(allowed)) {
       const t = await type(name);

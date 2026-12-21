@@ -13,7 +13,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../../platform/jobs/appRunDeps.js';
-import { hadronTaskCreate, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitTaskCreate, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { createRootTaskForRun } from '../../../api/graphql/schema/resolvers.agentTask.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
@@ -75,7 +75,7 @@ describe('registry', () => {
 describe('hadron_task_create (#1756)', () => {
   it('creates a root task in the run\'s own App and records the run as its creator', async () => {
     const run = await mintRun({ userId: person.id });
-    const out = (await hadronTaskCreate.execute(toolCtx(run), { title: 'Fix the failing build' })) as { id: string };
+    const out = (await amalitTaskCreate.execute(toolCtx(run), { title: 'Fix the failing build' })) as { id: string };
     const [t] = await tasks();
     expect(t!.id).toBe(out.id);
     const zero = await db.agentTask.findFirstOrThrow({ where: { appId, handle: 'AT0' } });
@@ -88,50 +88,50 @@ describe('hadron_task_create (#1756)', () => {
 
   it('the owner defaults to the person the run acts for, and that person must participate', async () => {
     const run = await mintRun({ userId: person.id });
-    await hadronTaskCreate.execute(toolCtx(run), { title: 'x' });
+    await amalitTaskCreate.execute(toolCtx(run), { title: 'x' });
     expect((await tasks())[0]).toMatchObject({ ownerUserId: person.id, ownerWorkerId: null });
     const stranger = await mintRun({ userId: outsider.id });
-    expect(await code(hadronTaskCreate.execute(toolCtx(stranger), { title: 'y' }))).toBe('TASK_OWNER_INVALID');
+    expect(await code(amalitTaskCreate.execute(toolCtx(stranger), { title: 'y' }))).toBe('TASK_OWNER_INVALID');
     expect(await tasks()).toHaveLength(1);
   });
 
   it('a pure App run (no person) must name an owner; a named worker of the App works', async () => {
     const run = await mintRun();
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('TASK_OWNER_REQUIRED');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('TASK_OWNER_REQUIRED');
     expect(await tasks()).toHaveLength(0);
-    await hadronTaskCreate.execute(toolCtx(run), { title: 'x', owner: { worker: anne.id } });
+    await amalitTaskCreate.execute(toolCtx(run), { title: 'x', owner: { worker: anne.id } });
     expect((await tasks())[0]).toMatchObject({ ownerWorkerId: anne.id, createdByRunId: run.id });
   });
 
   it('naming another App is refused, and nothing is written there or here', async () => {
     const run = await mintRun({ userId: person.id });
     const other = await db.app.findUniqueOrThrow({ where: { id: otherAppId } });
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x', appRef: otherAppId }))).toBe('APP_NOT_FOUND');
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x', appRef: other.urn }))).toBe('APP_NOT_FOUND');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x', appRef: otherAppId }))).toBe('APP_NOT_FOUND');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x', appRef: other.urn }))).toBe('APP_NOT_FOUND');
     expect(await db.agentTask.count({ where: { handle: { not: 'AT0' } } })).toBe(0);
     // Naming its own App is fine.
-    await hadronTaskCreate.execute(toolCtx(run), { title: 'x', appRef: appId });
+    await amalitTaskCreate.execute(toolCtx(run), { title: 'x', appRef: appId });
     expect(await tasks()).toHaveLength(1);
   });
 
   it('a run creates root tasks only: a parentTaskId is refused', async () => {
     const run = await mintRun({ userId: person.id });
-    const { id } = (await hadronTaskCreate.execute(toolCtx(run), { title: 'root' })) as { id: string };
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'child', parentTaskId: id }))).toBe('BAD_USER_INPUT');
+    const { id } = (await amalitTaskCreate.execute(toolCtx(run), { title: 'root' })) as { id: string };
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'child', parentTaskId: id }))).toBe('BAD_USER_INPUT');
     expect(await db.agentTask.count({ where: { handle: { not: 'AT0' } } })).toBe(1);
   });
 
   it('the run row decides the App, not the object the tool was handed', async () => {
     const run = await mintRun({ userId: person.id }, otherAppId);
     // A stale or forged in-memory run claiming this App, while the stored run belongs to the other.
-    expect(await code(hadronTaskCreate.execute(toolCtx({ ...run, appId }), { title: 'x', owner: { worker: anne.id } }))).toBe('APP_NOT_FOUND');
+    expect(await code(amalitTaskCreate.execute(toolCtx({ ...run, appId }), { title: 'x', owner: { worker: anne.id } }))).toBe('APP_NOT_FOUND');
     expect(await db.agentTask.count({ where: { handle: { not: 'AT0' } } })).toBe(0);
   });
 
   it('a run that is no longer running creates nothing', async () => {
     for (const status of ['COMPLETED', 'FAILED', 'CANCELLED', 'TIMED_OUT'] as const) {
       const run = await mintRun({ userId: person.id, status });
-      expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_NOT_FOUND');
+      expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_NOT_FOUND');
     }
     expect(await tasks()).toHaveLength(0);
   });
@@ -139,17 +139,17 @@ describe('hadron_task_create (#1756)', () => {
   it('an uninstalled or deleted App takes no task from a run', async () => {
     const run = await mintRun({ userId: person.id });
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_UNINSTALLED');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_UNINSTALLED');
     await db.app.update({ where: { id: appId }, data: { uninstalledAt: null, deletedAt: new Date() } });
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_NOT_FOUND');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x' }))).toBe('APP_NOT_FOUND');
     expect(await tasks()).toHaveLength(0);
   });
 
   it('the run is never a party: it cannot be named owner or assignee, and a run tool cannot forge another creator', async () => {
     const run = await mintRun({ userId: person.id });
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x', owner: { worker: 'no-such' } }))).toBe('TASK_OWNER_INVALID');
-    expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x', assignee: { user: outsider.id } }))).toBe('TASK_ASSIGNEE_INVALID');
-    await hadronTaskCreate.execute(toolCtx(run), { title: 'x', createdByRunId: 'forged', createdBy: outsider.id } as any);
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x', owner: { worker: 'no-such' } }))).toBe('TASK_OWNER_INVALID');
+    expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x', assignee: { user: outsider.id } }))).toBe('TASK_ASSIGNEE_INVALID');
+    await amalitTaskCreate.execute(toolCtx(run), { title: 'x', createdByRunId: 'forged', createdBy: outsider.id } as any);
     expect((await tasks())[0]).toMatchObject({ createdByRunId: run.id, createdBy: null });
   });
 });
@@ -178,7 +178,7 @@ describe('commit-time guarantees under interleaving', () => {
   it('a run that finishes while its create is waiting creates nothing', async () => {
     const run = await mintRun({ userId: person.id });
     const finishing = await holding(async (tx) => { await tx.appRun.update({ where: { id: run.id }, data: { status: 'COMPLETED' } }); });
-    const creating = hadronTaskCreate.execute(toolCtx(run), { title: 'late' });
+    const creating = amalitTaskCreate.execute(toolCtx(run), { title: 'late' });
     const outcome = creating.then(() => 'created', (e) => (e instanceof GraphQLError ? String(e.extensions?.code) : `other:${(e as Error).message}`));
     expect(await stillPending(creating.catch(() => undefined))).toBe(true);
     finishing.release();
@@ -194,7 +194,7 @@ describe('commit-time guarantees under interleaving', () => {
       await lockAuthorityAnchors(tx, [{ kind: 'app', id: appId }, { kind: 'org', id: orgId }], 'exclusive');
       await tx.app.update({ where: { id: appId }, data: { uninstalledAt: new Date() } });
     });
-    const creating = hadronTaskCreate.execute(toolCtx(run), { title: 'late' });
+    const creating = amalitTaskCreate.execute(toolCtx(run), { title: 'late' });
     const outcome = creating.then(() => 'created', (e) => (e instanceof GraphQLError ? String(e.extensions?.code) : `other:${(e as Error).message}`));
     expect(await stillPending(creating.catch(() => undefined))).toBe(true);
     uninstalling.release();
@@ -209,7 +209,7 @@ describe('commit-time guarantees under interleaving', () => {
       await lockAuthorityAnchors(tx, [{ kind: 'app', id: appId }, { kind: 'org', id: orgId }], 'exclusive');
       await tx.app.update({ where: { id: appId }, data: { deletedAt: new Date() } });
     });
-    const creating = hadronTaskCreate.execute(toolCtx(run), { title: 'late' });
+    const creating = amalitTaskCreate.execute(toolCtx(run), { title: 'late' });
     const outcome = creating.then(() => 'created', (e) => (e instanceof GraphQLError ? String(e.extensions?.code) : `other:${(e as Error).message}`));
     expect(await stillPending(creating.catch(() => undefined))).toBe(true);
     deleting.release();
@@ -224,7 +224,7 @@ describe('commit-time guarantees under interleaving', () => {
       await lockAuthorityAnchors(tx, [{ kind: 'org', id: orgId }], 'exclusive');
       await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: person.id }, data: { deletedAt: new Date() } });
     });
-    const creating = hadronTaskCreate.execute(toolCtx(run), { title: 'late' });
+    const creating = amalitTaskCreate.execute(toolCtx(run), { title: 'late' });
     const outcome = creating.then(() => 'created', (e) => (e instanceof GraphQLError ? String(e.extensions?.code) : `other:${(e as Error).message}`));
     expect(await stillPending(creating.catch(() => undefined))).toBe(true);
     leaving.release();
@@ -237,10 +237,10 @@ describe('commit-time guarantees under interleaving', () => {
     const a = await mintRun({ userId: person.id });
     const b = await mintRun({ userId: person.id });
     const made = await Promise.all([
-      hadronTaskCreate.execute(toolCtx(a), { title: 'a1' }),
-      hadronTaskCreate.execute(toolCtx(a), { title: 'a2' }),
-      hadronTaskCreate.execute(toolCtx(b), { title: 'b1' }),
-      hadronTaskCreate.execute(toolCtx(b), { title: 'b2' }),
+      amalitTaskCreate.execute(toolCtx(a), { title: 'a1' }),
+      amalitTaskCreate.execute(toolCtx(a), { title: 'a2' }),
+      amalitTaskCreate.execute(toolCtx(b), { title: 'b1' }),
+      amalitTaskCreate.execute(toolCtx(b), { title: 'b2' }),
     ]) as Array<{ id: string }>;
     expect(new Set(made.map((m) => m.id)).size).toBe(4);
     const rows = await tasks();
@@ -255,7 +255,7 @@ describe('commit-time guarantees under interleaving', () => {
   it('a create racing the run\'s own completion is all-or-nothing: no task without a RUNNING run at commit', async () => {
     const run = await mintRun({ userId: person.id });
     const results = await Promise.allSettled([
-      hadronTaskCreate.execute(toolCtx(run), { title: 'racing' }),
+      amalitTaskCreate.execute(toolCtx(run), { title: 'racing' }),
       db.appRun.update({ where: { id: run.id }, data: { status: 'COMPLETED' } }),
     ]);
     const created = (await tasks()).length;
@@ -282,14 +282,14 @@ describe('follow-ups to #1756 (#1832, #1833)', () => {
   it('#1832: the run tool forwards a status to the helper, so the refusal fires on the wire (Greta QA)', async () => {
     const run = await mintRun({ userId: person.id });
     for (const status of ['BACKLOG', 'backlog', 'pending', 'PENDING', 'finished', '']) {
-      expect(await code(hadronTaskCreate.execute(toolCtx(run), { title: 'x', status }))).toBe('BAD_USER_INPUT');
+      expect(await code(amalitTaskCreate.execute(toolCtx(run), { title: 'x', status }))).toBe('BAD_USER_INPUT');
     }
     expect(await db.agentTask.count({ where: { handle: { not: 'AT0' } } })).toBe(0);
   });
 
   it('#1833: a run-created event names its run on the event read; the SDL declares the field', async () => {
     const run = await mintRun({ userId: person.id });
-    await hadronTaskCreate.execute(toolCtx(run), { title: 'x' });
+    await amalitTaskCreate.execute(toolCtx(run), { title: 'x' });
     const Q = settledTeamEventQueries(resolvers.Query, db) as any;
     const events = await Q.agentTeamEvents({}, { appRef: appId }, { db, userId: person.id, roles: ['READER'] });
     expect(events.length).toBeGreaterThan(0);

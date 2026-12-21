@@ -15,7 +15,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer as createTcpServer, type AddressInfo, type Socket } from 'node:net';
 import { clearPortFile, writePortFile, DEFAULT_PORT_FILE, portFilePath } from './portFile.js';
 import {
   applyHttpTimeouts,
@@ -122,7 +122,7 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
   const noFile = join(tmpdir(), `hadron-851-absent-${process.pid}`);
   const probe = (port: string | undefined, portFile: string = noFile) =>
     new Promise<number>((resolve) => {
-      const childEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, HADRON_PORT_FILE: portFile };
+      const childEnv: NodeJS.ProcessEnv = { PATH: process.env.PATH, AMALIT_PORT_FILE: portFile };
       if (port !== undefined) childEnv.PORT = port;
       execFile(process.execPath, ['-e', probeScriptOf()], { env: childEnv, timeout: 10_000 }, (err) => {
         resolve(err ? ((err as NodeJS.ErrnoException & { code?: number }).code as number | undefined) ?? 1 : 0);
@@ -136,6 +136,19 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
       port: String((server.address() as AddressInfo).port),
       seen,
       close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }),
+    };
+  };
+
+  // #7421: a port that "nothing serves" must stay HELD for the whole probe. Closing a listener and probing its freed port lets
+  // another process (a parallel test file, the host) bind it first and answer 200, and the probe then reports healthy. This holder
+  // keeps the port bound and answers no HTTP status: it destroys every connection, so the probe's fetch rejects and it exits 1.
+  const unanswering = async () => {
+    const sockets = new Set<Socket>();
+    const server = createTcpServer((socket) => { sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.destroy(); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return {
+      port: String((server.address() as AddressInfo).port),
+      close: () => new Promise<void>((r) => { for (const s of sockets) s.destroy(); server.close(() => r()); }),
     };
   };
 
@@ -172,13 +185,12 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
 
   it('a port file naming a port nothing serves is not healthy, whatever PORT says', async () => {
     const live = await listener(200);
-    const dead = await listener(200);
-    const deadPort = dead.port;
-    await dead.close();
+    const dead = await unanswering(); // held, never freed: the port file's port stays bound and answers no status
     const dir = mkdtempSync(join(tmpdir(), 'hadron-851-'));
     const file = join(dir, 'port');
-    writeFileSync(file, deadPort);
-    expect(await probe(live.port, file)).toBe(1);
+    writeFileSync(file, dead.port);
+    expect(await probe(live.port, file)).toBe(1); // the live PORT would answer 200: the port file wins
+    await dead.close();
     await live.close();
     rmSync(dir, { recursive: true, force: true });
   });
@@ -190,10 +202,9 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
   });
 
   it('is not healthy when nothing is listening', async () => {
-    const l = await listener(200);
-    const { port } = l;
-    await l.close();
-    expect(await probe(port)).toBe(1);
+    const held = await unanswering();
+    expect(await probe(held.port)).toBe(1);
+    await held.close();
   });
 
   it('defaults to the server\'s own default port, 4000, when PORT is unset', () => {
@@ -206,20 +217,20 @@ describe('#851 Dockerfile readiness HEALTHCHECK', () => {
 describe('#851 port file (what the probe reads)', () => {
   it('records the bound port, replaces a stale value, and clears at start', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'hadron-851-'));
-    const env = { HADRON_PORT_FILE: join(dir, 'port') } as NodeJS.ProcessEnv;
-    writeFileSync(env.HADRON_PORT_FILE!, '9999\n');
+    const env = { AMALIT_PORT_FILE: join(dir, 'port') } as NodeJS.ProcessEnv;
+    writeFileSync(env.AMALIT_PORT_FILE!, '9999\n');
     clearPortFile(env);
-    expect(() => readFileSync(env.HADRON_PORT_FILE!, 'utf8')).toThrow();
+    expect(() => readFileSync(env.AMALIT_PORT_FILE!, 'utf8')).toThrow();
     const server = http.createServer((_q, r) => r.end('ok'));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     expect(writePortFile(server, env)).toBe(true);
-    expect(readFileSync(env.HADRON_PORT_FILE!, 'utf8').trim()).toBe(String((server.address() as AddressInfo).port));
+    expect(readFileSync(env.AMALIT_PORT_FILE!, 'utf8').trim()).toBe(String((server.address() as AddressInfo).port));
     await new Promise<void>((r) => server.close(() => r()));
     rmSync(dir, { recursive: true, force: true });
   });
 
   it('never throws: an unwritable path or a server with no port is reported false', () => {
-    const env = { HADRON_PORT_FILE: '/nonexistent-dir-851/port' } as NodeJS.ProcessEnv;
+    const env = { AMALIT_PORT_FILE: '/nonexistent-dir-851/port' } as NodeJS.ProcessEnv;
     expect(writePortFile({ address: () => ({ port: 4000 }) }, env)).toBe(false);
     expect(writePortFile({ address: () => null }, env)).toBe(false);
     expect(writePortFile({ address: () => '/unix.sock' }, env)).toBe(false);
@@ -231,18 +242,18 @@ describe('#851 port file (what the probe reads)', () => {
 
   it('does not write a file for a non-positive port even where the path is writable', () => {
     const dir = mkdtempSync(join(tmpdir(), 'hadron-851-'));
-    const env = { HADRON_PORT_FILE: join(dir, 'port') } as NodeJS.ProcessEnv;
+    const env = { AMALIT_PORT_FILE: join(dir, 'port') } as NodeJS.ProcessEnv;
     expect(writePortFile({ address: () => ({ port: 0 }) }, env)).toBe(false);
     expect(writePortFile({ address: () => ({ port: 4000.5 }) }, env)).toBe(false);
     expect(writePortFile({ address: () => ({ port: -3 }) }, env)).toBe(false);
-    expect(() => readFileSync(env.HADRON_PORT_FILE!, 'utf8')).toThrow();
+    expect(() => readFileSync(env.AMALIT_PORT_FILE!, 'utf8')).toThrow();
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('defaults to /tmp/hadron-server.port unless HADRON_PORT_FILE is set (the probe uses the same default)', () => {
+  it('defaults to /tmp/hadron-server.port unless AMALIT_PORT_FILE is set (the probe uses the same default)', () => {
     expect(DEFAULT_PORT_FILE).toBe('/tmp/hadron-server.port');
     expect(portFilePath({} as NodeJS.ProcessEnv)).toBe(DEFAULT_PORT_FILE);
     const dockerfile = readFileSync(new URL('../../../Dockerfile', import.meta.url), 'utf8');
-    expect(dockerfile).toContain("process.env.HADRON_PORT_FILE||'/tmp/hadron-server.port'");
+    expect(dockerfile).toContain("[process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim())||'/tmp/hadron-server.port'");
   });
 });

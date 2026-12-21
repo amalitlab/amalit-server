@@ -242,7 +242,7 @@ function main() {
     console.error(
       '✗ Unscoped loc lookup — `loc` is unique per MEMORY, not globally, so these\n' +
         "  resolve to an arbitrary tenant's row (see #825, and the\n" +
-        '  findings:unscoped-loc-lookup-crosses-memories node in Hadron):\n',
+        '  findings:unscoped-loc-lookup-crosses-memories node in Amalit):\n',
     );
     for (const v of violations) {
       console.error(`  ${v.file}:${v.line}\n    ${v.text}`);

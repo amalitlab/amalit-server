@@ -8,7 +8,7 @@
  *   item 8   - what a direct call with no caller context does (the stated contract).
  *   item 9   - a caller that cannot hold a branch grant never reaches the branch map (no promise, no database read per node).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { rig, seedBranchRig, keyAuth, alicesMemory, activeGrant } from '../../../lib/grants/branchReadFixtures5982.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -17,10 +17,6 @@ import { isBranchOnlyMemory } from '../../../../core/api/graphql/schema/resolver
 import { isPureAppKeyShape } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 import { BRANCH_GUARDED_FIELDS, withBranchNodeGuard } from '../../../../core/api/graphql/schema/branchNodeFields.js';
 import { branchSqlClause } from '../../../../core/lib/auth/branchRead.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const keyCtx = (): Context => ({ db, ...keyAuth() } as unknown as Context);
 
@@ -31,10 +27,10 @@ beforeEach(() => seedBranchRig('br5500'));
 
 /** What a branch-only node must answer for each guarded field, as literals (NOT read from the guard's table). */
 const EMPTY: Record<string, unknown> = {
-  memory: null, outgoingEdges: [], incomingEdges: [], inheritedFrom: null, asComment: null, asset: null, eventCodeUrn: null, actionUrn: null,
+  memory: null, outgoingEdges: [], incomingEdges: [], edgeSetSeq: null, inheritedFrom: null, asComment: null, asset: null, eventCodeUrn: null, actionUrn: null,
   moveLinkWarnings: null, moveEdgeUrnChanges: null, lintWarnings: null,
   commentSummary: { openThreads: 0, resolvedThreads: 0, comments: 0, viewerOpenThreadId: null, oldestOpenThreadAt: null },
-  revisionBytes: null, authorship: null, createdByWorker: null, createdByAgent: null, updatedByWorker: null, updatedByAgent: null,
+  revisionBytes: null, authorship: null, updatedUsing: null, createdByWorker: null, createdByAgent: null, updatedByWorker: null, updatedByAgent: null,
   updatedByUser: null, createdByUser: null,
   approvalStatus: { state: 'NOT_APPLICABLE', approval: null },
   signatureStatus: { state: null, signatures: [], integrityProblems: 0 },
@@ -57,7 +53,7 @@ async function richNode(memoryId: string) {
     data: {
       id: generateId(), memoryId, loc: 'docs:api', name: 'api', content: 'see {{> other:secret}}',
       authorshipKind: 'HUMAN', authoredByHuman: rig.alice, authoredAt: new Date(),
-      createdBy: rig.alice, updatedBy: rig.alice, updatedByUserId: rig.alice,
+      createdBy: rig.alice, updatedBy: rig.alice, updatedByUserId: rig.alice, updatedUsingReason: 'followed the plan',
       approvedRevNo: 1, approvedBy: rig.alice, approvedByInfo: 'alice', approvedAt: new Date(), approvalHash: 'h1',
     } as never,
   });

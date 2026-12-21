@@ -21,11 +21,11 @@
 // is an atomic `updateMany({ redeemedAt: null })` claim (the conditional WHERE
 // is the lock — mirrors the AuthCode /token redemption). DB-backed so it holds
 // across multi-worker deploys and restarts, like the pending login states
-// (src/auth/pendingLoginState.ts) that feed it.
+// (src/modules/auth/auth/pendingLoginState.ts) that feed it.
 
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { db } from '../../../shared/integrations/db/client.js';
-import type { HadronJwtPayload } from './jwt.js';
+import type { AmalitJwtPayload } from './jwt.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { SignInNotLive, lockLiveSignInRoot } from './signIn.js';
 
@@ -46,7 +46,7 @@ function hashesEqual(a: string, b: string): boolean {
 }
 
 export interface IssueLoginCodeArgs {
-  login?: HadronJwtPayload['login'];
+  login?: AmalitJwtPayload['login'];
   userId: string;
   /** Portal-local path to land on after the cookie is seated. */
   redirect: string;
@@ -99,7 +99,7 @@ export async function issueLoginCode(
 export interface RedeemedLogin {
   /** #1897: the sign-in root the JWT must carry as `sid`; null for identity-provider and legacy logins. */
   signInId: string | null;
-  login?: HadronJwtPayload['login'];
+  login?: AmalitJwtPayload['login'];
   userId: string;
   redirect: string;
   isNew: boolean;
@@ -158,7 +158,7 @@ export async function redeemLoginCode(
   }
 
   return { userId: row.userId, redirect: row.redirect ?? '/', isNew: row.isNew, signInId: row.signInId,
-    login: row.loginEvidence as HadronJwtPayload['login'] ?? undefined };
+    login: row.loginEvidence as AmalitJwtPayload['login'] ?? undefined };
 }
 
 export interface IssueExchangeStartArgs {

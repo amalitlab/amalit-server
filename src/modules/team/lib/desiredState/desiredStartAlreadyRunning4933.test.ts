@@ -22,7 +22,6 @@ import { loadHostDesiredState } from './desiredState.js';
 import { agentRunsOnAnyHost, LONG_HOLD_LOG_MS, pruneRunningLog, runningLogSize, TERMINAL_FUTURE_TOLERANCE_MS, resetDesiredStartStateLog, startDesiredWorker, startDesiredWorkers, START_FAILING_EVENT_TYPE, TERMINAL_FRESH_MS, derivedTerminalFreshMs } from './desiredStart.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // A pass-through wrapper, so a test can make one read fail (the "could not read every host" pins).
 vi.mock('./desiredState.js', async (orig) => {
   const m = await orig<typeof import('./desiredState.js')>();
@@ -369,12 +368,44 @@ describe('#4933: a worker registered on two hosts, one of which runs its agent',
   });
 });
 
+/**
+ * #6367 acceptance 8 (cor:agt:070:08, Proposed): "never two agents at once" is claimed ONLY for the desired-state start, the one
+ * that issues a `worker.start` with no task. A worker may be PLACED on two hosts (cor:agt:070:01, Decided: launchable through
+ * several); with a fresh terminal report showing its agent on one of them, this start issues nothing on either. The task start,
+ * the hand start and the dark restart rest on the session and the host's own refusal and are NOT pinned here.
+ */
+describe('#6367: a worker PLACED on two hosts under SERVER, one of which runs its agent', () => {
+  async function placeOnBoth() {
+    await registerOrca2();
+    for (const [hostId, workdir] of [['orca1', 'hadron-server/kit'], ['orca2', 'hadron-server/kit2']] as const) {
+      await M.assignHostWorker({}, { input: { appRef: app.id, hostId, worker: kit.id, workdir, family: 'claude' } }, ctx(admin.id));
+    }
+    await M.setHostSetupSource({}, { appRef: app.id, source: 'SERVER' }, ctx(admin.id));
+  }
+
+  it.each(['orca1', 'orca2'])('the agent is on %s: no start with no task, on either placed host', async (host) => {
+    await placeOnBoth();
+    await report({ status: 'idle', host });
+    await tick();
+    expect(await starts(), 'a second agent was started on a placed host').toHaveLength(0);
+  });
+
+  it('the agent is gone (dark report): exactly one start is issued, on the first placed host', async () => {
+    await placeOnBoth();
+    await report({ status: 'dark', reason: 'no_terminal', host: 'orca2' });
+    await tick();
+    expect((await starts()).map((o) => o.hostId)).toEqual(['orca1']);
+  });
+});
+
 describe('#4933: every terminal reason has a decided meaning, so a new one cannot slip in silently', () => {
   // When hadron-cli adds a reason, TERMINAL_REASONS gains it and the key check below fails until this table decides it.
   const table: Record<(typeof TERMINAL_REASONS)[number], boolean> = {
     model_at_capacity: false, token_budget_exhausted: false, rate_limited: false, guardrail_triggered: false, menu_or_question: false,
     shed_staged_not_relaunched: false, unrecognized: false, no_turn_for_due_ticker: false, no_terminal: true, bare_shell: true, no_agent: true,
     no_screen: false, multiple_terminals: false,
+    // #6402: a delivery held behind a draft means an agent is there.
+    draft_held: false,
   };
   const absent = new Set(Object.entries(table).filter(([, v]) => v).map(([k]) => k));
   it('the table has exactly the reasons that exist', () => {

@@ -12,7 +12,6 @@ vi.mock('../../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -24,8 +23,8 @@ import { activeMemoryWriteGrant } from '../../../test/appGrants5404.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE } from '../../../../auth/lib/ownerLimits/errors.js';
 import { admitAndExecuteTool } from '../toolAdmission.js';
-import { hadronStoreFile } from '../../../../../composition/lib/runner/tools/index.js';
-import { hadronCreateNode, hadronUpdateNode } from './nodeTools.js';
+import { amalitStoreFile } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitCreateNode, amalitUpdateNode } from './nodeTools.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
@@ -44,7 +43,7 @@ async function mintRun(userId: string | null): Promise<AppRun> {
   });
 }
 const toolCtx = (run: AppRun): RunToolContext => ({ log: vi.fn(), db, run, principal: runContext(db, run) });
-const call = (def: typeof hadronCreateNode, run: AppRun, args: Record<string, unknown>) =>
+const call = (def: typeof amalitCreateNode, run: AppRun, args: Record<string, unknown>) =>
   admitAndExecuteTool(def, args, { toolCtx: toolCtx(run) }) as Promise<Record<string, any>>;
 
 beforeEach(async () => {
@@ -75,7 +74,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
   it('hadron_create_node returns the refusal as the tool\'s result (no throw, so the run goes on) and writes nothing', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
     const run = await mintRun(writerId);
-    const out = await call(hadronCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
+    const out = await call(amalitCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
     expect(out.created).toBe(false);
     // A CONTRIBUTOR manages neither owner: the third form, no owner id, no limit, no number.
     expect(out.error).toEqual({
@@ -87,7 +86,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
 
   it('hadron_create_node on behalf of an organization OWNER carries the owner\'s id and the limit', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
-    const out = await call(hadronCreateNode, await mintRun(ownerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
+    const out = await call(amalitCreateNode, await mintRun(ownerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
     expect(out.error).toMatchObject({ code: 'OWNER_LIMIT_REACHED', callerCanManageOwner: true, ownerId: orgId, limit: '1' });
   });
 
@@ -96,7 +95,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     // does not admit it. Signed by the org OWNER, who manages the memory.
     await activeMemoryWriteGrant(appId, memoryId, { issuerUserId: ownerId, prefix: 'docs' });
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
-    const out = await call(hadronCreateNode, await mintRun(null), { urn: `hrn:node:${ORG_URN}:runmem:docs:fresh`, name: 'fresh' });
+    const out = await call(amalitCreateNode, await mintRun(null), { urn: `hrn:node:${ORG_URN}:runmem:docs:fresh`, name: 'fresh' });
     expect(out.error).toEqual({
       code: 'OWNER_LIMIT_REACHED', limitKey: 'nodes', ownerType: 'organization', callerCanManageOwner: false,
       message: OWNER_LIMIT_NO_NUMBER_MESSAGE,
@@ -106,7 +105,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
 
   it('hadron_create_node still creates below the limit', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 2 } }) });
-    const out = await call(hadronCreateNode, await mintRun(writerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
+    const out = await call(amalitCreateNode, await mintRun(writerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
     expect(out.created).toBe(true);
   });
 
@@ -114,7 +113,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
     const run = await mintRun(writerId);
     const urn = `${ORG_URN}::runmem::files:report`;
-    const out = await call(hadronStoreFile as typeof hadronCreateNode, run, { urn, filename: 'report.md', content: '# r' });
+    const out = await call(amalitStoreFile as typeof amalitCreateNode, run, { urn, filename: 'report.md', content: '# r' });
     expect(out.stored).toBe(false);
     expect(out.error).toMatchObject({ code: 'OWNER_LIMIT_REACHED', callerCanManageOwner: false });
     expect(putObject).toHaveBeenCalledOnce();
@@ -129,10 +128,10 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     try {
       const run = await mintRun(writerId);
       const error = { code: 'NODE_CONTENT_TOO_LARGE', maxBytes: 10, message: 'A node can hold at most 10 bytes.' };
-      const created = await call(hadronCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh', content: 'x'.repeat(11) });
+      const created = await call(amalitCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh', content: 'x'.repeat(11) });
       expect(created).toMatchObject({ created: false, error });
       expect((created as { error: object }).error).toEqual(error);
-      const updated = await call(hadronUpdateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:existing`, content: 'x'.repeat(11) });
+      const updated = await call(amalitUpdateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:existing`, content: 'x'.repeat(11) });
       expect(updated).toMatchObject({ updated: false, error });
       expect((updated as { error: object }).error).toEqual(error);
       expect(await db.node.count({ where: { memoryId, loc: 'fresh' } })).toBe(0);
@@ -142,7 +141,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
 
   it('any other handler failure still ends the run (TOOL_FAILED): only the owner-limit refusal is returned', async () => {
     const run = await mintRun(writerId);
-    await expect(call(hadronCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:existing`, name: 'dup' }))
+    await expect(call(amalitCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:existing`, name: 'dup' }))
       .rejects.toThrow(/already exists/);
   });
 });

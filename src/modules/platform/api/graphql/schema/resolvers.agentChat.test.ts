@@ -1,5 +1,5 @@
 import { isRawChatNode } from '../../../../core/services/embedding/rawChat.js';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { BROKEN_INCLUDE_NOTICE as N } from '../../../../core/lib/includes/spliceIncludes.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, chatNodeByLoc, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -9,14 +9,6 @@ import { serveAgentBootPrompt, serveEveryAgent } from '../../../test/servedBootP
 import { withChatRootLock } from '../../../lib/chatRoot.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
-
-// Prevent git writes
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 let orgA: { id: string; urn: string };
 let adminUser: { id: string };
@@ -125,129 +117,17 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe('Agent AI config', () => {
-  it('updateAgentAIConfig encrypts the key and sets hasAiApiKey', async () => {
-    const updated = await resolvers.Mutation.updateAgentAIConfig(
+  async function seedDefaultConfig(apiKey: string) {
+    await resolvers.Mutation.createAiServiceConfig(
       {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk-ant-test', model: 'claude-opus-4-6' },
+      { ownerType: 'AGENT', ownerRef: agent.id, name: 'default', provider: 'anthropic', apiKey, model: 'claude-opus-4-6' },
       adminCtx(),
     );
-    // 036-ai-service-config: the mutation upserts the Agent's 'default'
-    // registry config; the legacy columns no longer exist.
-    const config = await db.aiServiceConfig.findFirstOrThrow({
-      where: { agentId: agent.id, name: 'default' },
-    });
-    expect(config.provider).toBe('anthropic');
-    expect(config.model).toBe('claude-opus-4-6');
-    expect(config.apiKeyEncrypted).toBeTruthy();
-    expect(config.apiKeyEncrypted).not.toBe('sk-ant-test');
+  }
 
-    // hasAiApiKey is a registry-backed field resolver.
-    const resolved = await resolvers.Agent.hasAiApiKey(updated, {}, adminCtx());
-    expect(resolved).toBe(true);
-  });
-
-  it('agentAIConfig returns the decrypted key to admin callers', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk-ant-abc', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    const cfg = await resolvers.Query.agentAIConfig(
-      {},
-      { agentRef: agent.id },
-      adminCtx(),
-    );
-    expect(cfg?.provider).toBe('anthropic');
-    expect(cfg?.apiKey).toBe('sk-ant-abc');
-    expect(cfg?.model).toBe('claude-opus-4-6');
-  });
-
-  // 007-entity-id-or-urn: agentAIConfig accepts agentRef as ID or URN.
-  it('agentAIConfig accepts a URN as agentRef input', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk-ant-urn', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    const stored = await db.agent.findUniqueOrThrow({
-      where: { id: agent.id },
-      select: { urn: true },
-    });
-    const cfg = await resolvers.Query.agentAIConfig(
-      {},
-      { agentRef: stored.urn },
-      adminCtx(),
-    );
-    expect(cfg?.apiKey).toBe('sk-ant-urn');
-  });
-
-  it('agentAIConfig accepts a prefixed URN (urn:agent:...) as agentRef input', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk-ant-prefix', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    const stored = await db.agent.findUniqueOrThrow({
-      where: { id: agent.id },
-      select: { urn: true },
-    });
-    const cfg = await resolvers.Query.agentAIConfig(
-      {},
-      { agentRef: `urn:agent:${stored.urn}` },
-      adminCtx(),
-    );
-    expect(cfg?.apiKey).toBe('sk-ant-prefix');
-  });
-
-  it('agentAIConfig refuses non-admin', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    await expect(
-      resolvers.Query.agentAIConfig({}, { agentRef: agent.id }, userCtx(otherUser.id)),
-    ).rejects.toThrow('Forbidden');
-  });
-
-  // 007-entity-id-or-urn: updateAgentAIConfig + clearAgentAIConfig
-  // accept agentId as ID or URN.
-  it('updateAgentAIConfig accepts a URN as agentId input', async () => {
-    const stored = await db.agent.findUniqueOrThrow({
-      where: { id: agent.id },
-      select: { urn: true },
-    });
-    const updated = await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: stored.urn, provider: 'anthropic', apiKey: 'sk-ant-via-urn', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    expect(updated.id).toBe(agent.id);
-    const viaUrnConfig = await db.aiServiceConfig.findFirstOrThrow({
-      where: { agentId: agent.id, name: 'default' },
-    });
-    expect(viaUrnConfig.provider).toBe('anthropic');
-  });
-
-  it('updateAgentAIConfig accepts a prefixed URN (urn:agent:...) as agentId input', async () => {
-    const stored = await db.agent.findUniqueOrThrow({
-      where: { id: agent.id },
-      select: { urn: true },
-    });
-    const updated = await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: `urn:agent:${stored.urn}`, provider: 'anthropic', apiKey: 'sk-ant-via-prefix', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
-    expect(updated.id).toBe(agent.id);
-  });
-
+  // 007-entity-id-or-urn: clearAgentAIConfig accepts agentRef as ID or URN.
   it('clearAgentAIConfig accepts a URN as agentId input', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
+    await seedDefaultConfig('sk');
     const stored = await db.agent.findUniqueOrThrow({
       where: { id: agent.id },
       select: { urn: true },
@@ -265,11 +145,7 @@ describe('Agent AI config', () => {
   });
 
   it('clearAgentAIConfig wipes the config', async () => {
-    await resolvers.Mutation.updateAgentAIConfig(
-      {},
-      { agentRef: agent.id, provider: 'anthropic', apiKey: 'sk', model: 'claude-opus-4-6' },
-      adminCtx(),
-    );
+    await seedDefaultConfig('sk');
     const cleared = await resolvers.Mutation.clearAgentAIConfig(
       {},
       { agentRef: agent.id },

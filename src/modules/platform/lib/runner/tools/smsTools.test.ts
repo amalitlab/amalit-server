@@ -25,7 +25,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { isSmsConfigured, sendSms } from '../../smsClient.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { evaluatePolicyChain, parsePolicyLink } from '@hadron-memory/access-control';
-import { hadronSendSms, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitSendSms, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { maskPhoneNumber, MAX_SMS_BODY_CHARS } from './smsTools.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
@@ -138,7 +138,7 @@ describe('hadron_send_sms input guards (before ANY governance touch)', () => {
   ])('rejects non-E.164 destination %s without consuming quota or tickets', async (to, body) => {
     await mintTicket();
     const run = await mintRun();
-    await expect(hadronSendSms.execute(toolCtx(run), { to, body })).rejects.toThrow(/E\.164/);
+    await expect(amalitSendSms.execute(toolCtx(run), { to, body })).rejects.toThrow(/E\.164/);
     expect(sendSms).not.toHaveBeenCalled();
     expect(await quotaUsed('app')).toBeNull(); // no row was even created
     expect(await db.actionTicket.count({ where: { consumedAt: { not: null } } })).toBe(0);
@@ -147,9 +147,9 @@ describe('hadron_send_sms input guards (before ANY governance touch)', () => {
   it('rejects an empty and an oversized body', async () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
-    await expect(hadronSendSms.execute(ctx, { to: TO, body: '' })).rejects.toThrow(/1-1600/);
+    await expect(amalitSendSms.execute(ctx, { to: TO, body: '' })).rejects.toThrow(/1-1600/);
     await expect(
-      hadronSendSms.execute(ctx, { to: TO, body: 'x'.repeat(MAX_SMS_BODY_CHARS + 1) }),
+      amalitSendSms.execute(ctx, { to: TO, body: 'x'.repeat(MAX_SMS_BODY_CHARS + 1) }),
     ).rejects.toThrow(/1-1600/);
     expect(sendSms).not.toHaveBeenCalled();
   });
@@ -161,7 +161,7 @@ describe('hadron_send_sms happy path', () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
 
-    const out = (await hadronSendSms.execute(ctx, { to: TO, body: 'Deploy finished.' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(ctx, { to: TO, body: 'Deploy finished.' })) as Record<string, unknown>;
 
     expect(out.sent).toBe(true);
     expect(out.sid).toBe('SM123');
@@ -184,7 +184,7 @@ describe('hadron_send_sms happy path', () => {
     const orgTicket = await mintTicket(false);
     const appTicket = await mintTicket(true);
     const run = await mintRun();
-    await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' });
+    await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' });
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: appTicket } })).consumedAt).not.toBeNull();
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: orgTicket } })).consumedAt).toBeNull();
   });
@@ -195,7 +195,7 @@ describe('hadron_send_sms quota exhaustion (tier 1)', () => {
     await mintTicket();
     await setSmsLimit('app', 0);
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(String(out.error)).toMatch(/App is exhausted/);
     expect(sendSms).not.toHaveBeenCalled();
@@ -207,7 +207,7 @@ describe('hadron_send_sms quota exhaustion (tier 1)', () => {
     await mintTicket();
     await setSmsLimit('org', 0);
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(String(out.error)).toMatch(/organization is exhausted/);
     expect(sendSms).not.toHaveBeenCalled();
@@ -222,9 +222,9 @@ describe('hadron_send_sms quota exhaustion (tier 1)', () => {
     await setSmsLimit('app', 2);
     const run = await mintRun();
     const ctx = toolCtx(run);
-    expect(((await hadronSendSms.execute(ctx, { to: TO, body: '1' })) as Record<string, unknown>).sent).toBe(true);
-    expect(((await hadronSendSms.execute(ctx, { to: TO, body: '2' })) as Record<string, unknown>).sent).toBe(true);
-    const third = (await hadronSendSms.execute(ctx, { to: TO, body: '3' })) as Record<string, unknown>;
+    expect(((await amalitSendSms.execute(ctx, { to: TO, body: '1' })) as Record<string, unknown>).sent).toBe(true);
+    expect(((await amalitSendSms.execute(ctx, { to: TO, body: '2' })) as Record<string, unknown>).sent).toBe(true);
+    const third = (await amalitSendSms.execute(ctx, { to: TO, body: '3' })) as Record<string, unknown>;
     expect(third.isError).toBe(true);
     expect(sendSms).toHaveBeenCalledTimes(2);
     expect(await quotaUsed('app')).toBe(2);
@@ -235,7 +235,7 @@ describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
   it('no comm.outbound ticket → the send is SKIPPED and both counters are refunded', async () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
-    const out = (await hadronSendSms.execute(ctx, { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(ctx, { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(String(out.error)).toMatch(/ticket/);
     expect(sendSms).not.toHaveBeenCalled();
@@ -253,7 +253,7 @@ describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
       },
     });
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(sendSms).not.toHaveBeenCalled();
   });
@@ -269,7 +269,7 @@ describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
       },
     });
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(sendSms).not.toHaveBeenCalled();
     expect(await db.actionTicket.count({ where: { consumedAt: { not: null } } })).toBe(0);
@@ -283,7 +283,7 @@ describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
       }),
     );
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect((await db.actionTicket.findUniqueOrThrow({ where: { id: ticketId } })).consumedAt).not.toBeNull();
     expect(await quotaUsed('app')).toBe(1);
@@ -299,7 +299,7 @@ describe('hadron_send_sms provider/transport failure posture', () => {
       }),
     );
     const run = await mintRun();
-    const out = (await hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
+    const out = (await amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })) as Record<string, unknown>;
     expect(out.isError).toBe(true);
     expect(out.smsErrorCode).toBe('provider_rejected');
     expect(String(out.error)).toMatch(/Do not retry/);
@@ -312,7 +312,7 @@ describe('hadron_send_sms provider/transport failure posture', () => {
       new GraphQLError('SMS tool is unreachable.', { extensions: { code: 'SMS_TOOL_UNREACHABLE' } }),
     );
     const run = await mintRun();
-    await expect(hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })).rejects.toThrow(/unreachable/);
+    await expect(amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })).rejects.toThrow(/unreachable/);
   });
 
   it('an unconfigured deployment throws BEFORE any governance touch (no quota, no ticket)', async () => {
@@ -321,7 +321,7 @@ describe('hadron_send_sms provider/transport failure posture', () => {
     await mintTicket();
     vi.mocked(isSmsConfigured).mockReturnValue(false);
     const run = await mintRun();
-    await expect(hadronSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })).rejects.toThrow(/not configured/);
+    await expect(amalitSendSms.execute(toolCtx(run), { to: TO, body: 'hi' })).rejects.toThrow(/not configured/);
     expect(sendSms).not.toHaveBeenCalled();
     expect(await quotaUsed('app')).toBeNull(); // no row was even created
     expect(await db.actionTicket.count({ where: { consumedAt: { not: null } } })).toBe(0);
@@ -340,7 +340,7 @@ describe('hadron_send_sms PII posture', () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
     const secret = 'the-secret-message-body';
-    await hadronSendSms.execute(ctx, { to: TO, body: secret });
+    await amalitSendSms.execute(ctx, { to: TO, body: secret });
     const trail = vi.mocked(ctx.log).mock.calls.map(([m]) => m).join('\n');
     expect(trail).toContain(maskPhoneNumber(TO));
     expect(trail).not.toContain(TO);

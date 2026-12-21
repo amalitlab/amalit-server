@@ -7,7 +7,7 @@
  * inherit, each beside the same act on a `prompt.boot.source` node (the contrast that proves the pin could fail), in
  * an Agent's system memory, where every boot-prompt rule applies.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -22,10 +22,6 @@ import { lintSourceWarnings } from '../../../lib/bootPromptLint.js';
 import { inheritedNodeIds, systemMemoryChain } from '../../../lib/effectiveSystemMemory.js';
 import { resolveNodeContent } from '../../../../core/lib/includes/resolveNodeContent.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const TEMPLATE = 'prompt';

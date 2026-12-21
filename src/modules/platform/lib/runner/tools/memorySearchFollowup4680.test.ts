@@ -9,18 +9,18 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { nodeQueries } from '../../../../core/api/graphql/schema/resolvers.query.node.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import * as memoryRef from '../../../../core/lib/entityRef/memoryRef.js';
-import { hadronFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
+import { amalitFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
 import type { RunToolContext } from './types.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-const Q = resolvers.Query as unknown as { findNodes: (...args: any[]) => Promise<any> };
+// The map the tool calls (core's own, #6877): a stand-in for the engine goes on it, not on the composed map.
+const Q = nodeQueries as unknown as { findNodes: (...args: any[]) => Promise<any> };
 let orgId: string, appId: string, agentId: string;
 let mem: { id: string; urn: string };
 type Hit = { urn: string; name: string; description: string | null; snippet: string; score: number | null };
@@ -33,7 +33,7 @@ async function context(): Promise<RunToolContext> {
     triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:s4680.example:attached:flow', status: 'RUNNING' } });
   return { db, run, principal: runContext(db, run), log: vi.fn() };
 }
-const call = (c: RunToolContext, args: Record<string, unknown>) => hadronFindNodes.execute(c, args) as Promise<Out>;
+const call = (c: RunToolContext, args: Record<string, unknown>) => amalitFindNodes.execute(c, args) as Promise<Out>;
 const node = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId: mem.id, loc, name: `doc ${loc}`, content: 'body', ...extra } });
 /** A node the adapter must drop (another organization's memory): its presence on a page leaves the page short of the limit. */
@@ -276,5 +276,56 @@ describe('#4680 F10 the fence read stays cheap in a large organization', () => {
     vi.spyOn(Q, 'findNodes').mockResolvedValueOnce({ hits: [mine, widened].map(n => ({ node: n, score: 1 })) });
     const out = await call(await context(), { query: 'x', memoryUrn: mem.urn });
     expect(out.hits.map(h => h.urn)).toEqual([emitNodeUrnV2(mem.urn, 'mine4680')]);
+  });
+});
+
+describe('#4680 F3 run-search query bound (cor:agt:010:05)', () => {
+  const refusal = 'hadron_find_nodes: query must be at most 200 Unicode code points.';
+
+  it('advertises the 200-code-point bound in the input schema', () => {
+    const schema = amalitFindNodes.inputSchema as { properties: { query: Record<string, unknown> } };
+    expect(schema.properties.query).toMatchObject({ type: 'string', minLength: 1, maxLength: 200 });
+  });
+
+  it('S1: accepts exactly 200 code points and searches', async () => {
+    const engine = vi.spyOn(Q, 'findNodes').mockResolvedValue({ hits: [] });
+    const query = 'a'.repeat(200);
+    expect(await call(await context(), { query, memoryUrn: mem.urn })).toEqual({ hits: [] });
+    expect(engine).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query }), expect.anything());
+  });
+
+  it('S2: refuses 201 code points with fixed text before memory resolution or reads', async () => {
+    const ctx = await context();
+    const resolve = vi.spyOn(memoryRef, 'resolveMemoryRef');
+    const memoryRead = vi.spyOn(db.memory, 'findFirst');
+    const memoryList = vi.spyOn(db.memory, 'findMany');
+    const engine = vi.spyOn(Q, 'findNodes');
+    const secretQuery = 'sensitive-' + 'a'.repeat(191);
+    expect(Array.from(secretQuery)).toHaveLength(201);
+    await expect(call(ctx, { query: secretQuery, memoryUrn: mem.urn })).rejects.toEqual(new Error(refusal));
+    expect(resolve).not.toHaveBeenCalled();
+    expect(memoryRead).not.toHaveBeenCalled();
+    expect(memoryList).not.toHaveBeenCalled();
+    expect(engine).not.toHaveBeenCalled();
+  });
+
+  it('S3: accepts 150 emoji, which are 150 code points but 300 UTF-16 units', async () => {
+    const engine = vi.spyOn(Q, 'findNodes').mockResolvedValue({ hits: [] });
+    const query = '😀'.repeat(150);
+    expect(await call(await context(), { query, memoryUrn: mem.urn })).toEqual({ hits: [] });
+    expect(engine).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ query }), expect.anything());
+  });
+
+  it('S4: counts padding as given, before trimming or resolving memory', async () => {
+    const ctx = await context();
+    const resolve = vi.spyOn(memoryRef, 'resolveMemoryRef');
+    const query = ' '.repeat(100) + 'x' + ' '.repeat(100);
+    await expect(call(ctx, { query, memoryUrn: mem.urn })).rejects.toEqual(new Error(refusal));
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('keeps the existing empty-query refusal even when whitespace alone exceeds the bound', async () => {
+    const ctx = await context();
+    await expect(call(ctx, { query: ' '.repeat(201) })).rejects.toThrow('hadron_find_nodes: expected a non-empty query');
   });
 });

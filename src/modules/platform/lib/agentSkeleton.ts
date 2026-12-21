@@ -34,7 +34,8 @@ import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { AGENT_BASE_WALK_BOUND } from './agentBase.js';
 import { findEffectiveNodeIdByLoc } from './effectiveSystemMemory.js';
-import { DEFINITION_PARENT_NODE_TYPE, seedChatbotContainers } from '../../chatbot/lib/chatbotAncestors.js';
+import { seedContainerParents } from '../../core/lib/containerParents.js';
+import { DEFINITION_PARENT_NODE_TYPE } from './definitionParentNodeType.js';
 
 type Db = Prisma.TransactionClient | PrismaClient;
 
@@ -104,7 +105,7 @@ async function retrofitOne(tx: Prisma.TransactionClient, agentId: string, memory
   const created = await seedAgentSkeleton(tx, memoryId, actor);
   // #5390 — then the container parents its conversation, stage and prompt nodes lack (`prompts:<name>`; the two roots
   // are skeleton nodes and were just seeded).
-  return [...created, ...await seedChatbotContainers(tx, memoryId, actor)];
+  return [...created, ...await seedContainerParents(tx, memoryId, actor)];
 }
 
 /**

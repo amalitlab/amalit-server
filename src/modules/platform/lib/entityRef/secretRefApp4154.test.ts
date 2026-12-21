@@ -32,7 +32,7 @@ const mkAppSecret = (app: string, name: string) =>
   db.secret.create({ data: { ownerType: 'app', ownerId: app, name, kind: 'generic', metadata: {}, valueEncrypted: null } });
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   await cleanDb(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s2c.test`, handle: 'handle-s2c' } })).id;
   memberId = (await db.user.create({ data: { email: `${generateId()}@s2c.test` } })).id;
@@ -204,7 +204,13 @@ describe('App-shape secret URN (#4154)', () => {
     const dirs = absDirsOf('lib/runner').map((d) => pathToFileURL(`${d}/`));
     const walk = (u: URL): string[] => readdirSync(u, { withFileTypes: true }).flatMap((e) =>
       e.isDirectory() ? walk(new URL(`${e.name}/`, u)) : e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [new URL(e.name, u).pathname] : []);
-    const offenders = dirs.flatMap(walk).filter((f) => /resolveSecretRef|parseSecretUrn/.test(readFileSync(f, 'utf8')));
+    // #6160 p21f1: the scan must reach every runner tree (the composition entry point included) and read files in each,
+    // or an empty walk would report no offenders.
+    const scanned = dirs.flatMap(walk);
+    for (const tree of ['src/composition/lib/runner/', 'src/modules/platform/lib/runner/', 'src/modules/proj/lib/runner/']) {
+      expect(scanned.filter((f) => f.includes(`/${tree}`)).length, `no runner files scanned under ${tree}`).toBeGreaterThan(0);
+    }
+    const offenders = scanned.filter((f) => /resolveSecretRef|parseSecretUrn/.test(readFileSync(f, 'utf8')));
     expect(offenders).toEqual([]);
   });
 });

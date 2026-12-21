@@ -30,9 +30,8 @@ import { requireActionIssuer } from '../../../lib/grants/issuers.js';
 import { userlessRunHoldsMemoryWriteGrant } from '../../../lib/grants/writeGrant.js';
 import { activeMemoryReadGrant, activeMemoryWriteGrant, revokeGrantRow } from '../../../test/appGrants5404.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
-import { hadronCreateNode, hadronReadNode } from '../../../lib/runner/tools/nodeTools.js';
+import { amalitCreateNode, amalitReadNode } from '../../../lib/runner/tools/nodeTools.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -84,9 +83,9 @@ const auth = () => f.principal as never;
  * hadron_create_node names no destination (#2484: only the write door and the run pre-check do), so a write grant never answers
  * there, before or after #5404. */
 const toolCreate = (memory: { urn: string }, loc: string) =>
-  hadronCreateNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}`, name: 'n', content: 'via tool' });
+  amalitCreateNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}`, name: 'n', content: 'via tool' });
 const toolRead = (memory: { urn: string }, loc: string) =>
-  hadronReadNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}` });
+  amalitReadNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}` });
 
 // #5446: sections 1 (the #5404 migration emptying the unsigned tables) and 2 (an old row reaches nothing) left with the four
 // tables they wrote (prisma/migrations/20261129150000_drop_retired_app_grant_tables; src/lib/grants/retiredGrantRemoval5446.test.ts).

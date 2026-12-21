@@ -54,7 +54,23 @@ describe('the invariants file', () => {
     const S14_KEYS = "    -- #4291 (S14): a start whose task names a generic tier carries the tier instead of a model.\n";
     const S14_CHECK = "    ELSIF op_type = 'worker.start' AND k = 'tier' THEN\n      IF (v #>> '{}') NOT IN ('high', 'mid', 'low') THEN RETURN false; END IF;\n";
     expect(current4291.includes(S14_KEYS) && current4291.includes(S14_CHECK) && current4291.includes("'lifecycle', 'tier']")).toBe(true);
-    const source = current4291.replace(S14_KEYS, '').replace("'lifecycle', 'tier']", "'lifecycle']").replace(S14_CHECK, '');
+    // #7057: the session-end request CHECK gained 'withdrawn'. 20261219030000_session_end_request_withdrawn carries the
+    // block as it is now; every older copy is compared with the file as it was before (the #7057 lines taken back).
+    const SESSION_END_BLOCK = (t: string) => t.slice(t.indexOf("-- cor:agt:050:10 — a request that a task's assignee end its session"), t.indexOf(');\n', t.indexOf('ADD CONSTRAINT chk_task_session_end_requests_shape')) + 3);
+    const L7057_NOW = "-- (naming that operation), there was no live host, or (#7057) it was withdrawn\n-- because the short-lived worker was given a task. Its grace runs forward.\n";
+    const L7057_BEFORE = "-- (naming that operation), or there was no live host. Its grace runs forward.\n";
+    expect(current4291.includes(L7057_NOW) && current4291.includes(", 'no-live-host', 'withdrawn')")).toBe(true);
+    const withdrawn = readFileSync(new URL('../../../../../prisma/migrations/20261219030000_session_end_request_withdrawn/migration.sql', import.meta.url), 'utf8');
+    expect(withdrawn.endsWith(`\n${SESSION_END_BLOCK(current4291)}`)).toBe(true);
+    const before7057 = current4291.replace(L7057_NOW, L7057_BEFORE).replace(", 'no-live-host', 'withdrawn')", ", 'no-live-host')");
+    // #6234: the shape CHECK steps aside for a row of several actions, and the lists' own CHECK follows it; every older copy
+    // is compared with the file as it was before (the #6234 lines and block taken out). The block is checked below.
+    const L6234_OPEN = "  -- #6234: a row of several actions (one GraphQL request, QEG-QEJ) is judged by chk_host_key_uses_actions instead.\n  COALESCE(cardinality(actions), 1) > 1 OR (\n";
+    const ACTIONS_BLOCK_AT = '\n-- #6234 (cor:agt:070:07; Holger, 2026-12-08, QEG-QEJ, all A)';
+    const asBefore6234 = (t: string) => `${t.slice(0, t.indexOf(ACTIONS_BLOCK_AT))}\n${t.slice(t.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only'))}`
+      .replace(L6234_OPEN, '').replace("END)\n));", "END)\n);");
+    expect(current4291.includes(L6234_OPEN) && current4291.includes(ACTIONS_BLOCK_AT)).toBe(true);
+    const source = asBefore6234(before7057).replace(S14_KEYS, '').replace("'lifecycle', 'tier']", "'lifecycle']").replace(S14_CHECK, '');
     const argsFnOf = (t: string) => t.slice(t.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok'), t.indexOf('$$;', t.indexOf('CREATE OR REPLACE FUNCTION host_operation_args_ok')) + 3);
     const runSettings = readFileSync(new URL('../../../../../prisma/migrations/20261116210000_run_settings/migration.sql', import.meta.url), 'utf8');
     expect(runSettings).toContain(argsFnOf(current4291));
@@ -107,9 +123,16 @@ describe('the invariants file', () => {
     expect(capFn).toContain("host_launcher_model_ok(v #>> '{}')");
     expect(capFn).toContain("optional := ARRAY['taskId', 'cause']");
     // #4247: the CHECK was widened again by 20261115170000_worker_terminal_relaunch_repair. #4259 widened it once more, by
-    // 20261115260000_relaunch_failure_codes, which carries the current block; the #4247 copy is the block without the
+    // 20261115260000_relaunch_failure_codes, which carries the block as it then was; the #4247 copy is the block without the
     // #4259 lines (its comment line and the two new failure reasons).
-    const current = source.slice(source.indexOf(block));
+    // #6402: the reason list widened again (draft_held); 20261221060000 carries the current block, and every older
+    // copy is compared with the block as it was before.
+    const widened = source.slice(source.indexOf(block));
+    const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Mirrors migration 20261221060000_worker_terminal_draft_held.\n';
+    expect(widened.includes(L6402) && widened.includes(", 'draft_held'")).toBe(true);
+    const draftHeld = readFileSync(new URL('../../../../../prisma/migrations/20261221060000_worker_terminal_draft_held/migration.sql', import.meta.url), 'utf8');
+    expect(draftHeld.endsWith(`\n${widened}`)).toBe(true);
+    const current = widened.replace(L6402, '').replace(", 'draft_held'", '');
     const L4259 = "-- #4259 — the failure set gains SETUP_FAILED and VERIFY_FAILED.\n";
     expect(current.includes(L4259) && current.includes(", 'SETUP_FAILED', 'VERIFY_FAILED'")).toBe(true);
     const L4558 = '-- #4558 (hadron-cli#2677) — the reason set gains no_screen (Orca gives no rendered screen for the\n-- terminal) and multiple_terminals (more than one agent terminal bound to the worker). Both ride locked, as\n-- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not\n-- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.\n';
@@ -118,7 +141,7 @@ describe('the invariants file', () => {
     const relaunch = readFileSync(new URL('../../../../../prisma/migrations/20261115170000_worker_terminal_relaunch_repair/migration.sql', import.meta.url), 'utf8');
     expect(relaunch.endsWith(`\n${asBefore4558(current.replace(L4259, '').replace(", 'SETUP_FAILED', 'VERIFY_FAILED'", ''))}`)).toBe(true);
     // #4558 (hadron-cli#2677): the reason list widened once more (no_screen, multiple_terminals, both riding locked).
-    // 20261120200000_worker_terminal_new_reasons carries the current block; the #4259 copy is compared with the block
+    // 20261120200000_worker_terminal_new_reasons carries the block as #4558 left it; the #4259 copy is compared with the block
     // as it was before, exactly as the older copies above are compared with their later widenings taken out.
     const codes = readFileSync(new URL('../../../../../prisma/migrations/20261115260000_relaunch_failure_codes/migration.sql', import.meta.url), 'utf8');
     expect(codes.endsWith(`\n${asBefore4558(current)}`)).toBe(true);
@@ -126,6 +149,13 @@ describe('the invariants file', () => {
     expect(newReasons.endsWith(`\n${current}`)).toBe(true);
     const checkpoint = readFileSync(new URL('../../../../../prisma/migrations/20261103014500_host_checkpoint_use_action/migration.sql', import.meta.url),'utf8');
     const check = source.slice(source.indexOf('ALTER TABLE host_key_uses DROP CONSTRAINT'),source.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only')).trim();
+    // #6234: 20261220120000_host_key_use_actions carries the shape CHECK and the lists' CHECK as the file has them now.
+    const checkNow = current4291.slice(current4291.indexOf('ALTER TABLE host_key_uses DROP CONSTRAINT'), current4291.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only')).trim();
+    expect(checkNow.includes('ADD CONSTRAINT chk_host_key_uses_actions CHECK') && asBefore6234(checkNow + '\n\nCREATE OR REPLACE FUNCTION host_key_use_append_only').startsWith(check)).toBe(true);
+    const actionsMigration = readFileSync(new URL('../../../../../prisma/migrations/20261220120000_host_key_use_actions/migration.sql', import.meta.url), 'utf8');
+    expect(actionsMigration).toContain('ALTER TABLE "host_key_uses" ADD COLUMN "actions" TEXT[];');
+    expect(actionsMigration).toContain('ALTER TABLE "host_key_uses" ADD COLUMN "operation_ids" TEXT[];');
+    expect(actionsMigration.trim().endsWith(checkNow)).toBe(true);
     // #4233: the checkpoint migration's copy predates 'sweep'; the sweep migration carries the current CHECK.
     // #5799: the wake_ack migration carries the current CHECK; the older copies are compared with it as it was.
     const beforeWakeAck = asBefore5810(check).replaceAll(", 'sweep', 'wake_ack'", ", 'sweep'");

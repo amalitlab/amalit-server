@@ -19,7 +19,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
  * named identity, deriving the App from the worker behind the same gate).
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { randomBytes } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import { buildSchema, type GraphQLInputObjectType } from 'graphql';
@@ -32,13 +32,6 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -149,7 +142,7 @@ describe('#943 acceptance — a user-started session can author in the team chat
       ctx(admin.id),
     );
 
-    // 2. `hadron team session start --as Ada` — a USER-authenticated session
+    // 2. `amalit team session start --as Ada` — a USER-authenticated session
     //    (no App key anywhere), bound to both the worker and the App.
     const session = await startSession(ctx(contrib.id), {
       appRef: app.urn,
@@ -161,7 +154,7 @@ describe('#943 acceptance — a user-started session can author in the team chat
     expect(session.agentId).toBe(teamAgent.id);
     expect(session.userId).toBe(contrib.id);
 
-    // 3. `hadron chat post` — this returned SESSION_NOT_IN_APP before #943.
+    // 3. `amalit chat post` — this returned SESSION_NOT_IN_APP before #943.
     const message = await M.createTeamChatMessage(
       {},
       { appRef: app.id, body: 'shipping the appRef fix', sessionRef: session.id },

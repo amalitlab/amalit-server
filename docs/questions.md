@@ -1,3 +1,3 @@
-# Hadron Controller - Questions
+# Amalit Controller - Questions
 
 ## 

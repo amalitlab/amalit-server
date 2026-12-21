@@ -1,6 +1,7 @@
 /** #3459 diagnostic slice: no source optimization; explicitly approved per-shape ceilings.
  * The logged client belongs only to this file/run's disposable database.
  */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { PrismaClient } from '../../../../../generated/prisma/index.js';
@@ -16,7 +17,6 @@ import approved from '../../../test/fixtures/installationCosts3459.approved.json
 import originalObserved from '../../../test/fixtures/installationCosts3459.observed.json';
 import distinctObserved from '../../../test/fixtures/installationCosts3459.distinct-observed.json';
 import { PARALLEL_DBS, workerDbName } from '../../../../../shared/test/dbWorkers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
 let active = false;
 let sql: string[] = [];
@@ -137,8 +137,9 @@ beforeAll(async () => {
 afterAll(async () => {
   active = false;
   try {
-  if (process.env.HADRON_3459_ARTIFACT) writeFileSync(process.env.HADRON_3459_ARTIFACT, JSON.stringify({
-    sourceHead: process.env.HADRON_3459_HEAD ?? 'working-tree', metricDefinitions: {
+  const artifactPath = readRenamedEnv('3459_ARTIFACT');
+  if (artifactPath) writeFileSync(artifactPath, JSON.stringify({
+    sourceHead: readRenamedEnv('3459_HEAD') ?? 'working-tree', metricDefinitions: {
       sqlCount: 'dedicated-client query events excluding named barrier, measured span only',
       prismaOperations: 'dedicated-client model query-extension entries, raw barrier excluded',
       pagePrismaReads: 'App.findMany with select.appAgents; NOT SQL count',

@@ -13,7 +13,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { getAction, listActions } from '../../../lib/grants/actionRead.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
-import { resolveTaskActor } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { resolveTaskActor } from './appAccessGate.js';
 import { resolveLiveApp } from './resolvers.grantManage.js';
 
 /** Whether this request may read the action list of the named App (see the module comment). Never throws a refusal. */

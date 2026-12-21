@@ -1,4 +1,5 @@
 import { softDeleteMemoryAssets } from '../../lib/asset/memoryDelete.js';
+import { assertSpecPlacement, assertSpecsMayEnter, isSpecArrival, specPlacementError, specRefusalFor } from '../../lib/specPlacement.js';
 import { resetEmbeddingObligations, stampEmbeddingObligation } from '../../services/embedding/obligation.js';
 import { memoryIsVectorIndexed } from '../../lib/embedding/indexing.js';
 import {
@@ -11,7 +12,7 @@ import { COMMENT_NODE_TYPE } from '../../lib/comments/index.js';
 import { hardDeleteThreadsOfTargets } from '../../lib/comments/lifecycle.js';
 import { carryThreadsInTx, preflightMergeComments, refuseLiveThreadsOnFold } from '../../lib/comments/merge.js';
 import { assertBatchMutable, assertMemoryBulkMutable, assertNoProtectedReach } from '../../lib/bulkMutationGate.js';
-import { assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
+import { MEMORY_REMOVAL_OPS, assertMemoryMayBeRemoved } from '../../lib/memoryRemoval.js';
 import { lockMemoryStructures, lockMemoryStructure } from '../../lib/memoryStructureLock.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../../auth/lib/ownerLimits/nodes.js';
 import { computeContentHash } from '../../lib/contentHash.js';
@@ -36,6 +37,7 @@ import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
 import { placeholderFillPatch } from '../../lib/placeholder.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
+import { REVERSE_EDGE_LINK_LIMIT } from '../../lib/reverseEdgeWarning.js';
 
 /**
  * Batched, resumable execution of a memory→memory merge (spec cor:api:080).
@@ -133,6 +135,14 @@ export interface MergeMemoryArgs {
   batchSize?: number;
   /** Source nodes scanned per classify+relocate page. Test seam; defaults to CLASSIFY_PAGE. */
   classifyPageSize?: number;
+  /**
+   * #6948 — filled with the ids of the edges a committed fold batch re-pointed (their source or target changed), for
+   * the caller's post-merge reverse-link advice. Read only after the whole merge succeeded. Bounded: it holds at most
+   * `REVERSE_EDGE_LINK_LIMIT + 1` ids, and more than the limit means the merge is too large for advice.
+   */
+  movedEdgeIds?: string[];
+  /** Test seam for the bound on movedEdgeIds; defaults to REVERSE_EDGE_LINK_LIMIT. */
+  movedEdgeIdLimit?: number;
 }
 
 export interface MergeMemoryResult {
@@ -415,24 +425,41 @@ async function runMerge(
   // committed before it stay committed (the merge is resumable, not atomic).
   // #5015 — the live nodes Phase 1 would hand to the target's owner: relocating nodes plus their live carried comments.
   let relocatingLive = 0n;
+  // #6248 — a spec that would move or fold into a target that takes none refuses here, before the first batch commits.
+  // Fail-fast like the rest: each batch judges its own locked rows again (`assertSpecPlacement` below).
+  const targetTakesNoSpec = specRefusalFor(await db.memory.findUniqueOrThrow({
+    where: { id: targetMemoryId }, select: { class: true, isInstallMemory: true, appId: true },
+  }));
   {
     const tombstoned: string[] = [];
     let count = 0;
     for (let cursor: string | undefined; ; ) {
       const page = await db.node.findMany({
         where: { memoryId: sourceMemoryId, deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE }, AND: notOwnerWrittenWhere(), ...(cursor ? { id: { gt: cursor } } : {}) },
-        select: { id: true, loc: true },
+        select: { id: true, loc: true, role: true, tags: true },
         orderBy: { id: 'asc' },
         take: classifyPage,
       });
       if (page.length === 0) break;
       cursor = page[page.length - 1].id;
-      const folds = new Set(
+      const folds = new Map(
         (await db.node.findMany({
           where: { memoryId: targetMemoryId, deletedAt: null, loc: { in: page.map((n) => n.loc) } },
-          select: { loc: true },
-        })).map((t) => t.loc),
+          select: { loc: true, role: true, tags: true },
+        })).map((t) => [t.loc, t]),
       );
+      if (targetTakesNoSpec) {
+        for (const n of page) {
+          const onto = folds.get(n.loc);
+          // A fold keeps the target's role and unions the tags, when tags are folded at all.
+          const next = onto ? { role: onto.role, tags: fields.has('TAGS') ? [...onto.tags, ...n.tags] : onto.tags } : n;
+          const arrives = isSpecArrival({
+            prior: onto ? { ...onto, memoryId: targetMemoryId } : null,
+            next: { role: next.role, tags: next.tags, memoryId: targetMemoryId },
+          });
+          if (arrives) throw specPlacementError(targetTakesNoSpec);
+        }
+      }
       const moving = page.filter((n) => !folds.has(n.loc));
       const carried = moving.length
         ? await db.node.findMany({
@@ -608,6 +635,8 @@ async function runMerge(
           if (rows.length !== relocationIds.length) {
             throw new Error('a merge source node was deleted during the merge; retry the merge');
           }
+          // #6248 — authoritative for this batch: its final rows, under the node locks and the target row's FOR SHARE.
+          await assertSpecsMayEnter(tx, targetMemoryId, rows);
           // The held Memory rows also pin both URNs against a concurrent rename.
           // Ordinary node relocations do not publish new aliases (#6252).
           for (const row of rows) {
@@ -684,6 +713,7 @@ async function runMerge(
     const batch = await db.$transaction(async (tx) => {
       let moved = 0;
       let dropped = 0;
+      const remappedIds: string[] = []; // #6948
 
       // The authoritative gate below reacquires these keys after refreshing
       // the fold rows. Take the complete Channel-memory set first: holding the
@@ -800,6 +830,11 @@ async function runMerge(
           if (e instanceof NodeAbstractTooLongError) (e as AbstractTooLongAtLoc).loc = tgt.loc;
           throw e;
         }
+        // #6248 — the fold unions the source's tags into the target: the spec tag may not reach a memory that takes none.
+        await assertSpecPlacement(tx, {
+          prior: tgt,
+          next: { role: tgt.role, tags: 'tags' in merged.changed ? (merged.changed.tags as string[]) : tgt.tags, memoryId: targetMemoryId },
+        });
         await createNodeRevision(
           tx,
           buildNodeRevisionSnapshot(tgt, editor, {
@@ -923,6 +958,7 @@ async function runMerge(
             data: { sourceId: r.sourceId, targetId: r.targetId, memoryId: r.memoryId },
           });
         }
+        remappedIds.push(...remaps.map((r) => r.id));
         moved += remaps.length + memoryOnly.length;
         dropped += toDrop.length;
       }
@@ -942,7 +978,7 @@ async function runMerge(
         pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, foldedIds);
         await tx.node.deleteMany({ where: { id: { in: foldedIds }, memoryId: sourceMemoryId } });
       }
-      return { folded: foldedIds.length, moved, dropped, pendingSourceMemories };
+      return { folded: foldedIds.length, moved, dropped, pendingSourceMemories, remapped: remappedIds };
     }, BATCH_TX_OPTS);
 
     progress.foldedCount += batch.folded;
@@ -950,6 +986,10 @@ async function runMerge(
       console.warn('[mergeMemories] pending-edge count reconcile failed (the periodic repair will fix it):', err),
     );
     progress.edgesMovedCount += batch.moved;
+    if (args.movedEdgeIds) {
+      const room = (args.movedEdgeIdLimit ?? REVERSE_EDGE_LINK_LIMIT) + 1 - args.movedEdgeIds.length;
+      if (room > 0) args.movedEdgeIds.push(...batch.remapped.slice(0, room));
+    }
     progress.edgesDroppedCount += batch.dropped;
   }
 
@@ -1034,7 +1074,7 @@ async function runMerge(
       await lockMergeMemoryRows(tx, 'delete-source', false);
       await assertNoProtectedReach(tx, sourceMemoryId, 'all', 'delete');
       // #1468 — the source memory's deletion: whatever the batches left.
-      await assertMemoryMayBeRemoved(tx, sourceMemoryId, 'merge out of its corpus');
+      await assertMemoryMayBeRemoved(tx, sourceMemoryId, MEMORY_REMOVAL_OPS.mergeSource);
       const deletedAt = new Date();
       await tx.memory.update({ where: { id: sourceMemoryId }, data: { deletedAt } });
       // #5124: a merge does not move files, so the source memory's files are deleted with it, at the same instant.

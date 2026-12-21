@@ -1,3 +1,4 @@
+import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
@@ -32,9 +33,12 @@ import { moduleManifests } from '../../../modules.js';
 
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
+/** #6896: specs' resolvers, through its manifest (specs has no endpoint of its own, so they join this schema only). */
+const specs = moduleManifests.specs.schema;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
+import { matchPathsQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.matchPaths.js';
 import { recoveryQueries, recoveryMutations, recoveryFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.recovery.js';
 import { skillQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.skill.js';
 import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
@@ -45,6 +49,7 @@ import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
+import { serverInfoQueries } from './resolvers.serverInfo.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
 import { sessionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.session.js';
 import { sessionRecoveryMutations, sessionRecoveryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRecovery5532.js';
@@ -55,6 +60,7 @@ import { webPollMutations, webPollQueries } from '../../../../modules/platform/a
 import { homeAssistantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.homeAssistant.js';
 import { resendSenderQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.resendSender.js';
 import { secretChangeQueries, secretChangeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.secretChanges.js';
+import { piiAccessMutations, piiAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.piiAccess.js';
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
@@ -66,6 +72,7 @@ import { connectionGrantMutations, connectionGrantQueries } from '../../../../mo
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
+import { grantUseMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantUse.js';
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
@@ -86,11 +93,13 @@ import { teamSpecQueries } from '../../../../modules/team/api/graphql/schema/res
 import { teamChatMutations, teamChatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 import { ownWorkerSessionsMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.ownWorkerSessions.js';
 import { teamWorkMutations, teamWorkQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
+import { workerHistoryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.workerHistoryCounts.js';
 import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.ticker.js';
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerSubscription.js';
+import { agentPurgeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentPurge.js';
 import { deliverySettingsQueries, deliverySettingsMutations } from '../../../../modules/team/api/graphql/schema/resolvers.deliverySettings.js';
 import { appPropertiesMutations, appPropertiesTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.appProperties.js';
 import { chatbotAiConfigMutations, chatbotAiConfigQueries, chatbotAiConfigTypeResolvers } from '../../../../modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
@@ -102,6 +111,7 @@ import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolve
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
+import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
 import {
@@ -109,8 +119,9 @@ import {
   agentTaskAlarmQueries,
   agentTaskAlarmFieldResolvers,
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
-import { accountUsageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.accountUsage.js';
+import { accountUsageQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountUsage.js';
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
@@ -121,6 +132,7 @@ import { agentAssetQueries, agentAssetMutations } from '../../../../modules/plat
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
+import { memoryVectorIndexFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
 import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
 import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
@@ -133,14 +145,6 @@ import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/
 import { signingFieldResolvers, signingMutations, signingQueries } from '../../../../modules/core/api/graphql/schema/resolvers.signing.js';
 import { commentFieldResolvers, commentMutations, commentQueries } from '../../../../modules/core/api/graphql/schema/resolvers.comments.js';
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
-import { specDocumentQueries } from '../../../../modules/specs/api/graphql/schema/resolvers.specDocument.js';
-import { retireSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
-import { searchReplaceSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.js';
-import {
-  specCorpusMutations,
-  specCorpusQueries,
-  specCorpusRenumberMutations,
-} from '../../../../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
 import {
   memoryConfigTemplateFieldResolvers,
   memoryConfigTemplateMutations,
@@ -193,7 +197,7 @@ export const resolvers = {
   AppAgent: { ...typeResolvers.AppAgent, ...bootPromptPointerFieldResolvers.AppAgent },
   Worker: { ...workerFieldResolvers.Worker, ...bootPromptPointerFieldResolvers.Worker, ...desiredStateWorkerFields },
   // Same for Memory: the config field joins the existing type block (#1325).
-  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory },
+  Memory: { ...typeResolvers.Memory, ...memoryConfigFieldResolvers.Memory, ...memoryVectorIndexFieldResolvers.Memory },
   // #1591: approval status joins the existing Node block; #1610 the
   // Worker / Agent attribution with it.
   // #1885: an inherited node shows its content and nothing of the base
@@ -211,6 +215,7 @@ export const resolvers = {
   ActionRegisterIndexEntry: actionRegisterIndexFieldResolvers.ActionRegisterIndexEntry,
   GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
+  GrantUse: grantFieldResolvers.GrantUse,
   Comment: commentFieldResolvers.Comment,
   Question: questionFieldResolvers.Question,
   QuestionLog: questionFieldResolvers.QuestionLog,
@@ -226,15 +231,17 @@ export const resolvers = {
   MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
+    chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,
+    ...accountLoginQueries,
     ...chatbotAiConfigQueries,
     ...recoveryQueries,
     ...nodeQueries,
+    ...matchPathsQueries,
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
-    ...specCorpusQueries,
-    ...specDocumentQueries,
+    ...specs.Query,
     ...nodeApprovalQueries,
     ...signingQueries,
     ...commentQueries,
@@ -254,11 +261,13 @@ export const resolvers = {
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
+    ...serverInfoQueries,
     ...appQueries,
     ...appKeyScopeQueries,
     ...chatQueries,
     ...teamChatQueries,
     ...teamWorkQueries,
+    ...workerHistoryQueries,
     ...agentTaskQueries,
     ...prProtocolQueries,
     ...tickerQueries,
@@ -276,6 +285,7 @@ export const resolvers = {
     ...agentTeamHostQueries,
     ...agentTaskAlarmQueries,
     ...agentTaskMatchingQueries,
+    ...agentTaskMatchPreviewQueries,
     ...accountUsageQueries,
     ...reviewQualityQueries,
     ...utilizationQueries,
@@ -301,6 +311,7 @@ export const resolvers = {
     ...homeAssistantQueries,
     ...resendSenderQueries,
     ...secretQueries,
+    ...piiAccessQueries,
     ...secretChangeQueries,
     ...dashboardQueries,
     ...appRunQueries,
@@ -348,6 +359,7 @@ export const resolvers = {
     ...tickerMutations,
     ...agentTickerTemplateMutations,
     ...agentTickerSubscriptionMutations,
+    ...agentPurgeMutations,
     ...modelGroupMutations,
     ...deliverySettingsMutations,
     ...appPropertiesMutations,
@@ -362,21 +374,20 @@ export const resolvers = {
     ...desiredStateMutations,
     ...hostSweepRunMutations,
     ...hostAssignmentMutations,
+    ...accountLoginMutations,
     ...agentTeamHostMutations,
     ...agentTaskAlarmMutations,
     ...memoryConfigMutations,
     ...memoryConfigTemplateMutations,
     ...memoryConfigApplyMutations,
-    ...specCorpusMutations,
-    ...retireSpecMutations,
-    ...searchReplaceSpecMutations,
-    ...specCorpusRenumberMutations,
+    ...specs.Mutation,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,
     ...grantSigningMutations,
     ...grantCreateMutations,
     ...grantManageMutations,
+    ...grantUseMutations,
     ...commentMutations,
     ...questionMutations,
     ...scopeMutations,
@@ -385,8 +396,8 @@ export const resolvers = {
     ...readStateMutations,
     ...appMutations,
     ...chatMutations,
-    // #1418: the server-owned chat turn and judge (src/controller/operations/chatTurn.ts).
-    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null }, ctx: Context) => runChatTurn(ctx, args),
+    // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null }, ctx: Context) => runChatTurn(ctx, args),
     judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,
@@ -397,6 +408,7 @@ export const resolvers = {
     ...homeAssistantMutations,
     ...resendSenderMutations,
     ...secretMutations,
+    ...piiAccessMutations,
     ...secretChangeMutations,
   },
 };

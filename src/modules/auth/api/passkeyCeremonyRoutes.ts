@@ -66,7 +66,7 @@ export const PASSKEY_END_WINDOW_PATH = '/passkeys/window/end';
 export const PASSKEY_REVOKE_FINISH_PATH = '/passkeys/revoke/finish';
 /** Cancel POSTs a minute per client IP. */
 export const PASSKEY_CANCEL_RATE_LIMIT_PER_MINUTE = 10;
-const RP_NAME = 'Hadron';
+const RP_NAME = 'Amalit';
 const ceremonyIdOf = (v: unknown) => (typeof v === 'string' && /^[A-Za-z0-9_-]{20,64}$/.test(v) ? v : null);
 
 /** WebAuthn creation options for a bound ceremony. The page shows `user.name` before the prompt (Rook Q2.3). */
@@ -234,7 +234,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
     const token = req.query.token;
     if (typeof token !== 'string' || !CANCEL_TOKEN.test(token)) return void cancelRefused(res, 400);
     sendPage(res, 200, 'Remove this passkey', `<h1>Remove this passkey?</h1>
-<p>This removes the passkey that was just added to your Hadron account, and signs out any sessions it started. Do it if you did not add it.</p>
+<p>This removes the passkey that was just added to your Amalit account, and signs out any sessions it started. Do it if you did not add it.</p>
 <form method="post" action="${PASSKEY_CANCEL_PATH}"><input type="hidden" name="token" value="${token}">
 <button type="submit">Remove this passkey</button></form>`);
   });
@@ -327,5 +327,5 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
 function cancelRefused(res: Response, status = 403): void {
   // Uma P2-3: one answer for every refusal, but never a dead end.
   sendPage(res, status, 'Link not usable', `<h1>This link can't be used</h1><p>It may have been used already, or the passkey's cooling-off window has ended.</p>
-<p><strong>If you didn't add this passkey</strong>, sign in to Hadron and remove it from your account's passkeys, or contact Hadron support.</p>`);
+<p><strong>If you didn't add this passkey</strong>, sign in to Amalit and remove it from your account's passkeys, or contact Amalit support.</p>`);
 }

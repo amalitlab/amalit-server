@@ -33,7 +33,7 @@
  * an episode closes an hour after it opened, so a worker still failing then is alarmed again. The start resumes on its
  * own once fewer than three failures remain in the hour (Proposed default, recorded on #4231).
  *
- * Runs as a step of the one-minute matcher tick (src/jobs/taskMatcher.ts), after matching, so a task's own start goes
+ * Runs as a step of the one-minute matcher tick (src/modules/proj/jobs/taskMatcher.ts), after matching, so a task's own start goes
  * first. Never throws for one worker: a failure is logged and the next worker is tried.
  */
 
@@ -43,8 +43,8 @@ import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { afterWaits, anchorNow, lockStopFence } from '../stopSignals/state.js';
 import { darkAlarmChain } from '../agentTasks/darkWorker.js';
-import type { AlarmChain } from '../../../proj/lib/agentTasks/events.js';
-import { isSerializationFailure } from '../../../proj/lib/agentTasks/stall.js';
+import type { AlarmChain } from '../../../platform/lib/agentTasks/events.js';
+import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import {
   fenceHostDecision, insertWorkerStart, LaunchRefusal, liveRegistrationsFor, lockStartableWorker, startSettingsFor, type StartHold,
 } from '../hostOperations/launch.js';

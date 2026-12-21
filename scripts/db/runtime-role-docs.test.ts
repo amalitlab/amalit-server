@@ -10,6 +10,12 @@ const section = (doc: string, heading: string) => {
   return doc.slice(start, next < 0 ? undefined : next);
 };
 
+/**
+ * A cutover-state line: one of the runbook's steps R1..R4, as a whole token, followed within 120 characters by
+ * "NOT done". The guide must not carry one (#2657). The `\b` on each side keeps R10, R12, XR1 and R1x out (#6279).
+ */
+const CUTOVER_STATE_LINE = /\bR[1-4]\b[\s\S]{0,120}NOT done/;
+
 // AGENTS.md is the one agent guide (its shape: scripts/agent-guide.test.ts). The env table lives in docs/engineering/environment-variables.md.
 
 describe('AGENTS.md', () => {
@@ -48,7 +54,7 @@ describe('AGENTS.md', () => {
     for (const text of [doc, envDoc, dbDoc]) {
       expect(text).not.toContain('printenv MIGRATE_DATABASE_URL');
       expect(text).not.toMatch(/ssh root@/);
-      expect(text).not.toMatch(/\bR[1-4]\b[\s\S]{0,120}NOT done/);
+      expect(text).not.toMatch(CUTOVER_STATE_LINE);
     }
   });
 
@@ -64,6 +70,19 @@ describe('AGENTS.md', () => {
     expect(local).toContain('MIGRATE_DATABASE_URL');
     expect(local).toMatch(/single[- ]role/i);
   });
+});
+
+// #6279 (from #6270's blind review): the token boundary on R[1-4] is pinned both ways. Without the leading `\b`
+// XR1 matches; without the trailing one R10, R12 and R1x do.
+describe('the cutover-state pattern', () => {
+  it.each(['R1 NOT done', 'R2: NOT done', '(R3) is NOT done', 'step R4, the window, NOT done', 'R1\nNOT done'])(
+    'matches R1..R4 as a whole token: %j',
+    (line) => expect(line).toMatch(CUTOVER_STATE_LINE),
+  );
+  it.each(['R10 NOT done', 'R12 NOT done', 'XR1 NOT done', 'R1x NOT done'])(
+    'does not match a longer or other token: %j',
+    (line) => expect(line).not.toMatch(CUTOVER_STATE_LINE),
+  );
 });
 
 it('.env.example documents MIGRATE_DATABASE_URL as optional and commented out', () => {

@@ -6,6 +6,7 @@ import { assertOwnerLimitSnapshotFresh, deleteOwnerLimits, logOwnerLimitChanges,
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { softDeleteOrganizationCore } from './softDeleteOrganization.js';
 import { authNeeds, type AfterCommit } from '../../needs.js';
+import { runAfterCommit } from '../../lib/runAfterCommit.js';
 import { assertIssuerInvitationSnapshotFresh, revokeOrgInvitationsByIssuer } from '../../lib/auth/revokeOrgInvitations.js';
 import { AuthoritySnapshotStale, lockAuthorityAnchors } from '../../lib/auth/authorityAnchors.js';
 import { retryOnDeadlock, retryOnSerializationFailure } from '../../../../shared/lib/serializableRetry.js';
@@ -27,6 +28,51 @@ export class SoleOrgOwnerError extends Error {
   }
 }
 
+/**
+ * The sole-owner block of an account's deletion, read in the caller's transaction: every live organization where the
+ * person is the only OWNER among other members (`blockers`), and those where they are the only member at all, which die
+ * with the account (`soleMemberOrgIds`). #6560/#7225: staging the passkey confirmation judges it too, so a person is told
+ * before any passkey prompt; the deletion judges it again under its own locks.
+ */
+export async function soleOrgOwnerScan(tx: Prisma.TransactionClient, targetUserId: string) {
+  const memberships = await tx.orgMember.findMany({
+    where: { userId: targetUserId, deletedAt: null },
+    select: {
+      organizationId: true,
+      role: true,
+      organization: { select: { id: true, name: true, deletedAt: true } },
+    },
+  });
+  // Memberships in already-soft-deleted orgs never block and never
+  // re-delete the org — they just get the membership soft-delete below.
+  const liveMemberships = memberships.filter((m) => !m.organization.deletedAt);
+
+  const blockers: { id: string; name: string }[] = [];
+  const soleMemberOrgIds: string[] = [];
+  for (const m of liveMemberships) {
+    const otherMembers = await tx.orgMember.count({
+      where: { organizationId: m.organizationId, userId: { not: targetUserId }, deletedAt: null },
+    });
+    if (otherMembers === 0) {
+      // Only active member (any role) — the org dies with the account.
+      soleMemberOrgIds.push(m.organizationId);
+      continue;
+    }
+    if (m.role === 'OWNER') {
+      const otherOwners = await tx.orgMember.count({
+        where: {
+          organizationId: m.organizationId,
+          userId: { not: targetUserId },
+          role: 'OWNER',
+          deletedAt: null,
+        },
+      });
+      if (otherOwners === 0) blockers.push({ id: m.organization.id, name: m.organization.name });
+    }
+  }
+  return { blockers, soleMemberOrgIds };
+}
+
 export interface DeleteUserAccountArgs {
   /** The account being deleted (already resolved + authorized by the caller). */
   targetUserId: string;
@@ -38,6 +84,12 @@ export interface DeleteUserAccountArgs {
    * deletion passes none and writes neither.
    */
   reason?: string;
+  /**
+   * #6560 (hrn:node:hadronmemory.com:specs:cor:aut:040): the passkey confirmation's completion, run inside the deletion
+   * transaction after every refusal it judges (the sole-owner block included) and before the first erasing write, so the
+   * confirmation is consumed exactly when the account is erased. Absent everywhere but the completion.
+   */
+  confirm?: (tx: Prisma.TransactionClient) => Promise<void>;
 }
 
 /**
@@ -125,7 +177,7 @@ async function assertUserGrantSnapshotFresh(
  */
 export async function deleteUserAccount(
   db: PrismaClient,
-  { targetUserId, actorUserId, reason }: DeleteUserAccountArgs,
+  { targetUserId, actorUserId, reason, confirm }: DeleteUserAccountArgs,
 ): Promise<void> {
   // One immutable op id per call, minted OUTSIDE both retries so a serialization or deadlock retry reuses it.
   const auditId = generateId();
@@ -147,16 +199,20 @@ export async function deleteUserAccount(
       where: { userId: targetUserId, deletedAt: null },
       select: { organizationId: true },
     })).map((m) => m.organizationId).sort();
-    return runDeletionTxn(db, targetUserId, actorUserId, membershipScope, reason === undefined ? null : { auditId, reason });
+    return runDeletionTxn(db, targetUserId, actorUserId, membershipScope, reason === undefined ? null : { auditId, reason }, confirm);
   }));
   // AFTER the commit, what the fillers left to be done outside the database (external I/O must not ride a retried
   // SERIALIZABLE body). Each is fire-and-forget: the DB effect is already durable, a dead tool or object store must
   // log, not fail. In this order: the provider-sidecar teardown of the person's connections; #4828, the Telegram and
   // Slack registrations of the organizations that died with the account; the files of the deleted memories.
-  afterConnections();
-  for (const afterOrganization of afterOrganizations) afterOrganization();
+  // #6365: through runAfterCommit, so a step that fails is logged by name and the later ones still run. The limit log
+  // sits after them all: it only writes a log line.
+  runAfterCommit(`deleteUser user=${targetUserId}`, [
+    { name: 'connections', run: afterConnections },
+    ...afterOrganizations.map(({ organizationId, run }) => ({ name: `organization ${organizationId}`, run })),
+    { name: 'owned data', run: afterOwnedData },
+  ]);
   logOwnerLimitChanges(actorUserId, limitChanges);
-  afterOwnedData();
   // #1647: hand the committed notice intent to the sender. Post-commit and best-effort; the recurring loop resumes
   // anything this misses (a restart included). Tests drive `processUserDeletionNotices` with a stub sender instead.
   if (reason !== undefined && process.env.NODE_ENV !== 'test') {
@@ -179,11 +235,12 @@ async function runDeletionTxn(
   actorUserId: string,
   membershipScope: string[],
   audit: { auditId: string; reason: string } | null,
+  confirm?: (tx: Prisma.TransactionClient) => Promise<void>,
 ): Promise<{
   /** The teardown of the person's tool connections at the tools (`erasePersonConnections`), started post-commit. */
   afterConnections: AfterCommit;
   /** #4828: the chat tool teardown of each sole-member organization deleted with the account, started post-commit. */
-  afterOrganizations: AfterCommit[];
+  afterOrganizations: Array<{ organizationId: string; run: AfterCommit }>;
   /** #5009: the owner-limit rows removed with the account and its sole-member organizations, logged post-commit. */
   limitChanges: OwnerLimitChange[];
   /** The purge of the deleted memories' file bytes (`erasePersonOwnedData`), started post-commit. */
@@ -236,54 +293,22 @@ async function runDeletionTxn(
       await authNeeds.use('beforePersonMemoriesErased')(tx, targetUserId);
 
       // ── 1. Org memberships ──────────────────────────────────────────
-      const memberships = await tx.orgMember.findMany({
-        where: { userId: targetUserId, deletedAt: null },
-        select: {
-          organizationId: true,
-          role: true,
-          organization: { select: { id: true, name: true, deletedAt: true } },
-        },
-      });
-      // Memberships in already-soft-deleted orgs never block and never
-      // re-delete the org — they just get the membership soft-delete below.
-      const liveMemberships = memberships.filter((m) => !m.organization.deletedAt);
-
-      const blockers: { id: string; name: string }[] = [];
-      const soleMemberOrgIds: string[] = [];
-      for (const m of liveMemberships) {
-        const otherMembers = await tx.orgMember.count({
-          where: { organizationId: m.organizationId, userId: { not: targetUserId }, deletedAt: null },
-        });
-        if (otherMembers === 0) {
-          // Only active member (any role) — the org dies with the account.
-          soleMemberOrgIds.push(m.organizationId);
-          continue;
-        }
-        if (m.role === 'OWNER') {
-          const otherOwners = await tx.orgMember.count({
-            where: {
-              organizationId: m.organizationId,
-              userId: { not: targetUserId },
-              role: 'OWNER',
-              deletedAt: null,
-            },
-          });
-          if (otherOwners === 0) blockers.push({ id: m.organization.id, name: m.organization.name });
-        }
-      }
+      const { blockers, soleMemberOrgIds } = await soleOrgOwnerScan(tx, targetUserId);
       // Collect ALL blockers before throwing so the portal can list every org
       // that needs an ownership transfer in one round trip. The throw rolls
       // the whole transaction back — NOTHING is deleted.
       if (blockers.length > 0) throw new SoleOrgOwnerError(blockers);
+      // #6560: the confirmation is consumed after every refusal above and before the first erasing write below.
+      await confirm?.(tx);
 
-      const afterOrganizations: AfterCommit[] = [];
+      const afterOrganizations: Array<{ organizationId: string; run: AfterCommit }> = [];
       const limitChanges: OwnerLimitChange[] = [];
       for (const orgId of soleMemberOrgIds) {
         // #5352: the organization row FOR UPDATE (the lock softDeleteOrganizationCore takes) BEFORE the snapshot check, for the
         // reason given at the person's check above.
         await tx.$queryRaw`SELECT id FROM organizations WHERE id = ${orgId} FOR UPDATE`;
         await authNeeds.use('ownerLedgerSnapshotFresh')(tx, db, { organizationId: orgId });
-        afterOrganizations.push(await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges));
+        afterOrganizations.push({ organizationId: orgId, run: await softDeleteOrganizationCore(tx, orgId, actorUserId, undefined, limitChanges) });
       }
       // Soft-delete every remaining live membership row (the platform-wide
       // OrgMember revocation shape — removeOrgMember; audit tuple persists).

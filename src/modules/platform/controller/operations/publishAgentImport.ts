@@ -5,24 +5,31 @@
  *
  * Validation:
  *   1. Self-import is rejected (`parentAgentId !== importedAgentId`).
- *   2. v1 enforces 1-level imports — `importedAgentId` must not itself
- *      already be a parent of any AgentImport row. (Cycle detection beyond
- *      one level is reserved for a future spec.)
- *   3. An active `AgentOrgGrant(parentAgent.organization_id, importedAgentId)`
- *      MUST exist — the parent Agent's org needs the license to bundle
- *      the dep. Throws `MissingGrantError` otherwise.
+ *   2. v1 enforces 1-level imports (hrn:node:hadronmemory.com:specs:cor:dmo:050:06), in BOTH orders of
+ *      publication (#6171): `importedAgentId` must not already import, and `parentAgentId` must not already be
+ *      imported. Competing publications serialize on both Agents first (`lockAgentImportGraph`), so the two
+ *      checks read what the other committed. A graph written before #6171 is not repaired; every new edge
+ *      that would deepen it is refused.
+ *   3. The parent Agent's org needs an active `AgentOrgGrant(parentAgent.organization_id, importedAgentId)`, the
+ *      licence to bundle the dep. #6970 (hrn:node:hadronmemory.com:specs:cor:dmo:050:07): judged with
+ *      `classifyOrgAgentLicense`, as clone does. An own-org Agent with no grant row has its grant provisioned here, in
+ *      the publish transaction, after the depth checks; the licence is judged again after that write, so a refused
+ *      publish (a later refusal, or a row that is not active once written) rolls the grant back with it. Every other
+ *      answer throws `MissingGrantError`; an inactive grant (revoked, expired, never activated) is never reactivated.
  *   4. Position uniqueness within `(parent_agent_id, position)` is enforced
  *      by the @@unique constraint at the DB layer; collisions surface as
  *      `PositionConflictError`.
  */
 
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
-import { isLifecycleActive } from '@hadron-memory/access-control';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
-import { requireAgentAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireAgentDefinitionAccess } from '../../lib/auth/agentDefinitionAccess.js';
 import { liveAppsWhereInstalled } from '../../lib/grants/agentInstallDeparture.js';
 import { collectInstallGrantReport, writeInstallGrantRequests } from '../../lib/grants/installRequests.js';
 import { resolveAppInstallation } from '../../lib/appInstallations.js';
+import { classifyOrgAgentLicense, type OrgAgentLicense } from '../../lib/auth/orgAgentInstallLicense.js';
+import { ensureAgentOrgGrant } from './ensureAgentOrgGrant.js';
 
 export class SelfImportError extends Error {
   constructor() {
@@ -32,20 +39,78 @@ export class SelfImportError extends Error {
 }
 
 export class MultiLevelImportError extends Error {
-  constructor(importedAgentId: string) {
+  /**
+   * `imports` (the original case): the Agent to be imported already imports others. `imported` (#6171): the parent is
+   * already imported by another Agent. One class and one GraphQL code for both; the message says which is true.
+   */
+  constructor(agentId: string, reason: 'imports' | 'imported' = 'imports') {
     super(
-      `Agent ${importedAgentId} already imports other Agents. v1 supports 1-level imports only.`,
+      reason === 'imported'
+        ? `Agent ${agentId} is already imported by another Agent. v1 supports 1-level imports only.`
+        : `Agent ${agentId} already imports other Agents. v1 supports 1-level imports only.`,
     );
     this.name = 'MultiLevelImportError';
   }
 }
 
+/**
+ * #6171: the advisory-lock domain of the import graph, one key per Agent:
+ * `pg_advisory_xact_lock(hashtext(AGENT_IMPORT_GRAPH_LOCK_DOMAIN), hashtext(agentId))`. Exported so a test standing in
+ * for a competing publication on its own connection takes exactly this key.
+ */
+export const AGENT_IMPORT_GRAPH_LOCK_DOMAIN = 'agent-import-graph';
+
+/**
+ * #6171 (hrn:node:hadronmemory.com:specs:cor:dmo:050:06): serialize import publications that share an Agent, before
+ * either depth check reads the graph. Both Agents' keys are taken EXCLUSIVELY, in one global order (sorted ids), so two
+ * publications never wait on each other in a cycle. Two publications that could together build a two-level path
+ * (A→B and B→C) always share the middle Agent, so one waits until the other commits or rolls back, then re-reads.
+ *
+ * A dedicated advisory domain, not the Agents' authority anchors: an exclusive authority anchor would also block every
+ * grant writer of those Agents, and upgrading the anchors' shared row locks in place could deadlock two publications.
+ * It is taken in `withAuthorizedTx`'s `afterAnchors` hook: after the shared authority anchors, before any row lock,
+ * and only `publishAgentImport` and `cloneAgent` take this domain, each only there and in sorted-id order, so it adds no lock-order cycle. Read Committed: each check after the wait is a
+ * fresh statement and sees what the winner committed.
+ */
+export async function lockAgentImportGraph(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, agentIds: readonly string[]): Promise<void> {
+  for (const id of [...new Set(agentIds)].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${AGENT_IMPORT_GRAPH_LOCK_DOMAIN}), hashtext(${id}))`;
+  }
+}
+
+/**
+ * The refusal of an import the parent's org is not licensed to bundle. One class and one GraphQL code
+ * (`MissingGrantError`, which the portal's bundle action shows the server's text for) for every licence answer; the text
+ * says what is true, and advises subscribing only where a subscription can be made (#6970): another organization's
+ * PUBLIC Agent with no grant row (`SUBSCRIBABLE`). An inactive grant of either kind is never reactivated by
+ * subscribing, an organization cannot subscribe to its own Agent, and a non-PUBLIC foreign Agent cannot be subscribed.
+ */
 export class MissingGrantError extends Error {
-  constructor(orgId: string, agentId: string) {
-    super(
-      `You don't have an active license to bundle Agent ${agentId} from Org ${orgId}. Subscribe to it first.`,
-    );
+  /** `license` is required, and judged by an exhaustive switch: a new `OrgAgentLicense` variant fails tsc here (#7464). */
+  constructor(orgId: string, agentId: string, license: OrgAgentLicense) {
+    const base = `You don't have an active license to bundle Agent ${agentId} from Org ${orgId}.`;
+    super(missingGrantText(base, license));
     this.name = 'MissingGrantError';
+  }
+}
+
+function missingGrantText(base: string, license: OrgAgentLicense): string {
+  switch (license) {
+    case 'SUBSCRIBABLE':
+      return `${base} Subscribe to it first.`;
+    case 'SAME_ORG_INACTIVE':
+    case 'FOREIGN_INACTIVE':
+      return `${base} The organization's grant to it is inactive and is not reactivated.`;
+    // No advice is true for these: the Agent is not to be subscribed to, is gone, or the publish was not refused for a licence.
+    case 'CONCEALED':
+    case 'GONE':
+    case 'LICENSED':
+    case 'SAME_ORG_PROVISIONABLE':
+      return base;
+    default: {
+      const unhandled: never = license;
+      throw new Error(`Unhandled licence answer: ${String(unhandled)}`);
+    }
   }
 }
 
@@ -90,18 +155,29 @@ export async function publishAgentImport(
     if (parent.organizationId !== parentBefore.organizationId || parent.ownerUserId !== parentBefore.ownerUserId) {
       throw new Error('Agent ownership changed; retry the import');
     }
-    if (ctx) await requireAgentAccess(txCtx, parent, 'ADMIN');
+    // #6902 (QPF A): the definition gate, as the resolver's; the platform role alone does not publish an import.
+    if (ctx) await requireAgentDefinitionAccess(txCtx, parent);
   }, async (tx, txCtx) => {
-    // 2. 1-level enforcement: the imported Agent must not itself be a parent.
+    // 2. 1-level enforcement (cor:dmo:050:06), both orders (#6171), read after the graph lock (afterAnchors below).
+    //    The imported Agent must not itself be a parent...
     const importedAsParent = await tx.agentImport.findFirst({
       where: { parentAgentId: importedAgentId },
+      select: { parentAgentId: true },
     });
     if (importedAsParent) {
       throw new MultiLevelImportError(importedAgentId);
     }
+    //    ...and the parent must not itself be imported (A→B, then B→C).
+    const parentAsImported = await tx.agentImport.findFirst({
+      where: { importedAgentId: parentAgentId },
+      select: { parentAgentId: true },
+    });
+    if (parentAsImported) {
+      throw new MultiLevelImportError(parentAgentId, 'imported');
+    }
 
     // 3. Builder grant: the parent Agent's owning org must have an active
-    //    AgentOrgGrant for the imported Agent.
+    //    AgentOrgGrant for the imported Agent (#6970: provisioned here for its own Agent).
     const parentAgent = await tx.agent.findUniqueOrThrow({
       where: { id: parentAgentId },
       select: { organizationId: true },
@@ -111,16 +187,17 @@ export async function publishAgentImport(
     if (!parentAgent.organizationId) {
       throw new Error('Agent imports are not supported for a user-owned Agent yet.');
     }
-    const grant = await tx.agentOrgGrant.findUnique({
-      where: {
-        orgId_agentId: {
-          orgId: parentAgent.organizationId,
-          agentId: importedAgentId,
-        },
-      },
-    });
-    if (!grant || !isLifecycleActive(grant)) {
-      throw new MissingGrantError(parentAgent.organizationId, importedAgentId);
+    const license = await classifyOrgAgentLicense(tx, parentAgent.organizationId, importedAgentId);
+    if (license === 'SAME_ORG_PROVISIONABLE') {
+      await ensureAgentOrgGrant(tx, parentAgent.organizationId, importedAgentId, { createdBy: actorId });
+    } else if (license !== 'LICENSED') {
+      throw new MissingGrantError(parentAgent.organizationId, importedAgentId, license);
+    }
+    // Judged again after the write, as clone does: the insert leaves an existing row as it is, so a row another writer
+    // stored in between (or a revoke that landed) is seen here, and the refusal rolls back this transaction's grant.
+    const after = await classifyOrgAgentLicense(tx, parentAgent.organizationId, importedAgentId);
+    if (after !== 'LICENSED') {
+      throw new MissingGrantError(parentAgent.organizationId, importedAgentId, after);
     }
 
     // 4. INSERT — the @@unique([parent_agent_id, position]) constraint catches
@@ -167,5 +244,8 @@ export async function publishAgentImport(
       }
       throw e;
     }
+  }, {
+    // #6171: serialize on both Agents before any row lock and before the depth checks read the graph.
+    afterAnchors: (tx) => lockAgentImportGraph(tx, [parentAgentId, importedAgentId]),
   });
 }

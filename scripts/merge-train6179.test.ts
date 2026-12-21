@@ -4,6 +4,10 @@ import { tmpdir } from 'node:os';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
+/** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
+const LOCKS = mkdtempSync(join(tmpdir(), 'mt6179-locks-'));
+afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
+
 const urn = 'hrn:worker:acme.com:team:maren';
 const sig = `— [Maren, Operator](https://hadronmemory.com/app/u/${urn}) · Model`;
 const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
@@ -11,7 +15,7 @@ const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'record6179-'));
   const path = join(dir, 'result.json');
-  const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
+  const result = { version: 1, repo: 'amalitlab/amalit-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
   writeFileSync(path, JSON.stringify(result));
   writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: result.repo, batchHead: head, baseMain: result.baseMain, pushedAt: '2026-01-01T00:00:00Z', prs: result.prs }));
   const writes: string[] = [];
@@ -23,10 +27,10 @@ function fixture() {
   const run = (cmd: string, a: string[]) => {
     const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
     calls.push([cmd, ...a]);
-    if (cmd === 'hadron' && a[1] === 'session') return ok(session);
-    if (cmd === 'hadron' && a[1] === 'worker') return workerResponse ?? ok(worker);
-    if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/hadron-memory/hadron-server/pull/42' } }] });
-    if (cmd === 'hadron' && a[1] === 'task') {
+    if (cmd === 'amalit' && a[1] === 'session') return ok(session);
+    if (cmd === 'amalit' && a[1] === 'worker') return workerResponse ?? ok(worker);
+    if (cmd === 'amalit' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/amalitlab/amalit-server/pull/42' } }] });
+    if (cmd === 'amalit' && a[1] === 'task') {
       const build = { id: 'build', handle: 'AT0.42', parentTaskId: 'external', status: 'STARTED' };
       const completion = { id: 'completion', handle: 'AT0.42.1', parentTaskId: 'build', status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
       const merge = { id: task, handle: 'AT0.42.1.1', parentTaskId: 'completion', status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
@@ -38,11 +42,11 @@ function fixture() {
       if (a.includes('POST')) { writes.push('comment'); return ok({}); }
       return ok(previous);
     }
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'read') return ok({ messages: [], prevBefore: null, readState: { suspectedStale: false } });
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'read') return ok({ messages: [], prevBefore: null, readState: { suspectedStale: false } });
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
-  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s) }); return { code, errors }; };
+  const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s), recordLockRoot: LOCKS }); return { code, errors }; };
   return { execute, writes, calls, setSession: (value: Partial<typeof session>) => { session = { ...session, ...value }; }, setWorkerResponse: (value: typeof workerResponse) => { workerResponse = value; }, setPrevious: (body: string, assoc: string) => { previous = [{ body, assoc }]; }, setWorker: (value: typeof worker) => { worker = value; }, close: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
@@ -51,7 +55,7 @@ describe('#6179 new input signature identity', () => {
     expect(train.HELP).toContain('linking to the current bound worker’s server-provided URL');
   });
   it('accepts a signed line carrying the exact bound worker URN', () => {
-    const f = fixture(); try { expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); expect(f.calls).toContainEqual(['hadron', 'team', 'session', 'whoami', '--check', '--json']); expect(f.calls).toContainEqual(['hadron', 'team', 'worker', 'get', 'worker-id', '--json']); } finally { f.close(); }
+    const f = fixture(); try { expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); expect(f.calls).toContainEqual(['amalit', 'team', 'session', 'whoami', '--check', '--json']); expect(f.calls).toContainEqual(['amalit', 'team', 'worker', 'get', 'worker-id', '--json']); } finally { f.close(); }
   });
   it.each([
     '— No worker identity',
@@ -78,8 +82,8 @@ describe('#6179 new input signature identity', () => {
     } finally { f.close(); }
   });
   it.each([
-    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'hadron team worker get worker-id exited 1'],
-    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'hadron team worker get worker-id printed no JSON'],
+    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'amalit team worker get worker-id exited 1'],
+    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'amalit team worker get worker-id printed no JSON'],
   ])('refuses %s before any write', (_label, response, message) => {
     const f = fixture(); try {
       f.setWorkerResponse(response); const r = f.execute(sig);
@@ -133,5 +137,31 @@ describe('#6179 new input signature identity', () => {
   });
   it.each([['untrusted', 'NONE', `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`], ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`]])('does not trust %s prior comments', (_name, assoc, body) => {
     const f = fixture(); try { f.setPrevious(body, assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+});
+
+describe('#6178 CRLF recognition of an existing receipt', () => {
+  const crlf = (text: string) => text.replace(/\n/g, '\r\n');
+  const receipt = `Merge train batch ${head}\nSuite: PASS\n\n— Prior Operator`;
+  it('a trusted member\'s otherwise valid CRLF receipt suppresses the PR comment POST', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('a CRLF receipt by this operator is recognised too', () => {
+    const f = fixture(); try { f.setPrevious(crlf(`Merge train batch ${head}\nSuite: PASS\n\n${sig}`), 'OWNER'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it('an LF receipt keeps its current behaviour', () => {
+    const f = fixture(); try { f.setPrevious(receipt, 'COLLABORATOR'); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['chat']); } finally { f.close(); }
+  });
+  it.each([
+    ['wrong head', 'MEMBER', `Merge train batch ${'e'.repeat(40)}\nSuite: PASS\n\n— Prior Operator`],
+    ['unsigned', 'MEMBER', `Merge train batch ${head}\nSuite: PASS`],
+    ['malformed marker line', 'MEMBER', `Merge train batch ${head} extra\nSuite: PASS\n\n— Prior Operator`],
+    ['unrelated', 'MEMBER', 'Looks good to me.\n\n— Reviewer'],
+    ['untrusted author', 'NONE', receipt],
+  ])('a CRLF comment that is %s does not suppress the POST', (_name, assoc, body) => {
+    const f = fixture(); try { f.setPrevious(crlf(body), assoc); expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); } finally { f.close(); }
+  });
+  it('the stored comment is not rewritten: recognition only, no write to the existing comment', () => {
+    const f = fixture(); try { f.setPrevious(crlf(receipt), 'MEMBER'); f.execute(sig); expect(f.calls.some((c) => c.includes('PATCH') || c.includes('--method') && c.includes('PATCH'))).toBe(false); } finally { f.close(); }
   });
 });

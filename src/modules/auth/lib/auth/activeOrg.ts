@@ -19,7 +19,7 @@
  *      non-member FALLS THROUGH to the next rung rather than being widened to
  *      the whole org (Copilot on PR #1154);
  *   3. the EXPLICITLY SELECTED organization (`hadron_set_active_org`, the CLI's
- *      `hadron org use`), re-authorized here rather than trusted from storage;
+ *      `amalit org use`), re-authorized here rather than trusted from storage;
  *   4. the caller's SINGLE membership;
  *   5. and the two ends of the membership count. ZERO memberships resolve to
  *      the user-owned view — spec 048 made org-less users ordinary, and their
@@ -66,6 +66,24 @@ export interface ResolveActiveOrgArgs {
   restrictToOrgId?: string;
 }
 
+/** The caller's live member organizations: the list every refusal of this ladder carries. */
+async function liveMemberOrgIds(db: PrismaClient, userId: string, restrictToOrgId?: string): Promise<string[]> {
+  return liveOrgIds(db, await getMemberOrgIds(db, userId, restrictToOrgId));
+}
+
+/**
+ * #6213: the refusal for a named organization the caller is not a member of, for a caller whose named reference
+ * resolved to NO organization (an unknown, malformed, wrong-type or ambiguous-alias ref; `isOrgRefResolutionFailure`).
+ * It is the same bytes as rung 1's refusal of a foreign org that exists, own member list included, so the answer
+ * never tells the two apart (cor:api:100:01). The list is the caller's own memberships, which rung 1 already returns.
+ */
+export async function namedOrgNotResolved(
+  db: PrismaClient,
+  args: Pick<ResolveActiveOrgArgs, 'userId' | 'restrictToOrgId'>,
+): Promise<ActiveOrgResolution> {
+  return { kind: 'required', reason: 'named_not_member', memberOrgIds: await liveMemberOrgIds(db, args.userId, args.restrictToOrgId) };
+}
+
 /**
  * Resolve the caller's active organization by the ladder in the module header.
  *
@@ -77,13 +95,16 @@ export async function resolveActiveOrg(
   db: PrismaClient,
   args: ResolveActiveOrgArgs,
 ): Promise<ActiveOrgResolution> {
-  // `getMemberOrgIds` filters the MEMBERSHIP's deletedAt only; an organization's
-  // soft-delete leaves its OrgMember rows in place. Without this second filter
-  // the ladder could resolve a tombstoned org as the single membership, honour
-  // a stale selection of one, or count it in the refusal's member list — while
-  // the setter refuses it and the restore path drops it (Codex + Copilot on
-  // PR #1158). Live organizations only, everywhere below.
-  const memberOrgIds = await liveOrgIds(db, await getMemberOrgIds(db, args.userId, args.restrictToOrgId));
+  // Live organizations only, everywhere below. An organization's soft-delete
+  // leaves its OrgMember rows in place; a tombstoned org must never resolve as
+  // the single membership, honour a stale selection, or appear in the refusal's
+  // member list, since the setter refuses it and the restore path drops it
+  // (Codex + Copilot on PR #1158). `getMemberOrgIds` already drops such rows: it
+  // spreads `LIVE_ORG_MEMBERSHIP`, which checks the organization's deletedAt as
+  // well as the membership's (#1370). The `liveOrgIds` filter inside
+  // `liveMemberOrgIds` is therefore defence in depth: it drops nothing today,
+  // and it keeps this ladder correct if that predicate ever changes (#7353).
+  const memberOrgIds = await liveMemberOrgIds(db, args.userId, args.restrictToOrgId);
   const isMember = (orgId: string): boolean => memberOrgIds.includes(orgId);
 
   // 1. Named in the call — a refusal here is final: the caller asked for an org

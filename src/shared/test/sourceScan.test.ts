@@ -10,7 +10,11 @@ describe('#5542 sourceScan', () => {
   it('lists production files only, as repo-relative forward-slash paths, whatever the working directory', () => {
     const files = productionFiles();
     expect(files).toContain('src/modules/core/lib/asset/ownerBytes.ts');
-    expect(files.filter((p) => p.endsWith('.test.ts') || /^src\/(?:modules\/[^/]+|shared|composition|tools\/gh)\/test\//.test(p) || p.includes('/generated/'))).toEqual([]);
+    expect(files.filter((p) => p.endsWith('.test.ts') || p.includes('/generated/'))).toEqual([]);
+    // #6160 p28f3: known fixtures under each kind of test directory are left out, judged without the scanner's pattern.
+    for (const fixture of ['src/shared/test/sourceScan.ts', 'src/shared/test/layout.ts', 'src/modules/platform/test/appGrants5404.ts', 'src/composition/test/registerHooks.ts']) {
+      expect(files, fixture).not.toContain(fixture);
+    }
     expect(files.every((p) => p.startsWith('src/') && !p.includes('\\'))).toBe(true);
   });
 

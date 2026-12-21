@@ -41,7 +41,7 @@ type Params = Partial<Parameters<typeof renderConsent>[0]>;
 const page = (over: Params) => renderConsent({
   clientName: 'Synthetic QA Client', clientId: 'c1', redirectUri: 'https://synthetic.example/callback',
   oauthScopes: ['mcp'] as ('mcp' | 'account')[], resource: 'https://synthetic.example/mcp', codeChallenge: 'x', codeChallengeMethod: 'S256',
-  state: 's', csrfToken: 't', grantProof: 'p', ...over,
+  state: 's', csrfToken: 't', grantProof: 'p', account: { handle: 'synthetic', email: null }, ...over,
 } as Parameters<typeof renderConsent>[0]);
 
 // Measurer, run in the page by CDP: for every element with text, did its content run past the card's right edge?

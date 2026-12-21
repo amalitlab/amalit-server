@@ -6,7 +6,7 @@
  *  2. both discovery points raise the `asset.bytes_missing` Sentry event for the missing asset:
  *     - the bytes-missing sweep, over a row whose object is gone (and not for a row whose object exists);
  *     - restoreAsset, when a soft-deleted row inside its window has no object (it refuses ASSET_BYTES_GONE AND alarms).
- * The fuller sweep and restore-path pins stay in src/jobs/sweepAssetBytes.test.ts and restoreAsset.test.ts.
+ * The fuller sweep and restore-path pins stay in src/modules/core/jobs/sweepAssetBytes.test.ts and restoreAsset.test.ts.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
@@ -19,7 +19,7 @@ import { AssetUploadError } from '../../../modules/core/controller/operations/be
 import { restoreAsset } from '../../../modules/core/controller/operations/restoreAsset.js';
 import { sweepAssetBytes } from '../../../modules/core/jobs/sweepAssetBytes.js';
 import { isOrgAdminFor } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { formatGraphQLError, isExpectedClientError } from './formatError.js';
+import { formatGraphQLError, isExpectedClientError } from '../../../modules/core/api/graphql/formatError.js';
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const captureMock = vi.hoisted(() => vi.fn());

@@ -3,20 +3,19 @@
  * findNodes, and stay sibling-bounded because the walk reads an eligible-row partial index.
  *
  * - Drift: the index's WHERE clause (migration and post-push.sql, byte for byte) is the walk's
- *   predicate, built from UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES plus comment. Adding a type to
- *   the default without a new index migration fails here.
+ *   predicate, built from its own list, SEGMENT_INELIGIBLE_NODE_TYPES (#5452: it shares nothing with
+ *   search's default). Adding a type to that list without a new index migration fails here.
  * - Reachability: EXPLAIN of the exact application query, with the full index out of the planner's
  *   choice, shows every leg scanning the partial index. A predicate the planner cannot prove fails
  *   here. Which index it PREFERS is not pinned: that follows the index's density across the table
  *   (#3650). memoryLocSegments3596.test.ts observes the choice on a populated table.
  */
 import { readFileSync } from 'node:fs';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES } from './retrieval/defaultNodeTypes.js';
 import {
   SEGMENT_ELIGIBLE_INDEX,
   SEGMENT_INELIGIBLE_NODE_TYPES,
@@ -39,10 +38,9 @@ describe('#2836 eligible-row index: lockstep and list drift', () => {
     expect(postPush).toBe(migration);
   });
 
-  it('the index WHERE clause is the walk predicate, built from the shared default list plus comment', () => {
+  it('the index WHERE clause is the walk predicate, built from the segment list alone', () => {
     // #5639: browsing shows every type; only comment stays out (search's own default list is separate).
     expect(SEGMENT_INELIGIBLE_NODE_TYPES).toEqual(['comment']);
-    expect(UNQUALIFIED_SEARCH_EXCLUDED_NODE_TYPES).toEqual(['system', 'chat-message']);
     expect(migration).toContain(`ON nodes (memory_id, ((replace(loc, ':', chr(1))) COLLATE "C"))`);
     expect(migration.endsWith(`WHERE ${segmentEligibleSql()};`)).toBe(true);
     expect(segmentEligibleSql('n')).toBe(segmentEligibleSql().replace(/\b(deleted_at|node_type|loc) /g, 'n.$1 '));
@@ -52,8 +50,12 @@ describe('#2836 eligible-row index: lockstep and list drift', () => {
 /** server_version_num of PostgreSQL 16.0, the first release with EXPLAIN (GENERIC_PLAN). */
 const MIN_GENERIC_PLAN_VERSION_NUM = 160000;
 
-/** The churn is 20k inserts and a DELETE: on a busy shard that exceeds the default 10s hook budget. */
-const CHURN_HOOK_TIMEOUT_MS = 60_000;
+/**
+ * One hook seeds everything: the churn (20k inserts and a DELETE) and the 6,000-row fixture. On a busy shard that
+ * exceeds the default 10s hook budget (#6606). The plan tests only EXPLAIN in a rolled-back transaction, so the
+ * data is built once, not per test.
+ */
+const SEED_HOOK_TIMEOUT_MS = 120_000;
 
 describe('#2836 eligible-row index: both walk legs scan it', () => {
   let memoryId: string;
@@ -69,9 +71,6 @@ describe('#2836 eligible-row index: both walk legs scan it', () => {
       INSERT INTO nodes (id, memory_id, loc, name, updated_at)
       SELECT 'churn-' || g, ${churn}, 'churn:' || lpad(g::text, 6, '0'), 'n', now() FROM generate_series(1, 20000) g`;
     await db.$executeRaw`DELETE FROM nodes WHERE memory_id = ${churn}`;
-  }, CHURN_HOOK_TIMEOUT_MS);
-
-  beforeEach(async () => {
     await cleanDb(db);
     memoryId = ((await createDbOrgAndGraph(db, { orgName: 'seg-2836', graphName: 'seg2836/m' })).graph as { id: string }).id;
     const base = { memoryId, name: 'n' };
@@ -90,7 +89,7 @@ describe('#2836 eligible-row index: both walk legs scan it', () => {
       ],
     });
     await db.$executeRawUnsafe('ANALYZE nodes');
-  });
+  }, SEED_HOOK_TIMEOUT_MS);
 
   type PlanNode = { 'Node Type': string; 'Relation Name'?: string; 'Index Name'?: string; Plans?: PlanNode[] };
   const flatten = (n: PlanNode): PlanNode[] => [n, ...(n.Plans ?? []).flatMap(flatten)];

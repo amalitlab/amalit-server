@@ -8,6 +8,8 @@
 // Reads every source file under `src/` (no test files, no test helpers) with the TypeScript PARSER (no type checker) and
 // follows each transaction from where it opens:
 //   - a root is `<client>.$transaction(<callback>)` or `<client>.$transaction([<operations>])`;
+//   - in a batch (`[<operations>]`), an operation counts when its receiver is the batch's `<client>` or a name bound by a
+//     direct `const alias = <client>` (by lexical binding; #6663); an operation on any other receiver is not counted;
 //   - inside a callback, a write counts when its receiver IS the transaction client. Where the client sits is tracked
 //     as a property path: `tx` itself, `txCtx.db` after `const txCtx = { ...ctx, db: tx }`, `opts.transaction.tx` after
 //     `{ transaction: { tx, pooledDb } }` (and so `opts.transaction.pooledDb` is not the client), through local names,
@@ -18,10 +20,17 @@
 //     object) is followed where it is written;
 //   - a function that opens a transaction and calls a callback PARAMETER with the client is a wrapper: each of its call
 //     sites is a root of its own, with the wrapper's own writes added (wrappers of wrappers too).
+//   - a call through a slot of a module's register is followed into what the composition fills the slot with (#7128):
+//     `<register>.use('<slot>')(…)` into the function that fills it; a member of the record `<register>.use('<slot>')()`
+//     answers with (also through a local function that reads the slot) into that member of the filler's record; a
+//     function taken from `<register>.each('<slot>')` by a `for … of` into every filler. The fillers are the
+//     `<register>.provide('<slot>', <provider>, <function>)` calls under `src/`; a slot with none the script can
+//     resolve stays a call that could not be followed.
 // One root per place in the source: two paths that reach the same call site are merged. Each written model keeps the
 // first call chain that reached it (`why`), so a number can be checked against the source.
 //
-// Not seen: a write through a method of an object or class, a function kept in a variable or returned by another
+// Not seen: the in-transaction hooks that are handlers kept in a map (`auth`'s `ownerRoot` hooks), a write through a
+// method of an object or class, a function kept in a variable or returned by another
 // function, SQL built as a fragment elsewhere, a related table written inside one client call (a nested write), and
 // tables a database trigger writes. Calls that pass the client on and could not be followed are counted and named.
 //
@@ -49,7 +58,10 @@ function read(root, rel) {
 
 /**
  * Every transaction of the tree under `root`, with the tables it writes and reads and their owners:
- * `{ summary, unresolvedRoots, roots }`. Throws when the schema, the owner list or `src/` cannot be read.
+ * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound: one entry
+ * `{ file, line, column, binding, path, reason }` per binding declaration and reason (`path depth` or `paths per binding`),
+ * with one path it left out, sorted by code unit (#6831).
+ * Throws when the schema, the owner list or `src/` cannot be read.
  */
 export function buildTransactionInventory(root) {
   // ---------- models and owners
@@ -125,8 +137,10 @@ export function buildTransactionInventory(root) {
   const files = new Map(); // path -> { sf, imports, exports, stars, decls }
   for (const path of paths) {
     const sf = ts.createSourceFile(path, read(root, path), ts.ScriptTarget.Latest, true);
-    const info = { path, sf, imports: new Map(), exports: new Map(), stars: [], decls: [] };
+    const info = { path, sf, imports: new Map(), exports: new Map(), stars: [], decls: [], consts: new Map() };
     for (const st of sf.statements) {
+      // `const name = <initializer>` at the top of the file: the record a slot's filler answers with is one of these
+      if (ts.isVariableStatement(st)) for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) info.consts.set(d.name.text, d.initializer);
       if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier)) {
         const target = resolveImport(path, st.moduleSpecifier.text);
         const clause = st.importClause;
@@ -227,6 +241,17 @@ export function buildTransactionInventory(root) {
       const target = dynamicImportFile(info.path, expr.expression);
       if (target) return exported(target, expr.name.text);
     }
+    if (ts.isPropertyAccessExpression(expr)) {
+      // `(await events()).append(…)` where `const events = () => import('./events.js')`: a member of a lazily imported module
+      const inner = unwrap(expr.expression);
+      if (ts.isCallExpression(inner) && ts.isIdentifier(unwrap(inner.expression))) {
+        const t = resolveCallee(info, inner.expression, inner);
+        if (t?.fn) for (const e of returnedExprs(t.fn)) {
+          const target = dynamicImportFile(t.info.path, e);
+          if (target) return exported(target, expr.name.text);
+        }
+      }
+    }
     if (ts.isPropertyAccessExpression(expr) && ts.isIdentifier(unwrap(expr.expression))) {
       const obj = unwrap(expr.expression).text;
       const p = paramOwner(at, obj);
@@ -237,16 +262,226 @@ export function buildTransactionInventory(root) {
     return null;
   }
 
+  // Give each lexical binding its own identity, including shadows of a callback parameter. Build scopes before the
+  // dataflow pass so a declaration shadows throughout its block, even when it appears after a reference.
+  //
+  // The scope forms that are modelled: parameters, `var` (the function), `let`/`const`/`using` (the block, a `for`,
+  // `for…in`/`for…of` head or a `switch` case block), `catch` variables, function, class and enum declarations (the
+  // block they sit in) and the names of function and class expressions (their own body). Not modelled, each checked
+  // against a probe (#6582):
+  //   - a namespace body: its `let`/`const` land in the scope of the file, not of the namespace. A name there is never
+  //     the client of a callback, which has its own parameter, so no count changes;
+  //   - an `import` binding: not declared, so a reference to it keeps the name (see `bindingOf`). An import never holds
+  //     the client, so no count changes;
+  //   - a type parameter or a type alias: types are not values, so they shadow nothing, which is right;
+  //   - a default value (`{ a = tx } = x`, `(t = tx) => …`): the default is not followed, so a client reached only
+  //     through a default is missed (an undercount; the script only reports).
+  const scopeBindings = new WeakMap();
+  const declaredNames = new WeakMap();
+  function declare(scope, name) {
+    if (ts.isIdentifier(name)) {
+      let names = scopeBindings.get(scope);
+      if (!names) scopeBindings.set(scope, names = new Map());
+      if (!names.has(name.text)) names.set(name.text, name);
+      declaredNames.set(name, names.get(name.text));
+    } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+      for (const el of name.elements) if (ts.isBindingElement(el)) declare(scope, el.name);
+    }
+  }
+  function variableScope(decl) {
+    const list = decl.parent;
+    const blockScoped = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) !== 0;
+    for (let p = list.parent; p; p = p.parent) {
+      if (blockScoped && (ts.isBlock(p) || ts.isSourceFile(p) || ts.isForStatement(p) || ts.isForInStatement(p) || ts.isForOfStatement(p) || ts.isCaseBlock(p))) return p;
+      if (!blockScoped && (isFn(p) || ts.isSourceFile(p))) return p;
+    }
+    return decl.getSourceFile();
+  }
+  for (const info of files.values()) {
+    (function indexBindings(node) {
+      if (isFn(node)) for (const p of node.parameters) declare(node, p.name);
+      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) declare(node.parent, node.name);
+      if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) declare(node, node.name);
+      if (ts.isVariableDeclaration(node) && !ts.isCatchClause(node.parent)) declare(variableScope(node), node.name);
+      if (ts.isCatchClause(node) && node.variableDeclaration) declare(node, node.variableDeclaration.name);
+      ts.forEachChild(node, indexBindings);
+    })(info.sf);
+  }
+  function bindingOf(id) {
+    if (declaredNames.has(id)) return declaredNames.get(id);
+    for (let p = id.parent; p; p = p.parent) {
+      const binding = scopeBindings.get(p)?.get(id.text);
+      if (binding) return binding;
+    }
+    // A name no scope declares (a global, an import) keeps its text as its identity. A resolved binding is its declaring
+    // identifier node, so the two kinds of key never meet in an environment.
+    return id.text;
+  }
+
+
+  // ---------- slots of a module's register (#7128)
+  // A call through a slot, `<register>.use('<slot>')(…)` or a member of the record it answers with, runs the function the
+  // composition filled the slot with, `<register>.provide('<slot>', <provider>, <function>)`. The script finds the
+  // fillers in the source (any file under `src/` that calls `provide` with a string literal first and two more arguments; the provider name may be a constant) and follows the
+  // call into them, so what a filler writes is counted for the transaction that calls through the slot.
+  const fillersOf = new Map(); // `<register>.<slot>` -> [{ info, expr, at }]
+  for (const info of files.values()) {
+    (function find(node) {
+      if (ts.isCallExpression(node) && node.arguments.length === 3 && ts.isStringLiteral(node.arguments[0])) {
+        const c = unwrap(node.expression);
+        if (ts.isPropertyAccessExpression(c) && c.name.text === 'provide' && ts.isIdentifier(unwrap(c.expression))) {
+          const key = `${unwrap(c.expression).text}.${node.arguments[0].text}`;
+          (fillersOf.get(key) ?? fillersOf.set(key, []).get(key)).push({ info, expr: node.arguments[2], at: node });
+        }
+      }
+      ts.forEachChild(node, find);
+    })(info.sf);
+  }
+  const slotKey = (call) => {
+    const c = unwrap(call.expression);
+    return ts.isPropertyAccessExpression(c) && ts.isIdentifier(unwrap(c.expression)) && call.arguments.length === 1 && ts.isStringLiteral(call.arguments[0]) ? { method: c.name.text, key: `${unwrap(c.expression).text}.${call.arguments[0].text}` } : null;
+  };
+  /** The expressions a function returns: its expression body, or each `return` of its own block. */
+  function returnedExprs(fn) {
+    if (fn.body && !ts.isBlock(fn.body)) return [fn.body];
+    const out = [];
+    (function scan(node) {
+      if (isFn(node) && node !== fn) return;
+      if (ts.isReturnStatement(node) && node.expression) out.push(node.expression);
+      ts.forEachChild(node, scan);
+    })(fn.body ?? fn);
+    return out;
+  }
+  /**
+   * What an expression is when it comes out of a slot: `{ key, kind: 'slot' }` for `<register>.use('<slot>')`, and
+   * `{ key, kind: 'answer' }` for what that answers when called, also through a local function that returns it
+   * (`const stopSignals = () => platformNeeds.use('stopSignals')()`).
+   */
+  function slotValue(info, expr, depth = 0) {
+    expr = unwrap(expr);
+    if (!expr || depth > 4 || !ts.isCallExpression(expr)) return null;
+    const direct = slotKey(expr);
+    if (direct?.method === 'use') return { key: direct.key, kind: 'slot' };
+    const callee = unwrap(expr.expression);
+    const inner = ts.isCallExpression(callee) ? slotValue(info, callee, depth + 1) : null;
+    if (inner?.kind === 'slot') return { key: inner.key, kind: 'answer' };
+    const t = ts.isIdentifier(callee) ? resolveCallee(info, callee, expr) : null;
+    if (t?.fn) for (const e of returnedExprs(t.fn)) {
+      const v = slotValue(t.info, e, depth + 1);
+      if (v) return v;
+    }
+    return null;
+  }
+  /** The function an expression names: itself, or the function a name resolves to. */
+  function fnOfExpr(info, expr, at) {
+    expr = unwrap(expr);
+    if (!expr) return null;
+    if (isFn(expr)) return { info, fn: expr };
+    const t = ts.isIdentifier(expr) ? resolveCallee(info, expr, at) : null;
+    return t?.fn ? t : null;
+  }
+  /** The top-level `const name = …` a name resolves to, in its file or through imports and re-exports. */
+  function constOf(info, name, seen = new Set()) {
+    const key = `${info.path}\t${name}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (info.consts.has(name)) return { info, init: info.consts.get(name) };
+    const imp = info.imports.get(name);
+    if (imp && !imp.namespace && files.has(imp.file)) return constOf(files.get(imp.file), imp.name, seen);
+    const e = info.exports.get(name);
+    if (e?.file && files.has(e.file)) return constOf(files.get(e.file), e.name, seen);
+    for (const star of info.stars) {
+      const r = star && files.has(star) ? constOf(files.get(star), name, seen) : null;
+      if (r) return r;
+    }
+    return null;
+  }
+  /** The object literal an expression is: itself, `Object.freeze(…)` of one, or a `const` holding one. */
+  function objectOf(info, expr, depth = 0) {
+    expr = unwrap(expr);
+    if (!expr || depth > 4) return null;
+    if (ts.isObjectLiteralExpression(expr)) return { info, obj: expr };
+    if (ts.isCallExpression(expr)) {
+      const c = unwrap(expr.expression);
+      return ts.isPropertyAccessExpression(c) && c.name.text === 'freeze' && ts.isIdentifier(unwrap(c.expression)) && unwrap(c.expression).text === 'Object' && expr.arguments.length === 1 ? objectOf(info, expr.arguments[0], depth + 1) : null;
+    }
+    if (ts.isIdentifier(expr)) {
+      const c = constOf(info, expr.text);
+      return c ? objectOf(c.info, c.init, depth + 1) : null;
+    }
+    return null;
+  }
+  /** The function an object literal holds under `name`. */
+  function memberFn(info, obj, name) {
+    for (const p of obj.properties) {
+      if (ts.isMethodDeclaration(p) && keyText(p.name) === name) return { info, fn: p };
+      if (ts.isPropertyAssignment(p) && keyText(p.name) === name) return fnOfExpr(info, p.initializer, p);
+      if (ts.isShorthandPropertyAssignment(p) && p.name.text === name) return fnOfExpr(info, p.name, p);
+    }
+    return null;
+  }
+  /**
+   * The functions a call goes to through a slot, or `[]` when the callee is not one or cannot be resolved: a call of
+   * `<register>.use('<slot>')` (a function slot); a member of what `<register>.use('<slot>')()` answers (a slot that
+   * answers with a record); a name taken from `<register>.each('<slot>')` by a `for … of` (a slot of several fillers).
+   * Every filler of the slot is followed. `missed` counts the fillers (or members) that could not be resolved, so a slot
+   * that is only partly followed is still named as a call that could not be followed.
+   * A register is told by the name it is imported under, so an aliased import, or one name for two registers, can miss
+   * or mix its fillers: a known limit.
+   */
+  function slotTargets(info, calleeExpr) {
+    const callee = unwrap(calleeExpr);
+    const out = [];
+    let missed = 0;
+    const add = (t) => (t ? !out.some((o) => o.fn === t.fn) && out.push(t) : missed++);
+    if (ts.isCallExpression(callee)) {
+      const v = slotValue(info, callee);
+      if (v?.kind === 'slot') for (const f of fillersOf.get(v.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
+    } else if (ts.isPropertyAccessExpression(callee)) {
+      const v = slotValue(info, callee.expression);
+      if (v?.kind === 'answer') {
+        for (const f of fillersOf.get(v.key) ?? []) {
+          const fill = fnOfExpr(f.info, f.expr, f.at);
+          let found = false;
+          for (const e of fill ? returnedExprs(fill.fn) : []) {
+            const rec = objectOf(fill.info, e);
+            const member = rec && memberFn(rec.info, rec.obj, callee.name.text);
+            if (member) (found = true, add(member));
+          }
+          if (!found) add(null);
+        }
+      }
+    } else if (ts.isIdentifier(callee)) {
+      const decl = bindingOf(callee);
+      const loop = typeof decl === 'object' && ts.isVariableDeclaration(decl.parent) && ts.isVariableDeclarationList(decl.parent.parent) ? decl.parent.parent.parent : null;
+      if (loop && ts.isForOfStatement(loop)) {
+        let src = unwrap(loop.expression);
+        if (ts.isIdentifier(src)) src = constOf(info, src.text)?.init;
+        const k = src && ts.isCallExpression(unwrap(src)) ? slotKey(unwrap(src)) : null;
+        if (k?.method === 'each') for (const f of fillersOf.get(k.key) ?? []) add(fnOfExpr(f.info, f.expr, f.at));
+      }
+    }
+    return { found: out, missed };
+  }
+
   // ---------- where the client sits
-  // An environment maps a name to the property paths at which that name holds the transaction client: '' when the name
-  // IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is. A path that ends in '!' marks a
-  // property that is known to be there and NOT to be the client (`pooledDb!` after `{ tx, pooledDb: ctx.db }`), so that
-  // `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the transaction.
+  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client.
+  // The key is what `bindingOf` answers: the declaring identifier node for a resolved binding, the name for an unresolved
+  // one. A path is '' when the name IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is.
+  // A path that ends in '!' marks a property that is known to be there and NOT to be the client (`pooledDb!` after
+  // `{ tx, pooledDb: ctx.db }`), so that `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the
+  // transaction.
   const EMPTY = new Set();
   const isReal = (q) => !q.endsWith('!');
   const anyReal = (paths) => [...paths].some(isReal);
   const joinPath = (key, rest) => (rest === '' ? key : `${key}.${rest}`);
-  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text : null);
+  // A path is its segments joined by '.', so a property key that holds a '.' (`{ 'a.b': tx }`, read as `o['a.b']`) would
+  // read as two segments. Inside a path such a dot is KEY_DOT, so the key stays one segment and costs depth 1 (#6831).
+  const KEY_DOT = '\u0001';
+  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text.replaceAll('.', KEY_DOT) : null);
+  const segmentsOf = (q) => (q === '' ? 0 : q.split('.').length);
+  /** A path as the report shows it: the dot of a key written as the dot it is. */
+  const showPath = (q) => q.replaceAll(KEY_DOT, '.');
   /** The paths left after stepping into property `key`. */
   function step(paths, key) {
     const out = new Set();
@@ -260,7 +495,7 @@ export function buildTransactionInventory(root) {
   function pathsOf(info, expr, env) {
     expr = unwrap(expr);
     if (!expr) return EMPTY;
-    if (ts.isIdentifier(expr)) return env.get(expr.text) ?? EMPTY;
+    if (ts.isIdentifier(expr)) return env.get(bindingOf(expr)) ?? EMPTY;
     if (ts.isPropertyAccessExpression(expr)) {
       const base = pathsOf(info, expr.expression, env);
       return base.size ? step(base, expr.name.text) : EMPTY;
@@ -280,7 +515,7 @@ export function buildTransactionInventory(root) {
       };
       for (const p of expr.properties) {
         if (ts.isPropertyAssignment(p) && keyText(p.name) !== null) put(keyText(p.name), pathsOf(info, p.initializer, env));
-        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(p.name.text) ?? EMPTY);
+        else if (ts.isShorthandPropertyAssignment(p)) put(p.name.text, env.get(bindingOf(p.name)) ?? EMPTY);
         else if (ts.isSpreadAssignment(p)) for (const q of pathsOf(info, p.expression, env)) if (q !== '' && q !== '!') out.add(q);
       }
       return out;
@@ -325,25 +560,44 @@ export function buildTransactionInventory(root) {
     for (const [i, paths] of out) if (!anyReal(paths)) out.delete(i);
     return out;
   }
-  function bindPattern(name, paths, env) {
+  // Cyclic object initializers can generate infinitely many client paths. Bound
+  // both depth and breadth; the inventory reports each affected binding.
+  const MAX_BINDING_PATH_DEPTH = 12;
+  const MAX_BINDING_PATHS = 128;
+  const truncatedPaths = new Map();
+  function bindPattern(name, paths, env, onTruncate) {
     let grew = false;
     if (ts.isIdentifier(name)) {
-      const have = env.get(name.text) ?? env.set(name.text, new Set()).get(name.text);
-      for (const q of paths) if (!have.has(q)) (have.add(q), (grew = true));
+      const key = bindingOf(name);
+      const have = env.get(key) ?? env.set(key, new Set()).get(key);
+      for (const q of paths) if (!have.has(q)) {
+        if (segmentsOf(q) > MAX_BINDING_PATH_DEPTH) { onTruncate(name, q, 'path depth'); continue; }
+        if (have.size >= MAX_BINDING_PATHS) {
+          // At the breadth bound a path with fewer segments takes the place of the one with the most, so a shorter path
+          // is never given up for a longer one, whatever order they were found in. Equal lengths keep discovery order.
+          let longest = null;
+          for (const h of have) if (longest === null || segmentsOf(h) > segmentsOf(longest)) longest = h;
+          if (segmentsOf(longest) <= segmentsOf(q)) { onTruncate(name, q, 'paths per binding'); continue; }
+          have.delete(longest);
+          onTruncate(name, longest, 'paths per binding');
+        }
+        have.add(q);
+        grew = true;
+      }
     } else if (ts.isObjectBindingPattern(name)) {
       for (const el of name.elements) {
-        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env) || grew;
+        if (el.dotDotDotToken) grew = bindPattern(el.name, paths, env, onTruncate) || grew;
         else {
           const key = keyText(el.propertyName) ?? keyText(el.name);
           const sub = key === null ? EMPTY : step(paths, key);
-          if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+          if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
         }
       }
     } else if (ts.isArrayBindingPattern(name)) {
       name.elements.forEach((el, i) => {
         if (ts.isOmittedExpression(el)) return;
         const sub = step(paths, String(i));
-        if (sub.size) grew = bindPattern(el.name, sub, env) || grew;
+        if (sub.size) grew = bindPattern(el.name, sub, env, onTruncate) || grew;
       });
     }
     return grew;
@@ -355,20 +609,28 @@ export function buildTransactionInventory(root) {
     const key = `${fnKey(fn)}|${argsKey(args)}`;
     if (envMemo.has(key)) return envMemo.get(key);
     const env = new Map();
+    const onTruncate = (name, path, reason) => {
+      // One entry per binding declaration (file, line and column of its name) and reason, keeping the first path omitted.
+      const line = lineOf(info, name);
+      const column = columnOf(info, name);
+      const entry = { file: info.path, line, column, binding: name.text, path: showPath(path), reason };
+      const noteKey = `${info.path}:${line}:${column}:${reason}`;
+      if (!truncatedPaths.has(noteKey)) truncatedPaths.set(noteKey, entry);
+    };
     envMemo.set(key, env);
     const lastAt = fn.parameters.length - 1;
     const last = fn.parameters[lastAt];
     for (const [i, paths] of args) {
       // an argument at or past a rest parameter (`...args`) lands inside it, at a known position
-      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env);
-      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env);
+      if (last?.dotDotDotToken && i >= lastAt) bindPattern(last.name, new Set([...paths].map((q) => joinPath(String(i - lastAt), q))), env, onTruncate);
+      else if (fn.parameters[i]) bindPattern(fn.parameters[i].name, paths, env, onTruncate);
     }
     for (let grew = true; grew; ) {
       grew = false;
       (function scan(node) {
         if (ts.isVariableDeclaration(node) && node.initializer) {
           const paths = pathsOf(info, node.initializer, env);
-          if (paths.size && bindPattern(node.name, paths, env)) grew = true;
+          if (paths.size && bindPattern(node.name, paths, env, onTruncate)) grew = true;
         }
         ts.forEachChild(node, scan);
       })(fn.body ?? fn);
@@ -398,6 +660,7 @@ export function buildTransactionInventory(root) {
   }
 
   const lineOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).line + 1;
+  const columnOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).character + 1;
   function nameOf(node) {
     for (let a = node; a; a = a.parent) {
       if ((ts.isFunctionDeclaration(a) || ts.isMethodDeclaration(a)) && a.name) return a.name.getText();
@@ -518,7 +781,17 @@ export function buildTransactionInventory(root) {
         const handed = onClient ? new Map() : argPaths(info, node, env);
         if (handed.size) {
           const target = resolveCallee(info, node.expression, node);
-          if (target?.fn) {
+          const slotted = target?.fn || target?.param ? { found: [], missed: 0 } : slotTargets(info, node.expression);
+          if (slotted.found.length) {
+            // a call through a slot of a register: every function the composition fills it with (#7128)
+            if (slotted.missed) acc.unresolved.add(`${node.expression.getText(info.sf).replace(/\s+/g, ' ').slice(0, 60)} (${slotted.missed} filler of the slot not followed)`);
+            for (const t of slotted.found) {
+              const sub = analyze(t.info, t.fn, handed);
+              absorb(acc, sub, nameOf(t.fn));
+              for (const p of sub.paramCalls) if (p.fn !== t.fn) acc.paramCalls.push(p);
+              else acc.unresolved.add(label(p));
+            }
+          } else if (target?.fn) {
             const sub = analyze(target.info, target.fn, handed);
             absorb(acc, sub, nameOf(target.fn));
             for (const p of sub.paramCalls) {
@@ -575,7 +848,7 @@ export function buildTransactionInventory(root) {
   }
 
   // ---------- roots
-  const rootAt = new Map(); // `${file}:${line}` -> root
+  const rootAt = new Map(); // source node identity -> root
   const unresolvedRoots = [];
   for (const info of files.values()) {
     (function index(node) {
@@ -587,7 +860,7 @@ export function buildTransactionInventory(root) {
     })(info.sf);
   }
   function addRoot(info, node, kind, acc, via) {
-    const key = `${info.path}:${lineOf(info, node)}`;
+    const key = `${info.path}:${node.getStart(info.sf)}`;
     const r = rootAt.get(key) ?? rootAt.set(key, { file: info.path, line: lineOf(info, node), folder: folderOf(info.path), in: nameOf(node), kind, via, writes: new Set(), reads: new Set(), unresolved: new Set(), why: new Map() }).get(key);
     absorb(r, acc);
   }
@@ -633,6 +906,61 @@ export function buildTransactionInventory(root) {
     }
   }
 
+  /**
+   * Whether two expressions name the same thing: the same lexical binding (`bindingOf`), stepped through the same
+   * property names, with the parenthesized and TypeScript wrappers `unwrap` strips ignored. `this` matches `this` only
+   * when both bind the same `this` (`thisContainerOf`): an ordinary function has its own, an arrow inherits it.
+   */
+  function sameRef(a, b) {
+    a = unwrap(a);
+    b = unwrap(b);
+    if (!a || !b) return false;
+    if (ts.isIdentifier(a) && ts.isIdentifier(b)) return bindingOf(a) === bindingOf(b);
+    if (a.kind === ts.SyntaxKind.ThisKeyword && b.kind === ts.SyntaxKind.ThisKeyword) return thisContainerOf(a) === thisContainerOf(b);
+    if (ts.isPropertyAccessExpression(a) && ts.isPropertyAccessExpression(b)) return a.name.text === b.name.text && sameRef(a.expression, b.expression);
+    if (ts.isElementAccessExpression(a) && ts.isElementAccessExpression(b)) {
+      const k = keyText(unwrap(a.argumentExpression));
+      return k !== null && k === keyText(unwrap(b.argumentExpression)) && sameRef(a.expression, b.expression);
+    }
+    return false;
+  }
+  /**
+   * The node that binds a `this`: the nearest enclosing function, method, accessor, constructor, class member
+   * initializer, static block, class, namespace or file, stepping through arrow functions (they inherit `this`). Two
+   * `this` with different containers are treated as different receivers, even where a call could make them equal.
+   */
+  function thisContainerOf(node) {
+    for (let n = node.parent; n; n = n.parent) {
+      if (ts.isArrowFunction(n)) continue;
+      if (ts.isFunctionLike(n) || ts.isPropertyDeclaration(n) || ts.isClassStaticBlockDeclaration(n) || ts.isClassLike(n) || ts.isModuleDeclaration(n) || ts.isSourceFile(n)) return n;
+    }
+    return null;
+  }
+  const constDecls = new Map(); // file path -> every `const <name> = <initializer>` in it
+  /**
+   * The test for "this receiver is the batch client" of `<receiver>.$transaction([...])` (#6663): the receiver itself
+   * (`sameRef`), or a name bound by a direct `const alias = <receiver>`, resolved by its lexical binding, so a parameter,
+   * a nested declaration or a same-named name elsewhere that shadows or merely spells `alias` is not the client.
+   * Only one direct immutable alias step: no `let`/`var` (it can be reassigned), no `const b = alias` chain, no alias
+   * the receiver itself was taken from. Anything else is not the client and is not attributed to the batch.
+   */
+  function batchClientOf(info, receiver) {
+    if (!constDecls.has(info.path)) {
+      const list = [];
+      (function scan(n) {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && ts.isVariableDeclarationList(n.parent) && (n.parent.flags & ts.NodeFlags.Const) !== 0) list.push(n);
+        ts.forEachChild(n, scan);
+      })(info.sf);
+      constDecls.set(info.path, list);
+    }
+    const aliases = new Set(constDecls.get(info.path).filter((d) => sameRef(d.initializer, receiver)).map((d) => bindingOf(d.name)));
+    return (expr) => {
+      if (sameRef(expr, receiver)) return true;
+      const e = unwrap(expr);
+      return !!e && ts.isIdentifier(e) && aliases.has(bindingOf(e));
+    };
+  }
+
   let sites = 0;
   let wrapperSites = 0;
   const CLIENT_FIRST = new Map([[0, new Set([''])]]);
@@ -643,16 +971,26 @@ export function buildTransactionInventory(root) {
         const arg = unwrap(node.arguments[0]);
         if (arg && ts.isArrayLiteralExpression(arg)) {
           const acc = newAcc();
+          const isBatchClient = batchClientOf(info, unwrap(node.expression).expression);
           (function ops(n) {
             if (ts.isCallExpression(n)) {
               const c = unwrap(n.expression);
-              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression))) {
+              if (ts.isPropertyAccessExpression(c) && ts.isPropertyAccessExpression(unwrap(c.expression)) && isBatchClient(unwrap(c.expression).expression)) {
                 const model = byClientName.get(unwrap(c.expression).name.text);
                 if (model && WRITE.has(c.name.text)) (acc.writes.add(model), witness(acc, [model], info, n));
                 else if (model && READ.has(c.name.text)) acc.reads.add(model);
               }
+              if (ts.isPropertyAccessExpression(c) && /^\$(?:executeRaw|queryRaw)(?:Unsafe)?$/.test(c.name.text) && isBatchClient(c.expression)) {
+                for (const a of n.arguments) (sqlAccess(a.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+              }
             }
-            if (ts.isTaggedTemplateExpression(n)) (sqlAccess(n.template.getText(info.sf), acc), witness(acc, acc.writes, info, n));
+            if (ts.isTaggedTemplateExpression(n)) {
+              const tag = unwrap(n.tag);
+              if (ts.isPropertyAccessExpression(tag) && /^\$(?:executeRaw|queryRaw)$/.test(tag.name.text) && isBatchClient(tag.expression)) {
+                sqlAccess(n.template.getText(info.sf), acc);
+                witness(acc, acc.writes, info, n);
+              }
+            }
             ts.forEachChild(n, ops);
           })(arg);
           addRoot(info, node, 'batch', acc, '');
@@ -717,7 +1055,10 @@ export function buildTransactionInventory(root) {
     topUnfollowed: Object.fromEntries([...unresolvedNames].sort((a, b) => b[1] - a[1]).slice(0, 40)),
     modelsInCross: count(cross, (r) => r.writes),
   };
-  return { summary, unresolvedRoots, roots };
+  // By code unit, not by locale: the order must not depend on the machine's language (#6831).
+  const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const truncations = [...truncatedPaths.values()].sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line || a.column - b.column || byCodeUnit(a.binding, b.binding) || byCodeUnit(a.reason, b.reason));
+  return { summary, unresolvedRoots, roots, ...(truncations.length ? { truncatedPaths: truncations } : {}) };
 }
 
 const code = (s) => `\`${s}\``;
@@ -750,11 +1091,17 @@ export function renderMarkdown(inv) {
   out.push(
     '### Limits',
     '',
-    'Read with the TypeScript parser, without types. A write counts when its receiver is the transaction client, followed through local names, option objects, parameters, returned contexts, callbacks and `await import()`. Not seen: a write through a method of an object or a class, a function kept in a variable or returned by another function, SQL built as a fragment elsewhere, a related table written inside one client call, and anything a database trigger writes. A hook between modules is such a kept function: the handlers a hook runs are registered at startup, so what they write is not counted for the transaction that runs the hook, and a transaction moved behind a hook leaves this list while it still writes several owners\' tables. One transaction is one place in the source.',
+    'Read with the TypeScript parser, without types. A write counts when its receiver is the transaction client, followed through local names, option objects, parameters, returned contexts, callbacks and `await import()`. A call through a slot of a module\'s register (`<register>.use(\'<slot>\')(…)`, a member of the record a slot answers with, a function of `<register>.each(\'<slot>\')`) is followed into every function `src/composition/hooks.ts` fills the slot with; a slot it cannot resolve is a call that could not be followed. Not seen: a write through a method of an object or a class, a function kept in a variable or returned by another function, SQL built as a fragment elsewhere, a related table written inside one client call, and anything a database trigger writes. An in-transaction hook between modules (a handler `auth`\'s `ownerRoot` hooks keep in a map) is such a kept function: the handlers are registered at startup, so what they write is not counted for the transaction that runs the hook, and a transaction moved behind one leaves this list while it still writes several owners\' tables. One transaction is one place in the source.',
     '',
     `${S.writingRootsWithUnfollowedCalls} of the writing transactions hand the client to at least one call that could not be followed${Object.keys(S.topUnfollowed).length ? `; the most common: ${Object.entries(S.topUnfollowed).slice(0, 5).map(([k, v]) => `${code(k)} (${v})`).join(', ')}` : ''}.`,
     '',
   );
+  if (inv.truncatedPaths?.length) {
+    const declarations = new Set(inv.truncatedPaths.map((t) => `${t.file}:${t.line}:${t.column}`));
+    out.push(`Client paths were truncated at ${declarations.size} binding(s); additional paths and their accesses may be absent:`, '');
+    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}:${t.column}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
+    out.push('');
+  }
   if (inv.unresolvedRoots.length) {
     out.push(`${inv.unresolvedRoots.length} place(s) could not be followed from where the transaction opens:`, '');
     for (const u of inv.unresolvedRoots) out.push(`- ${code(`${shortPath(u.file)}:${u.line}`)}: ${u.why}`);

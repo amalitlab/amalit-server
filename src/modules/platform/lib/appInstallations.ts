@@ -401,3 +401,36 @@ export async function lockAppAgentCustomization(
 ): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`app-agent-customization:${appId}:${agentId}`}, 0))`;
 }
+
+/**
+ * #6293: the live Apps of `appInstallationWhere(id)` for many Agents, in three statements. It MIRRORS
+ * {@link appInstallationWhere} arm for arm (a physical row; or a direct import of a live, physically installed Agent in a
+ * live organization App), so change the two together: `organizationReads6293.test.ts` compares them. Candidates only:
+ * `countUsableAppInstallations` (appAgent.ts) decides which of them are usable.
+ */
+export async function listAppInstallationCandidates(
+  db: Pick<PrismaClient, 'appAgent' | 'agentImport'>,
+  agentIds: readonly string[],
+): Promise<Map<string, Set<string>>> {
+  const ids = [...agentIds];
+  const [physical, edges] = await Promise.all([
+    db.appAgent.findMany({ where: { agentId: { in: ids }, app: { deletedAt: null } }, select: { appId: true, agentId: true } }),
+    db.agentImport.findMany({
+      where: { importedAgentId: { in: ids }, parentAgent: { deletedAt: null } },
+      select: { parentAgentId: true, importedAgentId: true },
+    }),
+  ]);
+  const hosts = edges.length === 0 ? [] : await db.appAgent.findMany({
+    where: {
+      agentId: { in: [...new Set(edges.map((e) => e.parentAgentId))] },
+      app: { organizationId: { not: null }, deletedAt: null, uninstalledAt: null, organization: { deletedAt: null } },
+    },
+    select: { appId: true, agentId: true },
+  });
+  const apps = new Map<string, Set<string>>(ids.map((id) => [id, new Set<string>()]));
+  for (const row of physical) apps.get(row.agentId)!.add(row.appId);
+  for (const edge of edges) {
+    for (const host of hosts) if (host.agentId === edge.parentAgentId) apps.get(edge.importedAgentId)!.add(host.appId);
+  }
+  return apps;
+}

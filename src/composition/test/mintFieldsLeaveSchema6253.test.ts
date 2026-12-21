@@ -73,8 +73,43 @@ const REMOVED_6253 = [
   'SpecOpenQuestionGroup.questions',
 ];
 
-/** Coordinates later issues removed from the schema, each under its issue number. Empty today. */
-const LATER_REMOVALS: Record<string, readonly string[]> = {};
+/** Coordinates later issues removed from the schema, each under its issue number. */
+const LATER_REMOVALS: Record<string, readonly string[]> = {
+  '#6388': [
+    'Agent.memoryProvisioning',
+    'AppMemoryKind',
+    'AppMemoryKind.none',
+    'AppMemoryKind.shared',
+    'AppMemoryKind.user',
+    'MemoryProvisioning',
+    'MemoryProvisioning.appMemory',
+  ],
+  // #6153 (Holger's answer A to QLE): the agent-addressed v1 begin of an asset upload; beginAssetUploadV2 does the same job.
+  '#6153': [
+    'BeginAssetUploadInput',
+    'BeginAssetUploadInput.agentUrn',
+    'BeginAssetUploadInput.description',
+    'BeginAssetUploadInput.filename',
+    'BeginAssetUploadInput.mimeType',
+    'BeginAssetUploadInput.sizeBytes',
+    'BeginAssetUploadInput.uploadIntent',
+    'BeginAssetUploadInput.uploadRequestId',
+    'Mutation.beginAssetUpload',
+    'Mutation.beginAssetUpload(input:)',
+  ],
+  // #271 (Holger's answer A to QJB): the legacy AI-config operations; the registry and resolveAIConfig replace them.
+  '#271': [
+    'Mutation.updateAgentAIConfig',
+    'Mutation.updateAgentAIConfig(agentRef:)',
+    'Mutation.updateAgentAIConfig(apiKey:)',
+    'Mutation.updateAgentAIConfig(model:)',
+    'Mutation.updateAgentAIConfig(provider:)',
+    'Query.agentAIConfig',
+    'Query.agentAIConfig(agentRef:)',
+    'Query.appAIConfig',
+    'Query.appAIConfig(appRef:)',
+  ],
+};
 
 /** The removed names as words, for the Done-when grep (unrelated "mint" — tokens, runs, keys — is not listed). */
 const REMOVED_WORDS = /\b(?:mintStatus|NodeMintStatus|CorpusState|corpusState|corpusMintedAt|SpecCorpusMintReport|SpecMintFinding\w*|SpecOpenQuestion\w*|requireUnminted|mintMemoryNodes|mintSpecCorpus|CITES_UNMINTED|mintedSql|mintedPrismaWhere)\b/;

@@ -25,19 +25,13 @@
  */
 
 import { attestedAuthoring } from '../../lib/authoringAttestation.js';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { deserializeTags } from '../../../../shared/integrations/db/provider.js';
-
-// The write core fires writeNodeToGit asynchronously; pin to a no-op so the
-// test doesn't try to push to a real remote.
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 interface Fixture {
   ctx: Context;

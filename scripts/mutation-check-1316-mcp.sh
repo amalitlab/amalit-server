@@ -29,7 +29,7 @@ SPECS="src/modules/core/test/integration/mcp-existence-oracle-1316.test.ts
 src/modules/core/test/integration/memory-existence-oracle-1316.test.ts
 src/modules/core/api/graphql/schema/resolvers.accessControl.test.ts
 src/modules/platform/api/graphql/schema/resolvers.uniformReadSurface.test.ts
-src/modules/core/api/graphql/schema/resolvers.ownerOnlyMemory.test.ts
+src/tools/gh/test/integration/resolvers.ownerOnlyMemory.test.ts
 src/modules/core/mcp/server.createNodeLiveCollision1181.test.ts
 src/modules/core/mcp/server.deleteMove.test.ts
 src/modules/platform/mcp/server.replaceGlobally.test.ts

@@ -11,12 +11,13 @@
  *
  * Each door's operations are RECORDED through the client it is given (model, action and arguments; raw SQL with its
  * text; where each transaction begins and ends) and held to a recording made on the code before the cut
- * (`__fixtures__/memoryChangeStatementOrder6153.<case>.txt`; `HADRON_RECORD_MEMORY_CHANGE_ORDER=1` writes them). So a
+ * (`__fixtures__/memoryChangeStatementOrder6153.<case>.txt`; `AMALIT_RECORD_MEMORY_CHANGE_ORDER=1` writes them). So a
  * statement that moved, left the transaction or changed its arguments fails here, by its number. The other tests
  * hold what a recording cannot show: that a write is undone with the transaction it ran in (a failure injected right
  * after the door's transaction callback returns), the whole refusal, and where each check stands among the door's
  * own checks.
  */
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -51,7 +52,7 @@ const PLAIN_ANSWER = { displayMessage: 'SYNTHETIC-PLAIN-ANSWER' };
 // ── The recorder ───────────────────────────────────────────────────────────────────────────────────────────────
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '__fixtures__');
-const RECORD = process.env.HADRON_RECORD_MEMORY_CHANGE_ORDER === '1';
+const RECORD = readRenamedEnv('RECORD_MEMORY_CHANGE_ORDER') === '1';
 
 /** What differs between two runs (the clock, generated ids, ciphertext, hashes) is replaced by a word. */
 function plain(value: unknown, key = ''): unknown {

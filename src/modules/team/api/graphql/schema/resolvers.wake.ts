@@ -12,16 +12,18 @@
 // ACKNOWLEDGING (cor:agt:080:17): only the requester named in the proof; the
 // reading right is re-checked at acknowledgement.
 
+import { raiseWakeBudgetAlarm, recordCeilingHolds, runAlarmInBackground } from '../../../lib/agentTasks/wakeLimitAlarms.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, loadApp, resolveParticipatedApp, resolveTaskActor, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { admitInstructedRead, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
-import { appendManagerInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendManagerInstructionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.js';
+import { loadDueAlarms } from '../../../../proj/lib/agentTasks/taskWakes.js';
 import { computeDueWakes } from '../../../lib/tickers/dueWakes.js';
 import { acknowledgeWakes } from '../../../lib/tickers/acknowledge.js';
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
@@ -37,7 +39,8 @@ import { recordStopConsumerDeclaration, UNHOSTED_LANE } from '../../../lib/stopS
 type Reader = { manager: boolean; userId: string | null };
 
 /** `TASK:<id>:<event>`, the event lower-kebab: `TASK:t1:assigned`, `TASK:t1:child-finished`. */
-export const taskReasonRef = (taskId: string, event: string): string => `TASK:${taskId}:${event.toLowerCase().replace(/_/g, '-')}`;
+export const taskReasonRef = (taskId: string, event: string, eventType?: string): string =>
+  `TASK:${taskId}:${event.toLowerCase().replace(/_/g, '-')}${eventType ? `:${eventType}` : ''}`;
 
 async function readerFor(
   ctx: Context, app: TaskApp, actor: Awaited<ReturnType<typeof resolveParticipatedApp>>['actor'], instruction?: ActInstruction | null,
@@ -58,7 +61,7 @@ async function readerFor(
   }
   // A person's present claim is validated, never recorded. A bad one is refused rather than narrowing their scope.
   if (instruction != null) await requireInstructedActKeepingRuns(ctx, app.id, instruction, async () => true, readActInstruction, concealed);
-  return { manager: await actorManagesApp(ctx, app, actor), userId: ctx.userId };
+  return { manager: await actorManagesApp(ctx, app, actor, 'content'), userId: ctx.userId };
 }
 
 /** The anchors every authority-revoking writer of an App takes exclusively (a scope, a key, the App itself). */
@@ -190,12 +193,27 @@ async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admit
   if (!preview && acceptsStop(a.accepts) && wholeLane) await declareStopLane(ctx, app, key ? { hostId: keyHostId } : reader.manager ? { hostId: null } : null);
   // The budget notice is posted by the platform itself, once a day per App, whoever's read triggered it: a person's or an
   // App key's (#1791, cor:agt:080:15). Posted only once an App key's answer is decided: a read that is refused posts nothing (Rook #1799).
-  if (result.budgetNotice) await postBudgetNotice(ctx, app, result.budgetNotice);
+  // #5900: the ceiling alarm's episode state, written only now that the answer is admitted (a refused read records nothing, and
+  // a preview never gets here with holds). Off the wake path: the response never waits on it. A pass with no held worker
+  // still runs, to close episodes whose floor window passed quietly.
+  if (result.ceilingHolds) {
+    const h = result.ceilingHolds;
+    runAlarmInBackground(ctx.db, 'ceiling', h.appId, (db) => recordCeilingHolds(db, h.appId, h.workerIds, h.now, h.floorMs));
+  }
+  if (result.budgetNotice) {
+    await postBudgetNotice(ctx, app, result.budgetNotice);
+    // #5900 (cor:agt:080:15): the day's one budget alarm, claimed apart from the notice (the notice needs a live team chat).
+    // Best-effort like the notice: a failure is logged, never fails the read, and the next read retries (the claim rolled back).
+    runAlarmInBackground(ctx.db, 'budget', app.id, (db) => raiseWakeBudgetAlarm(db, result.budgetNotice!.appId, result.budgetNotice!.day, result.budgetNotice!.withheld, new Date()));
+  }
   const workers = new Map((await ctx.db.worker.findMany({ where: { id: { in: workerIds } } })).map((w) => [w.id, w]));
   const channelIds = [...new Set(result.wakes.flatMap((w) => w.wake.channels.map((c) => c.channelId)))];
   const channels = new Map((await ctx.db.channel.findMany({ where: { id: { in: channelIds } } })).map((c) => [c.id, c]));
   const tickerIds = [...new Set(result.wakes.flatMap((w) => w.wake.reasons.flatMap((r) => (r.kind === 'TICK' ? [r.tickerId] : []))))];
   const tickers = new Map((await ctx.db.ticker.findMany({ where: { id: { in: tickerIds } } })).map((t) => [t.id, t]));
+  // #6262: only reasons computeDueWakes left in the answer, so a reader of the App's tasks (cor:agt:080:23).
+  const alarms = await loadDueAlarms(ctx.db, app.id,
+    result.wakes.flatMap((w) => w.wake.reasons.flatMap((r) => (r.kind === 'TASK' && r.event === 'ALARM' ? [r.eventId] : []))));
 
   return {
     status: result.status,
@@ -210,7 +228,7 @@ async function dueWakesBody(requestCtx: Context, a: DueWakesArgs, state: { admit
         tickDueAt: r.kind === 'TICK' ? w.tickDueAt.get(r.tickerId) ?? null : null,
         // #1708: the task is gated in computeDueWakes (a reader of the App's tasks only), so it is shown as is.
         task: r.kind === 'TASK'
-          ? { id: r.taskId, eventId: r.eventId, chainIndex: r.chainIndex, event: r.event, title: r.title, handle: r.handle, ...(r.questionCode !== undefined ? { questionCode: r.questionCode } : {}), ref: taskReasonRef(r.taskId, r.event) }
+          ? { id: r.taskId, eventId: r.eventId, chainIndex: r.chainIndex, event: r.event, title: r.title, handle: r.handle, ...(r.questionCode !== undefined ? { questionCode: r.questionCode } : {}), ...(r.rejectionCode !== undefined ? { rejectionCode: r.rejectionCode } : {}), ...(r.eventType !== undefined ? { eventType: r.eventType } : {}), ref: taskReasonRef(r.taskId, r.event, r.eventType), alarm: r.event === 'ALARM' ? alarms.get(r.eventId) ?? null : null }
           : null,
         // #2022: a stop notice concerns the worker itself; whoever may read its wakes sees it.
         ...(r.kind === 'STOP'
@@ -309,7 +327,7 @@ export async function acknowledgeWakesFor(requestCtx: Context, a: { proofs: stri
       const actor = await resolveTaskActor(txCtx, app);
       if (!actor || actor.kind === 'worker') return false;
       const rows = await tx.$queryRaw<Array<{ held_by_user_id: string | null }>>`SELECT held_by_user_id FROM workers WHERE id = ${p.workerId} FOR SHARE`;
-      if (await actorManagesApp(txCtx, app, actor)) return true;
+      if (await actorManagesApp(txCtx, app, actor, 'content')) return true;
       return rows[0]?.held_by_user_id === userId;
     },
   });

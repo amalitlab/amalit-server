@@ -23,8 +23,6 @@ import { decideDesiredState, type DesiredStateFacts } from '../../../lib/desired
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { ensureAgentTeamHost, joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 // #4242 blind P2-2: a pass-through that records the isolation level of the transaction the stop-signal fact is read on.
 const isolationSeen: string[] = [];
@@ -168,6 +166,7 @@ describe('#4224 hostDesiredState — long-lived', () => {
     expect(r).toEqual({
       workerId: ada.id, name: 'Ada', lifecycle: 'LONG_LIVED', desired: 'RUNNING', reason: 'LONG_LIVED',
       wouldBe: null, wouldBeReason: null, openSessionId: null, family: 'claude', worktrees: ['hadron-server/ada'],
+      dormant: false, wakePausedUntil: null, // #6262
     });
     const s = await state();
     expect(s.hostId).toBe('orca1');

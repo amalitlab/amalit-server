@@ -1,0 +1,129 @@
+/**
+ * #7243 (cor:dmo:010:04, cor:api:140:00): the shared MCP memory READ gate refuses a SOFT-DELETED memory as not-found,
+ * whoever the caller is: the memory's owner and a platform ADMIN included. `canReadMemory`, `filterReadableMemoryIds`
+ * and the row gate they share (`canReadMemoryRow`) did not read `Memory.deletedAt`, so every arm that does not go
+ * through the access map (which already drops deleted rows) admitted a deleted memory: the owner arm of a user-owned
+ * memory, the strict owner of a free-standing personal memory, and the platform role's shortcut.
+ *
+ * The first door this reaches is `hadron_create_edge`'s TARGET: a node of a deleted memory stays addressable by id
+ * (`deleteMemory` tombstones only the Memory row), and the target check is the read gate. It must answer exactly as a
+ * target id that does not exist. The write half (the source) is #6778.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { addEdge } from '../mcp/server.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { canReadMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+
+const EXPLICIT = { explicitRef: true } as const;
+
+let adminId: string; // platform ADMIN, no membership
+let ownerId: string; // owns the user-owned memories
+let orgAdminId: string; // org ADMIN member, no platform role
+let orgMemoryId: string;
+let orgSourceId: string; // a node in a LIVE org memory: the edge source for the admin and the org admin
+let doomedOrgMemoryId: string;
+let doomedOrgNodeId: string;
+let ownedMemoryId: string;
+let ownedSourceId: string; // a node in the owner's LIVE memory: the owner's edge source
+let doomedOwnedMemoryId: string;
+let doomedOwnedNodeId: string;
+let doomedPersonalMemoryId: string;
+let doomedPersonalNodeId: string;
+
+const auth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` }) as AuthContext;
+
+/** A caller paired with a memory it CAN read while the memory is live, and a live source node it can write an edge from.
+ * Built lazily: the ids are assigned in beforeEach. */
+interface Pair { who: string; caller: () => AuthContext; memory: () => string; target: () => string; source: () => string }
+const pairs: Pair[] = [
+  { who: 'a platform ADMIN', caller: () => auth(adminId, ['ADMIN']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId },
+  { who: 'the owner of a user-owned memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedOwnedMemoryId, target: () => doomedOwnedNodeId, source: () => ownedSourceId },
+  { who: 'the owner of a free-standing personal memory', caller: () => auth(ownerId, ['READER']), memory: () => doomedPersonalMemoryId, target: () => doomedPersonalNodeId, source: () => ownedSourceId },
+  { who: 'an org ADMIN member', caller: () => auth(orgAdminId, ['READER']), memory: () => doomedOrgMemoryId, target: () => doomedOrgNodeId, source: () => orgSourceId },
+];
+
+let githubSeq = 7_243_000;
+const makeUser = async (handle: string, roles: ('ADMIN' | 'READER')[]) =>
+  (await db.user.create({ data: { id: generateId(), githubId: githubSeq++, githubUsername: `${handle}-${generateId()}`, roles } })).id;
+const makeNode = async (memoryId: string, loc: string) =>
+  (await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content: 'x' } })).id;
+const softDelete = (id: string) => db.memory.update({ where: { id }, data: { deletedAt: new Date() } });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  adminId = await makeUser('padmin', ['ADMIN']);
+  ownerId = await makeUser('owner', ['READER']);
+  orgAdminId = await makeUser('orgadmin', ['READER']);
+  const orgId = (await db.organization.create({ data: { id: generateId(), name: 'o7243', urn: `o7243-${generateId()}` } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: orgAdminId, role: 'ADMIN' } });
+  const orgMemory = (name: string) =>
+    db.memory.create({ data: { id: generateId(), class: 'knowledge', name, urn: `o7243:${generateId()}`, organizationId: orgId } });
+  orgMemoryId = (await orgMemory('live')).id;
+  orgSourceId = await makeNode(orgMemoryId, 'source');
+  doomedOrgMemoryId = (await orgMemory('doomed')).id;
+  doomedOrgNodeId = await makeNode(doomedOrgMemoryId, 'target');
+  const ownedMemory = (name: string) =>
+    db.memory.create({ data: { id: generateId(), class: 'knowledge', name, urn: `u7243:${generateId()}`, ownerUserId: ownerId } });
+  ownedMemoryId = (await ownedMemory('live')).id;
+  ownedSourceId = await makeNode(ownedMemoryId, 'source');
+  doomedOwnedMemoryId = (await ownedMemory('doomed')).id;
+  doomedOwnedNodeId = await makeNode(doomedOwnedMemoryId, 'target');
+  doomedPersonalMemoryId = (await db.memory.create({
+    data: { id: generateId(), class: 'personal', name: 'mine', urn: `p7243:${generateId()}`, userId: ownerId, ownerUserId: ownerId },
+  })).id;
+  doomedPersonalNodeId = await makeNode(doomedPersonalMemoryId, 'target');
+});
+
+describe('#7243 canReadMemory refuses a soft-deleted memory to every caller', () => {
+  for (const pair of pairs) {
+    it(`${pair.who}: reads the memory while it is live, is refused once it is soft-deleted`, async () => {
+      expect(await canReadMemory(db, pair.caller(), pair.memory(), EXPLICIT), 'live control').toBe(true);
+      expect(await canReadMemory(db, pair.caller(), pair.memory()), 'live control, no explicit ref').toBe(true);
+      await softDelete(pair.memory());
+      expect(await canReadMemory(db, pair.caller(), pair.memory(), EXPLICIT)).toBe(false);
+      expect(await canReadMemory(db, pair.caller(), pair.memory())).toBe(false);
+    });
+  }
+
+  it('restoring the memory restores the read (the refusal is the tombstone, not a lasting state)', async () => {
+    await softDelete(doomedOwnedMemoryId);
+    await db.memory.update({ where: { id: doomedOwnedMemoryId }, data: { deletedAt: null } });
+    expect(await canReadMemory(db, auth(ownerId, ['READER']), doomedOwnedMemoryId, EXPLICIT)).toBe(true);
+  });
+});
+
+describe('#7243 filterReadableMemoryIds decides as canReadMemory does', () => {
+  for (const pair of pairs) {
+    it(`${pair.who}: the batch drops the deleted memory and keeps the live one, agreeing with the point gate`, async () => {
+      const live = pair.source() === orgSourceId ? orgMemoryId : ownedMemoryId;
+      const ids = [pair.memory(), live];
+      expect([...await filterReadableMemoryIds(db, pair.caller(), ids)].sort(), 'live control').toEqual([...ids].sort());
+      await softDelete(pair.memory());
+      const batch = await filterReadableMemoryIds(db, pair.caller(), ids);
+      expect([...batch]).toEqual([live]);
+      for (const id of ids) expect(batch.has(id), `point and batch agree on ${id === live ? 'live' : 'deleted'}`).toBe(await canReadMemory(db, pair.caller(), id));
+    });
+  }
+});
+
+describe('#7243 hadron_create_edge: a target in a soft-deleted memory answers as a target id that does not exist', () => {
+  const run = (caller: AuthContext, sourceUrn: string, targetUrn: string) => addEdge({ sourceUrn, targetUrn, name: 'rel', auth: caller });
+
+  for (const pair of pairs) {
+    it(`${pair.who}: writes the edge while the target is live; once its memory is deleted, the missing-target answer and no edge`, async () => {
+      const created = await run(pair.caller(), pair.source(), pair.target());
+      expect(created, 'live control').not.toHaveProperty('error');
+      expect(await db.edge.count({ where: { sourceId: pair.source() } })).toBe(1);
+      await db.edge.deleteMany({ where: { sourceId: pair.source() } });
+
+      await softDelete(pair.memory());
+      const missing = await run(pair.caller(), pair.source(), generateId());
+      expect(missing).toEqual({ error: 'Edge target not found' });
+      expect(await run(pair.caller(), pair.source(), pair.target())).toEqual(missing);
+      expect(await db.edge.count({ where: { sourceId: pair.source() } }), 'no edge written').toBe(0);
+    });
+  }
+});

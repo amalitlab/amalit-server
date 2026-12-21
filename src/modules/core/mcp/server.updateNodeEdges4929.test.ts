@@ -17,10 +17,8 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { publishNodeWritten } from '../lib/events/nodeWritten.js';
 import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
-import { UPDATE_NODE_EDGE_LIST_MAX } from '../../../composition/mcp/toolShapes.js';
+import { UPDATE_NODE_EDGE_LIST_MAX } from './coreToolShapes.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../lib/events/nodeWritten.js', async (orig) => ({
   ...(await orig<typeof import('../lib/events/nodeWritten.js')>()),
   publishNodeWritten: vi.fn().mockResolvedValue(undefined),

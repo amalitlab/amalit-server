@@ -177,11 +177,11 @@ describe('#4586 F6 — main() failure branches', () => {
 
 describe('#4586 F7/N1 — the refresh script\'s messages', () => {
   const list = [{ citation: 'cor:agt:130:04', updatedAt: '2026-11-05T00:00:00Z' }];
-  /** Put a stub `hadron` first on PATH; it prints the fixtures for `spec list` / `spec describe`. */
+  /** Put a stub `amalit` first on PATH; it prints the fixtures for `spec list` / `spec describe`. */
   function stub(dir: string) {
     const bin = join(dir, 'bin');
     mkdirSync(bin);
-    const f = join(bin, 'hadron');
+    const f = join(bin, 'amalit');
     writeFileSync(f, `#!/usr/bin/env node\nconst a = process.argv.slice(2);\nconsole.log(JSON.stringify(a[1] === 'list' ? ${JSON.stringify(list)} : { placeholders: [] }));\n`);
     chmodSync(f, 0o755);
     return bin;
@@ -214,21 +214,21 @@ describe('#4586 F7/N1 — the refresh script\'s messages', () => {
       expect(r.stderr).not.toContain('differs');
     } finally { s.done(); }
   });
-  it('--check on a missing snapshot says so even where the hadron CLI is absent', () => {
+  it('--check on a missing snapshot says so even where the amalit CLI is absent', () => {
     const s = sandbox({ snapshot: null });
     try {
       const r = run(s.dir, { ...process.env, PATH: '/nonexistent' }, '--check');
       expect(r.status).toBe(1);
       expect(r.stderr).toContain('missing');
-      expect(r.stderr).not.toContain('`hadron` CLI');
+      expect(r.stderr).not.toContain('`amalit` CLI');
     } finally { s.done(); }
   });
-  it('a missing hadron binary gets its own message, not a stack trace', () => {
+  it('a missing amalit binary gets its own message, not a stack trace', () => {
     const s = sandbox();
     try {
       const r = run(s.dir, { ...process.env, PATH: '/nonexistent' }, '--check');
       expect(r.status).toBe(1);
-      expect(r.stderr).toContain('`hadron` CLI');
+      expect(r.stderr).toContain('`amalit` CLI');
       expect(r.stderr).not.toMatch(/\n\s+at /);
     } finally { s.done(); }
   });

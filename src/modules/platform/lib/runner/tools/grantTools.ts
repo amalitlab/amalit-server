@@ -12,6 +12,7 @@
 import { GraphQLError } from 'graphql';
 import { composeGrantUrn } from '../../entityRef/grantRef.js';
 import { listGrantsForRunAgent, type GrantView } from '../../grants/read.js';
+import { GrantCreateRefusal } from '../../grants/create.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { createGrantForRun } from '../../../api/graphql/schema/resolvers.grantCreate.js';
 import { withdrawGrantForRun } from '../../../api/graphql/schema/resolvers.grantManage.js';
@@ -44,7 +45,7 @@ function project(g: GrantView) {
   };
 }
 
-export const hadronListGrants: RunToolDef = {
+export const amalitListGrants: RunToolDef = {
   name: 'hadron_list_grants', cost: 0,
   description: 'List the grants this run holds in this App (held by its agent or by the App), newest first, in every state (pending, active, revoked, expired, spent). ' +
     'Each grant shows its terms and whether it allows an act right now (allows). Act only on a grant that allows. ' +
@@ -72,6 +73,8 @@ const HOLDER_LIKE_KEYS = new Set(['holder', 'holderKind', 'holderRef', 'agent', 
 /** An ISO 8601 date-time with a zone (the schema says ISO date-times); `new Date` alone also takes loose strings such as "1". */
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
 const CREATE_KEYS = new Set(['action', 'values', 'reason', 'startsAt', 'expiresAt', 'maxUses']);
+/** #6479: the one text of this refusal, taken from the shared table in grants/create.ts so the run tool cannot drift from the other doors. Constant: it never depends on whether a named holder exists. */
+const HOLDER_NOT_ALLOWED_TEXT = new GrantCreateRefusal('GRANT_HOLDER_NOT_ALLOWED').message;
 const createCode = (c: string, message: string) => new GraphQLError(message, { extensions: { code: c } });
 
 /**
@@ -84,7 +87,7 @@ const createCode = (c: string, message: string) => new GraphQLError(message, { e
  * FLOW AUTHORS: where signing is off the tool does not exist, so a hop whose node declares `hadron_create_grant` fails as an unknown tool when it runs (validation is per hop, not at publish).
  * Duplicate-pending is Holger's open call (cor:acl:140:01): a run that asks twice makes two pending rows.
  */
-export const hadronCreateGrant: RunToolDef = {
+export const amalitCreateGrant: RunToolDef = {
   name: 'hadron_create_grant', cost: 1,
   description: 'Ask for a grant for THIS agent in THIS App. The grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. ' +
     'Name the action, its values (exactly the action\'s declared parameters), and a reason that tells the signer why. Optionally give startsAt, expiresAt (ISO date-times) and maxUses. ' +
@@ -101,7 +104,7 @@ export const hadronCreateGrant: RunToolDef = {
     const { run, principal } = ctx;
     // Before any read: a key that names a holder or App is the holder refusal; any other unknown key is refused too.
     const keys = Object.keys(args);
-    if (keys.some((k) => HOLDER_LIKE_KEYS.has(k))) throw createCode('GRANT_HOLDER_NOT_ALLOWED', 'A grant can be asked for only for a worker of the App or an agent installed in it (a worker session: only itself or its role agent).');
+    if (keys.some((k) => HOLDER_LIKE_KEYS.has(k))) throw createCode('GRANT_HOLDER_NOT_ALLOWED', HOLDER_NOT_ALLOWED_TEXT);
     if (keys.some((k) => !CREATE_KEYS.has(k))) throw createCode('GRANT_TERMS_INVALID', 'The grant\'s terms cannot be recorded.');
     if (typeof args.action !== 'string') throw createCode('GRANT_ACTION_UNKNOWN', 'That action is not registered.');
     if (typeof args.reason !== 'string') throw createCode('GRANT_TERMS_INVALID', 'The grant\'s terms cannot be recorded.');
@@ -137,7 +140,7 @@ export const hadronCreateGrant: RunToolDef = {
  * FLOW AUTHORS: where signing is off the tool does not exist, so a hop whose node declares `hadron_withdraw_grant` fails as an
  * unknown tool when it runs (validation is per hop, not at publish).
  */
-export const hadronWithdrawGrant: RunToolDef = {
+export const amalitWithdrawGrant: RunToolDef = {
   name: 'hadron_withdraw_grant', cost: 1,
   description: 'Withdraw a PENDING grant THIS agent asked for through a run in THIS App (from hadron_list_grants or hadron_create_grant). ' +
     'A grant that was activated cannot be withdrawn; it must be revoked by a person instead. You cannot withdraw another agent\'s grant, ' +
@@ -159,4 +162,4 @@ export const hadronWithdrawGrant: RunToolDef = {
   },
 };
 
-export const GRANT_TOOLS: readonly RunToolDef[] = [hadronListGrants, hadronCreateGrant, hadronWithdrawGrant];
+export const GRANT_TOOLS: readonly RunToolDef[] = [amalitListGrants, amalitCreateGrant, amalitWithdrawGrant];

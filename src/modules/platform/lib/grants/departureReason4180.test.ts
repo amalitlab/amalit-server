@@ -178,13 +178,13 @@ describe('#4180: a departure stamped before causes were kept reads REASON_NOT_RE
     const id = await active({ user_id: w.user2Id, holder_departed_at: raw(DB_NOW) });
     await db.user.delete({ where: { id: w.user2Id } }); // an inference would say USER_ERASED; the record does not
     expect(await cause(id)).toBeNull();
-    const page = await listGrantsForManager(db, w.appId, {});
+    const page = await listGrantsForManager(db, w.appId, {}, true);
     expect(page.items.find((g) => g.id === id)).toMatchObject({ state: 'HOLDER_GONE', holderDepartureReason: 'REASON_NOT_RECORDED' });
   });
 
   it('a grant whose holder has not gone reads no cause at all', async () => {
     const id = await active({ user_id: null, worker_id: w.workerId });
-    const page = await listGrantsForManager(db, w.appId, {});
+    const page = await listGrantsForManager(db, w.appId, {}, true);
     expect(page.items.find((g) => g.id === id)?.holderDepartureReason).toBeNull();
   });
 });
