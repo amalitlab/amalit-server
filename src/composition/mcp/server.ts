@@ -352,7 +352,7 @@ import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/plat
 const REPLACE_LINT_MAX_NODES = 100;
 import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
 import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
-import { isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isOwnerOrOrgMember, throwOnInvalidEntryCondition, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,
@@ -8779,7 +8779,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const acknowledged = resolvedAcks.length
         ? await db.$transaction(async (tx) => {
             const receipts: string[] = [];
-            const txCtx = { ...ctx, db: tx as unknown as PrismaClient };
+            const txCtx = withoutRequestCaches(ctx, tx);
             for (const ack of resolvedAcks) {
               const state = await resolvers.Mutation.advanceChannelReadState(
                 {},
