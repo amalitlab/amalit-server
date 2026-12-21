@@ -14,6 +14,13 @@ import { modules } from '../modules.js';
 
 const SRC = join(__dirname, '..', '..');
 
+/**
+ * What a module name may be: the same pattern as `SEGMENT` in `src/shared/lib/moduleManifest.ts` (checked equal, #7623; that
+ * constant is not exported, so it is repeated here). A route root outside it (`.well-known`, `my-route`, `2fa`) cannot be a
+ * module's name, because defineModule refuses it, so the exact-route guard below does not judge it.
+ */
+const MODULE_SEGMENT = /^[a-z][a-z0-9]*$/;
+
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
     const path = join(dir, entry);
@@ -33,7 +40,8 @@ interface ScannedRoute { file: string; path: string; root: string; exact: boolea
  * argument followed by a comma that is not in NOT_A_PATH), in these files. Forms read: `.get|post|put|delete|patch|all|use(` with a quoted path, a template path, or a
  * bare UPPER_CASE constant as the first argument. Constants: `const X = '/…'`, `const X = Y;` and `import { Y as X }` (also in
  * a multi-name import), resolved per file; a name declared with two different values is left unresolved. Not read:
- * a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
+ * a bare constant cast across lines or with a `)` inside the cast type (`as Fn<() => void>`; a cast on one line, with generics, arrays or
+ * `as unknown as T`, is read), a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
  */
 export function scanParameterRoutes(input: ReadonlyArray<{ file: string; text: string }>): ScannedRoute[] {
   return scanRoutes(input).filter((r) => !r.exact);
@@ -55,7 +63,7 @@ export function scanRoutes(input: ReadonlyArray<{ file: string; text: string }>)
       constants.set(m[1], m[3]);
     }
   }
-  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)(?=(?:\s+as\s+\w+)?\s*,))/g;
+  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)(?=(?:\s+as\s+[^,)\n]*)?\s*,))/g;
   const found: ScannedRoute[] = [];
   for (const { file, text } of files) {
     const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
@@ -89,12 +97,18 @@ export function scanRoutes(input: ReadonlyArray<{ file: string; text: string }>)
 const parameterRoutes = (): ScannedRoute[] => scanParameterRoutes(sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') })));
 
 describe('defineModule and route-like names (#6363)', () => {
-  it.each(RESERVED_ROUTE_ROOTS.filter((name) => /^[a-z][a-z0-9]*$/.test(name)))('refuses %s', (name) => {
+  it.each(RESERVED_ROUTE_ROOTS.filter((name) => MODULE_SEGMENT.test(name)))('refuses %s', (name) => {
     expect(() => defineModule({ name })).toThrow(/must not read like an existing route/);
   });
 
-  it.each(RESERVED_ROUTE_ROOTS.filter((name) => !/^[a-z][a-z0-9]*$/.test(name)))('%s is not a path segment a module may have anyway', (name) => {
+  it.each(RESERVED_ROUTE_ROOTS.filter((name) => !MODULE_SEGMENT.test(name)))('%s is not a path segment a module may have anyway', (name) => {
     expect(() => defineModule({ name })).toThrow(/one lower-case path segment/);
+  });
+
+  it.each(['my-route', '2fa', '.well-known', 'Abc', 'a_b', 'abc1', 'a'])('MODULE_SEGMENT and defineModule agree on %s (#7623)', (name) => {
+    // defineModule's SEGMENT is not exported: this keeps the copy above honest. A reserved name is refused for another reason.
+    const accepted = (() => { try { defineModule({ name }); return true; } catch { return false; } })();
+    expect(accepted, name).toBe(MODULE_SEGMENT.test(name) && !RESERVED_ROUTE_ROOTS.includes(name));
   });
 
   it('names the roots the issue lists and the ones with parameters today', () => {
@@ -120,13 +134,12 @@ describe('defineModule and route-like names (#6363)', () => {
   });
 
   it('every literal route root a module could take is reserved, except auth (the exact routes are no longer a hand edit alone)', () => {
-    // A root that is not one lower-case segment (`.well-known`) cannot be a module name: defineModule refuses it anyway.
     const scanned = scanRoutes(sourceFiles(SRC).map((file) => ({ file, text: readFileSync(file, 'utf8') })));
     // Positive control: the scan does see the exact routes it guards.
     const exactRoots = new Set(scanned.filter((r) => r.exact).map((r) => r.root));
     for (const root of ['health', 'mcp', 'capabilities']) expect(exactRoots, root).toContain(root);
     const missing = scanned
-      .filter(({ exact, root }) => exact && /^[a-z][a-z0-9]*$/.test(root) && root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(root))
+      .filter(({ exact, root }) => exact && MODULE_SEGMENT.test(root) && root !== 'auth' && !RESERVED_ROUTE_ROOTS.includes(root))
       .map(({ file, path }) => `${file}: ${path}`);
     expect(missing).toEqual([]);
   });
