@@ -107,6 +107,7 @@ const getNode = (t: string, urn: string, header?: string) => call(t, 'hadron_get
 const listMemories = (t: string, header?: string) => call(t, 'hadron_list_memories', {}, header);
 const createNode = (t: string, memoryUrn: string, header?: string) =>
   call(t, 'hadron_create_node', { urn: `hrn:node:${memoryUrn}:probe-${rpc}`, name: 'Probe', content: 'b122 probe' }, header);
+// loc-scope-ok: deliberately every memory: a probe written into ANY memory (the shared one, a session one) must count.
 const probes = () => db.node.count({ where: { loc: { startsWith: 'probe-' } } });
 const endSession = async () => {
   expect((await gql('mutation($s: ID!) { endAgentSession(sessionId: $s) }', { s: session.id })).errors).toBeUndefined();
