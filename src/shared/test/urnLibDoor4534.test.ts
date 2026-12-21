@@ -35,6 +35,15 @@ describe('#4534: the URN library has one door', () => {
     expect(bare).toEqual([]);
     for (const name of urn.WRITES_NO_SCHEME) expect(functions).toContain(name);
   });
+
+  it('no value the library exports hands out its own scheme through the door', () => {
+    const shown = (v: unknown): string => JSON.stringify(v instanceof Set || v instanceof Map ? [...v] : v) ?? String(v);
+    const values = Object.entries(lib).filter(([, v]) => typeof v !== 'function').map(([name]) => name);
+    expect(values).toContain('CANONICAL_SCHEME');
+    const leaking = values.filter((name) => new RegExp(`\\b${lib.CANONICAL_SCHEME}\\b`).test(shown((urn as Record<string, unknown>)[name])));
+    expect(leaking).toEqual([]);
+    expect(urn.CANONICAL_SCHEME).toBe('hrn');
+  });
 });
 
 describe('#4534: what the door hands out is written under hrn:', () => {
@@ -67,6 +76,24 @@ describe('#4534: what the door hands out is written under hrn:', () => {
     expect((madeByLibrary as lib.UrnParseError).input).toBe('hrn:node:acme.com:mem1');
 
     expect(urn.validateUrnType(urn.parseUrnInput('ama:org:x'), 'memory')).toBe('Expected memory URN (hrn:mem:...), got hrn:org:...');
+  });
+
+  it('a short value the caller sent cannot hide the library\'s scheme, and a root ending in it is untouched', () => {
+    for (const atom of ['a', 'm', 'ma', 'am', 'ama', ':', '"', 'ama:']) {
+      const notQualified = thrown(() => urn.assertFullyQualifiedUrn(atom, 'memory'));
+      expect(notQualified.message, atom).toContain('"hrn:mem:acme.com:mmdata"');
+      expect(notQualified.message.replaceAll(`"${atom}"`, ''), atom).not.toContain('ama:');
+      const prefixed = thrown(() => urn.formatCanonicalUrn('memory', `ama:${atom}`));
+      expect(prefixed.message, atom).toContain('("hrn:" or "urn:")');
+      expect(prefixed.message, atom).toContain('"hrn:<type>:"');
+      expect(prefixed.message, atom).not.toContain('ama:');
+    }
+    for (const input of ['obama:x', 'ama:x']) {
+      const notQualified = thrown(() => urn.assertFullyQualifiedUrn(input, 'node'));
+      expect(notQualified.message, input).toContain(`"${input}"`);
+      expect(notQualified.message, input).toContain('"hrn:node:acme.com:mmdata:review:sort-imports"');
+      expect(notQualified.message, input).not.toContain('obhrn:');
+    }
   });
 
   it('a canonical URN is canonical under hrn: and ama:, never under urn:', () => {
