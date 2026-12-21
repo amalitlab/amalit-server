@@ -3,7 +3,7 @@
  *
  * Per spec 004-asset-upload FR-014/FR-015: when an asset belongs to
  * an encrypted memory, the `storage_key` column is stored as
- * ciphertext (AES-256-GCM under HADRON_ENCRYPTION_KEY). On download,
+ * ciphertext (AES-256-GCM under AMALIT_ENCRYPTION_KEY). On download,
  * the server decrypts on the request stack only — decrypted form
  * never enters any cache.
  *

@@ -60,7 +60,7 @@ const issue = async (userId: string): Promise<string> => ((await resolvers.Mutat
 const requestCount = () => db.grantSigningRequest.count();
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   const user = async () => (await db.user.create({ data: { email: `${generateId()}@4544.test` } })).id;
