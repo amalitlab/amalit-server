@@ -180,7 +180,9 @@ export async function captureAutomationPin(db: PrismaClient, appId: string, user
       let urn: string;
       if (tag.kind === 'urn') {
         const parts = splitNodeUrn(tag.target);
-        urn = tag.target;
+        // Keyed under the pinned scheme too: an `ama:` and an `hrn:` tag for one partial are one entry, and no stored
+        // pin holds an `ama:` key, since include tags took only `hrn:` before #4534.
+        urn = underPreRenameScheme(tag.target);
         const mem = await db.memory.findUnique({
           where: { urn: parts.memoryUrn },
           select: { id: true, organizationId: true, ownerUserId: true, isEncrypted: true, deletedAt: true },
