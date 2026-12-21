@@ -168,6 +168,13 @@ describe('what the pass reads grows with the body', () => {
     expect(stepFence(line, { ch, len: 3 }, 'marked')).toEqual({ open: { ch, len: 3 }, fenceLine: false });
     expect(performance.now() - start).toBeLessThan(2_000);
   }, 60_000);
+
+  it('a bare declaration above very many fences', () => {
+    // On the clock too: comparing two texts reads both and is no search, so the count does not see it. It took over ten seconds here.
+    const start = performance.now();
+    pass.neutraliseBodyEnd(filled('\n~~~\n', 512_000, '<!\n', '<textarea>'), quiet);
+    expect(performance.now() - start).toBeLessThan(5_000);
+  }, 60_000);
 });
 
 describe('the output is the one the pass gave before', () => {

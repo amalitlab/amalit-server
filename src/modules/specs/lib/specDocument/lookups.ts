@@ -24,6 +24,8 @@ export class Lookups {
   private readonly walkEnds: number[] = [0];
   /** {@link lineBreakBefore}: every line feed, in order. */
   private lineBreaks: number[] | null = null;
+  /** {@link lineEndFrom}: each line end (LF, CRLF, a bare CR), and where each line starts. */
+  private ends: { at: number[]; starts: number[] } | null = null;
   /** {@link shortestRunBefore}, per fence character: where each run of three or more starts, and the shortest run up to and including it. */
   private readonly runs = new Map<string, { at: number[]; min: number[] }>();
 
@@ -170,6 +172,26 @@ export class Lookups {
     return lo === 0 ? -1 : this.lineBreaks[lo - 1]!;
   }
 
+  /** Where each line starts; lines end at LF, CRLF and a bare CR, as in the readers. */
+  lineStarts(): readonly number[] { return this.lineEnds().starts; }
+
+  /** The next line end at or after `k` (the text's length for none), and the offset just past it (-1 for none). */
+  lineEndFrom(k: number): { end: number; next: number } {
+    const { at, starts } = this.lineEnds();
+    let lo = 0;
+    let hi = at.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid]! < k) lo = mid + 1; else hi = mid; }
+    return lo === at.length ? { end: this.text.length, next: -1 } : { end: at[lo]!, next: starts[lo + 1]! };
+  }
+
+  private lineEnds(): { at: number[]; starts: number[] } {
+    if (this.ends === null) {
+      this.ends = { at: [], starts: [0] };
+      for (const m of this.text.matchAll(LINE_END)) { this.ends.at.push(m.index); this.ends.starts.push(m.index + m[0].length); }
+    }
+    return this.ends;
+  }
+
   /** The length of the shortest run of three or more of the fence character `c` that starts before `before` (a line's start); Infinity for none. */
   shortestRunBefore(c: string, before: number): number {
     let runs = this.runs.get(c);
@@ -207,6 +229,7 @@ export class Lookups {
 }
 
 const isBlank = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+const LINE_END = /\r\n|\r|\n/g;
 /** Where an unquoted attribute value ends. */
 const VALUE_END = /[ \t\n\r\f>]/g;
 const NOT_FOUND = { at: -1, end: -1 } as const;

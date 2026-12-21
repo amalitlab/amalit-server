@@ -54,10 +54,10 @@
  * Cost: two reader walks from the start per attempt, with at most {@link MAX_RESTARTS} escapes before the fallback escapes every `<`.
  * Hidden-context prefix and last-`<` indexes are built once per walk. A walk asks {@link Lookups} for what comes next (a closer, a tag's end, a
  * blank line), which keeps each answer for the span it holds in; what depends on a bogus comment's hidden start alone is kept per start
- * ({@link HiddenStart}). A new search over the text belongs there too, not in the walk (hadron-internal#153). Some searches still run outside it:
- * for `-->`, `]]>`, `?>` and `<!>`, and for a line's start. No body is
- * known on which they add up to more than the body's length times a constant: `bodyEndLookups153.test.ts` counts what every search reads over
- * many shapes. That is a measurement, not a proof.
+ * ({@link HiddenStart}). A new search over the text belongs there too, not in the walk, and so does anything else kept per text: a cache outside it has
+ * to compare texts, which reads both (hadron-internal#153). Some searches still run outside it: for `-->`, `]]>`, `?>` and `<!>`, and for a line's
+ * start. No body is known on which they add up to more than the body's length times a constant: `bodyEndLookups153.test.ts` counts what every
+ * search reads over many shapes. That is a measurement, not a proof.
  */
 import { stepFence, type OpenFence } from './fences.js';
 import { Lookups } from './lookups.js';
@@ -499,7 +499,7 @@ interface HiddenContext {
   /** The raw reader's one pass over the text (see {@link rawReader}), built on first use. */
   raw?: RawWalks;
   /** Where each line starts. */
-  readonly lineStarts: number[];
+  readonly lineStarts: readonly number[];
   /** The walk of {@link inHtmlBlock}: where each step starts, and the walk's state before it. */
   readonly steps: number[];
   readonly states: BlockState[];
@@ -521,32 +521,12 @@ function hiddenContext(text: string, look: Lookups): HiddenContext {
   const steps: number[] = [];
   const states: BlockState[] = [];
   walkBlocks(text, 0, { fence: null, opened: false, afterText: false }, Infinity, (s, state) => { steps.push(s); states.push(state); }, look);
-  const lineStarts = [0];
-  for (const m of text.matchAll(LINE_END)) lineStarts.push(m.index + m[0].length);
   const escaped = /<[!/]&lt;(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)(?=[\s/>]|$)/i.exec(text);
   const plainPrefixEnd = /[^A-Za-z0-9 .,!?:;\t\n]/.exec(text)?.index ?? Infinity;
   const crlfPlainPrefixEnd = /\r(?!\n)|[^A-Za-z0-9 .,!?:;\t\n\r]/.exec(text)?.index ?? Infinity;
   const lastLt = text.lastIndexOf('<');
   const firstRaw = RAW_TEXT_START.exec(text);
-  return { look, codeFrom, plainPrefixEnd, crlfPlainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, firstRawStart: firstRaw === null ? Infinity : firstRaw.index, lineStarts, steps, states };
-}
-
-/** The offset just past the next line end at or after `k` (-1 for none), and that line end (the text's length for none). */
-const LINE_END = /\r\n|\r|\n/g;
-/** The line ends of the last text asked about (start and length of each), so a lookup is a binary search, not a scan to the next one. */
-let lineEndsOf: { text: string; at: number[]; len: number[] } | null = null;
-function lineEndFrom(text: string, k: number): { end: number; next: number } {
-  if (lineEndsOf === null || lineEndsOf.text !== text) {
-    const at: number[] = [];
-    const len: number[] = [];
-    for (const m of text.matchAll(LINE_END)) { at.push(m.index); len.push(m[0].length); }
-    lineEndsOf = { text, at, len };
-  }
-  const { at, len } = lineEndsOf;
-  let lo = 0;
-  let hi = at.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (at[mid] < k) lo = mid + 1; else hi = mid; }
-  return lo === at.length ? { end: text.length, next: -1 } : { end: at[lo], next: at[lo] + len[lo] };
+  return { look, codeFrom, plainPrefixEnd, crlfPlainPrefixEnd, lastLt, endTags: new Map(), lastOf: new Map(), escapedFrom: escaped === null ? Infinity : escaped.index, firstRawStart: firstRaw === null ? Infinity : firstRaw.index, lineStarts: look.lineStarts(), steps, states };
 }
 
 /**
@@ -649,42 +629,33 @@ function runAfter(text: string, ctx: HiddenContext, len: number, k: number): boo
   return (ctx.lastRun.get(len) ?? -1) >= k;
 }
 
+/** A blank line, or a line that opens another HTML block: what ends a paragraph for {@link commentLineCrossed}. */
+const PARAGRAPH_OVER = /\n[ \t]*\n|\n {0,3}<(?:[?!]|\/?(?:script|style|textarea|pre)[\s>])/gi;
+/** A line-head `<!--` or `<![CDATA[`, up to three spaces in. */
+const COMMENT_LINE = /\n {0,3}(?:<!--|<!\[CDATA\[)/g;
+
 /**
  * #5388 (QA F2) — whether a line between `at` and `close` that continues the `<!`'s paragraph opens a comment or a CDATA section (up to
  * three spaces in) that runs past `close`: Markdown holds that block to its closer, and a reader that keeps CDATA (htmlparser2) or the comment
  * would too. A bare CR is not a line break here, as in the walk: a stated limit (#5401), pinned in the #5369 tests; treating it as one here
  * alone, while the walk does not, loses anchors main keeps (BLIND P2 at dabc70c5, measured).
  */
-/** A blank line, or a line that opens another HTML block: what ends a paragraph for {@link commentLineCrossed}. */
-const PARAGRAPH_OVER = /\n[ \t]*\n|\n {0,3}<(?:[?!]|\/?(?:script|style|textarea|pre)[\s>])/gi;
-/** Where each line-head `<!--` or `<![CDATA[` of the last text asked about starts, found once per text. */
-let commentLinesOf: { text: string; open: number[]; kind: string[] } | null = null;
 function commentLineCrossed(look: Lookups, at: number, close: number): boolean {
   const { text } = look;
-  if (commentLinesOf === null || commentLinesOf.text !== text) {
-    const open: number[] = [];
-    const kind: string[] = [];
-    for (const m of text.matchAll(/\n {0,3}(<!--|<!\[CDATA\[)/g)) { open.push(m.index + m[0].length - m[1].length); kind.push(m[1]); }
-    commentLinesOf = { text, open, kind };
-  }
-  const { open: opens, kind } = commentLinesOf;
-  let lo = 0;
-  let hi = opens.length;
-  while (lo < hi) { const mid = (lo + hi) >> 1; if (opens[mid] <= at) lo = mid + 1; else hi = mid; }
-  for (let x = lo; x < opens.length && opens[x] < close; x += 1) {
-    const open = opens[x];
+  for (let line = look.next('comment-line', COMMENT_LINE, at); line.at !== -1; line = look.next('comment-line', COMMENT_LINE, line.end)) {
+    const open = text.lastIndexOf('<', line.end - 1);
+    if (open >= close) break;
     // Only a line that continues the `<!`'s paragraph: past a blank line, or a line that opens another HTML block, the opener is in that
     // block, and both readers read it the same way.
     // Several `<!` can share one opener, so both searches are kept. No match of the pattern ends before one that starts earlier.
     const ended = look.match('paragraph-over', PARAGRAPH_OVER, at);
     if (ended.at !== -1 && ended.end <= open - 1) break;
-    const end = kind[x] === '<![CDATA[' ? look.index(']]>', open + 9, 'crossed')
+    const end = text.startsWith('<![CDATA[', open) ? look.index(']]>', open + 9, 'crossed')
       : text.startsWith('<!-->', open) ? open + 2 : text.startsWith('<!--->', open) ? open + 3 : look.index('-->', open + 4, 'crossed');
     if (end === -1 || end > close - 2) return true;
   }
   return false;
 }
-
 
 function endTagIndex(text: string, ctx: HiddenContext, name: string): EndTagIndex {
   const at: number[] = [];
@@ -770,7 +741,7 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
   let { fence, opened, afterText } = state;
   for (let s = s0; s !== -1 && s <= at;) {
     step(s, { fence, opened, afterText });
-    const { end: e, next } = lineEndFrom(text, s);
+    const { end: e, next } = look.lineEndFrom(s);
     const line = text.slice(s, Math.min(e, at));
     // #7474: a line cut at `at` is a line head, not a whole line: `<div` right before a raw-text start is no type 6 opener (`<div<style>`).
     const cut = e > at;
@@ -792,10 +763,10 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
       const [, cmEnd] = find(s);
       const [mAt, mEnd] = find(s + t.from);
       // Where every reader keeps the block raw: CommonMark to the end of the closer's line; marked to its closer, or that line's end for types 1 and 2.
-      const rawTo = Math.min(lineEndFrom(text, cmEnd).end, t.wholeLine ? lineEndFrom(text, mEnd).end : mAt);
+      const rawTo = Math.min(look.lineEndFrom(cmEnd).end, t.wholeLine ? look.lineEndFrom(mEnd).end : mAt);
       if (!before && line[0] === '<' && at < rawTo) return true;
       const closeEnd = Math.max(cmEnd, mEnd);
-      const closeLine = lineEndFrom(text, closeEnd);
+      const closeLine = look.lineEndFrom(closeEnd);
       afterText = !t.wholeLine && text.slice(mEnd, closeLine.end).trim() !== '';
       s = closeLine.next;
       continue;
@@ -1884,8 +1855,7 @@ function hasCloser(line: string, close: string): boolean {
 export function escapeUnterminatedHtml(text: string): string {
   scansRun = 0;
   if (!text.includes('<')) return text;
-  // #5388 LOCAL P3 at dabc70c5: the per-text caches hold the last text (up to 2 MB) and its offsets; release them when the call ends.
-  try { return escapeLoop(text); } finally { lineEndsOf = null; commentLinesOf = null; }
+  return escapeLoop(text);
 }
 
 /**
