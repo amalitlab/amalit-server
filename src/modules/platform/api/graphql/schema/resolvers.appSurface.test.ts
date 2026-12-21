@@ -97,7 +97,7 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe('createApp accepts absorbed Station fields', () => {
-  it('persists appType, description, agentTools, ai* fields; role is accepted-and-ignored (#4464)', async () => {
+  it('persists appType, description, agentTools, ai* fields', async () => {
     const created = await resolvers.Mutation.createApp(
       {},
       {
@@ -105,7 +105,6 @@ describe('createApp accepts absorbed Station fields', () => {
         agentRef: agentId,
         name: 'My Workstation',
         appType: 'CHATBOT',
-        role: 'CONTRIBUTOR',
         description: 'a chatbot',
         agentTools: ['hadron_find_nodes', 'hadron_get_node'],
         aiProvider: 'anthropic',
@@ -116,9 +115,6 @@ describe('createApp accepts absorbed Station fields', () => {
       adminCtx(),
     );
     expect(created.appType).toBe('CHATBOT');
-    // #4464 stage 1: a `role` input is accepted and ignored — nothing
-    // persists it, so the row keeps the READER default.
-    expect(created.role).toBe('READER');
     expect(created.description).toBe('a chatbot');
     expect(created.agentTools).toEqual(['hadron_find_nodes', 'hadron_get_node']);
     // 036-ai-service-config: the legacy args land in the App's 'default'
@@ -139,7 +135,6 @@ describe('createApp accepts absorbed Station fields', () => {
       adminCtx(),
     );
     expect(created.appType).toBe('WORKSTATION');
-    expect(created.role).toBe('READER');
     expect(created.description).toBeNull();
     expect(created.agentTools).toEqual([]);
     expect(
@@ -149,7 +144,7 @@ describe('createApp accepts absorbed Station fields', () => {
 });
 
 describe('updateApp updates absorbed Station fields', () => {
-  it('updates appType, description, agentTools, ai*; role is accepted-and-ignored (#4464)', async () => {
+  it('updates appType, description, agentTools, ai*', async () => {
     const created = await resolvers.Mutation.createApp(
       {},
       { orgRef: orgId, agentRef: agentId, name: 'To Update' },
@@ -160,7 +155,6 @@ describe('updateApp updates absorbed Station fields', () => {
       {
         ref: created.id,
         appType: 'AGENT',
-        role: 'ADMIN',
         description: 'updated',
         agentTools: ['hadron_create_node'],
         aiProvider: 'openai',
@@ -170,9 +164,6 @@ describe('updateApp updates absorbed Station fields', () => {
       adminCtx(),
     );
     expect(updated.appType).toBe('AGENT');
-    // #4464 stage 1: the `role` input no longer writes anything — the row
-    // keeps the value it already had.
-    expect(updated.role).toBe('READER');
     expect(updated.description).toBe('updated');
     expect(updated.agentTools).toEqual(['hadron_create_node']);
     const config = await db.aiServiceConfig.findFirstOrThrow({

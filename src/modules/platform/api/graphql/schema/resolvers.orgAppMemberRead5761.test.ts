@@ -86,7 +86,6 @@ const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r
 const PROJECTION = new Set([
   'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
   'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
-  'role', // deprecated constant READER for every caller (#4464)
 ]);
 
 /** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
