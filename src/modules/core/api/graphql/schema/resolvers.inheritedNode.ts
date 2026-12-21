@@ -26,14 +26,18 @@
  * child's node, an endpoint not in effect drops the edge, and an endpoint
  * outside the chain shows only when the reader may read its memory. An
  * inherited node without `via` still reads as having none.
+ *
+ * #6898: moved down from `platform`, so that `core` serves its `Node` guarded wherever it is served. Which edges an
+ * inherited node has is the Agent side's answer, asked through the slot `memoryInheritance` (`core/needs.ts`); a server
+ * without the Agent side inherits nothing, so no node there carries the stamp.
  */
 
 import { validateListPageInput } from '../../../../../shared/lib/listPage.js';
-import { resolveInheritedEdges } from '../../../lib/effectiveSystemMemory.js';
-import type { InheritedFrom } from '../../../../core/lib/inheritedFrom.js';
-import { isMemoryReadableCached } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { batchReadEdgeOverflow, loadBatchReadEdges, markBatchInheritedEndpoint } from '../../../../core/api/graphql/schema/resolvers.nodeBatchEdges.js';
+import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
+import { inheritedEdges as resolveInheritedEdges } from '../../../lib/memoryInheritance.js';
+import { isMemoryReadableCached } from './resolvers.helpers.js';
+import type { Context } from './resolvers.helpers.js';
+import { batchReadEdgeOverflow, loadBatchReadEdges, markBatchInheritedEndpoint } from './resolvers.nodeBatchEdges.js';
 
 type Resolver = (parent: any, args?: any, ctx?: any, info?: any) => unknown;
 
@@ -51,8 +55,8 @@ async function inheritedEdges(parent: { id: string; inheritedFrom?: InheritedFro
       onLimit: batchReadEdgeOverflow,
     };
     const resolved = remaining === undefined
-      ? await resolveInheritedEdges(ctx.db, args)
-      : await resolveInheritedEdges(ctx.db, { ...args, maxResults: remaining, identityOnly: true });
+      ? await resolveInheritedEdges(ctx.db, { ...args, ends: 'whole' })
+      : await resolveInheritedEdges(ctx.db, { ...args, maxResults: remaining, ends: 'identity' });
     return resolved.map(({ edge, endpoint }) => {
       if (remaining === undefined) return direction === 'out'
         ? { ...edge, sourceId: parent.id, source: parent, targetId: endpoint.id, target: endpoint }

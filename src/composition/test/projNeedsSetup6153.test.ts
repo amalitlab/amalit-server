@@ -2,13 +2,15 @@
  * hadron-server#6887 (slice 23 of #6864): the test setup and the composition fill `proj`'s slots `matcherTickSteps`
  * and `stallTickSteps` under `team`'s name, each with `team`'s own functions as they are (`test/registerHooks.ts`,
  * `../hooks.ts`). hadron-server#6889 (slice 25) added the third slot, `stoppedAndHeld`, and hadron-server#6888 (slice
- * 24) the fourth, `alarmDoors`, and hadron-server#6891 (slice 27) the fifth, `registerAnswers`, all held here the same way.
+ * 24) the fourth, `alarmDoors`, and hadron-server#6891 (slice 27) the fifth, `registerAnswers`, all held here the same way. The file was `projNeedsSetup6887.test.ts` until
+ * hadron-server#7386: it holds five slots of #6153 now.
  *
  * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
  * loads the composition's hooks file in a fresh module graph and reads what it provided.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
+import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
 
 /** `team`'s own tick-step functions, as `team` defines them: what the slots must hold, not what a test substitutes. */
 async function teamFunctions() {
@@ -24,8 +26,6 @@ async function teamFunctions() {
   const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
   const settle = await import('../../modules/team/lib/hostOperations/settle.js');
   const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
-  const state = await import('../../modules/team/lib/stopSignals/state.js');
-  const checkPending = await import('../../modules/team/lib/tickers/checkPending.js');
   const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
   return {
     registerAnswers: { openRegisterAnswers: answerCore.openRegisterAnswers },
@@ -33,11 +33,8 @@ async function teamFunctions() {
       lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
       holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
     },
-    stoppedAndHeld: {
-      lockStopFence: state.lockStopFence, coveringSignals: state.coveringSignals, timeStoppedWorkers: state.timeStoppedWorkers,
-      liveSql: state.liveSql, pendingSessionEndSql: sessionEnd.PENDING_SESSION_END_SQL, heldWorkerSql: hostDelivery.heldWorkerSql,
-      loadLaunchable: hosts.loadLaunchable, loadPendingReasons: checkPending.loadPendingReasons, exemptPending: darkWorker.EXEMPT_PENDING,
-    },
+    // The one spelling the setup fills the slot from (`./teamStoppedAndHeld.ts`); the composition's own is compared to it.
+    stoppedAndHeld: await loadTeamStoppedAndHeld(),
     matcher: {
       sweepLostHosts: hosts.sweepLostHosts, sweepExpiredStopSignals: stopSweep.sweepExpiredStopSignals,
       contextCapTick: capSweep.contextCapTick, startDesiredWorkers: desired.startDesiredWorkers,
@@ -51,10 +48,14 @@ async function teamFunctions() {
   };
 }
 
-function expectSameMembers(record: object, teamOwn: Record<string, unknown>) {
+function expectSameMembers(record: object, teamOwn: object) {
   expect(Object.isFrozen(record)).toBe(true);
   expect(Object.keys(record).sort()).toEqual(Object.keys(teamOwn).sort());
-  for (const [member, fn] of Object.entries(teamOwn)) expect((record as Record<string, unknown>)[member], member).toBe(fn);
+  for (const [member, own] of Object.entries(teamOwn)) {
+    const held = (record as Record<string, unknown>)[member];
+    // A set is handed over as a copy of `team`'s (`exemptPending`): the same members, never the same object.
+    if (own instanceof Set) { expect(held, member).toEqual(own); expect(held, member).not.toBe(own); } else expect(held, member).toBe(own);
+  }
 }
 
 /** Every slot of `proj`, and who fills it: one map for the test setup and the composition. */

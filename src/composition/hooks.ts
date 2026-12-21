@@ -344,19 +344,26 @@ export function provideAnalyticsNeeds(): void {
   analyticsNeeds.provide('requestCountsAsActivity', 'platform', attributedRequestActivity);
 }
 
-/** `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). */
-const teamMatcherTickSteps: MatcherTickSteps = Object.freeze<MatcherTickSteps>({
+/**
+ * `team`'s steps of the matcher tick, its own functions as they are (`proj/needs.ts`). The three records of this block are
+ * built on the call, as the test setup builds them (`test/registerHooks.ts`), not at module load: a binding read at load
+ * is a snapshot, one read on the call is the file's own value.
+ */
+const teamMatcherTickSteps = (): MatcherTickSteps => Object.freeze<MatcherTickSteps>({
   sweepLostHosts, sweepExpiredStopSignals, contextCapTick, startDesiredWorkers,
 });
 /** `team`'s steps of the stall tick, its own functions as they are (`proj/needs.ts`). */
-const teamStallTickSteps: StallTickSteps = Object.freeze<StallTickSteps>({
+const teamStallTickSteps = (): StallTickSteps => Object.freeze<StallTickSteps>({
   evaluateHostDelivery, evaluateDarkWorkers, evaluateStaleSweeps, evaluateTeamDark, evaluateRelaunchStuck,
   sweepSessionEndRequests, sweepUnreportedHostOperations, sweepContextResets,
 });
-/** `team`'s answers about stopped and held workers, its own functions and values as they are (`proj/needs.ts`, #6889). */
-const teamStoppedAndHeld: StoppedAndHeld = Object.freeze<StoppedAndHeld>({
+/**
+ * `team`'s answers about stopped and held workers, its own functions and values as they are (`proj/needs.ts`, #6889).
+ * `exemptPending` is a copy: `ReadonlySet` is a type, and `team`'s own `EXEMPT_PENDING` is not for `proj` to change.
+ */
+const teamStoppedAndHeld = (): StoppedAndHeld => Object.freeze<StoppedAndHeld>({
   lockStopFence, coveringSignals, timeStoppedWorkers, liveSql, pendingSessionEndSql: PENDING_SESSION_END_SQL, heldWorkerSql,
-  loadLaunchable, loadPendingReasons, exemptPending: EXEMPT_PENDING,
+  loadLaunchable, loadPendingReasons, exemptPending: new Set(EXEMPT_PENDING),
 });
 /** What the alarm and availability doors ask of `team`, its own functions as they are (`proj/needs.ts`, #6888). */
 const teamAlarmDoors: AlarmDoors = Object.freeze<AlarmDoors>({ lockAppHostLapse, cancelLiveReset, holdForStopLease, teamHealthView });
@@ -380,9 +387,9 @@ const teamRegisterAnswers: RegisterAnswers = Object.freeze<RegisterAnswers>({ op
  * setup fills them under the same name (`test/registerHooks.ts`).
  */
 export function provideProjNeeds(): void {
-  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps);
-  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps);
-  projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld);
+  projNeeds.provide('matcherTickSteps', 'team', async () => teamMatcherTickSteps());
+  projNeeds.provide('stallTickSteps', 'team', async () => teamStallTickSteps());
+  projNeeds.provide('stoppedAndHeld', 'team', async () => teamStoppedAndHeld());
   projNeeds.provide('alarmDoors', 'team', async () => teamAlarmDoors);
   projNeeds.provide('registerAnswers', 'team', async () => teamRegisterAnswers);
   projNeeds.provide('assigneeStops', 'team', async () => teamAssigneeStops);
