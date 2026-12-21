@@ -20,7 +20,7 @@
       "matchingPaths": {}
     },
     {
-      "repo": "amalit-server",
+      "repo": "hadron-server",
       "head": "36eee4808cd04e90bdafcee6536468ea7d500116",
       "branch": "main",
       "archived": false,

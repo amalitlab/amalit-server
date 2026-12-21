@@ -360,7 +360,7 @@ async function pushMemoryToGitUnderLock(
         };
 
         await execGit([
-          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[amalit-server pushMemoryToGit]`,
+          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[hadron-server pushMemoryToGit]`,
         ], { cwd: localPath, env: gitEnv });
       }
 

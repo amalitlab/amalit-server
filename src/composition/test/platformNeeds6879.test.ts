@@ -17,7 +17,7 @@ import {
   assertRequiredNeedsFilled, NeedsNotComposedError, NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
 } from '../../shared/lib/needs.js';
 
-describe("platform's register (amalit-server#6879)", () => {
+describe("platform's register (hadron-server#6879)", () => {
   it('the composition fills runTools under its own name, and leaves no slot of the register empty', () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -76,7 +76,7 @@ describe("platform's register (amalit-server#6879)", () => {
   });
 });
 
-describe('Query.serverInfo lives in the composition (amalit-server#6879)', () => {
+describe('Query.serverInfo lives in the composition (hadron-server#6879)', () => {
   it("the composed map serves the composition's resolver, and platform's App queries no longer hold the field", () => {
     expect(resolvers.Query.serverInfo).toBe(serverInfoQueries.serverInfo);
     expect(Object.keys(appQueries)).not.toContain('serverInfo');

@@ -91,8 +91,8 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
-    { worker: sam.id, family: 'claude', worktrees: ['amalit-server/sam'] },
+    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: sam.id, family: 'claude', worktrees: ['hadron-server/sam'] },
   ] } }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });
@@ -145,12 +145,12 @@ describe('#4302: from the assignment through the emitted start args, for both li
     const orca2 = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'efgh', label: 'orca2' }, select: { id: true } });
     await joinHostForKey(db, orca2.id, 'orca2');
     await M.grantAppKeyScope({}, { id: orca2.id, scope: 'host:operate', hostId: 'orca2' }, ctx(admin.id));
-    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'codex', worktrees: ['amalit-server/kit2'] }] } }, keyCtx(orca2));
+    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'codex', worktrees: ['hadron-server/kit2'] }] } }, keyCtx(orca2));
     await setRecord(kit, CODEX);
     await assignTo(kit, { family: 'claude' });
     const [op] = await starts(kit);
     expect(op!.hostId).toBe('orca2');
-    expect(op!.args).toMatchObject({ family: 'codex', worktree: 'amalit-server/kit2' });
+    expect(op!.args).toMatchObject({ family: 'codex', worktree: 'hadron-server/kit2' });
   });
 
   it('SHORT_LIVED is unchanged: record codex, task override claude: the start carries the override, and after the bind the record reads it', async () => {

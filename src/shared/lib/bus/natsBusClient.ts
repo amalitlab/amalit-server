@@ -96,7 +96,7 @@ export class NatsBusClient implements BusClient {
     const nc = await connect({
       servers: url,
       token,
-      name: 'amalit-server',
+      name: 'hadron-server',
       // Keep retrying forever — the sweep-loop fallback covers the gap, and
       // a broker restart must not permanently sever the app (mirrors the
       // reconnect posture the embedding worker takes toward its endpoint).

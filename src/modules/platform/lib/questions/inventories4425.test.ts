@@ -24,7 +24,7 @@ it('keeps the include-history engineering listing on the question resolver path'
 });
 it('keeps the operation-key runbook inventory on the question resolver path', () => {
   const inventory = JSON.parse(read('docs/runbooks/operation-key-caller-inventory.json'));
-  const server = inventory.repositories.find((r: { repo: string }) => r.repo === 'amalit-server');
+  const server = inventory.repositories.find((r: { repo: string }) => r.repo === 'hadron-server');
   expect(server.matchingPaths[current]).toBe(1);
   expect(server.matchingPaths[former]).toBeUndefined();
   expect(Object.keys(server.matchingPaths).filter((p) => retired.test(p))).toEqual([]);

@@ -491,8 +491,8 @@ describe('#4431 §7: earlier questions', () => {
   it('a question with blocks and taskId null renders its blocking section exactly as before #4431', async () => {
     // Beckett P3 on #4644. taskId is required-nullable in the codec since #4426 (z.string().nullable()), so every
     // stored question carries taskId: null; this drives the renderer's unchanged branch with a non-empty section.
-    const q = await ask({ blocks: [{ ref: 'amalit-server#4431' }] });
-    expect(q.row.content).toContain('## What this question is blocking\n\n- amalit-server#4431\n');
+    const q = await ask({ blocks: [{ ref: 'hadron-server#4431' }] });
+    expect(q.row.content).toContain('## What this question is blocking\n\n- hadron-server#4431\n');
     expect(q.row.content).not.toContain('Blocks task');
     expect(D.state(q, {}, as(holder.id))).toBe('OPEN');
   });

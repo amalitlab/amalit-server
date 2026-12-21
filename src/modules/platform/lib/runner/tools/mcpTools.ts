@@ -102,7 +102,7 @@ function flattenContent(content: Array<Record<string, unknown>>): string {
   });
   const text = parts.join('\n');
   return text.length > MAX_FLATTENED_RESULT_LENGTH
-    ? `${text.slice(0, MAX_FLATTENED_RESULT_LENGTH)}\n[truncated by amalit-server]`
+    ? `${text.slice(0, MAX_FLATTENED_RESULT_LENGTH)}\n[truncated by hadron-server]`
     : text;
 }
 

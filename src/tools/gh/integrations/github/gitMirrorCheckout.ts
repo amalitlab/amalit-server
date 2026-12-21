@@ -418,7 +418,7 @@ export async function withMirrorCheckout(
             GIT_COMMITTER_EMAIL: `hadron@${memory.organization.urn}`,
           };
           await execGit([
-            'commit', '-m', `${commitSubject}\n\n[amalit-server]`,
+            'commit', '-m', `${commitSubject}\n\n[hadron-server]`,
           ], { cwd: localPath, env: gitEnv });
         }
 
@@ -596,7 +596,7 @@ async function isolateRetryRows(a: {
       await execGit(['add', '-A'], { cwd: a.localPath });
       const { stdout } = await execGit(['status', '--porcelain'], { cwd: a.localPath });
       if (stdout.trim()) {
-        await execGit(['commit', '-m', `${a.commitSubject}\n\n[amalit-server]`], { cwd: a.localPath, env: gitEnv });
+        await execGit(['commit', '-m', `${a.commitSubject}\n\n[hadron-server]`], { cwd: a.localPath, env: gitEnv });
         await execGit(['push', '-u', 'origin', `refs/heads/${a.branch}:refs/heads/${a.branch}`], { cwd: a.localPath });
       }
       if (a.verify && !await a.verify(repoFor([ref]))) { tree.push(ref); continue; }

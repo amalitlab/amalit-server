@@ -55,7 +55,7 @@ async function mkKey(label: string) {
 const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
 
-const START = { worktree: 'amalit-server/kit', family: 'claude' };
+const START = { worktree: 'hadron-server/kit', family: 'claude' };
 const issueStart = (args: Record<string, unknown> = START, c = ctx(manager.id), worker = kit.id) =>
   M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker, type: 'worker.start', args } }, c);
 const collect = async (): Promise<Array<{ id: string; type: string; launchGrant: string | null }>> =>
@@ -94,7 +94,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, {
-    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
   }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });
@@ -143,8 +143,8 @@ describe('a manager starts a held worker (cor:agt:070:05; Holger #10774: with or
   it('S4 (070:05): only whoever manages the App starts a worker; the start needs a held, idle worker in a registered worktree', async () => {
     expect(await code(issueStart(START, ctx(holder.id)))).toBe('HOST_OPERATION_NOT_PERMITTED');
     expect(await code(asWorker(ada, () => issueStart(START, ctx(other.id))))).toBe('HOST_OPERATION_NOT_PERMITTED');
-    expect(await code(issueStart({ worktree: 'amalit-server/elsewhere', family: 'claude' }))).toBe('BAD_HOST_OPERATION_ARGS');
-    expect(await code(issueStart({ worktree: 'amalit-server/kit', family: 'codex' }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await code(issueStart({ worktree: 'hadron-server/elsewhere', family: 'claude' }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await code(issueStart({ worktree: 'hadron-server/kit', family: 'codex' }))).toBe('BAD_HOST_OPERATION_ARGS');
     expect(await code(issueStart({ ...START, taskId: 'nosuchtask' }))).toBe('BAD_HOST_OPERATION_ARGS');
     expect(await code(issueStart(START, ctx(manager.id), ada.id))).toBe('HOST_NOT_FOUND');
     await issueStart();
@@ -240,7 +240,7 @@ describe('the grant (Holger\'s ruling A, Rook #10734)', () => {
 
   it('#1928: a re-collection while the grant is live leaves the start out, and the grant stays redeemable', async () => {
     const { opId, grant } = await collectedStart();
-    const other = await M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit-2', label: 'kit-2' } } }, ctx(manager.id));
+    const other = await M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit-2', label: 'kit-2' } } }, ctx(manager.id));
     const again = await collect();
     expect(again.map((o) => o.id)).not.toContain(opId);
     // No starvation: the host's other unreported operations are still delivered on every collect.
@@ -252,7 +252,7 @@ describe('the grant (Holger\'s ruling A, Rook #10734)', () => {
 
   it('#1928 (Diego P2): a withheld start never takes a page slot: with first:1 the later operation is delivered on every collect', async () => {
     const { opId, grant } = await collectedStart();
-    const later = await M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit-3', label: 'kit-3' } } }, ctx(manager.id));
+    const later = await M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit-3', label: 'kit-3' } } }, ctx(manager.id));
     const one = () => M.collectHostOperations({}, { appRef: app.id, first: 1 }, keyCtx(orca1)) as Promise<Array<{ id: string }>>;
     for (let i = 0; i < 3; i += 1) expect((await one()).map((o) => o.id)).toEqual([later.id]);
     expect((await redeem(holder.id, grant)).launchOperationId).toBe(opId);
@@ -542,7 +542,7 @@ describe('the platform starts an assigned worker with no live session (cor:agt:0
     await M.assignAgentTask({}, { taskRef: t.id, assignee: { worker: kit.id } }, ctx(manager.id));
     const [op] = await db.hostOperation.findMany();
     expect(op).toMatchObject({ type: 'worker.start', hostId: 'orca1', issuedBy: 'platform', workerId: kit.id });
-    expect(op!.args).toEqual({ workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude', taskId: t.id });
+    expect(op!.args).toEqual({ workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude', taskId: t.id });
     const [got] = await collect();
     const s = await redeem(holder.id, got!.launchGrant!);
     expect(s).toMatchObject({ launchIssuedBy: 'platform', launchTaskId: t.id });

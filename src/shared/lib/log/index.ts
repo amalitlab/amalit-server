@@ -76,7 +76,7 @@ const destination: DestinationStream = { write: (line: string) => { (redirected 
 export const log: Logger = pino(
   {
     level: configuredLevel.level,
-    base: { service: 'amalit-server', release: process.env.SENTRY_RELEASE || 'unknown' },
+    base: { service: 'hadron-server', release: process.env.SENTRY_RELEASE || 'unknown' },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
     redact: { paths: redactPaths(), censor: '[redacted]' },

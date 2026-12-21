@@ -31,7 +31,7 @@ import * as hostKey from '../../modules/team/lib/hostOperations/hostKey.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
 
-describe("platform's slot hostKeys (amalit-server#6884)", () => {
+describe("platform's slot hostKeys (hadron-server#6884)", () => {
   it("the composition fills it under team's name with team's own three functions, frozen", async () => {
     const restore = platformNeeds.clearForTests();
     try {

@@ -59,7 +59,7 @@ const keyAuth = (k: { id: string }): AuthContext => ({ appId: app.id, appKeyId: 
 /** Kit's session, started by the manager through orca1 and bound with the holder's token: a host-launched session. */
 async function launchedSession(): Promise<{ id: string; opId: string }> {
   const op = await M.issueHostOperation({}, {
-    input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worker.start', args: { worktree: 'amalit-server/kit', family: 'claude' } },
+    input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worker.start', args: { worktree: 'hadron-server/kit', family: 'claude' } },
   }, ctx(manager.id));
   const [got] = ((await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1))) as Array<{ id: string; launchGrant: string }>)
     .filter((o) => o.id === op.id);
@@ -107,7 +107,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, {
-    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
   }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });

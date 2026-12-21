@@ -42,7 +42,7 @@ describe('R3: the middleware carries BILLING', () => {
     const token = await new SignJWT({ sub: billingUser, githubUsername: 'r3-bill', githubId: 50_129, roles: [] })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
-      .setIssuer('amalit-server')
+      .setIssuer('hadron-server')
       .setAudience('hadron')
       .setExpirationTime('1h')
       .sign(new TextEncoder().encode(process.env.JWT_SECRET!));

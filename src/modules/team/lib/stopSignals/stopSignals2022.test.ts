@@ -644,7 +644,7 @@ describe('fix head of #2166 cycle 2 (Ralion §10)', () => {
   });
 
   it('P3: a stop set between an assignment\'s commit and its launch starts nothing; without it the worker is started', async () => {
-    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [{ worker: ada.id, family: 'claude' }, { worker: dan.id, family: 'claude', worktrees: ['amalit-server/dan'] }] } }, keyCtx(orca1));
+    await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [{ worker: ada.id, family: 'claude' }, { worker: dan.id, family: 'claude', worktrees: ['hadron-server/dan'] }] } }, keyCtx(orca1));
     const assigned = () => db.agentTask.create({ data: { appId: app.id, title: 'Launch', ownerUserId: max.id, assigneeWorkerId: dan.id, assignedAt: new Date() }, select: { id: true } });
     const t1 = await assigned();
     const s = await set(ctx(max.id), { level: 'PAUSE_DISPATCH', scope: 'WORKER', worker: 'Dan' });

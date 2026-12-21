@@ -52,7 +52,7 @@ afterEach(async () => {
   await db.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${ATTEMPTS}`);
 });
 
-describe('amalit-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', () => {
+describe('hadron-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', () => {
   it('a real lock cycle with a leftover reader: the cleanup is rolled back, the reader finishes, and the same transaction then runs', async () => {
     // Which of the two Postgres fails is decided by whose deadlock check runs first: the one that began to wait
     // first, here the cleanup, as long as the reader asks for its second lock within `deadlock_timeout` (1 s). If a

@@ -54,7 +54,7 @@ beforeEach(async () => {
   }
 });
 
-describe('createMemory personal/private arm: reusing an org-owned URN takes memory.create (amalit-server-private#47)', () => {
+describe('createMemory personal/private arm: reusing an org-owned URN takes memory.create (hadron-server-private#47)', () => {
   for (const who of ['reader', 'contributor'] as const) {
     for (const cls of ['personal', 'private'] as const) {
       it(`a ${who} creating a ${cls} memory is refused and the soft-deleted org memory survives`, async () => {

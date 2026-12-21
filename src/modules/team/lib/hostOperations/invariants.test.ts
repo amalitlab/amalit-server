@@ -27,7 +27,7 @@ const op = (data: Record<string, unknown> = {}) =>
   db.hostOperation.create({
     data: {
       id: generateId(), appId: app.id, hostId: 'orca1', type: 'worktree.create', workerId: kit.id,
-      args: { workerId: kit.id, repo: 'amalit-server', baseBranch: 'main', branchName: 'kit/x', label: 'kit-x' },
+      args: { workerId: kit.id, repo: 'hadron-server', baseBranch: 'main', branchName: 'kit/x', label: 'kit-x' },
       issuedBy: 'user', issuedByUserId: user.id,
       ...data,
     } as any,
@@ -183,11 +183,11 @@ describe('cor:agt:070:03 — the closed set, with exactly its typed arguments', 
   it('each of the six types with its own arguments is accepted', async () => {
     await expect(op()).resolves.toBeTruthy();
     // #1883: a start records the hold that authorized it (prisma/host-launch-invariants.sql).
-    await expect(op({ type: 'worker.start', args: { workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude', taskId: 't1' }, holdUserId: user.id })).resolves.toBeTruthy();
+    await expect(op({ type: 'worker.start', args: { workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude', taskId: 't1' }, holdUserId: user.id })).resolves.toBeTruthy();
     await db.session.create({ data: { id: 's1', workerId: kit.id, appId: app.id, userId: user.id } });
     await expect(op({ type: 'worker.deliver', args: { workerId: kit.id, sessionId: 's1', eventId: 'e1' } })).resolves.toBeTruthy();
     await expect(op({ type: 'worker.end', args: { workerId: kit.id, sessionId: 's1' } })).resolves.toBeTruthy();
-    await expect(op({ type: 'worktree.remove', args: { workerId: kit.id, worktree: 'amalit-server/kit' } })).resolves.toBeTruthy();
+    await expect(op({ type: 'worktree.remove', args: { workerId: kit.id, worktree: 'hadron-server/kit' } })).resolves.toBeTruthy();
     // #2162 (cor:agt:050:27): the reset, with exactly its ids.
     await expect(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1', resetId: 'r1' } })).resolves.toBeTruthy();
     await expectCheck(op({ type: 'worker.reset-context', args: { workerId: kit.id, sessionId: 's1', taskId: 't1' } }));
@@ -218,7 +218,7 @@ describe('cor:agt:070:03 — the closed set, with exactly its typed arguments', 
     expect(t('worktree.create', { workerId: 'w1', repo: '-r', baseBranch: 'main', branchName: 'b', label: 'l' })).toBe('BAD_HOST_OPERATION_ARGS');
     expect(t('worktree.remove', { workerId: 'w1', worktree: 'w', extra: 'x' })).toBe('BAD_HOST_OPERATION_ARGS');
     expect(t('worker.end', { workerId: 'w1' })).toBe('BAD_HOST_OPERATION_ARGS');
-    for (const ok of ['main', 'kit/1709-x', 'amalit-server/kit', 'v1.2.3', 'a@b+c']) expect(isHostToken(ok)).toBe(true);
+    for (const ok of ['main', 'kit/1709-x', 'hadron-server/kit', 'v1.2.3', 'a@b+c']) expect(isHostToken(ok)).toBe(true);
     for (const bad of ['-x', '.x', '/x', 'a/', 'a..b', 'a//b', 'a b', 'a;b', 'a$b', 'a`b', '', 'x'.repeat(257)]) expect(isHostToken(bad)).toBe(false);
   });
 
@@ -284,7 +284,7 @@ describe('the shapes #1709 adds to existing tables', () => {
     await expect(db.hostRegistrationWorker.create({ data: { registrationId: r.id, workerId: kit.id, family: 'claude', worktrees: ['-rf'] } })).rejects.toThrow(/chk_host_registration_workers_worktrees/);
     await expect(db.hostRegistrationWorker.create({ data: { registrationId: r.id, workerId: kit.id, family: 'claude', worktrees: Array.from({ length: 33 }, (_, i) => `w${i}`) } }))
       .rejects.toThrow(/chk_host_registration_workers_worktrees/);
-    await expect(db.hostRegistrationWorker.create({ data: { registrationId: r.id, workerId: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] } })).resolves.toBeTruthy();
+    await expect(db.hostRegistrationWorker.create({ data: { registrationId: r.id, workerId: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] } })).resolves.toBeTruthy();
   });
 
   it('a host\'s availability mark names its host and is only out of tokens or host down', async () => {

@@ -43,7 +43,7 @@ async function registerOrca2() {
   await joinHostForKey(db, k.id, 'orca2');
   await M.grantAppKeyScope({}, { id: k.id, scope: 'host:operate', hostId: 'orca2' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit2'] },
+    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit2'] },
   ] } }, keyCtx(k));
 }
 
@@ -58,7 +58,7 @@ async function failedStart(minutesAgo: number) {
   await db.hostOperation.create({
     data: {
       id: generateId(), appId: app.id, hostId: 'orca1', type: 'worker.start', workerId: kit.id,
-      args: { workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude' },
+      args: { workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude' },
       status: 'failed', issuedBy: 'platform', issuedAt: at, collectedAt: at, finishedAt: at, failureReason: 'launcher exited 1',
       holdUserId: bo.id,
     },
@@ -87,8 +87,8 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
-    { worker: sam.id, family: 'claude', worktrees: ['amalit-server/sam'] },
+    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: sam.id, family: 'claude', worktrees: ['hadron-server/sam'] },
   ] } }, keyCtx(orca1));
   await declareAllStopLanes(db, app.id);
   await sweep('APPLY');
@@ -101,7 +101,7 @@ describe('#4231: a long-lived worker that should run and has no session is start
     expect(ops, 'the sweep did not start a long-lived worker that should run').toHaveLength(1);
     expect(ops[0]).toMatchObject({ hostId: 'orca1', issuedBy: 'platform', issuedReason: 'DESIRED_RUNNING', status: 'issued', holdUserId: bo.id });
     // #4267 HOST control: under `host` the start carries no launcher profile and no lifecycle.
-    expect(ops[0]!.args).toEqual({ workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude' });
+    expect(ops[0]!.args).toEqual({ workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude' });
   });
 
   it('at most one start per loop, and none while one is in flight', async () => {
@@ -144,7 +144,7 @@ describe('#4231: one host failing does not stop the pass (#4257 blind F1, F2)', 
     await joinHostForKey(db, k.id, 'orca9');
     await M.grantAppKeyScope({}, { id: k.id, scope: 'host:operate', hostId: 'orca9' }, ctx(admin.id));
     await M.registerHost({}, { input: { appRef: app2.id, label: 'Orca 9', pollIntervalSeconds: 600, workers: [
-      { worker: kai.id, family: 'claude', worktrees: ['amalit-server/kai'] },
+      { worker: kai.id, family: 'claude', worktrees: ['hadron-server/kai'] },
     ] } }, { db, appId: app2.id, appKeyId: k.id, roles: [] } as Context);
     await declareAllStopLanes(db, app2.id);
     await M.setAppSweepMode({}, { appRef: app2.id, mode: 'APPLY' }, ctx(admin.id));
@@ -174,7 +174,7 @@ describe('#4231: one host failing does not stop the pass (#4257 blind F1, F2)', 
     await tick();
     const ops = await starts();
     expect(ops, 'a lapsed first host stopped the start').toHaveLength(1);
-    expect(ops[0]).toMatchObject({ hostId: 'orca2', args: { worktree: 'amalit-server/kit2' } });
+    expect(ops[0]).toMatchObject({ hostId: 'orca2', args: { worktree: 'hadron-server/kit2' } });
   });
 });
 
@@ -184,18 +184,18 @@ describe('#4231 under hostSetupSource SERVER: only through a live host the worke
   const server = () => M.setHostSetupSource({}, { appRef: app.id, source: 'SERVER' }, ctx(admin.id));
 
   it('assigned to orca1, whose registration lists the workdir: started there, in the assigned workdir', async () => {
-    await assign('Kit', 'orca1', 'amalit-server/kit');
+    await assign('Kit', 'orca1', 'hadron-server/kit');
     await server();
     await tick();
     const ops = await starts();
     expect(ops).toHaveLength(1);
     expect(ops[0]).toMatchObject({ hostId: 'orca1', issuedReason: 'DESIRED_RUNNING' });
-    expect(ops[0]!.args).toMatchObject({ worktree: 'amalit-server/kit' });
+    expect(ops[0]!.args).toMatchObject({ worktree: 'hadron-server/kit' });
   });
 
   it('#4267: the start carries the assignment\'s launcher profile and the Agent\'s lifecycle, as the other start paths do', async () => {
     await M.assignHostWorker({}, { input: {
-      appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude',
+      appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude',
       model: 'claude-opus-5-5', effort: 'high', accountProfile: 'worker',
     } }, ctx(admin.id));
     await server();
@@ -203,7 +203,7 @@ describe('#4231 under hostSetupSource SERVER: only through a live host the worke
     const ops = await starts();
     expect(ops).toHaveLength(1);
     expect(ops[0]!.args, 'a desired-state start under SERVER dropped the launcher profile or the lifecycle').toEqual({
-      workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude',
+      workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude',
       model: 'claude-opus-5-5', effort: 'high', accountProfile: 'worker', lifecycle: 'LONG_LIVED',
     });
   });
@@ -217,7 +217,7 @@ describe('#4231 under hostSetupSource SERVER: only through a live host the worke
   it('assigned to a host with no live registration: not started', async () => {
     // #5259: a host joined to the App (its record), that never registered.
     await ensureAgentTeamHost(db, app.id, 'orca3');
-    await assign('Kit', 'orca3', 'amalit-server/kit');
+    await assign('Kit', 'orca3', 'hadron-server/kit');
     await server();
     await tick();
     expect(await starts()).toHaveLength(0);

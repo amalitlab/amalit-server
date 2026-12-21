@@ -315,7 +315,7 @@ async function readCapped(res: Response): Promise<string> {
 /** Names this server to the site it reads, with the portal as the contact link where one is configured (#7110). */
 function importUserAgent(): string {
   const portal = getPortalBaseUrl();
-  return `amalit-server-import/1.0${portal ? ` (+${portal})` : ''}`;
+  return `hadron-server-import/1.0${portal ? ` (+${portal})` : ''}`;
 }
 
 /**

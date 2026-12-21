@@ -15,17 +15,18 @@
 //
 // What it changes (outside the protected spans below):
 //   - the product name "Hadron" as a word, everywhere (prose, comments, SDL and tool descriptions, messages, templates);
-//   - "hadron-server" as this product's name → "amalit-server" (URLs are protected: the repo rename is a later step);
 //   - code names with Hadron or hadron in them (`HadronMcpServer`, `hadronSession`, `hadronCreateNode`, …), in code
 //     and in the strings that name them, so a rename and the strings that quote it stay in step;
-//   - the lowercase word "hadron" inside comments and Markdown prose (strings keep it: later steps judge each one);
+//   - the lowercase words "hadron" and "hadron-server" inside comments and Markdown prose (strings keep them: a string
+//     can be a contract, such as the JWT issuer, so later steps judge each one; data files are skipped for that reason);
 //   - the tracked paths that carry one of those names (`hadronMcpServer.ts`, …).
 //
 // What it leaves, each for its own later step (PROTECT below): URNs and hadronmemory.com (the `ama:` scheme and the
 // us.amalit.ai org root), `hadron_*` names (MCP tools and database objects), `HADRON_*` environment variables,
 // `X-Hadron-*` headers and the `_hadron_csrf` cookie, signature and grant domain tags, every URL, package scopes,
 // other repositories' names, the `.hadron/` sync folder, the Prisma model `HadronServer` and its `hadronServerId`
-// fields (a schema change), and prisma/migrations/ (applied migrations are never edited).
+// fields (a schema change), prisma/migrations/ (applied migrations are never edited) and
+// the other prisma/*.sql files (their function bodies must equal the migrations': a new migration changes both).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
@@ -36,10 +37,12 @@ const mode = process.argv.includes('--check') ? 'check' : process.argv.includes(
 /** Paths never touched: applied migrations, lock files, the sync folder of another tool, IDE files, this script. */
 const SKIP_PATH = [
   /^prisma\/migrations\//,
+  /^prisma\/.*\.sql$/, // function bodies must equal the applied migrations' (the Migration Replay check); the database step's
   /(^|\/)pnpm-lock\.yaml$/,
   /^\.hadron\//,
   /^\.hadron-controller\.yaml$/,
   /^\.idea\//,
+  /\.(json|tsv|csv)$/, // data: stored contracts, recorded output, fixtures whose copies in other repos match byte for byte
   /^scripts\/rename\//,
 ];
 
@@ -63,6 +66,7 @@ const PROTECT = [
   /[A-Za-z0-9_.]*hadron_[A-Za-z0-9_]*/g, //                 MCP tools and database objects (hadron_read_node, hadron_test, …)
   /\bHADRON_[A-Z0-9_]*/g, //                                environment variables (AMALIT_* with fallback: later step)
   /\b[Xx]-[Hh]adron[\w-]*/g, //                             headers
+  /\bhadronCli\b/g, //                                       a key in every host's stored router config (#7469)
   /_hadron_csrf\w*/g, //                                    the cookie
   /\bhadron-[\w-]*(?:signature|terms|selection)[\w-]*/g, // signature and grant domain tags (dual verify: later step)
   /\bhadron-grant[\w-]*/g, //                               grant tags
@@ -83,12 +87,18 @@ const ALWAYS = [
   [/(?<=[a-z0-9])Hadron(?=[A-Z0-9])/g, 'Amalit'], // noHadronCliHint7381 → noAmalitCliHint7381
   [/\bHadron\b/g, 'Amalit'], //                the product name
   [/\bhadron(?=[A-Z])/g, 'amalit'], //         hadronCreateNode → amalitCreateNode
-  [/\bhadron-server\b/g, 'amalit-server'], //  this product's name in text
   [/\bHADRON\b/g, 'AMALIT'], //                the name in capitals (banners, log tags)
 ];
 
-/** The lowercase word, changed only in comments and prose. */
-const PROSE_ONLY = [[/(?<![`\w./:@-])hadron(?![\w`./-])/g, 'amalit']]; // not inside `code`, paths or names
+/**
+ * Lowercase names, changed only in comments and prose. A string that holds one can be a contract that only looks like
+ * text: the JWT issuer, the `[hadron-server]` commit marker, the `Merge hadron-server#N` task titles the merge train
+ * matches, the telemetry service name. Each of those is a later step's own decision.
+ */
+const PROSE_ONLY = [
+  [/\bhadron-server\b/g, 'amalit-server'],
+  [/(?<![`\w./:@-])hadron(?![\w`./-])/g, 'amalit'], // not inside `code`, paths or names
+];
 
 /** Apply `rules` to `text` outside the protected spans. */
 function rewrite(text, rules) {

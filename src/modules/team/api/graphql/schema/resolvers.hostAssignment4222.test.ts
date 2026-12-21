@@ -62,7 +62,7 @@ async function mkKey(appId: string, label: string) {
 const keyCtx = (k: { id: string }, appId = app.id): Context => ({ db, appId, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
 
-const KIT = { hostId: 'orca1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude', model: 'fable-5.2' };
+const KIT = { hostId: 'orca1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude', model: 'fable-5.2' };
 const assign = (input: Record<string, unknown> = {}, c: Context = ctx(manager.id)) =>
   M.assignHostWorker({}, { input: { appRef: app.id, ...KIT, ...input } }, c);
 const unassign = (input: Record<string, unknown> = {}, c: Context = ctx(manager.id)) =>
@@ -94,7 +94,7 @@ async function untilWaiting(probe: Client, a: { pid?: number; setupOf?: string }
   throw new Error('no backend ever waited for the lock');
 }
 const insertAssignmentSql = `INSERT INTO host_worker_assignments (id, app_id, host_id, worker_id, workdir, family, created_by_user_id)
-  VALUES ($1, $2, 'orca1', $3, 'amalit-server/kit', 'claude', $4)`;
+  VALUES ($1, $2, 'orca1', $3, 'hadron-server/kit', 'claude', $4)`;
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -143,7 +143,7 @@ describe('the invariants file', () => {
   });
 
   it('the database refuses a workdir or family that is not a token, and an unknown setup source', async () => {
-    const base = { id: generateId(), appId: app.id, hostId: 'orca1', workerId: kit.id, workdir: 'amalit-server/kit', family: 'claude', createdByUserId: manager.id };
+    const base = { id: generateId(), appId: app.id, hostId: 'orca1', workerId: kit.id, workdir: 'hadron-server/kit', family: 'claude', createdByUserId: manager.id };
     await expect(db.hostWorkerAssignment.create({ data: { ...base, workdir: '../etc' } })).rejects.toThrow();
     await expect(db.hostWorkerAssignment.create({ data: { ...base, workdir: '-rf' } })).rejects.toThrow();
     await expect(db.hostWorkerAssignment.create({ data: { ...base, family: 'Claude Code' } })).rejects.toThrow();
@@ -155,7 +155,7 @@ describe('the invariants file', () => {
   });
 
   it("the database keeps an assigned worker in its App: moving it is refused until its assignments are removed (#4241 P2-2)", async () => {
-    await db.hostWorkerAssignment.create({ data: { id: generateId(), appId: app.id, hostId: 'orca1', workerId: kit.id, workdir: 'amalit-server/kit', family: 'claude', createdByUserId: manager.id } });
+    await db.hostWorkerAssignment.create({ data: { id: generateId(), appId: app.id, hostId: 'orca1', workerId: kit.id, workdir: 'hadron-server/kit', family: 'claude', createdByUserId: manager.id } });
     await expect(db.$executeRaw`UPDATE workers SET app_id = ${otherApp.id} WHERE id = ${kit.id}`).rejects.toThrow(/host_worker_assignments_worker_app_fkey/);
     expect((await db.worker.findUniqueOrThrow({ where: { id: kit.id } })).appId).toBe(app.id);
     // A worker with no assignment moves as before.
@@ -168,8 +168,8 @@ describe('the invariants file', () => {
 describe('assignHostWorker: whoever manages the App states what a host runs', () => {
   it('a manager assigns Kit to orca1 with its workdir, family and model', async () => {
     const a = await assign();
-    expect(a).toMatchObject({ hostId: 'orca1', workerId: kit.id, workdir: 'amalit-server/kit', family: 'claude', model: 'fable-5.2' });
-    expect(rows(await setup(ctx(manager.id)))).toEqual([['orca1', kit.id, 'amalit-server/kit', 'claude', 'fable-5.2']]);
+    expect(a).toMatchObject({ hostId: 'orca1', workerId: kit.id, workdir: 'hadron-server/kit', family: 'claude', model: 'fable-5.2' });
+    expect(rows(await setup(ctx(manager.id)))).toEqual([['orca1', kit.id, 'hadron-server/kit', 'claude', 'fable-5.2']]);
     const row = await db.hostWorkerAssignment.findFirstOrThrow({ where: { appId: app.id } });
     expect(row.createdByUserId).toBe(manager.id);
     expect([row.effort, row.accountProfile]).toEqual([null, null]); // #4230's profile fields, unset here
@@ -201,7 +201,7 @@ describe('assignHostWorker: whoever manages the App states what a host runs', ()
   it('an existing assignment is refused HOST_ASSIGNMENT_EXISTS unless replace is set; replace updates it in place', async () => {
     const first = await assign();
     expect(await code(assign({ workdir: 'elsewhere' }))).toBe('HOST_ASSIGNMENT_EXISTS');
-    expect(rows(await setup(ctx(manager.id)))[0]![2]).toBe('amalit-server/kit');
+    expect(rows(await setup(ctx(manager.id)))[0]![2]).toBe('hadron-server/kit');
     const again = await assign({ workdir: 'hadron-cli/kit', family: 'codex', model: 'gpt-x', replace: true });
     expect(again).toMatchObject({ id: first.id, workdir: 'hadron-cli/kit', family: 'codex', model: 'gpt-x' });
     expect(await db.hostWorkerAssignment.count()).toBe(1);
@@ -263,7 +263,7 @@ describe('assignHostWorker: whoever manages the App states what a host runs', ()
 describe('hostSetup: who reads what a host runs', () => {
   beforeEach(async () => {
     await assign();
-    await assign({ hostId: 'orca2', worker: 'Ada', workdir: 'amalit-server/ada', family: 'codex', model: null });
+    await assign({ hostId: 'orca2', worker: 'Ada', workdir: 'hadron-server/ada', family: 'codex', model: null });
   });
 
   it('a participant and a non-host App key read every host; hostId narrows it', async () => {
@@ -315,8 +315,8 @@ describe('setHostSetupSource: the App opts in', () => {
 
 describe('registerHost is checked against the assignments once the App opts in', () => {
   const both = () => [
-    { worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] },
-    { worker: 'Ada', family: 'claude', worktrees: ['amalit-server/ada'] },
+    { worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: 'Ada', family: 'claude', worktrees: ['hadron-server/ada'] },
   ];
 
   it('HOST (the default): the host states what it runs, exactly as before', async () => {
@@ -340,7 +340,7 @@ describe('registerHost is checked against the assignments once the App opts in',
 
   it('SERVER: an assignment to another host, a retired worker, a foreign worker and an unknown ref all read not assigned', async () => {
     await assign({ hostId: 'orca2' });
-    await assign({ worker: 'Ada', workdir: 'amalit-server/ada' });
+    await assign({ worker: 'Ada', workdir: 'hadron-server/ada' });
     await db.worker.update({ where: { id: ada.id }, data: { retiredAt: new Date() } });
     await setSource('SERVER');
     const r = await register(orca1, [...both(), { worker: zed.id, family: 'claude' }, { worker: 'Nobody', family: 'claude' }]);
@@ -376,14 +376,14 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
 
   it('HOST (the default): the first worktree and the family the host registered', async () => {
     await assign({ workdir: 'hadron-cli/kit', family: 'codex' });
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
-    expect((await task())!.args).toMatchObject({ worktree: 'amalit-server/kit', family: 'claude' });
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
+    expect((await task())!.args).toMatchObject({ worktree: 'hadron-server/kit', family: 'claude' });
   });
 
   it('SERVER: the assigned workdir and family, whatever order or family the host stated', async () => {
     await assign({ workdir: 'hadron-cli/kit', family: 'codex' });
     await setSource('SERVER');
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
     const op = await task();
     expect(op).toMatchObject({ hostId: 'orca1', issuedBy: 'platform' });
     expect(op!.args).toMatchObject({ worktree: 'hadron-cli/kit', family: 'codex' });
@@ -395,7 +395,7 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
   it('#5249 SERVER: a start for a family with no built-in launcher carries it', async () => {
     await assign({ workdir: 'hadron-cli/kit', family: 'deepseek' });
     await setSource('SERVER');
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
     const op = await task();
     expect(op).toMatchObject({ hostId: 'orca1', issuedBy: 'platform' });
     expect(op!.args).toMatchObject({ worktree: 'hadron-cli/kit', family: 'deepseek' });
@@ -404,14 +404,14 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
   it('#5249: a start the host reports failed is not issued again, by a matcher pass or a fresh registration', async () => {
     await assign({ workdir: 'hadron-cli/kit', family: 'deepseek' });
     await setSource('SERVER');
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
     const op = await task();
     expect(op!.args).toMatchObject({ family: 'deepseek' });
     await M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1));
     await M.reportHostOperation({}, { input: { appRef: app.id, id: op!.id, outcome: 'FAILED', failureReason: 'no launcher for family deepseek' } }, keyCtx(orca1));
     expect((await db.hostOperation.findUniqueOrThrow({ where: { id: op!.id } })).status).toBe('failed');
     await taskMatcherTick(db, new Date());
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
     await taskMatcherTick(db, new Date());
     expect(await db.hostOperation.count({ where: { workerId: kit.id, type: 'worker.start' } })).toBe(1);
     // Positive control: the worker is still startable for this deepseek assignment, so the count of one above is not
@@ -423,7 +423,7 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
   });
 
   it('SERVER: no assignment issues nothing and the task waits', async () => {
-    await hostLists(['amalit-server/kit']); // registered while the App was still HOST
+    await hostLists(['hadron-server/kit']); // registered while the App was still HOST
     await setSource('SERVER');
     expect(await task()).toBeNull();
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).size).toBe(0);
@@ -432,17 +432,17 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
   it('SERVER: a workdir the host did not confirm issues nothing', async () => {
     await assign({ workdir: 'hadron-cli/kit' });
     await setSource('SERVER');
-    await hostLists(['amalit-server/kit']);
+    await hostLists(['hadron-server/kit']);
     expect(await task()).toBeNull();
   });
 
   it("SERVER: a manager's own start is held to the assigned workdir and family", async () => {
     await assign({ workdir: 'hadron-cli/kit', family: 'codex' });
     await setSource('SERVER');
-    await hostLists(['amalit-server/kit', 'hadron-cli/kit']);
+    await hostLists(['hadron-server/kit', 'hadron-cli/kit']);
     const start = (args: Record<string, unknown>) =>
       M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worker.start', args } }, ctx(manager.id));
-    expect(await code(start({ worktree: 'amalit-server/kit', family: 'codex' }))).toBe('BAD_HOST_OPERATION_ARGS');
+    expect(await code(start({ worktree: 'hadron-server/kit', family: 'codex' }))).toBe('BAD_HOST_OPERATION_ARGS');
     expect(await code(start({ worktree: 'hadron-cli/kit', family: 'claude' }))).toBe('BAD_HOST_OPERATION_ARGS');
     expect((await start({ worktree: 'hadron-cli/kit', family: 'codex' })).args).toMatchObject({ worktree: 'hadron-cli/kit', family: 'codex' });
   });
@@ -450,7 +450,7 @@ describe('a start uses the assignment (cor:agt:070:08 unchanged: with none, noth
 
 describe('lock order: a start takes the host-setup lock before the registration rows, as registerHost does', () => {
   it('a start queued behind a setup writer holds no registration row (#4241 blind review, Diego P2-1)', async () => {
-    await register(orca1, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(orca1, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     const writer = await pgClient();
     const registration = await pgClient();
     try {
@@ -488,7 +488,7 @@ describe('lock order: a start takes the host-setup lock before the registration 
       await writer.query('BEGIN');
       await writer.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`host-setup:${app.id}`]);
       let registered = false;
-      const reg = register(orca1, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]).then((r: unknown) => {
+      const reg = register(orca1, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]).then((r: unknown) => {
         registered = true;
         return r;
       });

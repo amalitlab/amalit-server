@@ -71,7 +71,7 @@ const host = (hostId: string, c: Context) => Q.agentTeamHost({}, { appRef: app.i
 const keyIdOf = async (rawKey: string) => (await db.appKey.findUniqueOrThrow({ where: { keyHash: hashAppKey(rawKey) }, select: { id: true } })).id;
 /** A worker.start of Kit on `hostId`, with the hold that authorized it (chk_host_operations_hold). */
 const startOp = (hostId: string, over: Record<string, unknown> = {}) => db.hostOperation.create({ data: {
-  id: generateId(), appId: app.id, hostId, type: 'worker.start', args: { workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude' },
+  id: generateId(), appId: app.id, hostId, type: 'worker.start', args: { workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude' },
   workerId: kit.id, issuedBy: 'platform', holdUserId: holder.id, holdAt: new Date(), ...over,
 } });
 /** A session of Kit launched on `hostId` by a start that succeeded (chk_sessions_launch names all three launch columns). */
@@ -338,8 +338,8 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('revokes the host\'s keys, removes its assignments and ends its registration (host.lost), in one act', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'mac1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude' } }, ctx(manager.id));
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'mac1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude' } }, ctx(manager.id));
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await remove({ hostId: 'mac1' });
     expect((await db.appKey.findUniqueOrThrow({ where: { id: keyId } })).revokedAt).not.toBeNull();
     expect(await db.hostWorkerAssignment.count({ where: { hostId: 'mac1' } })).toBe(0);
@@ -351,7 +351,7 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('A7: a task assigned to the host\'s worker right after the removal issues no worker.start to it', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await remove({ hostId: 'mac1' });
     // Each reader of launchability on its own: the matcher's (loadLaunchable) and the start's (liveRegistrationsFor).
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).size).toBe(0);
@@ -361,21 +361,21 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('positive control for A7: before the removal the same worker is launchable through the host', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).get(kit.id)).toEqual(['claude']);
   });
 
   it('a removed host that joins again and registers with its new key is live and launchable again (registerHost clears lost_at)', async () => {
     const first = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(first, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(first, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await remove({ hostId: 'mac1' });
     // The removal ended the registration, so the clear below is the re-registration's.
     expect((await db.hostRegistration.findFirstOrThrow({ where: { hostId: 'mac1' } })).lostAt).not.toBeNull();
     const again = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
     // The removal revoked the old key and removed the assignment, so the rejoined host is assigned and registers afresh.
-    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'mac1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude' } }, ctx(manager.id));
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'mac1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude' } }, ctx(manager.id));
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).size).toBe(0);
-    await register(again, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(again, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     expect((await db.hostRegistration.findFirstOrThrow({ where: { hostId: 'mac1' } })).lostAt).toBeNull();
     expect(await db.hostRegistration.count({ where: { hostId: 'mac1' } })).toBe(1);
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).get(kit.id)).toEqual(['claude']);
@@ -383,20 +383,20 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('a host that lapsed and registers again with the same key is live again, with no join (the clear is registerHost\'s, not the join\'s)', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     const later = new Date(Date.now() + 365 * 86_400_000);
     expect(await sweepLostHosts(db, later)).toBe(1);
     expect((await db.hostRegistration.findFirstOrThrow({ where: { hostId: 'mac1' } })).lostAt).not.toBeNull();
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     expect((await db.hostRegistration.findFirstOrThrow({ where: { hostId: 'mac1' } })).lostAt).toBeNull();
     expect((await loadLaunchableFamilies(db, { appId: app.id }, new Date())).get(kit.id)).toEqual(['claude']);
   });
 
   it('A8 (N1): the host\'s issued and collected operations fail in the removal with a reason naming it; a start whose session bound reads succeeded', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     const op = (over: Record<string, unknown>) => db.hostOperation.create({ data: {
-      id: generateId(), appId: app.id, hostId: 'mac1', type: 'worktree.create', args: { workerId: kit.id, repo: 'amalit-server', baseBranch: 'main', branchName: 'kit-5259', label: 'kit' },
+      id: generateId(), appId: app.id, hostId: 'mac1', type: 'worktree.create', args: { workerId: kit.id, repo: 'hadron-server', baseBranch: 'main', branchName: 'kit-5259', label: 'kit' },
       workerId: kit.id, issuedBy: 'platform', ...over,
     } });
     const issued = await op({});
@@ -417,7 +417,7 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('refused while a worker of that host has an open session, unless forced (Q4: sessionRunsOn\'s rule)', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await launchedSession('mac1');
     const r = await refusal(remove({ hostId: 'mac1' }));
     expect(r.code).toBe('AGENT_TEAM_HOST_HAS_OPEN_SESSIONS');
@@ -429,7 +429,7 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
   it('a session launched on another host, or ended, does not hold the removal', async () => {
     const keyId = await keyIdOf((await join({ hostId: 'mac1' })).rawKey);
-    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(keyId, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await launchedSession('mac2');
     await launchedSession('mac1', { endedAt: new Date() });
     expect(await remove({ hostId: 'mac1' })).toBe(true);
@@ -438,7 +438,7 @@ describe('removeAgentTeamHost: person-only (A6), and what it ends (A7, A8)', () 
 
 describe('the doors that now need a live host (HOST_NOT_FOUND)', () => {
   const assign = (hostId: string) =>
-    M.assignHostWorker({}, { input: { appRef: app.id, hostId, worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude' } }, ctx(manager.id));
+    M.assignHostWorker({}, { input: { appRef: app.id, hostId, worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude' } }, ctx(manager.id));
   it('assignHostWorker refuses a host with no live record, and admits a joined one', async () => {
     expect(await code(assign('mac1'))).toBe('HOST_NOT_FOUND');
     await join({ hostId: 'mac1' });
@@ -552,7 +552,7 @@ describe('the backfill (A9; gate decisions Q2 and Q6)', () => {
     const reg = (hostId: string, label: string, poll: number) => db.hostRegistration.create({ data: { appId: app.id, hostId, label, pollIntervalSeconds: poll, refreshedAt: new Date() } });
     await reg('h-reg', 'Reg Label', 300);
     await reg('h-both', 'Both Label', 120);
-    await db.hostWorkerAssignment.create({ data: { id: generateId(), appId: app.id, hostId: 'h-assign', workerId: kit.id, workdir: 'amalit-server/kit', family: 'claude', createdByUserId: holder.id } });
+    await db.hostWorkerAssignment.create({ data: { id: generateId(), appId: app.id, hostId: 'h-assign', workerId: kit.id, workdir: 'hadron-server/kit', family: 'claude', createdByUserId: holder.id } });
     expect(await backfill()).toBe(4);
     const rows = await db.agentTeamHost.findMany({ orderBy: { hostId: 'asc' } });
     expect(rows.map((r) => [r.hostId, r.label, r.pollIntervalSeconds, r.createdByUserId, r.removedAt])).toEqual([
@@ -568,10 +568,10 @@ describe('the backfill (A9; gate decisions Q2 and Q6)', () => {
   it('after the backfill a host that registered before keeps working: its key registers, and it can be granted and assigned', async () => {
     const k = await mkKey(app.id, 'old');
     await scope(k.id, 'orca1');
-    await register(k.id, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
+    await register(k.id, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
     await backfill();
-    await register(k.id, [{ worker: 'Kit', family: 'claude', worktrees: ['amalit-server/kit'] }]);
-    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude' } }, ctx(manager.id));
+    await register(k.id, [{ worker: 'Kit', family: 'claude', worktrees: ['hadron-server/kit'] }]);
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude' } }, ctx(manager.id));
     expect((await hosts(keyCtx(k.id))).map((h: any) => [h.hostId, h.label])).toEqual([['orca1', 'Mac']]);
   });
 

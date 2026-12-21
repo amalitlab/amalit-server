@@ -23,7 +23,7 @@ import {
   assertRequiredNeedsFilled, NeedsNotComposedError, NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
 } from '../../shared/lib/needs.js';
 
-describe("analytics' register (amalit-server#6873)", () => {
+describe("analytics' register (hadron-server#6873)", () => {
   it("the composition fills requestCountsAsActivity, the only slot, with platform's judgment", () => {
     const restore = analyticsNeeds.clearForTests();
     try {

@@ -73,7 +73,7 @@ interface World {
 }
 
 function buildTask(over: Partial<Task> = {}): Task {
-  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build amalit-server#5999', assignee: { name: 'Braxton' }, via: 'ref', createdAt: '2026-12-02T08:00:00.000Z', properties: {}, ...over };
+  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build hadron-server#5999', assignee: { name: 'Braxton' }, via: 'ref', createdAt: '2026-12-02T08:00:00.000Z', properties: {}, ...over };
 }
 /** Live shape (AT0.11999.14, amalit-server#5773): the PR is the completion task's source, with no pull-request reference. */
 function completionTask(over: Partial<Task> = {}): Task {
@@ -164,7 +164,7 @@ function listOne(w: World, operator: string | null = 'Xan') {
 const codes = (row: { reasons: { code: string }[] }) => row.reasons.map((r) => r.code);
 
 /** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on amalit-server#5833. */
-const receipt = (sha: string, { verdict = 'PASS', pr = `amalit-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}`, main = MAIN_SHA as string | null } = {}) => [
+const receipt = (sha: string, { verdict = 'PASS', pr = `hadron-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}`, main = MAIN_SHA as string | null } = {}) => [
   `**PROD PREFLIGHT RECEIPT — ${verdict}**`,
   `PR: ${pr} at ${sha}`,
   ...(main === null ? [] : [`Main: ${main}`]),
@@ -612,7 +612,7 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
 
   it('only this PR\'s member receipts are looked up, and one that cannot be looked up holds only itself', () => {
     const OTHER = 'ffffeeeeddddccccbbbbaaaa9999888877776666';
-    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'amalit-server#1', main: OTHER }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { main: OTHER }), assoc: 'NONE' })]) {
+    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'hadron-server#1', main: OTHER }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { main: OTHER }), assoc: 'NONE' })]) {
       const { row, calls } = listOne(migrationWorld(hugo(), c));
       expect(codes(row)).toEqual([]);
       expect(calls.some((x) => x.join(' ').includes(OTHER))).toBe(false);
@@ -624,13 +624,13 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
 
   it('PREFLIGHT_NO_RECEIPT (receipt for another PR): another PR, another repo, a FAIL, a non-member\'s, a quote, an abbreviated SHA', () => {
     for (const c of [
-      hugo({ body: receipt(RECEIPT_SHA, { pr: 'amalit-server#1' }) }),
+      hugo({ body: receipt(RECEIPT_SHA, { pr: 'hadron-server#1' }) }),
       hugo({ body: receipt(RECEIPT_SHA, { pr: `hadron-cli#${N}` }) }),
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'FAIL' }) }),
       hugo({ assoc: 'NONE' }),
-      hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: amalit-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
+      hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
       hugo({ body: receipt(RECEIPT_SHA.slice(0, 8)) }),
-      hugo({ body: `Preflight request at ${HEAD}\nPR: amalit-server#${N} at ${HEAD}` }),
+      hugo({ body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` }),
       // the header is exactly PASS (security P3-1)
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS / FAIL' }) }),
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS-WITH-WARNINGS' }) }),

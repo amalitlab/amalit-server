@@ -41,12 +41,12 @@ const issue = () =>
   M.issueHostOperation({}, {
     input: {
       appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create',
-      args: { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit/4062-x', label: 'kit-4062' },
+      args: { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit/4062-x', label: 'kit-4062' },
     },
   }, ctx(manager.id));
 const collect = () => M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1));
 const report = (input: Record<string, unknown>) => M.reportHostOperation({}, { input: { appRef: app.id, ...input } }, keyCtx(orca1));
-const SUCCESS = { outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-4062' };
+const SUCCESS = { outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-4062' };
 const FAILURE = { outcome: 'FAILED', failureReason: 'branch kit/4062-x already exists' };
 
 async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
@@ -73,7 +73,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, {
-    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 60, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
   }, keyCtx(orca1));
 });
 

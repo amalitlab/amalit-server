@@ -50,7 +50,7 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
 
   const mine = json(run('amalit', ['team', 'task', 'mine', '--json']));
   const tasks = (Array.isArray(mine) ? mine : mine.tasks ?? mine.items ?? [])
-    .filter((t) => t.status === 'PENDING' && /^Merge amalit-server#\d+/.test(t.title));
+    .filter((t) => t.status === 'PENDING' && /^Merge hadron-server#\d+/.test(t.title));
   if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0 }; }
 
   let rejected = 0;

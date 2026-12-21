@@ -65,7 +65,7 @@ beforeEach(async () => {
   })).id;
   third = await workerOf(w);
   await M.registerHost({}, {
-    input: { appRef: w.appId, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit, family: 'claude', worktrees: ['amalit-server/kit'] }] },
+    input: { appRef: w.appId, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit, family: 'claude', worktrees: ['hadron-server/kit'] }] },
   }, keyCtx(orca1));
   await serveEveryAgent(db);
 });
@@ -122,7 +122,7 @@ describe('#4855 the grant holder ends a dark session and starts the worker again
     const ops = await starts();
     expect(ops).toHaveLength(1);
     expect(ops[0]).toMatchObject({ hostId: 'orca1', workerId: kit, issuedBy: 'worker', issuedByWorkerId: w.workerId });
-    expect(ops[0]!.args).toMatchObject({ workerId: kit, worktree: 'amalit-server/kit', family: 'claude', taskId: older.id });
+    expect(ops[0]!.args).toMatchObject({ workerId: kit, worktree: 'hadron-server/kit', family: 'claude', taskId: older.id });
     expect(out).toMatchObject({ operationId: ops[0]!.id, hostId: 'orca1', taskId: older.id, endedSessionIds: [s.id] });
     expect(await useCount(g)).toBe(1);
     const events = await useEvents(g);
@@ -464,7 +464,7 @@ describe('#4855 two workers restarting each other at once (blind F1): the id-ord
     await db.worker.update({ where: { id: w.workerId }, data: { heldByUserId: w.user2Id, heldAt: new Date() } });
     await M.registerHost({}, {
       input: { appRef: w.appId, label: 'Orca', pollIntervalSeconds: 600, workers: [
-        { worker: kit, family: 'claude', worktrees: ['amalit-server/kit'] }, { worker: w.workerId, family: 'claude', worktrees: ['amalit-server/ada'] }] },
+        { worker: kit, family: 'claude', worktrees: ['hadron-server/kit'] }, { worker: w.workerId, family: 'claude', worktrees: ['hadron-server/ada'] }] },
     }, keyCtx(orca1));
     await grant(kit, {}, { holder: { kind: 'worker', id: w.workerId } });
     await grant(w.workerId, {}, { holder: { kind: 'worker', id: kit } });

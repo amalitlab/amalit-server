@@ -28,7 +28,7 @@ describe('scrubSentryEvent', () => {
 
     Sentry.init({
       dsn: 'https://public@example.com/1',
-      initialScope: { tags: { service: 'amalit-server' } },
+      initialScope: { tags: { service: 'hadron-server' } },
       integrations: (defaults) =>
         defaults.filter((integration) => integration.name !== 'ContextLines'),
       beforeSend(event) {
@@ -100,7 +100,7 @@ describe('scrubSentryEvent', () => {
       }),
     );
     expect(before[0]?.tags).toMatchObject({
-      service: 'amalit-server',
+      service: 'hadron-server',
       graphql_operation: 'operation-tag-secret',
     });
     expect(JSON.stringify(before[0]?.exception)).toContain(
@@ -114,7 +114,7 @@ describe('scrubSentryEvent', () => {
     expect(sent[0]?.request).toEqual({
       method: 'POST',
     });
-    expect(sent[0]?.tags).toEqual({ service: 'amalit-server' });
+    expect(sent[0]?.tags).toEqual({ service: 'hadron-server' });
     expect(sent[0]?.exception).toEqual({ values: [{ type: 'Error' }] });
 
     const serialized = JSON.stringify(sent[0]);

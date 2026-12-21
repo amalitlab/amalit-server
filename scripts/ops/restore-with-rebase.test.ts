@@ -537,7 +537,7 @@ describe.skipIf(!enabled)('#4111 restore-with-rebase on private clusters', { tim
         resolve({ code: null, listening: false });
       });
       child.stdout.on('data', () => {
-        if (out.includes('amalit-server listening')) {
+        if (out.includes('hadron-server listening')) {
           clearTimeout(timer);
           resolve({ code: null, listening: true });
         }

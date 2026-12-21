@@ -91,8 +91,8 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
-    { worker: sam.id, family: 'claude', worktrees: ['amalit-server/sam'] },
+    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: sam.id, family: 'claude', worktrees: ['hadron-server/sam'] },
   ] } }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });

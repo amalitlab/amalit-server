@@ -71,7 +71,7 @@ const TEAMS_OWN: Record<Exclude<TeamSlot, 'workerTerminal'>, Record<string, unkn
 const asked = (slot: TeamSlot): Promise<Record<string, unknown>> =>
   (platformNeeds.use(slot) as unknown as () => Promise<Record<string, unknown>>)();
 
-describe("platform's six slots of team (amalit-server#6883)", () => {
+describe("platform's six slots of team (hadron-server#6883)", () => {
   it("the composition fills each under team's name with team's own functions, nothing added and nothing left out", async () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -212,7 +212,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () => {
-  it('no decision or refusal answers with a promise that a caller could forget to await (amalit-server#7130, blind review F1)', () => {
+  it('no decision or refusal answers with a promise that a caller could forget to await (hadron-server#7130, blind review F1)', () => {
     const session = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.mutation.session.ts'), 'utf8');
     const worker = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.worker.ts'), 'utf8');
     // `!promise` is always false: an awaited `sameHold` whose `await` went missing would admit every changed hold.

@@ -24,7 +24,7 @@ export interface AmalitJwtPayload extends JWTPayload {
   };
 }
 
-const JWT_ISSUER = 'amalit-server';
+const JWT_ISSUER = 'hadron-server';
 const JWT_AUDIENCE = 'hadron';
 const JWT_EXPIRY = process.env.JWT_EXPIRY || '7d';
 /// #421: signJwt only emits HS256; jose would accept any HS* on this key

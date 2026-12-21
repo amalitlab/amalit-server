@@ -123,7 +123,7 @@ function scrubRequest(event: ErrorEvent | TransactionEvent): void {
   // only the fixed service discriminator configured by instrument.ts.
   const service = event.tags?.service;
   delete event.tags;
-  if (service === 'amalit-server') event.tags = { service };
+  if (service === 'hadron-server') event.tags = { service };
 
   if (!event.request) return;
 

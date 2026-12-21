@@ -27,7 +27,7 @@ const registerCodexOnly = () =>
   M.registerHost({}, {
     input: {
       appRef: f.app.id, label: 'Orca', pollIntervalSeconds: 600, capabilities: ['worker.reset-context'],
-      workers: [{ worker: f.kit.id, family: 'codex', worktrees: ['amalit-server/kit'] }],
+      workers: [{ worker: f.kit.id, family: 'codex', worktrees: ['hadron-server/kit'] }],
     },
   }, f.keyCtx());
 
@@ -61,7 +61,7 @@ describe('#4315 item 3: launchAfterTeamResume reads the latest assignment event 
     await registerCodexOnly();
     await M.setTeamPause({}, { appRef: f.app.id, paused: false }, ctx(f.manager.id));
     // On main the foreign row is the latest "assignment", so the family is claude, which the codex-only host cannot start: no start.
-    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'amalit-server/kit', family: 'codex', taskId }]);
+    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'hadron-server/kit', family: 'codex', taskId }]);
   });
 
   it('control: the SAME row in the task\'s own App is the latest assignment, so its family is taken (claude: a codex-only host starts nothing)', async () => {

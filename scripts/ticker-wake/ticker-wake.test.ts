@@ -265,7 +265,7 @@ const wake = (id: string, name: string, reasons: any[], p = proof(['T:1']), chan
   ...(timing ?? { anchorAt: iso(Date.now() - 600_000), deliverAfter: iso(Date.now() - 300_000), busyDeadline: iso(Date.now() + 3_600_000) }),
 });
 const cfg = (): Config => ({
-  app: 'hrn:app:test:team', channel: 'chan', amalitCli: 'amalit', orcaCli: 'orca', stateDir: dir,
+  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'amalit', orcaCli: 'orca', stateDir: dir,
   roster: [{ worker: 'w-ada', name: 'Ada', worktree: dir, terminal: 'term_a' }],
   busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
 } as Config);
@@ -3882,8 +3882,8 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
 `);
     writeFileSync(executable, `#!/bin/sh\nexec ${shq(node)} ${shq(script)} "$@"\n`, { mode: 0o700 });
     const startedAt = performance.now();
-    const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.amalitCli, ...argv.slice(1)] : argv);
-    await pass({ ...c, amalitCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
+    const hostRun: Runner = (argv) => run(argv[0] === executable ? [c.hadronCli, ...argv.slice(1)] : argv);
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir: dir } }, hostRun,
       { now: () => T0, budgetMs: 1200, runAsync: runCommandAsync }, (l) => lines.push(l));
     expect(existsSync(started)).toBe(true);
     const childPid = Number(readFileSync(started, 'utf8'));
@@ -4111,7 +4111,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     const executable = join(dir, 'fake-hadron');
     writeFileSync(executable, `#!/bin/sh\npwd > '${join(dir, 'post-cwd.txt')}'\n`); chmodSync(executable, 0o755);
     const run: Runner = (argv) => base(argv[0] === executable ? ['amalit', ...argv.slice(1)] : argv);
-    await pass({ ...c, amalitCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
+    await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
     expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
   });
 
@@ -4119,7 +4119,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     const { c, run: base } = twoRetained();
     // A known existing executable: the spawn can only fail on the missing working directory.
     const run: Runner = (argv) => base(argv[0] === process.execPath ? ['amalit', ...argv.slice(1)] : argv);
-    const config = { ...c, amalitCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } };
+    const config = { ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } };
     await pass(config, run, { now: () => T0 }, (l) => lines.push(l));
     expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(1);
     expect(f.sent).toHaveLength(2);

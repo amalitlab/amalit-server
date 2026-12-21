@@ -89,7 +89,7 @@ beforeEach(async () => {
 
   const wrongKey = new TextEncoder().encode('a-different-secret-that-is-long-enough-xx');
   const badSig = await new SignJWT({ sub: user.id, roles: [], sid: liveSignInId })
-    .setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setIssuer('amalit-server').setAudience('hadron').setExpirationTime('7d').sign(wrongKey);
+    .setProtectedHeader({ alg: 'HS256' }).setIssuedAt().setIssuer('hadron-server').setAudience('hadron').setExpirationTime('7d').sign(wrongKey);
 
   const ghost = generateId();
   tokens = {

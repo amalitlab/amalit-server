@@ -5,7 +5,7 @@
  * by quoted text, and the text that tells an agent what to run is pinned too. The tests next to each script pin the
  * calls they see; this one pins the files that no test drives. It leaves alone what the server produces or ruled:
  * `[had` + `ron chat]`, the `had` + `ron_*` tools, `hrn:` URNs, the domain, `x-had` + `ron-memory-keys`, the `HAD` +
- * `RON_*` variables the server and the tests read, and the config key `amalitCli` (a stored contract with every host's
+ * `RON_*` variables the server and the tests read, and the config key `hadronCli` (a stored contract with every host's
  * file, Victor's FIT item 2).
  */
 import { readFileSync } from 'node:fs';
@@ -45,10 +45,10 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
     });
   }
 
-  it('the router defaults the CLI to amalit and keeps the config key amalitCli', () => {
+  it('the router defaults the CLI to amalit and keeps the config key hadronCli', () => {
     const router = read('scripts/orca-attention-router/router.ts').join('\n');
-    expect(router).toContain("amalitCli: (raw.amalitCli as string) ?? 'amalit'");
-    expect(JSON.parse(readFileSync(join(ROOT, 'scripts/orca-attention-router/config.example.json'), 'utf8'))).toMatchObject({ amalitCli: expect.stringMatching(/amalit$/) });
+    expect(router).toContain("hadronCli: (raw.hadronCli as string) ?? 'amalit'");
+    expect(JSON.parse(readFileSync(join(ROOT, 'scripts/orca-attention-router/config.example.json'), 'utf8'))).toMatchObject({ hadronCli: expect.stringMatching(/amalit$/) });
   });
 
   it('every script runs the amalit binary: its call sites name it', () => {
@@ -59,14 +59,14 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   });
 
   it('the guard finds the forms it is meant to (positive controls)', () => {
-    for (const s of [`run('${OLD}', ['team'])`, `runJson(run, '${OLD}', args)`, `execFileSync('${OLD}', [])`, `x ?? '${OLD}'`, `cmd === '${OLD}'`, `"amalitCli": "/Users/h/bin/${OLD}"`]) {
+    for (const s of [`run('${OLD}', ['team'])`, `runJson(run, '${OLD}', args)`, `execFileSync('${OLD}', [])`, `x ?? '${OLD}'`, `cmd === '${OLD}'`, `"hadronCli": "/Users/h/bin/${OLD}"`]) {
       expect(EXECUTED.test(s), s).toBe(true);
     }
     for (const s of [`${OLD} team task mine`, `${OLD} --server http://x auth whoami`, `the \`${OLD}\` CLI`, `${OLD} api reply`]) expect(TEXT.test(s), s).toBe(true);
   });
 
   it('the guard leaves what must stay (negative controls)', () => {
-    for (const s of [`[${OLD} chat] 1 for Kit`, `${OLD}_start_session`, `hrn:app:${OLD}memory.com:x`, `amalitCli: cfg`, `x-${OLD}-memory-keys`, `Amalit team task`, `the ${OLD}-cli repository`]) {
+    for (const s of [`[${OLD} chat] 1 for Kit`, `${OLD}_start_session`, `hrn:app:${OLD}memory.com:x`, `hadronCli: cfg`, `x-${OLD}-memory-keys`, `Amalit team task`, `the ${OLD}-cli repository`]) {
       expect(EXECUTED.test(s) || TEXT.test(s), s).toBe(false);
     }
   });

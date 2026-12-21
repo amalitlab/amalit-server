@@ -62,7 +62,7 @@ const tracesSampleRate =
 if (dsn) {
   const client = Sentry.init({
     dsn,
-    initialScope: { tags: { service: 'amalit-server' } },
+    initialScope: { tags: { service: 'hadron-server' } },
     environment,
     release: process.env.SENTRY_RELEASE || undefined,
     // The SDK's type leaves null out, but its own checks are `!= null`; instrument.test.ts pins that through the real init.

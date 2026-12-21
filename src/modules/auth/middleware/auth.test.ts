@@ -28,7 +28,7 @@ async function makeJwt(
   return new SignJWT(payload)
     .setProtectedHeader({ alg: 'HS256' })
     .setIssuedAt()
-    .setIssuer(opts.issuer ?? 'amalit-server')
+    .setIssuer(opts.issuer ?? 'hadron-server')
     .setAudience(opts.audience ?? 'hadron')
     .setExpirationTime(opts.expiry ?? '7d')
     .sign(secret);

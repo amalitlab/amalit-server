@@ -27,6 +27,6 @@ export function isProcessEntry(importMetaUrl: string, argv1: string | undefined 
  */
 export function refuseDirectRun(importMetaUrl: string, entry: string): void {
   if (!isProcessEntry(importMetaUrl)) return;
-  console.error(`This file is not run directly any more (amalit-server#6153). Run it as: pnpm tsx ${entry} [the same arguments]`);
+  console.error(`This file is not run directly any more (hadron-server#6153). Run it as: pnpm tsx ${entry} [the same arguments]`);
   process.exit(2);
 }

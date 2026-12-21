@@ -31,7 +31,7 @@ BEGIN
   IF def = 'UNIQUE (event_id)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'lead_cadence_episodes.lead_cadence_episodes_event_id_key exists as %, not UNIQUE (event_id) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'lead_cadence_episodes.lead_cadence_episodes_event_id_key exists as %, not UNIQUE (event_id) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'lead_cadence_episodes_event_id_key';
@@ -41,7 +41,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.lead_cadence_episodes USING btree (event_id)' THEN
-    RAISE EXCEPTION 'index lead_cadence_episodes_event_id_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index lead_cadence_episodes_event_id_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE lead_cadence_episodes ADD CONSTRAINT lead_cadence_episodes_event_id_key UNIQUE USING INDEX lead_cadence_episodes_event_id_key$ddl$;
 END $$;
@@ -59,7 +59,7 @@ BEGIN
   IF def = 'UNIQUE (event_id)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'dark_worker_episodes.dark_worker_episodes_event_id_key exists as %, not UNIQUE (event_id) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'dark_worker_episodes.dark_worker_episodes_event_id_key exists as %, not UNIQUE (event_id) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'dark_worker_episodes_event_id_key';
@@ -69,7 +69,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.dark_worker_episodes USING btree (event_id)' THEN
-    RAISE EXCEPTION 'index dark_worker_episodes_event_id_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index dark_worker_episodes_event_id_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE dark_worker_episodes ADD CONSTRAINT dark_worker_episodes_event_id_key UNIQUE USING INDEX dark_worker_episodes_event_id_key$ddl$;
 END $$;
@@ -87,7 +87,7 @@ BEGIN
   IF def = 'UNIQUE (event_id)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'host_sweep_episodes.host_sweep_episodes_event_id_key exists as %, not UNIQUE (event_id) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'host_sweep_episodes.host_sweep_episodes_event_id_key exists as %, not UNIQUE (event_id) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'host_sweep_episodes_event_id_key';
@@ -97,7 +97,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.host_sweep_episodes USING btree (event_id)' THEN
-    RAISE EXCEPTION 'index host_sweep_episodes_event_id_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index host_sweep_episodes_event_id_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE host_sweep_episodes ADD CONSTRAINT host_sweep_episodes_event_id_key UNIQUE USING INDEX host_sweep_episodes_event_id_key$ddl$;
 END $$;
@@ -115,7 +115,7 @@ BEGIN
   IF def = 'UNIQUE (event_id)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'post_limit_episodes.post_limit_episodes_event_id_key exists as %, not UNIQUE (event_id) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'post_limit_episodes.post_limit_episodes_event_id_key exists as %, not UNIQUE (event_id) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'post_limit_episodes_event_id_key';
@@ -125,7 +125,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.post_limit_episodes USING btree (event_id)' THEN
-    RAISE EXCEPTION 'index post_limit_episodes_event_id_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index post_limit_episodes_event_id_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE post_limit_episodes ADD CONSTRAINT post_limit_episodes_event_id_key UNIQUE USING INDEX post_limit_episodes_event_id_key$ddl$;
 END $$;
@@ -143,7 +143,7 @@ BEGIN
   IF def = 'UNIQUE (event_id)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'start_failing_episodes.start_failing_episodes_event_id_key exists as %, not UNIQUE (event_id) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'start_failing_episodes.start_failing_episodes_event_id_key exists as %, not UNIQUE (event_id) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'start_failing_episodes_event_id_key';
@@ -153,7 +153,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.start_failing_episodes USING btree (event_id)' THEN
-    RAISE EXCEPTION 'index start_failing_episodes_event_id_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index start_failing_episodes_event_id_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE start_failing_episodes ADD CONSTRAINT start_failing_episodes_event_id_key UNIQUE USING INDEX start_failing_episodes_event_id_key$ddl$;
 END $$;
@@ -171,7 +171,7 @@ BEGIN
   IF def = 'UNIQUE (field_class, dimension, subject, window_start)' THEN
     RETURN;
   ELSIF def IS NOT NULL THEN
-    RAISE EXCEPTION 'rate_limit_buckets.rate_limit_buckets_field_class_dimension_subject_window_sta_key exists as %, not UNIQUE (field_class, dimension, subject, window_start) (amalit-server#4333)', def;
+    RAISE EXCEPTION 'rate_limit_buckets.rate_limit_buckets_field_class_dimension_subject_window_sta_key exists as %, not UNIQUE (field_class, dimension, subject, window_start) (hadron-server#4333)', def;
   END IF;
   SELECT i.indexrelid, i.indisunique, i.indisvalid, pg_get_indexdef(i.indexrelid) INTO idx, idx_unique, idx_valid, idx_def
     FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid WHERE i.indrelid = rel AND c.relname = 'rate_limit_buckets_field_class_dimension_subject_window_sta_key';
@@ -181,7 +181,7 @@ BEGIN
   END IF;
   IF NOT (idx_unique AND idx_valid) OR substr(idx_def, strpos(idx_def, ' ON ')) IS DISTINCT FROM
      ' ON ' || quote_ident(current_schema()) || '.rate_limit_buckets USING btree (field_class, dimension, subject, window_start)' THEN
-    RAISE EXCEPTION 'index rate_limit_buckets_field_class_dimension_subject_window_sta_key is not the plain unique index the constraint needs: % (amalit-server#4333)', idx_def;
+    RAISE EXCEPTION 'index rate_limit_buckets_field_class_dimension_subject_window_sta_key is not the plain unique index the constraint needs: % (hadron-server#4333)', idx_def;
   END IF;
   EXECUTE $ddl$ALTER TABLE rate_limit_buckets ADD CONSTRAINT rate_limit_buckets_field_class_dimension_subject_window_sta_key UNIQUE USING INDEX rate_limit_buckets_field_class_dimension_subject_window_sta_key$ddl$;
 END $$;

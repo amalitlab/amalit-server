@@ -137,7 +137,7 @@ function callsOf(file: string, fn: string): number {
   return count;
 }
 
-describe('amalit-server#46 seam B', () => {
+describe('hadron-server#46 seam B', () => {
   it.each(Object.keys(FAMILIES))('%s: no import chain reaches server.ts; every relative import resolves; no import() is computed', (f) => {
     const { chain, unresolved, computed } = chainTo(resolve(HERE, f));
     expect(unresolved, 'relative imports the walk could not resolve (an unresolved edge could hide a chain)').toEqual([]);

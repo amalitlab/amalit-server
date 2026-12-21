@@ -39,7 +39,7 @@ import { setSpanSink, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
 /** The instrumentation scope of every span made here. */
-export const TRACER_NAME = 'amalit-server';
+export const TRACER_NAME = 'hadron-server';
 
 /** The request line fields a request span carries, each as `hadron.<field>`. Nothing else is copied. */
 export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'session', 'outcome', 'status', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;
@@ -122,7 +122,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const exporter = options.exporter ?? new OTLPTraceExporter();
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
   const provider = new BasicTracerProvider({
-    resource: resourceFromAttributes({ 'service.name': 'amalit-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
+    resource: resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
     sampler: traceSampler(options.ratio),
     spanProcessors: [processor],
   });

@@ -1,5 +1,5 @@
 {
-  "description": "amalit-server #1591 approval hash v1 conformance fixture. canonical is the exact serialized bytes (base64); hash is lowercase hex SHA-256 over them. Copies in other repos must match byte for byte; regenerate only by bumping the version prefix.",
+  "description": "hadron-server #1591 approval hash v1 conformance fixture. canonical is the exact serialized bytes (base64); hash is lowercase hex SHA-256 over them. Copies in other repos must match byte for byte; regenerate only by bumping the version prefix.",
   "version": "hadron-approval-v1",
   "cases": [
     {

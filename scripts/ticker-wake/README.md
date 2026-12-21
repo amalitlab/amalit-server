@@ -22,7 +22,7 @@ tsx scripts/ticker-wake/ticker-wake.ts loop [--interval <seconds>=120] [--budget
 ```
 
 Config: the router's `~/.config/hadron-orca-attention-router/config.json`
-(app, `amalitCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
+(app, `hadronCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
 in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `needs-person-evicted.log`, `holds.log`).
 
 **Receivers (#2138, Hugo #26221).** The roster is not hand-kept. A hand-kept

@@ -47,6 +47,6 @@ esac
 # The text is file content a pull request controls: dropping CR keeps each finding on
 # its own line, which starts with the path.
 printf '%s\n' "$hits" | tr -d '\r' >&2
-echo "check-conflict-markers: committed conflict-marker line(s) above (amalit-server#5655). Resolve the merge." >&2
+echo "check-conflict-markers: committed conflict-marker line(s) above (hadron-server#5655). Resolve the merge." >&2
 echo "A line of exactly seven '=' that is not a marker (a setext underline, a rule) needs another form: '# Title', or another length." >&2
 exit 1

@@ -328,7 +328,7 @@ describe('#4836 — V58\'s exception: a caller with reach keeps an authorization
     const op = await db.hostOperation.create({
       data: {
         id: generateId(), appId: app.id, hostId: 'sar4836-host', type: 'worker.start',
-        args: { workerId: worker.id, worktree: 'amalit-server/kit', family: 'claude' },
+        args: { workerId: worker.id, worktree: 'hadron-server/kit', family: 'claude' },
         workerId: worker.id, status: 'collected', issuedBy: 'platform',
         holdUserId: holder.id, holdAt: heldAt, collectedAt: new Date(),
       },

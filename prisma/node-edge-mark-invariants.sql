@@ -5,7 +5,7 @@
 -- 20261216120000_node_edge_mark_followups (the fold, rewritten by #6483, and the source-delete function and trigger); each
 -- object matches the newest migration that defines it (pinned by edgeMarkPlan6720.test.ts). Idempotent.
 --
--- Scope (the amalit-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
+-- Scope (the hadron-server#6049 gate): a node's OUTGOING edges held in the node's own memory. An edge row counts for its
 -- source node when the row, before or after the write, is held in the memory the source node is in AND its target node is
 -- in that memory too. An incoming edge, one held in another memory, or one to a target in another memory never moves the
 -- marker: the first two can be written from a memory the node's reader cannot read, and the edge list hides the third

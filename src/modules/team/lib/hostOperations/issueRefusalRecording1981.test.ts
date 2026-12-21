@@ -45,7 +45,7 @@ async function mkKey(label: string) {
 const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const issue = (c: Context) =>
   M.issueHostOperation({}, {
-    input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit/1981', label: 'kit-1981' } },
+    input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create', args: { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit/1981', label: 'kit-1981' } },
   }, c);
 const uses = () => db.hostKeyUse.findMany({ where: { action: 'issue' }, orderBy: { usedAt: 'asc' } });
 
@@ -63,7 +63,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, {
-    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
   }, keyCtx(orca1));
 });
 

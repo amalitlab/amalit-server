@@ -64,7 +64,7 @@ const stopSignalUnavailable = (unserved: { workers: number; lanes: string[] }): 
   taskError(
     'STOP_SIGNAL_UNAVAILABLE',
     `Stop signals cannot be set for ${unserved.workers} worker${unserved.workers === 1 ? '' : 's'} yet: no consumer that tells a stopped worker (R95) has declared the lane${unserved.lanes.length === 1 ? '' : 's'} ` +
-      'it is on (amalit-server#2169). A consumer declares a lane by polling dueWakes with accepts: [STOP]; the declaration lapses when it stops. ' +
+      'it is on (hadron-server#2169). A consumer declares a lane by polling dueWakes with accepts: [STOP]; the declaration lapses when it stops. ' +
       'Lifting a signal and listing signals still work.',
     { workers: unserved.workers, lanes: unserved.lanes },
   );

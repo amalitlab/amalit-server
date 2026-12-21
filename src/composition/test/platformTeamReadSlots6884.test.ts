@@ -42,7 +42,7 @@ const TEAMS_OWN: Record<ReadSlot, Record<string, unknown>> = {
 const asked = (slot: ReadSlot): Promise<Record<string, unknown>> =>
   (platformNeeds.use(slot) as unknown as () => Promise<Record<string, unknown>>)();
 
-describe("platform's five more slots of team (amalit-server#6884)", () => {
+describe("platform's five more slots of team (hadron-server#6884)", () => {
   it("the composition fills each under team's name with team's own functions, nothing added and nothing left out", async () => {
     const restore = platformNeeds.clearForTests();
     try {

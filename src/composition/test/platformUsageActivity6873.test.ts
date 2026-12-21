@@ -21,7 +21,7 @@ import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 
-describe("platform's slot usageActivity (amalit-server#6873)", () => {
+describe("platform's slot usageActivity (hadron-server#6873)", () => {
   it("the composition fills it under analytics' name, with analytics' own guard", () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -71,7 +71,7 @@ describe("platform's slot usageActivity (amalit-server#6873)", () => {
   });
 });
 
-describe('the dashboard widget USAGE_ACTIVITY asks through the slot (amalit-server#6873)', () => {
+describe('the dashboard widget USAGE_ACTIVITY asks through the slot (hadron-server#6873)', () => {
   let user: { id: string };
   const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });
   const widget = (config: unknown) => ({ type: 'USAGE_ACTIVITY', span: 4, rowSpan: 1, config });
