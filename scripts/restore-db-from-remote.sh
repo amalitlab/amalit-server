@@ -19,7 +19,7 @@
 #   2. After the restore we run scripts/dev-setup.sh, which applies the working
 #      schema.prisma onto the restored data (`db push --accept-data-loss`) and
 #      rebuilds the pgvector HNSW index that a bare push drops.
-# NOTE: columns encrypted under the prod HADRON_ENCRYPTION_KEY (is_encrypted
+# NOTE: columns encrypted under the prod AMALIT_ENCRYPTION_KEY (is_encrypted
 # memory content/assets, source tokens, AI API keys, GitHub App keys) come back
 # as opaque bytes and will NOT decrypt locally. Do NOT copy the prod key here.
 

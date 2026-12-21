@@ -1308,8 +1308,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #5009: the deployment's default owner limits; a malformed value refuses boot.
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
-  slowRequestMs(); // #7097: a malformed HADRON_SLOW_REQUEST_MS refuses boot
-  logDetail(); // #7098: a malformed HADRON_LOG_DETAIL refuses boot
+  slowRequestMs(); // #7097: a malformed AMALIT_SLOW_REQUEST_MS refuses boot
+  logDetail(); // #7098: a malformed AMALIT_LOG_DETAIL refuses boot
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({

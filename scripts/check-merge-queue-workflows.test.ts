@@ -257,7 +257,7 @@ it('related shard keeps the full shard watchdog limits and worker settings', () 
   expect(full['timeout-minutes']).toBe(45);
   expect(full.env.WATCHDOG_MINUTES).toBe('40');
   expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
-  for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
+  for (const key of ['AMALIT_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
   expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');
   expect(readFileSync('scripts/ci/run-related-tests.mjs', 'utf8')).toContain('scripts/ci/vitest-watchdog.sh');
 });

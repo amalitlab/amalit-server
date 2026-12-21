@@ -645,17 +645,17 @@ describe('#2973 the stamp (the durable at-signing verdict — Rico §10 conditio
     expect(await counts(1)).toBe(true);
     const { rewrapStampSigningKeys } = await import('./stampKeys.js');
     const before = (await db.stampSigningKey.findMany({ orderBy: { id: 'asc' } }))[0]!.keyMaterial;
-    const rootA = process.env.HADRON_ENCRYPTION_KEY!;
+    const rootA = process.env.AMALIT_ENCRYPTION_KEY!;
     const rootB = 'b'.repeat(64);
     await rewrapStampSigningKeys(db, rootA, rootB);
     const after = (await db.stampSigningKey.findMany({ orderBy: { id: 'asc' } }))[0]!.keyMaterial;
     expect(after).not.toBe(before); // re-wrapped under the new root, not left behind
-    process.env.HADRON_ENCRYPTION_KEY = rootB;
+    process.env.AMALIT_ENCRYPTION_KEY = rootB;
     try {
       expect(await counts(1)).toBe(true); // verification keys are retained: rotation never stops a signature counting
       await rewrapStampSigningKeys(db, rootB, rootA); // the rollback is the inverse call
     } finally {
-      process.env.HADRON_ENCRYPTION_KEY = rootA;
+      process.env.AMALIT_ENCRYPTION_KEY = rootA;
     }
     expect(await counts(1)).toBe(true);
   });

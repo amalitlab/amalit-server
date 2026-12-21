@@ -25,7 +25,7 @@ function spyVersionQueries() {
 }
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@b4157.test` } })).id;

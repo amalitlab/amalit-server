@@ -10,7 +10,7 @@
  * - R17 KEY SEPARATION. The raw App key encrypts nothing and is never returned. Callers get SUBKEYS, one per
  *   purpose, derived by HKDF-SHA256 under a fixed label (`encryption`, `fingerprint`).
  * - R18 THE ROOT IS ITS OWN SECRET. `SECRET_ROOT_KEY` is a dedicated 64-hex-character (32-byte) variable, never
- *   `HADRON_ENCRYPTION_KEY`, so a root that opens App secrets is never one a dev or test environment holds. Missing,
+ *   `AMALIT_ENCRYPTION_KEY`, so a root that opens App secrets is never one a dev or test environment holds. Missing,
  *   malformed or the wrong length refuses every App secret operation with `SECRET_KEY_UNAVAILABLE`; the value, its
  *   length and the reason it was refused are never echoed or logged. Boot does not require it.
  * - R19 EVERY CIPHERTEXT IS BOUND TO ITS PLACE. A wrapped key's AAD names its App and version, so a row copied to
