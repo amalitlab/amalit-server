@@ -874,8 +874,6 @@ async function writeNodeCoreRaw(
         description: string | null;
         isRunnable: boolean | null;
         type: string | undefined;
-        /** #721 slice 2: the priority the write-time shim took from a bare `next.<index>` name. */
-        priority: number | undefined;
       }> | null = null;
       if (input.edges !== undefined) {
         resolvedEdges = [];
@@ -931,7 +929,6 @@ async function writeNodeCoreRaw(
               description: e.description ?? null,
               isRunnable: e.isRunnable ?? null,
               type: norm.type ?? inlineType,
-              priority: norm.priority,
             });
           } catch (err) {
             if (err instanceof NodeNotFoundError) {
@@ -1289,7 +1286,6 @@ async function writeNodeCoreRaw(
               locAuthored: isAuthoredLoc(edge.loc),
               name: edge.name,
               ...(edge.type !== undefined ? { type: edge.type } : {}),
-              ...(edge.priority !== undefined ? { priority: edge.priority } : {}), // #721 slice 2: from the write-time shim
               description: edge.description,
               isRunnable: edge.isRunnable,
               createdBy,
@@ -4413,10 +4409,8 @@ export const nodeMutations = {
       assertStorableText({ name, loc, description, data, condition, type });
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       const readType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
-      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` and the index as priority.
-      const norm = normalizeRoutingEdgeWrite({ name, type: readType, priority });
-      const edgeType = norm.type ?? readType;
-      const edgePriority = norm.priority ?? priority;
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
+      const edgeType = normalizeRoutingEdgeWrite({ name, type: readType }).type ?? readType;
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4488,7 +4482,7 @@ export const nodeMutations = {
               // validation with a misleading "Argument source is missing"
               // (the invalid field disqualifies the scalar-FK input variant).
               // Issue #263.
-              ...(edgePriority != null ? { priority: edgePriority } : {}),
+              ...(priority != null ? { priority } : {}),
               data: (data ?? null) as InputJsonValue,
               createdBy: ctx.userId ?? ctx.clientId ?? null,
             },
@@ -4640,13 +4634,10 @@ export const nodeMutations = {
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
         // #6948: the name as the edge held it just before this write (read under the edge lock).
-        const priorRow = await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true, priority: true } });
-        priorName = priorRow?.name ?? null;
+        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
         // #721 slice 2, the temporary write-time shim, only when the update supplies a name: a bare routing name with no
-        // type gives `next`, and the index as priority where the priority (given, else stored) is 0. It only ever adds.
-        const norm: { type?: string; priority?: number } = name != null ? normalizeRoutingEdgeWrite({ name, type: readType, priority: priority ?? priorRow?.priority }) : {};
-        const nextType = norm.type ?? readType;
-        const nextPriority = norm.priority ?? priority;
+        // type gives `next` (the type only, never a priority). It only ever adds.
+        const nextType = (name != null ? normalizeRoutingEdgeWrite({ name, type: readType }).type : undefined) ?? readType;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
@@ -4657,7 +4648,7 @@ export const nodeMutations = {
             ...(description !== undefined ? { description: description ?? null } : {}),
             ...(isRunnable !== undefined ? { isRunnable: isRunnable ?? null } : {}),
             ...(condition !== undefined ? { condition: (condition ?? null) as InputJsonValue } : {}),
-            ...(nextPriority != null ? { priority: nextPriority } : {}),
+            ...(priority != null ? { priority } : {}),
             ...(data !== undefined ? { data: data as InputJsonValue } : {}),
             updatedBy: ctx.userId ?? ctx.clientId ?? null,
           },

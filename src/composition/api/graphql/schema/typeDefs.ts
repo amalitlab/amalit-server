@@ -14826,8 +14826,8 @@ const restTypeDefs = `#graphql
     # - type (#721): null is likewise UNSET (createEdge stores relation;
     #   updateEdge keeps the stored value); the column is NOT NULL.
     #   #721 slice 2 (temporary, removed in slice 4): a bare routing name (next or
-    #   next.*) with NO type gives type next, and the name's decimal index as
-    #   priority where priority is null or 0; an explicit type always wins.
+    #   next.*) with NO type gives type next (never a priority); an explicit type
+    #   always wins.
     # Clients that serialize unset args as explicit nulls must omit them
     # instead, or they will clear stored conditions/data on update.
     #

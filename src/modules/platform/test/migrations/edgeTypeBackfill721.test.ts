@@ -1,8 +1,8 @@
 /**
  * hadron-server#721 slice 2 (cor:dmo:060:03, QIC B): the backfill sets `type = 'next'` on the edges that ROUTE today and touches nothing else.
- * Pins 1 (priority from the name index), 4 (authored loc kept), 6 (routing named, loc-derived and indexed edges convert; a no-change pin for
+ * Pins 1 (the runner's firing order is unchanged: priority is never written, ruling A on #721), 4 (authored loc kept), 6 (routing named, loc-derived and indexed edges convert; a no-change pin for
  * everything else), 7 (no revision) and 8 (the edge-set marker moves). The migration SQL is run verbatim over seeded rows, and a parity table
- * pins it against the runtime definition (`isRoutingEdgeName`, `routingNameOf`, `routingNameIndex`) so the two cannot disagree
+ * pins it against the runtime definition (`isRoutingEdgeName`, `routingNameOf`) so the two cannot disagree
  * (hrn:node:hadronmemory.com:dev:findings:migration-and-runtime-validator-must-be-one-definition).
  */
 import { readFileSync } from 'node:fs';
@@ -12,8 +12,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { readEdgeSetMarks } from '../../../core/lib/edgeSetMark.js';
-import { isRoutingEdgeName, routingNameIndex } from '../../../core/lib/edgeType.js';
-import { routingNameOf } from '../../lib/runner/selectNextEdge.js';
+import { isRoutingEdgeName } from '../../../core/lib/edgeType.js';
+import { routingNameOf, selectNextEdge } from '../../lib/runner/selectNextEdge.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MIGRATION = read('migrations/20261221130000_edge_type_backfill/migration.sql');
@@ -123,31 +123,33 @@ describe('#721 slice 2 backfill: the edges that route today become type next (pi
   });
 });
 
-describe('#721 slice 2 backfill: priority takes the name index only where it was 0 (pin 1)', () => {
-  it('next.2 and next.10.x take 2 and 10; next and next.a (no numeric index) stay 0; a priority already 3 stays 3', async () => {
-    const cases: Array<[string, number, number]> = [['next', 0, 0], ['next.2', 0, 2], ['next.10.x', 0, 10], ['next.a', 0, 0], ['next.1', 3, 3], ['next.', 0, 0], ['next..5', 0, 0], ['next.007', 0, 7]];
-    const edges = await Promise.all(cases.map(([name, priority]) => seed({ name, priority })));
+describe('#721 slice 2 backfill: priority is never touched, and the runner fires the same edges in the same order (pin 1, ruling A)', () => {
+  it('next, next.2, next.10.x, next.a and an edge with priority 3 keep their priority and their firing order through selectNextEdge', async () => {
+    const srcLoc = 'ord';
+    const sourceId = await node(srcLoc);
+    const names: Array<[string, number]> = [['next', 0], ['next.2', 0], ['next.10.x', 0], ['next.a', 0], ['next.1', 3], ['next.', 0], ['next.0', 0]];
+    const ids: string[] = [];
+    for (const [name, priority] of names) ids.push((await seed({ name, priority, loc: `${srcLoc}:${name}:${name.length}x${ids.length}` }, sourceId)).id);
+    const sourceNode = await db.node.findUniqueOrThrow({ where: { id: sourceId } });
+    /** The edges in the order the runner fires them: take the selection, tombstone it, take the next. */
+    const firingOrder = async () => {
+      const order: string[] = [];
+      for (;;) {
+        const pick = await selectNextEdge(db as never, { sourceNode: sourceNode as never, view: {} });
+        if (!pick) return order;
+        order.push(pick.edgeName);
+        await db.edge.update({ where: { id: pick.edgeId }, data: { deletedAt: new Date() } });
+      }
+    };
+    const restore = () => db.edge.updateMany({ where: { id: { in: ids } }, data: { deletedAt: null } });
+    const before = await firingOrder();
+    await restore();
+    expect(before).toHaveLength(names.length);
     await migrate();
-    expect((await Promise.all(edges.map((e) => row(e.id)))).map((e) => [e.name, e.priority])).toEqual(cases.map(([name, , want]) => [name, want]));
-  });
-
-  it('an unnamed edge takes the index of its loc-derived routing name, as the runner orders it today', async () => {
-    const e = await seed({ name: null, middle: 'next.4.x' });
-    await migrate();
-    expect(await row(e.id)).toMatchObject({ type: 'next', priority: 4 });
-  });
-
-  it('an index past the Int range or with a huge digit run is left at 0 rather than overflowing the column', async () => {
-    const big = await seed({ name: 'next.2147483648' });
-    const ok = await seed({ name: 'next.2147483647' });
-    const huge = await seed({ name: `next.${'9'.repeat(400)}` });
-    const padded = await seed({ name: `next.${'0'.repeat(40)}5` });
-    await migrate();
-    expect((await row(big.id)).priority).toBe(0);
-    expect((await row(ok.id)).priority).toBe(2147483647);
-    expect((await row(huge.id)).priority).toBe(0);
-    expect((await row(padded.id)).priority).toBe(5);
-    for (const e of [big, ok, huge, padded]) expect((await row(e.id)).type).toBe('next');
+    const after = await firingOrder();
+    expect(after).toEqual(before); // the order the runner fires is unchanged
+    await restore();
+    expect((await Promise.all(ids.map((id) => row(id)))).map((e) => [e.name, e.type, e.priority])).toEqual(names.map(([name, priority]) => [name, 'next', priority]));
   });
 });
 
@@ -167,7 +169,7 @@ describe('#721 slice 2 backfill: no revision, and the edge-set marker moves (pin
 
 describe('#721 slice 2 backfill: parity with the runtime definition (one definition, pinned both ways)', () => {
   const names: Array<string | null> = ['next', 'next.', 'next.1', 'next.2.x', 'next.10.y', 'next.a', 'next.-1', 'next.1e3', 'next..5', 'next.007', 'nextish', 'Next', 'next-step', 'next_1', '', null, 'prev', 'next.2147483648', ' next', 'next '];
-  it('over the same inputs the migration and the runtime agree on routes? and on the index', async () => {
+  it('over the same inputs the migration and the runtime agree on whether an edge routes', async () => {
     const seeded: Array<{ id: string; name: string | null; loc: string; srcLoc: string }> = [];
     for (const name of names) {
       const e = await seed({ name });
@@ -179,9 +181,8 @@ describe('#721 slice 2 backfill: parity with the runtime definition (one definit
       const after = await row(s.id);
       const routing = routingNameOf({ name: s.name, loc: s.loc }, s.srcLoc);
       const routes = isRoutingEdgeName(routing);
-      const idx = routingNameIndex(routing);
       expect([s.name, after.type]).toEqual([s.name, routes ? 'next' : 'relation']);
-      expect([s.name, after.priority]).toEqual([s.name, routes && idx != null ? idx : 0]);
+      expect([s.name, after.priority]).toEqual([s.name, 0]); // priority is never touched
     }
   });
 });

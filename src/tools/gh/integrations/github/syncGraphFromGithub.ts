@@ -1711,11 +1711,9 @@ const syncGraphFromGithubAsSystem = async (
       }
 
       for (const edge of edges) {
-        // #721 slice 2, the temporary write-time shim: a `rel:` that is a bare routing name with no `type:` gives `next`, and
-        // the index as priority where the file gave none; an explicit `type:` wins.
-        const norm = normalizeRoutingEdgeWrite({ name: edge.name, type: edge.type, priority: edge.priority });
-        const fileType = norm.type ?? edge.type;
-        const filePriority = norm.priority ?? edge.priority;
+        // #721 slice 2, the temporary write-time shim: a `rel:` that is a bare routing name with no `type:` gives `next` (the
+        // type only, never a priority); an explicit `type:` wins.
+        const fileType = normalizeRoutingEdgeWrite({ name: edge.name, type: edge.type }).type ?? edge.type;
         if (edge.sourceFile && readmeCollisions.has(edge.sourceFile)) continue;
         if (refusedRoleLocs.has(edge.sourceLoc) || deferredLocs.has(edge.sourceLoc) || refusedMoveLocs.has(edge.sourceLoc)) continue;
         if (!fileIdToRowId.has(edge.targetId) && unappliedFileIds.has(edge.targetId)) continue;
@@ -1761,7 +1759,7 @@ const syncGraphFromGithubAsSystem = async (
             type: fileType,
           });
           const edgeCondition = edge.condition ?? null;
-          const edgePriority = filePriority ?? 0;
+          const edgePriority = edge.priority ?? 0;
           const conditionValidation = validateEdgeCondition(edgeCondition);
           if (!conditionValidation.ok) {
             throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
