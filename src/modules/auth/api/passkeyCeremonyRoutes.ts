@@ -38,10 +38,11 @@ import { mountCeremonyClientPages } from './ceremonyClientPages.js';
 import { PASSKEY_CANCEL_PATH } from '../jobs/sendPasskeyRegistrationNotices.js';
 import { passkeyRpId, signingCeremonyOrigins } from '../lib/signing/config.js';
 import { signingSurfacePolicy } from '../lib/signing/surface.js';
+import { clearRenamedCookie, readRenamedCookie, setRenamedCookie, type RenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 export const PASSKEY_CEREMONY_START_PATHS = ['/passkeys/register/start', '/passkeys/revoke/start'] as const;
 export const PASSKEY_REVOKE_CHALLENGE_PATH = '/passkeys/revoke/challenge';
-const COOKIE = 'hadron_ceremony';
+const COOKIE = 'amalit_ceremony';
 const CEREMONY_TTL_SECONDS = 300;
 /** Requests a minute per client IP, across the ceremony routes. */
 export const PASSKEY_CEREMONY_RATE_LIMIT_PER_MINUTE = 30;
@@ -52,12 +53,8 @@ const sha256Hex = (b: Uint8Array | string) => createHash('sha256').update(b).dig
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');
 
 /** The browser's cookie value, parsed locally so route order never depends on a global parser. */
-function cookieValue(req: Request, name = COOKIE): string | null {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === name) return v.join('=') || null;
-  }
-  return null;
+function cookieValue(req: Request, name: RenamedCookie = COOKIE): string | null {
+  return readRenamedCookie(req, name);
 }
 
 export const PASSKEY_REGISTER_CHALLENGE_PATH = '/passkeys/register/challenge';
@@ -133,7 +130,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       const { id } = await db.$transaction((tx) => createCeremony(tx, {
         purpose: 'REGISTER', browserNonceHash: sha256Hex(nonce), ttlSeconds: CEREMONY_TTL_SECONDS, challengeIsId: true,
       }));
-      res.cookie(COOKIE, nonce, { ...ceremonyCookie(req), maxAge: CEREMONY_TTL_SECONDS * 1000 });
+      setRenamedCookie(res, COOKIE, nonce, { ...ceremonyCookie(req), maxAge: CEREMONY_TTL_SECONDS * 1000 });
       res.status(200).set('Cache-Control', 'no-store').json({ ceremonyId: id, challenge: id });
     } catch { refuse(res); }
   });
@@ -187,7 +184,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       });
       if (!registered) return void refuse(res);
       // The ceremony and the fresh sign-in are spent: clear both browser cookies.
-      res.clearCookie(COOKIE, ceremonyCookie(req));
+      clearRenamedCookie(res, COOKIE, ceremonyCookie(req));
       clearCeremonyBrowserCookie(req, res);
       res.status(200).set('Cache-Control', 'no-store').json({ ok: true, kind: registered.kind });
     } catch { refuse(res); }
@@ -224,7 +221,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
   // spent sign-in stays spent.
   app.post('/passkeys/register/stop', limiter, (req: Request, res: Response) => {
     if (!originAllowed(req)) return void refuse(res);
-    res.clearCookie(COOKIE, ceremonyCookie(req));
+    clearRenamedCookie(res, COOKIE, ceremonyCookie(req));
     clearCeremonyBrowserCookie(req, res);
     res.status(200).set('Cache-Control', 'no-store').json({ ok: true });
   });
@@ -257,7 +254,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
       const { id } = await db.$transaction((tx) => createCeremony(tx, {
         purpose: 'REVOKE', browserNonceHash: sha256Hex(nonce), ttlSeconds: CEREMONY_TTL_SECONDS, challengeIsId: true,
       }));
-      res.cookie(COOKIE, nonce, { ...ceremonyCookie(req), maxAge: CEREMONY_TTL_SECONDS * 1000 });
+      setRenamedCookie(res, COOKIE, nonce, { ...ceremonyCookie(req), maxAge: CEREMONY_TTL_SECONDS * 1000 });
       res.status(200).set('Cache-Control', 'no-store').json({ ceremonyId: id, challenge: id });
     } catch { refuse(res); }
   });
@@ -316,7 +313,7 @@ export function mountPasskeyCeremonyRoutes(app: Express, env: NodeJS.ProcessEnv 
         targetCredentialId: target,
       });
       if (!done) return void refuse(res);
-      res.clearCookie(COOKIE, ceremonyCookie(req));
+      clearRenamedCookie(res, COOKIE, ceremonyCookie(req));
       clearCeremonyBrowserCookie(req, res);
       res.status(200).set('Cache-Control', 'no-store').json({ ok: true, windowCancelled: done.windowCancelled });
     } catch { refuse(res); }

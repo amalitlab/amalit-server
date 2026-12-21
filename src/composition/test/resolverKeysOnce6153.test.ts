@@ -23,7 +23,7 @@ import { typeDefs } from '../api/graphql/schema/typeDefs.js';
 import { objectTypeNames, withComposedResolvers } from '../api/graphql/schema/composedResolvers.js';
 import { withBranchNodeGuard } from '../../modules/core/api/graphql/schema/branchNodeFields.js';
 import { withInstallConcealment } from '../../modules/core/api/graphql/schema/installConcealment.js';
-import { withInheritedNodeProjection } from '../../modules/platform/api/graphql/schema/resolvers.inheritedNode.js';
+import { withInheritedNodeProjection } from '../../modules/core/api/graphql/schema/resolvers.inheritedNode.js';
 import { moduleManifests, modules } from '../modules.js';
 
 const SCHEMA_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '../api/graphql/schema');
@@ -93,7 +93,18 @@ async function definersIn(type: string, block: ts.ObjectLiteralExpression, sourc
   const definers: Definer[] = [];
   const direct: string[] = [];
   for (const p of block.properties) {
-    if (ts.isSpreadAssignment(p)) {
+    if (ts.isSpreadAssignment(p) && ts.isCallExpression(p.expression)) {
+      // #6898: `...guardNodeFieldsFromAbove(mergeResolverMaps('Node', { … }, composedFieldsOf(…)))`. The literal is read here;
+      // the modules' fields are added from the manifests (definersOf).
+      const call = p.expression.getText(source);
+      const merge = p.expression.arguments[0];
+      if (p.expression.expression.getText(source) !== 'guardNodeFieldsFromAbove' || !merge || !ts.isCallExpression(merge)
+        || merge.expression.getText(source) !== 'mergeResolverMaps' || merge.arguments.length !== 3
+        || !ts.isObjectLiteralExpression(merge.arguments[1]!) || !merge.arguments[2]!.getText(source).startsWith('composedFieldsOf(')) {
+        throw new Error(`${type}: the spread \`...${call}\` is of a form this test does not resolve; teach it the form`);
+      }
+      definers.push(...await definersIn(type, merge.arguments[1], source));
+    } else if (ts.isSpreadAssignment(p)) {
       const label = p.expression.getText(source);
       const e = p.expression;
       let obj: unknown;
@@ -122,7 +133,9 @@ async function definersIn(type: string, block: ts.ObjectLiteralExpression, sourc
 
 async function definersOf(type: string): Promise<Definer[]> {
   const block = blockOf(literalNamed(composedMap, 'ownResolvers'), type, composedMap);
-  const own = block ? await definersIn(type, block, composedMap) : [];
+  // `Node` has no block of its own in the composed map: it comes with `...typeResolvers` (#6898).
+  const typed = block ? null : blockOf(literalNamed(typeMap, 'typeResolvers'), type, typeMap);
+  const own = block ? await definersIn(type, block, composedMap) : typed ? await definersIn(type, typed, typeMap) : [];
   const fromModules = modules.flatMap((m) => {
     const fields = m.composedResolvers?.[type];
     return fields ? [{ label: `module ${m.name}`, keys: Object.keys(fields) }] : [];

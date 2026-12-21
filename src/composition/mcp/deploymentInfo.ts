@@ -670,7 +670,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
 // target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.114.0';
+// 0.115.0 — ADDITIVE (GraphQL, MCP and HTTP) (#4534 step 3): the request headers are named `X-Amalit-Session`, `X-Amalit-Client-Id`, `X-Amalit-Memory-Keys` and
+// `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
+// other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling. The server's cookies are `amalit_*` and
+// `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
+export const HADRON_SERVER_VERSION = '0.115.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -714,7 +718,7 @@ export const MCP_SURFACE_CAPABILITIES = [
   /** #1009 — refusals caused by a reconnect say so instead of reading as a client limit. */
   'reconnect-notice',
   /**
-   * #1012 — a client sending `X-Hadron-Client-Id` gets its active App and
+   * #1012 — a client sending `X-Amalit-Client-Id` gets its active App and
    * active memory restored after a reconnect. Absent ⇒ selections are
    * per-connection only, and the header is ignored.
    */

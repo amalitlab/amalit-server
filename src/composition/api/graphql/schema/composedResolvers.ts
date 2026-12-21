@@ -19,20 +19,32 @@ export function objectTypeNames(typeDefs: string): ReadonlySet<string> {
     d.kind === Kind.OBJECT_TYPE_DEFINITION || d.kind === Kind.OBJECT_TYPE_EXTENSION ? [d.name.value] : []));
 }
 
-/** `base` with every module's `composedResolvers` merged in by type name. `base` is not changed. */
+/** What every module states for one type, as one map; a field two modules state is refused. */
+export function composedFieldsOf<const M extends ModuleManifest, T extends string>(
+  manifests: readonly M[],
+  type: T,
+): T extends keyof ComposedOf<M> ? ComposedOf<M>[T] : object {
+  let out: object = {};
+  for (const manifest of manifests) out = mergeResolverMaps(`${manifest.name}.${type}`, out, manifest.composedResolvers?.[type] ?? {});
+  return out as T extends keyof ComposedOf<M> ? ComposedOf<M>[T] : object;
+}
+
+/** `base` with every module's `composedResolvers` merged in by type name, but for the types in `merged`. `base` is not changed. */
 export function withComposedResolvers<B extends object, const M extends ModuleManifest>(
   base: B,
   manifests: readonly M[],
   typeNames: ReadonlySet<string>,
-): B & ComposedOf<M> {
+  merged: readonly string[] = [],
+): B & Omit<ComposedOf<M>, 'Node'> {
   const out: Record<string, unknown> = { ...(base as Record<string, unknown>) };
   for (const manifest of manifests) {
     for (const [type, fields] of Object.entries(manifest.composedResolvers ?? {})) {
       if (!typeNames.has(type)) {
         throw new Error(`Module ${manifest.name}: composedResolvers names ${type}, which the schema does not declare as an object type, so nothing would serve it.`);
       }
+      if (merged.includes(type)) continue;
       out[type] = mergeResolverMaps(`${manifest.name}.${type}`, (out[type] ?? {}) as object, fields);
     }
   }
-  return out as B & ComposedOf<M>;
+  return out as B & Omit<ComposedOf<M>, 'Node'>;
 }

@@ -8,7 +8,7 @@
  *   - Post-client-validation OAuth-error redirects — missing/invalid
  *     code_challenge, code_challenge_method=plain, missing response_type,
  *     missing resource, unsupported scope.
- *   - Option-C sign-in redirect — caller without hadron_token cookie
+ *   - Option-C sign-in redirect — caller without amalit_token cookie
  *     bounces through the selected login provider with return_to=<encoded>;
  *     GitHub remains the default where it is configured (#7191).
  *   - Happy GET — consent HTML carries CSRF token + every hidden input.
@@ -80,7 +80,7 @@ beforeEach(async () => {
   });
 
   testJwt = await signJwt({ sub: testUser.id, roles: ['CONTRIBUTOR'] });
-  testCookieHeader = `hadron_token=${testJwt}`;
+  testCookieHeader = `amalit_token=${testJwt}`;
 });
 
 // ── Helpers ──────────────────────────────────────────────────────────
@@ -109,7 +109,7 @@ function buildAuthorizeQuery(overrides: Record<string, string | undefined> = {})
 
 /**
  * GET /oauth/authorize, never following redirects (we want to assert
- * on the redirect target). Sends the test user's hadron_token by
+ * on the redirect target). Sends the test user's amalit_token by
  * default; pass `{ cookie: null }` to simulate "not signed in".
  */
 async function getAuthorize(
@@ -145,11 +145,11 @@ async function startConsentFlow(
   expect(grantProofMatch, 'grant proof must be in rendered consent HTML').not.toBeNull();
   const grantProof = grantProofMatch![1];
 
-  // Extract the _hadron_csrf cookie value from Set-Cookie.
+  // Extract the _amalit_csrf cookie value from Set-Cookie.
   const setCookieRaw = res.headers.get('set-cookie');
-  expect(setCookieRaw, '_hadron_csrf cookie must be set by GET').not.toBeNull();
-  const cookieMatch = setCookieRaw!.match(/_hadron_csrf=([^;]+)/);
-  expect(cookieMatch, '_hadron_csrf cookie must be in Set-Cookie header').not.toBeNull();
+  expect(setCookieRaw, '_amalit_csrf cookie must be set by GET').not.toBeNull();
+  const cookieMatch = setCookieRaw!.match(/_amalit_csrf=([^;]+)/);
+  expect(cookieMatch, '_amalit_csrf cookie must be in Set-Cookie header').not.toBeNull();
   const csrfCookieValue = cookieMatch![1];
 
   return { csrfToken, csrfCookieValue, grantProof, html };
@@ -171,7 +171,7 @@ async function postAuthorize(
   const authCookie =
     opts.cookie === undefined ? testCookieHeader : opts.cookie;
   const csrfCookie = opts.csrfCookieValue
-    ? `_hadron_csrf=${opts.csrfCookieValue}`
+    ? `_amalit_csrf=${opts.csrfCookieValue}`
     : '';
   const cookies = [authCookie, csrfCookie].filter(Boolean).join('; ');
   return fetch(`${baseUrl}/oauth/authorize`, {
@@ -349,7 +349,7 @@ describe('GET /oauth/authorize — Option-C sign-in (FR-007)', () => {
   });
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it('no hadron_token cookie → redirect to /auth/github with return_to', async () => {
+  it('no amalit_token cookie → redirect to /auth/github with return_to', async () => {
     const q = buildAuthorizeQuery();
     const res = await getAuthorize(q, { cookie: null });
     expect(res.status).toBe(302);
@@ -420,9 +420,9 @@ describe('GET /oauth/authorize — Option-C sign-in (FR-007)', () => {
     expect(url.searchParams.get('error')).toBe('invalid_request');
   });
 
-  it('malformed hadron_token cookie → also bounces to /auth/github', async () => {
+  it('malformed amalit_token cookie → also bounces to /auth/github', async () => {
     const res = await getAuthorize(buildAuthorizeQuery(), {
-      cookie: 'hadron_token=not.a.valid.jwt',
+      cookie: 'amalit_token=not.a.valid.jwt',
     });
     expect(res.status).toBe(302);
     const location = res.headers.get('location');
@@ -441,7 +441,7 @@ describe('GET /oauth/authorize — happy path renders consent HTML', () => {
 
     // CSRF token present in hidden input + cookie set.
     expect(html).toMatch(/name="_csrf"\s+value="[^"]+"/);
-    expect(res.headers.get('set-cookie')).toMatch(/_hadron_csrf=/);
+    expect(res.headers.get('set-cookie')).toMatch(/_amalit_csrf=/);
 
     // All preserved-state hidden inputs present with correct values.
     expect(html).toContain(`value="${testClientId}"`);
@@ -502,7 +502,7 @@ describe('POST /oauth/authorize — CSRF protection', () => {
     expect(res.status).toBe(403);
   });
 
-  it('valid _csrf but missing _hadron_csrf cookie → 403', async () => {
+  it('valid _csrf but missing _amalit_csrf cookie → 403', async () => {
     const { csrfToken } = await startConsentFlow();
     const res = await postAuthorize(
       {
@@ -660,7 +660,7 @@ describe('POST /oauth/authorize — #156 authcode_minted log line', () => {
     const other = await db.user.create({
       data: { id: testUser.id.slice(0, 8) + generateId().slice(8), handle: 'bob', githubUsername: 'bob', roles: ['CONTRIBUTOR'] },
     });
-    const otherCookie = `hadron_token=${await signJwt({ sub: other.id, roles: ['CONTRIBUTOR'] })}`;
+    const otherCookie = `amalit_token=${await signJwt({ sub: other.id, roles: ['CONTRIBUTOR'] })}`;
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect((await approve()).status).toBe(302);
     expect((await approve('approve', otherCookie)).status).toBe(302);
@@ -689,7 +689,7 @@ describe('POST /oauth/authorize — #156 authcode_minted log line', () => {
         code_challenge: CHALLENGE, code_challenge_method: 'S256', resource: RESOURCE_URL, scope: 'mcp',
         state: 'opaque-state-value', grant_proof: grantProof,
       },
-      { csrfCookieValue, cookie: `hadron_token=${jwt}` },
+      { csrfCookieValue, cookie: `amalit_token=${jwt}` },
     );
     expect(res.status).toBe(401);
     expect(await db.authCode.count()).toBe(0);
@@ -883,7 +883,7 @@ describe('POST /oauth/authorize — open-redirect mitigation', () => {
     const grantProof = html.match(/name="grant_proof"\s+value="([^"]+)"/)![1];
     const csrfCookieValue = getRes.headers
       .get('set-cookie')!
-      .match(/_hadron_csrf=([^;]+)/)![1];
+      .match(/_amalit_csrf=([^;]+)/)![1];
 
     // POST approve → expect exactly one `code` param (ours), and
     // the `state` param overwritten by our value.
@@ -914,7 +914,7 @@ describe('POST /oauth/authorize — open-redirect mitigation', () => {
     expect(url.searchParams.get('state')).toBe('fresh-state');
   });
 
-  it('POST without hadron_token cookie → CSRF 403 (session-bound token), no AuthCode', async () => {
+  it('POST without amalit_token cookie → CSRF 403 (session-bound token), no AuthCode', async () => {
     // The CSRF token issued by the GET was bound to the signed-in
     // user's session id (getSessionIdentifier returns the JWT sub).
     // Re-submitting without the JWT cookie shifts the session id
@@ -962,7 +962,7 @@ describe('POST /oauth/authorize — sign-in lineage (#1897)', () => {
   it('a sid-bearing session mints a code rooted at that sign-in', async () => {
     const si = await liveSignIn();
     const jwt = await signJwt({ sub: testUser.id, roles: ['CONTRIBUTOR'], sid: si.id });
-    expect((await approveWith(`hadron_token=${jwt}`)).status).toBe(302);
+    expect((await approveWith(`amalit_token=${jwt}`)).status).toBe(302);
     expect((await db.authCode.findFirstOrThrow({})).signInId).toBe(si.id);
   });
   it('a session without sid mints an unrooted code (identity-provider and legacy sign-ins unchanged)', async () => {
@@ -973,7 +973,7 @@ describe('POST /oauth/authorize — sign-in lineage (#1897)', () => {
     const si = await liveSignIn();
     const jwt = await signJwt({ sub: testUser.id, roles: ['CONTRIBUTOR'], sid: si.id });
     await db.signIn.update({ where: { id: si.id }, data: { endedAt: new Date(), endReason: 'passkey-cancelled' } });
-    expect((await approveWith(`hadron_token=${jwt}`)).status).toBe(401);
+    expect((await approveWith(`amalit_token=${jwt}`)).status).toBe(401);
     expect(await db.authCode.count()).toBe(0);
   });
 });

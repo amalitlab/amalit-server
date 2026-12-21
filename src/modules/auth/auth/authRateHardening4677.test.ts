@@ -246,7 +246,7 @@ describe('#4677 refused starts and confirmations leave provider state untouched 
     const binding = 'ab'.repeat(16);
     const token = connectInterstitialToken('ms-exchange', nonce, binding);
     const confirm = () => request('POST', '/auth/microsoft',
-      { 'content-type': 'application/x-www-form-urlencoded', Cookie: `hadron_connect_bind=${binding}` },
+      { 'content-type': 'application/x-www-form-urlencoded', Cookie: `amalit_connect_bind=${binding}` },
       new URLSearchParams({ nonce, token }).toString());
     await db.rateLimitBucket.deleteMany();
     await setPolicy({ ipLimit: 1 });
