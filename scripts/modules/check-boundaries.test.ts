@@ -926,3 +926,18 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     }
   }, SPAWNS_TIMEOUT_MS);
 });
+
+// #7690: `spawnSync` blocks the event loop, so a case's own limit cannot interrupt a child that hangs: every call here must
+// carry its own `timeout`, and the per-case limit is named as in report-transactions.test.ts.
+describe('this file bounds its children (#7690)', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  it('every spawnSync call carries a timeout', () => {
+    const calls = source.split('\n').filter((l) => /\bspawnSync\(/.test(l) && !/^import /.test(l));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((l) => !/timeout:/.test(l))).toEqual([]);
+  });
+  it('names the per-case limit SPAWNING_CASE_TIMEOUT_MS, as the sibling file does', () => {
+    expect(source).toContain('const SPAWNING_CASE_TIMEOUT_MS =');
+    expect(source).not.toContain(['SPAWNS', 'TIMEOUT', 'MS'].join('_')); // joined, so this line does not match itself
+  });
+});
