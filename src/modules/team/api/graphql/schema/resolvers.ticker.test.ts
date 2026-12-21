@@ -152,6 +152,16 @@ describe('tickers — create, read, URN, slug', () => {
     await expectCode(createTicker({ db, appId: app.id, appKeyId: key.id, roles: [] }), 'APP_NOT_FOUND');
   });
 
+  it('a live name is compared as written: only the same name, ignoring case, is taken', async () => {
+    await createTicker(ctx(member.id), { name: 'Daily run' });
+    for (const name of ['Daily%', 'Daily run\\']) {
+      expect((await createTicker(ctx(member.id), { name })).name).toBe(name);
+      await expectCode(createTicker(ctx(member.id), { name: name.toUpperCase() }), 'TICKER_NAME_TAKEN');
+    }
+    const other = await createTicker(ctx(member.id), { name: 'Other' });
+    expect((await M.updateTicker({}, { ref: other.id, input: { name: 'Dail_ run' } }, ctx(member.id))).name).toBe('Dail_ run');
+  });
+
   it('a duplicate live name is refused ignoring case; the name is reusable after delete, the slug is not', async () => {
     const first = await createTicker(ctx(member.id));
     await expectCode(createTicker(ctx(member.id), { name: 'ENGINEERING' }), 'TICKER_NAME_TAKEN');

@@ -123,3 +123,34 @@ describe('whoamiSessionFilter — concealment (#2314)', () => {
     if (sel.kind === 'matched') expect(await idsFor(sel.where)).toEqual([mine.id]);
   });
 });
+
+describe('whoamiSessionFilter — a worker name is matched as written', () => {
+  const mine = async (name: string, slug: string) => {
+    const w = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: a.id, agentId, name, slug } });
+    const s = await db.session.create({ data: { id: generateId(), userId: user.id, appId: a.id, workerId: w.id } });
+    return s.id;
+  };
+
+  it.each(['Dd\\', 'D\\', '\\', 'D_', '_d', '%', 'D%'])('%s names no worker of the caller', async (workerRef) => {
+    await mine('Dd', 'dd');
+    for (const auth of [authorized(), realShape()]) {
+      expect(await whoamiSessionFilter(tx(), auth, { workerRef })).toEqual({ kind: 'missing' });
+    }
+  });
+
+  it.each(['back\\slash', 'ends\\', '100%', 'snake_case'])('a worker named %s is found by its name, ignoring case', async (name) => {
+    const id = await mine(name, 'punctuated');
+    await mine('snakeXcase', 'other-one');
+    for (const workerRef of [name, name.toUpperCase()]) {
+      const sel = await whoamiSessionFilter(tx(), realShape(), { workerRef });
+      expect(sel.kind).toBe('matched');
+      if (sel.kind === 'matched') expect(await idsFor(sel.where)).toEqual([id]);
+    }
+  });
+
+  it('a name only another person\'s sessions hold is missing, whatever its spelling', async () => {
+    for (const workerRef of ['Frank', 'frank', 'Fran\\', 'Fran_', 'Fr%']) {
+      expect(await whoamiSessionFilter(tx(), realShape(), { workerRef }), workerRef).toEqual({ kind: 'missing' });
+    }
+  });
+});
