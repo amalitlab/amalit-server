@@ -269,3 +269,59 @@ describe('deadlock victim (#1777 D1777-fence)', () => {
     await expect(M.extractParentNodeToMemory({}, { parentRef: p.id, targetUrn: `hrn:mem:${ORG}:extract-victim`, move: true }, gql())).rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
   });
 });
+
+describe('hadron_update_node with removeEdges: structure lock before the memory row (#1777 D1777-fence)', () => {
+  const edge = async (sourceId: string, targetId: string, name: string) =>
+    db.edge.create({ data: { id: generateId(), memoryId: mem.id, sourceId, targetId, name, loc: `${name}:${sourceId.slice(-4)}` } });
+
+  it('waits on the structure lock holding NO memory row: a subtree move holding C can take the row FOR NO KEY UPDATE', async () => {
+    const a = await node(mem.id, 'a');
+    const b = await node(mem.id, 'b');
+    const c = await node(mem.id, 'c');
+    const old = await edge(a.id, b.id, 'old');
+    let release!: () => void;
+    let held!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const ready = new Promise<void>((r) => { held = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'channel-host:' + mem.id}))`;
+      held();
+      await gate;
+    }, { timeout: 60_000 });
+    await ready;
+    const writer = outcome(mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [old.id], addEdges: [{ targetUrn: urn('c'), name: 'fresh' }], reason: 'fence' }));
+    try {
+      // The writer waits on C. It holds no row of the memory: the move's row lock (FOR NO KEY UPDATE) is granted at once.
+      await settle(600);
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SET LOCAL lock_timeout = '1500ms'`;
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${mem.id} FOR NO KEY UPDATE`;
+      });
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await writer).toBe('ok');
+    expect(await db.edge.count({ where: { id: old.id } })).toBe(0);
+    expect(await db.edge.count({ where: { sourceId: a.id, targetId: c.id } })).toBe(1);
+  });
+
+  it('removeEdges without edges to add still takes the memory row before the node row', async () => {
+    const a = await node(mem.id, 'a');
+    const b = await node(mem.id, 'b');
+    const old = await edge(a.id, b.id, 'old');
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [old.id], reason: 'fence' }));
+    expect(answer).toBe('ok');
+    expect(await db.edge.count({ where: { id: old.id } })).toBe(0);
+  });
+
+  // Build condition 5: which refusal wins is as before this change. Both an edge refusal (an unknown edge) and an
+  // encryption refusal (an encrypted memory, no session key) hold; the answer is the one main gave, recorded here.
+  it('an encrypted memory and an unknown edge: the refusal order is unchanged', async () => {
+    const a = await node(mem.id, 'a');
+    await db.memory.update({ where: { id: mem.id }, data: { isEncrypted: true } });
+    const text = await mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [generateId()], reason: 'fence' });
+    expect(text).toBe('RECORD_ON_MAIN');
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
+  });
+});
