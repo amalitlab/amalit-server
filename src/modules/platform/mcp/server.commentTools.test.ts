@@ -21,7 +21,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey, type AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { COMMENT_FRAMING } from '../../../composition/mcp/commentTools.js';
+import { COMMENT_FRAMING } from '../../core/mcp/commentTools.js';
 
 let org: { id: string };
 let admin: { id: string };
