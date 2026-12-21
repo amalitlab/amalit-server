@@ -16,7 +16,7 @@ function boot(t, { migrate = owner, fail = '', noise = false, serving = serve, s
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = join(dir, 'calls');
   writeFileSync(join(dir, 'pnpm'), `#!/bin/sh
-printf '%s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"
+printf '%s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${AMALIT_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"
 if [ "$*" = "tsx scripts/db/resolve-refused-migrations.ts" ] && [ -n "$HELPER_OUT" ]; then
   printf 'Already up to date\\nDone in 215ms using pnpm v11.5.2\\n'  # pnpm's own stdout banner, as the real one prints it
   printf '%s\\n' "$HELPER_OUT" > "$REFUSED_MIGRATIONS_FILE"; exit 0
@@ -35,7 +35,7 @@ if [ "$NOISE" = yes ]; then printf '%s\\n' "$DATABASE_URL"; fi
   // graceful path; a pnpm or tsx-CLI wrapper dies at once and takes the drain with it. Recorded like the pnpm calls.
   writeFileSync(join(dir, 'node'), `#!/bin/sh
 if [ "$*" = "--import tsx src/composition/index.ts" ]; then
-  printf 'node %s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${HADRON_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"; exit 0
+  printf 'node %s|%s|%s|%s|%s\\n' "$*" "$DATABASE_URL" "\${MIGRATE_DATABASE_URL-unset}" "\${AMALIT_MIGRATIONS_REFUSED-unset}" "\${LD_PRELOAD-unset}" >> "$CALL_LOG"; exit 0
 fi
 # #7157: the address check imports a .ts file through tsx, which the workflow running this test has not installed;
 # Node strips the types itself, so the real check runs unchanged.
@@ -154,8 +154,8 @@ test('#3770: a refused preflight (P3018) is rolled back as owner, alarmed once, 
   noSecrets(run);
 });
 test('#3770: a clean boot passes no refusal to the server, whatever the outside environment says', t => {
-  process.env.HADRON_MIGRATIONS_REFUSED = '20260101000000_outside';
-  t.after(() => { delete process.env.HADRON_MIGRATIONS_REFUSED; });
+  process.env.AMALIT_MIGRATIONS_REFUSED = '20260101000000_outside';
+  t.after(() => { delete process.env.AMALIT_MIGRATIONS_REFUSED; });
   const run = boot(t);
   assert.equal(run.calls.at(-1)[3], 'unset');
 });

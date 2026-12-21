@@ -1,4 +1,4 @@
-// #4747: the e2e stack mints SECRET_ROOT_KEY per launch, the HADRON_ENCRYPTION_KEY pattern, so App secrets can be QA'd.
+// #4747: the e2e stack mints SECRET_ROOT_KEY per launch, the AMALIT_ENCRYPTION_KEY pattern, so App secrets can be QA'd.
 // With it unset every App secret operation refuses SECRET_KEY_UNAVAILABLE (docs/engineering/environment-variables.md, SECRET_ROOT_KEY).
 //
 // These run the REAL entrypoint.sh and seed-lane.sh with fake psql and pnpm (so no database or Prisma is touched) and the
@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 const entrypoint = fileURLToPath(new URL('./entrypoint.sh', import.meta.url));
 const seedLane = fileURLToPath(new URL('./seed-lane.sh', import.meta.url));
 const HEX64 = /^[0-9a-f]{64}$/;
-const KEYS = ['JWT_SECRET', 'HADRON_ENCRYPTION_KEY', 'SECRET_ROOT_KEY'];
+const KEYS = ['JWT_SECRET', 'AMALIT_ENCRYPTION_KEY', 'SECRET_ROOT_KEY'];
 
 /** A fresh directory of fakes: psql answers "empty database", pnpm/node-supervise record the env and exit 0. */
 function fakes(t, { recordOn }) {
@@ -23,7 +23,7 @@ function fakes(t, { recordOn }) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const log = join(dir, 'env.log');
   writeFileSync(log, '');
-  const record = `printf 'JWT_SECRET=%s\\nHADRON_ENCRYPTION_KEY=%s\\nSECRET_ROOT_KEY=%s\\n' "\${JWT_SECRET-}" "\${HADRON_ENCRYPTION_KEY-}" "\${SECRET_ROOT_KEY-}" >> '${log}'`;
+  const record = `printf 'JWT_SECRET=%s\\nAMALIT_ENCRYPTION_KEY=%s\\nSECRET_ROOT_KEY=%s\\n' "\${JWT_SECRET-}" "\${AMALIT_ENCRYPTION_KEY-}" "\${SECRET_ROOT_KEY-}" >> '${log}'`;
   writeFileSync(join(dir, 'psql'), `#!/bin/sh\ncase "$*" in *'SELECT EXISTS'*) echo f ;; esac\n`, { mode: 0o700 });
   // node: the supervised server is recorded; every other call (the key generators) is the real node.
   writeFileSync(join(dir, 'node'), `#!/bin/sh\ncase "$*" in *supervise*) ${record}; exit 0 ;; esac\nexec '${process.execPath}' "$@"\n`, { mode: 0o700 });
@@ -62,7 +62,7 @@ for (const [label, launch] of [['entrypoint.sh', runEntrypoint], ['seed-lane.sh'
   test(`${label}: it is a dedicated value, not equal to or derived from the other keys`, t => {
     const { env } = launch(t);
     assert.match(env.SECRET_ROOT_KEY ?? '', HEX64);
-    assert.notEqual(env.SECRET_ROOT_KEY, env.HADRON_ENCRYPTION_KEY);
+    assert.notEqual(env.SECRET_ROOT_KEY, env.AMALIT_ENCRYPTION_KEY);
     assert.notEqual(env.SECRET_ROOT_KEY, env.JWT_SECRET);
     assert.equal(new Set(KEYS.map(k => env[k])).size, KEYS.length, 'all three keys are distinct');
   });

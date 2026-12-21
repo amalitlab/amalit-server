@@ -15,16 +15,16 @@ const capture = () => {
 };
 const done = { statusCode: 200, writableFinished: true };
 
-describe('#7097 HADRON_SLOW_REQUEST_MS', () => {
+describe('#7097 AMALIT_SLOW_REQUEST_MS', () => {
   it('is 2000 unset or empty, a whole number from 1 to 3600000 otherwise, and refuses anything else without echoing it', () => {
     expect(readSlowRequestMs({})).toBe(DEFAULT_SLOW_REQUEST_MS);
-    expect(readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: ' ' })).toBe(2000);
-    expect(readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: '1' })).toBe(1);
-    expect(readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: '3600000' })).toBe(3_600_000);
+    expect(readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: ' ' })).toBe(2000);
+    expect(readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: '1' })).toBe(1);
+    expect(readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: '3600000' })).toBe(3_600_000);
     for (const bad of ['0', '-5', '1.5', '1e3', '0x10', '3600001', 'slow99x']) {
-      expect(() => readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: bad }), bad).toThrow(/HADRON_SLOW_REQUEST_MS/);
+      expect(() => readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: bad }), bad).toThrow(/AMALIT_SLOW_REQUEST_MS/);
     }
-    expect(() => readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: 'slow99x' })).toThrow(expect.objectContaining({ message: expect.not.stringContaining('slow99x') }));
+    expect(() => readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: 'slow99x' })).toThrow(expect.objectContaining({ message: expect.not.stringContaining('slow99x') }));
   });
 });
 

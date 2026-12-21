@@ -13,7 +13,7 @@
  * - LENGTH-PREFIXED CANONICAL INPUT (Rico §4): no two distinct inputs can alias by shifting a field boundary.
  * - ONE ROW PER GENERATION: minting is serialized (advisory lock) and reuses the newest unretired key; a retired key
  *   stays readable for verification forever and never mints again.
- * - ROOT ROTATION RE-WRAPS (Vera 6750118215 §2): rotating HADRON_ENCRYPTION_KEY re-wraps the rows and stamps keep
+ * - ROOT ROTATION RE-WRAPS (Vera 6750118215 §2): rotating AMALIT_ENCRYPTION_KEY re-wraps the rows and stamps keep
  *   verifying — the law has no way for a key change to end a signature's counting; the inverse call is the rollback.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -25,7 +25,7 @@ import {
   StampRegistryUnavailableError, stampKeyAad, stampTagMatches, stampVerificationKey, type StampInput,
 } from './stampKeys.js';
 
-const ROOT_A = '0'.repeat(64); // what vitest.config.ts pins as HADRON_ENCRYPTION_KEY
+const ROOT_A = '0'.repeat(64); // what vitest.config.ts pins as AMALIT_ENCRYPTION_KEY
 const ROOT_B = 'b'.repeat(64);
 
 const input = (over: Partial<StampInput> = {}): StampInput => ({
@@ -46,7 +46,7 @@ const mint = () => db.$transaction((tx) => mintStampSigningKey(tx));
 
 beforeEach(async () => {
   await cleanDb(db);
-  process.env.HADRON_ENCRYPTION_KEY = ROOT_A;
+  process.env.AMALIT_ENCRYPTION_KEY = ROOT_A;
 });
 
 describe('#2973 stamp canonical input (length-prefixed, Rico #92969 §4)', () => {
@@ -141,7 +141,7 @@ describe('#2973 root rotation (recovery evidence — re-wrap, never invalidate)'
     expect(after).not.toBe(before); // genuinely re-wrapped...
     expect(() => decryptBytesAad(after, stampKeyAad(id))).toThrow(); // ...not under the OLD root anymore (sync throw)
 
-    process.env.HADRON_ENCRYPTION_KEY = ROOT_B;
+    process.env.AMALIT_ENCRYPTION_KEY = ROOT_B;
     try {
       const rotated = await stampVerificationKey(db, id);
       expect(rotated).not.toBeNull();
@@ -149,7 +149,7 @@ describe('#2973 root rotation (recovery evidence — re-wrap, never invalidate)'
 
       expect(await rewrapStampSigningKeys(db, ROOT_B, ROOT_A)).toEqual({ rows: 1, rewrapped: 1 }); // the rollback
     } finally {
-      process.env.HADRON_ENCRYPTION_KEY = ROOT_A;
+      process.env.AMALIT_ENCRYPTION_KEY = ROOT_A;
     }
     const back = await stampVerificationKey(db, id);
     expect(back).not.toBeNull();

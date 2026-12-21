@@ -427,8 +427,8 @@ describe('completeAssetUpload — inline malware scan (#896)', () => {
     );
   });
 
-  it('scanner wins over HADRON_ASSET_SCAN_AUTO_CLEAN when both are on', async () => {
-    vi.stubEnv('HADRON_ASSET_SCAN_AUTO_CLEAN', 'true');
+  it('scanner wins over AMALIT_ASSET_SCAN_AUTO_CLEAN when both are on', async () => {
+    vi.stubEnv('AMALIT_ASSET_SCAN_AUTO_CLEAN', 'true');
     try {
       const entry = buildEntry();
       headOk(entry);

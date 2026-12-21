@@ -1,3 +1,5 @@
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+
 /** #4101 shape 1: opt-in operator diagnostics, never accounting or a caller-visible surface. */
 type FlagKind = 'absent' | 'false' | 'non_boolean';
 const empty = (): Record<FlagKind, number> => ({ absent: 0, false: 0, non_boolean: 0 });
@@ -14,7 +16,7 @@ const add = (a: number, b: number) => Math.min(Number.MAX_SAFE_INTEGER, a + b);
  * Counts are decisions, not unique turns: transaction retries may count again.
  */
 export function recordSkippedOnComplete(flag: unknown, count: number): void {
-  if (process.env.HADRON_CHAT_ON_COMPLETE_SKIP_METRICS !== 'true' || flag === true || count <= 0) return;
+  if (readRenamedEnv('CHAT_ON_COMPLETE_SKIP_METRICS') !== 'true' || flag === true || count <= 0) return;
   try {
     const kind: FlagKind = flag === undefined ? 'absent' : flag === false ? 'false' : 'non_boolean';
     skippedDecisions[kind] = add(skippedDecisions[kind], 1);
