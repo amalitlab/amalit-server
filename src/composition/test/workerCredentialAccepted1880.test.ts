@@ -16,6 +16,7 @@ import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authoriz
 import { liveCaller } from '../../modules/auth/lib/auth/liveCaller.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { lapsedResumeDecision, markOwnTeamChatRead } from '../../modules/platform/lib/ownWorkerSessions.js';
+import { ownsSession } from '../../modules/platform/lib/sessionOwnership.js';
 import { acceptWorkerSessionCredential } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -320,6 +321,41 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
       expect((await withdraw(key, other)).json.errors).toBeUndefined(); // the person's own token, as before
     }
     expect((await withdraw(a.raw, await ask(a.raw))).json.errors).toBeUndefined();
+  });
+
+  it('withdraws its own worker\'s signing request, never another worker\'s or the person\'s', async () => {
+    const task = await runnable();
+    const request = async (token: string) => {
+      const r = await gql(token, 'mutation($n: ID!) { requestNodeSignature(nodeRef: $n) { id } }', { n: task.id });
+      return r.json.data.requestNodeSignature.id as string;
+    };
+    const WITHDRAW = 'mutation($id: ID!) { withdrawSigningRequest(id: $id) { id } }';
+    const state = async (id: string) => (await db.signingRequest.findUniqueOrThrow({ where: { id } })).state;
+    for (const other of [await request(b.raw), await request(key)]) {
+      expect(codeOf(await gql(a.raw, WITHDRAW, { id: other }))).toBe('SIGNING_REQUEST_NOT_REQUESTER');
+      expect(await state(other)).toBe('open');
+      expect((await gql(key, WITHDRAW, { id: other })).json.errors).toBeUndefined(); // the person's own token, as before
+    }
+    const mine = await request(a.raw);
+    expect((await gql(a.raw, WITHDRAW, { id: mine })).json.errors).toBeUndefined();
+    expect(await state(mine)).toBe('withdrawn');
+  });
+
+  it('lists the memories its holder lists in that session', async () => {
+    await runnable();
+    const list = async (token: string, headers = {}) => {
+      const r = await gql(token, '{ memories { items { id } } }', {}, headers);
+      expect(r.json.errors).toBeUndefined();
+      return r.json.data.memories.items.map((m: { id: string }) => m.id).sort();
+    };
+    const holders = await list(key, { 'x-amalit-session': a.sessionId });
+    expect(holders.length).toBeGreaterThan(0);
+    expect(await list(a.raw)).toEqual(holders);
+  });
+
+  it('owns its own session, not another of the same holder (behind the table)', () => {
+    const session = (id: string) => ({ id, userId: holder, appId });
+    expect([ownsSession(own(), session(a.sessionId)), ownsSession(own(), session(b.sessionId))]).toEqual([true, false]);
   });
 
   it('lists its holder\'s sessions of the App, not every person\'s', async () => {
