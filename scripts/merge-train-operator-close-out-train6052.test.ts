@@ -63,6 +63,8 @@ interface World {
   issueUnreadable?: number[];
   /** #7672: symbolic links the fake file system resolves (link -> target) */
   links?: Record<string, string>;
+  /** #7672: every path under this one cannot be resolved (EACCES) */
+  realpathFails?: string;
   /** the merge task of PR 6002 reads this outcome when the finish step re-reads it at the moment of acting */
   outcomeAtAct?: string;
 }
@@ -178,12 +180,16 @@ function fake(w: World, files: Record<string, string> = {}) {
     exists: (p: string) => p in store,
     read: (p: string) => { if (!(p in store)) throw new Error(`ENOENT ${p}`); return store[p]; },
     write: (p: string, s: string) => { fsWrites.push(p); store[p] = s; },
-    // As the real one does: resolves a link anywhere in the path, and throws for a path that does not exist.
+    // As the real one does: walks the path, so `..` after a link leaves the link's target; throws for a missing path.
     realpath: (p: string) => {
-      const link = Object.keys(w.links ?? {}).find((l) => p === l || p.startsWith(`${l}/`));
-      const real = link ? w.links![link] + p.slice(link.length) : p;
-      if (real === TRAIN_WORKTREE && w.worktrees && !w.worktrees.includes(TRAIN_WORKTREE)) throw new Error(`ENOENT ${p}`);
-      return real;
+      if (w.realpathFails && p.startsWith(w.realpathFails)) throw Object.assign(new Error(`EACCES ${p}`), { code: 'EACCES' });
+      let real = '';
+      for (const part of p.split('/').filter((x) => x && x !== '.')) {
+        real = part === '..' ? real.slice(0, real.lastIndexOf('/')) : `${real}/${part}`;
+        real = w.links?.[real] ?? real;
+      }
+      if (real === TRAIN_WORKTREE && w.worktrees && !w.worktrees.includes(TRAIN_WORKTREE)) throw Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' });
+      return real || '/';
     },
   };
   const writes = () => calls.filter((c) => WRITE_PREFIXES.some((p) => c.join(' ').startsWith(p)));
@@ -711,6 +717,28 @@ describe('#7672 close-out: paths are compared by real path', () => {
     noWrites(r);
   });
 
+  it('.. after a symlink leaves the directory the link leads to, as the file system does', () => {
+    const r = go(world({ links: { '/home/x/link': '/var/tmp/mt/deep' } }), true, { worktree: '/home/x/link/../wt' });
+    expect(r.errs).toEqual([]);
+    expect(removed(r)).toEqual([TRAIN_WORKTREE]);
+  });
+
+  it('a path that exists but cannot be resolved is a refusal, never a comparison of names', () => {
+    for (const [realpathFails, cwd] of [['/home/x/closed', '/home/x/closed/dir'], [TRAIN_WORKTREE, '/home/x/bound']]) {
+      const r = go(world({ realpathFails }), true, { worktree: TRAIN_WORKTREE, cwd });
+      expect(r.code, realpathFails).toBe(5);
+      expect(r.errs[0]).toContain('EACCES');
+      noWrites(r);
+    }
+  });
+
+  it('another registered worktree that cannot be resolved does not stop the close-out', () => {
+    const other = '/home/x/closed';
+    const r = go(world({ realpathFails: other, worktrees: [other, TRAIN_WORKTREE] }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.errs).toEqual([]);
+    expect(removed(r)).toEqual([TRAIN_WORKTREE]);
+  });
+
   it('a sibling whose name only starts like the worktree is not inside it', () => {
     expect(go(world(), true, { worktree: TRAIN_WORKTREE, cwd: `${TRAIN_WORKTREE}-2` }).code).toBe(0);
   });
@@ -729,7 +757,7 @@ describe('#7672 close-out: reading JSON', () => {
     expect(closeOut.json('[1] a note\n{"a":1}\n[2] the end')).toEqual({ a: 1 });
   });
 
-  for (const [name, text] of [['null', 'null'], ['no JSON', 'the suite crashed'], ['nothing', '']]) {
+  for (const [name, text] of [['null', 'null'], ['no JSON', 'the suite crashed'], ['nothing', ''], ['a list', '[]'], ['only a log line', '{"level":"info"}']]) {
     it(`a suite file holding ${name} is a named refusal about the file, not about a session`, () => {
       const r = go(world(), true, {}, { [SUITE_PATH]: text });
       expect(r.thrown).toBeUndefined();
@@ -751,6 +779,15 @@ describe('#7672 close-out: --dropped and --accept', () => {
   it('parseArgs reads --accept, and refuses an item that is not evidence-<n> or finish-<n>', () => {
     expect(closeOut.parseArgs([...base, '--accept', 'evidence-5002,finish-6002'])?.accept).toEqual(['evidence-5002', 'finish-6002']);
     for (const bad of ['state', 'evidence-', 'finish-6002x', 'worktree']) expect(closeOut.parseArgs([...base, '--accept', bad]), bad).toBeNull();
+  });
+
+  it('an issue two PRs close is left UNRESOLVED once', () => {
+    const w = world({ issueStates: { 5002: 'OPEN' } });
+    for (const n of [6001, 6002]) w.tasks[n][0].description = 'Closes #5002. Known limits: none';
+    const r = go(w, true);
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).toMatch(/^1 item\(s\) UNRESOLVED/);
+    expect(r.errs.at(-1)).toContain('--accept evidence-5002 ');
   });
 
   const stuck = () => {

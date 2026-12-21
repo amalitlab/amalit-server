@@ -21,7 +21,7 @@ const REPO = 'amalitlab/amalit-server';
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const COMMENT_URL = `https://github.com/${REPO}/pull/5999#issuecomment-1`;
 
-type Task = { handle: string; title: string; status: string; assignee?: string | null; handBack?: { handedBackAt: string } | null };
+type Task = { handle: string; title: string; status: string; assignee?: string | null; handBack?: { handedBackAt: string; text?: string } | null };
 interface World {
   mine: Task[];
   /** per PR number: the pulls endpoint's {state, head}, or null for an unreadable PR */
@@ -75,6 +75,7 @@ function fake(w: World) {
   const byHandle = (h: string) => [...tasks.values()].find((t) => t.handle === h)!;
   /** the PR comments posted so far */
   const comments: Record<number, string[]> = {};
+  let handBacks = 0;
   const run = (cmd: string, args: string[]): string => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
@@ -102,11 +103,12 @@ function fake(w: World) {
     }
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'comment') { (comments[Number(args[2])] ??= []).push(args[args.indexOf('--body') + 1]); return `${COMMENT_URL}\n`; }
     if (cmd === 'amalit' && a.startsWith('team task start ')) {
-      const t = byHandle(args[3]); if (t.status !== 'PENDING') throw new Error('already started'); t.status = 'STARTED'; return '✓ started\n';
+      const t = byHandle(args[3]); if (t.status !== 'PENDING') throw new Error('Command failed: amalit team task start\namalit: TASK_INVALID_TRANSITION: the task is already started'); t.status = 'STARTED'; return '✓ started\n';
     }
     if (cmd === 'amalit' && a.startsWith('team task hand-back ')) {
       const t = byHandle(args[3]); if (t.status !== 'STARTED' || t.assignee !== 'Maren') throw new Error('not started by you');
-      t.status = 'PENDING'; t.assignee = null; t.handBack = { handedBackAt: `2026-12-21T10:00:0${calls.length % 10}.000Z` }; return '✓ handed back\n';
+      t.status = 'PENDING'; t.assignee = null; handBacks += 1;
+      t.handBack = { handedBackAt: `2026-12-21T10:00:00.${String(handBacks).padStart(3, '0')}Z`, text: args[args.indexOf('--text') + 1] }; return '✓ handed back\n';
     }
     throw new Error(`unexpected call: ${cmd} ${a}`);
   };
@@ -319,6 +321,18 @@ describe('#7672 reject-invalid-tasks: reading JSON', () => {
   it('a structured log line after the payload is not taken for the payload', () => {
     expect(reject.json('[\n  {"a": 1}\n]\n{"level":"info"}')).toEqual([{ a: 1 }]);
   });
+
+  it('a log line before the payload is skipped: the first value of the shape asked for is taken', () => {
+    const isList = (x: unknown) => Array.isArray(x);
+    expect(reject.json('{"level":"warn"}\n[{"a":1}]\n{"level":"info"}', isList)).toEqual([{ a: 1 }]);
+    expect(() => reject.json('{"level":"warn"}', isList)).toThrow(/no JSON/);
+  });
+
+  it('log lines around every answer do not hide a task that must be rejected', () => {
+    const f = fake(world()); const lines: string[] = [];
+    const run = (cmd: string, args: string[]) => { const out = f.run(cmd, args); return args.includes('--json') || args.includes('--jq') ? `{"level":"warn"}\n${out}\n{"level":"info"}` : out; };
+    expect(reject.rejectInvalidTasks(run, { ...disk(), operator: 'Maren', apply: true, log: (l: string) => lines.push(l) })).toEqual({ checked: 1, rejected: 1, wouldReject: 0 });
+  });
 });
 
 describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the next run', () => {
@@ -345,7 +359,7 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     return { ...f, ...d, runOnce, entries };
   }
   const on = (prefix: string, how: 'before' | 'after') => (call: string) => (call.startsWith(prefix) ? how : undefined);
-  const ENTRY = { handle: 'AT0.7.3.1', n: 5999, handBackBefore: null, body: 'Merge task AT0.7.3.1 rejected: earlier text' };
+  const ENTRY = { handle: 'AT0.7.3.1', n: 5999, handBackBefore: null, started: true, body: 'Merge task AT0.7.3.1 rejected: earlier text' };
   const journal = (entry: unknown = ENTRY) => ({ [JOURNAL]: JSON.stringify({ entries: { 'id-AT0.7.3.1': entry } }) });
   const started = (over: Partial<World> = {}) => world({ mine: [{ handle: 'AT0.7.3.1', title: 'Merge hadron-server#5999', status: 'STARTED' }], ...over });
 
@@ -400,6 +414,71 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     const second = o.runOnce();
     expect(second.writes).toEqual([START, BACK, TELL]);
     expect(second.thrown).toBeUndefined();
+  });
+
+  describe('only a start this script confirmed is ever handed back', () => {
+    /** The operator starts the merge task on purpose, after the script's run and before the next one. */
+    const startsIt = (o: ReturnType<typeof operator>) => { o.tasks.get('id-AT0.7.3.1')!.status = 'STARTED'; };
+    const left = (o: ReturnType<typeof operator>) => {
+      const next = o.runOnce();
+      expect(next.writes).toEqual([]);
+      expect(o.tasks.get('id-AT0.7.3.1')!.status).toBe('STARTED');
+      expect(o.entries()).toEqual([]);
+      return next;
+    };
+
+    it('the start failed and never applied: the entry goes at once, the run ends non-zero, and the operator\'s own start stays', () => {
+      const o = operator(world());
+      const first = o.runOnce({ fail: on(START, 'before') });
+      expect(first.thrown?.exitCode).toBe(6);
+      expect(o.entries()).toEqual([]);
+      startsIt(o);
+      expect(left(o).thrown).toBeUndefined();
+    });
+
+    it('the start was refused because the operator had just started it: left to the operator, now and later', () => {
+      const o = operator(world());
+      const first = o.runOnce({ fail: (c) => { if (c.startsWith(START)) startsIt(o); return undefined; } });
+      expect(first.writes).toEqual([START]);
+      expect(first.thrown?.message).toContain('already started');
+      expect(o.entries()).toEqual([]);
+      left(o);
+    });
+
+    it('the start failed and the task could not be read: a later STARTED is left to the operator and reported once', () => {
+      const o = operator(world());
+      o.runOnce({ fail: (c) => (c.startsWith(START) || c.startsWith('amalit team task get') ? 'before' : undefined) });
+      expect(o.entries()).toEqual(['id-AT0.7.3.1']);
+      startsIt(o);
+      const next = left(o);
+      expect(next.thrown?.exitCode).toBe(6);
+      expect(next.thrown?.message).toContain('not known who started it');
+      expect(o.runOnce().thrown).toBeUndefined();
+    });
+  });
+
+  it('a hand-back made by hand is not announced as this script\'s reject', () => {
+    const o = operator(world());
+    o.runOnce({ fail: on(BACK, 'before') });
+    Object.assign(o.tasks.get('id-AT0.7.3.1')!, { status: 'PENDING', assignee: null, handBack: { handedBackAt: '2026-12-21T11:00:00.000Z', text: 'wrong role for me' } });
+    const next = o.runOnce();
+    expect(next.writes).toEqual([]);
+    expect(next.thrown).toBeUndefined();
+    expect(o.entries()).toEqual([]);
+  });
+
+  it('the PR is told but the entry cannot be removed: reported, and the next task is still judged', () => {
+    const o = operator(world({
+      mine: [{ handle: 'AT0.7.3.1', title: 'Merge hadron-server#5999', status: 'PENDING' }, { handle: 'AT0.9.2.1', title: 'Merge hadron-server#6001', status: 'PENDING' }],
+      prs: { 5999: { state: 'open', head: HEAD }, 6001: { state: 'open', head: HEAD } },
+      carriers: { 5999: ['AT0.7'], 6001: ['AT0.9'] },
+      readiness: { 'AT0.7': { ready: false }, 'AT0.9': { ready: true } },
+    }));
+    const write = o.fs.write;
+    const r = o.runOnce({ fail: (c) => { if (c.startsWith(TELL)) o.fs.write = () => { o.fs.write = write; throw new Error('EROFS'); }; return undefined; } });
+    expect(r.thrown?.exitCode).toBe(6);
+    expect(r.thrown?.message).toContain('#5999 AT0.7.3.1: the PR is told, its entry could not be removed');
+    expect(r.lines).toContain('leave   #6001 AT0.9.2.1: readiness true');
   });
 
   it('the comment failed: the next run posts it', () => {
@@ -521,6 +600,14 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
       expect(o.entries()).toEqual(['id-AT0.7.3.1']);
     });
 
+    it('the ordinary pass leaves a PENDING task whose PR is on it, or when train.json is unreadable', () => {
+      for (const [file, why] of [[train({}), 'the PR is on the active train'], [{ [TRAIN_JSON]: '{"status":' }, 'train.json is unreadable']] as const) {
+        const r = operator(world(), file).runOnce();
+        expect(r.writes, why).toEqual([]);
+        expect(r.lines.some((l) => l.startsWith('leave   #5999 AT0.7.3.1: ') && l.includes(why)), why).toBe(true);
+      }
+    });
+
     it('whatever its readiness: a READY PR on it keeps its entry too', () => {
       const o = operator(started({ readiness: { 'AT0.7': { ready: true } } }), { ...journal(), ...train({}) });
       o.runOnce();
@@ -551,7 +638,7 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     const r = o.runOnce({ fail: on(START, 'before') });
     expect(r.calls.some((c) => c.startsWith('amalit team task hand-back AT0.9.2.1'))).toBe(true);
     expect(r.thrown?.message).toMatch(/^1 reject\(s\) unfinished/);
-    expect(o.entries()).toEqual(['id-AT0.7.3.1']);
+    expect(o.entries()).toEqual([]);
   });
 
   it('a dry run says what it would settle and writes nothing, the journal and the lock included', () => {
