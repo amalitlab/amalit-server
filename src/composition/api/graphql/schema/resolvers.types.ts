@@ -457,6 +457,7 @@ async function appMemberOnlyView(ctx: Context, parent: { id?: string } | undefin
 export const MEMBER_WITHHELD_APP_COLUMNS = [
   'agentTools', 'createUserPermission', 'identifyUserMethod', 'expiresAt', 'sessionTimeoutSeconds', 'sessionDormancyDays',
   'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'policy', 'sweepMode', 'teamPausedAt', 'chatTurnLimits',
+  'teamDarkWindowSeconds', // #6618 (cor:agt:050:34): the stored per-App dark-team window; a plain member reads TeamHealth.windowSeconds instead
 ] as const;
 export const memberWithheldAppColumns = Object.fromEntries(
   MEMBER_WITHHELD_APP_COLUMNS.map((field) => [

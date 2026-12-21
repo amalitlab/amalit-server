@@ -180,7 +180,7 @@ describe('#3450 unchanged answers, same code and message', () => {
   it('unauthenticated header', async () => {
     const reply = await send(READ, { ref: memory.id }, [{ memory: memory.id, dataKey }], null);
     expect(code(reply)).toBe('UNAUTHENTICATED');
-    expect(reply.errors![0].message).toBe('x-hadron-memory-keys requires an authenticated user.');
+    expect(reply.errors![0].message).toBe('x-amalit-memory-keys requires an authenticated user.');
   });
 
   it.each([
@@ -282,7 +282,7 @@ describe('#3450 nothing staged outlives its request', () => {
     const staged = await send(invalid, { id: memory.id }, [{ memory: memory.id, passphrase: 'never-used-3450' }]);
     expect(staged.errors?.length).toBeGreaterThan(0);
     const later = await send(ENCRYPT, { id: memory.id }, undefined);
-    expect(later.errors?.[0].message).toContain('x-hadron-memory-keys');
+    expect(later.errors?.[0].message).toContain('x-amalit-memory-keys');
     expect((await row(memory.id)).isEncrypted).toBe(false);
   });
 });

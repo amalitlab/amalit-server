@@ -15,7 +15,7 @@ const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'record6179-'));
   const path = join(dir, 'result.json');
-  const result = { version: 1, repo: 'amalitlab/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
+  const result = { version: 1, repo: 'amalitlab/amalit-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
   writeFileSync(path, JSON.stringify(result));
   writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: result.repo, batchHead: head, baseMain: result.baseMain, pushedAt: '2026-01-01T00:00:00Z', prs: result.prs }));
   const writes: string[] = [];
@@ -29,7 +29,7 @@ function fixture() {
     calls.push([cmd, ...a]);
     if (cmd === 'amalit' && a[1] === 'session') return ok(session);
     if (cmd === 'amalit' && a[1] === 'worker') return workerResponse ?? ok(worker);
-    if (cmd === 'amalit' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/amalitlab/hadron-server/pull/42' } }] });
+    if (cmd === 'amalit' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/amalitlab/amalit-server/pull/42' } }] });
     if (cmd === 'amalit' && a[1] === 'task') {
       const build = { id: 'build', handle: 'AT0.42', parentTaskId: 'external', status: 'STARTED' };
       const completion = { id: 'completion', handle: 'AT0.42.1', parentTaskId: 'build', status: 'STARTED', assignee: { id: 'manager' }, properties: {} };

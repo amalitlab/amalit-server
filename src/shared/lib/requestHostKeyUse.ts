@@ -19,14 +19,19 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 /** How many of these uses committed, asked of the outer client in one query. The writer, in `team`, supplies it. */
 export type CommittedUseCounter = (db: PrismaClient, ids: string[]) => Promise<number>;
 /**
- * `doorRecorded`: a use was written or held apart (it stands). `txRows`: one reference per use of a call's own transaction,
- * a row id, or, in a request that collects its uses (#6234), the transaction id. `countCommitted` says, in one query for all
- * of them, how many COMMITTED (#7045). One request fills `txRows` with one kind until its settlement has read it.
+ * The references of one KIND to uses of a call's own transaction, with the counter that asks about that kind: a row id (a use
+ * written in the call's transaction), or, in a request that collects its uses (#6234), a transaction id. The counter says, in
+ * one query for all of them, how many COMMITTED (#7045).
+ */
+export type TxUseGroup = { ids: string[]; count: CommittedUseCounter };
+/**
+ * `doorRecorded`: a use was written or held apart (it stands). `txRows`: the references to uses of a call's own transaction,
+ * one group per kind (#7555), each with its own counter, so a late row id (written by a caller that was told "not held" after
+ * the uses were taken) is never counted as a transaction id and neither kind hides a use of the other that committed.
  */
 export type RequestHostKeyUse = {
   doorRecorded: boolean;
-  txRows: string[];
-  countCommitted?: CommittedUseCounter;
+  txRows: TxUseGroup[];
   settles?: boolean;
   /** #6234: the uses held for the request's one row; present only once the plugin that writes it has started. */
   uses?: ParkedHostKeyUse[];
@@ -45,12 +50,18 @@ export function markHostKeyDoorRecorded(): void {
   if (store) store.doorRecorded = true;
 }
 
+/** A reference to a use of a call's own transaction, filed under the counter that asks about its kind (one group per counter). */
+function addTxReference(store: RequestHostKeyUse, id: string, count: CommittedUseCounter): void {
+  const group = store.txRows.find((g) => g.count === count);
+  if (group) group.ids.push(id);
+  else store.txRows.push({ ids: [id], count });
+}
+
 /** A use row was written in a call's own transaction: it stands for the request only if `countCommitted` (run on the outer client at the operation's end) finds it. */
 export function markHostKeyTxRow(id: string, countCommitted: CommittedUseCounter): void {
   const store = requestHostKeyUseStorage.getStore();
   if (!store) return;
-  store.txRows.push(id);
-  store.countCommitted = countCommitted;
+  addTxReference(store, id, countCommitted);
 }
 
 /**
@@ -62,8 +73,11 @@ export async function hostKeyDoorRecorded(db: PrismaClient): Promise<boolean> {
   const store = requestHostKeyUseStorage.getStore();
   if (!store) return false;
   if (store.doorRecorded) return true;
-  if (!store.countCommitted) return false; // set with the first id, so never an empty list
-  return (await store.countCommitted(db, store.txRows)) > 0;
+  // A group exists only with its first id and its counter, so none is empty and none lacks a counter (#7555).
+  for (const group of store.txRows) {
+    if ((await group.count(db, group.ids)) > 0) return true;
+  }
+  return false;
 }
 
 /** The operation's settling plugin announces itself: from here on a field of this request may park its use, because something will write it. */
@@ -119,10 +133,8 @@ export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, coun
   // the backstop): the caller writes its own row rather than lose the use.
   if (!store?.uses || store.taken) return false;
   store.uses.push({ ...use, root: rootFieldOrdinal.getStore() ?? Number.MAX_SAFE_INTEGER, seq: store.uses.length });
-  if (countCommitted && use.xid !== null) {
-    store.txRows.push(use.xid);
-    store.countCommitted = countCommitted;
-  } else store.doorRecorded = true;
+  if (countCommitted && use.xid !== null) addTxReference(store, use.xid, countCommitted);
+  else store.doorRecorded = true;
   return true;
 }
 

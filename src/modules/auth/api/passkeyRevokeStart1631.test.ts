@@ -79,7 +79,7 @@ describe('#1631 revoke/start proof by existing passkey', () => {
 
   it.each([
     ['another browser (no cookie)', (c: { cookie: string }) => ({ cookie: undefined as string | undefined, origin: ORIGIN, uv: undefined as boolean | undefined })],
-    ['a different cookie value', () => ({ cookie: 'hadron_ceremony=forged', origin: ORIGIN, uv: undefined })],
+    ['a different cookie value', () => ({ cookie: 'amalit_ceremony=forged', origin: ORIGIN, uv: undefined })],
     ['an unlisted Origin header', (c: { cookie: string }) => ({ cookie: c.cookie, origin: 'https://evil.example', uv: undefined })],
     ['no Origin header', (c: { cookie: string }) => ({ cookie: c.cookie, origin: null as string | null, uv: undefined })],
     ['an assertion without user verification', (c: { cookie: string }) => ({ cookie: c.cookie, origin: ORIGIN, uv: false })],

@@ -292,16 +292,16 @@ investigation, with the macOS and FreeBSD limits, is on that issue).
 
 ## The repository rename
 
-`amalitlab/hadron-server` becomes `amalitlab/amalit-server` (hadron-server#4534). The scripts read both names, so a train
-can be built before the rename and recorded after it. `scripts/merge-train-repo.mjs` holds the names.
+`amalitlab/hadron-server` became `amalitlab/amalit-server` on 2026-12-21 (#4534). The scripts read both names, because what
+was recorded before the rename keeps the old one. `scripts/merge-train-repo.mjs` holds the names.
 
 - **Read under every name:** task references and sources, `pr.frozen` payloads, the `PR:` line of a preflight receipt,
   and the titles of merge tasks (`Merge amalit-server#<n>`).
 - **`origin`** may carry either name under the same owner. `hadron-memory/hadron-server` is refused: anyone can register
   a former organization's name.
-- **The default of `--repo`** is still `amalitlab/hadron-server`, because the new name answers 404 until GitHub has it.
-  After the rename GitHub redirects the old name, and `--repo amalitlab/amalit-server` works. Use one `--repo` for all
-  commands of one batch: `record` refuses a result whose `repo` differs from it.
+- **The default of `--repo`** is `amalitlab/amalit-server` (#7594). The old name still works, through GitHub's redirect. Use
+  one `--repo` for all commands of one batch: `record` refuses a result whose `repo` differs from it. So a batch built
+  under the old default is recorded with `--repo amalitlab/hadron-server`.
 - **Do not create a new repository under the old name.** It would end GitHub's redirect, and `origin` and `--repo` could
   then name two different repositories.
 

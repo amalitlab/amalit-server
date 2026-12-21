@@ -1,6 +1,6 @@
 /**
  * hadron-server#5540 item 3 (Gravitus blind P3-4 on #5521): does the OAuth consent cookie path admit a SOFT-DELETED
- * user? `getSessionFromCookie` (src/auth/oauth.ts) verified the `hadron_token` JWT and its sign-in root, and never read
+ * user? `getSessionFromCookie` (src/auth/oauth.ts) verified the `amalit_token` JWT and its sign-in root, and never read
  * the user row; `deleteUser` does not end sign-ins, so a deleted user's cookie stayed valid there. Every other JWT
  * site re-reads `deletedAt` (`resolveJwt` in src/middleware/auth.ts since #662, `GET /auth/me`, `authRateIdentity`).
  *
@@ -53,7 +53,7 @@ const cookieOf = async (userId: string, withSid: boolean) => {
   const sid = withSid
     ? (await db.$transaction((tx) => createSignIn(tx, { userId, method: 'email', passkeyId: null }))).id
     : undefined;
-  return `hadron_token=${await signJwt({ sub: userId, roles: [], ...(sid ? { sid } : {}) })}`;
+  return `amalit_token=${await signJwt({ sub: userId, roles: [], ...(sid ? { sid } : {}) })}`;
 };
 const softDelete = (userId: string) => db.user.update({ where: { id: userId }, data: { deletedAt: new Date(), deletedBy: userId } });
 
@@ -87,7 +87,7 @@ describe('#5540 OAuth consent: a soft-deleted user is not signed in', () => {
     expect(deleted.status).toBe(302);
     expect(deleted.headers.get('location')).toBe(anonymous.headers.get('location'));
     expect(deleted.headers.get('location')).toMatch(/^\/auth\/github\?return_to=/);
-    expect(deleted.headers.get('set-cookie') ?? '').not.toMatch(/_hadron_csrf=/);
+    expect(deleted.headers.get('set-cookie') ?? '').not.toMatch(/_amalit_csrf=/);
     expect(await db.authCode.count()).toBe(0);
   });
 
