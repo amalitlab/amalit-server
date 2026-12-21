@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AuthContext } from '../middleware/auth.js';
-import { mcpDelegatedPrincipal, mcpGateSessionBinding, mcpRequestSessionContext } from './requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal, mcpGateSessionBinding, mcpRequestSessionContext } from './requestSession.js';
 
 const key = (fields: Partial<AuthContext>): AuthContext => ({ appId: 'app-1', roles: [], ...fields }) as AuthContext;
 const binding = (p: AuthContext) => ({ sessionId: p.sessionId, refused: p.sessionBindingRefused === true, request: p.requestSession });
@@ -40,6 +40,13 @@ describe('hadron-internal#122: mcpDelegatedPrincipal carries the gate binding of
       const req = mcpRequestSessionContext(auth);
       expect([req.sessionId ?? undefined, req.sessionBindingRefused === true]).toEqual([gate.sessionId ?? undefined, gate.sessionBindingRefused === true]);
     }
+  });
+
+  it('the fields of a context built without the delegated spread carry the same binding (mcpContextSessionFields)', () => {
+    expect(mcpContextSessionFields(key({ sessionId: 's-init', requestSession: { sessionId: undefined, refused: false } }))).toEqual({ sessionId: 's-init' });
+    expect(mcpContextSessionFields(key({ sessionId: 's-init', requestSession: { sessionId: undefined, refused: true } })))
+      .toEqual({ sessionId: undefined, sessionBindingRefused: true });
+    expect(mcpContextSessionFields(key({ requestSession: { sessionId: 's-live', refused: false } }))).toEqual({ sessionId: 's-live' });
   });
 
   it('CONTROL: a caller with a user keeps its own floor (#2123), unchanged by this', () => {

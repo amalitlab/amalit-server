@@ -134,6 +134,15 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     expect((await listMemories(t)).text).not.toContain(shared.urn);
   });
 
+  it('S named on initialize only, later requests name none: hadron_find_nodes naming no memory finds nothing of the shared memory', async () => {
+    const free = await open();
+    expect((await call(free, 'hadron_find_nodes', { query: '*', allMemories: true })).text).toContain(shared.urn); // CONTROL: unbound, it lists the shared node
+    const t = await open(session.id);
+    const found = await call(t, 'hadron_find_nodes', { query: '*', allMemories: true });
+    expect(found.text).not.toContain(shared.urn);
+    expect(found.text).not.toContain(shared.marker);
+  });
+
   it('S named on initialize only, later requests name none: a tool that builds its own context is bound too (the comment tools)', async () => {
     // The comment tools build a GraphQL context by hand (commentTools.ts), as the asset, signing, question, Agent-definition
     // and snapshot-grant tools do. That context must carry the binding the gates judge by, not this request's empty one.
@@ -158,8 +167,8 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     expect(listed.text).toContain(session.urn);
     expect(listed.text).not.toContain(shared.urn);
     const found = await call(t, 'hadron_find_nodes', { memoryUrn: shared.urn }, session.id);
+    expect(found.text).not.toContain(shared.urn);
     expect(found.text).not.toContain(shared.marker);
-    expect(found.text).not.toContain(shared.nodeUrn);
   });
 
   it('S named only after initialize: no write lands, the same answers as with S named on initialize', async () => {
