@@ -2,7 +2,7 @@
  * #6182 (parent #6066): behavioural pins for the existing `merge-train record` refusal guards.
  *
  * Every case runs the real `main(['record', ...])` against an isolated fake runner: no real GitHub or chat call is made.
- * A refusal must come before any write (a `gh api ... --method POST` comment or a `amalit team chat post`) and before
+ * A refusal must come before any write (a `gh api ... --method POST` comment or an `amalit team chat post`) and before
  * any finish command is printed, and each guard has a valid control that does record. The guard each pin protects is
  * named on its `describe`; removing that guard turns the pin red (each mutant and the tests it fails are in the PR).
  */

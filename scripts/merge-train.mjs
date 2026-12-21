@@ -632,7 +632,7 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
   const marker = `Merge train batch ${head}`;
   // Scan the chat backwards until a page holds this batch's announcement or a message older than the push.
   // The first call is the newest-page read with no cursor; each later call passes the previous page's prevBefore
-  // as --before. Per `amalit team chat read --help` (CLI 0.67.0, still so in 1.1.1), both kinds of read mark nothing and leave the
+  // as --before. Per `amalit team chat read --help` (read in CLI 0.67.0 and 1.1.1, both from before the rename to `amalit`), both kinds of read mark nothing and leave the
   // worktree's rendering cache alone, so the scan never moves the worker's read position. The CLI still sends the
   // worker session, so each read counts as activity. A newest page is not a read watermark either
   // (hrn:node:hadronmemory.com:hadron-server:findings:newest-chat-page-is-not-a-read-watermark).
@@ -711,12 +711,14 @@ export function githubRepoOfUrl(url) {
   return null;
 }
 /**
- * What an error message may show of a refused URL. Never the text itself unless it is one of two shapes: a supported
- * github.com URL (shown as its normalized `github.com/<owner>/<name>`, so userinfo, query and port are gone), or a plain
- * local path or `scheme://host/path` with no `@`, `:` after the scheme, `?` or `#`. The plain shape keeps the URL as
- * written, so it can still carry a secret in a path segment or a host label (`https://host/<token>/x.git`); it excludes
- * the usual credential carriers (userinfo, query, fragment), not every secret. Anything else, however it looks, is
- * withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
+ * What an error message may show of a refused URL. The URL's own text is shown in one of two shapes only:
+ * - a supported github.com URL, as its normalized `github.com/<owner>/<name>`, so userinfo, query and port are gone;
+ * - a plain local path, or `scheme://host`, optionally followed by `/path`: letters, digits, `.`, `-` in the host,
+ *   `\w . / -` in the path, and no `@`, no `?`, no `#`, and no `:` after the scheme (so a `host:port` or a `user:token`
+ *   pair is not plain).
+ * The plain shape keeps the URL as written, so it can still carry a secret in a path segment or a host label
+ * (`https://host/<token>/x.git`): it excludes the usual credential carriers (userinfo, query, fragment), not every
+ * secret. Anything else, however it looks, is withheld: an unparsable URL can hold a secret anywhere (`https://user:token`).
  */
 function describeUrl(url) {
   const repo = githubRepoOfUrl(url);

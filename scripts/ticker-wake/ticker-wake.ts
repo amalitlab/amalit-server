@@ -582,7 +582,8 @@ export function escalationBody(target: { name: string; mention: string; via: 'he
  * message as the worker bound in the working directory it runs in (hadron-cli: with a worktree worker-session binding,
  * posts are authored by the bound worker; without one the post is refused, exit 4) — so the CONFIG-NAMED posting
  * directory alone decides the author, and no identity flag is ever passed: no `--as-me` (Bruce's ruling: never a
- * fallback credential), no `--session`, no legacy identity flags.
+ * fallback credential), no `--session`, no legacy identity flags. `hadronCli` is the `amalit` binary, named after the
+ * stored config key, which stays (#7469).
  */
 export function escalationArgv(hadronCli: string, app: string, body: string): string[] {
   return [hadronCli, '--app', app, 'team', 'chat', 'post', '--json', '--body', body];
@@ -920,7 +921,7 @@ export function scrub(s: string): string {
     .slice(0, 600);
 }
 
-/** Parse a amalit api reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
+/** Parse an `amalit api` reply; throws a class-only error on GraphQL/transport failure (never the server's message). */
 function gql(run: Runner, argv: string[]): any {
   const res = run(argv);
   let data: any;
@@ -1679,7 +1680,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
  * The one line typed into the terminal (#2138 §5.2, mark-read follow-up). It names the exact commands, because a worker's
  * compiled prompt may not carry the messaging rules and the nudge is all it has (Yuri #26114: Codex turns obeyed the
  * old text but read with their own --since and never marked read). Verified against the released CLI v0.26.0
- * (8c428a7, internal/cmd/team/chat.go): a read with no --since is a TAIL read of the newest page only (George #2156
+ * (from before the rename to `amalit`; 8c428a7, internal/cmd/team/chat.go): a read with no --since is a TAIL read of the newest page only (George #2156
  * P2), so the first read only learns the cursor C; `--since C --all` then walks every page forward from C until a
  * short page, and fails as a whole, before any output, if a page fails. Each read samples the head it prints BEFORE
  * fetching, so marking through the H the complete read printed never buries an unseen tagged message, never skips one

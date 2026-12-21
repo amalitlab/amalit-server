@@ -2,6 +2,7 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { resolveAppRef } from '../lib/entityRef/appRef.js';
 import { resolveWorkerRef } from '../lib/entityRef/workerRef.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { AppNotFoundError, WorkerNotFoundError, AmbiguousLegacyUrnError } from '../../../shared/lib/entityRef/errors.js';
 import { assertFullyQualifiedUrn, hasSchemePrefix } from '../../../shared/lib/urn.js';
 
@@ -34,7 +35,7 @@ export async function whoamiSessionFilter(
         ({ id } = await resolveWorkerRef(tx, ref, { scope, appScope: { sessions: { some: where } } }));
       } else {
         const workers = await tx.worker.findMany({
-          where: { AND: [scope, { OR: [{ name: { equals: ref, mode: 'insensitive' } }, { slug: ref.toLowerCase() }] }] },
+          where: { AND: [scope, { OR: [{ name: { equals: escapePrismaLikePattern(ref), mode: 'insensitive' } }, { slug: ref.toLowerCase() }] }] },
           select: { id: true }, take: 2,
         });
         if (workers.length === 0) return { kind: 'missing' };

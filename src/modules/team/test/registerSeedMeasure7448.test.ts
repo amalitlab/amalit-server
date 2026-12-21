@@ -18,7 +18,9 @@ import { ensureChannelWithRoot } from '../../platform/lib/channels.js';
 import { appendChatMessage } from '../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 
-const M = resolvers.Mutation as any;
+const M = resolvers.Mutation as unknown as {
+  createRegisterEntry: (parent: object, args: { input: { ownerRef: string; channelRef: string } }, ctx: Context) => Promise<unknown>;
+};
 const RUNS = 3;
 const SIZES = (process.env.HADRON_MEASURE_WORKERS ?? '100,1000,5000').split(',').map(Number);
 const out = (line: string) => (process.env.HADRON_MEASURE_OUT ? appendFileSync(process.env.HADRON_MEASURE_OUT, line + '\n') : console.log(line));
@@ -52,6 +54,7 @@ describe.skipIf(!process.env.HADRON_MEASURE_7448)('#7448 measurement', () => {
     const quiet: number[] = [];
     for (let i = 0; i < 10; i += 1) { const a = performance.now(); await post(); quiet.push(ms(a, performance.now())); }
     quiet.sort((a, b) => a - b);
+    const quietMedian = (quiet[quiet.length / 2 - 1] + quiet[quiet.length / 2]) / 2; // 10 values: the mean of the two middle ones
 
     for (let run = 1; run <= RUNS; run += 1) {
       await db.registerEntry.deleteMany({ where: { channelId: ch.id } });
@@ -59,17 +62,23 @@ describe.skipIf(!process.env.HADRON_MEASURE_7448)('#7448 measurement', () => {
       const load = loadavg()[0].toFixed(1);
       const posts: Array<{ a: number; b: number }> = [];
       let stop = false;
-      const poster = (async () => { while (!stop) { const a = performance.now(); await post(); posts.push({ a, b: performance.now() }); } })();
+      let posterError: unknown;
+      const poster = (async () => {
+        try { while (!stop) { const a = performance.now(); await post(); posts.push({ a, b: performance.now() }); } }
+        catch (e) { posterError = e; stop = true; }
+      })();
       await new Promise(r => setTimeout(r, 150));
       const w0 = performance.now();
-      await M.createRegisterEntry({}, { input: { ownerRef: org.urn, channelRef: ch.id } }, ctx);
+      try { await M.createRegisterEntry({}, { input: { ownerRef: org.urn, channelRef: ch.id } }, ctx); }
+      catch (e) { stop = true; await poster; throw e; }
       const w1 = performance.now();
       await new Promise(r => setTimeout(r, 150));
       stop = true;
       await poster;
+      if (posterError) throw posterError;
       const overlapping = posts.filter(p => p.a < w1 && p.b > w0).map(p => ms(p.a, p.b));
       const seeded = await db.channelReadState.count({ where: { channelId: ch.id } });
-      out(`workers=${n} run=${run} load1=${load} write_ms=${ms(w0, w1)} longest_overlapping_post_ms=${Math.max(0, ...overlapping)} overlapping_posts=${overlapping.length} quiet_post_median_ms=${quiet[5]} seeded=${seeded}`);
+      out(`workers=${n} run=${run} load1=${load} write_ms=${ms(w0, w1)} longest_overlapping_post_ms=${overlapping.reduce((m, v) => Math.max(m, v), 0)} overlapping_posts=${overlapping.length} quiet_post_median_ms=${quietMedian} seeded=${seeded}`);
     }
   }, 600_000);
 });

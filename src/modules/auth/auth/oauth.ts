@@ -79,6 +79,7 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
@@ -1859,7 +1860,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   try {
     const config = reviewDemoConfig()!;
     const user = await db.user.findFirst({
-      where: { email: { equals: config.email, mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
     });
     if (!user) {
       fail();

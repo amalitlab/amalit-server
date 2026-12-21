@@ -109,6 +109,13 @@ const LATER_REMOVALS: Record<string, readonly string[]> = {
     'Query.appAIConfig',
     'Query.appAIConfig(appRef:)',
   ],
+  // #4574 stage 2: the App's own role (Holger's 2026-11-18 ruling, notice period ended 2026-12-21).
+  '#4574': [
+    'App.role',
+    'Mutation.createApp(role:)',
+    'Mutation.createAppWithGrantReport(role:)',
+    'Mutation.updateApp(role:)',
+  ],
 };
 
 /** The removed names as words, for the Done-when grep (unrelated "mint" — tokens, runs, keys — is not listed). */

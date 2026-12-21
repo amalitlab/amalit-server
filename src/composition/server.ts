@@ -46,7 +46,8 @@ import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/pe
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
-import { moduleManifests, modules } from './modules.js';
+import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
+import { recordInstalledModules } from '../modules/auth/lib/installedModules.js';
 import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
@@ -245,6 +246,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // the non-writing trust-proxy validation above and BEFORE assertRateReadiness, which seeds missing rate metadata.
   // The check only reads. Restores go through scripts/ops/restore-with-rebase, whose output passes.
   await assertEventKeysLocal(db);
+
+  // #6899 (decision D-2026-12-05-005): refuse when the database records a module this server lacks, before the first write
+  // of the start and before any route or job; otherwise record the modules that are new to this database.
+  await recordInstalledModules(db, INSTALLED_MODULE_NAMES);
 
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
