@@ -23,7 +23,8 @@ export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string
     const pairs = new Map<string, { appId: string; agentId: string }>();
     const created: Batch = {
       pairs,
-      result: Promise.resolve().then(async () => {
+      // One macrotask turn, not one microtask: sibling Apps of a list reach here after different numbers of earlier reads.
+      result: new Promise<void>((resolve) => setImmediate(resolve)).then(async () => {
         open.delete(key);
         const asked = [...pairs.values()];
         const verdicts = await appInstallVerdictsForAgents(

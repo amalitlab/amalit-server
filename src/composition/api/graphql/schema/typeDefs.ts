@@ -3806,7 +3806,8 @@ const restTypeDefs = `#graphql
     the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
     an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
     member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an App key, an impersonated session and a
-    worker-bound session included). It carries no date, grantor or id.
+    worker-bound session included). It carries no date, grantor or id. A deleted organization's App, which a platform
+    admin's list may still show, also reads null.
     """
     agentInstallation(agentRef: ID!): AgentInstallationStatus
     "Key inventory, only for whoever manages the App as themselves, never through a worker session, instructed or not: a nested field carries no instruction, so an instructed worker lists through appKeys / appKeysPage (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6)."

@@ -190,7 +190,12 @@ describe('the personal App whose owner is no longer eligible (amendment 1 and 2)
     const mine = await db.app.create({ data: { id: generateId(), name: 'owned', urn: `owned-${tag()}:app`, ownerUserId: owner } });
     await db.appAgent.create({ data: { appId: mine.id, agentId: orgAgent.id } });
     await db.agentSubscription.create({ data: { userId: owner, agentId: orgAgent.id, activatedAt: new Date() } });
-    const viewer = ctxOf(platformAdmin, ['ADMIN']);
+    // A user-owned App's fine audience is its owner or a current owner-role member: the platform role is not a claim on it.
+    const keeper = await db.user.create({ data: { id: generateId(), githubUsername: `keeper-${tag()}`, roles: ['READER'] } }).then((u) => u.id);
+    await db.orgMember.create({ data: { id: generateId(), organizationId: home.id, userId: keeper, role: 'READER' } });
+    await db.appMember.create({ data: { appId: mine.id, userId: keeper, role: 'owner' } });
+    const viewer = ctxOf(keeper);
+    expect(await ask(ctxOf(platformAdmin, ['ADMIN']), mine.id, orgAgent.id)).toBeNull();
     expect(await ask(viewer, mine.id, orgAgent.id)).toEqual(status(null));
     const before = await Agent.appCount(orgAgent, {}, viewer);
     await db.orgMember.updateMany({ where: { organizationId: home.id, userId: owner }, data: { deletedAt: new Date() } });
@@ -209,11 +214,13 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     const listed: Array<{ id: string }> = await Agent.apps(agent, {}, viewer);
     const answers = await Promise.all(listed.map((a) => ask(viewer, a.id, agent.id)));
     const unanswered = listed.filter((_, i) => answers[i] === null).map((a) => Object.keys(appIds).find((k) => appIds[k] === a.id));
-    expect(unanswered).toEqual([]); // every listed install has a status
-    const usable = answers.filter((s) => s!.usable).length;
+    // Listed but null: a deleted organization's App stays in a platform admin's list (the list's row arm has no organization
+    // liveness) and the field answers nothing for it (R4). It is the one such row; the SDL says so.
+    expect(unanswered).toEqual(['deletedOrg']);
+    const usable = answers.filter((s) => s !== null && s.usable).length;
     expect(usable).toBe(await Agent.appCount(agent, {}, viewer));
     expect(listed.length).toBeGreaterThan(usable);
-    expect(answers.filter((s) => !s!.usable).every((s) => s!.reason !== null)).toBe(true);
+    expect(answers.filter((s) => s !== null && !s.usable).every((s) => s.reason !== null)).toBe(true);
   });
 
   const measured = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
