@@ -12,12 +12,17 @@
  *     handles, worker refs of tasks, skill-file headers, the role-task lint, instruction refs). Moving a door from one
  *     set to the other changes what it accepts.
  */
-import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from './urn.js';
+// The library itself, not `./urn.js`: that file wraps the library with what is defined here.
+import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
 
-/** The scheme of every URN the server writes. */
-export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
+/**
+ * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
+ * `ama:`; `./urn.js` turns that back into this scheme, so the server reads `ama:` before any client sends it and writes
+ * it only in a later step.
+ */
+export const EMITTED_SCHEME: string = PRE_RENAME_SCHEME;
 
-/** `hrn:` was written until the rename to Amalit, so URNs that carry it are everywhere; it is read forever. */
+/** `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. */
 const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME];
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
@@ -33,11 +38,14 @@ export const ANY_SCHEME_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
 export const CURRENT_SCHEME = oneOf(CURRENT_SCHEMES);
 
 /**
- * A URN the server has just written, under the scheme it wrote before the rename. Only for a value that goes into a stored
- * hash: a record hashed under `hrn:` can be recomputed only under `hrn:`. Never for output.
+ * `urn` under the scheme the server writes, when it starts with another current scheme (`ama:node:x` → `hrn:node:x`).
+ * Any other text, the legacy `urn:` included, is returned as it is. For a full URN only: a bare `<root>:<slug>` whose
+ * root is the handle `ama` would be changed.
  */
-export const underPreRenameScheme = (urn: string): string =>
-  urn.startsWith(`${EMITTED_SCHEME}:`) ? `${PRE_RENAME_SCHEME}${urn.slice(EMITTED_SCHEME.length)}` : urn;
+export const inEmittedScheme = (urn: string): string => {
+  const other = CURRENT_SCHEMES.find((scheme) => scheme !== EMITTED_SCHEME && urn.startsWith(`${scheme}:`));
+  return other === undefined ? urn : `${EMITTED_SCHEME}${urn.slice(other.length)}`;
+};
 
 /** What a URN of `type` that the server writes starts with, both colons included. */
 export const urnPrefix = (type: string): string => `${EMITTED_SCHEME}:${type}:`;

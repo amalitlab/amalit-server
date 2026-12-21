@@ -1,4 +1,4 @@
-import { composeAppSecretUrnV2 } from '@amalit/urn-lib-js';
+import { composeAppSecretUrnV2 } from '../../../../shared/lib/urn.js';
 /** S5 (#4000): the complete, signed secret.use parameter set at grant creation. */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../../../generated/prisma/index.js';

@@ -1,5 +1,5 @@
--- The server writes `ama:` URNs and still reads `hrn:` and `urn:` (hadron-server#4534). Two database guards know the scheme.
--- No stored value changes.
+-- The server reads `ama:` URNs as well as `hrn:` and `urn:`, and still writes `hrn:` (hadron-server#4534, PR 2). Two
+-- database guards know the scheme; both now also accept or refuse `ama:` as they do `hrn:`. No stored value changes.
 
 -- 1. memories.urn holds the bare `<root>:<slug>`. Refuse the rendered form under the new scheme too. NOT VALID as before: it
 --    judges writes from here on and never re-checks old rows. Mirrors post-push.sql.

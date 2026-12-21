@@ -250,7 +250,7 @@ ALTER TABLE memories
 
 -- URN-shape guardrail (spec 047 follow-up). memories.urn stores the BARE v2
 -- form `<root>:<slug>` (single colon, NO scheme prefix); the display layer
--- (emitEntityUrnV2) prepends `ama:mem:` (`hrn:mem:` until #4534). Storing the already-rendered form via
+-- (emitEntityUrnV2) prepends `hrn:mem:` (`ama:mem:` once #4534 writes it). Storing the already-rendered form via
 -- a raw UPDATE double-prefixes it (`hrn:mem:hrn:mem:holger:jens`), which fails
 -- parseUrn and gets SILENTLY dropped from the portal's memory listing. This
 -- rejects that class of write at the source — including hand-edits that bypass

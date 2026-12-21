@@ -24,15 +24,15 @@ const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
   .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !f.startsWith('generated/') && !/(^|\/)test\//.test(f));
 
 /** A scheme with its colon, not the tail of a longer word (`memoryUrn:`). */
-const SCHEME = /(?<![A-Za-z0-9_])(?:hrn|urn):/i;
+const SCHEME = /(?<![A-Za-z0-9_])(?:ama|hrn|urn):/i;
 /** The same, followed (after an optional type) by an interpolated value: `hrn:${type}`, `hrn:user:${handle}`. */
-const SCHEME_GLUED_TO_VALUE = /(?<![A-Za-z0-9_])(?:hrn|urn):(?:[a-z]+:+)?\0/i;
-/** `[Hh][Rr][Nn]` and `[Uu][Rr][Nn]`, however the two cases are ordered. */
-const SCHEME_AS_CLASSES = /\[[HhUu]{2}\]\[[Rr]{2}\]\[[Nn]{2}\]/;
+const SCHEME_GLUED_TO_VALUE = /(?<![A-Za-z0-9_])(?:ama|hrn|urn):(?:[a-z]+:+)?\0/i;
+/** `[Hh][Rr][Nn]`, `[Uu][Rr][Nn]` and `[Aa][Mm][Aa]`, however the two cases are ordered. */
+const SCHEME_AS_CLASSES = /\[[HhUu]{2}\]\[[Rr]{2}\]\[[Nn]{2}\]|\[[Aa]{2}\]\[[Mm]{2}\]\[[Aa]{2}\]/;
 /** In a pattern the colon may stand outside a group: `(?:hrn|urn):`. */
-const SCHEME_IN_PATTERN = /hrn|(?<![A-Za-z0-9_])urn\)*:/i;
+const SCHEME_IN_PATTERN = /hrn|(?<![A-Za-z0-9_])(?:ama|urn)\)*:/i;
 /** What every check below needs somewhere in the file. Only such a file is parsed; a bare `urn` would match each `return`. */
-const MAY_SPELL_SCHEME = /hrn|urn\)*:|\[[Rr]{2}\]/i;
+const MAY_SPELL_SCHEME = /hrn|(?:ama|urn)\)*:|['"`]ama['"`]|\[[RrMm]{2}\]/i;
 const MATCHING_METHODS = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'replace', 'replaceAll', 'split', 'match', 'matchAll', 'search']);
 
 /** Whether the literal is an argument of a text-matching method or of `RegExp`. */
@@ -50,7 +50,7 @@ function spellsScheme(node: ts.Node): boolean {
   // Each interpolated value becomes one NUL, which no source literal holds.
   else if (ts.isTemplateExpression(node)) text = node.head.text + node.templateSpans.map((s) => `\0${s.literal.text}`).join('');
   else return false;
-  if (/^hrn$/i.test(text) || SCHEME_AS_CLASSES.test(text) || SCHEME_GLUED_TO_VALUE.test(text)) return true;
+  if (/^(?:ama|hrn)$/i.test(text) || SCHEME_AS_CLASSES.test(text) || SCHEME_GLUED_TO_VALUE.test(text)) return true;
   if (isMatched(node)) return SCHEME_IN_PATTERN.test(text);
   if (!SCHEME.test(text)) return false;
   return !/\s/.test(text) || (node.parent && ts.isTaggedTemplateExpression(node.parent));
@@ -96,6 +96,10 @@ describe('#4534: the URN scheme is spelled in one place', () => {
     ['a pattern spelled in character classes', "const r = '(?:[Hh][Rr][Nn]|[Uu][Rr][Nn]):x';"],
     ['a replace of library text', "m.replace('got hrn:memory:', 'got it')"],
     ['the bare scheme word', "const s = 'hrn';"],
+    ['the new scheme in a prefix test', "x.startsWith('ama:node:')"],
+    ['the new scheme in a pattern', 'const r = /^(?:ama|hrn|urn):mem:/i;'],
+    ['the new scheme joined', 'const u = `ama:${type}:x`;'],
+    ['the new bare scheme word', "const s = 'ama';"],
     ['SQL', "db.$queryRaw`SELECT 1 FROM t WHERE urn LIKE 'hrn:mem:%'`"],
   ])('refuses %s', (_name, source) => {
     expect(MAY_SPELL_SCHEME.test(source)).toBe(true);

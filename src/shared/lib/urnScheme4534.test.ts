@@ -1,8 +1,8 @@
-/** hadron-server#4534: the server writes `ama:` and reads `hrn:` and `urn:` forever. */
+/** hadron-server#4534, PR 2: the server reads `ama:`, `hrn:` and `urn:` and still writes `hrn:`. */
 import { describe, expect, it } from 'vitest';
 import {
   ANY_SCHEME, CURRENT_SCHEME, EMITTED_SCHEME, anyUrnPrefixes, currentUrnPrefixes, hasCurrentScheme, hasCurrentUrnPrefix,
-  underPreRenameScheme, urnPrefix,
+  inEmittedScheme, urnPrefix,
 } from './urnScheme.js';
 import { normalizeScheme, parseUrnV2 } from './urn.js';
 import { emitEntityUrnV2, emitNodeUrnV2 } from './urnEmit.js';
@@ -10,11 +10,11 @@ import { emitEntityUrnV2, emitNodeUrnV2 } from './urnEmit.js';
 const reads = (pattern: string) => ['ama', 'hrn', 'urn'].filter((scheme) => new RegExp(`^${pattern}$`).test(scheme));
 
 describe('the URN schemes', () => {
-  it('writes ama:', () => {
-    expect(EMITTED_SCHEME).toBe('ama');
-    expect(urnPrefix('node')).toBe('ama:node:');
-    expect(emitNodeUrnV2('acme.com:mem1', 'a:b')).toBe('ama:node:acme.com:mem1:a:b');
-    expect(emitEntityUrnV2('app', 'acme.com:app1')).toBe('ama:app:acme.com:app1');
+  it('still writes hrn:', () => {
+    expect(EMITTED_SCHEME).toBe('hrn');
+    expect(urnPrefix('node')).toBe('hrn:node:');
+    expect(emitNodeUrnV2('acme.com:mem1', 'a:b')).toBe('hrn:node:acme.com:mem1:a:b');
+    expect(emitEntityUrnV2('app', 'acme.com:app1')).toBe('hrn:app:acme.com:app1');
   });
 
   it('reads all three where any scheme is taken, and refuses only urn: at the stricter doors', () => {
@@ -33,9 +33,9 @@ describe('the URN schemes', () => {
     expect(u).toEqual(a);
   });
 
-  it('spells a written URN as before the rename, and leaves every other text alone', () => {
-    expect(underPreRenameScheme('ama:node:acme.com:mem1:a')).toBe('hrn:node:acme.com:mem1:a');
-    expect(normalizeScheme(underPreRenameScheme('ama:node:acme.com:mem1:a'))).toBe('ama:node:acme.com:mem1:a');
-    for (const other of ['hrn:node:x', 'urn:node:x', 'ama', 'amano:x', '']) expect(underPreRenameScheme(other)).toBe(other);
+  it('spells an ama: URN under the written scheme, and leaves every other text alone', () => {
+    expect(inEmittedScheme('ama:node:acme.com:mem1:a')).toBe('hrn:node:acme.com:mem1:a');
+    expect(normalizeScheme('ama:node:acme.com:mem1:a')).toBe('hrn:node:acme.com:mem1:a');
+    for (const other of ['hrn:node:x', 'urn:node:x', 'ama', 'amano:x', 'AMA:node:x', '']) expect(inEmittedScheme(other)).toBe(other);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitNodeUrn } from '@amalit/urn-lib-js';
+import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import {
   IncludeSyntaxError, TooManyIncludeTags, locateIncludeTags, locateLiteralIncludeTags, maskCode,
 } from './parseIncludeTags.js';

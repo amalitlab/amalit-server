@@ -22,7 +22,7 @@ import { lockSecretRow } from '../secrets/appSecrets.js';
  * read after the last lock. Every other writer that ends a request (revocation, a holder's departure, withdrawal) takes
  * the grant row before the request, so the two orders cannot cycle.
  */
-import { composeAppSecretUrnV2, parseUrnV2 } from '@amalit/urn-lib-js';
+import { composeAppSecretUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
