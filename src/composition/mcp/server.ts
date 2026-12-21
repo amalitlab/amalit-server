@@ -1293,7 +1293,7 @@ export function createMcpServerInstance(
     // when it is registered, with the call's outcome; the request line is written when the response closes.
     const registeredTools = (server as unknown as { _registeredTools?: Record<string, unknown> })._registeredTools;
     if (!registeredTools || typeof registeredTools !== 'object') throw new Error('#7097: the MCP SDK no longer exposes _registeredTools; the request line cannot name tool calls');
-    // #4534 step 4: the one place a call's tool name is translated. A former `amalit_*` name becomes `amalit_*` here, in front
+    // #4534 step 4: the one place a call's tool name is translated. A former name becomes the current one here, in front
     // of the in-flight slot, the host-key refusal, the SDK's lookup and every gate a tool was registered with, so none of
     // them can answer the two names differently.
     const serveCallByName = (handler: (request: unknown, ctx: unknown) => Promise<unknown>) => async (sent: unknown, ctx: unknown) => runInChildWorkScope(async () => {
