@@ -234,7 +234,9 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     const run = async (n: number) => {
       statements = [];
       await Promise.all(keys.slice(0, n).map((k) => App.agentInstallation({ id: appIds[k]! }, { agentRef: agent.id }, viewer)));
-      return statements.filter((q) => /agent_org_grants|agent_subscriptions|"organizations"/.test(q)).length;
+      // The licence reads only: the grants and subscriptions the one batch reads. An organization read (the fine-reason admin check,
+      // once per organization per request, R5) grows with the number of distinct organizations by design and is not counted.
+      return statements.filter((q) => /agent_org_grants|agent_subscriptions/.test(q)).length;
     };
     const two = await run(2);
     const six = await run(6);

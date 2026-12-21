@@ -161,7 +161,8 @@ describe('#3069 what the portal filter relies on', () => {
     const query = `query($ref: ID!) { memory(ref: $ref) { ${selection('Memory', 1)} agent { ${selection('Agent', 1)} } } }`;
     // Nothing is skipped for a required argument or as an abstract type's members; what stops is the object fields of
     // these types at the second level (Agent's own are read in full through the outer `agent` selection).
-    expect(skipped.filter((x) => !x.endsWith('(below the first level)'))).toEqual([]);
+    // App.agentInstallation(agentRef:) (#3464) is reached through Agent.apps and returns only `usable` and an enum `reason`, no node text.
+    expect(skipped.filter((x) => !x.endsWith('(below the first level)') && !x.startsWith('App.agentInstallation '))).toEqual([]);
     expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
       'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
       'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
