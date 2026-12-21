@@ -20,9 +20,11 @@ const BASE = '1111111111222222222233333333334444444444';
 const SUITE_PATH = '/var/tmp/mt-test/suite.json';
 const STATE = `${HOME}/state/closeout-${TRAIN}.json`;
 const TRAIN_STATE = `${HOME}/state/train.json`;
+const TRAIN_WORKTREE = '/var/tmp/mt/wt';
+const RECORD = { status: 'testing', train: TRAIN, worktree: TRAIN_WORKTREE, batch: null, base: BASE.slice(0, 10), prs: [6001, 6002] };
 
 interface Pr { n: number; merged: boolean; head: string; merge: string; onMain: boolean; issueState?: string }
-interface MergeTask { handle: string; id: string; title: string; assignee: string; createdAt: string; status: string; description: string }
+interface MergeTask { outcome?: string; handle: string; id: string; title: string; assignee: string; createdAt: string; status: string; description: string }
 interface World {
   suite: Record<string, unknown>;
   prs: Pr[];
@@ -43,6 +45,16 @@ interface World {
   issueStates?: Record<number, string>;
   /** when set, `task list --ref` answers only for PR URLs under this owner (tasks recorded before the org rename, #7273) */
   refOwner?: string;
+  /** #6498: the worktrees git lists besides the main one (default: the train's own) */
+  worktrees?: string[];
+  /** `git status --porcelain` of the train worktree (default: clean) */
+  dirty?: string;
+  /** `git worktree remove` fails with this message */
+  removeFails?: string;
+  /** the suite's batch head is on origin/main (default true) */
+  batchOnMain?: boolean;
+  /** `git fetch` fails */
+  fetchFails?: boolean;
 }
 
 const H1 = 'a'.repeat(40); const H2 = 'b'.repeat(40);
@@ -86,12 +98,22 @@ function fake(w: World, files: Record<string, string> = {}) {
   const run = (cmd: string, args: string[]): string => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
-    if (cmd === 'git' && a === 'fetch -q origin main') return '';
+    if (cmd === 'git' && a === 'fetch -q origin main') { if (w.fetchFails) throw new Error('network'); return ''; }
+    if (cmd === 'git' && a === 'worktree list --porcelain') {
+      return ['/home/x/main', ...(w.worktrees ?? [TRAIN_WORKTREE])].map((d) => `worktree ${d}\nHEAD ${'e'.repeat(40)}\nbranch refs/heads/x\n`).join('\n');
+    }
+    if (cmd === 'git' && args[0] === '-C' && args[2] === 'status') return w.dirty ?? '';
+    if (cmd === 'git' && a.startsWith('worktree remove')) {
+      if (w.removeFails) throw new Error(w.removeFails);
+      w.worktrees = (w.worktrees ?? [TRAIN_WORKTREE]).filter((d) => d !== args[2]);
+      return '';
+    }
     if (cmd === 'git' && args[0] === 'log') {
       const n = Number(/#(\d+) $/.exec(args[5])?.[1]);
       return `${w.prs.find((p) => p.n === n)?.merge ?? ''}\n`;
     }
     if (cmd === 'git' && args[0] === 'merge-base') {
+      if (args[2] === BATCH && w.batchOnMain !== false) return '';
       if (w.prs.find((p) => p.head === args[2])?.onMain) return '';
       throw new Error('not an ancestor');
     }
@@ -130,7 +152,7 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (!t) throw new Error('not found');
       const late = calls.filter((c) => c[0] === 'amalit' && c[3] === 'get' && c[4] === args[3]).length > 1;
       const status = late ? (w.statusAtAct?.[t.handle] ?? t.status) : t.status;
-      return JSON.stringify({ id: t.id, handle: t.handle, status, description: t.description });
+      return JSON.stringify({ id: t.id, handle: t.handle, status, description: t.description, result: status === 'FINISHED' ? { outcome: t.outcome ?? 'delivered' } : null });
     }
     if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
       return JSON.stringify({ ready: true, slots: [{ slot: 'local', verdict: 'APPROVE' }, { slot: 'qa', state: 'PASS' }] });
@@ -138,7 +160,7 @@ function fake(w: World, files: Record<string, string> = {}) {
     if (cmd === 'amalit' && (a.startsWith('team task start ') || a.startsWith('team task finish ') || a.startsWith('team task create ') || a.startsWith('team chat post '))) return 'ok\n';
     throw new Error(`unexpected call: ${cmd} ${a}`);
   };
-  const store: Record<string, string> = { [SUITE_PATH]: JSON.stringify(w.suite), ...files };
+  const store: Record<string, string> = { [SUITE_PATH]: JSON.stringify(w.suite), [TRAIN_STATE]: JSON.stringify(RECORD), ...files };
   const fs = {
     exists: (p: string) => p in store,
     read: (p: string) => { if (!(p in store)) throw new Error(`ENOENT ${p}`); return store[p]; },
@@ -155,7 +177,7 @@ function go(w: World, apply: boolean, extra: Record<string, unknown> = {}, files
   try {
     code = closeOut.closeOutTrain(f.run, {
       operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], dropped: [], worktree: undefined, apply,
-      home: HOME, fs: f.fs, sleep: (ms: number) => sleeps.push(ms), log: (s: string) => lines.push(s), err: (s: string) => errs.push(s), ...extra,
+      home: HOME, cwd: '/home/x/bound', fs: f.fs, sleep: (ms: number) => sleeps.push(ms), log: (s: string) => lines.push(s), err: (s: string) => errs.push(s), ...extra,
     });
   } catch (e) { thrown = e; }
   return { ...f, lines, errs, sleeps, code, thrown };
@@ -241,7 +263,7 @@ describe('#6052 close-out: dry run', () => {
       'pr-comment-6001', 'evidence-5001', 'evidence-5002', 'evidence-5003', 'finish-6001',
       'pr-comment-6002', 'finish-6002', 'qa-task', 'chat-line', 'worktree', 'state',
     ]);
-    expect(r.lines.at(-1)).toBe('dry run: nothing written. Add --apply.');
+    expect(r.lines.at(-1)).toBe('dry run: nothing written (git fetch refreshed origin/main). Add --apply.');
   });
 });
 
@@ -257,7 +279,7 @@ describe('#6052 close-out: --apply', () => {
       'amalit team task start id-6002', 'amalit team task finish id-6002',
       `amalit team task create Check main at ${BATCH.slice(0, 10)} after merge train ${TRAIN}`,
       `amalit team chat post ${TRAIN}: #6001 #6002 pushed at ${BATCH.slice(0, 10)}, suite green, 25 min; dropped #5932 (conflict).`,
-      'git worktree remove --force /var/tmp/mt/wt', 'git worktree prune',
+      'git worktree remove /var/tmp/mt/wt', 'git worktree prune',
     ]);
     const done = JSON.parse(r.store[STATE]).done;
     expect(Object.keys(done)).toEqual([
@@ -386,5 +408,166 @@ describe('#6052 close-out: the command line', () => {
   it('main: TRAIN_HOME picks the state directory, default /var/tmp/mt', () => {
     expect(closeOut.trainHome({})).toBe('/var/tmp/mt');
     expect(closeOut.trainHome({ TRAIN_HOME: '/x' })).toBe('/x');
+  });
+});
+
+describe('#6498 close-out: P1 1, the worktree is only ever the train record\'s, clean, and never forced', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+
+  it('a --worktree that is not the record\'s worktree is refused before any write, and nothing is removed', () => {
+    const r = go(world({ worktrees: [TRAIN_WORKTREE, '/home/x/other-checkout'] }), true, { worktree: '/home/x/other-checkout' });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is not the train record\'s worktree');
+    noWrites(r);
+  });
+
+  it('the directory the operator runs from is refused, even when it is the record\'s worktree', () => {
+    const r = go(world(), true, { worktree: TRAIN_WORKTREE, cwd: `${TRAIN_WORKTREE}/scripts` });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is the directory you run from');
+    noWrites(r);
+  });
+
+  it('a dirty worktree is refused with its files named; nothing is removed', () => {
+    const r = go(world({ dirty: ' M src/a.ts\n?? notes.txt\n' }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is not clean');
+    expect(r.errs[0]).toContain('src/a.ts');
+    noWrites(r);
+  });
+
+  it('removal is never forced', () => {
+    const r = go(world(), true, { worktree: TRAIN_WORKTREE });
+    const rm = r.calls.filter((c) => c[0] === 'git' && c[1] === 'worktree' && c[2] === 'remove');
+    expect(rm).toEqual([['git', 'worktree', 'remove', TRAIN_WORKTREE]]);
+  });
+
+  it('a failed removal throws: the step is not recorded and train.json is not marked done', () => {
+    const r = go(world({ removeFails: 'contains modified or untracked files' }), true, { worktree: TRAIN_WORKTREE });
+    expect(String(r.thrown)).toContain('contains modified or untracked files');
+    const done = JSON.parse(r.store[STATE]).done;
+    expect(done.worktree).toBeUndefined();
+    expect(done.state).toBeUndefined();
+    expect(JSON.parse(r.store[TRAIN_STATE]).status).toBe('testing');
+  });
+
+  it('a worktree already gone is a recorded skip, and the run carries on to done', () => {
+    const r = go(world({ worktrees: [] }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain('skip    worktree (already there)');
+    expect(r.calls.some((c) => c[1] === 'worktree' && c[2] === 'remove')).toBe(false);
+    expect(JSON.parse(r.store[TRAIN_STATE]).status).toBe('done');
+  });
+});
+
+describe('#6498 close-out: P1 2, the inputs must belong to the train record', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+
+  it('no train record: refused, nothing written', () => {
+    const f = fake(world()); delete f.store[TRAIN_STATE];
+    const errs: string[] = [];
+    const code = closeOut.closeOutTrain(f.run, { operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], apply: true, home: HOME, fs: f.fs, sleep: () => {}, log: () => {}, err: (s: string) => errs.push(s), cwd: '/home/x/bound' });
+    expect(code).toBe(5);
+    expect(errs[0]).toContain('no train record vouches');
+    expect(f.writes()).toEqual([]);
+  });
+
+  it('another train is the active one: refused, and train.json is left as it is', () => {
+    const other = JSON.stringify({ ...RECORD, train: 'train-20261206-2', status: 'testing' });
+    const r = go(world(), true, {}, { [TRAIN_STATE]: other });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('holds train train-20261206-2, not train-20261206-1');
+    noWrites(r);
+    expect(r.store[TRAIN_STATE]).toBe(other);
+  });
+
+  it('a PR the record does not list (a historical merged PR) is refused', () => {
+    const r = go(world(), true, { prs: [6001, 6002, 5999] });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('#5999 not in the train record');
+    noWrites(r);
+  });
+
+  it('a PR the suite file does not list is refused', () => {
+    const w = world(); w.suite.prs = [{ number: 6001, head: H1 }];
+    const r = go(w, true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('#6002 not in the suite file');
+    noWrites(r);
+  });
+
+  it('a suite whose batch head is not on origin/main is refused', () => {
+    const r = go(world({ batchOnMain: false }), true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is not on origin/main');
+    noWrites(r);
+  });
+
+  it('a malformed suite (no batch head) is a named refusal, not a throw', () => {
+    const r = go(world({ suite: { suite: 'PASS', wallSeconds: 10 } }), true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('suite file is malformed');
+    noWrites(r);
+  });
+
+  it('the final write re-reads train.json: a train that became active meanwhile is not marked done', () => {
+    const f = fake(world());
+    const other = JSON.stringify({ ...RECORD, train: 'train-20261206-2' });
+    // the swap happens while the QA task is created, after every check has passed
+    const run = (cmd: string, args: string[]) => { if (cmd === 'amalit' && args[2] === 'create') f.store[TRAIN_STATE] = other; return f.run(cmd, args); };
+    let thrown: unknown;
+    try { closeOut.closeOutTrain(run, { operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], apply: true, home: HOME, fs: f.fs, sleep: () => {}, log: () => {}, err: () => {}, cwd: '/home/x/bound' }); } catch (e) { thrown = e; }
+    expect(String(thrown)).toContain('now holds train train-20261206-2');
+    expect(f.store[TRAIN_STATE]).toBe(other);
+  });
+});
+
+describe('#6498 close-out: P2 rows', () => {
+  it('a failed git fetch refuses (origin/main may be stale), nothing written', () => {
+    const r = go(world({ fetchFails: true }), true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('git fetch origin main failed');
+    expect(r.writes()).toEqual([]);
+  });
+
+  it('an issue that is not CLOSED gets no "Closed by" evidence; it is reported unresolved, and nothing is recorded', () => {
+    const r = go(world({ issueStates: { 5002: 'OPEN' } }), true);
+    expect(r.lines).toContain('UNRESOLVED evidence-5002: issue #5002 reads OPEN, not CLOSED; no closure claimed (close it by hand with evidence)');
+    expect(r.writes().map(short)).not.toContain('gh issue comment 5002 -R');
+    expect(r.writes().map(short)).toContain('gh issue comment 5001 -R');
+    expect(JSON.parse(r.store[STATE]).done['evidence-5002']).toBeUndefined();
+  });
+
+  it('a merge task FINISHED with another outcome is not taken as delivered', () => {
+    const w = world(); w.tasks[6002][0].status = 'FINISHED'; w.tasks[6002][0].outcome = 'refused';
+    const r = go(w, true);
+    expect(r.lines.some((l) => l.startsWith('UNRESOLVED finish-6002') && l.includes('refused'))).toBe(true);
+    expect(JSON.parse(r.store[STATE]).done['finish-6002']).toBeUndefined();
+  });
+
+  it('the state file must be writable before the first remote write', () => {
+    const f = fake(world());
+    const fs = { ...f.fs, write: (p: string, s: string) => { if (p === STATE) throw new Error('EROFS'); f.fs.write(p, s); } };
+    let thrown: unknown;
+    try { closeOut.closeOutTrain(f.run, { operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], apply: true, home: HOME, fs, sleep: () => {}, log: () => {}, err: () => {}, cwd: '/home/x/bound' }); } catch (e) { thrown = e; }
+    expect(String(thrown)).toContain('EROFS');
+    expect(f.writes()).toEqual([]);
+  });
+
+  const bad: [string, string[]][] = [
+    ['a flag in place of a value', ['--operator', '--train', TRAIN, '--suite', 's', '--prs', '6001']],
+    ['a non-numeric PR', ['--operator', 'Maren', '--train', TRAIN, '--suite', 's', '--prs', '6001,abc']],
+    ['a PR of zero', ['--operator', 'Maren', '--train', TRAIN, '--suite', 's', '--prs', '0']],
+    ['a train with a path separator', ['--operator', 'Maren', '--train', '../x', '--suite', 's', '--prs', '6001']],
+    ['a dropped entry without a reason', ['--operator', 'Maren', '--train', TRAIN, '--suite', 's', '--prs', '6001', '--dropped', '5932']],
+  ];
+  for (const [name, argv] of bad) {
+    it(`parseArgs refuses ${name}`, () => { expect(closeOut.parseArgs(argv)).toBeNull(); });
+  }
+
+  it('json: a bracketed note line before the payload does not break parsing; a literal null is a named error', () => {
+    expect(closeOut.json('note [ok]\n[{"a":1}]')).toEqual([{ a: 1 }]);
+    expect(() => closeOut.json('null')).toThrow(/unbound session/);
+    expect(() => closeOut.json('nothing here')).toThrow(/no JSON/);
   });
 });
