@@ -7,8 +7,7 @@ Moved out of `AGENTS.md` (it is loaded into every agent session; `CLAUDE.md` imp
 **The former names are still read (#4534).** Every variable named `AMALIT_<X>` was `HADRON_<X>` before. The server, its
 scripts and the test harness read `AMALIT_<X>` first and `HADRON_<X>` second (`src/shared/lib/renamedEnv.ts`). A blank value
 counts as unset; a malformed one does not, so it is refused under its own name and never replaced by the other. One notice
-per variable says that the former name was read, or that the two differ; it never shows a value. The host's `test-slot`
-clamps `HADRON_TEST_MAX_WORKERS` only, so do not set `AMALIT_TEST_MAX_WORKERS` under it until it reads the new name.
+per variable says that the former name was read, or that the two differ; it never shows a value.
 
 This table gives each variable's name, default and meaning. Where a variable is registered, the
 internal capability-tool addresses, and the object-storage endpoint and bucket values are
