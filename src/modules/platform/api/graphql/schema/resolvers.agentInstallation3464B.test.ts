@@ -233,16 +233,19 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     // The first two are one row install and one derived install: the derived path reads the import chain's grants, so a first pair of
     // row installs only would read fewer statements than the six, for a reason that has nothing to do with batching.
     const keys = ['usableRow', 'usableDerived', 'revokedRow', 'unlicensedRow', 'unlicensedDerived', 'uninstalled'];
+    let counted: string[] = [];
     const run = async (n: number) => {
       statements = [];
       await Promise.all(keys.slice(0, n).map((k) => App.agentInstallation({ id: appIds[k]! }, { agentRef: agent.id }, viewer)));
       // The licence reads only: the grants and subscriptions the one batch reads. An organization read (the fine-reason admin check,
       // once per organization per request, R5) grows with the number of distinct organizations by design and is not counted.
-      return statements.filter((q) => /agent_org_grants|agent_subscriptions/.test(q)).length;
+      counted = statements.filter((q) => /agent_org_grants|agent_subscriptions/.test(q));
+      return counted.length;
     };
     const two = await run(2);
+    const twoStatements = counted;
     const six = await run(6);
     expect(two).toBeGreaterThan(0);
-    expect(six).toBe(two); // the licence reads are one batch, however many Apps ask
+    expect(six, `two Apps read:\n${twoStatements.join('\n')}\n\nsix Apps read:\n${counted.join('\n')}`).toBe(two); // the licence reads are one batch, however many Apps ask
   });
 });
