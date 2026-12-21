@@ -1,6 +1,153 @@
-/** Test seam (hadron-internal#153): how many characters the body-end pass's forward searches read since the last reset. */
+/**
+ * hadron-internal#153 — forward lookups over one text, for the body-end pass (`unterminatedHtml.ts`).
+ *
+ * A walk that moves forward asks the same question again and again: where is the next `>`, the next end tag, the next blank line? Between the
+ * position a search started from and the place it found, the answer cannot change, so it is kept and given again. Each question keeps its last
+ * answer under its own key: two places that look from positions far apart use two keys, so neither drops the other's answer.
+ * The answers are the ones a fresh search gives. A caller that needs a match inside a bound compares the offsets itself.
+ */
+
+/** Test seam: how many characters the searches of {@link Lookups} read since the last reset, so a pin can bound the work and not the wall clock. */
 let charsRead = 0;
 export const charsReadForTests = (): number => charsRead;
 export const resetCharsReadForTests = (): void => { charsRead = 0; };
-/** A search of a text of `length` characters from `from` that found `at` (-1 for none). */
-export const countRead = (length: number, from: number, at: number): number => { charsRead += (at === -1 ? length : at) - from + 1; return at; };
+
+interface Found { from: number; at: number; end: number }
+/** Whether a search from `from` finds what `f` found. */
+const holds = (f: Found, from: number): boolean => from >= f.from && (f.at === -1 || from <= f.at);
+
+export class Lookups {
+  private readonly strings = new Map<string, Found>();
+  private readonly patterns = new Map<string, Found>();
+  /** {@link tagEnd}: which walk read each offset between two attributes first, and where each walk's tag ended. */
+  private walkAt: Int32Array | null = null;
+  private readonly walkEnds: number[] = [0];
+  /** {@link lineBreakBefore}: every line feed, in order. */
+  private lineBreaks: number[] | null = null;
+  /** {@link shortestRunBefore}, per fence character: where each run of three or more starts, and the shortest run up to and including it. */
+  private readonly runs = new Map<string, { at: number[]; min: number[] }>();
+
+  /** {@link fenceClosedAfter}, per fence character: each line that is a run marked takes for a closer, and the longest such run from it on. */
+  private readonly closers = new Map<string, { at: number[]; longest: number[] }>();
+
+  constructor(readonly text: string) {}
+
+  /** `text.indexOf(needle, from)`. `use` keeps callers that look from positions far apart from dropping each other's answer. */
+  index(needle: string, from: number, use = ''): number {
+    const key = use + needle;
+    const known = this.strings.get(key);
+    if (known !== undefined && holds(known, from)) return known.at;
+    const at = this.text.indexOf(needle, from);
+    charsRead += (at === -1 ? this.text.length : at) - from + 1;
+    if (known === undefined) this.strings.set(key, { from, at, end: at });
+    else { known.from = from; known.at = at; known.end = at; }
+    return at;
+  }
+
+  /**
+   * The first match of `re` (global, with no lookbehind) that starts at or after `from`: its offset (-1 for none) and the offset just past it.
+   * `key` names the pattern.
+   */
+  match(key: string, re: RegExp, from: number): Readonly<Found> {
+    const known = this.patterns.get(key);
+    if (known !== undefined && holds(known, from)) return known;
+    re.lastIndex = from;
+    const m = re.exec(this.text);
+    re.lastIndex = 0;
+    const found = { from, at: m === null ? -1 : m.index, end: m === null ? -1 : m.index + m[0].length };
+    charsRead += (m === null ? this.text.length : found.end) - from + 1;
+    this.patterns.set(key, found);
+    return found;
+  }
+
+  /**
+   * The index just past the `>` that ends the start or end tag whose name starts at `nameFrom`, or -1 when the tag never ends: a quote opens a
+   * value only right after `=`, an unquoted value ends at a blank or `>`, and an unclosed value takes the rest of the text. Two tags that reach
+   * one offset between attributes end at the same place, so the second stops there.
+   */
+  tagEnd(nameFrom: number): number {
+    const { text } = this;
+    const n = text.length;
+    const seen = (this.walkAt ??= new Int32Array(n + 1));
+    const self = this.walkEnds.length;
+    this.walkEnds.push(-1);
+    let end = -1;
+    let p = nameFrom;
+    while (p < n && !isBlank(text[p]!) && text[p] !== '/' && text[p] !== '>') p += 1;
+    let steps = p - nameFrom;
+    while (p < n) {
+      const walk = seen[p]!;
+      if (walk !== 0) { end = this.walkEnds[walk]!; break; }
+      seen[p] = self;
+      steps += 1;
+      const ch = text[p];
+      if (ch === '>') { end = p + 1; break; }
+      p += 1;
+      if (ch !== '=') continue;
+      while (p < n && isBlank(text[p]!)) { p += 1; steps += 1; }
+      const q = text[p];
+      if (q === '"' || q === "'") {
+        // An unclosed value takes the rest of the text, so no `>` ends the tag.
+        const close = this.index(q, p + 1, 'value');
+        p = close === -1 ? n : close + 1;
+      } else {
+        const to = this.match('value-end', VALUE_END, p).at;
+        p = to === -1 ? n : to;
+      }
+    }
+    charsRead += steps;
+    this.walkEnds[self] = end;
+    return end;
+  }
+
+  /** The last line feed before `k`, or -1 for none. */
+  lineBreakBefore(k: number): number {
+    if (this.lineBreaks === null) {
+      this.lineBreaks = [];
+      for (let at = this.text.indexOf('\n'); at !== -1; at = this.text.indexOf('\n', at + 1)) this.lineBreaks.push(at);
+    }
+    let lo = 0;
+    let hi = this.lineBreaks.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.lineBreaks[mid]! < k) lo = mid + 1; else hi = mid; }
+    return lo === 0 ? -1 : this.lineBreaks[lo - 1]!;
+  }
+
+  /** The length of the shortest run of three or more of the fence character `c` that starts before `before` (a line's start); Infinity for none. */
+  shortestRunBefore(c: string, before: number): number {
+    let runs = this.runs.get(c);
+    if (runs === undefined) {
+      runs = { at: [], min: [] };
+      let min = Infinity;
+      for (const m of this.text.matchAll(c === '~' ? /~{3,}/g : /`{3,}/g)) { min = Math.min(min, m[0].length); runs.at.push(m.index); runs.min.push(min); }
+      this.runs.set(c, runs);
+    }
+    let lo = 0;
+    let hi = runs.at.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (runs.at[mid]! < before) lo = mid + 1; else hi = mid; }
+    return lo === 0 ? Infinity : runs.min[lo - 1]!;
+  }
+
+  /**
+   * Whether a line that starts after `lineStart` closes a fence that opened with `run`, as marked closes one: up to three spaces, the run or a
+   * longer one, any backticks and tildes, spaces. A line that closes a run closes every shorter one, so the longest run ahead decides.
+   */
+  fenceClosedAfter(lineStart: number, run: string): boolean {
+    const c = run[0]!;
+    let closers = this.closers.get(c);
+    if (closers === undefined) {
+      closers = { at: [], longest: [] };
+      const line = c === '~' ? /(?<=\n) {0,3}(?=(~{3,}))\1[~`]* *(?=\r?(?:\n|$))/g : /(?<=\n) {0,3}(?=(`{3,}))\1[~`]* *(?=\r?(?:\n|$))/g;
+      for (const m of this.text.matchAll(line)) { closers.at.push(m.index); closers.longest.push(m[1]!.length); }
+      for (let k = closers.longest.length - 2; k >= 0; k -= 1) closers.longest[k] = Math.max(closers.longest[k]!, closers.longest[k + 1]!);
+      this.closers.set(c, closers);
+    }
+    let lo = 0;
+    let hi = closers.at.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (closers.at[mid]! <= lineStart) lo = mid + 1; else hi = mid; }
+    return lo < closers.at.length && closers.longest[lo]! >= run.length;
+  }
+}
+
+const isBlank = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+/** Where an unquoted attribute value ends. */
+const VALUE_END = /[ \t\n\r\f>]/g;
