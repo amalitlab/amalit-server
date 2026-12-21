@@ -296,7 +296,8 @@ describe('acceptance 4 (ruling 0183): the words unlock nothing the server enforc
 
   it('app.members: the same refusal as with no grant, and no member is added; an app.members grant opens it', async () => {
     const target = await db.user.create({ data: { handle: `t-${generateId().slice(-8)}` } });
-    const add = () => asWorker((ctx) => M.ensureAppMember(null, { appRef: w.appId, userRef: target.id, role: 'member' }, ctx));
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: target.id, role: 'CONTRIBUTOR' } }); // an App owner is a member of its organization
+    const add = () => asWorker((ctx) => M.ensureAppMember(null, { appRef: w.appId, userRef: target.id, role: 'owner' }, ctx));
     const members = () => db.appMember.count({ where: { appId: w.appId, userId: target.id } });
     const none = await refusalOf(add());
     expect(none.message).toMatch(/Forbidden/);
