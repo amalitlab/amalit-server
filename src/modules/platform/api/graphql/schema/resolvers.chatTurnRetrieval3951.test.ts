@@ -932,6 +932,25 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     expect(context()).toContain('the secret plaintext of the sealed node');
     expect(context()).not.toContain(stored);
   });
+
+  it('N1 (#7551): a plaintext that only looks like an envelope, in every encrypted field, does not fail the turn once the key is cached; it reaches the model as text', async () => {
+    fakeTurn();
+    const kb = await orgKnowledge(org.id, 'lookalike-n1');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    const key = generateDataKey();
+    // Real text that happens to start with the envelope marker, in all three fields: it is sealed on write like any
+    // text, so it decrypts back to itself, and the old marker check refused that for ever (a turn unlocking never fixed).
+    const lookalike = { abstract: 'enc:v1:looks-sealed-abstract', content: 'enc:v1:looks-sealed-content manatee', data: { __enc: 'looks-sealed-data' } };
+    const sealed = encryptNodeFieldsWithKey({ ...lookalike }, key);
+    const node = await addNode(kb.id, 'sealed:manatee', sealed.content as string);
+    await db.node.update({ where: { id: node.id }, data: { abstract: sealed.abstract, data: sealed.data as never } });
+    await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
+    unlock(kb.id, key);
+    const chatId = await startChat(alice.id);
+    const out = await turn(alice.id, chatId, 'manatee', 'k-n1-lookalike');
+    expect(out.state).toBe('APPLIED');
+    expect(context()).toContain('enc:v1:looks-sealed-content manatee');
+  });
 });
 
 describe('#7385 F13: a malformed excludeSubtrees entry throws, it is not dropped', () => {

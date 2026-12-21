@@ -182,7 +182,9 @@ export async function retrieveForTurn(
  * Blind N1 on #7373: the cache is read here after the search, so a key cached between the two would pass the check above
  * while the hit is still the stored envelope. A hit whose own fields are still the envelope under that key (the tag
  * authenticates, so a plaintext lookalike is not one) is refused the same way: the retry finds the key and the search
- * decrypts it.
+ * decrypts it. A ciphertext-shaped field that does NOT authenticate under the cached key (another key, damage) never
+ * reaches this check: `decryptNodesBatch` decrypts every hit whose key is cached and throws on it first (the coordinator's
+ * ruling on #7551: such a field is not refused here, and a plaintext that merely looks sealed passes as text).
  */
 async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): Promise<void> {
   if (nodes.length === 0) return;
