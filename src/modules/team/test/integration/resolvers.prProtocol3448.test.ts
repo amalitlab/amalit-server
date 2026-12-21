@@ -11,7 +11,7 @@ import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js
 import * as taskProperties from '../../../platform/lib/agentTasks/properties.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import * as taskGraphLocks from '../../../proj/lib/agentTasks/blockers.js';
+import * as taskGraphLocks from '../../../platform/lib/agentTasks/appLocks.js';
 import { RegisterLookup } from '../../lib/actionRegister/lookup.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
