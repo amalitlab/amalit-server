@@ -540,8 +540,9 @@ export function chatScopeAccessFilter(
  * corruption.
  */
 export function validateChatScopeInvariants(args: {
-  /** From the chat-root node's `data`. */
-  scope: 'private' | 'shared' | undefined;
+  /** From the chat-root node's `data`, as stored: `unknown` on purpose (#7532). Only the strings 'private' and 'shared' are
+   *  stamps; `null` and any other value is no stamp (cor:cht:010:02), and the callers do not narrow it for us. */
+  scope: unknown;
   /** From the holding `Memory.class`. The full `MemoryClass` enum is
    *  accepted so callers don't need to narrow; a `system` memory never
    *  holds a chat-root (group and private do since #5027). */
@@ -561,13 +562,17 @@ export function validateChatScopeInvariants(args: {
     );
   }
 
-  if (scope === undefined) {
+  // #7532 (cor:cht:010:02): there are exactly two stamps. `null` is no stamp and is judged like an absent one (the
+  // legacy window below, no wider); any other value (a number, an unknown string, an object) is not a stamp either and
+  // is never tolerated, even inside the window. Every refusal carries the absent case's message, and the turn never
+  // repairs the stamp (it is immutable for the chat's life).
+  if (scope !== 'private' && scope !== 'shared') {
     // The legacy migration-window path. Tolerate any non-shared memory
     // class (personal OR knowledge — the two homes legacy chats live
     // in). An app-class chat-root with no scope is corruption: app
     // memory was only introduced for shared chats post-017, so a row
     // there must have been written with explicit scope.
-    if (allowMissingScope && (memoryClass === 'personal' || memoryClass === 'knowledge')) {
+    if ((scope === undefined || scope === null) && allowMissingScope && (memoryClass === 'personal' || memoryClass === 'knowledge')) {
       return; // legacy private chat, awaiting or surviving backfill — OK
     }
     throw new ChatScopeError(

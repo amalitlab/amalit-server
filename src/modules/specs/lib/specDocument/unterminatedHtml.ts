@@ -2204,8 +2204,9 @@ function type7OpenerAbove(lines: string[], starts: number[], states: ReadonlyMap
 /** #6585 — the lines of the one shape {@link htmlBlockBeforeFence} recognises. */
 const SHAPE_FINISHED_HEADING_OR_BREAK = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)/;
 const SHAPE_BARE_FENCE = /^(`{3,}|~{3,})[ \t]*$/;
-/** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
+/** #7583 — a fence's closer: a run indented at most three columns with nothing but blanks after it (CommonMark 4.5; four columns or a tab is code). */
 const SHAPE_FENCE_CLOSER = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+/** #7376 — a column-0 fence that opens a completed block before the HTML block: its info string may hold anything, but a backtick fence's holds no backtick (CommonMark 4.5). */
 const SHAPE_FENCE_OPENER = /^(`{3,}|~{3,})(.*)$/;
 const SHAPE_TYPE6_OPENER = new RegExp(`^ {0,3}<\\/?(?:${BLOCK6})(?:[ \\t]|>|\\/>|$)`, 'i');
 const SHAPE_BLOCK_MARKER_LINE = /^(?:[-*+]|\d{1,9}[.)])[ \t]+[\p{L}\p{N}][^`~<]*$/u;
@@ -2223,8 +2224,8 @@ const SHAPE_BLOCK_TEXT_LINE = /^[\p{L}\p{N}][^`~<]*$/u;
  * or holds a backtick, a tilde or `<`; an opener indented four or more spaces (an indented code block); a block after a list item or a
  * quote; a second item after a blank; a blank-free run (the fence is then inside the block: `k >= i`); and a completed block before the
  * HTML block that is not a column-0 fence, a heading or a thematic break (#7376 made a fence with an info string one, where a marker line is in
- * the block: a backtick fence's info string holds no backtick; an indented fence is not one, and a tab-indented line before the block is
- * {@link outerFenceOpenAtEnd}'s). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
+ * the block: a backtick fence's info string holds no backtick; #7583: a fence's closer may be indented one to three columns, its opener not; and
+ * a tab-indented line before the block is {@link outerFenceOpenAtEnd}'s). What it DOES take, since only the marker and text lines' first character is constrained: `<p>` (type 6), an
  * entity such as `&amp;` in a block line, several blank lines, CRLF line ends. The LAST fence line (the one at `i`) is never read, so an info string or a tab
  * on it changes nothing here. htmlBlockShapes6585.test.ts pins the answer row by row.
  */
@@ -2237,15 +2238,12 @@ export function htmlBlockBeforeFence(lines: string[], i: number, legacy = false)
     if (l.trim() === '' || SHAPE_FINISHED_HEADING_OR_BREAK.test(l)) continue;
     const open = legacy ? SHAPE_BARE_FENCE.exec(l) : SHAPE_FENCE_OPENER.exec(l);
     if (!open || (open[1]![0] === '`' && open[2]?.includes('`'))) break;
-    const info = open[2] !== undefined && open[2].trim() !== '';
-    if (info) infoFence = true;
+    if (open[2] !== undefined && open[2].trim() !== '') infoFence = true;
     let c = k + 1;
     const run = open[1]!;
     for (; c < i; c += 1) {
-      if (SHAPE_BARE_FENCE.exec(at(c))?.[1]?.startsWith(run)) break;
-      // #7376: an info-string fence's closer may be indented one to three columns (CommonMark 4.5), which this scan does not pair. Main's
-      // bare-fence answer for it stays as it was; for the new info-string case the shape is not taken, so a mispaired fence never answers 7.
-      if (info && SHAPE_FENCE_CLOSER.exec(at(c))?.[1]?.startsWith(run)) return 0;
+      // #7583: the closer may be indented one to three columns, as {@link outerFenceOpenAtEnd} pairs it. The legacy pass pairs a column-0 one only.
+      if ((legacy ? SHAPE_BARE_FENCE : SHAPE_FENCE_CLOSER).exec(at(c))?.[1]?.startsWith(run)) break;
     }
     if (c >= i) return 0;
     k = c;
@@ -2521,13 +2519,13 @@ export function topFenceOpenPastItems(text: string): string | null {
  * open a fence once the container ends (#5523 QA). When no candidate works the text is returned as it was, with one warning line.
  * The closer lines are not part of any stored body: the document is rendered output and nothing parses it back into part bodies.
  */
-export function closeFenceAtEnd(text: string): string {
+export function closeFenceAtEnd(text: string, onNoCloser: () => void = warnNoCloser): string {
   // #7376 (QA at 196597f6): the new readings of an info-string fence and of an indented line act only on a body main's own pass leaves as it is
   // (such a body loses the anchor); where main already changed it, main's closer stands, so no body that kept its anchor is changed.
   const closed = closeOnce(text);
   if (closed !== null) return closed;
-  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged. Fixed text: no body, no length.
-  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
+  // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged.
+  onNoCloser();
   return text;
 }
 
@@ -2553,6 +2551,11 @@ function closeOnce(text: string): string | null {
   if (closedPastItems(text)) return text;
   const main = tryCloseFenceAtEnd(text, true);
   return main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
+}
+
+/** Fixed text: no body, no length. */
+function warnNoCloser(): void {
+  console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
 }
 
 /** #7241 — {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. `legacy` is main's pass before #7376 and must stay byte-identical to it. */
@@ -2776,7 +2779,7 @@ function closeBareTextareaAtEnd(text: string): string {
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
-export function neutraliseBodyEnd(text: string): string {
+export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text))));
+  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)), onNoCloser));
 }
