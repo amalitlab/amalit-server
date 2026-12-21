@@ -167,6 +167,15 @@ describe('tickers — create, read, URN, slug', () => {
     expect((await Q.tickers({}, { appRef: app.id }, ctx(member.id))).map((t: any) => t.id).sort()).toEqual([again.id, third.id].sort());
   });
 
+  it('#7815: _ and % in a name are literal: Run_once and 100% live beside Run-once and 100x, a case-only twin is still refused', async () => {
+    await createTicker(ctx(member.id), { name: 'Run-once' });
+    await createTicker(ctx(member.id), { name: '100x' });
+    expect((await createTicker(ctx(member.id), { name: 'Run_once' })).name).toBe('Run_once');
+    expect((await createTicker(ctx(member.id), { name: '100%' })).name).toBe('100%');
+    await expectCode(createTicker(ctx(member.id), { name: 'RUN_ONCE' }), 'TICKER_NAME_TAKEN');
+    await expectCode(createTicker(ctx(member.id), { name: '100%' }), 'TICKER_NAME_TAKEN');
+  });
+
   it('a name that slugifies to nothing still creates, with the fallback slug', async () => {
     expect((await createTicker(ctx(member.id), { name: '!!!' })).slug).toBe('ticker');
   });
@@ -271,6 +280,16 @@ describe('tickers — edit and delete', () => {
     await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'beta' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
     const renamed = await M.updateTicker({}, { ref: a.id, input: { name: 'ALPHA' } }, ctx(member.id));
     expect(renamed).toMatchObject({ name: 'ALPHA', slug: 'alpha' });
+  });
+
+  it('#7815: renaming to a name that only matches another ticker as a wildcard is allowed; a backslash is literal too', async () => {
+    const a = await createTicker(ctx(member.id), { name: 'Alpha' });
+    await createTicker(ctx(member.id), { name: 'Run-once' });
+    await createTicker(ctx(member.id), { name: 'Back\\slash' });
+    expect((await M.updateTicker({}, { ref: a.id, input: { name: 'Run_once' } }, ctx(member.id))).name).toBe('Run_once');
+    expect((await M.updateTicker({}, { ref: a.id, input: { name: 'Pct%' } }, ctx(member.id))).name).toBe('Pct%');
+    await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'run-ONCE' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
+    await expectCode(M.updateTicker({}, { ref: a.id, input: { name: 'BACK\\SLASH' } }, ctx(member.id)), 'TICKER_NAME_TAKEN');
   });
 
   it('clears quiet hours and channels explicitly, never by absence', async () => {
