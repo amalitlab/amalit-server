@@ -250,3 +250,35 @@ describe('#6498 reject-invalid-tasks: P2 rows', () => {
     expect(reject.parseArgs(['--operator', '--apply'])).toBeNull();
   });
 });
+
+describe('#7672 reject-invalid-tasks: a PR comment that fails after the hand-back', () => {
+  const two = () => world({
+    mine: [
+      { handle: 'AT0.7.3.1', title: 'Merge hadron-server#5999', status: 'PENDING' },
+      { handle: 'AT0.9.2.1', title: 'Merge hadron-server#6001', status: 'PENDING' },
+    ],
+    prs: { 5999: { state: 'open', head: HEAD }, 6001: { state: 'open', head: 'b'.repeat(40) } },
+    carriers: { 5999: ['AT0.7'], 6001: ['AT0.9'] },
+    readiness: { 'AT0.7': { ready: false, slots: [] }, 'AT0.9': { ready: false, slots: [] } },
+  });
+
+  it('is loud: the unposted text is printed, the other tasks are still judged, and the run then throws naming the PR', () => {
+    const f = fake(two()); const lines: string[] = [];
+    const run = (cmd: string, args: string[]) => { const out = f.run(cmd, args); if (cmd === 'gh' && args[1] === 'comment' && args[2] === '5999') throw new Error('502'); return out; };
+    expect(() => reject.rejectInvalidTasks(run, { operator: 'Maren', apply: true, log: (s: string) => lines.push(s) })).toThrow(/#5999.*not told/);
+    expect(f.writes().map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
+      'amalit team task start AT0.7.3.1', 'amalit team task hand-back AT0.7.3.1', 'gh pr comment 5999',
+      'amalit team task start AT0.9.2.1', 'amalit team task hand-back AT0.9.2.1', 'gh pr comment 6001',
+    ]);
+    const loud = lines.find((l) => l.includes('NOT POSTED'));
+    expect(loud).toContain('#5999');
+    expect(loud).toContain('Merge task AT0.7.3.1 rejected:');
+    expect(lines.at(-1)).toBe('2 unstarted checked, 2 rejected');
+  });
+});
+
+describe('#7672 reject-invalid-tasks: reading JSON', () => {
+  it('a structured log line after the payload is not taken for the payload', () => {
+    expect(reject.json('[\n  {"a": 1}\n]\n{"level":"info"}')).toEqual([{ a: 1 }]);
+  });
+});
