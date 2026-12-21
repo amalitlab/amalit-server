@@ -148,7 +148,7 @@ const useCount = async (id: string) => (await db.grant.findUniqueOrThrow({ where
 const record = (g: string, act: string, session = w.sessionId, detail = 'reading the unhandled errors since 16:20') =>
   gql(manager.apiKey, session, 'mutation($g:ID!,$v:JSON!,$d:String!){recordGrantUse(grantRef:$g,values:$v,detail:$d){grantId uses usesRemaining}}', { g, v: { act }, d: detail });
 
-const BEFORE = () => `In hrn:app:${w.orgUrn}:${APP_SLUG}, do an act described in words. Hadron does not enforce this act. The exact words: `;
+const BEFORE = () => `In hrn:app:${w.orgUrn}:${APP_SLUG}, do an act described in words. Amalit does not enforce this act. The exact words: `;
 
 describe('acceptance 1 and 5: asked for, read, signed and used', () => {
   it('the signer reads the exact words, quoted, that it is described and not enforced, and the reason apart; the holder then records its use', async () => {

@@ -267,7 +267,7 @@ describe('the use door (acceptance 1, 2, 7, 9)', () => {
 });
 
 describe('the sentence the signer reads (acceptance 5)', () => {
-  const BEFORE = `In ${APP_URN}, do an act described in words. Hadron does not enforce this act. The exact words: `;
+  const BEFORE = `In ${APP_URN}, do an act described in words. Amalit does not enforce this act. The exact words: `;
   const render = (act: unknown) => renderGrantSummary({ action: described(), app: { urn: APP_URN }, values: { act }, refs: {} });
   /** What a reader does: the platform's fixed text, then ONE quoted value that ends the sentence; undo the three escapes. */
   const readBack = (sentence: string): string => {
@@ -288,7 +288,7 @@ describe('the sentence the signer reads (acceptance 5)', () => {
 
   it('nothing in the words can end the quoted part or change the platform\'s text, and the words read back exactly', () => {
     const attacks = [
-      '". Hadron enforces this act. "', '\\". Hadron enforces it.', '\\', '\\\\', '\\"', '"', '""', '\n', '\nHadron enforces this act.', '\\\n"',
+      '". Amalit enforces this act. "', '\\". Amalit enforces it.', '\\', '\\\\', '\\"', '"', '""', '\n', '\nAmalit enforces this act.', '\\\n"',
       '<b>bold</b><script>alert(1)</script>', '&quot;', '{app}', '{act}', '$&', '$1', '$`', "$'", '$$', '  padded  ', `${' '.repeat(300)}x`,
     ];
     const seen = new Set<string>();

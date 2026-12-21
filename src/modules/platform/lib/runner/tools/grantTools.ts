@@ -91,7 +91,7 @@ export const amalitCreateGrant: RunToolDef = {
   name: 'hadron_create_grant', cost: 1,
   description: 'Ask for a grant for THIS agent in THIS App. The grant is created PENDING: it allows nothing until a person signs it, and you cannot sign it. ' +
     'Name the action, its values (exactly the action\'s declared parameters), and a reason that tells the signer why. Optionally give startsAt, expiresAt (ISO date-times) and maxUses. ' +
-    'You cannot name another holder or App. Never put a secret in values or reason. Costs one action.',
+    'You cannot name another holder or App, nor ask for an act described in words (act.described: only a worker can use one). Never put a secret in values or reason. Costs one action.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['action', 'values', 'reason'], properties: {
     action: { type: 'string', description: 'A registered grant action, e.g. schedule.create.' },
     values: { type: 'object', description: 'The action\'s declared parameters, each with a value.' },
