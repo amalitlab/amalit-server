@@ -138,10 +138,9 @@ export async function planGeneratedTickers(
   const seen = new Set<string>();
   for (const plan of plans) {
     const key = plan.name.toLowerCase();
-    const clash = seen.has(key) || (await tx.ticker.findFirst({
-      where: { appId: args.appId, deletedAt: null, name: { equals: plan.name, mode: 'insensitive' } },
-      select: { id: true },
-    })) !== null;
+    // #7815: lower(name) = lower($1) as tickers_app_name_live_uniq compares; `mode: 'insensitive'` is ILIKE (`_`, `%` wildcards).
+    const clash = seen.has(key) || (await tx.$queryRaw<{ id: string }[]>`
+      SELECT id FROM tickers WHERE app_id = ${args.appId} AND deleted_at IS NULL AND lower(name) = lower(${plan.name}) LIMIT 1`).length > 0;
     if (clash) throw new GeneratedTickerNameTakenError(plan.name);
     seen.add(key);
   }

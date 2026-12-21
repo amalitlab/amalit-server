@@ -160,9 +160,10 @@ describe('#2096 name clash, floor and cap are all-or-nothing', () => {
     const { worker } = await preS8Worker('Iris', [['Run_once']]);
     await M.createTicker({}, { appRef: appId, input: { name: 'Run-once · Iris', cadenceSeconds: 900 } }, admin);
     expect((await apply(worker.id)).created.map((c: any) => c.ticker.name)).toEqual(['Run_once · Iris']);
-    const other = await preS8Worker('Juno', [['Pct%']]);
+    const other = await cast('Juno');
+    await declare('Pct%');
     await M.createTicker({}, { appRef: appId, input: { name: 'PCT% · JUNO', cadenceSeconds: 900 } }, admin);
-    expect(await refusal(apply(other.worker.id))).toBe('TICKER_NAME_TAKEN');
+    expect(await refusal(apply(other.id))).toBe('TICKER_NAME_TAKEN');
   });
 
   it('pin 5: a missing set that would pass the live cap refuses the whole call; a below-floor template is created at the floor', async () => {

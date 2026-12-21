@@ -23,6 +23,16 @@ export function tickerSlugBase(name: string): string {
   }
 }
 
+/**
+ * #7815: the slug a ticker is minted under. The shared atom allows `.` and `_`, tickers_chk_tickers_shape does not
+ * (slug ~ '^[a-z0-9][a-z0-9-]{0,99}$'), so `Run_once` would be refused by the database: both fold to `-`. The tick code
+ * keeps {@link tickerSlugBase} (cor:agt:110:01 codes may hold `_`).
+ */
+export function tickerSlugAtom(name: string): string {
+  const slug = tickerSlugBase(name).replace(/[._-]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug === '' ? TICKER_SLUG_FALLBACK : slug;
+}
+
 type TickerSlugDb = {
   ticker: {
     findMany: (args: {
@@ -34,7 +44,7 @@ type TickerSlugDb = {
 
 /** The first slug free for `name` in `appId`, counting deleted tickers. Advisory. */
 export async function nextFreeTickerSlug(db: TickerSlugDb, appId: string, name: string): Promise<string> {
-  const base = tickerSlugBase(name);
+  const base = tickerSlugAtom(name);
   const rows = await db.ticker.findMany({
     where: { appId, OR: [{ slug: base }, { slug: { startsWith: `${base}-` } }] },
     select: { slug: true },

@@ -373,11 +373,14 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
 }
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
-  const clash = await tx.ticker.findFirst({
-    where: { appId, deletedAt: null, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
-    select: { id: true },
-  });
-  if (clash) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);
+  // #7815: compared as tickers_app_name_live_uniq does, lower(name) = lower($1). Prisma's `mode: 'insensitive'` is ILIKE,
+  // which reads `_` and `%` in the name as wildcards.
+  const clash = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM tickers
+    WHERE app_id = ${appId} AND deleted_at IS NULL AND lower(name) = lower(${name})
+      AND (${exceptId ?? null}::text IS NULL OR id <> ${exceptId ?? null}::text)
+    LIMIT 1`;
+  if (clash.length > 0) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);
 }
 
 // ── Ticker CRUD ───────────────────────────────────────────────────────────
