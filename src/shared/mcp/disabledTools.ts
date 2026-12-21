@@ -19,7 +19,7 @@
  * is out of scope for S1.
  *
  * What does NOT change: GraphQL (every operation behind these tools still works; the CLI and the portal call it), and
- * a worker session the CLI created may still ATTRIBUTE core MCP calls, through the `X-Hadron-Session` header and the
+ * a worker session the CLI created may still ATTRIBUTE core MCP calls, through the `X-Amalit-Session` header and the
  * `session` argument (#1081). Binding a worker through MCP is refused by `hadron_start_session`
  * (MCP_WORKER_BINDING_UNSUPPORTED, cor:agt:020:03).
  */

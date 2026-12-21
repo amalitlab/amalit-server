@@ -305,9 +305,9 @@ export async function seedWorld(): Promise<void> {
   if (resolved.kind !== 'resolved') throw new Error(`fixture: app1 not selectable by o1-contrib (${resolved.kind})`);
   callers['o1-contrib+app1'] = { ...selected, appId: resolved.app.id, organizationId: resolved.app.organizationId ?? undefined };
   callers['o1-contrib+worker-session'] = await resolveAuthContext(
-    bearer(await userKey(users['o1-contrib']!), { 'x-hadron-session': workerSession.id }), db);
+    bearer(await userKey(users['o1-contrib']!), { 'x-amalit-session': workerSession.id }), db);
   callers['key:app1'] = await resolveAuthContext(bearer(app1.rawKey), db);
-  callers['key:app1+session'] = await resolveAuthContext(bearer(app1.rawKey, { 'x-hadron-session': keySession.id }), db);
+  callers['key:app1+session'] = await resolveAuthContext(bearer(app1.rawKey, { 'x-amalit-session': keySession.id }), db);
   callers['key:app2'] = await resolveAuthContext(bearer(app2.rawKey), db);
   callers['key:app-gone'] = await resolveAuthContext(bearer(appGone.rawKey), db);
   callers['key:solo-app'] = await resolveAuthContext(bearer(soloApp.rawKey), db);
