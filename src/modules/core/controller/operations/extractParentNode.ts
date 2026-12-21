@@ -103,9 +103,10 @@ export interface ExtractParentNodeArgs {
   ownerLimitCaller: { userId: string } | null;
   /**
    * hadron-internal#157: asked once the subtree is read and before the first insert. The caller's claim on the source's
-   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   * content, judged on the transaction's client. REQUIRED, so a new call site cannot skip it by omission: `null` only for a
+   * caller whose own gates inside the transaction already judge the source (`cloneAgent`), or that acts for no caller.
    */
-  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
+  authorizeSource: ((tx: Prisma.TransactionClient) => Promise<void>) | null;
 }
 
 export interface ExtractParentNodeResult {

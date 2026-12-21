@@ -133,9 +133,10 @@ export interface MergeMemoryArgs {
   ownerLimitCaller: { userId: string } | null;
   /**
    * hadron-internal#157: asked in every writing batch, under its memory row locks. The caller's claim on the source's
-   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   * content, judged on the transaction's client. REQUIRED, so a new call site cannot skip it by omission: `null` only for a
+   * caller whose own gates inside the transaction already judge the source (`cloneAgent`), or that acts for no caller.
    */
-  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
+  authorizeSource: ((tx: Prisma.TransactionClient) => Promise<void>) | null;
   /** Nodes folded / edges drained per inner transaction. Test seam; defaults to MERGE_BATCH_SIZE. */
   batchSize?: number;
   /** Source nodes scanned per classify+relocate page. Test seam; defaults to CLASSIFY_PAGE. */

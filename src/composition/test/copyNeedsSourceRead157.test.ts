@@ -160,6 +160,8 @@ describe('the other doors that carry content between memories', () => {
     const ctx = as(user.pat!);
     await expect(M.cloneNode({}, { sourceRef: shared.sec, targetUrn: 'hrn:node:acme157:shared:sec-copy' }, ctx)).resolves.toBeTruthy();
     await expect(M.moveNode({}, { sourceRef: shared.sec, targetUrn: 'hrn:node:acme157:shared:sec-moved' }, ctx)).resolves.toBeTruthy();
+    const other = await db.node.findFirstOrThrow({ where: { memoryId: shared.memory, loc: 'shared-other' } });
+    await expect(M.mergeNodes({}, { input: { source: other.id, target: shared.sec } }, ctx)).resolves.toBeTruthy();
   });
 
   it('restoreNodeRevision: a revision kept from another memory needs the read of that memory', async () => {

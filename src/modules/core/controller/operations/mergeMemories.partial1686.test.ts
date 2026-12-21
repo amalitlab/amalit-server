@@ -10,6 +10,8 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { mergeMemoryGraph } from './mergeMemories.js';
+import { forbiddenError } from '../../../../shared/lib/refusals.js';
+import { OWN_READ_REFUSAL } from '../../lib/auth/ownRead.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { ApolloServer } from '@apollo/server';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
@@ -30,7 +32,7 @@ const errorOf = async (p: Promise<unknown>): Promise<GraphQLError> => {
 const node = (memoryId: string, id: string, loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id, memoryId, loc, name: `Title ${loc}`, content: `Body ${loc}`, ...extra } });
 // Page and batch size 1: every node commits in its own transaction.
-const merge = () => mergeMemoryGraph(db, { ownerLimitCaller: null,
+const merge = () => mergeMemoryGraph(db, { ownerLimitCaller: null, authorizeSource: null,
   sourceMemoryId: src.id, targetMemoryId: dst.id, fields: new Set(),
   deleteSourceMem: false, editor: { userId: admin.id, info: null, workerId: null, agentId: null } as never,
   batchSize: 1, classifyPageSize: 1,
@@ -240,4 +242,28 @@ describe('#1691 — the partial-state contract holds through the resolver and th
       expect(source.deletedAt !== null).toBe(deleteSourceMem);
     });
   }
+});
+
+describe('hadron-internal#157 — the read of the source is asked in every batch', () => {
+  it('a read that ends between batches refuses the next one as a partial merge; the batches before it stay', async () => {
+    await node(src.id, '00000000000000000000000000000001', 'a');
+    await node(src.id, '00000000000000000000000000000002', 'b');
+    const before = await live(src.id);
+    let asked = 0;
+    const e = await errorOf(mergeMemoryGraph(db, { ownerLimitCaller: null,
+      // The caller reads the source for the first writing batch only.
+      authorizeSource: async () => { if (++asked > 1) throw forbiddenError(OWN_READ_REFUSAL); },
+      sourceMemoryId: src.id, targetMemoryId: dst.id, fields: new Set(),
+      deleteSourceMem: false, editor: { userId: admin.id, info: null, workerId: null, agentId: null } as never,
+      batchSize: 1, classifyPageSize: 1,
+    }));
+    expect(asked).toBe(2);
+    expect(e.extensions?.code).toBe('FORBIDDEN');
+    expect(e.message).toContain(OWN_READ_REFUSAL);
+    const partial = e.extensions?.partialMerge as { applied: number; remainingSourceNodes: number; sourceIntact: boolean };
+    expect(partial.applied).toBe(1);
+    expect(partial.sourceIntact).toBe(true);
+    expect(partial.remainingSourceNodes).toBe(before - 1);
+    expect(await live(src.id)).toBe(before - 1);
+  });
 });

@@ -338,10 +338,11 @@ export async function moveNodeSubtree(
     authorizeLockedMemory?: (memoryId: string) => Promise<void>;
     /**
      * #1331 — the caller, for the role writer level of every moved node (judged on the
-     * LOCKED subtree, in the memory it leaves and the one it enters). Omitted only by
-     * server-authored callers.
+     * LOCKED subtree, in the memory it leaves and the one it enters), and, across memories, the caller who must read the
+     * source in their own right (hadron-internal#157). REQUIRED, so a new call site cannot skip both by omission: `null`
+     * only for a server-authored move, which acts for no caller.
      */
-    principal?: RoleWriterPrincipal;
+    principal: RoleWriterPrincipal | null;
     /**
      * #5015 (cor:acl:150:04) — the person whose act this move is, for the owner-limit refusal's form (null for an
      * unattended or impersonated caller). REQUIRED so a new caller states it. A move into a memory of ANOTHER owner adds

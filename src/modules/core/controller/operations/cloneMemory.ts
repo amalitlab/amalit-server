@@ -143,9 +143,10 @@ export interface CloneMemoryArgs {
   ownerLimitCaller: { userId: string } | null;
   /**
    * hadron-internal#157: asked once the source nodes are read and before the first insert. The caller's claim on the source's
-   * content, judged on the transaction's client. Omitted only by a caller with gates of its own inside the transaction.
+   * content, judged on the transaction's client. REQUIRED, so a new call site cannot skip it by omission: `null` only for a
+   * caller whose own gates inside the transaction already judge the source (`cloneAgent`), or that acts for no caller.
    */
-  authorizeSource?: (tx: Prisma.TransactionClient) => Promise<void>;
+  authorizeSource: ((tx: Prisma.TransactionClient) => Promise<void>) | null;
   /** #5016: keys the caller's own writes add for the same owner (`cloneAgent`: one Agent), asked in the clone's one multi-key call. */
   extraOwnerChecks?: ReadonlyArray<{ key: OwnerLimitKey; amount: bigint }>;
 }
