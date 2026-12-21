@@ -6,6 +6,7 @@
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -126,7 +127,7 @@ describe('#1880 S3: who the credential is', () => {
   });
 
   it('is not called bad when the store cannot answer', async () => {
-    authNeeds.provide('checkWorkerSessionCredential', 'platform', async () => { throw Object.assign(new Error('pool'), { code: 'P2024' }); });
+    authNeeds.provide('checkWorkerSessionCredential', 'platform', async () => { throw new Prisma.PrismaClientKnownRequestError('pool', { code: 'P2024', clientVersion: 't' }); });
     const r = await gql(a.raw, STATUS);
     expect(r.json.data?.authenticationStatus).toBeUndefined();
     expect(codeOf(r)).toBe('AUTH_STORE_BUSY');
@@ -200,10 +201,9 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
     expect(await db.session.findUniqueOrThrow({ where: { id: a.sessionId } })).toMatchObject({ branch: null, endedAt: null });
   });
 
-  it('MCP refuses an unlisted tool and a post as the person', async () => {
+  it('MCP refuses an unlisted tool, in both serving modes', async () => {
     for (const mode of ['sessionless', 'sessionful'] as const) {
       expect(said(await tool(mode, a.raw, 'hadron_set_active_app', { app: appId })), mode).toContain('[worker_credential_surface]');
-      expect(said(await tool(mode, a.raw, 'hadron_team_chat_post', { app: appId, body: 'hi', asMe: true })), mode).toContain('[worker_credential_surface]');
     }
   });
 
@@ -212,13 +212,13 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
     const r = await http('/mcp', key, { jsonrpc: '2.0', id: 2, method: 'tools/list' }, { 'mcp-session-id': await open(key) });
     const tools: string[] = r.json.result.tools.map((x: { name: string }) => x.name);
     expect(Object.keys(WORKER_CREDENTIAL_SURFACE.tool).filter((t) => !tools.includes(t))).toEqual([]);
-    const persons = ['hadron_start_session', 'hadron_resume_session', 'hadron_create_resume_claim', 'hadron_create_grant', 'hadron_set_active_app', 'hadron_answer_question', 'hadron_create_memory'];
+    const persons = ['hadron_start_session', 'hadron_set_active_app', 'hadron_answer_question', 'hadron_create_memory'];
     expect(persons.filter((t) => !tools.includes(t) || t in WORKER_CREDENTIAL_SURFACE.tool)).toEqual([]);
   });
 
   it('an instructed act stays open with its claim, and closed without one and to a session a host launched (ruling 0096)', async () => {
     const mk = () => db.appKey.create({ data: { appId, keyHash: generateId(), keyPreview: 'abcd' } });
-    const revoke = 'mutation($id: ID!, $i: ActInstructionInput) { revokeAppKey(id: $id, instruction: $i) { __typename } }';
+    const revoke = 'mutation($id: ID!, $i: ActInstructionInput) { revokeAppKey(id: $id, instruction: $i) }';
     const claim = { kind: 'LIVE_CHAT', ref: 'chat-1' };
     const revoked = async (id: string) => (await db.appKey.findUniqueOrThrow({ where: { id } })).revokedAt !== null;
     const [one, two] = [await mk(), await mk()];
@@ -226,7 +226,7 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
     expect(await revoked(one.id)).toBe(false);
     expect((await gql(a.raw, revoke, { id: one.id, i: claim })).json.errors).toBeUndefined();
     expect(await revoked(one.id)).toBe(true);
-    await db.session.update({ where: { id: a.sessionId }, data: { launchOperationId: generateId() } });
+    await db.session.update({ where: { id: a.sessionId }, data: { launchOperationId: generateId(), launchHostId: generateId(), launchIssuedBy: 'manager' } });
     await gql(a.raw, revoke, { id: two.id, i: claim });
     expect(await revoked(two.id)).toBe(false);
   });

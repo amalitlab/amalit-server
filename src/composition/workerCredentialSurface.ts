@@ -91,6 +91,8 @@ export const WORKER_CREDENTIAL_SURFACE = {
     markOwnTeamChatRead: { own: 'sessionRef', required: true },
     recordTeamWork: { own: 'sessionRef', required: true },
   },
+  // The team tools are switched off (#3082, `shared/mcp/disabledTools.ts`), so none is listed. One turned back on needs its
+  // own entry here, and `refuse: ['asMe']` if it takes that argument: with it the tool writes as the person.
   tool: {
     ...listed(`
       hadron_whoami hadron_server_info hadron_get_instructions hadron_agent_boot_prompt hadron_agent_processes hadron_agent_tasks hadron_agent_task_lint
@@ -100,24 +102,11 @@ export const WORKER_CREDENTIAL_SURFACE = {
       hadron_create_node hadron_create_parent_node hadron_create_object hadron_create_review hadron_create_task hadron_update_node hadron_update_nodes
       hadron_update_node_data hadron_update_object hadron_update_review hadron_update_task hadron_replace_text hadron_move_node hadron_delete_node
       hadron_delete_object hadron_restore_node hadron_retire_spec hadron_create_edge hadron_update_edge hadron_delete_edge
-      hadron_record_content_validation hadron_request_signature hadron_withdraw_signing_request hadron_get_signing_request hadron_run_task
+      hadron_record_content_validation hadron_run_task
       hadron_list_comments hadron_get_comment hadron_create_comment hadron_reply_to_comment hadron_edit_comment hadron_delete_comment
       hadron_resolve_comment_thread hadron_reopen_comment_thread
       hadron_ask_question hadron_amend_question hadron_withdraw_question hadron_get_question hadron_list_questions hadron_list_question_logs
-      hadron_list_channels hadron_channel_read hadron_channel_post hadron_team_chat_read hadron_team_chat_search hadron_team_chat_post
-      hadron_team_chat_mark_read hadron_team_chat_inbox hadron_team_chat_inbox_ack
-      hadron_list_workers hadron_get_worker hadron_cast_worker hadron_update_worker hadron_change_worker_agent hadron_delete_worker
-      hadron_set_worker_reports_to hadron_team_work_items hadron_record_work
-      hadron_task_get hadron_task_list hadron_task_create hadron_task_update hadron_task_assign hadron_task_reassign hadron_task_start
-      hadron_task_progress hadron_task_finish hadron_task_cancel hadron_task_park hadron_task_make_ready hadron_alarm_ack hadron_team_events
-      hadron_team_roster hadron_team_availability hadron_worker_availability_set hadron_model_family_availability_set hadron_set_team_pause
-      hadron_stall_schedule_get hadron_stall_schedule_set hadron_saturation_wake_roles hadron_saturation_wake_roles_set
-      hadron_external_tasks_report hadron_external_tasks_report_set hadron_role_lists hadron_role_list_set
-      hadron_stop_signal_list hadron_stop_signal_set hadron_stop_signal_lift
-      hadron_ticker_list hadron_ticker_create hadron_ticker_update hadron_ticker_delete hadron_ticker_subscribe hadron_ticker_unsubscribe
-      hadron_agent_ticker_template_list hadron_agent_ticker_subscription_list hadron_worker_wake_settings hadron_due_wakes hadron_ack_wakes
-      hadron_delivery_settings_get hadron_delivery_settings_set
-      hadron_register_list hadron_register_add hadron_record_grant_use hadron_set_asset_public_link
+      hadron_agent_ticker_subscription_list hadron_set_asset_public_link
       hadron_preview_automation hadron_get_automation_team_snapshot_grant hadron_list_automation_team_snapshot_grants
       hadron_revoke_automation_team_snapshot_grant
     `),
@@ -194,9 +183,6 @@ export const workerCredentialSurfacePlugin: ApolloServerPlugin<Caller> = {
   },
 };
 
-/** The tools that write as the PERSON when this argument is true. */
-const AS_PERSON_ARGUMENT = 'asMe';
-
 /**
  * The MCP half, asked at the one dispatch boundary for every tool: null to go on, or the refusal to answer. `session` is
  * judged on every tool that is given it, because the server adds that argument to nearly all of them.
@@ -206,8 +192,7 @@ export function workerCredentialToolRefusal(auth: Caller, tool: string, args: un
   if (!own) return null;
   const rule = ruleOf(WORKER_CREDENTIAL_SURFACE.tool, tool);
   const verdict = judge(rule, args, own)
-    ?? judge(rule, args, own, 'session')
-    ?? (at(args, AS_PERSON_ARGUMENT) === true ? { kind: 'argument' as const, argument: AS_PERSON_ARGUMENT } : null);
+    ?? judge(rule, args, own, 'session');
   if (!verdict) return null;
   const code = verdict.kind === 'other-session' ? WORKER_CREDENTIAL_OTHER_SESSION.toLowerCase() : 'worker_credential_surface';
   return { isError: true, content: [{ type: 'text', text: `[${code}] ${refusalText(verdict, tool)} Nothing was read or written.` }] };

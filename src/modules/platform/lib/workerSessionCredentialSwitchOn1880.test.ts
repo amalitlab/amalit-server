@@ -118,8 +118,10 @@ describe('#1880 S3: a dormant session (cor:agt:020:13)', () => {
     const long = new Date(Date.now() - 100 * 86_400_000);
     const { raw, sessionId } = await issue({ startedAt: long });
     await db.$executeRaw`UPDATE sessions SET updated_at = ${long} WHERE id = ${sessionId}`;
+    const updatedAt = async () => (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).updatedAt;
+    const before = await updatedAt();
     expect(await accept(db, raw)).toEqual({ live: false, reason: 'session-dormant' });
     expect(await reason(sessionId)).toBeNull();
-    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).updatedAt).toEqual(long);
+    expect(await updatedAt()).toEqual(before);
   });
 });

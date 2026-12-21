@@ -40,9 +40,6 @@ describe('#1880 S3: the closed table', () => {
     ];
     expect(never.filter((f) => !(f in roots.mutation))).toEqual([]);
     expect(never.filter((f) => f in table.mutation)).toEqual([]);
-    for (const t of ['hadron_start_session', 'hadron_resume_session', 'hadron_create_resume_claim', 'hadron_create_grant', 'hadron_set_active_app', 'hadron_answer_question']) {
-      expect(t in table.tool, t).toBe(false);
-    }
   });
 
   it('judges every argument of a listed door that names the caller\'s session', () => {
