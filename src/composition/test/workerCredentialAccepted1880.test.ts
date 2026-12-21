@@ -176,6 +176,15 @@ describe('#1880 S3: never another session (QMC)', () => {
     });
   }
 
+  it.each(['sessionless', 'sessionful'] as const)('MCP (%s) refuses to write a resume claim, a person\'s act, and leaves the session open, as GraphQL does', async (mode) => {
+    const byTool = await tool(mode, a.raw, 'hadron_end_session', { id: a.sessionId, resumeClaim: true });
+    expect(said(byTool)).toContain('[worker_credential_surface]');
+    const byField = await gql(a.raw, 'mutation($id: ID!) { endSession(id: $id, resumeClaim: true) { id } }', { id: a.sessionId });
+    expect(byField.json.errors[0].extensions).toMatchObject({ code: 'FORBIDDEN', reason: 'WORKER_CREDENTIAL_SURFACE' });
+    expect(await db.resumeClaim.count({ where: { sessionId: a.sessionId } })).toBe(0);
+    expect((await db.session.findUniqueOrThrow({ where: { id: a.sessionId } })).endedAt).toBeNull();
+  });
+
   it('an MCP connection belongs to the one credential that opened it, in both directions', async () => {
     delete process.env.MCP_SERVING_MODE;
     const list = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
