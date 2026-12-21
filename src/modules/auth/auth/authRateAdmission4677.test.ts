@@ -98,7 +98,7 @@ describe('#4677 item 3: one cookie-name source', () => {
     await run(handler, { cookies: { renamed_session_4677: token } }, fakeRes());
     expect(admit.mock.calls[0][2]).toMatchObject({ principal: 'USER:user-4677' });
     admit.mockClear();
-    await run(handler, { cookies: { hadron_token: token } }, fakeRes());
+    await run(handler, { cookies: { amalit_token: token } }, fakeRes());
     expect(admit.mock.calls[0][2].principal).toBeUndefined();
   });
 });

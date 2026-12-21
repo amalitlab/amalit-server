@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { isResendToolConfigured, sendResendEmail } from './resendToolClient.js';
 
-const TOOL_URL = 'http://hadrontool-resend.test:8080';
+const TOOL_URL = 'http://amatool-resend.test:8080';
 const INPUT = {
   to: 'person@example.net',
   subject: 'Deploy finished',

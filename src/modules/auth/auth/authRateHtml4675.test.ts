@@ -73,7 +73,7 @@ describe('#4675 the page', () => {
 
   it('S4: nothing from the request, the limiter or the provider appears in the page', async () => {
     const r = await request('GET', '/auth/github/callback?code=secret-code-4675&state=secret-state-4675&provider=secret-provider-4675',
-      BROWSER, { Cookie: 'hadron_token=secret-cookie-4675', Authorization: 'Bearer secret-bearer-4675', 'User-Agent': 'secret-agent-4675' });
+      BROWSER, { Cookie: 'amalit_token=secret-cookie-4675', Authorization: 'Bearer secret-bearer-4675', 'User-Agent': 'secret-agent-4675' });
     expectRefusalHeaders(r);
     const html = await r.text();
     expect(html).toContain('<!doctype html>');

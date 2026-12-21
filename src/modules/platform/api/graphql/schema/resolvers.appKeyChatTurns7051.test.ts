@@ -435,9 +435,9 @@ describe('#7426 pins the #7206 seats deferred', () => {
     // Positive control, asserted on what the turn returns: the same node shape in the shared memory is served to her own turn.
     await put(sharedHome, filed);
     expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=PERSONAL-MEMORY-7426;');
-    // N2 (#7503): the same control for the key's own turn. The key has no speaker (multiHumanDataView), so it reads only a field listed
-    // in `memoryWideKeys`, never `users.<ann>`; with such a value in the shared memory its turn serves it, so the `industry=;` below
-    // is the move and not a turn that never reads the memory.
+    // N2 (#7503): the same control for the key's own turn. The key has no speaker (multiHumanDataView), so it reads only memory-wide
+    // fields (listed in `memoryWideKeys` or declared memory-wide), never `users.<ann>`; with such a value in the shared memory its turn
+    // serves it, so the `industry=;` below is the move and not a turn that never reads the memory.
     await put(sharedHome, { industry: 'SHARED-CONTROL-7503', memoryWideKeys: ['industry'] });
     expect((await send(key, sharedChat)).systemMessage).toContain('KEY TURN STAGE industry=SHARED-CONTROL-7503;');
     await put(sharedHome, filed);

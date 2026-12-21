@@ -689,12 +689,12 @@ describe('C7 + C8: a grant ceremony and a node ceremony never stand in for each 
     // Prove at the NODE page with the grant page's browser value: its retire step must not touch the grant ceremony.
     const nodeCookieValue = p.cookie.split('=').slice(1).join('=');
     const c = await fetch(`${base}/signing/${nodeReq.id}/proof/challenge`, {
-      method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: `hadron_signing=${nodeCookieValue}` }, body: '{}',
+      method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: `amalit_signing=${nodeCookieValue}` }, body: '{}',
     });
     const { ceremonyId, challenge } = await c.json() as { ceremonyId: string; challenge: string };
     const na = admin.key.assert({ payload: Buffer.alloc(0), rawChallenge: Buffer.from(challenge, 'base64url'), origin: ORIGIN, rpId: RP, counter: 5 });
     await fetch(`${base}/signing/${nodeReq.id}/proof`, {
-      method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: `hadron_signing=${nodeCookieValue}` },
+      method: 'POST', headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: `amalit_signing=${nodeCookieValue}` },
       body: JSON.stringify(assertionBody(ceremonyId, admin.key, na)),
     });
     expect(await unconsumedGrantSign(admin.id)).toBe(1);

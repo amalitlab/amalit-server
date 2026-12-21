@@ -1,5 +1,5 @@
 /**
- * hadron-server#7184 — `HADRON_LOG_DETAIL` end to end: with the `db.op` lines on and a logger that throws, the database
+ * hadron-server#7184 — `AMALIT_LOG_DETAIL` end to end: with the `db.op` lines on and a logger that throws, the database
  * client still returns every operation's rows (security P3-1, mutant J4: the catch in `writeDbOpLine` removed); and a
  * malformed value refuses boot without echoing it (Blind F8).
  */
@@ -52,7 +52,7 @@ describe('#7184 boot', () => {
       process.exit(0);
     `], {
       cwd: process.cwd(),
-      env: { ...process.env, NODE_ENV: 'test', HADRON_LOG_DETAIL: value },
+      env: { ...process.env, NODE_ENV: 'test', AMALIT_LOG_DETAIL: value },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -63,11 +63,11 @@ describe('#7184 boot', () => {
     child.once('close', (code) => { clearTimeout(timer); done({ code, out }); });
   });
 
-  it('a malformed HADRON_LOG_DETAIL refuses boot without echoing it', async () => {
+  it('a malformed AMALIT_LOG_DETAIL refuses boot without echoing it', async () => {
     const { code, out } = await boot(MARKER);
     expect(out).not.toContain('BOOTED');
     expect(code).not.toBe(0);
-    expect(out).toContain('HADRON_LOG_DETAIL must be');
+    expect(out).toContain('AMALIT_LOG_DETAIL must be');
     expect(out).not.toContain(MARKER);
   }, 70_000);
 

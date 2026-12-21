@@ -50,7 +50,7 @@ export async function loadSessionBinding(
   // that App forever: Holger's "5 year old session, forgotten by everyone,
   // starts acting unexpectedly". A session WITH a hard expiry is already
   // bounded by it. Only an explicit new session brings a dormant one back.
-  // Here, in the ONE check, so it guards BOTH doors: the X-Hadron-Session
+  // Here, in the ONE check, so it guards BOTH doors: the X-Amalit-Session
   // header and the MCP connection binding (#1665): a dormant session neither
   // binds nor attributes writes.
   if (!session.expiresAt) {

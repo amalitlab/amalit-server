@@ -48,7 +48,7 @@ beforeEach(async () => {
     if (o) await db.orgMember.create({ data: { id: generateId(), organizationId: o, userId: u.id, role: 'READER' } });
     if (n === 'member') member = u; else outsider = u;
   }
-  process.env.RESEND_TOOL_URL = 'http://hadrontool-resend.test:8080';
+  process.env.RESEND_TOOL_URL = 'http://amatool-resend.test:8080';
   fetchMock = vi.fn().mockImplementation(() => Promise.resolve(answer('verified')));
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'warn').mockImplementation(() => {});

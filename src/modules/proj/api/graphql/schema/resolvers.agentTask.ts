@@ -38,7 +38,7 @@ export { inTaskWriteTx, type RunCreator, type KeyCreator };
 //
 // WHO THE ACTOR IS. A request acts either as a WORKER or as a PERSON:
 //   - a WORKER when the request's validated session binding names a Worker
-//     (#1610 `currentActor()` — filled from the X-Hadron-Session header on
+//     (#1610 `currentActor()` — filled from the X-Amalit-Session header on
 //     GraphQL, or from the MCP tool's `session` argument). Workers are App
 //     participants through their session (Holger, team chat #7489): only a
 //     participant can cast a worker or drive its session. That holds at bind
