@@ -42,6 +42,7 @@
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { recordUrnRenameBulk } from '../../core/lib/urnAlias.js';
 import { renameUserMemories } from '../../core/lib/ownerRootRename.js';
+import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
 
 /**
  * The Agent, App and durable node-reference half (#6161). `core`'s `renameUserMemories` runs first. The moving rows are
@@ -88,7 +89,7 @@ export async function renamePlatformOwnerUrns(
   // Durable node-URN references (spec 040). `entry_node_urn` is stored VERBATIM
   // (validated, not normalized — resolvers.appRun.ts), so it can be any accepted
   // v2 node form: bare `<handle>:<mem>:<loc…>` OR scheme-prefixed
-  // `hrn:node:`/`urn:node:<handle>:…`. In every form the owner handle is the ROOT
+  // `ama:node:`/`hrn:node:`/`urn:node:<handle>:…` (every scheme the server reads, #4534). In every form the owner handle is the ROOT
   // atom at the front (after the optional prefix). A rename never re-mints the
   // memory slug (it fails closed on a live collision), so this is a pure ROOT
   // swap — a `^`-anchored regex rewrite so it can't touch a `<handle>` substring
@@ -98,7 +99,7 @@ export async function renamePlatformOwnerUrns(
   // and rewriting it to `@<new>::` would break it. Skipped when the old handle
   // isn't URN-legal (nothing was namespaced under it).
   if (oldHandle) {
-    const pattern = `^((hrn|urn):node:)?${reEscape(oldHandle)}:`;
+    const pattern = `^(${ANY_SCHEME}:node:)?${reEscape(oldHandle)}:`;
     const replacement = `\\1${newHandle}:`;
     await tx.$executeRaw`
       UPDATE agent_schedules SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})

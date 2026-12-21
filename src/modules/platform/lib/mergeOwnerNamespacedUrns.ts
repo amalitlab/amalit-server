@@ -38,6 +38,7 @@ import { mintLocalSlug } from '../../core/lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
 import { mergeMemoryOwnerUrns, rerootDeadRow, slugOf } from '../../core/lib/mergeMemoryOwnerUrns.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
+import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
 
 export interface MergeOwnerUrnsArgs {
   sourceUserId: string;
@@ -177,7 +178,7 @@ export async function mergePlatformOwnerUrns(
   // AgentSchedule / AgentWebhook / WebFetchPollBinding store a fully-qualified
   // `entry_node_urn` VERBATIM (validated, not normalized — resolvers.appRun.ts),
   // so it can be any accepted v2 node form: bare `<root>:<mem>:<loc…>` OR
-  // scheme-prefixed `hrn:node:`/`urn:node:<root>:<mem>:…`. The re-rooted memory
+  // scheme-prefixed `ama:node:`/`hrn:node:`/`urn:node:<root>:<mem>:…` (every scheme the server reads, #4534). The re-rooted memory
   // URN sits at the front (after the optional prefix). Swap the FULL old→new
   // memory URN (correct even when the slug was re-minted) via a `^`-anchored
   // regex, so it can't touch a matching substring inside the loc. A legacy
@@ -185,7 +186,7 @@ export async function mergePlatformOwnerUrns(
   // re-rooted row's `legacyUrn` alias (#697), set above.
   for (const [oldUrn, newUrn] of memRemap) {
     if (oldUrn === newUrn) continue;
-    const pattern = `^((hrn|urn):node:)?${reEscape(oldUrn)}:`;
+    const pattern = `^(${ANY_SCHEME}:node:)?${reEscape(oldUrn)}:`;
     const replacement = `\\1${newUrn}:`;
     await tx.$executeRaw`
       UPDATE agent_schedules SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})
