@@ -3625,6 +3625,13 @@ const restTypeDefs = `#graphql
     "#4224 (S3 of #4229): the App's sweep switch (setAppSweepMode). OFF by default."
     sweepMode: SweepMode
     """
+    #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
+    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
+    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
+    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    """
+    teamDarkWindowSeconds: Int
+    """
     #2109 — whether the current caller manages this App: its owner, an owner-role
     member, a live ADMIN or OWNER of its organization, or a platform admin for an
     organization-owned App. A known fact for an App the caller can read, so false
@@ -8797,7 +8804,7 @@ const restTypeDefs = `#graphql
     state: GrantState!
     "#3649 slice D (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — its signatures, each re-verified on this read from the stored assertion. Readable by exactly those who may read the grant; it adds no reach."
     signatureStatus: GrantSignatureStatus!
-    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by exactly whoever may read the grant (hrn:node:hadronmemory.com:specs:cor:acl:140:05): whoever manages the App (appGrants), a holder, its own (grant, grants, myGrants). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
+    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by the grant's holder, on its own grants (grant, grants, myGrants), and by whoever manages the App and may read its content (appGrants) (hrn:node:hadronmemory.com:specs:cor:acl:140:05). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
     uses(limit: Int, offset: Int): GrantUsesPage!
   }
 
@@ -20668,6 +20675,8 @@ const restTypeDefs = `#graphql
     no_screen
     "#4558 (hadron-cli#2677): more than one agent terminal is bound to the worker. The CLI reports it with status locked, as it does unrecognized; like every reason, it is accepted with locked or dark."
     multiple_terminals
+    "#6402 (hadron-cli#3782): the host is holding a chat delivery because the prompt holds a draft; like every reason, it is accepted with locked or dark."
+    draft_held
   }
 
   "#2771 — the host that made a worker's latest terminal report: its id from the key, its label from its registration."

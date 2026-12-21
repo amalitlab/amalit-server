@@ -65,6 +65,18 @@ describe('buildGoogleAuthUrl', () => {
     expect(url.searchParams.get('scope')).not.toMatch(/gmail/);
   });
 
+  it('#7540: asking for the account chooser and for re-authentication together sends both parameters, and neither alone sends the other', () => {
+    const both = new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true, selectAccount: true })).searchParams;
+    expect(both.get('max_age')).toBe('0');
+    expect(both.get('prompt')).toBe('select_account');
+    const picker = new URL(buildGoogleAuthUrl('s', 'n', { selectAccount: true })).searchParams;
+    expect(picker.get('prompt')).toBe('select_account');
+    expect(picker.has('max_age')).toBe(false);
+    const reauth = new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true })).searchParams;
+    expect(reauth.get('max_age')).toBe('0');
+    expect(reauth.has('prompt')).toBe(false);
+  });
+
   it('#1631: asks for re-authentication (max_age=0) only on the ceremony leg', () => {
     expect(new URL(buildGoogleAuthUrl('s', 'n')).searchParams.get('max_age')).toBeNull();
     expect(new URL(buildGoogleAuthUrl('s', 'n', { reauthenticate: true })).searchParams.get('max_age')).toBe('0');
