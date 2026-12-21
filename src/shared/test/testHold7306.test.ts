@@ -1,5 +1,5 @@
 /**
- * #7306: globalSetup waits while a host test hold is live (HADRON_TEST_HOLD_FILE).
+ * #7306: globalSetup waits while a host test hold is live (AMALIT_TEST_HOLD_FILE).
  * Real temp files; the clock and the sleep are injected so no test really waits.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,7 +38,7 @@ function harness(env: Record<string, string | undefined>, onSleep?: (n: number) 
 }
 
 describe('waitForTestHold (#7306)', () => {
-  it('does not wait when HADRON_TEST_HOLD_FILE is unset', async () => {
+  it('does not wait when AMALIT_TEST_HOLD_FILE is unset', async () => {
     writeFileSync(file, 'someone-else');
     const h = harness({});
     await h.run();
@@ -47,14 +47,14 @@ describe('waitForTestHold (#7306)', () => {
   });
 
   it('does not wait when the file does not exist', async () => {
-    const h = harness({ HADRON_TEST_HOLD_FILE: file });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file });
     await h.run();
     expect(h.sleeps()).toBe(0);
   });
 
   it('waits while another holder has the file, prints one line, then starts once the file is gone', async () => {
     writeFileSync(file, 'train-147\n');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_TOKEN: 'mine' }, (n) => {
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: 'mine' }, (n) => {
       if (n === 3) rmSync(file);
     });
     await h.run();
@@ -69,7 +69,7 @@ describe('waitForTestHold (#7306)', () => {
     const stamps: number[] = [];
     let now = 0;
     await waitForTestHold({
-      env: { HADRON_TEST_HOLD_FILE: file },
+      env: { AMALIT_TEST_HOLD_FILE: file },
       log: () => {},
       now: () => now,
       sleep: async (ms) => {
@@ -83,54 +83,54 @@ describe('waitForTestHold (#7306)', () => {
 
   it('does not wait when the token matches the file content (trimmed)', async () => {
     writeFileSync(file, 'mine\n');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_TOKEN: 'mine' });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: 'mine' });
     await h.run();
     expect(h.sleeps()).toBe(0);
   });
 
   it('waits when the token is unset and the file exists', async () => {
     writeFileSync(file, 'mine');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file }, (n) => n === 1 && rmSync(file));
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file }, (n) => n === 1 && rmSync(file));
     await h.run();
     expect(h.sleeps()).toBe(1);
   });
 
-  it('throws a loud error at HADRON_TEST_HOLD_MAX_WAIT_S and never runs anyway', async () => {
+  it('throws a loud error at AMALIT_TEST_HOLD_MAX_WAIT_S and never runs anyway', async () => {
     writeFileSync(file, 'other');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: '30' });
-    await expect(h.run()).rejects.toThrow(/HADRON_TEST_HOLD_FILE.*after 30 s/s);
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: '30' });
+    await expect(h.run()).rejects.toThrow(/AMALIT_TEST_HOLD_FILE.*after 30 s/s);
     expect(h.sleeps()).toBe(3);
   });
 
   it('defaults the maximum wait to 2700 s', async () => {
     writeFileSync(file, 'other');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file });
     await expect(h.run()).rejects.toThrow(/after 2700 s/);
     expect(h.sleeps()).toBe(270);
   });
 
   it.each(['soon', '0x10', '1e3', '-5', '1.5', '86401', '9999999'])(
-    'rejects HADRON_TEST_HOLD_MAX_WAIT_S=%s loudly once a hold is live',
+    'rejects AMALIT_TEST_HOLD_MAX_WAIT_S=%s loudly once a hold is live',
     async (bad) => {
       writeFileSync(file, 'other');
-      const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: bad });
-      await expect(h.run()).rejects.toThrow(/HADRON_TEST_HOLD_MAX_WAIT_S/);
+      const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: bad });
+      await expect(h.run()).rejects.toThrow(/AMALIT_TEST_HOLD_MAX_WAIT_S/);
       expect(h.sleeps()).toBe(0);
     },
   );
 
-  it('does not read HADRON_TEST_HOLD_MAX_WAIT_S when no hold is live (a typo cannot break a free host)', async () => {
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: 'soon' });
+  it('does not read AMALIT_TEST_HOLD_MAX_WAIT_S when no hold is live (a typo cannot break a free host)', async () => {
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: 'soon' });
     await h.run();
     expect(h.sleeps()).toBe(0);
-    const h2 = harness({ HADRON_TEST_HOLD_MAX_WAIT_S: 'soon' });
+    const h2 = harness({ AMALIT_TEST_HOLD_MAX_WAIT_S: 'soon' });
     await h2.run();
     expect(h2.sleeps()).toBe(0);
   });
 
   it('accepts a padded max wait, and 0 fails a live hold at once without sleeping', async () => {
     writeFileSync(file, 'other');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: ' 0 ' });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: ' 0 ' });
     await expect(h.run()).rejects.toThrow(/after 0 s/);
     expect(h.sleeps()).toBe(0);
   });
@@ -141,7 +141,7 @@ describe('waitForTestHold (#7306)', () => {
     let now = 0;
     await expect(
       waitForTestHold({
-        env: { HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: '25' },
+        env: { AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: '25' },
         log: () => {},
         now: () => now,
         sleep: async (ms) => {
@@ -156,7 +156,7 @@ describe('waitForTestHold (#7306)', () => {
 
   it('logs a heartbeat every 5 minutes while waiting', async () => {
     writeFileSync(file, 'other');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_MAX_WAIT_S: '700' });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_MAX_WAIT_S: '700' });
     await expect(h.run()).rejects.toThrow();
     expect(h.lines).toHaveLength(3);
     expect(h.lines[1]).toMatch(/still waiting.*300 s of 700 s/);
@@ -165,31 +165,31 @@ describe('waitForTestHold (#7306)', () => {
 
   it('fails loudly when the hold path cannot be read (a directory), instead of running or waiting', async () => {
     mkdirSync(file);
-    const h = harness({ HADRON_TEST_HOLD_FILE: file });
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file });
     await expect(h.run()).rejects.toThrow(/EISDIR/);
     expect(h.sleeps()).toBe(0);
   });
 
   it('a token mismatch alone waits; an empty or blank token counts as no token', async () => {
     writeFileSync(file, 'theirs');
-    const a = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_TOKEN: 'mine' }, (n) => n === 1 && rmSync(file));
+    const a = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: 'mine' }, (n) => n === 1 && rmSync(file));
     await a.run();
     expect(a.sleeps()).toBe(1);
     writeFileSync(file, '');
-    const b = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_TOKEN: '  ' }, (n) => n === 1 && rmSync(file));
+    const b = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: '  ' }, (n) => n === 1 && rmSync(file));
     await b.run();
     expect(b.sleeps()).toBe(1);
   });
 
-  it('a whitespace-only HADRON_TEST_HOLD_FILE counts as unset', async () => {
-    const h = harness({ HADRON_TEST_HOLD_FILE: '   ' });
+  it('a whitespace-only AMALIT_TEST_HOLD_FILE counts as unset', async () => {
+    const h = harness({ AMALIT_TEST_HOLD_FILE: '   ' });
     await h.run();
     expect(h.sleeps()).toBe(0);
   });
 
   it('the holder that finds its token in a file that reappears does not wait', async () => {
     writeFileSync(file, 'theirs');
-    const h = harness({ HADRON_TEST_HOLD_FILE: file, HADRON_TEST_HOLD_TOKEN: 'mine' }, (n) => {
+    const h = harness({ AMALIT_TEST_HOLD_FILE: file, AMALIT_TEST_HOLD_TOKEN: 'mine' }, (n) => {
       if (n === 1) writeFileSync(file, 'mine');
     });
     await h.run();
