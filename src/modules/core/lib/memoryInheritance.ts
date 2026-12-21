@@ -7,7 +7,7 @@
  * one member of the slot's record, asked on the client the read holds. `markInherited` is `core`'s own: it stamps rows
  * from a scope it was handed and asks nobody.
  */
-import { coreNeeds, type InheritanceReader, type InheritedEdge, type MemoryInheritance } from '../needs.js';
+import { coreNeeds, type InheritanceReader, type InheritedEdge, type InheritedEdgeEnds, type MemoryInheritance } from '../needs.js';
 import type { EffectiveScope, InheritedFrom } from './inheritedFrom.js';
 
 const inheritance = (): MemoryInheritance => coreNeeds.use('memoryInheritance')();
@@ -41,11 +41,33 @@ export function stillInherited(db: InheritanceReader, from: InheritedFrom, row: 
 }
 
 /** An inherited node's edges in one direction, resolved through the child it was read through. */
-export function inheritedEdges(
+export function inheritedEdges<E extends keyof InheritedEdgeEnds = 'named'>(
   db: Parameters<MemoryInheritance['inheritedEdges']>[0],
-  ask: Parameters<MemoryInheritance['inheritedEdges']>[1],
-): Promise<InheritedEdge[]> {
-  return inheritance().inheritedEdges(db, ask);
+  ask: Omit<Parameters<MemoryInheritance['inheritedEdges']>[1], 'ends'> & { ends?: E },
+): Promise<InheritedEdge<E>[]> {
+  return inheritance().inheritedEdges<E>(db, ask);
+}
+
+/**
+ * Is the endpoint `row` of an inherited node's edge, as read just now, still the node the child `via` shows at the loc it
+ * was `selected` at? The selection and this read are separate queries, so a write can land between them. A selected node
+ * that was inherited must still pass down (the slot's `stillInherited`); one that was the child's own must still be the
+ * live node of `via` at its loc, which is `core`'s own to read.
+ *
+ * #6898: `core`'s form of `platform`'s `servedEndpointInEffect`, for `Edge.source` and `Edge.target`. The answers are the
+ * same: what `platform` finds at a loc is the memory's own live node first, so its id is `row`'s exactly when this read's
+ * is (`src/composition/test/coreTypeResolvers6898.test.ts` compares the two).
+ */
+export async function inheritedEndpointInEffect(
+  db: InheritanceReader,
+  via: string,
+  selected: { id: string; memoryId: string; loc: string; inheritedFrom?: InheritedFrom },
+  row: { id: string; memoryId: string; loc: string; role?: string | null; deletedAt?: Date | null },
+): Promise<boolean> {
+  if (row.deletedAt || row.id !== selected.id || row.memoryId !== selected.memoryId || row.loc !== selected.loc) return false;
+  if (selected.inheritedFrom) return stillInherited(db, selected.inheritedFrom, row);
+  const own = await db.node.findFirst({ where: { memoryId: via, loc: selected.loc, deletedAt: null }, select: { id: true } });
+  return own?.id === row.id;
 }
 
 /**
