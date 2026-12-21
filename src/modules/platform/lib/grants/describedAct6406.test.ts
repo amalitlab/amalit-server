@@ -335,12 +335,24 @@ describe('the sentence the signer reads (acceptance 5)', () => {
     ['U+2800 blank braille', '\u2800', '2800'], ['U+00A0 no-break space', '\u00a0', '00A0'], ['U+1D159 null notehead', '\u{1d159}', '1D159'],
     ['U+FFFC object replacement', '\ufffc', 'FFFC'], ['U+13441 hieroglyph full blank', '\u{13441}', '13441'],
     ['U+13442 hieroglyph half blank', '\u{13442}', '13442'], ['U+16FE4 Khitan filler', '\u{16fe4}', '16FE4'],
-  ])('%s draws nothing, so it is escaped alone, in a run, and in turn with ordinary spaces', (_, c, hex) => {
+    // Format characters (AT0.14487.2.19): a run of the first draws nothing in a common font; whether the second draws depends on the font.
+    ['U+070F Syriac abbreviation mark', '\u070f', '070F'], ['U+13430 hieroglyph vertical joiner', '\u{13430}', '13430'],
+  ])('%s can draw nothing, so it is escaped alone, in a run, and in turn with ordinary spaces', (_, c, hex) => {
     const quoted = (act: string) => render(act).slice(BEFORE.length);
     expect(quoted(`a${c}b`)).toBe(`"a\\u{${hex}}b"`);
     expect(quoted(`a${c.repeat(900)}b`)).toBe(`"a\\u{${hex} x900}b"`);
     expect(quoted(`a${` ${c}`.repeat(3)} b`)).toBe(`"a${`\\u{0020}\\u{${hex}}`.repeat(3)}\\u{0020}b"`);
     expect(readBack(render(`a${` ${c}`.repeat(900)} b`))).toBe(`a${` ${c}`.repeat(900)} b`);
+  });
+
+  it('every format character the words admit is escaped, whatever a font does with it', () => {
+    const quoted = (act: string) => render(act).slice(BEFORE.length);
+    const format = Array.from({ length: 0x110000 }, (_, i) => i).filter((i) => (i < 0xd800 || i > 0xdfff) && /\p{Cf}/u.test(String.fromCodePoint(i)))
+      .map((i) => String.fromCodePoint(i)).filter((c) => isActText(`a${c}b`));
+    expect(format.length).toBeGreaterThanOrEqual(29);
+    for (const c of format) expect(quoted(`a${c}b`)).toBe(`"a\\u{${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}}b"`);
+    // Different ones in turn: none is taken for a run of another, and the exact words are read back.
+    expect(readBack(render(`a${format.join('')} b`))).toBe(`a${format.join('')} b`);
   });
 
   it('words no door would admit have no sentence at all, so nobody can sign them', () => {
