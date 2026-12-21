@@ -61,6 +61,12 @@ describe('#7792 updateApp with the unchanged slug on a user-owned App', () => {
     expect(await row()).toEqual(before);
   });
 
+  it('an AI setting sent with it, and no column of the App, is still saved', async () => {
+    await update({ urn: 'my-app', aiProvider: 'anthropic', aiModel: 'claude-sonnet-5-5', aiApiKey: 'sk-test-key' });
+    expect(await db.aiServiceConfig.findFirst({ where: { appId } })).toMatchObject({ provider: 'anthropic' });
+    expect(await row()).toMatchObject({ updatedBy: ownerId }); // the App records the change, as before
+  });
+
   it.each([
     ['a different slug', 'other-app'],
     ['a full URN', 'hrn:app:solo7792:my-app'],
