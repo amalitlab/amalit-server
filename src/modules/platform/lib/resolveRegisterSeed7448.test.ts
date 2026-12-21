@@ -23,7 +23,21 @@ async function castWorkers(n: number): Promise<string[]> {
   return ids;
 }
 
+/**
+ * #7837: cleanDb deletes the workers of the test before, and `workers_grant_holder_gone` plans two statements for each deleted row.
+ * After the 5,000-worker case that is most of the delete, which passed the hook's 10 s limit on CI. No test here has a grant, so the
+ * trigger has nothing to end: delete them with it off. The transaction turns it on again, also when it fails.
+ */
+async function deleteWorkers(): Promise<void> {
+  await db.$transaction([
+    db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
+    db.$executeRaw`DELETE FROM workers`,
+    db.$executeRaw`ALTER TABLE workers ENABLE TRIGGER workers_grant_holder_gone`,
+  ]);
+}
+
 beforeEach(async () => {
+  await deleteWorkers();
   await cleanDb(db);
   const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'seed', urn: `seed-${t}` } });
