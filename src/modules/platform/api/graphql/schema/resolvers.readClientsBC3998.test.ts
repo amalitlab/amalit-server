@@ -144,7 +144,7 @@ describe('#3998 B client audience and grant-derived projections', () => {
     expect(permitted).toMatchObject({ value: expect.stringContaining('bc-canary') });
   });
 
-  it('removes secret signing-dependent doors from the deployment schema when signing is off', () => {
+  it('keeps secret reveal and new clients closed by design when signing is off (#6656: use carries on)', () => {
     const previous = process.env.PASSKEY_SIGNING_ENABLED;
     process.env.PASSKEY_SIGNING_ENABLED = 'false';
     try {
