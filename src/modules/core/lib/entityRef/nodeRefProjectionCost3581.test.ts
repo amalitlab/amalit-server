@@ -24,7 +24,8 @@ const M = resolvers.Mutation as any;
 const FULL = readRenamedEnv('MEASURE_3581') === '1';
 const results: Record<string, unknown>[] = [];
 afterAll(() => {
-  if (readRenamedEnv('OBSERVER_OUT')) { mkdirSync(readRenamedEnv('OBSERVER_OUT'), { recursive: true }); writeFileSync(`${readRenamedEnv('OBSERVER_OUT')}/3581-measure.json`, JSON.stringify(results, null, 2)); }
+  const observerOut = readRenamedEnv('OBSERVER_OUT');
+  if (observerOut) { mkdirSync(observerOut, { recursive: true }); writeFileSync(`${observerOut}/3581-measure.json`, JSON.stringify(results, null, 2)); }
 });
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 let memoryId: string;

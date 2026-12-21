@@ -24,6 +24,7 @@ vi.mock('../../../../../shared/integrations/db/client.js', async (importOriginal
     const { guardFixtureClient3638 } = await import('../../../../../shared/test/diagnostics/fixtureGuard3638.js');
     return { ...actual, db: guardFixtureClient3638(actual.db, () => span.active) };
 });
+const ARTIFACT_PATH = readRenamedEnv('3638_ARTIFACT');
 describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagnostic', () => {
     const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
     const counter = new QueryCount3638();
@@ -66,8 +67,8 @@ describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagno
         }
     }
     function writeArtifact(status: string) {
-        if (artifactOwned && readRenamedEnv('3638_ARTIFACT'))
-            writeFileSync(readRenamedEnv('3638_ARTIFACT'), JSON.stringify({
+        if (artifactOwned && ARTIFACT_PATH)
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({
                 ...provenance, postgresVersion, prismaVersion: Prisma.prismaVersion.client, nodeVersion: process.version,
                 complete: observations.length === expectedObservationCount, status, expectedObservationCount,
                 matrix: { states, counts, repeats, paths: pathNames },
@@ -90,8 +91,8 @@ describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagno
         for (const file of support)
             hash.update(readFileSync(new URL(file, import.meta.url)));
         provenance = { ...gitMetadata(), harnessSha256: hash.digest('hex'), harnessHashScope: ['campaign', ...support] };
-        if (readRenamedEnv('3638_ARTIFACT')) {
-            writeFileSync(readRenamedEnv('3638_ARTIFACT'), JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
+        if (ARTIFACT_PATH) {
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
             artifactOwned = true;
         }
         postgresVersion = (await logged.$queryRaw<{

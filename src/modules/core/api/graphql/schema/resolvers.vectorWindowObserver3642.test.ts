@@ -126,7 +126,8 @@ afterAll(() => {
   if (savedVectorTimeout === undefined) delete process.env.VECTOR_SEARCH_TIMEOUT_MS; else process.env.VECTOR_SEARCH_TIMEOUT_MS = savedVectorTimeout;
   resetEmbeddingClientForTests();
   delete process.env.EMBEDDING_API_URL;
-  if (readRenamedEnv('OBSERVER_OUT')) { mkdirSync(readRenamedEnv('OBSERVER_OUT'), { recursive: true }); writeFileSync(`${readRenamedEnv('OBSERVER_OUT')}/3642-report.json`, JSON.stringify(report, null, 2)); }
+  const observerOut = readRenamedEnv('OBSERVER_OUT');
+  if (observerOut) { mkdirSync(observerOut, { recursive: true }); writeFileSync(`${observerOut}/3642-report.json`, JSON.stringify(report, null, 2)); }
 });
 afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {

@@ -137,7 +137,8 @@ beforeAll(async () => {
 afterAll(async () => {
   active = false;
   try {
-  if (readRenamedEnv('3459_ARTIFACT')) writeFileSync(readRenamedEnv('3459_ARTIFACT'), JSON.stringify({
+  const artifactPath = readRenamedEnv('3459_ARTIFACT');
+  if (artifactPath) writeFileSync(artifactPath, JSON.stringify({
     sourceHead: readRenamedEnv('3459_HEAD') ?? 'working-tree', metricDefinitions: {
       sqlCount: 'dedicated-client query events excluding named barrier, measured span only',
       prismaOperations: 'dedicated-client model query-extension entries, raw barrier excluded',

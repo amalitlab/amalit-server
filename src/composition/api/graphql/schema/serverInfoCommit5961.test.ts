@@ -117,8 +117,11 @@ describe('#5961 the image build records the SHA', () => {
 
   it('declares the AMALIT_COMMIT_SHA build argument and keeps it in the image environment', () => {
     expect(dockerfile).toMatch(/^ARG AMALIT_COMMIT_SHA$/m);
-    expect(dockerfile).toMatch(/^ENV AMALIT_COMMIT_SHA=\$AMALIT_COMMIT_SHA$/m);
+    // #4534: a build that still passes the former argument name keeps reporting its commit.
+    expect(dockerfile).toMatch(/^ARG HADRON_COMMIT_SHA$/m);
+    expect(dockerfile).toMatch(/^ENV AMALIT_COMMIT_SHA=\$\{AMALIT_COMMIT_SHA:-\$HADRON_COMMIT_SHA\}$/m);
     // The ENV follows the ARG (an ENV before its ARG reads the empty value).
     expect(dockerfile.indexOf('ENV AMALIT_COMMIT_SHA=')).toBeGreaterThan(dockerfile.indexOf('ARG AMALIT_COMMIT_SHA'));
+    expect(dockerfile.indexOf('ENV AMALIT_COMMIT_SHA=')).toBeGreaterThan(dockerfile.indexOf('ARG HADRON_COMMIT_SHA'));
   });
 });

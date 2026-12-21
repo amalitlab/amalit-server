@@ -4,6 +4,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomBytes } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { readRenamedEnv, resetRenamedEnvNotices } from './renamedEnv.js';
 import { decryptToken, encryptToken } from './tokenCrypto.js';
 import { portFilePath } from './portFile.js';
@@ -77,5 +79,19 @@ describe('readRenamedEnv (#4534)', () => {
     expect(readLogDetail({ HADRON_LOG_DETAIL: 'statements' })).toBe('statements');
     expect(readSlowRequestMs({ AMALIT_SLOW_REQUEST_MS: '150' })).toBe(150);
     expect(readSlowRequestMs({ HADRON_SLOW_REQUEST_MS: '150' })).toBe(150);
+  });
+
+  it('refuses a malformed new key instead of using the former name', () => {
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', 'not-hex');
+    vi.stubEnv('HADRON_ENCRYPTION_KEY', randomBytes(32).toString('hex'));
+    expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY must be 64 hex characters');
+  });
+
+  it('is the only way server source reads these variables', () => {
+    const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+/;
+    const sources = readdirSync('src', { recursive: true, encoding: 'utf8' })
+      .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/(^|\/)test\//.test(f));
+    expect(sources.length).toBeGreaterThan(500);
+    expect(sources.filter((f) => direct.test(readFileSync(join('src', f), 'utf8')))).toEqual([]);
   });
 });
