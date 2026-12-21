@@ -80,7 +80,7 @@ beforeAll(async () => {
   server = createHttpServer(await fixture.createServerOnCleanDb());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
+}, 60_000); // the hook itself imports the whole server, which can pass the default 10 s on a busy host
 
 afterAll(async () => {
   await closeServer?.(server);
