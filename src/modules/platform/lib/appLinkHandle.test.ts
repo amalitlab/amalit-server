@@ -36,17 +36,17 @@ describe('#5276 appLinkHandle', () => {
 
   it('a handle minted under another root key does not open', () => {
     const h = mintAppLinkHandle('mem-1', 'app-1');
-    vi.stubEnv('HADRON_ENCRYPTION_KEY', 'ab'.repeat(32));
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', 'ab'.repeat(32));
     expect(openAppLinkHandle('mem-1', h)).toBeNull();
     expect(mintAppLinkHandle('mem-1', 'app-1')).not.toBe(h);
   });
 
   it('a missing or malformed root key throws, never reads as a bad handle', () => {
     const h = mintAppLinkHandle('mem-1', 'app-1');
-    vi.stubEnv('HADRON_ENCRYPTION_KEY', '');
-    expect(() => openAppLinkHandle('mem-1', h)).toThrow(/HADRON_ENCRYPTION_KEY/);
-    vi.stubEnv('HADRON_ENCRYPTION_KEY', 'not-hex');
-    expect(() => mintAppLinkHandle('mem-1', 'app-1')).toThrow(/HADRON_ENCRYPTION_KEY/);
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', '');
+    expect(() => openAppLinkHandle('mem-1', h)).toThrow(/AMALIT_ENCRYPTION_KEY/);
+    vi.stubEnv('AMALIT_ENCRYPTION_KEY', 'not-hex');
+    expect(() => mintAppLinkHandle('mem-1', 'app-1')).toThrow(/AMALIT_ENCRYPTION_KEY/);
   });
 
   it('carries a multibyte App id through', () => {

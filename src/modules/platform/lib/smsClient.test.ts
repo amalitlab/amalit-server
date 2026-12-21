@@ -9,7 +9,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { isSmsConfigured, sendSms } from './smsClient.js';
 
-const TOOL_URL = 'http://hadrontool-twilio.test:8080';
+const TOOL_URL = 'http://amatool-twilio.test:8080';
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

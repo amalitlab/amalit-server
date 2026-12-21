@@ -35,10 +35,12 @@ function put(root: string, path: string, text: string): void {
   writeFileSync(join(root, path), text);
 }
 
-/** For a case that starts several node processes: more than the default 5 s on a busy runner. */
-const SPAWNS_TIMEOUT_MS = 30_000;
+/** The limit of a whole case that starts several node processes, not of each one: more than the default 5 s on a busy runner. */
+const SPAWNING_CASE_TIMEOUT_MS = 30_000;
+/** The limit of one child. `spawnSync` blocks the event loop, so the case's limit cannot interrupt a child that hangs (#7690). */
+const CHILD_TIMEOUT_MS = 10_000;
 
-const run = (root: string, ...args: string[]) => spawnSync('node', [SCRIPT, '--root', root, ...args], { encoding: 'utf8' });
+const run = (root: string, ...args: string[]) => spawnSync('node', [SCRIPT, '--root', root, ...args], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
 const baselineOf = (root: string) => readFileSync(join(root, 'scripts/modules/boundary-baseline.tsv'), 'utf8');
 const rows = (counts: Map<string, number>) => Object.fromEntries([...counts].sort());
 
@@ -214,7 +216,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('fails when a count rises, for an old file and for a file with no row, and names what it reaches', () => {
     const root = fixture(TREE);
@@ -241,7 +243,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('fails on a stored number the tree no longer reaches, and --lower keeps the gain without raising anything', () => {
     const root = fixture(TREE);
@@ -265,7 +267,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('refuses a baseline it cannot read instead of reading a typo as zero', () => {
     expect(() => parseBaseline('file\tcount\n')).toThrow(/first line/);
@@ -284,7 +286,7 @@ describe('#6153 module boundary check', () => {
       const link = join(root, 'linked-check.mjs');
       symlinkSync(SCRIPT, link);
       // no baseline in the fixture: a run that checks exits 2 and says so; a run that did nothing would exit 0 in silence
-      const r = spawnSync('node', [link, '--root', root], { encoding: 'utf8' });
+      const r = spawnSync('node', [link, '--root', root], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('no baseline');
     } finally {
@@ -326,7 +328,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('names every unread file at once (#6195)', () => {
     const root = fixture({ ...TREE, 'src/stray.ts': TIE, 'src/modules/core/lib/view.tsx': TIE });
@@ -383,7 +385,7 @@ describe('#6153 module boundary check', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('refuses to run without the parser instead of reading every file as holding no tie', () => {
     // the two scripts alone, in a directory from which no `typescript` package can be found
@@ -394,7 +396,7 @@ describe('#6153 module boundary check', () => {
       for (const name of ['check-boundaries.mjs', 'report-boundaries.mjs']) writeFileSync(join(bare, 'scripts/modules', name), readFileSync(join(HERE, name)));
       mkdirSync(join(root, 'scripts/modules'), { recursive: true });
       run(root, '--rebuild');
-      const r = spawnSync('node', [join(bare, 'scripts/modules/check-boundaries.mjs'), '--root', root], { encoding: 'utf8', cwd: bare });
+      const r = spawnSync('node', [join(bare, 'scripts/modules/check-boundaries.mjs'), '--root', root], { encoding: 'utf8', cwd: bare, timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(r.status).toBe(2);
       expect(r.stderr).toContain('`typescript` package is not installed');
       expect(r.stdout).not.toContain('Module boundaries hold');
@@ -531,6 +533,22 @@ describe('#6866 the check counts table access across modules', () => {
     expect(of("db['node'].update({}); db['user']!.create({});")).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
+  it('reads a client call whose method has a non-null assertion, parentheses or a cast around it (#7565)', () => {
+    const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
+    expect(of('db.node.update!({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
+    expect(of('(db.node.update)({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
+    expect(of('(db.user.findMany as any)({}); ((db.app.create)!)({});')).toEqual({ reads: ['User'], writes: ['App'], rawSql: false });
+    expect(of('(db.node.update satisfies unknown)({}); (<any>db.user.findMany)({});')).toEqual({ reads: ['User'], writes: ['Node'], rawSql: false });
+    // the raw-SQL methods are read the same way
+    expect(of('(db.$queryRaw)`select 1`; db.$executeRaw!`select 1`;')).toEqual({ reads: [], writes: [], rawSql: true });
+    // still not a client call: another method, a model the schema does not hold
+    expect(of('db.node.findManyish!(); (db.widget.findMany)();')).toEqual({ reads: [], writes: [], rawSql: false });
+    // KNOWN LIMITS (#7620): both of these do call the method, and the checker does not read them, so neither is counted.
+    // It reads only `<client>.<model>.<method>(...)`: not a method named by a key, not one invoked through `.call`.
+    expect(of("(db.node['update'])({});")).toEqual({ reads: [], writes: [], rawSql: false });
+    expect(of('db.node.update.call(db.node, {});')).toEqual({ reads: [], writes: [], rawSql: false });
+  });
+
   it('refuses a model listed twice in the owners list, as it refuses a missing row', () => {
     const twice = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': `${OWNERS}Node\tnodes\tplatform\tlisted\t\n` });
     try {
@@ -564,7 +582,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       for (const root of [withOwners, withRows]) rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('does not parse raw SQL: it says how many source files call it, and counts none of it', () => {
     const of = (text: string) => tableAccessOf(text, 'x.ts', CLIENT_NAMES);
@@ -592,7 +610,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('holds with the stored numbers, fails when a file adds one upward read or one write, and names the model and its owner', () => {
     const root = fixture(TABLE_TREE);
@@ -624,7 +642,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('refuses a model with no owner, an owner that is no folder and a missing list, instead of counting nothing for it', () => {
     const noRow = fixture({ ...TABLE_TREE, 'scripts/modules/table-owners.tsv': OWNERS.replace('AgentTask\tagent_tasks\tproj\tlisted\t\n', '') });
@@ -643,7 +661,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       for (const root of [noRow, noFolder, noList]) rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('a tree with no Prisma schema has no table to count, and the import kinds are unchanged', () => {
     const root = fixture(TREE);
@@ -659,7 +677,7 @@ describe('#6866 the check counts table access across modules', () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 });
 
 // ── #6867: the tests of auth and core that load the whole server ─────────────────────────────────────────────────────
@@ -854,7 +872,7 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('a new platform test that imports the composition is reported and does not fail the check, and a row written for it reads as stale', () => {
     const root = fixture(COMPOSITION_TREE);
@@ -880,7 +898,7 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('a helper that starts to import the composition raises every test of auth and core that imports the helper', () => {
     const root = fixture({
@@ -908,5 +926,20 @@ describe('#6867 the check holds the tests of auth and core that import the compo
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
+});
+
+// #7690: `spawnSync` blocks the event loop, so a case's own limit cannot interrupt a child that hangs: every call here must
+// carry its own `timeout`, and the per-case limit is named as in report-transactions.test.ts.
+describe('this file bounds its children (#7690)', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  it('every spawnSync call carries a timeout', () => {
+    const calls = source.split('\n').filter((l) => /\bspawnSync\(/.test(l) && !/^import /.test(l));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((l) => !/timeout:/.test(l))).toEqual([]);
+  });
+  it('names the per-case limit SPAWNING_CASE_TIMEOUT_MS, as the sibling file does', () => {
+    expect(source).toContain('const SPAWNING_CASE_TIMEOUT_MS =');
+    expect(source).not.toContain(['SPAWNS', 'TIMEOUT', 'MS'].join('_')); // joined, so this line does not match itself
+  });
 });

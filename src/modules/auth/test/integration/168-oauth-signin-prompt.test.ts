@@ -169,7 +169,7 @@ async function startPromptLogin(q: string) {
 }
 const callbackWith = (state: string) =>
   fetch(`${baseUrl}/auth/github/callback?${new URLSearchParams({code: 'synthetic-code', state})}`, {redirect: 'manual'});
-const sessionCookie = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('hadron_token='))?.split(';')[0];
+const sessionCookie = (res: Response) => res.headers.getSetCookie().find(c => c.startsWith('amalit_token='))?.split(';')[0];
 
 describe('#2625 local synthetic provider callback returns to consent', () => {
   it.each([undefined, 'account mcp'])('preserves all authorize parameters through GitHub callback (scope=%s)', async scope => {
@@ -181,7 +181,7 @@ describe('#2625 local synthetic provider callback returns to consent', () => {
     expect(callback.headers.get('location')).toBe(expectedReturn);
     expect(githubFixture.exchangeCode).toHaveBeenCalledExactlyOnceWith('synthetic-code');
     expect(githubFixture.fetchUser).toHaveBeenCalledExactlyOnceWith('synthetic-provider-token');
-    const cookie = requireValue(sessionCookie(callback), 'a hadron_token cookie on the callback');
+    const cookie = requireValue(sessionCookie(callback), 'an amalit_token cookie on the callback');
     const consent = await fetch(new URL(requireValue(callback.headers.get('location'), 'a callback Location'), baseUrl), {redirect: 'manual', headers: {cookie}});
     expect(consent.status).toBe(200);
     const consentHtml = await consent.text();
@@ -361,7 +361,7 @@ describe('unchanged paths', () => {
   it('a valid cookie skips the prompt and reaches consent', async () => {
     const user = await db.user.create({ data: { id: generateId(), handle: 'carol', githubUsername: 'carol', roles: ['CONTRIBUTOR'] } });
     const jwt = await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] });
-    const res = await get(query(), `hadron_token=${jwt}`);
+    const res = await get(query(), `amalit_token=${jwt}`);
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).not.toMatch(/Sign in to Amalit/i);

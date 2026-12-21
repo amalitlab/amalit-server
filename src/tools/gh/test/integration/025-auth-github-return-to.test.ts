@@ -137,7 +137,7 @@ describe('/auth/github GET — Option-C return_to (FR-007)', () => {
 
   // ── Negative control: cookie lifecycle ────────────────────────────
 
-  it('does NOT set the hadron_token cookie on the /auth/github GET response', async () => {
+  it('does NOT set the amalit_token cookie on the /auth/github GET response', async () => {
     // The Option-C cookie is written only on the callback response,
     // not on the initial /auth/github redirect to GitHub. A regression
     // where the cookie leaked to the GET response would mean the
@@ -147,10 +147,10 @@ describe('/auth/github GET — Option-C return_to (FR-007)', () => {
       '?return_to=' + encodeURIComponent('/oauth/authorize'),
     );
     expect(res.status).toBe(302);
-    // No Set-Cookie header (or at least no hadron_token cookie).
+    // No Set-Cookie header (or at least no amalit_token cookie).
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) {
-      expect(setCookie).not.toMatch(/\bhadron_token\b/);
+      expect(setCookie).not.toMatch(/\b(amalit|hadron)_token\b/);
     }
   });
 

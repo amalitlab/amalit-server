@@ -1,4 +1,5 @@
 /** Measurement-only: counts observations, never an approved ceiling or product optimization. */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -23,7 +24,8 @@ vi.mock('../../../../../shared/integrations/db/client.js', async (importOriginal
     const { guardFixtureClient3638 } = await import('../../../../../shared/test/diagnostics/fixtureGuard3638.js');
     return { ...actual, db: guardFixtureClient3638(actual.db, () => span.active) };
 });
-describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagnostic', () => {
+const ARTIFACT_PATH = readRenamedEnv('3638_ARTIFACT');
+describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagnostic', () => {
     const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
     const counter = new QueryCount3638();
     let barrierSeen = false;
@@ -65,8 +67,8 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
         }
     }
     function writeArtifact(status: string) {
-        if (artifactOwned && process.env.HADRON_3638_ARTIFACT)
-            writeFileSync(process.env.HADRON_3638_ARTIFACT, JSON.stringify({
+        if (artifactOwned && ARTIFACT_PATH)
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({
                 ...provenance, postgresVersion, prismaVersion: Prisma.prismaVersion.client, nodeVersion: process.version,
                 complete: observations.length === expectedObservationCount, status, expectedObservationCount,
                 matrix: { states, counts, repeats, paths: pathNames },
@@ -89,8 +91,8 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
         for (const file of support)
             hash.update(readFileSync(new URL(file, import.meta.url)));
         provenance = { ...gitMetadata(), harnessSha256: hash.digest('hex'), harnessHashScope: ['campaign', ...support] };
-        if (process.env.HADRON_3638_ARTIFACT) {
-            writeFileSync(process.env.HADRON_3638_ARTIFACT, JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
+        if (ARTIFACT_PATH) {
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
             artifactOwned = true;
         }
         postgresVersion = (await logged.$queryRaw<{
@@ -163,6 +165,9 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
             const licence = state !== 'owner-revoked';
             const text = licence && state !== 'outsider' && state !== 'userless';
             const admitted = state === 'org-app' || state === 'public' || text;
+            // Serving judges a caller with no person on the App owner's licence alone (#3653, cor:agt:040:10, ruling 0235),
+            // so the chat paths admit the userless App key; the memory-read paths keep the text gate.
+            const served = admitted || (state === 'userless' && licence);
             const shape = `${state}/${count}-agents`;
             const paths: Array<[
                 string,
@@ -174,7 +179,7 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
                 ['app-memory-candidates', async () => { const map = await getAppMemoryCandidates(logged, app.id, { allAgents: true, callerUserId: userId }); const n = agents.filter(a => map.has(a.systemMemoryId!)).length; expect(n).toBe(admitted ? count : 0); return `${n}/${count} definitions`; }],
                 ['readable-install-memories', async () => { const ids = await readableInstallMemoryIds(logged, ctx); expect(ids.length).toBe(userId && admitted ? count : 0); return `${ids.length} installs`; }],
                 ['participant-system-folds', async () => { const folds = await participantSystemMemoryFolds(logged, ctx); const ids = new Set(folds.flatMap(f => [...f.map.keys()])); const n = agents.filter(a => ids.has(a.systemMemoryId!)).length; expect(n).toBe(userId && admitted ? count : 0); return `${n}/${count} definitions`; }],
-                ['chat-carrier-apps', async () => { const apps = await chatCarrierApps(ctx, agents[0].id); expect(apps.length).toBe(admitted ? 1 : 0); return `${apps.length} apps`; }],
+                ['chat-carrier-apps', async () => { const apps = await chatCarrierApps(ctx, agents[0].id); expect(apps.length).toBe(served ? 1 : 0); return `${apps.length} apps`; }],
                 ['serve-chat-prompt', async () => {
                         let result: Awaited<ReturnType<typeof serveChatPrompt>> | undefined;
                         let refusal: unknown;
@@ -184,7 +189,7 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
                         catch (error) {
                             refusal = error;
                         }
-                        if (admitted) {
+                        if (served) {
                             if (refusal)
                                 throw refusal;
                             expect(result?.text).toBe('Synthetic measured prompt.');
