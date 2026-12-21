@@ -1,8 +1,9 @@
 /**
  * #3082 (MCP team cut S1, plans:mcp-team-cut rev 2, V7 R1/R2/R4): the agent team works through the CLI and the portal,
  * not MCP. 68 team tools are disabled (unknown-tool on the wire, absent from tools/list); the three attention tools the cut
- * had disabled were later retired outright by #2027 S11; `hadron_start_session` refuses a
- * worker binding with MCP_WORKER_BINDING_UNSUPPORTED before any read or write. Pins in two groups:
+ * had disabled were later retired outright by #2027 S11. #7430 gave `hadron_start_session` its worker binding back (pinned in
+ * server.startSessionAgent7430.test.ts); a host's launch grant is still refused with MCP_WORKER_BINDING_UNSUPPORTED before any
+ * read or write. Pins in two groups:
  *   RED on main: the disabled list, the unknown-tool answer, the R2 refusal and its no-write proof, server_info, the
  *     text that pointed at a disabled tool.
  *   GREEN on main by design (regression guards for what must NOT move): a session a worker CLI created still attributes a
@@ -213,7 +214,7 @@ describe('#3082 R1: the 68 team tools are disabled', () => {
   });
 });
 
-describe('#3082 R2: no worker binding on MCP', () => {
+describe('#3082 R2, as #7430 left it: no launch grant and no resume on MCP', () => {
   const refusalCode = 'MCP_WORKER_BINDING_UNSUPPORTED';
   const snapshot = async () => ({
     sessions: await db.session.count(),
@@ -222,9 +223,9 @@ describe('#3082 R2: no worker binding on MCP', () => {
     grants: await db.launchGrant.count({ where: { consumedAt: null } }),
   });
 
-  it('hadron_start_session refuses { workerRef }, { launchGrant } alone and { workerRef, force } for a user and an App key, writing nothing', async () => {
+  it('hadron_start_session refuses { launchGrant }, with or without a worker, for a user and an App key, writing nothing', async () => {
     for (const auth of [userAuth(), appKeyAuth()]) {
-      for (const args of [{ workerRef: worker.id }, { launchGrant: 'lg-not-real' }, { workerRef: worker.id, force: true }, { workerRef: 'Iris' }]) {
+      for (const args of [{ launchGrant: 'lg-not-real' }, { launchGrant: '' }, { workerRef: worker.id, launchGrant: 'lg-not-real' }, { agent: agent.id, launchGrant: 'lg-not-real' }]) {
         const before = await snapshot();
         const out = await createTestableMcpServer(auth).callToolText('hadron_start_session', { description: 'cut', ...args });
         expect(out).toContain(`[${refusalCode}]`);
@@ -232,13 +233,6 @@ describe('#3082 R2: no worker binding on MCP', () => {
         expect(await snapshot(), JSON.stringify(args)).toEqual(before);
       }
     }
-  });
-
-  it('the refusal is judged before any lookup: an unknown worker and a real one answer byte-identically', async () => {
-    const a = await createTestableMcpServer(userAuth()).callToolText('hadron_start_session', { description: 'cut', workerRef: worker.id });
-    const b = await createTestableMcpServer(userAuth()).callToolText('hadron_start_session', { description: 'cut', workerRef: 'hrn:worker:nowhere.example:x:y' });
-    expect(a).toBe(b);
-    expect(a).toContain(`[${refusalCode}]`);
   });
 
   it('a plain session (no worker) still starts', async () => {
@@ -277,15 +271,15 @@ describe('#3082 R2: no worker binding on MCP', () => {
   });
 });
 
-describe('#3082 ask 4: whoami no-session guidance points at the CLI, never at an MCP worker bind', () => {
-  it.each([[{}, 'no open sessions'], [{ includeEnded: true }, 'You have no sessions']])('empty whoami %j names the CLI and no workerRef', async (args, lead) => {
+describe('#3082 ask 4, as #7430 changed it: whoami no-session guidance names every way to start one', () => {
+  it.each([[{}, 'no open sessions'], [{ includeEnded: true }, 'You have no sessions']])('empty whoami %j names the plain, Agent and worker starts', async (args, lead) => {
     const sfx = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
     const lone = await db.user.create({ data: { id: generateId(), githubId: nextFixtureGithubId(), githubUsername: `lone3082-${sfx}`, roles: ['READER'] } });
     const out = await createTestableMcpServer({ userId: lone.id, roles: ['READER'], clientId: `user:${lone.id}` } as never).callToolText('hadron_whoami', args);
     expect(out).toContain(lead);
-    expect(out).toContain('amalit team session start');
     expect(out).toContain('hadron_start_session(description: "<task>")');
-    expect(out).not.toContain('workerRef');
+    expect(out).toContain('add agent to work as an Agent, or workerRef');
+    expect(out).not.toContain('never over MCP');
   });
 });
 
