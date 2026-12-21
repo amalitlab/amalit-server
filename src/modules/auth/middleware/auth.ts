@@ -43,7 +43,8 @@ export interface AuthContext {
    * its request lock. Session-sensitive tools use mcpRequestSessionContext,
    * preserving initialization refusal without changing retained attribution.
    */
-  requestSession?: { sessionId?: string; refused: boolean };
+  /** `headerRefused` (#7757): the request's session HEADER named a session that cannot be resolved, so a write of the request is refused. */
+  requestSession?: { sessionId?: string; refused: boolean; headerRefused?: boolean };
   // Current User-row roles for ordinary user principals. HTTP auth resolves
   // them per request; an existing MCP transport refreshes them before every
   // request because its AuthContext otherwise outlives the credential check.
