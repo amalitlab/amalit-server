@@ -36,7 +36,7 @@ import { faultRequestId, logInternalFault, respondInternalFault } from '../../..
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 import { log } from '../../../shared/lib/log/index.js';
 import { isPortalPath, portalPathOrRoot } from '../../auth/integrations/portalRedirect.js';
-import { expireFormerCookie, readRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
+import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 export interface MailboxConnectConfig {
   /** emailClient PROVIDER_TOOLS key; stored on ExchangeConnection.provider. */
@@ -378,10 +378,11 @@ function sendConnectConfirmPage(
       'X-Frame-Options': 'DENY',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
-      // Strict: the confirming POST is same-site from this very page, and a cross-site form post must not carry it.
-      'Set-Cookie': `${BINDING_COOKIE}=${page.binding}; Path=${page.action}; Max-Age=${Math.ceil(EXCHANGE_START_TTL_MS / 1000)}; HttpOnly; SameSite=Strict${secure ? '; Secure' : ''}`,
     });
-  expireFormerCookie(res, BINDING_COOKIE, { httpOnly: true, sameSite: 'strict', path: page.action, secure });
+  // Strict: the confirming POST is same-site from this very page, and a cross-site form post must not carry it.
+  setRenamedCookie(res, BINDING_COOKIE, page.binding, {
+    httpOnly: true, sameSite: 'strict', path: page.action, secure, maxAge: EXCHANGE_START_TTL_MS,
+  });
   res
     .send(
       `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect ${label}</title><style>body{font-family:system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;line-height:1.5}button{font:inherit;padding:.5rem 1rem}</style></head><body><h1>Connect ${label}</h1><p><strong>${escapeHtml(page.initiator)}</strong> asked to connect ${label} to <strong>${escapeHtml(page.orgName)}</strong>.</p><p>Continue only if you expect this. You will be sent to ${label} to sign in and approve.</p><form method="post" action="${escapeHtml(page.action)}"><input type="hidden" name="nonce" value="${escapeHtml(page.nonce)}"><input type="hidden" name="token" value="${escapeHtml(page.token)}"><button type="submit">Continue</button></form></body></html>`,
