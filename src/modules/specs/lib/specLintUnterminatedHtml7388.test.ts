@@ -1,10 +1,10 @@
 /**
- * #7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02, half (a), Decided by Holger 2026-11-25): the spec lint refuses a
+ * #7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02, half (a), Decided by Holger 2026-11-25): the spec lint reports a
  * body whose end the assembled document would have to escape or close. The lint asks the assembly's own function
- * (`judgeBodyEnd`), so the two can never disagree about what "unterminated" means.
+ * (`judgeBodyEnd`), so the two agree about what "unterminated" means.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { BODY_END_MAX_CHARS, lintSpec, type SpecLintFinding } from './specLint.js';
+import { BODY_END_MAX_CHARS, BODY_END_REQUEST_BUDGET_MS, SPEC_LINT_MAX_FINDINGS, lintSpec, type SpecLintFinding } from './specLint.js';
 import { anchorOf, renderSpecDocument, type DocPart } from './specDocument/render.js';
 
 const spec = (content: string, extra: Record<string, unknown> = {}) =>
@@ -36,6 +36,8 @@ const OPEN: [string, string][] = [
   ['a raw-text element with no end tag', 'Text.\n\n<script>\nlet a = 1;'],
   ['an open code fence', 'Text.\n\n```js\ncode'],
 ];
+/** The body of #7593: its fence stays open and the pass has no closing lines for it, so the document shows it as authored. */
+const NO_CLOSER = '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~';
 const CLOSED: [string, string][] = [
   ['a closed pre', 'Text.\n\n<pre x="1">a</pre>'],
   ['a closed comment', 'Text.\n\n<!-- later -->'],
@@ -45,7 +47,7 @@ const CLOSED: [string, string][] = [
   ['a comparison in prose', 'It holds while a < b.'],
 ];
 
-describe('#7388 a body that ends inside an unterminated construct is refused', () => {
+describe('#7388 a body that ends inside an unterminated construct is reported', () => {
   it.each([...BODIES_7376, ...OPEN])('%s is one ERROR', (_name, body) => {
     expect(open(body)).toEqual([expect.objectContaining({ citation: 'cor:api:120:03', severity: 'ERROR', sentence: null })]);
   });
@@ -54,8 +56,32 @@ describe('#7388 a body that ends inside an unterminated construct is refused', (
     expect(lintSpec(spec(body))).toEqual([]);
   });
 
-  it.each([...BODIES_7376, ...OPEN, ...CLOSED])('%s: the lint refuses it exactly when the assembled document rewrites it', (_name, body) => {
+  it.each([...BODIES_7376, ...OPEN, ...CLOSED])('%s: the lint reports it exactly when the assembled document rewrites it', (_name, body) => {
     expect(open(body).length > 0).toBe(shown(body) !== body);
+  });
+
+  // The document changes these bodies anyway (heading level, link text, NUL), so the escape itself is what is compared.
+  it.each([
+    ['a construct in a heading', '## A <pre x=', true],
+    ['a link before the construct', 'See [[cor:api:120:04|the rule]].\n\n<pre x=', true],
+    ['a link inside the construct', '<pre title="[[cor:api:120:04]]', true],
+    ['a NUL inside the construct', 'Text.\n\n<pre\u0000 x=', true],
+    ['a link, a heading and a NUL, all closed', '## A\u0000\n\n<pre x="1">[[cor:api:120:04]]</pre>', false],
+  ])('%s: the lint and the document agree', (_name, body, isOpen) => {
+    expect(shown(body).includes('&lt;')).toBe(isOpen);
+    expect(open(body)).toHaveLength(isOpen ? 1 : 0);
+  });
+
+  it('an open code fence is reported without a line or a quoted construct', () => {
+    const [f] = open('Text.\n\n```js\ncode');
+    expect(f).toMatchObject({ line: null });
+    expect(f!.message).not.toContain('It opens at');
+  });
+
+  it('an open fence the document finds but cannot close (#7593) is reported too, though the document leaves the body as it is', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try { expect(shown(NO_CLOSER)).toBe(NO_CLOSER); } finally { warn.mockRestore(); }
+    expect(open(NO_CLOSER)).toEqual([expect.objectContaining({ severity: 'ERROR', line: null })]);
   });
 
   it('names the construct and its line when the server would escape it', () => {
@@ -69,6 +95,8 @@ describe('#7388 a body that ends inside an unterminated construct is refused', (
   it('judges the part above the closing rule, as the document shows it', () => {
     expect(open('Text.\n\n<pre x=\n\n---\n\n</pre>\n')).toHaveLength(1);
     expect(open('Text.\n\n---\n\n<pre x=\n')).toEqual([]);
+    // a copy of the line below the rule is not judged, so the line above it is still the only one
+    expect(open('Text.\n\n<pre x=\n\n---\n\n<pre x=\n')).toEqual([expect.objectContaining({ line: 3 })]);
   });
 
   it('reads the stored line endings, not normalised ones', () => {
@@ -86,25 +114,38 @@ describe('#7388 a body that ends inside an unterminated construct is refused', (
     expect(lintSpec({ loc: 'notes:todo', name: 'Todo', content: '<pre x=' })).toEqual([]);
   });
 
-  it('a spec too long to judge says so in a WARNING, and costs no quadratic pass', () => {
-    const at = (chars: number) => { const b = `Text.\n\n${'x'.repeat(chars)}`; return `${b.slice(0, chars - 8)}\n<pre x=`; };
+  it('a body too long to judge says so in a WARNING of its own; text below the closing rule does not count', () => {
+    const at = (chars: number) => `${`Text.\n\n${'x'.repeat(chars)}`.slice(0, chars - 8)}\n<pre x=`;
     expect(open(at(BODY_END_MAX_CHARS))).toEqual([expect.objectContaining({ severity: 'ERROR' })]);
-    expect(open(at(BODY_END_MAX_CHARS + 1))).toEqual([expect.objectContaining({ severity: 'WARNING', line: null, message: expect.stringContaining('was not checked') })]);
-    // 20 times the length at which this shape takes seconds
-    const t0 = performance.now();
-    open('> <pre>\n'.repeat(250_000));
-    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(lintSpec(spec(at(BODY_END_MAX_CHARS + 1)))).toEqual([
+      expect.objectContaining({ rule: 'BODY_END_NOT_CHECKED', severity: 'WARNING', line: null, message: expect.stringContaining('not checked') }),
+    ]);
+    expect(lintSpec(spec(`Text.\n\n---\n\n${'x'.repeat(BODY_END_MAX_CHARS)}`))).toEqual([]);
+  });
+
+  it('once a request has spent its time, its remaining specs are not checked and say so; the first always is', () => {
+    let t = 0;
+    // every look at the clock is half the budget later, so each judged spec costs half of it
+    const budget = { spentMs: 0, now: () => { t += BODY_END_REQUEST_BUDGET_MS / 2; return t; } };
+    const rules = Array.from({ length: 4 }, () => lintSpec(spec('Text.\n\n<pre x='), budget).map((f) => [f.rule, f.severity]));
+    expect(rules).toEqual([
+      [['BODY_END_UNTERMINATED', 'ERROR']], [['BODY_END_UNTERMINATED', 'ERROR']],
+      [['BODY_END_NOT_CHECKED', 'WARNING']], [['BODY_END_NOT_CHECKED', 'WARNING']],
+    ]);
+    // a spec read without a shared budget has its own
+    expect(open('Text.\n\n<pre x=')).toHaveLength(1);
   });
 
   it('is not pushed out by the findings cap', () => {
     const many = Array.from({ length: 300 }, (_, i) => `- Item ${i} is never shown.`).join('\n');
     expect(open(`${many}\n\n<pre x=`)).toHaveLength(1);
+    expect(lintSpec(spec(`${many}\n\n<pre x=`))).toHaveLength(SPEC_LINT_MAX_FINDINGS);
   });
 
   it('a lint read writes no log line about a document nobody assembled', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
-      for (const [, body] of [...BODIES_7376, ...OPEN]) open(body);
+      for (const body of [...[...BODIES_7376, ...OPEN].map(([, b]) => b), NO_CLOSER]) open(body);
       expect(warn).not.toHaveBeenCalled();
     } finally { warn.mockRestore(); }
   });
