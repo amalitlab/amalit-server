@@ -110,7 +110,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       hadron_preview_automation hadron_get_automation_team_snapshot_grant hadron_list_automation_team_snapshot_grants
       hadron_revoke_automation_team_snapshot_grant
     `),
-    hadron_end_session: { own: 'id' },
+    hadron_end_session: { own: 'id', refuse: ['resumeClaim'] },
   },
 } satisfies { query: Surface; mutation: Surface; tool: Surface };
 

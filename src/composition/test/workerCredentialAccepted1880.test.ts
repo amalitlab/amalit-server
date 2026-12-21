@@ -138,6 +138,7 @@ describe('#1880 S3: never another session (QMC)', () => {
   it('GraphQL refuses another session in the header and in an argument; naming its own changes nothing', async () => {
     const other = await gql(a.raw, STATUS, {}, { 'x-hadron-session': b.sessionId });
     expect([other.status, codeOf(other)]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
+    expect((await gql(a.raw, STATUS, {}, { 'x-amalit-session': b.sessionId })).status).toBe(403); // the header's current name (#4534)
     expect((await gql(a.raw, STATUS, {}, { 'x-hadron-session': a.sessionId })).json.data.authenticationStatus).toBe('AUTHENTICATED');
 
     const end = 'mutation($id: ID!) { endSession(id: $id) { id } }';
@@ -164,6 +165,7 @@ describe('#1880 S3: never another session (QMC)', () => {
       expect(said(whoami)).toContain('Ann');
       expect(said(await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': a.sessionId }))).toContain('Ann');
       expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': b.sessionId })).status).toBe(403);
+      expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-amalit-session': b.sessionId })).status).toBe(403);
       const ended = await tool(mode, a.raw, 'hadron_end_session', { id: b.sessionId });
       expect(said(ended)).toContain('[worker_credential_other_session]');
       // The `session` argument most tools take. The arguments are valid, so the refusal is the guard's and not the schema's.
