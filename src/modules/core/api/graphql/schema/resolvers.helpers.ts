@@ -15,6 +15,7 @@ import { isAppTenantRow } from '../../../lib/auth/appIdTenant.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { isRefusedPureAppKeyBinding } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 // Helpers extracted from resolvers.ts (Step 1 of the resolver split).
 // Pure mechanical move: shared auth/include/AI-config/chat/asset helpers used
 // by the GraphQL resolver map. No behavior change. The `Context` interface
@@ -783,7 +784,7 @@ export const MEMORY_RECORD_GATE_SELECT = {
  */
 /** hadron-internal#122: a pure App key (no user, no impersonation) whose named session binding was refused. */
 function refusedPureKeyBinding(ctx: Pick<Context, 'appId' | 'userId' | 'impersonation' | 'sessionBindingRefused'>): boolean {
-  return Boolean(ctx.appId) && !ctx.userId && !ctx.impersonation && ctx.sessionBindingRefused === true;
+  return isRefusedPureAppKeyBinding(ctx);
 }
 
 export async function canReadMemoryRecord(

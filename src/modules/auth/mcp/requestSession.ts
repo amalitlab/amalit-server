@@ -1,5 +1,6 @@
 import type { AuthContext } from '../middleware/auth.js';
 import { projectAuthContext } from '../lib/auth/principalProjection.js';
+import { isRefusedPureAppKeyBinding } from '../lib/auth/pureAppKeyShape.js';
 
 /**
  * Build the principal for delegated GraphQL doors from the server-owned fields
@@ -65,7 +66,7 @@ export function mcpGateSessionBinding(auth: AuthContext): Pick<AuthContext, 'ses
 
 /** hadron-internal#122: a pure App key (an App, no user, no impersonation) whose binding for this call was refused. */
 export function mcpAppKeyBindingRefused(auth: AuthContext): boolean {
-  return Boolean(auth.appId) && !auth.userId && !auth.impersonation && mcpGateSessionBinding(auth).sessionBindingRefused === true;
+  return isRefusedPureAppKeyBinding({ ...auth, sessionBindingRefused: mcpGateSessionBinding(auth).sessionBindingRefused === true });
 }
 
 /**

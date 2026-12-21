@@ -1,4 +1,4 @@
-import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
+import { isPureAppKeyShape, isRefusedPureAppKeyBinding } from '../../auth/lib/auth/pureAppKeyShape.js';
 /**
  * MCP access-control: which memories can the caller read/write?
  *
@@ -84,7 +84,7 @@ function sameOtherFields(auth: AuthContext, copy: AuthContext): boolean {
 
 /** hadron-internal#122: a pure App key whose binding was refused: it is bound to no session, and reaches nothing. */
 export function refusedKeyBinding(auth: AuthContext): boolean {
-  return Boolean(auth.appId) && !auth.userId && auth.sessionBindingRefused === true;
+  return isRefusedPureAppKeyBinding(auth);
 }
 
 export async function getMemoryAccess(

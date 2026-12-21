@@ -1209,6 +1209,8 @@ export function createMcpServerInstance(
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
           // hadron-internal#122 (cor:aut:020:02): so is a pure App key's on a sessionful connection, named on `initialize`
           // or on this request (read per call: `auth` is the connection's, refreshed per request), never served unbound.
+          // Every tool answers so, hadron_whoami and hadron_server_info included: the key recovers by naming a live session
+          // on its next request, which decides for itself (mcpGateSessionBinding).
           if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
@@ -9530,7 +9532,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...sessionFields,
-        sessionId: sessionFields.sessionId ?? (await explicitActingSessionId(session)),
+        // hadron-internal#122: a refused binding stays unbound; no explicit session is looked up behind it.
+        sessionId: sessionFields.sessionBindingRefused === true ? undefined : sessionFields.sessionId ?? (await explicitActingSessionId(session)),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
