@@ -914,7 +914,7 @@ const restTypeDefs = `#graphql
   extend type Node {
     "#2048 (hrn:node:hadronmemory.com:specs:cor:agt:040:13) — link lint for a boot-prompt source: the warnings that hold for this node as it is now, read as the caller (a target the caller cannot read is a position-only BROKEN_INCLUDE). An empty page is a real answer; null means the warnings are unavailable (a fault, or a compiled boot prompt, whose warnings read its recorded provenance). Lint never blocks a write, and nothing is stored or pushed. Pages default to 50 and clamp at 100."
     lintWarnings(first: Int = 50, after: String): LintWarningPage
-    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
+    "#5109 (server half of hadron-cli#3127) — spec content lint, computed on read from this node's stored text and never stored: a Rule spec with no Why We Need This Rule section, or an empty one, is an ERROR; a body that ends inside an unterminated raw-HTML construct or an open code fence is an ERROR; a body too long to check for that, or reached after the request had spent its time on other specs, is a WARNING that says it was not checked; a sentence above the divider line that restricts something and gives no reason (no because, so that, since or why in its paragraph, and no link to a ruling or a Why section) is a WARNING that names the sentence. A node that is not a spec, and a retired one, have no findings; an empty list is a real answer. Null means the node's text was not loaded for this read. Read under the node's own read gate; at most 200 findings."
     specLint: [SpecLintFinding!]
     """
     #2610 / #3669 — this node's event code URN (hrn:eventcode:<root>:<agent-slug>:<code>,
@@ -1593,6 +1593,10 @@ const restTypeDefs = `#graphql
     RULE_WHY_MISSING
     "A Rule spec has the section, but it is empty or only whitespace."
     RULE_WHY_EMPTY
+    "#7388 (hrn:node:hadronmemory.com:specs:cor:spc:030:02) — the spec body ends inside an unterminated raw-HTML construct or an open code fence, which would swallow the next part of the assembled document. An ERROR."
+    BODY_END_UNTERMINATED
+    "#7388 — the end of the spec body was not checked, so BODY_END_UNTERMINATED is unknown for it: the body is too long, or the request had already spent its time on other specs (read alone, the spec is checked). A WARNING."
+    BODY_END_NOT_CHECKED
     "A sentence restricts something and gives no reason in its paragraph or through a link to a ruling or a Why section."
     LIMIT_WITHOUT_REASON
   }
@@ -1612,7 +1616,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph or of the Why heading; null when there is none."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct (when the body holds that line once; an open code fence has none); null when there is none."
     line: Int
   }
 
