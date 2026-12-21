@@ -72,10 +72,20 @@ describe('#2024 template CRUD', () => {
     expect(underscore).toMatchObject({ name: 'Run_once' });
     expect(await refusal(declare('RUN-ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
     expect(await refusal(declare('run_ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
-    await declare('Pct%');
+    // The wildcard goes in the NEW name: with Pctx live, ILIKE 'Pct%' matches it, so the old check refused this create.
     await declare('Pctx');
+    await declare('Pct%');
     expect(await refusal(declare('PCT%'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
-    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(4);
+    // A backslash is a character too (ILIKE's escape).
+    await declare('Back\\slash');
+    await declare('Back\\\\slash');
+    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(6);
+  });
+
+  it('a soft-deleted template holds no name: the same name, and a wildcard match, are free', async () => {
+    const gone = await declare('Run-once');
+    await M.deleteAgentTickerTemplate({}, { id: gone.id, expectedRevision: 1 }, ctx);
+    expect(await declare('RUN-ONCE')).toMatchObject({ name: 'RUN-ONCE' });
   });
 
   it('rename: a name with _ or % clashes only with the same name, ignoring case', async () => {
@@ -89,6 +99,11 @@ describe('#2024 template CRUD', () => {
     // A template renamed to its own name in another case is not a clash with itself.
     const self = await M.updateAgentTickerTemplate({}, { id: other.id, expectedRevision: 2, input: { name: 'RUN_ONCE' } }, ctx);
     expect(self.name).toBe('RUN_ONCE');
+    // The wildcard goes in the NEW name here too: with Pctx live, ILIKE 'Pct%' matched it and refused this rename.
+    await declare('Pctx');
+    const pct = await declare('Plain');
+    const toPct = await M.updateAgentTickerTemplate({}, { id: pct.id, expectedRevision: 1, input: { name: 'Pct%' } }, ctx);
+    expect(toPct.name).toBe('Pct%');
   });
 
   it('update: omitted fields preserved, revision increments, a stale revision refuses and writes nothing', async () => {

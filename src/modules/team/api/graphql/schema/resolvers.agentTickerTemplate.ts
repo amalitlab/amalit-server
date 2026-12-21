@@ -118,13 +118,14 @@ export const isNameClash = (e: unknown): boolean =>
  * in the name as wildcards and would refuse `Run_once` beside `Run-once`. `exceptId` leaves a template's own row out on rename.
  */
 async function liveTemplateNameTaken(tx: Prisma.TransactionClient, agentId: string, name: string, exceptId?: string): Promise<boolean> {
+  const notSelf = exceptId ? Prisma.sql`AND id <> ${exceptId}` : Prisma.empty;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT id FROM agent_ticker_templates
-    WHERE agent_id = ${agentId} AND deleted_at IS NULL AND lower(name) = lower(${name})
-      AND (${exceptId ?? null}::text IS NULL OR id <> ${exceptId ?? null}::text)
+    WHERE agent_id = ${agentId} AND deleted_at IS NULL AND lower(name) = lower(${name}) ${notSelf}
     LIMIT 1`;
   return rows.length > 0;
 }
+
 const nameTaken = (name: string): GraphQLError =>
   taskError('TICKER_TEMPLATE_NAME_TAKEN', `This Agent already has a ticker template named "${name}" (names ignore case).`, { name });
 
