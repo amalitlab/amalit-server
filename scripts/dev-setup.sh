@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync a local Hadron DB to the current schema WITHOUT wiping data.
+# Sync a local Amalit DB to the current schema WITHOUT wiping data.
 #
 # This is the dev-DB analogue of the `db:test-setup` script: it applies the
 # schema with `prisma db push`, then runs post-push.sql to (re)create the

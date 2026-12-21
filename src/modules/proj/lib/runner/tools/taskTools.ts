@@ -16,7 +16,7 @@ const PARTY = {
   properties: { worker: { type: 'string' }, user: { type: 'string' } },
 };
 
-export const hadronTaskCreate: RunToolDef = {
+export const amalitTaskCreate: RunToolDef = {
   name: 'hadron_task_create',
   description:
     'Create a root task in this run\'s own App, attributed to this run. Name the owner (a worker of the App or a ' +
@@ -60,4 +60,4 @@ export const hadronTaskCreate: RunToolDef = {
   },
 };
 
-export const TASK_TOOLS: readonly RunToolDef[] = [hadronTaskCreate];
+export const TASK_TOOLS: readonly RunToolDef[] = [amalitTaskCreate];

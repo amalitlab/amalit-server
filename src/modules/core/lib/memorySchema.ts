@@ -2,7 +2,7 @@
  * Memory property schema (#725 — structured storage, PR B).
  *
  * A per-memory, opt-in declaration of the collections (object types) a memory
- * holds and the typed fields each carries — the schema half of "Hadron as a
+ * holds and the typed fields each carries — the schema half of "Amalit as a
  * very simple document store". Stored on `Memory.schema` (a dedicated JSONB
  * column) and authored via GraphQL/portal (`updateMemory`). This module owns the
  * SHAPE contract + a well-formedness validator so a garbage schema can't be

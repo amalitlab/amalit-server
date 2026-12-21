@@ -21,7 +21,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { isSerializationFailure } from '../../../proj/lib/agentTasks/stall.js';
+import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 
 export const STALE_SWEEP_EVENT_TYPE = 'alarm.stale-sweep';
 /** A host's sweep is stale when the server last recorded a run for it this long ago (the server's clock, never the host's). */

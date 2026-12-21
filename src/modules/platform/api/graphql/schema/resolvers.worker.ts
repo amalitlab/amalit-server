@@ -52,10 +52,9 @@ import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import {
   AgentNotFoundError, WorkerNotFoundError,
-  AmbiguousUserRefError,
   UserNotFoundError,
 } from '../../../../../shared/lib/entityRef/errors.js';
-import { isEmailUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
+import { assertUserRefIsNotEmail, resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { mintMemoryUrnV2 } from '../../../../core/lib/mintMemoryUrnV2.js';
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { lintWorkerFields, pageLintWarnings } from '../../../lib/bootPromptLint.js';
@@ -95,7 +94,7 @@ import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
 import { withAuthorizedTx, liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { recordInEffect } from '../../../lib/agentTasks/availabilityRecord.js';
-import { resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { resolveTaskActor, type TaskApp } from './appAccessGate.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../lib/agentTasks/events.js';
@@ -2253,22 +2252,14 @@ export const workerQueries = {
     }: { userRef: string; includeRetired?: boolean | null; limit?: number | null; offset?: number | null },
     ctx: Context,
   ) => {
+    // hadron-internal#117: an email is refused by shape, so this surface never matches one.
+    assertUserRefIsNotEmail(userRef);
     let heldByUserId: string;
     try {
-      heldByUserId = (await resolveUserRefOrEmail(ctx.db, userRef)).id;
+      heldByUserId = (await resolveUserRef(ctx.db, userRef.trim())).id;
     } catch (err) {
-      if (err instanceof UserNotFoundError || err instanceof AmbiguousUserRefError) {
-        return { items: [], total: 0 };
-      }
+      if (err instanceof UserNotFoundError) return { items: [], total: 0 };
       throw err;
-    }
-    // An email is a PERSONAL field (`canSeeUserPersonalFields`: self, a shared
-    // org, or a platform admin). Resolving one for anybody else would let a
-    // caller who can read an App's workers — a direct App member from another
-    // org, or a pure App key — confirm a guessed email by the page coming back
-    // non-empty. For them the email names nobody, like a missing user.
-    if (isEmailUserRef(userRef) && !(await canSeeUserPersonalFields(ctx, heldByUserId))) {
-      return { items: [], total: 0 };
     }
 
     const where: Prisma.WorkerWhereInput = {

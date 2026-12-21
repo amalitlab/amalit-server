@@ -1,6 +1,6 @@
 /**
  * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, written when the response closes, with
- * a warning above `HADRON_SLOW_REQUEST_MS`.
+ * a warning above `AMALIT_SLOW_REQUEST_MS`.
  *
  * The fields are a closed list (the issue's "Fields, exhaustive"): surface, name, operation type, caller kind, session,
  * outcome, HTTP status, duration, `db_ops`, `db_ms`, `db_rows` and the server-minted request id, plus the fields every
@@ -12,27 +12,29 @@
  * Writing the line never changes the response: it runs after the response has closed, and a logger that throws is
  * caught here and dropped.
  */
+import { readRenamedEnv } from '../renamedEnv.js';
 import { performance } from 'node:perf_hooks';
 import type { NextFunction, Request, Response } from 'express';
 import { log } from '../log/index.js';
 import { currentRequestId } from '../requestContext.js';
+import { emitRequestSpans, type RequestLineRecord } from './spans.js';
 import { newWorkScope, runInWorkScope, type WorkScope, type WorkSurface } from './workScope.js';
 
-/** The default of `HADRON_SLOW_REQUEST_MS`. */
+/** The default of `AMALIT_SLOW_REQUEST_MS`. */
 export const DEFAULT_SLOW_REQUEST_MS = 2000;
 
 let slowThreshold: number | null = null;
 
 /**
- * `HADRON_SLOW_REQUEST_MS`: a plain integer from 1 to 3,600,000 milliseconds; unset or empty is 2000. Anything else
+ * `AMALIT_SLOW_REQUEST_MS`: a plain integer from 1 to 3,600,000 milliseconds; unset or empty is 2000. Anything else
  * throws, without echoing the value, and the server reads it at boot, so a malformed value refuses boot.
  */
 export function readSlowRequestMs(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.HADRON_SLOW_REQUEST_MS?.trim();
+  const raw = readRenamedEnv('SLOW_REQUEST_MS', env)?.trim();
   if (!raw) return DEFAULT_SLOW_REQUEST_MS;
   const value = /^[0-9]{1,7}$/.test(raw) ? Number(raw) : NaN;
   if (!(value >= 1 && value <= 3_600_000)) {
-    throw new Error('HADRON_SLOW_REQUEST_MS must be a whole number of milliseconds from 1 to 3600000 (the value set is not shown).');
+    throw new Error('AMALIT_SLOW_REQUEST_MS must be a whole number of milliseconds from 1 to 3600000 (the value set is not shown).');
   }
   return value;
 }
@@ -62,6 +64,14 @@ export interface ClosedResponse {
  * request.
  */
 export function requestLineFields(scope: WorkScope, response: ClosedResponse, requestId: string | null, now = performance.now()): Array<Record<string, unknown>> {
+  return requestLineRecords(scope, response, requestId, now).map((record) => record.fields);
+}
+
+/**
+ * #7099: the same lines as {@link requestLineFields}, each with the window of the work it describes (in
+ * `performance.now()` milliseconds), so a span made from a line covers exactly what the line does.
+ */
+export function requestLineRecords(scope: WorkScope, response: ClosedResponse, requestId: string | null, now = performance.now()): RequestLineRecord[] {
   const requestMs = now - scope.startedAt;
   const fallbackOutcome = !response.writableFinished ? 'CLIENT_CLOSED' : response.statusCode >= 400 ? `HTTP_${response.statusCode}` : 'ok';
   // A call that finished `ok` inside a response that failed as a whole (a 5xx after the call, a client that left) says
@@ -74,42 +84,53 @@ export function requestLineFields(scope: WorkScope, response: ClosedResponse, re
     if ((work.outcome ?? 'ok') === 'ok' && fallbackOutcome !== 'ok') return fallbackOutcome;
     return work.outcome ?? 'ok';
   };
-  const line = (work: WorkScope, counts: WorkScope, durationMs: number): Record<string, unknown> => ({
-    event: 'request',
-    surface: scope.surface,
-    name: work.name ?? scope.name ?? 'unresolved',
-    op_type: work.operationType ?? scope.operationType ?? null,
-    caller: work.callerKind ?? scope.callerKind ?? 'unresolved',
-    session: work.session ?? scope.session ?? 'none',
-    outcome: outcomeOf(work),
-    status: response.statusCode,
-    duration_ms: round(durationMs),
-    db_ops: counts.dbOps,
-    db_ms: round(counts.dbMs),
-    db_rows: counts.dbRows,
-    requestId,
+  const line = (work: WorkScope, counts: WorkScope, startedAt: number, durationMs: number): RequestLineRecord => ({
+    fields: {
+      event: 'request',
+      surface: scope.surface,
+      name: work.name ?? scope.name ?? 'unresolved',
+      op_type: work.operationType ?? scope.operationType ?? null,
+      caller: work.callerKind ?? scope.callerKind ?? 'unresolved',
+      session: work.session ?? scope.session ?? 'none',
+      outcome: outcomeOf(work),
+      status: response.statusCode,
+      duration_ms: round(durationMs),
+      db_ops: counts.dbOps,
+      db_ms: round(counts.dbMs),
+      db_rows: counts.dbRows,
+      requestId,
+    },
+    startedAt,
+    endedAt: startedAt + durationMs,
   });
   if (scope.children.length === 1) {
     const only = scope.children[0];
-    return [line(only, scope, requestMs)];
+    return [line(only, scope, scope.startedAt, requestMs)];
   }
   if (scope.children.length > 1) {
-    return scope.children.map((child) => line(child, child, child.durationMs ?? now - child.startedAt));
+    return scope.children.map((child) => line(child, child, child.startedAt, child.durationMs ?? now - child.startedAt));
   }
-  return [line(scope, scope, requestMs)];
+  return [line(scope, scope, scope.startedAt, requestMs)];
 }
 
-/** Write the lines of a closed request. Never throws. */
+/** Write the lines of a closed request, then hand them to telemetry (#7099) when it is on. Never throws. */
 export function writeRequestLines(scope: WorkScope, response: ClosedResponse, requestId: string | null): void {
+  let records: RequestLineRecord[];
+  try {
+    records = requestLineRecords(scope, response, requestId);
+  } catch {
+    return;
+  }
   try {
     const threshold = slowRequestMs();
-    for (const fields of requestLineFields(scope, response, requestId)) {
+    for (const { fields } of records) {
       if ((fields.duration_ms as number) > threshold) log.warn({ ...fields, slow: true });
       else log.info(fields);
     }
   } catch {
     // The line is an observation of a request that has already been answered; a failing logger loses the line only.
   }
+  emitRequestSpans(records);
 }
 
 const RESPONSE_SCOPE = Symbol('hadron.requestWorkScope');

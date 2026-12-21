@@ -441,13 +441,13 @@ describe('the wake-budget notice is posted by the platform, key-only reads inclu
     await due(keyCtx(key, app.id));
     const [n] = await systemOnes();
     const data = n!.data as Record<string, unknown>;
-    expect(data).toMatchObject({ authorSystem: true, authorName: 'Hadron (platform)' });
+    expect(data).toMatchObject({ authorSystem: true, authorName: 'Amalit (platform)' });
     for (const k of ['authorUserId', 'authorWorkerId', 'sessionId', 'authorAppId', 'mentions', 'broadcastWakes', 'managerPost']) expect(data[k]).toBeUndefined();
     expect(n!.createdBy).toBeNull();
     // As a reader sees it.
     const page = await Q.teamChatMessages({}, { appRef: app.id }, userCtx(holder.id));
     const shown = page.items.find((m: any) => m.authorSystem);
-    expect(shown).toMatchObject({ authorSystem: true, authorUserId: null, authorWorkerId: null, authorName: 'Hadron (platform)', mentions: [] });
+    expect(shown).toMatchObject({ authorSystem: true, authorUserId: null, authorWorkerId: null, authorName: 'Amalit (platform)', mentions: [] });
     expect(page.items.filter((m: any) => !m.authorSystem).every((m: any) => m.authorSystem === false)).toBe(true);
   });
 

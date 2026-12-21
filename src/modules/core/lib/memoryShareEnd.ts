@@ -33,6 +33,29 @@ export async function findLiveMemoryShare(
   return rows[0] ?? null;
 }
 
+/**
+ * #6958: a grantee's live shares, read for a batch in one statement, with the end time judged in it as
+ * {@link findLiveMemoryShare} judges one: memory id to role. With `memoryIds`, only those memories; without, every live
+ * personal memory shared with the grantee (the candidates of a share listing). An ended share is left out here, so a batch
+ * that passes this map on admits exactly what a point read of each share admits.
+ */
+export async function findLiveMemoryShares(
+  db: Db,
+  granteeId: string,
+  memoryIds?: readonly string[],
+): Promise<Map<string, MemoryShareRole>> {
+  if (memoryIds !== undefined && memoryIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<Array<{ memory_id: string; role: MemoryShareRole }>>(memoryIds !== undefined
+    ? Prisma.sql`
+      SELECT memory_id, role FROM memory_shares
+      WHERE grantee_id = ${granteeId} AND memory_id IN (${Prisma.join(memoryIds)}) AND (ends_at IS NULL OR ends_at > ${DB_NOW})`
+    : Prisma.sql`
+      SELECT s.memory_id, s.role FROM memory_shares s JOIN memories m ON m.id = s.memory_id
+      WHERE s.grantee_id = ${granteeId} AND m.class = 'personal' AND m.deleted_at IS NULL
+        AND (s.ends_at IS NULL OR s.ends_at > ${DB_NOW})`);
+  return new Map(rows.map((r) => [r.memory_id, r.role]));
+}
+
 /** The database's current instant, as the naive UTC `Date` a timestamp(3) column compares against. */
 export async function databaseNow(db: Db): Promise<Date> {
   const rows = await db.$queryRaw<Array<{ now: Date }>>(Prisma.sql`SELECT ${DB_NOW} AS now`);

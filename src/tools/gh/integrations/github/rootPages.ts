@@ -112,7 +112,7 @@ export function ownerRepoOfSource(gitUrl: string): string {
  * `.hadron/README.md`) exists, its front matter does not carry `node`'s id, `node` did not come from this repository, and the
  * file does not name a page of this memory that has since been soft-deleted (its own mirror), and is not the unedited
  * manifest the push wrote itself. The sync's refusal ("Git root README slug is occupied by an API
- * node") asks the same question in the other direction, so the two cannot disagree. An unedited manifest is Hadron's own
+ * node") asks the same question in the other direction, so the two cannot disagree. An unedited manifest is Amalit's own
  * file and may be replaced; one edited in the repository is the repository's page. Known limit: a manifest whose memory
  * name, description or tags changed since the push no longer equals what the push would write, so it reads as edited.
  */

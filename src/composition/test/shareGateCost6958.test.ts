@@ -1,0 +1,179 @@
+/**
+ * #6958 items 1 and 2 (the follow-ups of #6352's MCP share arm; cor:acl:010:01, cor:acl:010:02, cor:dmo:060:08): what the
+ * MCP share gates cost, pinned by what they send, and that batching them changes no answer.
+ *
+ * - `hadron_list_memories` gives each share its level in one batch: the share rows and the grantee's memberships are read
+ *   once, so the call costs the same at any number of shares (it asked the write gate once per share).
+ * - `getAccessibleMemoryIds` (a person's and a platform admin's) and `readableSharedMemoryIds` read the caller's share rows
+ *   once per call and pass them on (they read them, then read them again in the batch gate, then once more per share).
+ * - The answers are the point gates' answers, an ended share included: it is read with the others and admits nobody.
+ * - `hadron_run_task`'s memory discovery judges a platform admin's accessible set once (it judged it again in a second batch).
+ *
+ * The world grows in equal units: each unit is an owner with a free-standing personal memory shared `writer`, an
+ * org-owned one shared `reader`, one whose `writer` share has ended, and one whose grantee left the organization. Each
+ * cost is measured at one unit count and again at twice it. Statements are counted on a logged client for the library
+ * calls (QueryCount3638) and as Prisma operations in a work scope for the MCP tool (#7097), which runs on the shared client.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import { PrismaClient } from '../../generated/prisma/index.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
+import { QueryCount3638 } from '../../shared/test/diagnostics/queryCount3638.js';
+import {
+  canReadMemory, canWriteToMemory, getAccessibleMemoryIds, readableSharedMemoryIds,
+} from '../../modules/core/mcp/access-control.js';
+import { createTestableMcpServer } from '../mcp/server.js';
+
+const UNITS = 3;
+const loggedClient = () => new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
+let logged: ReturnType<typeof loggedClient>;
+const counter = new QueryCount3638();
+const sqlSeen: string[] = [];
+
+let orgId: string;
+let grantee: string, adminGrantee: string;
+let units = 0;
+type Mem = { id: string; urn: string };
+const writers: Mem[] = [], readers: Mem[] = [], ended: Mem[] = [], departed: Mem[] = [];
+
+const signIn = (userId: string, roles: string[] = []): AuthContext =>
+  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles }) as AuthContext;
+
+async function grow(): Promise<void> {
+  const u = units++;
+  const owner = (await db.user.create({ data: { handle: `owner6958-${u}` } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: owner, role: 'CONTRIBUTOR' } });
+  const leaver = (await db.user.create({ data: { handle: `leaver6958-${u}` } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: leaver, role: 'READER', deletedAt: new Date() } });
+  const personal = (name: string, org: boolean): Promise<Mem> => db.memory.create({
+    data: { id: generateId(), urn: `org6958.example:${name}-${u}`, name, class: 'personal', userId: owner, ...(org ? { organizationId: orgId } : { ownerUserId: owner }) },
+    select: { id: true, urn: true },
+  });
+  const w = await personal('w', false), r = await personal('r', true), e = await personal('e', false), d = await personal('d', true);
+  writers.push(w); readers.push(r); ended.push(e); departed.push(d);
+  for (const who of [grantee, adminGrantee]) {
+    await db.memoryShare.create({ data: { memoryId: w.id, granteeId: who, grantorId: owner, role: 'writer' } });
+    await db.memoryShare.create({ data: { memoryId: r.id, granteeId: who, grantorId: owner, role: 'reader' } });
+    await db.memoryShare.create({ data: { memoryId: e.id, granteeId: who, grantorId: owner, role: 'writer', endsAt: new Date(Date.now() - 60_000) } });
+  }
+  await db.memoryShare.create({ data: { memoryId: d.id, granteeId: leaver, grantorId: owner, role: 'writer' } });
+}
+
+/** The statements `f` sends through the logged client, warm (a first call fills any cache), and how many touch the shares. */
+async function sent(f: () => Promise<unknown>): Promise<{ all: number; shares: number }> {
+  await f();
+  sqlSeen.length = 0;
+  counter.begin();
+  await f();
+  return { all: counter.end().sqlCount, shares: sqlSeen.filter((q) => /memory_shares/.test(q)).length };
+}
+
+/** The Prisma operations one MCP tool call sends, counted in a work scope as the request line counts them. */
+async function toolOps(auth: AuthContext, tool: string, args: Record<string, unknown>): Promise<number> {
+  const mcp = createTestableMcpServer(auth);
+  await mcp.callToolText(tool, args);
+  const scope = newWorkScope('mcp');
+  await runInWorkScope(scope, () => mcp.callToolText(tool, args));
+  return scope.dbOps;
+}
+
+async function costs() {
+  const person = signIn(grantee), admin = signIn(adminGrantee, ['ADMIN']);
+  return {
+    listMemories: await toolOps(person, 'hadron_list_memories', {}),
+    adminListMemories: await toolOps(admin, 'hadron_list_memories', {}),
+    accessible: await sent(() => getAccessibleMemoryIds(logged as never, person)),
+    adminAccessible: await sent(() => getAccessibleMemoryIds(logged as never, admin)),
+    shared: await sent(() => readableSharedMemoryIds(logged as never, person)),
+  };
+}
+
+/** Each shared memory's level as the point gates give it: what the batch must give too. */
+async function pointLevels(auth: AuthContext): Promise<Map<string, string>> {
+  const levels = new Map<string, string>();
+  for (const m of [...writers, ...readers, ...ended, ...departed]) {
+    if (!(await canReadMemory(db, auth, m.id))) continue;
+    levels.set(m.urn, (await canWriteToMemory(db, auth, m.id)) ? 'read-write' : 'read-only');
+  }
+  return levels;
+}
+
+function listedLevels(text: string): Map<string, string> {
+  const levels = new Map<string, string>();
+  for (const m of [...writers, ...readers, ...ended, ...departed]) {
+    const line = text.split('\n').find((l) => l.includes(`${m.urn}**`));
+    if (line) levels.set(m.urn, line.includes('read-write') ? 'read-write' : 'read-only');
+  }
+  return levels;
+}
+
+beforeAll(async () => {
+  await cleanDb(db);
+  logged = loggedClient();
+  logged.$on('query', (e) => { counter.record(e.query); sqlSeen.push(e.query); });
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org6958.example' } })).id;
+  grantee = (await db.user.create({ data: { handle: 'grantee6958' } })).id;
+  adminGrantee = (await db.user.create({ data: { handle: 'admin6958', roles: ['ADMIN'] as never } })).id;
+  for (const who of [grantee, adminGrantee]) await db.orgMember.create({ data: { organizationId: orgId, userId: who, role: 'READER' } });
+}, 600_000);
+
+describe('#6958 the MCP share gates read the shares once and cost the same at any number of shares', () => {
+  it('hadron_list_memories, getAccessibleMemoryIds and readableSharedMemoryIds', async () => {
+    for (let i = 0; i < UNITS; i++) await grow();
+    const small = await costs();
+    for (let i = 0; i < UNITS; i++) await grow();
+    const large = await costs();
+    const why = JSON.stringify({ small, large });
+    expect(large.listMemories, why).toBe(small.listMemories);
+    expect(large.adminListMemories, why).toBe(small.adminListMemories);
+    expect(large.accessible, why).toEqual(small.accessible);
+    expect(large.adminAccessible, why).toEqual(small.adminAccessible);
+    expect(large.shared, why).toEqual(small.shared);
+    // The caller's share rows are read once per call, and passed on.
+    expect(large.accessible.shares, why).toBe(1);
+    expect(large.adminAccessible.shares, why).toBe(1);
+    expect(large.shared.shares, why).toBe(1);
+    await logged.$disconnect();
+  }, 600_000);
+
+  it('a platform admin\'s hadron_run_task discovery gates the accessible set once', async () => {
+    expect(writers.length, 'the world is grown by the first case').toBe(2 * UNITS);
+    const admin = signIn(adminGrantee, ['ADMIN']);
+    const scoped = async (f: () => Promise<unknown>) => {
+      await f();
+      const scope = newWorkScope('mcp');
+      await runInWorkScope(scope, f);
+      return scope.dbOps;
+    };
+    const mcp = createTestableMcpServer(admin);
+    const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
+    expect(await mcp.callToolText('hadron_run_task', hint)).toContain('No memory matches');
+    const discovery = await scoped(() => mcp.callToolText('hadron_run_task', hint));
+    const accessible = await scoped(() => getAccessibleMemoryIds(db, admin));
+    // Beyond the accessible set: its rows' names and the admin's own personal and private rows, two loads, no second gate.
+    expect(discovery - accessible, JSON.stringify({ discovery, accessible })).toBe(2);
+  }, 120_000);
+
+  it.each([['a person', false], ['a platform admin', true]] as const)(
+    'for %s, the batch gives the ids and levels the point gates give, an ended share and a departed grantee left out',
+    async (_who, isAdmin) => {
+      const auth = isAdmin ? signIn(adminGrantee, ['ADMIN']) : signIn(grantee);
+      expect(writers.length, 'the world is grown by the case above').toBe(2 * UNITS);
+      const expected = await pointLevels(auth);
+      // The point gates themselves: writer shares write, reader shares read, an ended share admits nothing.
+      for (const m of writers) expect(expected.get(m.urn), m.urn).toBe('read-write');
+      for (const m of readers) expect(expected.get(m.urn), m.urn).toBe('read-only');
+      for (const m of [...ended, ...departed]) expect(expected.has(m.urn), m.urn).toBe(false);
+      const listed = await createTestableMcpServer(auth).callToolText('hadron_list_memories', {});
+      expect(listedLevels(listed)).toEqual(expected);
+      const byId = new Map([...writers, ...readers, ...ended, ...departed].map((m) => [m.id, m.urn]));
+      const accessible = (await getAccessibleMemoryIds(db, auth)).filter((id) => byId.has(id)).map((id) => byId.get(id)).sort();
+      expect(accessible).toEqual([...expected.keys()].sort());
+      const shared = (await readableSharedMemoryIds(db, auth)).map((id) => byId.get(id)).sort();
+      expect(shared).toEqual([...expected.keys()].sort());
+    }, 120_000,
+  );
+});

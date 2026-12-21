@@ -1,4 +1,4 @@
-/** #1630 synthetic experiment. No Hadron auth, DB, routes or durable credentials. */
+/** #1630 synthetic experiment. No Amalit auth, DB, routes or durable credentials. */
 import { createServer } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -95,7 +95,7 @@ export async function startSpike({ port = 0, expectedOrigin, rpID = 'localhost',
         if (registration && (session.credential || session.registering)) return json(res,400,{code:'ALREADY_REGISTERED'});
         if (!registration && !session.credential) return json(res, 400, { code: 'REGISTER_FIRST' });
         const options = registration
-          ? await generateRegistrationOptions({ rpName: 'Hadron synthetic AL spike', rpID, userName: `synthetic-retention-user-${session.pickerTag}`, userDisplayName: `AL ${session.pickerTag}`,
+          ? await generateRegistrationOptions({ rpName: 'Amalit synthetic AL spike', rpID, userName: `synthetic-retention-user-${session.pickerTag}`, userDisplayName: `AL ${session.pickerTag}`,
             userID: session.userHandle, attestationType: 'none', timeout: browserTimeoutMs,
             authenticatorSelection: { residentKey: 'required', userVerification: 'required' } })
           : await generateAuthenticationOptions({ rpID, challenge: Buffer.from(example.challengeHex, 'hex'), timeout: browserTimeoutMs,

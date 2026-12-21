@@ -2,7 +2,7 @@
 
 A role's boot prompt is 2,250 to 8,541 words today, mostly general policy, and every fresh run pays for it. This is a reference prompt of at most 1,200 words: a role page plus one shared core. It names procedures by their trigger and pastes none.
 
-It is a draft. Nothing here is served, and this PR changes no server code. A boot prompt is a Hadron node. When this was written a worker session could not edit, compile or approve one, so putting it in service was a manager's step, listed below, and the drafts are plain nodes for that reason. Since #5453 (Ask 5) a worker session edits a source and a rule and compiles where its holder may write the memory; it still approves nothing (`src/lib/bootPromptApproval.ts`), so the approval below is still a manager's.
+It is a draft. Nothing here is served, and this PR changes no server code. A boot prompt is an Amalit node. When this was written a worker session could not edit, compile or approve one, so putting it in service was a manager's step, listed below, and the drafts are plain nodes for that reason. Since #5453 (Ask 5) a worker session edits a source and a rule and compiles where its holder may write the memory; it still approves nothing (`src/lib/bootPromptApproval.ts`), so the approval below is still a manager's.
 
 ## The prompt
 

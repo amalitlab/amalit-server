@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { verifyJwt, type HadronJwtPayload } from './jwt.js';
+import { verifyJwt, type AmalitJwtPayload } from './jwt.js';
 
 /**
  * #1897 / R66 — the revocable sign-in root.
@@ -45,14 +45,14 @@ export async function createSignIn(
 }
 
 /**
- * Verify a Hadron JWT AND consult the database for its sign-in.
+ * Verify an Amalit JWT AND consult the database for its sign-in.
  *
  * A token without `sid` is a pre-cutover or identity-provider token and keeps the old contract
  * (S6, S11). A token WITH `sid` must name a live sign-in of the same owner: a crypto-valid sid
  * naming an absent row is invalid, never classed legacy. Every authentication call site uses this;
  * the bare `verifyJwt` is reserved for it (pinned by a static inventory in signIn.test.ts).
  */
-export async function verifyAuthenticatedJwt(token: string, db: Db): Promise<HadronJwtPayload> {
+export async function verifyAuthenticatedJwt(token: string, db: Db): Promise<AmalitJwtPayload> {
   const payload = await verifyJwt(token);
   if (payload.sid === undefined) return payload;
   if (typeof payload.sid !== 'string' || !payload.sid) throw new SignInNotLive();

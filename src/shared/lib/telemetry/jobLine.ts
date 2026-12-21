@@ -1,6 +1,6 @@
 /**
  * hadron-server#7098 — one `job.pass` log line per pass of a background job, with its steps, so the log alone names the
- * slowest step of a pass and its database work; and the `HADRON_LOG_DETAIL` switch, which adds one `db.op` line per
+ * slowest step of a pass and its database work; and the `AMALIT_LOG_DETAIL` switch, which adds one `db.op` line per
  * database operation.
  *
  * A pass runs in a root work scope of surface `job` ({@link runJobPass}); each step of it in a child scope
@@ -12,9 +12,11 @@
  * Writing a line never changes what the job does: the line is written after the pass, a logger that throws is caught
  * and dropped, and a step's result and error pass through unchanged.
  */
+import { readRenamedEnv } from '../renamedEnv.js';
 import { performance } from 'node:perf_hooks';
 import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
+import { emitJobSpans } from './spans.js';
 import { currentWorkScope, nameWork, newWorkScope, runInChildWorkScope, runInWorkScope, setWorkOutcome, type WorkScope } from './workScope.js';
 
 const round = (ms: number) => Math.round(ms * 10) / 10;
@@ -53,7 +55,7 @@ export function jobPassLineFields(scope: WorkScope, now = performance.now()): Re
 
 /**
  * Run one pass of the job `job` (a constant of the job's code) and write its `job.pass` line when it ends, whether it
- * returned or threw. The pass's result or error is returned or thrown unchanged.
+ * returned or threw, and hand it to telemetry (#7099). The pass's result or error is returned or thrown unchanged.
  */
 export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): Promise<T> {
   const scope = newWorkScope('job');
@@ -64,11 +66,16 @@ export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): 
     scope.outcome = errorOutcome(err);
     throw err;
   } finally {
+    const endedAt = performance.now();
+    let fields: Record<string, unknown> | null = null;
     try {
-      log.info(jobPassLineFields(scope));
+      fields = jobPassLineFields(scope, endedAt);
+      log.info(fields);
     } catch {
       // The line observes a pass that has already run; a failing logger loses the line only.
     }
+    // #7099: the pass's spans, when telemetry is on (a single null check when it is off; a failing sink is dropped).
+    if (fields !== null) emitJobSpans(scope, fields, endedAt);
   }
 }
 
@@ -98,18 +105,18 @@ export async function jobStep<T>(step: string, fn: () => T | PromiseLike<T>): Pr
   });
 }
 
-/** What `HADRON_LOG_DETAIL` asks for: nothing more (`off`), or one line per database operation (`statements`). */
+/** What `AMALIT_LOG_DETAIL` asks for: nothing more (`off`), or one line per database operation (`statements`). */
 export type LogDetail = 'off' | 'statements';
 
 /**
- * `HADRON_LOG_DETAIL`: unset or empty is `off`; `statements` (case ignored) adds the `db.op` lines. Anything else throws,
+ * `AMALIT_LOG_DETAIL`: unset or empty is `off`; `statements` (case ignored) adds the `db.op` lines. Anything else throws,
  * without echoing the value; the server reads it at boot, so a malformed value refuses boot.
  */
 export function readLogDetail(env: NodeJS.ProcessEnv = process.env): LogDetail {
-  const raw = env.HADRON_LOG_DETAIL?.trim().toLowerCase();
+  const raw = readRenamedEnv('LOG_DETAIL', env)?.trim().toLowerCase();
   if (!raw || raw === 'off') return 'off';
   if (raw === 'statements') return 'statements';
-  throw new Error('HADRON_LOG_DETAIL must be unset, "off" or "statements" (the value set is not shown).');
+  throw new Error('AMALIT_LOG_DETAIL must be unset, "off" or "statements" (the value set is not shown).');
 }
 
 let detail: LogDetail | null = null;
@@ -138,7 +145,7 @@ export function statementLinesOn(): boolean {
   } catch {
     detailUnreadable = true;
     try {
-      log.warn({ event: 'log.detail_invalid' }, 'HADRON_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
+      log.warn({ event: 'log.detail_invalid' }, 'AMALIT_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
     } catch {
       // A failing logger loses the warning only.
     }

@@ -17,6 +17,9 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import type { EmbeddingClient } from '../../../../core/lib/embedding/index.js';
 import { resetEmbeddingClientForTests, setEmbeddingClientForTests } from '../../../../core/lib/embedding/index.js';
 import { CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES } from '../../../lib/chatRetrieval.js';
+import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
+import { encryptNodeFieldsWithKey } from '../../../../core/lib/nodeCrypto.js';
+import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const typeDefsText = typeof typeDefs === 'string' ? typeDefs : JSON.stringify(typeDefs);
@@ -26,6 +29,9 @@ interface TurnCall { system: string; messages: Array<{ role: string; content: st
 let turnCalls: TurnCall[] = [];
 let events: string[] = [];
 let restore: Array<() => void> = [];
+/** The arguments of the one search the last turn ran, and how many searches ran: spied in the beforeEach below. */
+let lastSearchArgs: Any = null;
+let searchCount = 0;
 
 function fakeTurn(reply = 'ok') {
   const prev = chatTurnDeps.generateTurn;
@@ -71,6 +77,8 @@ beforeEach(async () => {
   turnCalls = [];
   events = [];
   restore = [];
+  searchCount = 0;
+  lastSearchArgs = null;
   await cleanDb(db);
   org = await db.organization.create({ data: { id: generateId(), name: 'org-3951', urn: 'org-3951' } });
   otherOrg = await db.organization.create({ data: { id: generateId(), name: 'other-3951', urn: 'other-3951' } });
@@ -89,6 +97,15 @@ beforeEach(async () => {
     data: { name: 'default', appId: app.id, provider: 'openai', model: 'gpt-x', apiKeyEncrypted: encryptToken('sk-3951-secret'), apiKeyPreview: 'sk-…' },
   });
   await serveEveryAgent(db);
+  // Every turn's search goes through this spy; it runs the real search and records what it was asked.
+  const real = nodeQueries.findNodes;
+  nodeQueries.findNodes = (async (parent: unknown, args: Any, ctx: Context) => {
+    searchCount++;
+    events.push('search');
+    lastSearchArgs = args;
+    return real(parent, args, ctx);
+  }) as typeof real;
+  restore.push(() => { nodeQueries.findNodes = real; });
 });
 
 afterEach(() => {
@@ -186,7 +203,6 @@ describe('#3951 home plus marked, searched once', () => {
 });
 
 /** The memoryRefs of the one search the last turn ran. */
-let lastSearchArgs: Any = null;
 function spySearchedRefs(): string[] { return lastSearchArgs?.filter?.memoryRefs ?? []; }
 
 describe('#3951 one search per turn, before the model call', () => {
@@ -214,20 +230,6 @@ describe('#3951 one search per turn, before the model call', () => {
     expect(r?.code).toBe('BAD_USER_INPUT');
     expect(await db.node.count({ where: { deletedAt: null } })).toBe(before);
   });
-});
-
-let searchCount = 0;
-beforeEach(() => {
-  searchCount = 0;
-  lastSearchArgs = null;
-  const real = nodeQueries.findNodes;
-  nodeQueries.findNodes = (async (parent: unknown, args: Any, ctx: Context) => {
-    searchCount++;
-    events.push('search');
-    lastSearchArgs = args;
-    return real(parent, args, ctx);
-  }) as typeof real;
-  restore.push(() => { nodeQueries.findNodes = real; });
 });
 
 describe('#3951 the turn\'s own chat is excluded inside the one search', () => {
@@ -338,19 +340,42 @@ describe('#3951 hits: framed, whole nodes, cut never refused, never stored', () 
     expect(turnCalls.at(-1)!.system).not.toContain('axolotl');
   });
 
-  it('hits are whole nodes, cut in rank order to 8 hits, 2,000 characters each and 8,000 in all, never refused', async () => {
+  /** The text of each framed hit in the block, in order: what follows the URN and Title lines, in code points. */
+  const hitTexts = () =>
+    [...context().matchAll(/Title: [^\n]*\n\n([\s\S]*?)\n<<<END_UNTRUSTED_EXTERNAL_CONTENT>>>/g)].map((m) => m[1]!);
+
+  it('each hit is cut to 2,000 characters: twelve 3,000-character nodes fill the 8,000 total with exactly 4 hits (#7385 F8)', async () => {
     fakeTurn();
     const chatId = await startChat(alice.id);
     const home = await homeOf(chatId);
     for (let i = 0; i < 12; i++) await addNode(home.memoryId, `n${i}`, `ibis ${'z'.repeat(3_000)}`);
-    await addNode(home.memoryId, 'short', 'ibis whole short node, every word of it');
     const out = await turn(alice.id, chatId, 'ibis', 'k-t');
     expect(out.state).toBe('APPLIED');
-    expect(out.retrieval.hits).toBeLessThanOrEqual(8);
-    expect(out.retrieval.hits).toBeGreaterThan(0);
-    const texts = context().split('<<<UNTRUSTED_EXTERNAL_CONTENT>>>').slice(1);
-    for (const t of texts) expect((t.match(/z/g) ?? []).length).toBeLessThanOrEqual(2_000);
-    expect((context().match(/z/g) ?? []).length).toBeLessThanOrEqual(8_000);
+    expect(out.retrieval.hits).toBe(4);
+    expect(hitTexts().map((t) => [...t].length)).toEqual([2_000, 2_000, 2_000, 2_000]);
+  });
+
+  it('the total cut is on the sum, in rank order: six 1,500-character nodes give 6 hits, the last cut to what is left (#7385 F8)', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    // Each under the per-hit cut, so only the 8,000 total can cut: 5 x 1,500 = 7,500, then 500 are left for the sixth.
+    for (let i = 0; i < 8; i++) await addNode(home.memoryId, `m${i}`, `ibis ${'y'.repeat(1_495)}`);
+    const out = await turn(alice.id, chatId, 'ibis', 'k-t2');
+    expect(out.state).toBe('APPLIED');
+    expect(out.retrieval.hits).toBe(6);
+    expect(hitTexts().map((t) => [...t].length)).toEqual([1_500, 1_500, 1_500, 1_500, 1_500, 500]);
+  });
+
+  it('a result past the 8 hits is cut in rank order and never refused (#7385 F8)', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    for (let i = 0; i < 12; i++) await addNode(home.memoryId, `s${i}`, `ibis short ${i}`);
+    const out = await turn(alice.id, chatId, 'ibis', 'k-t3');
+    expect(out.state).toBe('APPLIED');
+    expect(out.retrieval.hits).toBe(8);
+    expect(hitTexts()).toHaveLength(8);
   });
 
   it('the retrieved block is written nowhere: not the history, the home memory, the turn row or any node', async () => {
@@ -730,7 +755,7 @@ describe('#3951 blind delta F4 on #7373: a hit from an encrypted memory whose ke
   });
 });
 
-describe('#3951 retrieval names its node types: it does not depend on node search\'s default (Bennett, team chat #193524)', () => {
+describe('#3951 retrieval names its node-type exclusions: it does not depend on node search\'s default (Bennett, team chat #193524)', () => {
   it('record, abstract and free-form nodes are hits; system and chat-message nodes are not', async () => {
     fakeTurn();
     const chatId = await startChat(alice.id);
@@ -750,5 +775,164 @@ describe('#3951 retrieval names its node types: it does not depend on node searc
     expect(out.retrieval.hits).toBe(4);
     // The search names its exclusions itself rather than reading node search's default.
     expect(lastSearchArgs.excludeNodeTypes).toEqual(['system', 'chat-message']);
+  });
+});
+
+describe('#7385 comments stay out of the turn\'s search (blind F1 and local F1 on #7373)', () => {
+  it('a real comment on a matching node is not a hit and changes neither the hits nor the count', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    const target = await addNode(home.memoryId, 'notes:ibex', 'ibex in an info note');
+    const before = await turn(alice.id, chatId, 'ibex', 'k-c0');
+    expect(before.retrieval.hits).toBe(1);
+    expect(context()).toContain('ibex in an info note');
+    // Written as the platform writes one: createComment gives the node its comment_meta, which the database requires.
+    const comment = await M.createComment({}, { targetRef: target.id, body: 'ibex ibex ibex in a comment on the note' }, ctxFor(alice.id)) as Any;
+    const row = await db.node.findFirstOrThrow({ where: { id: comment.id } });
+    expect(row.nodeType).toBe('comment');
+    const after = await turn(alice.id, chatId, 'ibex', 'k-c1');
+    expect(after.retrieval.hits).toBe(before.retrieval.hits);
+    expect(context()).toContain('ibex in an info note');
+    expect(context()).not.toContain('in a comment on the note');
+  });
+});
+
+describe('#7385 findNodes: an explicit nodeType or nodeTypes wins over excludeNodeTypes (local F2 on #7373, cor:api:090:02)', () => {
+  it('a type named in the filter is searched though the exclusion list names it; unnamed, it is left out', async () => {
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await addNode(home.memoryId, 'sys:x', 'ibex in a system node', undefined, 'system');
+    const search = async (filter: Any) => {
+      const found = await nodeQueries.findNodes({}, {
+        query: 'ibex', mode: 'keyword', filter: { memoryRefs: [home.memoryId], ...filter }, limit: 8, offset: 0, expand: 0,
+        excludeNodeTypes: CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES,
+      } as Any, ctxFor(alice.id)) as Any;
+      return found.hits.map((h: Any) => h.node.loc);
+    };
+    expect(await search({})).toEqual([]);
+    expect(await search({ nodeTypes: ['system'] })).toEqual(['sys:x']);
+    expect(await search({ nodeType: 'system' })).toEqual(['sys:x']);
+  });
+});
+
+describe('#7385 security F1 on #7373: only a live item of a live memory is searched', () => {
+  it('a soft-deleted marked item, and a marked item whose memory is soft-deleted, give the turn nothing', async () => {
+    fakeTurn();
+    const gone = await orgKnowledge(org.id, 'gone-item');
+    const dead = await orgKnowledge(org.id, 'dead-memory');
+    const live = await orgKnowledge(org.id, 'live-item');
+    await addNode(gone.id, 'n', 'ibex in the removed item');
+    await addNode(dead.id, 'n', 'ibex in the deleted memory');
+    await addNode(live.id, 'n', 'ibex in the live item');
+    for (const kb of [gone, dead, live]) await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    const chatId = await startChat(alice.id);
+    expect((await turn(alice.id, chatId, 'ibex', 'k-d0')).retrieval.hits).toBe(3);
+    // Soft-deleted with the mark still set: the item is out of the search whatever its column says.
+    await db.agentMemoryItem.updateMany({ where: { agentId: agent.id, memoryId: gone.id }, data: { deletedAt: new Date() } });
+    expect((await db.agentMemoryItem.findFirstOrThrow({ where: { agentId: agent.id, memoryId: gone.id } })).retrieval).toBe(true);
+    await db.memory.update({ where: { id: dead.id }, data: { deletedAt: new Date() } });
+    const out = await turn(alice.id, chatId, 'ibex', 'k-d1');
+    expect(out.retrieval.hits).toBe(1);
+    expect(context()).toContain('ibex in the live item');
+    expect(context()).not.toContain('removed item');
+    expect(context()).not.toContain('deleted memory');
+    expect(spySearchedRefs()).not.toContain(gone.id);
+    expect(spySearchedRefs()).not.toContain(dead.id);
+  });
+});
+
+describe('#7385 security F2 on #7373: neither role nor retrieval is refused after the gate, not before it', () => {
+  it('a caller who may not change the item, or cannot read the memory, gets the answer the same call with a mark gets', async () => {
+    const group = await db.memory.create({
+      data: { id: generateId(), organizationId: org.id, urn: 'org-3951:ops-f2', name: 'ops-f2', class: 'group', visibility: 'GROUP' } as never,
+    });
+    await db.memoryMember.create({ data: { memoryId: group.id, userId: admin.id, role: 'reader' } });
+    await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: group.id, role: 'read-write' } });
+    const outsider = await db.user.create({ data: { githubId: 39515, githubUsername: 'admin3-3951', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: outsider.id, role: 'ADMIN' } });
+    for (const who of [carol, outsider]) {
+      const withMark = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: true }, ctxFor(who.id)));
+      const bare = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id }, ctxFor(who.id)));
+      expect(withMark, who.id).not.toBeNull();
+      expect(bare, who.id).toEqual(withMark);
+      expect(bare?.code, who.id).not.toBe('BAD_USER_INPUT');
+    }
+    expect((await db.agentMemoryItem.findFirstOrThrow({ where: { agentId: agent.id, memoryId: group.id } })).retrieval).toBe(false);
+  });
+});
+
+describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reaches the provider, and a locked refusal leaves nothing behind', () => {
+  /** A marked encrypted memory with one node whose content is real ciphertext and whose title carries the query. */
+  async function sealedMemory() {
+    const kb = await orgKnowledge(org.id, 'sealed-n1');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    const key = generateDataKey();
+    const stored = encryptNodeFieldsWithKey({ content: 'the secret plaintext of the sealed node' }, key).content as string;
+    await addNode(kb.id, 'sealed:manatee', stored);
+    await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
+    return { kb, key, stored };
+  }
+  const unlock = (memoryId: string, key: ReturnType<typeof generateDataKey>) => sessionKeyCache.set('s-7385', memoryId, key);
+  afterEach(() => { sessionKeyCache.evict('s-7385'); });
+
+  it('N1: a key cached after the search, before the refusal check, does not let a still-encrypted hit through', async () => {
+    fakeTurn();
+    const { kb, key, stored } = await sealedMemory();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    // The window: node search ran with no key (so it hands the hit back as stored), then a key arrives.
+    const search = nodeQueries.findNodes;
+    nodeQueries.findNodes = (async (parent: unknown, args: Any, ctx: Context) => {
+      const found = await search(parent, args, ctx);
+      unlock(kb.id, key);
+      return found;
+    }) as typeof search;
+    restore.push(() => { nodeQueries.findNodes = search; });
+    const calls = turnCalls.length;
+    const r = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-n1'));
+    expect(r?.code).toBe('SESSION_EXPIRED');
+    expect(turnCalls).toHaveLength(calls);
+    expect(JSON.stringify(turnCalls)).not.toContain(stored);
+    expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
+  });
+
+  it('N4: with the key cached, the hit arrives as plaintext; with it locked, the refusal gives back the claim and the tokens, and the same key then runs', async () => {
+    fakeTurn();
+    await db.quotaCounter.create({ data: { id: generateId(), scopeKind: 'app', scopeId: app.id, action: 'llm.tokens', window: 'day', used: 0, limit: 1_000_000, resetAt: new Date(Date.now() + 3_600_000) } });
+    const { kb, key, stored } = await sealedMemory();
+    const chatId = await startChat(alice.id);
+    const locked = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-n4'));
+    expect(locked?.code).toBe('SESSION_EXPIRED');
+    expect(turnCalls).toHaveLength(0);
+    const counter = await db.quotaCounter.findFirstOrThrow({ where: { scopeKind: 'app', scopeId: app.id, action: 'llm.tokens' } });
+    expect(counter.used).toBe(0);
+    // The claim was given back: the same key runs a real turn once the memory is unlocked.
+    unlock(kb.id, key);
+    const out = await turn(alice.id, chatId, 'manatee', 'k-n4');
+    expect(out.state).toBe('APPLIED');
+    expect(out.replayed).toBe(false);
+    expect(context()).toContain('the secret plaintext of the sealed node');
+    expect(context()).not.toContain(stored);
+  });
+});
+
+describe('#7385 F13: a malformed excludeSubtrees entry throws, it is not dropped', () => {
+  it('an entry with no loc, an empty loc, no memoryId or no value refuses the search; a well-formed one runs', async () => {
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await addNode(home.memoryId, 'notes:ibex', 'ibex in an info note');
+    await addNode(home.memoryId, `${home.rootLoc}:messages:1-user`, 'ibex in the own chat');
+    const search = (excludeSubtrees: Any) => nodeQueries.findNodes({}, {
+      query: 'ibex', mode: 'keyword', filter: { memoryRefs: [home.memoryId] }, limit: 8, offset: 0, expand: 0, excludeSubtrees,
+    } as Any, ctxFor(alice.id)) as Promise<Any>;
+    const ok = await search([{ memoryId: home.memoryId, loc: home.rootLoc }]);
+    expect(ok.hits.map((h: Any) => h.node.loc)).toEqual(['notes:ibex']);
+    for (const bad of [[{ memoryId: home.memoryId }], [{ memoryId: home.memoryId, loc: '' }], [{ loc: home.rootLoc }], [null], [{ memoryId: home.memoryId, loc: 7 }]]) {
+      const r = await refusal(() => search(bad));
+      expect(r?.message, JSON.stringify(bad)).toContain('excludeSubtrees');
+    }
+    // A well-formed entry beside a malformed one is no cover for it.
+    expect(await refusal(() => search([{ memoryId: home.memoryId, loc: home.rootLoc }, { memoryId: home.memoryId, loc: '' }]))).not.toBeNull();
   });
 });

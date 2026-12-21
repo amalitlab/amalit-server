@@ -1,6 +1,9 @@
 /**
- * #6784 — Query.memoryMembers: the paged member list of a group memory, for exactly the audience of
- * Memory.members (one shared predicate, canListMemoryMembers). Acceptance list of the issue, red first.
+ * #6784 — Query.memoryMembers: the paged member list of a group memory. Its audience is the Memory.members audience
+ * (one shared predicate, canListMemoryMembers); on the member and platform-admin arms it also applies
+ * canReadMemoryRecord, which Memory.members needs no extra call for because its parent record is already gated.
+ * Acceptance list of the issue, red first.
+ * #6901: an ambiguous legacy address is folded through this door's own gate (cor:urn:030:02, cor:api:140:03).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -31,7 +34,7 @@ async function addMember(memoryId: string, userId: string, role = 'reader', crea
   await db.memoryMember.create({ data: { memoryId, userId, role, ...(createdAt ? { createdAt } : {}) } as any });
 }
 const refusal = async (p: Promise<unknown>) => {
-  const e: any = await p.then(() => null, (x) => x);
+  const e: any = await p.then(() => null, (x: unknown) => x as any);
   expect(e?.code).toBe('MEMORY_NOT_FOUND');
   return e;
 };
@@ -187,5 +190,59 @@ describe('memoryMembers (#6784)', () => {
     const user = await (resolvers.MemoryMember as any).user(page.items[0], {}, c);
     expect(await (resolvers.User as any).email(user, {}, c)).toBeNull();
     expect(await (resolvers.User as any).name(user, {}, c)).toBeNull();
+  });
+});
+
+describe('memoryMembers, an ambiguous legacy address (#6901, cor:urn:030:02, cor:api:140:03)', () => {
+  const NONE = 'amb6901:none';
+  const ONE = 'amb6901:one';
+  const MISSING = 'amb6901:missing';
+  const claim = (id: string, legacyUrn: string) => db.memory.update({ where: { id }, data: { legacyUrn } });
+  let elsewhere: { id: string };
+  let outsider: { id: string };
+
+  beforeEach(async () => {
+    elsewhere = await mkOrg('elsewhere-6901');
+    outsider = await mkUser('outsider');
+    await join(elsewhere.id, outsider.id, 'OWNER');
+  });
+
+  it('the caller reads none of the claimants: MEMORY_NOT_FOUND, the same as an unknown address (an Acme ADMIN who is not a member included)', async () => {
+    const a = await mkGroup(elsewhere.id, 'amb-a-6901');
+    const b = await mkGroup(elsewhere.id, 'amb-b-6901');
+    await claim(a.id, NONE);
+    await claim(b.id, NONE);
+    const unknown = await refusal(memoryMembers({ memoryRef: MISSING }, ctx({ userId: adminU.id })));
+    for (const u of [adminU, contribU]) {
+      const e = await refusal(memoryMembers({ memoryRef: NONE }, ctx({ userId: u.id })));
+      expect(e.message.split(NONE).join('<ref>')).toBe(unknown.message.split(MISSING).join('<ref>'));
+    }
+  });
+
+  it('claimants whose only reader is an organization ADMIN who is not a member: the caller reads them by the organization arm, so the ambiguity stands', async () => {
+    const a = await mkGroup(acme.id, 'amb-c-6901');
+    const b = await mkGroup(acme.id, 'amb-d-6901');
+    await claim(a.id, ONE);
+    await claim(b.id, ONE);
+    const e: any = await memoryMembers({ memoryRef: ONE }, ctx({ userId: adminU.id })).then(() => null, (x: unknown) => x as any);
+    expect(e?.message).toMatch(/AMBIGUOUS_LEGACY_URN/);
+    expect(e?.code).not.toBe('MEMORY_NOT_FOUND');
+    // The same address is concealed from an Acme CONTRIBUTOR who is not a member: this door's gate admits nobody there.
+    await refusal(memoryMembers({ memoryRef: ONE }, ctx({ userId: contribU.id })));
+  });
+
+  it('the caller reads one claimant of two (the other in a foreign organization): the ambiguity refusal, no claimant named, no count, never a silent pick', async () => {
+    const mine = await mkGroup(acme.id, 'amb-e-6901');
+    const theirs = await mkGroup(elsewhere.id, 'amb-f-6901');
+    await addMember(mine.id, memberU.id, 'reader');
+    await claim(mine.id, ONE);
+    await claim(theirs.id, ONE);
+    for (const u of [adminU, memberU]) {
+      const e: any = await memoryMembers({ memoryRef: ONE }, ctx({ userId: u.id })).then(() => 'resolved', (x: unknown) => x as any);
+      expect(e).not.toBe('resolved');
+      expect(e.message).toMatch(/AMBIGUOUS_LEGACY_URN/);
+      // The fixed refusal text: it quotes no claimant and gives no count.
+      expect(e.message).toBe('AMBIGUOUS_LEGACY_URN: the legacy URN matches more than one entity; use its id or current URN.');
+    }
   });
 });

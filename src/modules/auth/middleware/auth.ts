@@ -7,7 +7,7 @@ import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { type verifyJwt } from '../auth/jwt.js';
 import { verifyAuthenticatedJwt, lockLiveSignInRoot, SignInNotLive } from '../auth/signIn.js';
 import { errors as joseErrors } from 'jose';
-import type { HadronJwtPayload } from '../auth/jwt.js';
+import type { AmalitJwtPayload } from '../auth/jwt.js';
 import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersonation.js';
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
@@ -16,7 +16,7 @@ import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
 export interface AuthContext {
   /** Server-owned, captured before active-App/session selection; never read from request arguments. */
   limiterIdentity?: Readonly<RateIdentity>;
-  login?: HadronJwtPayload['login'];
+  login?: AmalitJwtPayload['login'];
   clientId?: string;       // "github:<username>" / "email:<addr>" — only set for OAuth/JWT users
   userId?: string;         // User.id — only set for OAuth/JWT users
   appId?: string;          // App.id — set when caller authenticated via an App Key

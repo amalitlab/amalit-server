@@ -5,8 +5,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import {
-  hadronLog,
-  hadronFail,
+  amalitLog,
+  amalitFail,
   resolveRunTools,
   ALWAYS_ON_TOOLS,
   AuthorFailError,
@@ -17,22 +17,22 @@ const stubCtx = (log = vi.fn()) => ({ log, db: {} as never, run: {} as never, pr
 describe('hadron_log', () => {
   it('writes to the hop trail sink and reports success', async () => {
     const log = vi.fn();
-    const out = await hadronLog.execute(stubCtx(log), { message: 'branching on urgency' });
+    const out = await amalitLog.execute(stubCtx(log), { message: 'branching on urgency' });
     expect(log).toHaveBeenCalledWith('branching on urgency');
     expect(out).toEqual({ logged: true });
-    expect(hadronLog.cost).toBe(0);
+    expect(amalitLog.cost).toBe(0);
   });
 });
 
 describe('hadron_fail', () => {
   it('throws AuthorFailError carrying the author reason (D-TL-6: intent, not malfunction)', async () => {
     await expect(
-      hadronFail.execute(stubCtx(), { reason: 'note lacks a recipient' }),
+      amalitFail.execute(stubCtx(), { reason: 'note lacks a recipient' }),
     ).rejects.toThrowError(new AuthorFailError('note lacks a recipient'));
   });
 
   it('a missing reason still fails, with a stand-in message', async () => {
-    await expect(hadronFail.execute(stubCtx(), {})).rejects.toBeInstanceOf(AuthorFailError);
+    await expect(amalitFail.execute(stubCtx(), {})).rejects.toBeInstanceOf(AuthorFailError);
   });
 });
 

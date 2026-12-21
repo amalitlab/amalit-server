@@ -4,7 +4,7 @@
  * Node reads carry a ready-made portal URL so an agent never has to
  * *construct* one. Constructing means guessing which URN spelling the portal's
  * `/app/u/<urn>` route resolves, and the guess is easy to get wrong: the tools
- * accept the legacy `::` forms, project instructions and Hadron nodes are
+ * accept the legacy `::` forms, project instructions and Amalit nodes are
  * written in them, but the route resolves the canonical v2 form. An agent that
  * assembles a link out of what it has been reading all session produces a
  * plausible URL that 404s — or an `hrn:`-scheme href, which renders as a link

@@ -5,10 +5,11 @@
  */
 import type { ModuleManifest } from '../shared/lib/moduleManifest.js';
 import { authModule } from '../modules/auth/module.js';
+import { coreModule } from '../modules/core/module.js';
 import { specsModule } from '../modules/specs/module.js';
 
 /** Each manifest under its module's name, with its exact types. */
-export const moduleManifests = { auth: authModule, specs: specsModule } as const;
+export const moduleManifests = { auth: authModule, core: coreModule, specs: specsModule } as const;
 
 /** The same manifests as a list, lowest module first. */
 export const modules: readonly ModuleManifest[] = Object.values(moduleManifests);

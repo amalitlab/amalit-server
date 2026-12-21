@@ -14,7 +14,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { runContext } from '../../../platform/jobs/appRunDeps.js';
-import { hadronTaskCreate } from '../../../../composition/lib/runner/tools/index.js';
+import { amalitTaskCreate } from '../../../../composition/lib/runner/tools/index.js';
 import { taskMatcherTick } from '../../jobs/taskMatcher.js';
 import { testRunAgentId } from '../../../platform/test/runAgent.js';
 
@@ -78,7 +78,7 @@ describe('#2249 every create path defaults the flag to false', () => {
     const run = await db.appRun.create({
       data: { id: generateId(), organizationId: org.id, appId: app.id, agentId: await testRunAgentId(db, org.id, app.id), triggerKind: 'MANUAL', entryNodeUrn: 'cs::mem::flow:entry', status: 'RUNNING', userId: member.id },
     });
-    const out = (await hadronTaskCreate.execute({ log: vi.fn(), db, run, principal: runContext(db, run) }, { title: 'via run' })) as { id: string };
+    const out = (await amalitTaskCreate.execute({ log: vi.fn(), db, run, principal: runContext(db, run) }, { title: 'via run' })) as { id: string };
     expect(await stored(out.id)).toBe(false);
   });
 

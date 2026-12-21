@@ -63,7 +63,7 @@ describe('GET /health after a refused migration (#3770)', () => {
   });
 
   it('only well-formed migration names reach the body from the environment', () => {
-    expect(refusedMigrationsFromEnv({ HADRON_MIGRATIONS_REFUSED: '20261027193000_a x;y <b>' } as NodeJS.ProcessEnv))
+    expect(refusedMigrationsFromEnv({ AMALIT_MIGRATIONS_REFUSED: '20261027193000_a x;y <b>' } as NodeJS.ProcessEnv))
       .toEqual(['20261027193000_a']);
     expect(refusedMigrationsFromEnv({} as NodeJS.ProcessEnv)).toEqual([]);
   });

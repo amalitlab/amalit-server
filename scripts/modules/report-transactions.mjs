@@ -58,7 +58,9 @@ function read(root, rel) {
 
 /**
  * Every transaction of the tree under `root`, with the tables it writes and reads and their owners:
- * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound.
+ * `{ summary, unresolvedRoots, roots }`, plus `truncatedPaths` when binding paths hit a bound: one entry
+ * `{ file, line, column, binding, path, reason }` per binding declaration and reason (`path depth` or `paths per binding`),
+ * with one path it left out, sorted by code unit (#6831).
  * Throws when the schema, the owner list or `src/` cannot be read.
  */
 export function buildTransactionInventory(root) {
@@ -262,6 +264,18 @@ export function buildTransactionInventory(root) {
 
   // Give each lexical binding its own identity, including shadows of a callback parameter. Build scopes before the
   // dataflow pass so a declaration shadows throughout its block, even when it appears after a reference.
+  //
+  // The scope forms that are modelled: parameters, `var` (the function), `let`/`const`/`using` (the block, a `for`,
+  // `for…in`/`for…of` head or a `switch` case block), `catch` variables, function, class and enum declarations (the
+  // block they sit in) and the names of function and class expressions (their own body). Not modelled, each checked
+  // against a probe (#6582):
+  //   - a namespace body: its `let`/`const` land in the scope of the file, not of the namespace. A name there is never
+  //     the client of a callback, which has its own parameter, so no count changes;
+  //   - an `import` binding: not declared, so a reference to it keeps the name (see `bindingOf`). An import never holds
+  //     the client, so no count changes;
+  //   - a type parameter or a type alias: types are not values, so they shadow nothing, which is right;
+  //   - a default value (`{ a = tx } = x`, `(t = tx) => …`): the default is not followed, so a client reached only
+  //     through a default is missed (an undercount; the script only reports).
   const scopeBindings = new WeakMap();
   const declaredNames = new WeakMap();
   function declare(scope, name) {
@@ -286,7 +300,7 @@ export function buildTransactionInventory(root) {
   for (const info of files.values()) {
     (function indexBindings(node) {
       if (isFn(node)) for (const p of node.parameters) declare(node, p.name);
-      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name) declare(node.parent, node.name);
+      if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isEnumDeclaration(node)) && node.name) declare(node.parent, node.name);
       if ((ts.isFunctionExpression(node) || ts.isClassExpression(node)) && node.name) declare(node, node.name);
       if (ts.isVariableDeclaration(node) && !ts.isCatchClause(node.parent)) declare(variableScope(node), node.name);
       if (ts.isCatchClause(node) && node.variableDeclaration) declare(node, node.variableDeclaration.name);
@@ -299,7 +313,9 @@ export function buildTransactionInventory(root) {
       const binding = scopeBindings.get(p)?.get(id.text);
       if (binding) return binding;
     }
-    return id.text; // unresolved globals retain their previous name-based behavior
+    // A name no scope declares (a global, an import) keeps its text as its identity. A resolved binding is its declaring
+    // identifier node, so the two kinds of key never meet in an environment.
+    return id.text;
   }
 
 
@@ -449,15 +465,23 @@ export function buildTransactionInventory(root) {
   }
 
   // ---------- where the client sits
-  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client: '' when the name
-  // IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is. A path that ends in '!' marks a
-  // property that is known to be there and NOT to be the client (`pooledDb!` after `{ tx, pooledDb: ctx.db }`), so that
-  // `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the transaction.
+  // An environment maps a lexical binding to the property paths at which that binding holds the transaction client.
+  // The key is what `bindingOf` answers: the declaring identifier node for a resolved binding, the name for an unresolved
+  // one. A path is '' when the name IS the client, 'db' when `name.db` is, 'transaction.tx' when `name.transaction.tx` is.
+  // A path that ends in '!' marks a property that is known to be there and NOT to be the client (`pooledDb!` after
+  // `{ tx, pooledDb: ctx.db }`), so that `opts.pooledDb ?? ctx.db` is read as the pooled client and not as the
+  // transaction.
   const EMPTY = new Set();
   const isReal = (q) => !q.endsWith('!');
   const anyReal = (paths) => [...paths].some(isReal);
   const joinPath = (key, rest) => (rest === '' ? key : `${key}.${rest}`);
-  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text : null);
+  // A path is its segments joined by '.', so a property key that holds a '.' (`{ 'a.b': tx }`, read as `o['a.b']`) would
+  // read as two segments. Inside a path such a dot is KEY_DOT, so the key stays one segment and costs depth 1 (#6831).
+  const KEY_DOT = '\u0001';
+  const keyText = (n) => (n && (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) ? n.text.replaceAll('.', KEY_DOT) : null);
+  const segmentsOf = (q) => (q === '' ? 0 : q.split('.').length);
+  /** A path as the report shows it: the dot of a key written as the dot it is. */
+  const showPath = (q) => q.replaceAll(KEY_DOT, '.');
   /** The paths left after stepping into property `key`. */
   function step(paths, key) {
     const out = new Set();
@@ -547,8 +571,16 @@ export function buildTransactionInventory(root) {
       const key = bindingOf(name);
       const have = env.get(key) ?? env.set(key, new Set()).get(key);
       for (const q of paths) if (!have.has(q)) {
-        const reason = q && q.split('.').length > MAX_BINDING_PATH_DEPTH ? 'path depth' : have.size >= MAX_BINDING_PATHS ? 'paths per binding' : null;
-        if (reason) { onTruncate(name, q, reason); continue; }
+        if (segmentsOf(q) > MAX_BINDING_PATH_DEPTH) { onTruncate(name, q, 'path depth'); continue; }
+        if (have.size >= MAX_BINDING_PATHS) {
+          // At the breadth bound a path with fewer segments takes the place of the one with the most, so a shorter path
+          // is never given up for a longer one, whatever order they were found in. Equal lengths keep discovery order.
+          let longest = null;
+          for (const h of have) if (longest === null || segmentsOf(h) > segmentsOf(longest)) longest = h;
+          if (segmentsOf(longest) <= segmentsOf(q)) { onTruncate(name, q, 'paths per binding'); continue; }
+          have.delete(longest);
+          onTruncate(name, longest, 'paths per binding');
+        }
         have.add(q);
         grew = true;
       }
@@ -578,9 +610,11 @@ export function buildTransactionInventory(root) {
     if (envMemo.has(key)) return envMemo.get(key);
     const env = new Map();
     const onTruncate = (name, path, reason) => {
+      // One entry per binding declaration (file, line and column of its name) and reason, keeping the first path omitted.
       const line = lineOf(info, name);
-      const entry = { file: info.path, line, binding: name.text, path, reason };
-      const noteKey = `${info.path}:${line}:${name.text}:${reason}`;
+      const column = columnOf(info, name);
+      const entry = { file: info.path, line, column, binding: name.text, path: showPath(path), reason };
+      const noteKey = `${info.path}:${line}:${column}:${reason}`;
       if (!truncatedPaths.has(noteKey)) truncatedPaths.set(noteKey, entry);
     };
     envMemo.set(key, env);
@@ -626,6 +660,7 @@ export function buildTransactionInventory(root) {
   }
 
   const lineOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).line + 1;
+  const columnOf = (info, node) => info.sf.getLineAndCharacterOfPosition(node.getStart(info.sf)).character + 1;
   function nameOf(node) {
     for (let a = node; a; a = a.parent) {
       if ((ts.isFunctionDeclaration(a) || ts.isMethodDeclaration(a)) && a.name) return a.name.getText();
@@ -1020,7 +1055,9 @@ export function buildTransactionInventory(root) {
     topUnfollowed: Object.fromEntries([...unresolvedNames].sort((a, b) => b[1] - a[1]).slice(0, 40)),
     modelsInCross: count(cross, (r) => r.writes),
   };
-  const truncations = [...truncatedPaths.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.binding.localeCompare(b.binding) || a.reason.localeCompare(b.reason));
+  // By code unit, not by locale: the order must not depend on the machine's language (#6831).
+  const byCodeUnit = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const truncations = [...truncatedPaths.values()].sort((a, b) => byCodeUnit(a.file, b.file) || a.line - b.line || a.column - b.column || byCodeUnit(a.binding, b.binding) || byCodeUnit(a.reason, b.reason));
   return { summary, unresolvedRoots, roots, ...(truncations.length ? { truncatedPaths: truncations } : {}) };
 }
 
@@ -1060,8 +1097,9 @@ export function renderMarkdown(inv) {
     '',
   );
   if (inv.truncatedPaths?.length) {
-    out.push(`Client paths were truncated at ${inv.truncatedPaths.length} binding(s); additional paths and their accesses may be absent:`, '');
-    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
+    const declarations = new Set(inv.truncatedPaths.map((t) => `${t.file}:${t.line}:${t.column}`));
+    out.push(`Client paths were truncated at ${declarations.size} binding(s); additional paths and their accesses may be absent:`, '');
+    for (const t of inv.truncatedPaths) out.push(`- ${code(`${shortPath(t.file)}:${t.line}:${t.column}`)} ${code(t.binding)}: ${t.reason}; omitted path ${code(t.path)} (and possibly others).`);
     out.push('');
   }
   if (inv.unresolvedRoots.length) {

@@ -128,8 +128,8 @@ describe('#4558 a report with a new reason persists and reads back on Worker.ter
     const Q = resolvers as any;
     const roster = await Q.Query.teamRoster({}, { appRef: app.id }, ctx(manager.id));
     const byWorker = (id: string) => roster.workers.find((r: any) => r.workerId === id);
-    expect(Q.TeamRosterEntry.terminal(byWorker(kit.id))).toMatchObject({ status: 'locked', reason: 'no_screen' });
-    expect(Q.TeamRosterEntry.terminal(byWorker(ada.id))).toMatchObject({ status: 'locked', reason: 'multiple_terminals' });
+    expect(await Q.TeamRosterEntry.terminal(byWorker(kit.id))).toMatchObject({ status: 'locked', reason: 'no_screen' });
+    expect(await Q.TeamRosterEntry.terminal(byWorker(ada.id))).toMatchObject({ status: 'locked', reason: 'multiple_terminals' });
   });
 });
 

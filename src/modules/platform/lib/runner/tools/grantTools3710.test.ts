@@ -20,7 +20,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../workerSignature.js';
 import { DB_NOW, dbNowPlus, dropTestActions, insertGrant, insertGrantUnguarded, raw, seedWorld, type World } from '../../grants/grantFixtures3668.js';
-import { hadronListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitListGrants, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import { listGrantsForRunAgent } from '../../grants/read.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
@@ -38,7 +38,7 @@ async function mintRun(appId: string, agentId: string | null): Promise<AppRun> {
   return run;
 }
 const ctxOf = (run: AppRun): RunToolContext => ({ log: vi.fn(), db, run, principal: runContext(db, run) });
-const call = async (run: AppRun, args: Record<string, unknown> = {}) => hadronListGrants.execute(ctxOf(run), args) as Promise<{ grants: Array<Record<string, unknown>>; total: number; limit: number; offset: number; hasMore: boolean }>;
+const call = async (run: AppRun, args: Record<string, unknown> = {}) => amalitListGrants.execute(ctxOf(run), args) as Promise<{ grants: Array<Record<string, unknown>>; total: number; limit: number; offset: number; hasMore: boolean }>;
 const agentGrant = (agentId: string, appId: string, over: Record<string, unknown> = {}) => insertGrant(w, { user_id: null, agent_id: agentId, app_id: appId, ...over } as never);
 const newAgent = (name: string, extra: Record<string, unknown> = {}) => db.agent.create({ data: { organizationId: w.orgId, name, urn: `${w.orgUrn}:${name}-${generateId().slice(0, 6)}`, ...extra } });
 
@@ -220,8 +220,8 @@ describe('hadron_list_grants (#3710)', () => {
   it('refuses a principal that is not this run\'s run principal', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const other = await mintRun(w.appId, w.agentId);
-    await expect(hadronListGrants.execute({ ...ctxOf(run), principal: runContext(db, other) }, {})).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
-    await expect(hadronListGrants.execute({ ...ctxOf(run), principal: { appId: w.appId } as never }, {})).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
+    await expect(amalitListGrants.execute({ ...ctxOf(run), principal: runContext(db, other) }, {})).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
+    await expect(amalitListGrants.execute({ ...ctxOf(run), principal: { appId: w.appId } as never }, {})).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
   });
 
   it('accepts no App, agent or holder selector as model input', async () => {

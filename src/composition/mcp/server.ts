@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
@@ -57,7 +58,7 @@ import {
 } from '../../modules/core/lib/governedRole.js';
 import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
-import { registerLegacyTool, type HadronMcpServer } from '../../shared/mcp/hadronMcpServer.js';
+import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
 import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
@@ -247,10 +248,10 @@ export const SESSION_APP_CONFLICT = 'session_app_conflict';
 
 /**
  * The way out that the more-than-one-App refusal names. It links a page about App selection only where the operator has
- * configured one (`HADRON_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
+ * configured one (`AMALIT_MULTIPLE_APPS_DOCS_URL`); the server knows no docs host of its own (#7110).
  */
 function multipleAppsWayOut(): string {
-  const docsUrl = process.env.HADRON_MULTIPLE_APPS_DOCS_URL?.trim();
+  const docsUrl = readRenamedEnv('MULTIPLE_APPS_DOCS_URL')?.trim();
   return `${docsUrl ? `See ${docsUrl} for guidance. Or call` : 'Call'} hadron_list_apps to see your accessible Apps and hadron_set_active_app to pick one.`;
 }
 import {
@@ -913,11 +914,11 @@ export function createMcpServerInstance(
     'memory you had selected — selections live only for the current connection, ' +
     'and clients re-connect without mentioning it. This is not a client ' +
     'limitation and nothing you did is wrong: re-select and continue.';
-  // `tool` is Hadron's own positional registration method, installed by the gate below (see src/shared/mcp/hadronMcpServer.ts).
+  // `tool` is Amalit's own positional registration method, installed by the gate below (see src/shared/mcp/amalitMcpServer.ts).
   const server = new McpServer(
     { name: 'hadron', version: HADRON_SERVER_VERSION },
     { capabilities: { tools: {} } },
-  ) as HadronMcpServer;
+  ) as AmalitMcpServer;
 
   /**
    * "Worker Name (session <id>)" for each session, in order — for refusals and
@@ -1503,7 +1504,7 @@ export function createMcpServerInstance(
       // AppMember mutations.
       if (engagedWithNewSurface) {
         const message =
-          `No active Hadron App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
+          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
           (isReconnect ? RECONNECT_NOTE : '');
         mcpLog('warn', 'no_active_app_typed_error', {
           userId: auth.userId,
@@ -1525,7 +1526,7 @@ export function createMcpServerInstance(
       // continues to work even when the legacy spec-025 HTTP 409 path is
       // gone.
       const message =
-        `User has more than one Hadron App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
+        `User has more than one Amalit App; this MCP client does not support App selection. ${multipleAppsWayOut()}` +
         (isReconnect ? RECONNECT_NOTE : '');
       mcpLog('warn', 'multiple_apps_resolved_fallthrough', {
         userId: auth.userId,
@@ -1568,7 +1569,7 @@ export function createMcpServerInstance(
   }
 
   /**
-   * #1005 — recover App scope from a Hadron session the caller names.
+   * #1005 — recover App scope from an Amalit session the caller names.
    *
    * The active-App selection is per-MCP-TRANSPORT-session in-process state
    * (`activeAppByMcpSession`, keyed on the transport's session id, cleared on
@@ -1579,7 +1580,7 @@ export function createMcpServerInstance(
    * succeed for a while and then start failing mid-conversation with
    * `multiple_apps_resolved`, with nothing in the transcript to explain it.
    *
-   * A Hadron `Session` row is the durable anchor the agent still holds across
+   * An Amalit `Session` row is the durable anchor the agent still holds across
    * that reconnect: it carries `appId`, and the agent has its id because it
    * started it. So when a tool is handed one, resolve the App from it rather
    * than declaring the user's App set ambiguous.
@@ -1614,7 +1615,7 @@ export function createMcpServerInstance(
    *
    * #1037: it also OVERRIDES an existing pin, which it previously deferred to.
    * The pin is the user's active-App SELECTION, and any later bind in another
-   * App silently re-points it — so `hadron_record_work` compared a Hadron Dev
+   * App silently re-points it — so `hadron_record_work` compared an Amalit Dev
    * Team session against Micromentor Eng Team and refused, blaming the session,
    * which was the one part that was correct. An explicitly-passed session names
    * its App unambiguously through its worker; connection state is the fallback
@@ -2031,13 +2032,11 @@ export function createMcpServerInstance(
       }
       // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
       // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
-      const sharedIds = new Set(await readableSharedMemoryIds(db, auth));
-      await Promise.all(
-        [...sharedIds].map(async (id) => {
-          if (levels.has(id)) return;
-          levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
-        }),
-      );
+      // #6958: in one batch each: the shares and the grantee's memberships are read once, whatever their number.
+      const sharedIds = new Set(await readableSharedMemoryIds(db, auth, { access: accessMap }));
+      const unleveled = [...sharedIds].filter((id) => !levels.has(id));
+      const writableShared = await filterWritableMemoryIds(db, auth, unleveled, { access: accessMap });
+      for (const id of unleveled) levels.set(id, writableShared.has(id) ? 'READ_WRITE' : 'READ_ONLY');
 
       // Surface the active scope so a narrow list isn't silently mistaken for
       // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
@@ -2170,7 +2169,7 @@ export function createMcpServerInstance(
       activeMemoryUrn = mem.urn;
       // #1012: persist by PK, not URN — a rename must not strand the selection.
       // This is the surface with no other remedy: unlike the App selection,
-      // active-memory has no Hadron session to recover from (#1009), so before
+      // active-memory has no Amalit session to recover from (#1009), so before
       // this a reconnect meant re-selecting, every restart, forever.
       await saveActiveMemory(db, auth, clientKey, mem.id);
       if (namedSessionId) { const notStored = await persistNamed({ memoryId: mem.id }); if (notStored) return notStored; }
@@ -2405,7 +2404,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_list_apps',
-    'List the Hadron Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
+    'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
     {},
     async () => {
       // Auth gate first; only then mark the session "engaged" so an
@@ -2438,7 +2437,7 @@ export function createMcpServerInstance(
       const apps = await resolveUserAppsWithMeta(auth.userId, db);
       if (apps.length === 0) {
         return textResult(
-          'No accessible apps. Ask an App owner to add you, or visit the Hadron portal to create one.',
+          'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',
         );
       }
       const lines = apps.map(
@@ -2460,7 +2459,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_set_active_app',
-    "Set the active Hadron App for this session. Subsequent tools (hadron_find_nodes, hadron_create_node, etc.) will use this as the App scope. Pass the App URN (e.g. 'hrn:app:acme-corp:notes') or an App name that matches exactly one App you have access to. Use hadron_list_apps to see options.",
+    "Set the active Amalit App for this session. Subsequent tools (hadron_find_nodes, hadron_create_node, etc.) will use this as the App scope. Pass the App URN (e.g. 'hrn:app:acme-corp:notes') or an App name that matches exactly one App you have access to. Use hadron_list_apps to see options.",
     SHAPE_HADRON_SET_ACTIVE_APP,
     async ({ app }) => {
       // Auth gate first; mark engaged only on real authenticated calls.
@@ -4690,7 +4689,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_list_nodes',
-    'Browse the tree structure of a Hadron memory. Returns an indented tree view.',
+    'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
     SHAPE_HADRON_LIST_NODES,
     async ({ parentRel, memoryUrn, depth, isRunnable }) => {
       try {
@@ -7434,7 +7433,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
             // Move BY ID — id is stable across moves, so this refetch can't race a
             // concurrent move into the same slot.
-            const moved = await tx.node.findUniqueOrThrow({
+            // #6994 — a same-address move takes no row lock, so a hard delete can commit under it: no row is a
+            // concurrent source change, not a fault.
+            const moved = await tx.node.findUnique({
               where: { id: existing.id },
               include: {
                 outgoingEdges: {
@@ -7447,6 +7448,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
                 },
               },
             });
+            if (!moved) throw new SubtreeMoveSourceChangedError(existing.id);
 
             // Immediate children now living under the destination loc (the moved
             // descendants plus any that were pre-staged there).
@@ -7507,7 +7509,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
-          return textResult('The node was moved concurrently; re-read it and retry.');
+          return refusalResult('[conflict] The node was moved concurrently; re-read it and retry.');
         }
         const placementText = instructionPlacementRefusalText(e);
         if (placementText) return refusalResult(placementText);

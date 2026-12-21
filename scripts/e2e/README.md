@@ -80,7 +80,7 @@ No CI wiring or production snapshots are used.
 
 The private `provider-mock` service implements the tool-side connection exchange for Gmail,
 Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
-state; it never reads the stack database or calls Hadron, and it makes no authorization
+state; it never reads the stack database or calls Amalit, and it makes no authorization
 choices. Each code is bound to the provider that issued it, and a successful exchange
 consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
 the mock restarts. No real provider tokens are returned or stored.
@@ -99,7 +99,7 @@ Run the full link → mock code → callback → connection-row walk from the ap
 incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
 ```
 
-The walk opens the real Hadron consent link and obtains the state from the real provider
+The walk opens the real Amalit consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
 provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.
@@ -124,7 +124,7 @@ to this disposable Compose stack.
 Every stack runs its own SeaweedFS (#5167; the same pinned image as local dev): the `s3` service, with the bucket
 `hadron-assets-e2e` created by the one-shot `s3-init` service, whose CORS rule allows the stack's own portal origin
 (`http://localhost:<portal-port>`). The app's `ASSET_STORAGE_*` point at `http://s3:8333` with dev-only credentials
-(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `HADRON_ASSET_SCAN_AUTO_CLEAN=true` makes an
+(`scripts/objectstore/seaweedfs-s3.json`). The stack has no scanner, so `AMALIT_ASSET_SCAN_AUTO_CLEAN=true` makes an
 upload born CLEAN, and a download works straight after `completeAssetUpload`.
 
 Nothing is published: a presigned URL names the host `s3:8333`, which resolves only on the stack's network, and its
@@ -248,7 +248,7 @@ Credentials are freshly random on every new stack.
 checks. Only hashes are stored in DB, with raw values in a stack-scoped
 credential volume for check scripts. Seed and application logs do not print
 the raw credentials. Capture the final output privately if needed; `down`
-removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `HADRON_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
+removes the credential volume. Signing, encryption and App-secret root keys (`JWT_SECRET`, `AMALIT_ENCRYPTION_KEY`, `SECRET_ROOT_KEY`, #4747) are also randomly generated inside each fresh
 app launch, so a JWT from one stack does not authenticate to another, and App secrets can be stored on a fresh stack with no manual change. The root key is
 never logged and never a development, test or production value; it is safe per launch because a stack's database is empty when it starts. These
 fixtures belong only in this local environment.
@@ -287,8 +287,8 @@ Use a fixture user token from the final output. A one-command environment
 avoids replacing your team's normal CLI login or server configuration:
 
 ```sh
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 auth whoami
-HADRON_TOKEN="$FIXTURE_USER_TOKEN" hadron --server http://localhost:18400 memory list
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 auth whoami
+AMALIT_TOKEN="$FIXTURE_USER_TOKEN" amalit --server http://localhost:18400 memory list
 ```
 
 GraphQL is `http://localhost:18400/graphql`; MCP is

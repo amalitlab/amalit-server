@@ -15,7 +15,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { pageTake } from '../../../shared/api/graphql/pageBounds.js';
-import { hadronListEstimator, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
+import { amalitListEstimator, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
 
 const schema = buildSchema(typeDefs);
 let appId: string, nodeId: string, key: string;
@@ -102,7 +102,7 @@ it.each(['omitted', 'null'])('legacy appNodes %s limit reads exactly its real de
   expect(r.body.data!.appNodes).toHaveLength(20);
 });
 
-const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [hadronListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
 it('legacy appNodes omitted/null costs its real 20 default, but stated sizes remain raw', () => {
   expect(cost('{ appNodes(appRef:"a") { id } }')).toBe(21);
   expect(cost('{ appNodes(appRef:"a", limit:null) { id } }')).toBe(21);
@@ -114,36 +114,38 @@ it('legacy appNodes omitted/null costs its real 20 default, but stated sizes rem
 it('current Query/AgentTask/AgentTaskResult direct or local-helper pageArgs resolvers are registered', () => {
   const types = ['Query', 'AgentTask', 'AgentTaskResult'].map(name => [name, (schema.getType(name) as GraphQLObjectType).getFields()] as const);
   const discovered = new Set<string>();
-  for (const folder of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-    const source = ts.createSourceFile(file, readFileSync(new URL(file, folder), 'utf8'), ts.ScriptTarget.Latest, true);
-    const functions = new Map<string, ts.Node>();
-    const candidates: Array<[string, ts.Node]> = [];
-    const scan = (n: ts.Node) => {
-      if (ts.isFunctionDeclaration(n) && n.name && n.body) functions.set(n.name.text, n.body);
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) functions.set(n.name.text, n.initializer);
-      if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name))) {
-        const name = n.name.text;
-        for (const [type, fields] of types) if (fields[name]) candidates.push([`${type}.${name}`, n.initializer]);
-      }
-      ts.forEachChild(n, scan);
-    };
-    scan(source);
-    const reachesPageArgs = (n: ts.Node, seen = new Set<string>()): boolean => {
-      let found = false;
-      const visit = (x: ts.Node) => {
-        if (ts.isCallExpression(x)) {
-          const name = ts.isIdentifier(x.expression) ? x.expression.text : ts.isPropertyAccessExpression(x.expression) ? x.expression.name.text : '';
-          if (name === 'pageArgs') found = true;
-          else if (!seen.has(name) && functions.has(name)) {
-            seen.add(name);
-            if (reachesPageArgs(functions.get(name)!, seen)) found = true;
-          }
+  for (const folder of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) {
+    for (const file of readdirSync(folder).filter(f => f.startsWith('resolvers.') && f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
+      const source = ts.createSourceFile(file, readFileSync(new URL(file, folder), 'utf8'), ts.ScriptTarget.Latest, true);
+      const functions = new Map<string, ts.Node>();
+      const candidates: Array<[string, ts.Node]> = [];
+      const scan = (n: ts.Node) => {
+        if (ts.isFunctionDeclaration(n) && n.name && n.body) functions.set(n.name.text, n.body);
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer) functions.set(n.name.text, n.initializer);
+        if (ts.isPropertyAssignment(n) && (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name))) {
+          const name = n.name.text;
+          for (const [type, fields] of types) if (fields[name]) candidates.push([`${type}.${name}`, n.initializer]);
         }
-        ts.forEachChild(x, visit);
+        ts.forEachChild(n, scan);
       };
-      visit(n); return found;
-    };
-    for (const [name, body] of candidates) if (reachesPageArgs(body)) discovered.add(name);
+      scan(source);
+      const reachesPageArgs = (n: ts.Node, seen = new Set<string>()): boolean => {
+        let found = false;
+        const visit = (x: ts.Node) => {
+          if (ts.isCallExpression(x)) {
+            const name = ts.isIdentifier(x.expression) ? x.expression.text : ts.isPropertyAccessExpression(x.expression) ? x.expression.name.text : '';
+            if (name === 'pageArgs') found = true;
+            else if (!seen.has(name) && functions.has(name)) {
+              seen.add(name);
+              if (reachesPageArgs(functions.get(name)!, seen)) found = true;
+            }
+          }
+          ts.forEachChild(x, visit);
+        };
+        visit(n); return found;
+      };
+      for (const [name, body] of candidates) if (reachesPageArgs(body)) discovered.add(name);
+    }
   }
   expect(discovered.size).toBeGreaterThan(10);
   expect([...discovered].filter(key => !PAGE_ARGS_FIELDS.has(key)).sort()).toEqual([]);
@@ -152,7 +154,7 @@ it('current Query/AgentTask/AgentTaskResult direct or local-helper pageArgs reso
 it.each([...PAGE_ARGS_FIELDS])('%s cost follows the shared pageTake for every stated edge', key => {
   const [typeName, name] = key.split('.');
   const field = (schema.getType(typeName) as any).getFields()[name];
-  const estimator = hadronListEstimator({ maxCost: 200000, listFactor: 10 });
+  const estimator = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
   for (const limit of [undefined, null, -5, 0, 1, 20, 200, 201, 1000, 1000000]) {
     // A non-list Page wrapper scales its children; a bare list (#2817: Query.usageEvents) is charged per row read.
     // Actual schema types/args are used, with fixed child cost 11.

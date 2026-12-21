@@ -185,7 +185,7 @@ const EXPECTED_QUERY_REF_ARGS: Record<string, string[]> = {
  * Args that legitimately stay `<entity>Id` because they are genuine PKs or external-system labels, per
  * the convention ("output fields, DB columns, resolved locals" → `<entity>Id`). Each entry names ONE field
  * (`field.arg`), so `appId` is allowed on `updateOrgGithubApp` and still flagged anywhere else (#4357 P3-8:
- * `appId` is also a Hadron entity name; a global allowance would have waved a stray `joinApp.appId` through).
+ * `appId` is also an Amalit entity name; a global allowance would have waved a stray `joinApp.appId` through).
  */
 const ALLOWED_ID_ARGS = new Set([
   // startChat.userId: a PK compare-and-set against the session's user, not an
@@ -193,19 +193,19 @@ const ALLOWED_ID_ARGS = new Set([
   // systemMemoryId away, so it no longer appears here.
   'startChat.userId',
   // #4142 (S6): external-system / label args the stray regex catches by
-  // spelling, not Hadron entity PK refs.
+  // spelling, not Amalit entity PK refs.
   // linkGithubApp.installationId: a GitHub App INSTALLATION id (external
-  // system, an Int) — pairs with orgRef, which names the Hadron org.
+  // system, an Int) — pairs with orgRef, which names the Amalit org.
   'linkGithubApp.installationId',
   // updateOrgGithubApp.appId: the GitHub App's own numeric id (external
-  // system), not a Hadron App ref — the Hadron org is named by orgRef.
+  // system), not an Amalit App ref — the Amalit org is named by orgRef.
   'updateOrgGithubApp.appId',
   // linkMemoryToUser.externalUserId: the external identity's label at the
-  // App's IdP; the Hadron memory is named by memoryRef.
+  // App's IdP; the Amalit memory is named by memoryRef.
   'linkMemoryToUser.externalUserId',
   // #4136 (S0): Query fields are keyed `Query.<field>.<arg>` so a Query field can never share a Mutation field's allowance.
   // #4148 (S7): agentTasks.externalId is an external-system label (an outside item's id, e.g. an issue URL; cor:agt:120:02),
-  // not a Hadron entity reference, so it keeps its name per the convention ("external-system labels" stay `<x>Id`).
+  // not an Amalit entity reference, so it keeps its name per the convention ("external-system labels" stay `<x>Id`).
   'Query.agentTasks.externalId',
   'Query.agentTasksPage.externalId',
 ]);
@@ -347,11 +347,11 @@ const ALLOWED_INPUT_ID_FIELDS: Record<string, string> = {
   'EndAgentlessSessionInput.sessionId': 'Session: excluded, no ref resolver',
   'PiiAccessEntryInput.sessionId': 'Session: excluded, no ref resolver',
   'SessionInput.customerId': 'an external label',
-  'GrantCreditsInput.sourceId': 'provenance: the id of the thing that sourced the credit, not a Hadron entity ref',
+  'GrantCreditsInput.sourceId': 'provenance: the id of the thing that sourced the credit, not an Amalit entity ref',
   // Added after the #5080 walk (Billing A1, A7): the same provenance pair as GrantCreditsInput.sourceType/sourceId.
-  'AdjustCreditsInput.sourceId': 'provenance: the id of the thing that sourced the adjustment, not a Hadron entity ref',
-  'SetOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not a Hadron entity ref',
-  'ClearOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not a Hadron entity ref',
+  'AdjustCreditsInput.sourceId': 'provenance: the id of the thing that sourced the adjustment, not an Amalit entity ref',
+  'SetOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not an Amalit entity ref',
+  'ClearOwnerLimitsInput.sourceId': 'provenance: the id of the thing that sourced the change, not an Amalit entity ref',
   'CreateAgentTaskInput.externalId': 'an external label (an outside item URL, cor:agt:120:02)',
   // #5024 (Billing A15): the two price rows a cost correction names, read from the price list (aiModelPrices); the CHECKED contract fixes the names.
   'CorrectUsageCostsInput.wrongPriceRowId': 'an AI model price row has no URN, name or resolver; the operator copies its id from aiModelPrices',
@@ -509,7 +509,7 @@ describe('#4357 P3-8 — the legacy-Id allowance is per field', () => {
     expect(isStrayLegacyIdArg('updateOrgGithubApp', 'appId')).toBe(false);
     expect(isStrayLegacyIdArg('startChat', 'userId')).toBe(false);
   });
-  it('still flags the same spelling on any other field (appId is a Hadron entity name too)', () => {
+  it('still flags the same spelling on any other field (appId is an Amalit entity name too)', () => {
     expect(isStrayLegacyIdArg('joinApp', 'appId')).toBe(true);
     expect(isStrayLegacyIdArg('leaveApp', 'appId')).toBe(true);
     expect(isStrayLegacyIdArg('createMemory', 'userId')).toBe(true);

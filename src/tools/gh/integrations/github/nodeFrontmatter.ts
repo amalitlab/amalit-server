@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
+import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
+import { join, dirname } from 'path';
 import { parse, stringify } from 'yaml';
 import { slugRootLoc } from './rootPages.js';
 
@@ -61,8 +61,8 @@ export function nodeFilePath(localPath: string, loc: string, memoryUrn?: string)
   // Compound legacy memories can still export ordinary non-root nodes;
   // only a valid single slug identifies a root README (#1228).
   if (loc === '' || loc === slugRootLoc(memoryUrn)) {
-    const hadronRoot = join(localPath, '.hadron', 'README.md');
-    return existsSync(hadronRoot) ? hadronRoot : join(localPath, 'README.md');
+    const amalitRoot = join(localPath, '.hadron', 'README.md');
+    return checkoutPathExists(localPath, amalitRoot) ? amalitRoot : join(localPath, 'README.md');
   }
   return join(localPath, ...locToSegments(loc)) + '.md';
 }
@@ -108,10 +108,10 @@ export function orphanedLegacyPaths(
  * NOT treated as a match: an id-less file was written by a human or another
  * tool, and is not the mirror's to delete either.
  */
-export function readNodeFileId(mdPath: string): string | null {
-  if (!existsSync(mdPath)) return null;
+export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
   try {
-    const existing = readFileSync(mdPath, 'utf-8');
+    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return null;
@@ -120,7 +120,8 @@ export function readNodeFileId(mdPath: string): string | null {
       const id = (meta as Record<string, unknown>).id;
       return typeof id === 'string' ? id : null;
     }
-  } catch {
+  } catch (err) {
+    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
     // Malformed frontmatter — we cannot claim the file, so we don't.
   }
   return null;
@@ -134,10 +135,11 @@ export function readNodeFileId(mdPath: string): string | null {
 export function preserveUnmanagedFrontmatter(
   frontmatter: Record<string, unknown>,
   mdPath: string,
+  checkoutRoot = dirname(mdPath),
 ): void {
-  if (!existsSync(mdPath)) return;
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return;
   try {
-    const existing = readFileSync(mdPath, 'utf-8');
+    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return;
@@ -152,7 +154,8 @@ export function preserveUnmanagedFrontmatter(
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
     // Malformed existing frontmatter — nothing to preserve.
   }
 }

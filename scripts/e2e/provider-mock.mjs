@@ -1,4 +1,4 @@
-// Disposable E2E capability-tool stand-in. No database or Hadron API access.
+// Disposable E2E capability-tool stand-in. No database or Amalit API access.
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';

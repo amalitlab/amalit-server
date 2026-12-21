@@ -124,7 +124,7 @@ const assignedToAnne = async (assignedAt: string, extra: TaskData = {}) => {
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at(startedAt), ...extra });
 
-/** A Hadron call by `w` through its worker session at `t` (cor:agt:050:12). */
+/** An Amalit call by `w` through its worker session at `t` (cor:agt:050:12). */
 async function drive(w: { id: string }, t: string) {
   await db.session.create({
     data: { id: generateId(), appId: app.id, workerId: w.id, agentId, startedAt: at(t), updatedAt: at(t) },
@@ -172,7 +172,7 @@ describe('cor:agt:050:14 — a task not started in time raises an alarm', () => 
     expect(await alarms()).toEqual([]);
   });
 
-  it('S3: activity (a Hadron call) at 10:14 without starting does not stop it', async () => {
+  it('S3: activity (an Amalit call) at 10:14 without starting does not stop it', async () => {
     await assignedToAnne('10:00');
     await drive(anne, '10:14');
     await tick('10:15');
@@ -240,7 +240,7 @@ describe('cor:agt:050:15 — a started task with no progress raises an alarm', (
     expect(await alarms()).toEqual([expect.objectContaining({ type: 'stall.no-progress', episodeStart: at('10:50') })]);
   });
 
-  it('any Hadron call through the session counts, about this task or not (050:12)', async () => {
+  it('any Amalit call through the session counts, about this task or not (050:12)', async () => {
     await startedByAnne('10:00');
     await drive(anne, '10:45');
     await tick('11:00');
@@ -319,7 +319,7 @@ describe('cor:agt:050:16 r2 — an owner who doesn\'t react to a finished child 
     expect(w).toMatchObject({ chainIndex: 0, wokenAt: at('10:20') });
   });
 
-  it('S2: Anne makes a Hadron call at 10:05 → no alarm at 10:20', async () => {
+  it('S2: Anne makes an Amalit call at 10:05 → no alarm at 10:20', async () => {
     await reviewFinished('10:00');
     await drive(anne, '10:05');
     await tick('10:20');
@@ -778,7 +778,7 @@ describe('cor:agt:060:07 — a stall makes the assignee unavailable until it act
     expect((await loadAvailableForWork(db, [{ id: anne.id, appId: app.id, family: null }], at('11:01'))).get(anne.id)).toBe(false);
   });
 
-  it('S2: her next Hadron call makes her available again — at once for the predicate, then recorded', async () => {
+  it('S2: her next Amalit call makes her available again — at once for the predicate, then recorded', async () => {
     await startedByAnne('10:00');
     await tick('11:00');
     await drive(anne, '11:05');

@@ -6,7 +6,7 @@
  * `recoveryCtx` stays defined in `createMcpServerInstance`: the node writers share it, so it arrives through `deps`.
  */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { GraphQLError as ScopeGraphQLError } from 'graphql';
 import { UrnNotQualifiedError } from '../../shared/lib/urn.js';

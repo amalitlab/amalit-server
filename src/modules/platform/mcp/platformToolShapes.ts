@@ -145,7 +145,7 @@ export const SHAPE_HADRON_RESUME_SESSION = {
 };
 
 export const SHAPE_HADRON_END_SESSION = {
-  id: z.string().describe('Id of the session to end — a Hadron session id (the worker session id, when one is bound), never anything about your chat session'),
+  id: z.string().describe('Id of the session to end — an Amalit session id (the worker session id, when one is bound), never anything about your chat session'),
   summary: z
     .string()
     .optional()

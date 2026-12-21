@@ -267,7 +267,7 @@ describe('#4175 who asked, as every surface reads it (Byron)', () => {
     const row = await db.$transaction((tx) => readGrant(tx, id, appId));
     expect(await reasonAuthorOf(db as never, row!)).toEqual({ name: null, via: null, run: false, agent: { name: 'pager' } });
     const { getGrantForManager } = await import('./read.js');
-    const view = await db.$transaction((tx) => getGrantForManager(tx as never, appId, id, true));
+    const view = await db.$transaction((tx) => getGrantForManager(tx as never, appId, id, true, true));
     expect(view).toMatchObject({ requestedByAgentId: a.id, requestedByUserId: null });
   });
 });

@@ -6,7 +6,7 @@
  * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance`: other tools (channels, register,
  * recovery, nodes) share them, so they arrive through `deps` rather than being copied.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';

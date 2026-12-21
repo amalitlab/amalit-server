@@ -14,14 +14,17 @@
  * | `schema` | Resolver maps the module adds to the composed schema that `/graphql` serves, by type name (#6896). The schema text stays where it is; this carries only resolvers, for a module that has no endpoint of its own |
  * | `admission` | The module's entries in the GraphQL cost tables (#6896): a list field's fixed size and a field's fixed cost, keyed `Type.field` |
  * | `mcpTools` | Registers the module's MCP tools on the composed server (#6896). It is handed a host: the server and what a tool needs from the call. The module types the host it needs; the composition's host satisfies it |
+ * | `jobs` | The module's background jobs, in the order they start (#6896): each names itself, says why it is off (`null` when it runs) and starts. The composition starts them in one loop |
+ * | `routes` | The module's HTTP mounts, by name (#6896). Named, not one function: Express runs routes and middleware in the order they were added, so the composition mounts each where it stands among the others |
+ * | `fill` | Fills the slots the module provides in the registers of the modules below it (#6896; D7: the providing module fills them itself). It lives in the module's own `fill.ts`, which `module.ts` re-exports: `src/composition/hooks.ts`, the first import of every stand-alone script, imports that file and not the manifest, so a script does not load the module's resolvers |
  *
  * What the schema part may hold: the module's own types, and the queries and mutations it answers, written as
  * `extend type Query` and `extend type Mutation`. It may name a type of a module below it, never one above it: a
  * field that points upward is added by the upper module with `extend type`, so a module's own endpoint does not
  * have it. The scalars come from the schema base (`shared/api/graphql/schema/typeDefs.ts`).
  *
- * Further contributions (MCP tools, routes, timed jobs, start checks) get a field here when the first module's
- * move needs one; none is declared before it is used.
+ * Further contributions (settings, start checks) get a field here when the first module's move needs one; none is
+ * declared before it is used.
  *
  * `shared` holds this because it belongs to no module. It imports nothing.
  */
@@ -47,6 +50,16 @@ export interface ModuleAdmission {
   readonly fixedFieldCost?: Readonly<Record<string, number>>;
 }
 
+/** One background job of a module (#6896). */
+export interface ModuleJob {
+  /** The job's name, unique in its module. */
+  readonly name: string;
+  /** Why the job does not run here (`NODE_ENV=test`, `DISABLE_ASSET_JANITOR=true`), or `null` when it runs. Read at start. */
+  disabledReason(): string | null;
+  /** Starts the job. A job whose start must finish before the next job starts returns a promise. */
+  start(): void | Promise<void>;
+}
+
 export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
   readonly name: string;
   readonly graphql?: ModuleGraphql<R>;
@@ -57,6 +70,12 @@ export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
    * composition calls it with its own host, which must satisfy what the module declared (checked where it is called).
    */
   readonly mcpTools?: (host: never) => void;
+  /** The module's background jobs, in start order. */
+  readonly jobs?: readonly ModuleJob[];
+  /** The module's HTTP mounts, by name; each is handed the composition's app (`never` here, as for `mcpTools`). */
+  readonly routes?: Readonly<Record<string, (app: never) => void>>;
+  /** Fills the module's slots in the registers below it. */
+  readonly fill?: () => void;
 }
 
 /** One path segment: lower-case letters and digits, starting with a letter. */

@@ -13,7 +13,7 @@ test('validator and driver execute through a spaced symlink path instead of sile
   const bad=join(dir,'bad');writeFileSync(bad,'{"kind":"abort"}\n');
   const validator=spawnSync(process.execPath,[join(linked,'validate-samples.mjs'),bad,'1'],{encoding:'utf8'});
   expect(validator.status).not.toBe(0);
-  const driver=spawnSync(process.execPath,[join(linked,'load.mjs'),'http://127.0.0.1:1','idle','0'],{env:{...process.env,HADRON_DIAG_KEY:''},encoding:'utf8'});
+  const driver=spawnSync(process.execPath,[join(linked,'load.mjs'),'http://127.0.0.1:1','idle','0'],{env:{...process.env,AMALIT_DIAG_KEY:''},encoding:'utf8'});
   expect(driver.status).toBe(2);
  }finally{rmSync(dir,{recursive:true,force:true});}
 });

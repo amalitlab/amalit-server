@@ -12,9 +12,9 @@ import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { renderAttentionSection } from '../../lib/channelReadState.js';
 import { makeProdRunDeps, runContext } from '../../jobs/appRunDeps.js';
-import { hadronStoreFile } from '../../lib/runner/tools/storeTools.js';
+import { amalitStoreFile } from '../../lib/runner/tools/storeTools.js';
 import { putObject } from '../../../core/integrations/objectstore/index.js';
-import { hadronReadNode, hadronUpdateNode, hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitReadNode, amalitUpdateNode, amalitCreateNode } from '../../lib/runner/tools/nodeTools.js';
 import { testRunAgentId } from '../runAgent.js';
 
 vi.mock('../../../core/integrations/objectstore/index.js', () => ({ putObject: vi.fn(), deleteObject: vi.fn() }));
@@ -74,8 +74,8 @@ for (const scoped of [false, true]) {
       const ctx = { db, run, principal: runContext(db, run), log: vi.fn() };
       const urn = 'hrn:node:r5.test:private:secret';
       const [read, write] = await Promise.allSettled([
-        hadronReadNode.execute(ctx, { urn }),
-        hadronUpdateNode.execute(ctx, { urn, content: 'stolen' }),
+        amalitReadNode.execute(ctx, { urn }),
+        amalitUpdateNode.execute(ctx, { urn, content: 'stolen' }),
       ]);
       expect(read.status).toBe('rejected');
       expect(write.status).toBe('rejected');
@@ -182,8 +182,8 @@ it('create/store/output into private are refused before any persisted or storage
   const run = await db.appRun.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, agentId: await testRunAgentId(db, f.org.id, f.app.id), userId: f.owner.id, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:r5.test:flow:entry' } });
   const ctx = { db, run, principal: runContext(db, run), log: vi.fn() };
   vi.mocked(putObject).mockClear();
-  await expect(hadronCreateNode.execute(ctx, { urn: 'hrn:node:r5.test:private:new', name: 'New', content: 'written' })).rejects.toThrow();
-  await expect(hadronStoreFile.execute(ctx, { urn: 'hrn:node:r5.test:private:file', filename: 'file.txt', content: 'written' })).rejects.toThrow();
+  await expect(amalitCreateNode.execute(ctx, { urn: 'hrn:node:r5.test:private:new', name: 'New', content: 'written' })).rejects.toThrow();
+  await expect(amalitStoreFile.execute(ctx, { urn: 'hrn:node:r5.test:private:file', filename: 'file.txt', content: 'written' })).rejects.toThrow();
   await expect(makeProdRunDeps(db).writeOutput(run, run.entryNodeUrn, 'written')).rejects.toThrow();
   expect(putObject).not.toHaveBeenCalled();
   expect(await db.node.count({ where: { memoryId: f.memory.id } })).toBe(1);

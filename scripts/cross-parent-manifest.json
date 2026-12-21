@@ -208,6 +208,7 @@
     "ConnectionGrantsPage": "envelope",
     "PrincipalGrantsPage": "envelope",
     "GrantsPage": "envelope",
+    "GrantUsesPage": "envelope",
     "AppGrantsPage": "envelope",
     "GrantActionsPage": "envelope",
     "GrantAction": "value",
@@ -1581,7 +1582,7 @@
     },
     "MemoryMembersPage.items": {
       "class": "parent-implies-child",
-      "audience": "exactly the Memory.members audience (canListMemoryMembers, shared with Memory.members); each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
+      "audience": "the Memory.members audience (memoryMembersArm, shared with Memory.members); the member and platform-admin arms must also pass canReadMemoryRecord, the organization-role arm does not; each row is the MemoryMember of the memory the page was admitted for; MemoryMember.memory re-gated, user per cor:acl:070",
       "resolver": "src/modules/core/api/graphql/schema/resolvers.query.memory.ts::memoryMembers",
       "target": "MemoryMember"
     },
@@ -1938,6 +1939,11 @@
       "audience": "the readers of the team's tasks and events (cor:agt:140:03, :050:21, :23; #3820): a participant of the App or the App's own key; everyone else is refused APP_NOT_FOUND. A projection holds account labels, percentages, timestamps and worker names only: nothing another tenant owns is reachable",
       "resolver": "src/modules/proj/api/graphql/schema/resolvers.agentTask.ts::withReadableApp",
       "target": "AccountUsageBurnRange"
+    },
+    "GrantUsesPage.items": {
+      "target": "GrantUse",
+      "class": "child-gated",
+      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::R3: an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
     },
     "GrantsPage.items": {
       "class": "parent-implies-child",

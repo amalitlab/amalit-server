@@ -72,10 +72,10 @@ function isInboundSlackEvent(body: unknown): body is InboundSlackEvent {
 
 /** The /hadron usage text (mrkdwn) — Phase 2's one command answer. */
 const USAGE_TEXT = [
-  '*Hadron* — commands:',
-  '• `/hadron find <query>` — search your Hadron memories _(coming soon)_',
-  '• `/hadron task <query>` — find and run a Hadron task _(coming soon)_',
-  '• `/hadron link <token>` — link your Slack account to Hadron _(coming soon)_',
+  '*Amalit* — commands:',
+  '• `/hadron find <query>` — search your Amalit memories _(coming soon)_',
+  '• `/hadron task <query>` — find and run an Amalit task _(coming soon)_',
+  '• `/hadron link <token>` — link your Slack account to Amalit _(coming soon)_',
   '• `/hadron help` — this message',
 ].join('\n');
 

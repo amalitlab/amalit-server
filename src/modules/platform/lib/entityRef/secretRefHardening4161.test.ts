@@ -33,17 +33,17 @@ const mkAppSecret = (app: string, name: string) =>
 const codeOf = (p: Promise<unknown>) => p.then(() => 'OK', (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code);
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   await cleanDb(db);
   ownerId = (await db.user.create({ data: { email: `${generateId()}@s4161.test`, handle: 'handle-s4161' } })).id;
   orgId = (await db.organization.create({ data: { id: generateId(), name: 's4161', urn: ROOT } })).id;
   appId = (await mkApp('ops')).id;
   appSecretId = (await mkAppSecret(appId, 'key')).id;
 });
-const savedKey = process.env.HADRON_ENCRYPTION_KEY;
+const savedKey = process.env.AMALIT_ENCRYPTION_KEY;
 afterEach(() => {
   vi.restoreAllMocks();
-  if (savedKey === undefined) delete process.env.HADRON_ENCRYPTION_KEY; else process.env.HADRON_ENCRYPTION_KEY = savedKey;
+  if (savedKey === undefined) delete process.env.AMALIT_ENCRYPTION_KEY; else process.env.AMALIT_ENCRYPTION_KEY = savedKey;
 });
 
 describe('item 1: ParsedSecretUrn is a discriminated union', () => {

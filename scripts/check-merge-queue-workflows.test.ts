@@ -40,7 +40,7 @@ const DECISIONS: Record<string, Decision> = {
   'workflow-guard.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree over every workflow file, so two PRs adding workflows are judged together; seconds' },
   'conflict-markers.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree git grep over tracked files (#5655), so a marker a merge brings in is caught on the merged tree; unfiltered, seconds' },
   'no-unscoped-loc.yml': { queue: true, why: 'advisory in the queue (not required): whole-tree grep guard on src; seconds; a path filter, if GitHub ignores it on merge_group, only makes it run on every entry' },
-  'module-boundaries.yml': { queue: true, why: 'advisory in the queue (not required yet): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree. Making it required is a ruleset change (ruled for the day the team resumes) and then it also belongs in REQUIRED below' },
+  'module-boundaries.yml': { queue: true, why: 'REQUIRED (#6868): whole-tree; it installs the dependencies without their install scripts, because the check reads files with the TypeScript parser. It prints the import report and fails when a per-file count in scripts/modules/boundary-baseline.tsv rises (#6153), so two PRs that each hold are judged together on the merged tree; about a minute' },
   'db-ops-budget.yml': { queue: true, why: 'advisory in the queue (not required): the database operations of the most common requests may only fall (#7101, scripts/dbops/dbops-baseline.tsv), so two PRs that each hold are judged together on the merged tree; unfiltered, about 3 minutes beside the shards. Making it required is a ruleset change, the project lead\'s decision, and then it also belongs in REQUIRED below' },
   'restore-private-cluster.yml': {
     queue: false,
@@ -74,6 +74,7 @@ const REQUIRED: Record<string, string> = {
   'no-agent-specific-code.yml': 'no-agent-specific-code',
   'no-station-refs.yml': 'no-station-refs',
   'urn-rename-aliased.yml': 'urn-rename-aliased',
+  'module-boundaries.yml': 'module-boundaries',
 };
 
 type Doc = { on?: unknown; true?: unknown; jobs?: Record<string, { name?: string }> };
@@ -207,6 +208,20 @@ describe('merge queue workflow contract (#4819)', () => {
     }
   });
 
+  // The two prose lists of the required checks (AGENTS.md, which CLAUDE.md imports, and the merge-queue guide) are
+  // read by every agent before a merge; they drifted from this table once already (#6868 found both still at five).
+  // The span from the opening words to the ruleset phrase is read; every backticked word in it counts as a check name,
+  // so put no other backticked text (a file name, a command) inside that span.
+  it.each([
+    ['AGENTS.md', /Required checks: ([\s\S]*?)the live ruleset/],
+    ['docs/engineering/merge-queue.md', /\*\*Required checks:\*\* ([\s\S]*?)read the live ruleset/],
+  ])('%s lists exactly the required checks of REQUIRED', (doc, re) => {
+    const m = readFileSync(join(process.cwd(), doc), 'utf8').match(re);
+    expect(m, `${doc}: no match for ${re}: the required-checks sentence, its opening words or its ruleset phrase changed`).not.toBeNull();
+    const listed = [...(m as RegExpMatchArray)[1].matchAll(/`([^`]+)`/g)].map((x) => x[1]).sort();
+    expect(listed, `${doc}: mirror REQUIRED`).toEqual(Object.values(REQUIRED).sort());
+  });
+
   it('tsc runs on pull_request, merge_group and push to main', () => {
     const t = triggers(load('tsc.yml'));
     expect(Object.keys(t).sort()).toEqual(['merge_group', 'pull_request', 'push']);
@@ -242,7 +257,7 @@ it('related shard keeps the full shard watchdog limits and worker settings', () 
   expect(full['timeout-minutes']).toBe(45);
   expect(full.env.WATCHDOG_MINUTES).toBe('40');
   expect(related['timeout-minutes']).toBe(full['timeout-minutes']);
-  for (const key of ['HADRON_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
+  for (const key of ['AMALIT_TEST_MAX_WORKERS', 'VITEST_TIMEOUT_ARGS', 'WATCHDOG_MINUTES', 'WATCHDOG_STEP_TIMEOUT_MINUTES']) expect(related.env[key]).toBe(full.env[key]);
   expect(related.run).toContain('node scripts/ci/run-related-tests.mjs');
   expect(readFileSync('scripts/ci/run-related-tests.mjs', 'utf8')).toContain('scripts/ci/vitest-watchdog.sh');
 });

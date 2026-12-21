@@ -16,6 +16,7 @@ import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
 import { SessionExpiredError } from '../../core/lib/nodeCrypto.js';
+import { isCiphertext } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
 
@@ -40,7 +41,11 @@ export const CHAT_RETRIEVAL_LIMITS = {
   queryChars: MAX_QUERY_CHARS,
 } as const;
 
-/** The node types a turn's search leaves out (cor:cht:020:01), in place of node search's default. */
+/**
+ * The node types a turn's search leaves out, in place of node search's default: a denylist, as built. It names these two
+ * and nothing else, so a node type added later is retrievable unless it is added here. (This is what the code does; it is
+ * not a statement of the spec's rule, whose wording for node search's exclusions is under an open spec comment.)
+ */
 export const CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES: readonly string[] = Object.freeze(['system', 'chat-message']);
 
 /** What a turn says about its search: counts and codes only, never a memory it could not read. */
@@ -92,8 +97,16 @@ interface HitNode {
   loc: string;
   name: string;
   content: string | null;
+  abstract?: string | null;
   data: unknown;
   memory: { urn: string };
+}
+
+/** What the turn reads of `findNodes`' answer. */
+interface FoundHits {
+  hits: Array<{ node: HitNode }>;
+  degraded?: string | null;
+  reason?: string | null;
 }
 
 /** A hit's text: its content, then its data (where a chat's extracted values live) as JSON. */
@@ -116,7 +129,7 @@ export async function retrieveForTurn(
 ): Promise<ChatRetrieval> {
   if (query === '') return { block: null, summary: { hits: 0, degraded: null, reason: null } };
   const memoryRefs = await retrievalMemoryIds(ctx.db, homeMemoryId, agentId);
-  const found = await nodeQueries.findNodes({}, {
+  const found: FoundHits = await nodeQueries.findNodes({}, {
     query,
     mode: 'hybrid',
     filter: { memoryRefs },
@@ -125,15 +138,15 @@ export async function retrieveForTurn(
     expand: 0,
     // The turn's own chat: every node below its root, inside this one search, before ranking (the root stays a candidate).
     excludeSubtrees: [{ memoryId: homeMemoryId, loc: chatRootLoc }],
-    // cor:cht:020:01 keeps node search's exclusions as they were written (system and chat-message nodes; comments stay out
-    // through the content scope), named here so a chat's record messages and its root stay candidates whatever node
-    // search's default is (#5452 made it `info` only; option A, Bennett, team chat #193524).
+    // The exclusions as built (system and chat-message nodes; comments stay out through the content scope), named here so
+    // a chat's record messages and its root stay candidates whatever node search's default is (#5452 made it `info` only;
+    // option A, Bennett, team chat #193524).
     excludeNodeTypes: CHAT_RETRIEVAL_EXCLUDED_NODE_TYPES,
     declareUnindexedScope: true,
   }, ctx);
 
-  const hits = found.hits.slice(0, CHAT_RETRIEVAL_LIMITS.hits) as unknown as Array<{ node: HitNode }>;
-  await refuseLockedEncryptedHits(ctx.db, hits.map((h) => h.node.memoryId));
+  const hits = found.hits.slice(0, CHAT_RETRIEVAL_LIMITS.hits);
+  await refuseLockedEncryptedHits(ctx.db, hits.map((h) => h.node));
 
   const frames: string[] = [];
   let left: number = CHAT_RETRIEVAL_LIMITS.totalChars;
@@ -166,11 +179,30 @@ export async function retrieveForTurn(
  * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must never reach the provider, so a hit from an
  * encrypted memory with no cached key fails the turn with the `SESSION_EXPIRED` the turn's history path raises for the
  * same state (`translateSessionExpired`), before anything of the turn is written.
+ *
+ * Blind N1 on #7373: the cache is read here after the search, so a key cached between the two would pass the check above
+ * while the hit is still the stored envelope. A hit whose own fields are still ciphertext is refused the same way, whatever
+ * the cache holds now: the retry finds the key and the search decrypts it.
  */
-async function refuseLockedEncryptedHits(db: Context['db'], memoryIds: string[]): Promise<void> {
-  if (memoryIds.length === 0) return;
-  const encrypted = await db.memory.findMany({ where: { id: { in: [...new Set(memoryIds)] }, isEncrypted: true }, select: { id: true } });
-  for (const { id } of encrypted) {
-    if (!sessionKeyCache.getByMemoryId(id)) translateSessionExpired(id, () => { throw new SessionExpiredError(id); });
+async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): Promise<void> {
+  if (nodes.length === 0) return;
+  const encrypted = new Set(
+    (await db.memory.findMany({ where: { id: { in: [...new Set(nodes.map((n) => n.memoryId))] }, isEncrypted: true }, select: { id: true } })).map((m) => m.id),
+  );
+  for (const node of nodes) {
+    if (!encrypted.has(node.memoryId)) continue;
+    // Only an encrypted memory's hit is judged by its fields: a plaintext node may hold any text, a marker lookalike too.
+    if (!sessionKeyCache.getByMemoryId(node.memoryId) || stillEncrypted(node)) {
+      translateSessionExpired(node.memoryId, () => { throw new SessionExpiredError(node.memoryId); });
+    }
   }
+}
+
+/** A node still in the stored envelope: its content or abstract is a ciphertext marker, or its data is the `__enc` wrapper. */
+function stillEncrypted(node: HitNode): boolean {
+  if (isCiphertext(node.content) || isCiphertext(node.abstract)) return true;
+  const data = node.data;
+  if (data == null || typeof data !== 'object' || Array.isArray(data)) return false;
+  const keys = Object.keys(data);
+  return keys.length === 1 && keys[0] === '__enc' && typeof (data as { __enc?: unknown }).__enc === 'string';
 }

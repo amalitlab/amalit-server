@@ -373,17 +373,17 @@ describe('#5904 default readiness path', () => {
             : ok({ draft: false, head: fx.heads[1], ref: 'pr-1', state: 'clean', prState: 'open' });
         }
       }
-      if (cmd === 'hadron' && args[1] === 'task' && args[2] === 'list') {
+      if (cmd === 'amalit' && args[1] === 'task' && args[2] === 'list') {
         const tasks = args.includes('--parent')
           ? [{ id: 'c', handle: 'C', parentTaskId: 'b', status: 'STARTED', assignee: {id:'owner'}, properties:{} }]
           : [{ id:'b', handle:'B', parentTaskId:'root', status:'STARTED', properties:{} }, { id:'m', handle:'M', parentTaskId:'c', status:'PENDING', createdBy:{id:'owner'}, assignee:{name:'test'}, properties:{} }];
         return ok({ tasks, hasMore:false });
       }
-      if (cmd === 'hadron' && args[1] === 'events') {
+      if (cmd === 'amalit' && args[1] === 'events') {
         const type = args[args.indexOf('--type') + 1];
         return ok({events: type === 'pr.frozen' ? (args[args.indexOf('--task') + 1] === 'b' ? [{payload:{head:fx.heads[1], pullRequest:url}}] : []) : [{type:'pr.ready',payload:{head:fx.heads[1]}}], hasMore:false});
       }
-      if (cmd === 'hadron' && args[1] === 'pr') return ok({ready:allowed, slots:[]});
+      if (cmd === 'amalit' && args[1] === 'pr') return ok({ready:allowed, slots:[]});
       throw new Error(`unexpected command ${cmd} ${args.join(' ')}`);
     };
     const options = {repo:REPO, repoDir:fx.clone, tmpdir:fx.tmp, prs:[train.parsePrSpec('1')], operator:'test'};
@@ -570,7 +570,7 @@ if [ "$1" = vitest ]; then
     shift
   done
   printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
-  printf '{"version":1,"unhandledErrors":0}' > "$HADRON_TRAIN_UNHANDLED_FILE"
+  printf '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"
 fi
 exit 0
 `, { mode: 0o755 });

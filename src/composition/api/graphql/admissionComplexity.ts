@@ -239,7 +239,7 @@ function pageSizeOf(
 }
 
 /** The first estimator: returns undefined for a field it has no opinion on, so `simpleEstimator` scores it as 1. */
-export function hadronListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>): ComplexityEstimator {
+export function amalitListEstimator(limits: Pick<GraphqlAdmissionConfig, 'maxCost' | 'listFactor'>): ComplexityEstimator {
   const ceiling = limits.maxCost + 1;
   return ({ type, field, args, childComplexity }) => {
     if (field.name === '__schema' || field.name === '__type' || field.name === '__typename') return 0;
@@ -328,7 +328,7 @@ export function complexityAdmissionPlugin(
 ): ApolloServerPlugin<{ userId?: string; appId?: string; apiKeyId?: string }> {
   const log = deps.log ?? ((line: string) => console.log(line));
   const now = deps.now ?? Date.now;
-  const estimators = deps.estimators ?? [hadronListEstimator(config), simpleEstimator({ defaultComplexity: 1 })];
+  const estimators = deps.estimators ?? [amalitListEstimator(config), simpleEstimator({ defaultComplexity: 1 })];
 
   // At most one line per (outcome, query hash) per window, and at most LOG_GLOBAL_BUDGET lines per window overall, so a
   // caller cannot flood the log by repeating a query or by varying it. Suppressed requests only increment bounded
