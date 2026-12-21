@@ -1,5 +1,5 @@
 /**
- * #7757 (QVC): a GraphQL write whose session header names a session that cannot be resolved is refused, with a typed
+ * #7757 (Holger's ruling QVC, "refuse with a typed error, as the argument form is"): a GraphQL write whose session header names a session that cannot be resolved is refused, with a typed
  * error, before any resolver runs. The header bind (`bindPresentedSession`) drops such a name by setting
  * `sessionBindingRefused`; left alone, the write then ran unattributed while the caller believed it was credited.
  *
@@ -14,6 +14,9 @@ import { fragmentMap, topLevelFieldNames } from '../../../auth/api/graphql/imper
 
 const OPENS_OR_ENDS_A_SESSION = new Set([
   'startSession', 'resumeSession', 'endSession', 'startAgentSession', 'endAgentSession', 'endAgentlessSession', '__typename',
+  // The mutations of a session's own life, which a worker under a stale header still needs: its resume claim, its
+  // checkpoints and its outcome record.
+  'createResumeClaim', 'takeSessionCheckpoint', 'registerSessionCheckpoint', 'updateSession', 'recordSessionOutcome',
 ]);
 
 /**
@@ -26,11 +29,14 @@ const REFUSES_ITSELF = new Set([
   'deleteAgentTickerTemplate', 'setAgentModelGroup', 'deleteAgentModelGroup', 'recordGrantUse',
 ]);
 
-export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefused?: boolean }> = {
+export const staleSessionHeaderPlugin: ApolloServerPlugin<{ sessionBindingRefused?: boolean; appKeyId?: string }> = {
   async requestDidStart() {
     return {
       async didResolveOperation({ operation, document, contextValue }) {
         if (contextValue?.sessionBindingRefused !== true) return;
+        // A host or App key keeps its own typed refusal of a session header (`APP_KEY_SESSION_BOUND`, appKeyScopes): a key
+        // that carries a session is refused there, and the key is no longer a pure App key for any reach (pureAppKeyShape).
+        if (contextValue.appKeyId) return;
         const op = operation as OperationDefinitionNode | undefined;
         if (!op || op.operation !== 'mutation') return;
         const fields = topLevelFieldNames(op.selectionSet, fragmentMap(document));

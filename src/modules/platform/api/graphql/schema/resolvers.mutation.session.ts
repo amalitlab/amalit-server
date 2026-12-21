@@ -156,6 +156,7 @@ import {
 } from '../../../integrations/mailboxConnect.js';
 import { refusalText } from '../../../../../shared/lib/refEcho.js';
 import { mintSessionHandle } from '../../../lib/sessionHandle.js';
+import { resolveNamedSessionOutcome } from '../../../lib/requestSessionBinding.js';
 
 /** `ConnectionProvider` enum value -> the emailClient provider key a connect flow is mounted under (#2897). */
 const CONNECTION_PROVIDER_KEYS: Record<string, string> = {
@@ -2104,7 +2105,7 @@ export const sessionMutations = {
     endSession: async (
       _: unknown,
       {
-        id,
+        id: named,
         summary,
         handoff,
         inputTokens,
@@ -2115,6 +2116,9 @@ export const sessionMutations = {
       }: { id: string; summary?: string; handoff?: string; inputTokens?: number; outputTokens?: number; turnCount?: number; errorCount?: number; resumeClaim?: boolean | null },
       ctx: Context,
     ) => {
+      // #7757 (ruling QVB): the id may be the session's handle, resolved by the one order (id first) among the caller's own
+      // open sessions; a name that resolves to nothing stays as given and meets the gate below as it always did.
+      const id = (await resolveNamedSessionOutcome(ctx.db, ctx as never, named)).binding?.sessionId ?? named;
       // #931: same write gate as updateSession — this was previously ungated,
       // so any authenticated principal holding a session id could end it and
       // overwrite its summary (and free another driver's persona, since

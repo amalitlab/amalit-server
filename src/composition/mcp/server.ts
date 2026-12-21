@@ -1242,9 +1242,11 @@ export function createMcpServerInstance(
           let boundByArgument = false;
           const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
-          // #7757 (QVC): a write whose session HEADER names no resolvable session is refused, never credited to nobody. A
-          // session named in the call's own argument that resolves answers for the call; `hadron_end_session` keeps its
-          // late-metrics path for an ended session, and the neutral tools (reads, start and resume) are not gated here.
+          // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
+          // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
+          // call. The one tool exempted HERE is `hadron_end_session` (its late-metrics path for an ended session). Reads,
+          // `hadron_start_session` and `hadron_resume_session` are neutral tools: they take the other wrapper and never
+          // reach this gate, so a stale header cannot lock a caller out of them.
           if (!boundByArgument && name !== 'hadron_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would

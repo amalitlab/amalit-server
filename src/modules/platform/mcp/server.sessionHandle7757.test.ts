@@ -10,7 +10,7 @@
  *   D4 a write with an unresolvable header succeeded unattributed                 -> "a write under an unresolvable header is refused"
  * The reverse: a handle never resolves to another user's session; a stale header locks nobody out.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -61,9 +61,10 @@ beforeEach(async () => {
   await serveEveryAgent(db);
 });
 
+let headerName = 'x-hadron-session';
 const authHeaders = (header?: string, key = token) => ({
   authorization: `Bearer ${key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream',
-  ...(header ? { 'x-hadron-session': header } : {}),
+  ...(header ? { [headerName]: header } : {}),
 });
 const attributionAt = (loc: string) => db.node.findFirst({
   where: { memoryId: appMemory.id, loc }, select: { createdByWorkerId: true, createdByAgentId: true },
@@ -97,7 +98,6 @@ async function graphql(query: string, variables: Record<string, unknown>, header
 const CREATE = 'mutation($input: CreateNodeInput!) { createNode(input: $input) { id } }';
 const createInput = (loc: string) => ({ input: { memoryRef: memory.id, loc, name: loc } });
 const gqlNode = (loc: string) => db.node.findFirst({ where: { memoryId: memory.id, loc }, select: { createdByWorkerId: true, createdByAgentId: true } });
-const credited = { createdByWorkerId: expect.any(String), createdByAgentId: expect.any(String) };
 const nobody = { createdByWorkerId: null, createdByAgentId: null };
 
 describe('#7757 a handle names the session wherever a session is named', () => {
@@ -137,7 +137,7 @@ describe('#7757 a handle names the session wherever a session is named', () => {
     const byHeader = await call('hadron_create_node', { urn: uri('foreign:hdr'), name: 'f' }, FOREIGN_HANDLE);
     expect(isError(byHeader), byHeader).toBe(true);
     const ended = await call('hadron_end_session', { id: FOREIGN_HANDLE });
-    expect(ended).toMatch(/not found|Forbidden|isError/i);
+    expect(ended).toContain('Session not found');
     expect(await db.session.count({ where: { endedAt: { not: null } } })).toBe(0);
     expect(await attributionAt('foreign:arg')).toBeNull();
     expect(await attributionAt('foreign:hdr')).toBeNull();
@@ -159,6 +159,22 @@ async function mcpConnectionAs(key: string) {
     body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name, arguments: args } }),
   })).text();
 }
+
+describe('#7757 the same holds under the X-Amalit-Session spelling of the header', () => {
+  beforeEach(() => { headerName = 'x-amalit-session'; });
+  afterEach(() => { headerName = 'x-hadron-session'; });
+
+  it('a handle credits the write, and an unresolvable name is refused, on /mcp and /graphql', async () => {
+    const call = await mcpConnection();
+    expect(isError(await call('hadron_create_node', { urn: uri('alias:handle'), name: 'a' }, HANDLE))).toBe(false);
+    expect(await attributionAt('alias:handle')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
+    expect(isError(await call('hadron_create_node', { urn: uri('alias:stale'), name: 's' }, 'no-such-handle'))).toBe(true);
+    expect(await attributionAt('alias:stale')).toBeNull();
+    const ok = await graphql(CREATE, createInput('alias:gql'), HANDLE);
+    expect(ok.body.errors).toBeUndefined();
+    expect((await graphql(CREATE, createInput('alias:gql:stale'), 'no-such-handle')).body.errors?.[0]?.extensions?.code).toBe('SESSION_NOT_BOUND');
+  });
+});
 
 describe('#7757 a write under an unresolvable session is refused, and nothing is locked out', () => {
   const unresolvable = ['no-such-handle', 'ended-id'] as const;
@@ -206,12 +222,52 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
     expect(end).not.toContain('session_not_bound');
   });
 
+  it('a stale header does not refuse a call whose own `session` argument resolves: the argument answers for the call', async () => {
+    const call = await mcpConnection();
+    const text = await call('hadron_create_node', { urn: uri('arg:over'), name: 'o', session: HANDLE }, 'no-such-handle');
+    expect(isError(text), text).toBe(false);
+    expect(await attributionAt('arg:over')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
+  });
+
+  it('GraphQL no lockout: endSession is not refused as SESSION_NOT_BOUND under a stale header, and ends a session by handle', async () => {
+    const END = 'mutation($id: ID!) { endSession(id: $id) { id } }';
+    const stale = await graphql(END, { id: sessionId }, 'no-such-handle');
+    expect(stale.body.errors?.[0]?.extensions?.code).not.toBe('SESSION_NOT_BOUND');
+    expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
+    // and, on a fresh open session, the handle names it where the id would (QVB, "end")
+    const second = generateId();
+    await db.session.create({ data: { id: second, appId: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).appId, userId: (await db.session.findUniqueOrThrow({ where: { id: sessionId } })).userId, type: 'DEVELOPER', startedAt: new Date(), handle: 'tidy-heron-33' } });
+    const byHandle = await graphql(END, { id: 'tidy-heron-33' });
+    expect(byHandle.body.errors, JSON.stringify(byHandle.body)).toBeUndefined();
+    expect((await db.session.findUniqueOrThrow({ where: { id: second } })).endedAt).not.toBeNull();
+  });
+
+  it.each([
+    ['updateSession', 'mutation($id: ID!) { updateSession(id: $id, branch: "x") { id } }'],
+    ['createResumeClaim', 'mutation($id: ID!) { createResumeClaim(sessionId: $id) { __typename } }'],
+    ['takeSessionCheckpoint', 'mutation($id: ID!) { takeSessionCheckpoint(sessionId: $id) }'],
+    ['recordSessionOutcome', 'mutation($id: ID!) { recordSessionOutcome(sessionId: $id, outcome: 1) { id } }'],
+  ])('GraphQL no lockout: %s, a mutation of a session\'s own life, is not refused SESSION_NOT_BOUND under a stale header', async (_name, mutation) => {
+    const r = await graphql(mutation, { id: sessionId }, 'no-such-handle');
+    expect(r.body.errors?.[0]?.extensions?.code, JSON.stringify(r.body)).not.toBe('SESSION_NOT_BOUND');
+    expect(r.body.errors?.[0]?.extensions?.code).not.toBe('GRAPHQL_VALIDATION_FAILED');
+  });
+
+  it('an id of the caller\'s own that is ended is never retried as a handle (the header, and the argument)', async () => {
+    // an ended session whose ID equals another open session of the same person's HANDLE: naming it must not bind the open one
+    const open = await db.session.findUniqueOrThrow({ where: { id: sessionId } });
+    await db.session.update({ where: { id: sessionId }, data: { handle: 'brisk-ember-44' } });
+    await db.session.create({ data: { id: 'brisk-ember-44', appId: open.appId, userId: open.userId, type: 'DEVELOPER', startedAt: new Date(), endedAt: new Date() } });
+    const r = await graphql(CREATE, createInput('own:ended:id'), 'brisk-ember-44');
+    expect(r.body.errors?.[0]?.extensions?.code, JSON.stringify(r.body)).toBe('SESSION_NOT_BOUND');
+    expect(await gqlNode('own:ended:id')).toBeNull();
+  });
+
   it('control: a write with no header, and one naming an open session, is not refused', async () => {
     const call = await mcpConnection();
     expect(isError(await call('hadron_create_node', { urn: uri('ctl:none'), name: 'n' }))).toBe(false);
     expect(await attributionAt('ctl:none')).toEqual(nobody);
     expect(isError(await call('hadron_create_node', { urn: uri('ctl:id'), name: 'i' }, sessionId))).toBe(false);
     expect(await attributionAt('ctl:id')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
-    void credited;
   });
 });

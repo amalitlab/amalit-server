@@ -202,6 +202,8 @@ export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, nam
   if (ended) await refuseSupersededSession({ ...ctx, db }, name);
   if (binding) return binding;
   if (ended || !ctx.userId) return null;
+  // A name that is some session's id (an expired or dormant one included) is an id and is never retried as a handle.
+  if (await db.session.findUnique({ where: { id: name }, select: { id: true } })) return null;
   // Then the handle, among the caller's own OPEN sessions (a pure App key has no user, so none resolves for it).
   const row = await db.session.findFirst({
     where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
