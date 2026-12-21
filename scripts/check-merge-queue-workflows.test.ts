@@ -56,6 +56,7 @@ const DECISIONS: Record<string, Decision> = {
     queue: false,
     why: 'NOT in the queue yet: its base logic is event-specific. On a non-pull_request event it compares with HEAD^ and looks up the MERGED PR\'s labels by commit SHA to learn whether baseline growth was approved; a queue commit has no associated PR, so a growth the change manager approved by label would fail in the queue. It needs a merge_group branch of its own (the queue\'s base_sha, and a label source), not a one-line trigger.',
   },
+  'core-level-tests.yml': { queue: false, why: 'NOT in the queue (#6897): advisory, pull_request only; it runs auth, core and shared at AMALIT_TEST_FILLERS=core and prints the count of failing tests, always exiting 0 on a test failure. A queue run adds nothing a PR-head run does not show.' },
   'graphql-breaking-report.yml': { queue: false, why: 'PR-only advisory summary; a merge-group has no PR to report to' },
   'graphql-sdl-parse.yml': {
     queue: false,

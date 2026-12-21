@@ -1,0 +1,71 @@
+name: Core-level Tests
+
+# hadron-server#6897 (slice 33 of the #6153 remainder epic), PR 2. ADVISORY: not a required check, not in the merge
+# queue (a queue run adds nothing a PR-head run does not show). It runs the tests of `auth`, `core` and `shared` at the
+# reduced filler level, AMALIT_TEST_FILLERS=core (src/composition/test/fillerLevel.ts): `auth` and `core` fill what they
+# provide and memory-only answers stand in for the slots a module above `core` fills, with nothing from `platform`.
+# It prints the COUNT of failing tests and always exits 0 on a test failure, so the job stays visible in the checks list
+# without blocking. The normal run (test.yml) keeps every module registered and is unchanged. When this count is 0,
+# `folder` becomes the default level (docs/engineering/environment-variables.md, AMALIT_TEST_FILLERS).
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  core-level-tests:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      AMALIT_TEST_FILLERS: core
+      AMALIT_TEST_SLOW: '1'
+      AMALIT_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hadron_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma generate
+      - name: Run auth, core and shared at the core filler level
+        id: suite
+        # A failing test does not fail the step: the count below is the result. A run that never reached the tests
+        # (no report file) does fail, so a broken lane is not read as "0 failing".
+        run: |
+          set +e
+          pnpm vitest run src/modules/auth src/modules/core src/shared --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/core-level.json"
+          code=$?
+          set -e
+          test -s "$RUNNER_TEMP/core-level.json" || { echo "::error::no vitest report: the lane did not run the tests (exit $code)"; exit 1; }
+          failed=$(node -e "const r=require(process.argv[1]);console.log(r.numFailedTests)" "$RUNNER_TEMP/core-level.json")
+          total=$(node -e "console.log(require(process.argv[1]).numTotalTests)" "$RUNNER_TEMP/core-level.json")
+          echo "failing=$failed" >> "$GITHUB_OUTPUT"
+          echo "Core-level run (AMALIT_TEST_FILLERS=core): $failed failing of $total tests (vitest exit $code)" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" != "0" ]; then echo "::warning::$failed test(s) fail at the core filler level (advisory, #6897)"; fi
