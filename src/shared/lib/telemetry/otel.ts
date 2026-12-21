@@ -114,7 +114,7 @@ export class FailureReportingExporter implements SpanExporter {
     try {
       this.inner.export(spans, (result) => {
         if (result.code !== EXPORT_SUCCESS) this.note(result.error);
-        else this.reportPending();
+        else this.reportPendingIfDue();
         try {
           resultCallback(result);
         } catch (error) {
@@ -143,13 +143,21 @@ export class FailureReportingExporter implements SpanExporter {
     this.lastError = error;
     const at = this.now();
     if (at - this.lastWarnedAt < EXPORT_FAILURE_WARNING_INTERVAL_MS) return;
-    this.lastWarnedAt = at;
     this.warn();
   }
 
-  /** The failures the interval held back, reported once; nothing when none are pending. */
+  /** At shutdown: the failures the interval held back, reported whatever the clock says; nothing when none are pending. */
   private reportPending(): void {
     if (this.failures > 0) this.warn();
+  }
+
+  /**
+   * On a success: the held-back failures are reported only once the interval has passed since the last warning, so a
+   * flapping exporter (fail, success, fail, success) is limited like any other. Otherwise the count stays pending for a
+   * later success or for `shutdown()`.
+   */
+  private reportPendingIfDue(): void {
+    if (this.failures > 0 && this.now() - this.lastWarnedAt >= EXPORT_FAILURE_WARNING_INTERVAL_MS) this.warn();
   }
 
   private warn(): void {
@@ -157,8 +165,10 @@ export class FailureReportingExporter implements SpanExporter {
     const error = this.lastError as { name?: unknown; code?: unknown } | null | undefined;
     this.failures = 0;
     this.lastError = undefined;
-    const code = typeof error?.code === 'number' && Number.isFinite(error.code) ? error.code : stableCode(error?.code);
+    this.lastWarnedAt = this.now();
     try {
+      // Read inside the try: a getter on an odd error object can throw, and that loses the warning only.
+      const code = typeof error?.code === 'number' && Number.isFinite(error.code) ? error.code : stableCode(error?.code);
       // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
       log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode(error?.name) ?? 'Error', ...(code === null || code === undefined ? {} : { code }), failedExports }, 'a span export failed; those spans are lost');
     } catch {

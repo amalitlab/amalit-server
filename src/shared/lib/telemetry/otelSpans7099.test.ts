@@ -321,8 +321,36 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]);
     ok = true;
     exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]); // inside the interval: kept pending
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
     exporter.export(spansOf(), () => undefined);
     expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 2]);
+  });
+
+  it('#7857 a flapping exporter (fail, success, fail, success) is rate limited like any other', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = false;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    for (let i = 0; i < 10; i++) {
+      ok = false;
+      exporter.export(spansOf(), () => undefined);
+      ok = true;
+      exporter.export(spansOf(), () => undefined);
+      now += 1000;
+    }
+    expect(lines).toHaveLength(1);
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 9]);
+  });
+
+  it('#7857 an error whose code getter throws loses the warning only', () => {
+    const lines = capture();
+    const odd = Object.defineProperty(new Error('x'), 'code', { get() { throw new Error('getter'); } });
+    expect(() => new FailureReportingExporter(failing(odd), () => 0).export(spansOf(), () => undefined)).not.toThrow();
+    expect(lines).toHaveLength(0);
   });
 
   it('#7857 failures the interval held back are reported by shutdown, and shutdown still reaches the exporter', async () => {
