@@ -14,9 +14,12 @@
  * - A request: one root span (kind SERVER) per line, named by the line's server-resolved `name`, with the line's fields
  *   as `hadron.*` attributes (the request id is left out: a span carries no identifier).
  * - A job pass: one root span (kind INTERNAL) named by the job, with a child per step named by the step.
+ * - A database operation (slice 3b): a child (kind CLIENT) of its request, pass or step, named `db <Model>.<operation>`
+ *   (`db <operation>` for a raw query, which has no model), with those two names as its only attributes.
+ *   `hadron.db_spans_dropped` on the root says how many of its `db_ops` got no span: too short, or over the cap.
  *
  * Sampling: parent-based; a root request span is kept at the trace-id ratio (`OTEL_TRACES_SAMPLER_ARG`), a root job
- * span always. Children (a pass's steps here, the database spans of slice 3b) follow their root.
+ * span always. Children (a pass's steps, the database spans) follow their root.
  */
 import { ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Attributes, type Context, type HrTime, type Link, type Span } from '@opentelemetry/api';
 import {
@@ -35,7 +38,8 @@ import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { performance } from 'node:perf_hooks';
 import { stableCode } from './requestLine.js';
-import { setSpanSink, type RequestLineRecord, type SpanSink } from './spans.js';
+import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
+import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
 /** The instrumentation scope of every span made here. */
@@ -109,6 +113,8 @@ export interface Telemetry {
 }
 
 export interface TelemetryOptions {
+  /** Which database operations become spans; the settings' defaults when omitted. */
+  dbSpans?: DbSpanLimits;
   /** The ratio of request traces kept, 0 to 1. */
   ratio: number;
   /** Where spans go; the OTLP proto exporter (which reads its endpoint and headers from the environment) when omitted. */
@@ -128,15 +134,42 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   });
   const tracer = provider.getTracer(TRACER_NAME);
 
+  const dbSpans = options.dbSpans ?? { minMs: DEFAULT_DB_SPAN_MIN_MS, max: DEFAULT_DB_SPANS_MAX };
+
+  /**
+   * The database spans of one trace: each scope's kept operations under that scope's span, in start order and at most
+   * `max` in all. Sets the root's count of the operations that got none. Called only for a recorded root.
+   */
+  const addDbSpans = (root: Span, dbOps: unknown, sources: ReadonlyArray<{ scope: WorkScope; parent: Span }>): void => {
+    const kept = sources.flatMap(({ scope, parent }) => (scope.dbSpans ?? []).map((op) => ({ op, parent })));
+    kept.sort((a, b) => a.op.startedAt - b.op.startedAt);
+    const made = kept.slice(0, dbSpans.max);
+    for (const { op, parent } of made) {
+      const name = op.model === null ? op.operation : `${op.model}.${op.operation}`;
+      const span = tracer.startSpan(`db ${name}`, {
+        kind: SpanKind.CLIENT,
+        startTime: hrTimeOf(op.startedAt),
+        attributes: attributesOf({ model: op.model, operation: op.operation }, ['model', 'operation']),
+      }, trace.setSpan(ROOT_CONTEXT, parent));
+      span.setStatus({ code: op.failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
+      span.end(hrTimeOf(op.startedAt + op.ms));
+    }
+    if (typeof dbOps === 'number') root.setAttribute('hadron.db_spans_dropped', Math.max(0, dbOps - made.length));
+  };
+
   const sink: SpanSink = {
+    dbSpans,
     requestLines(records: readonly RequestLineRecord[]) {
-      for (const { fields, startedAt, endedAt } of records) {
+      for (const { fields, startedAt, endedAt, dbScopes } of records) {
         const span = tracer.startSpan(spanName(fields.name), {
           kind: SpanKind.SERVER,
           startTime: hrTimeOf(startedAt),
           attributes: attributesOf(fields, REQUEST_SPAN_FIELDS),
         }, ROOT_CONTEXT);
-        if (span.isRecording()) setOutcome(span, fields.outcome);
+        if (span.isRecording()) {
+          setOutcome(span, fields.outcome);
+          addDbSpans(span, fields.db_ops, dbScopes.map((scope) => ({ scope, parent: span })));
+        }
         span.end(hrTimeOf(endedAt));
       }
     },
@@ -149,6 +182,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       setOutcome(pass, fields.outcome);
       const parent = trace.setSpan(ROOT_CONTEXT, pass);
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
+      const sources = [{ scope, parent: pass }];
       steps.forEach((step, i) => {
         const work = scope.children[i];
         const startedAt = work?.startedAt ?? scope.startedAt;
@@ -158,8 +192,10 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
           attributes: attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_SPAN_FIELDS.slice(1)]),
         }, parent);
         setOutcome(span, step.outcome);
+        if (work) sources.push({ scope: work, parent: span });
         span.end(hrTimeOf(startedAt + (work?.durationMs ?? endedAt - startedAt)));
       });
+      if (pass.isRecording()) addDbSpans(pass, fields.db_ops, sources);
       pass.end(hrTimeOf(endedAt));
     },
     async shutdown() {

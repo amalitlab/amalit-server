@@ -38,7 +38,7 @@ const otel = readOtelSettings();
 if (otel.on) {
   try {
     const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
-    startTelemetry({ ratio: otel.ratio });
+    startTelemetry({ ratio: otel.ratio, dbSpans: otel.dbSpans });
     // Never the endpoint or the headers.
     console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always)`);
   } catch (err) {
