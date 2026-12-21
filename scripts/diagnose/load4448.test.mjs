@@ -99,7 +99,7 @@ test('held CLI emits a secret-free load line with the probe and window fields', 
   try {
     const out = await new Promise((resolve, reject) => {
       const p = spawn(process.execPath, [join(here, 'load.mjs'), `http://127.0.0.1:${server.address().port}`, 'held', '0.05'],
-        { env: { ...process.env, HADRON_DIAG_KEY: 'synthetic-key', DIAG_SESSION_CAP: '2', DIAG_PROBE_N: '3' } });
+        { env: { ...process.env, AMALIT_DIAG_KEY: 'synthetic-key', DIAG_SESSION_CAP: '2', DIAG_PROBE_N: '3' } });
       let stdout = '';
       p.stdout.on('data', (b) => (stdout += b));
       p.on('error', reject);

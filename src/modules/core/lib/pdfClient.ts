@@ -13,7 +13,7 @@ import { GraphQLError } from 'graphql';
  * is internal-only (not exposed to the cloud); auth is a shared bearer token.
  *
  * Configured by env:
- *   PDF_SERVICE_URL    base URL, e.g. http://hadrontool-pdf:8080 (required)
+ *   PDF_SERVICE_URL    base URL, e.g. http://amatool-pdf:8080 (required)
  *   PDF_SERVICE_TOKEN  bearer token (optional; sent when set)
  */
 

@@ -33,7 +33,7 @@ describe('#1631 enabled ceremony routes refuse every non-proof caller', () => {
       {},
       { authorization: 'Bearer hk_not-a-real-key' },
       { authorization: 'Basic ' + Buffer.from('a:b').toString('base64') },
-      { cookie: 'hadron_ceremony=forged-value' },
+      { cookie: 'amalit_ceremony=forged-value' },
     ] as Array<Record<string, string>>) {
       const response = await fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: '{}' });
       expect(response.status).toBe(403);
@@ -52,7 +52,7 @@ describe('#1631 enabled ceremony routes refuse every non-proof caller', () => {
 
   it('refuses identically for every failure: no body distinguishes missing, forged or consumed proof', async () => {
     const bodies = new Set<string>();
-    for (const cookie of [undefined, 'hadron_ceremony=forged']) {
+    for (const cookie of [undefined, 'amalit_ceremony=forged']) {
       const response = await fetch(`${base}/passkeys/register/start`, { method: 'POST', headers: cookie ? { cookie } : {} });
       expect(response.status).toBe(403);
       bodies.add(await response.text());

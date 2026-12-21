@@ -601,7 +601,7 @@ export async function testAiServiceConfig(
     try {
       savedKey = decryptToken(row.apiKeyEncrypted);
     } catch {
-      // A stored key written under an older HADRON_ENCRYPTION_KEY, or
+      // A stored key written under an older AMALIT_ENCRYPTION_KEY, or
       // malformed: a failed test with a reason, not an internal error
       // (#1385 review, Codex). No provider call, so nothing is metered.
       return {

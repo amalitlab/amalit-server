@@ -32,26 +32,26 @@ import {
 } from './dbWorkers.js';
 
 const ORIGINAL = process.env.TEST_DATABASE_URL;
-const ORIGINAL_RUN = process.env.HADRON_TEST_RUN_ID;
+const ORIGINAL_RUN = process.env.AMALIT_TEST_RUN_ID;
 
 afterEach(() => {
   if (ORIGINAL === undefined) delete process.env.TEST_DATABASE_URL;
   else process.env.TEST_DATABASE_URL = ORIGINAL;
   // workerDbUrl reads the run id, so a case that pins a name must be able to
   // set one without leaking it into the next.
-  if (ORIGINAL_RUN === undefined) delete process.env.HADRON_TEST_RUN_ID;
-  else process.env.HADRON_TEST_RUN_ID = ORIGINAL_RUN;
+  if (ORIGINAL_RUN === undefined) delete process.env.AMALIT_TEST_RUN_ID;
+  else process.env.AMALIT_TEST_RUN_ID = ORIGINAL_RUN;
   vi.resetModules();
 });
 
 describe('workerDbUrl', () => {
   it('points at the worker clone AND carries the pool bound', () => {
     process.env.TEST_DATABASE_URL = 'postgresql://holger@localhost:5432/hadron_test';
-    process.env.HADRON_TEST_RUN_ID = '4242';
+    process.env.AMALIT_TEST_RUN_ID = '4242';
     const u = new URL(workerDbUrl(3));
     expect(u.pathname).toBe(`/hadron_test_r${testRunScope()}_p4242_3`);
     // Asserted against the imported constant, NOT a hard-coded 5 (PR #1125
-    // review, Codex P2). Hard-coding it would make `HADRON_TEST_CONNECTION_LIMIT=9
+    // review, Codex P2). Hard-coding it would make `AMALIT_TEST_CONNECTION_LIMIT=9
     // pnpm test` fail this test — so the override this PR advertises could not
     // be used for a full run, which is the only run anyone would want it for.
     // A test that forbids a documented knob is worse than no test.
@@ -107,10 +107,10 @@ describe('workerDbUrl', () => {
  * loser's failure pointed at `cleanDb` and read as somebody's diff.
  */
 describe('run scoping', () => {
-  const ORIGINAL_RUN_ID = process.env.HADRON_TEST_RUN_ID;
+  const ORIGINAL_RUN_ID = process.env.AMALIT_TEST_RUN_ID;
   afterEach(() => {
-    if (ORIGINAL_RUN_ID === undefined) delete process.env.HADRON_TEST_RUN_ID;
-    else process.env.HADRON_TEST_RUN_ID = ORIGINAL_RUN_ID;
+    if (ORIGINAL_RUN_ID === undefined) delete process.env.AMALIT_TEST_RUN_ID;
+    else process.env.AMALIT_TEST_RUN_ID = ORIGINAL_RUN_ID;
   });
 
   it('gives two runs different databases for the SAME pool id', () => {
@@ -180,9 +180,9 @@ describe('run scoping', () => {
       // A fallback would silently rebuild the shared name-space this exists to
       // remove, and it would present as the original flake rather than as a
       // configuration error.
-      if (bad === undefined) delete process.env.HADRON_TEST_RUN_ID;
-      else process.env.HADRON_TEST_RUN_ID = bad;
-      expect(() => testRunId()).toThrow(/HADRON_TEST_RUN_ID/);
+      if (bad === undefined) delete process.env.AMALIT_TEST_RUN_ID;
+      else process.env.AMALIT_TEST_RUN_ID = bad;
+      expect(() => testRunId()).toThrow(/AMALIT_TEST_RUN_ID/);
     },
   );
 });
@@ -326,16 +326,16 @@ describe('templateLockKey', () => {
   });
 });
 
-describe('HADRON_TEST_CONNECTION_LIMIT', () => {
+describe('AMALIT_TEST_CONNECTION_LIMIT', () => {
   const withLimit = async (value: string | undefined) => {
     vi.resetModules();
-    if (value === undefined) delete process.env.HADRON_TEST_CONNECTION_LIMIT;
-    else process.env.HADRON_TEST_CONNECTION_LIMIT = value;
+    if (value === undefined) delete process.env.AMALIT_TEST_CONNECTION_LIMIT;
+    else process.env.AMALIT_TEST_CONNECTION_LIMIT = value;
     return import('./dbWorkers.js');
   };
 
   afterEach(() => {
-    delete process.env.HADRON_TEST_CONNECTION_LIMIT;
+    delete process.env.AMALIT_TEST_CONNECTION_LIMIT;
   });
 
   it('defaults to 5', async () => {
@@ -365,7 +365,7 @@ describe('HADRON_TEST_CONNECTION_LIMIT', () => {
  * Postgres does not fail a busy-source clone immediately, it blocks ~8s first,
  * which is what made an attempt-counted budget report a fabricated elapsed time.
  */
-// Skipped under HADRON_TEST_PARALLEL=0: this exercises the PARALLEL path's
+// Skipped under AMALIT_TEST_PARALLEL=0: this exercises the PARALLEL path's
 // plumbing, and serial mode creates no run template to source a private probe
 // from. It cannot fall back to the base database either — in serial mode the
 // suite IS connected to the base, so cloning from it would block forever, which
@@ -457,7 +457,7 @@ function withDbNameForTest(url: string, dbName: string): string {
   return u.toString();
 }
 
-describe('testMaxWorkers (HADRON_TEST_MAX_WORKERS)', () => {
+describe('testMaxWorkers (AMALIT_TEST_MAX_WORKERS)', () => {
   it('a positive integer caps the forks; unset, empty or invalid keeps vitest\'s default', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(testMaxWorkers('4')).toBe(4);
