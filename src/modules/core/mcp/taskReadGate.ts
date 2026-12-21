@@ -7,9 +7,9 @@
  * that does not exist would be. A database fault propagates: it never reads as
  * unreadable. Xan's ruling on #1329, 6661007376.
  */
-import type { TaskReadGate } from '../../core/lib/authoringAttestation.js';
+import type { TaskReadGate } from '../lib/authoringAttestation.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
+import { canReadMemory, EXPLICIT_REF } from './access-control.js';
 
 export function mcpReadsTask(auth: AuthContext): TaskReadGate {
   return (tx, memoryId) => canReadMemory(tx, auth, memoryId, EXPLICIT_REF);

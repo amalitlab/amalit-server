@@ -25,7 +25,7 @@ function bodyEndBudgetOf(ctx: object | undefined): BodyEndBudget {
 
 export const specsModule = defineModule({
   name: 'specs',
-  schema: {
+  composedResolvers: {
     // Merged with a guard, not spread: a field two of these maps define would otherwise silently take the later one,
     // and the composed map's duplicate test sees only the merged object (#6896, BLIND F1).
     Query: mergeResolverMaps('specs.Query', specCorpusQueries, specDocumentQueries),

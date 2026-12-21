@@ -537,6 +537,9 @@
  *   the memory's own node itself.
  * - `retainEffective` keeps the order of the rows, passes every row of a requested memory untouched, and stamps
  *   `inheritedFrom` (with `via`) on each inherited row it keeps.
+ * - `inheritedEdges` honours `ends`: it hands over each other end with exactly the fields `InheritedEdgeEnds` states for
+ *   the amount asked, and never more (`identity` and `named` carry no body); nothing asked means `named`. `identity`
+ *   is asked only together with `maxResults`; the type requires it, and a filler refuses the ask without it.
  * - What it throws reaches the caller.
  *
  * ## Which keys of a node's properties merge member by member (an answer; optional)
@@ -1485,6 +1488,29 @@ export interface InheritedEdge<E extends keyof InheritedEdgeEnds = 'named'> {
   endpoint: InheritedEdgeEnds[E] & { inheritedFrom?: InheritedFrom };
 }
 
+/** What every ask of `inheritedEdges` names, whatever it reads of the other ends. */
+interface InheritedEdgesAskBase {
+  nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
+  /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
+  concealFrom?: { nodeMemoryId: string };
+  /** #6898: throws the caller's own error once more than `maxResults` edges are admitted; the walk's own error when left out. */
+  onLimit?: () => never;
+}
+
+/**
+ * The ask of `inheritedEdges`. `ends` (#6898) is how much of each other end to read: its identity and name when left
+ * out. `maxResults` (#2854) is a budget on the edges returned: the walk throws once more would be admitted. The identity
+ * alone is read only under a budget, so that ask must give one (#7664).
+ */
+export type InheritedEdgesAsk<E extends keyof InheritedEdgeEnds = keyof InheritedEdgeEnds> = InheritedEdgesAskBase & {
+  identity: { ends: 'identity'; maxResults: number };
+  named: { ends?: 'named'; maxResults?: number };
+  whole: { ends: 'whole'; maxResults?: number };
+}[E];
+
+/** The client `inheritedEdges` reads on. */
+export type InheritedEdgesReader = Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>;
+
 /** What `core`'s node reads ask about inheritance: see "What a memory inherits" above. Every answer only widens a gated read. */
 export interface MemoryInheritance {
   /** The read scope of `memoryIds` with what they inherit: the same array, untouched, when nothing widens it. */
@@ -1496,20 +1522,10 @@ export interface MemoryInheritance {
   /** Is `row`, as read, still the node its child (`from.via`) passes down at its loc? */
   stillInherited(db: InheritanceReader, from: InheritedFrom, row: { id: string; loc: string; role?: string | null }): Promise<boolean>;
   /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
-  inheritedEdges<E extends keyof InheritedEdgeEnds = 'named'>(
-    db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
-    ask: {
-      nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
-      /** A budget on the edges returned: the walk throws once more would be admitted (#2854). */
-      maxResults?: number;
-      /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
-      concealFrom?: { nodeMemoryId: string };
-      /** #6898: how much of each other end to read; its identity and name when left out. `identity` only under `maxResults`. */
-      ends?: E;
-      /** #6898: throws the caller's own error once more than `maxResults` edges are admitted; the walk's own error when left out. */
-      onLimit?: () => never;
-    },
-  ): Promise<InheritedEdge<E>[]>;
+  inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'identity'>): Promise<InheritedEdge<'identity'>[]>;
+  inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'whole'>): Promise<InheritedEdge<'whole'>[]>;
+  inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'named'>): Promise<InheritedEdge<'named'>[]>;
+  inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk): Promise<InheritedEdge<keyof InheritedEdgeEnds>[]>;
 }
 
 /** The stated default of `memoryInheritance`: nothing is inherited, so a read sees the requested memories' own nodes. */

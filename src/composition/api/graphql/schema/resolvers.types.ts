@@ -1,4 +1,6 @@
 import { moduleManifests } from '../../../modules.js';
+import { composedFieldsOf } from './composedResolvers.js';
+import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
 import { guardNodeFieldsFromAbove } from '../../../../modules/core/api/graphql/schema/nodeFieldGuards.js';
 import {
   byOrganization, coreTypeResolvers, loadReadableNestedOrganization, ownIdIfCaller, portalUrlOfEntity,
@@ -885,15 +887,15 @@ export const typeResolvers = {
   // core's own fields come guarded; a module above answers these, and they pass the same guards (nodeFieldGuards.ts).
   Node: {
     ...coreTypeResolvers.Node,
-    ...guardNodeFieldsFromAbove({
+    // The modules' own `Node` fields (#7519; specs' #5109 lint today) are merged in here so that they pass the guards; a field
+    // stated here and by a module is refused at load.
+    ...guardNodeFieldsFromAbove(mergeResolverMaps('Node', {
       /** #2048 — link lint, computed on read from the stored source and the caller's own reads; null when unavailable. */
       lintWarnings: (
         n: { id: string; memoryId: string; content: string | null; role?: string | null; nodeType?: string | null },
         args: { first?: number | null; after?: string | null },
         ctx: Context,
       ) => lintWarningPage(ctx, n, args),
-      /** #5109 — spec content lint, from specs' manifest (#6896). */
-      ...moduleManifests.specs.schema.Node,
       // #2610 — the event code register address for a register:<code> entry in
       // an Agent system memory; null for every other node. A second address beside
       // `urn` (which keeps resolving), computed from the holding Agent's own urn.
@@ -903,7 +905,7 @@ export const typeResolvers = {
       // selects — the SAME value (the hrn:eventcode spelling), never the retired one.
       actionUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
         resolveNodeEventCodeUrnField(n, ctx),
-    }),
+    }, composedFieldsOf(Object.values(moduleManifests), 'Node'))),
   },
   AppRun: {
     /** #2047: the run's record, self-authorized (the run read gate). */

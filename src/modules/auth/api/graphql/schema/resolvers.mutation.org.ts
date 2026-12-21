@@ -127,7 +127,8 @@ async function mayLeaveOnOwn(ctx: AuthRequestBase, orgId: string): Promise<boole
 /**
  * #7261 (cor:acl:010:01, QLY = A): a platform admin who holds the platform role alone does not let themselves in to an
  * organization, nor change their own role there. Asked before the transaction and again inside it, on the live roles.
- * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer.
+ * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer. Lowering one's own role
+ * is refused too, as raising it is: the rule is about touching one's own membership through the platform role, not its direction.
  */
 async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequestBase, orgId: string, userId: string | null | undefined): Promise<void> {
   if (userId && userId === ctx.userId && (await managesOrgOnlyByPlatformRole(ctx, orgId))) throw authorizationDenied();
