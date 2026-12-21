@@ -218,8 +218,7 @@ describe('nodeBatch — the pre-pass uses the read\'s own tolerant split (#6116)
 
 describe('nodeBatch — the SDL description states the contract (#6116)', () => {
   it('names the first bad ref of any kind by its zero-based index', async () => {
-    const { readFileSync } = await import('node:fs');
-    const sdl = readFileSync(new URL('../../../../../composition/api/graphql/schema/typeDefs.ts', import.meta.url), 'utf8');
+    const { coreTypeDefs: sdl } = await import('./typeDefs.js');
     const at = sdl.indexOf('Batch read (spec cor:api:040)');
     const doc = sdl.slice(at, sdl.indexOf('"""', at));
     expect(doc).toMatch(/first bad ref/i);

@@ -24,6 +24,7 @@ describe('#6160 SDL claims audit: both layouts', () => {
     expect(out.count).toBe(out.rows.length);
     expect(new Set(out.rows.map((x) => x.path))).toEqual(new Set([
       'src/shared/api/graphql/schema/typeDefs.ts', 'src/composition/api/graphql/schema/typeDefs.ts', 'src/modules/auth/api/graphql/schema/typeDefs.ts',
+      'src/modules/core/api/graphql/schema/typeDefs.ts',
     ]));
     expect(out.rows.filter((x) => x.text.includes('${'))).toEqual([]);
   });

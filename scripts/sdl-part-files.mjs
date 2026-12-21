@@ -8,5 +8,6 @@
 export const SDL_PART_FILES = [
   'src/composition/api/graphql/schema/typeDefs.ts',
   'src/modules/auth/api/graphql/schema/typeDefs.ts',
+  'src/modules/core/api/graphql/schema/typeDefs.ts',
   'src/shared/api/graphql/schema/typeDefs.ts',
 ];

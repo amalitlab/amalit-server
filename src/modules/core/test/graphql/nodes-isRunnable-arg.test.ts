@@ -12,10 +12,10 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { buildSchema, parse, validate } from 'graphql';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
+import { parse, validate } from 'graphql';
+import { buildCoreSchema } from '../coreSchema.js';
 
-const schema = buildSchema(typeDefs);
+const schema = buildCoreSchema();
 
 function validationErrorMessages(query: string): string[] {
   return validate(schema, parse(query)).map((e) => e.message);

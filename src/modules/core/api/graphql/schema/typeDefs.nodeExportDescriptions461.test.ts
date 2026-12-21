@@ -7,10 +7,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { Kind, parse, type FieldDefinitionNode, type ObjectTypeDefinitionNode } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { coreTypeDefs } from './typeDefs.js';
 
 function fieldDescription(field: string): string {
-  const doc = parse(typeDefs);
+  const doc = parse(coreTypeDefs);
   const type = doc.definitions.find(
     (d): d is ObjectTypeDefinitionNode => d.kind === Kind.OBJECT_TYPE_DEFINITION && d.name.value === 'NodeExportResult',
   );
