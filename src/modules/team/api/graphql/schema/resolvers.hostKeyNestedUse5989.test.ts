@@ -223,7 +223,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
   it('a commit check that rejects is logged as a fixed line and an error class only, never its message', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const ctx = ctxFor();
-    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: ['r1'], countCommitted: async () => { throw new Error('secret-detail-5989'); }, settles: true }, async () => {
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [{ ids: ['r1'], count: async () => { throw new Error('secret-detail-5989'); } }], settles: true }, async () => {
       await operationFieldReadCall(ctx, async () => 'a');
       await settleSigningFieldUse(ctx);
     });
