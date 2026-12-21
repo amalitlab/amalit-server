@@ -7,9 +7,10 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { existsSync } from 'fs';
 import { join } from 'path';
 import { memoryLocalPath, withMirrorCheckout } from '../integrations/github/gitMirrorCheckout.js';
-import { writeNodeFile, removeNodeFile, nodePayloadHasCiphertext, type NodeForGit } from '../integrations/github/writeNodeToGit.js';
-import { loadNodeForGit } from '../integrations/github/nodeWrittenSubscriber.js';
-import { nodeFilePath, orphanedLegacyPaths } from '../integrations/github/nodeFrontmatter.js';
+import { writeNodeFile, removeNodeFile, restoreLegacyRootFile, nodePayloadHasCiphertext, type NodeForGit } from '../integrations/github/writeNodeToGit.js';
+import { loadLegacyRootAheadOf, loadNodeForGit } from '../integrations/github/nodeWrittenSubscriber.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from '../integrations/github/rootPages.js';
+import { nodeFilePath, orphanedLegacyPaths, readNodeFileId } from '../integrations/github/nodeFrontmatter.js';
 import { legacySidecarEdgesFile } from '../integrations/github/legacySidecar.js';
 import { validateMemorySource } from '../lib/gitSource.js';
 import { mirrorFailureMetadata } from '../integrations/github/mirrorFailureMetadata.js';
@@ -143,7 +144,10 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
             },
             verify: async ({ localPath, memoryUrn, obligations = [] }) => {
               for (const ref of obligations) if (ref.kind === 'REMOVE' && !await liveOwner(ref.removeLoc ?? '')) {
-                if (existsSync(nodeFilePath(localPath, ref.removeLoc ?? '', memoryUrn)) ||
+                // #7067: at the slug loc README.md may rightly stay, as the live legacy root's; only the removed node's own is a debt.
+                const file = nodeFilePath(localPath, ref.removeLoc ?? '', memoryUrn);
+                const ownedByLegacyRoot = await legacyRootAheadOf(db, memoryId, memoryUrn, ref.removeLoc ?? '') !== null;
+                if ((ownedByLegacyRoot ? readNodeFileId(file) === ref.nodeId : existsSync(file)) ||
                   existsSync(orphanedLegacyPaths(localPath, ref.removeLoc ?? '').readme)) return false;
               }
               return true;
@@ -174,7 +178,7 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
               const legacy = orphanedLegacyPaths(localPath, loc);
               // #3264: checkpoint only the exact file cleanup may remove, never the sidecar directory
               // (loc `git` made it `.git`, which the checkpoint tried to copy into itself).
-              const edges = legacySidecarEdgesFile(legacy.sidecar);
+              const edges = legacySidecarEdgesFile(legacy.sidecar, localPath);
               return edges === null ? [file, legacy.readme] : [file, legacy.readme, edges];
             };
             const failedOperation = (err: unknown) => {
@@ -183,6 +187,10 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
             const rejected = new Set(failedWrites);
             for (const node of writes) if (!rejected.has(node.id)) {
               try {
+                // #7067: the legacy root owns README.md. Row-local, so only this write stays owed.
+                if (await legacyRootAheadOf(db, memoryId, memoryUrn, node.loc)) throw new LegacyRootOwnsReadmeError(node.id);
+                // #7069: and the repository's own README.md owns it ahead of an API-made slug node.
+                if (await repositoryReadmeAheadOf(db, localPath, memoryId, memoryUrn, node.loc, node.id)) throw new RepositoryOwnsReadmeError(node.id);
                 const child = node.loc ? await liveOwner(node.loc + ':README') : null;
                 mutateMirrorFiles(localPath, paths(node.loc), () => { writeNodeFile(localPath, node, memoryUrn, child !== null); });
               }
@@ -194,7 +202,9 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
             for (const ref of obligations) if (ref.kind === 'REMOVE') {
               try {
                 if (!await liveOwner(ref.removeLoc ?? '')) {
+                  const legacyRoot = await loadLegacyRootAheadOf(db, memoryId, memoryUrn, ref.removeLoc ?? '');
                   mutateMirrorFiles(localPath, paths(ref.removeLoc ?? ''), () => {
+                    if (legacyRoot) restoreLegacyRootFile(localPath, legacyRoot, ref.nodeId, memoryUrn);
                     removeNodeFile(localPath, ref.removeLoc ?? '', ref.nodeId, memoryUrn);
                   });
                 }

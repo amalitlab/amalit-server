@@ -13,12 +13,9 @@ import { composeAppRunUrn } from '../../../lib/entityRef/appRunRef.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import * as agentRefModule from '../../../lib/entityRef/agentRef.js';
 import * as appRunRefModule from '../../../lib/entityRef/appRunRef.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 let orgId: string;

@@ -18,10 +18,6 @@ import {
 } from '../../../lib/moveSizeLimit.js';
 import { findLiveEdgesTouching, EDGE_LOOKUP_CHUNK } from '../../../lib/nodeSubtreeMove.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-
 const M = resolvers.Mutation as any;
 let src: { id: string; urn: string };
 let dest: { id: string; urn: string };

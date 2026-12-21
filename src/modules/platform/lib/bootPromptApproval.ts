@@ -4,8 +4,10 @@
  * The role alone selects nothing: a node in the boot-prompt family is
  * manager-approved only where it is PLACED, in an Agent's system memory or an
  * App's install memory. There the approver is whoever manages that Agent or
- * App (the shared {@link managesAgent} / {@link managesApp}, so this cannot
- * drift from S8's pointers or S9's compile), acting as themselves. Elsewhere
+ * App (the shared {@link managesAgentDefinition} / {@link managesApp}, so this cannot
+ * drift from S8's pointers or S9's compile), acting as themselves. #6715: a
+ * platform admin, by that role, approves no Agent's boot prompt, since they may
+ * not read it (cor:dmo:050:13). Elsewhere
  * the role is plain and approval stays the ordinary writer's: no Agent or App
  * manager is resolved for an arbitrary memory.
  *
@@ -22,7 +24,7 @@
 
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isInstallMemoryRow } from '../../core/lib/auth/installMemoryRow.js';
-import { managesAgent, managesApp } from './auth/appManagement.js';
+import { managesAgentDefinition, managesApp } from './auth/appManagement.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { boundWorkerId } from '../../../shared/lib/boundWorker.js';
 
@@ -91,7 +93,7 @@ export async function bootPromptApprovalGate(
 ): Promise<BootPromptApprovalGate> {
   const owner = await bootPromptOwnerOfMemory(ctx.db, memoryId);
   if (!owner) return { placed: false };
-  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner) : () => managesAgent(ctx, owner);
+  const manages = owner.kind === 'APP' ? () => managesApp(ctx, owner, 'content') : () => managesAgentDefinition(ctx, owner);
   if (boundWorkerId()) return { placed: true, refusal: 'BOOT_PROMPT_WORKER_SESSION_REFUSED' };
   if (isRunPrincipal(ctx)) return { placed: true, refusal: 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };
   return { placed: true, refusal: (await manages()) ? null : 'BOOT_PROMPT_APPROVAL_FORBIDDEN' };

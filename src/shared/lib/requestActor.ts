@@ -32,7 +32,7 @@ export type RequestActor = {
   /**
    * #1701 — set when the request's MCP connection carries live bindings for
    * MORE THAN ONE Worker / Agent and nothing in the request said which one is
-   * calling: the Hadron session ids of those bindings. The actor is then
+   * calling: the Amalit session ids of those bindings. The actor is then
    * nobody (both ids null), and the MCP write gate refuses rather than guess.
    * Absent everywhere else.
    */

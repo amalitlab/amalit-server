@@ -29,8 +29,6 @@ import { declareAllStopLanes } from '../../test/stopLanes.js';
 import { serveEveryAgent } from '../../../platform/test/servedBootPrompt.js';
 import { joinHostForKey } from '../../test/agentTeamHost.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -253,7 +251,7 @@ describe('cor:agt:090:03 — every level stops assignment', () => {
     const e = await refusal(M.reassignAgentTask({}, { taskRef: assigned.id, assignee: { worker: 'Liam' } }, ctx(max.id)));
     const handle = (await db.user.findUniqueOrThrow({ where: { id: max.id }, select: { handle: true } })).handle;
     const setter = handle ? `@${handle}` : `user ${max.id}`;
-    expect(e.message).toBe(`Can't assign to Liam: a PAUSE_DISPATCH stop signal (TEAM, set by ${setter}, until ${until.toISOString()}) covers them. Assign someone else, or whoever manages the App lifts it (\`hadron team stop lift\`, signal id ${s.id}).`);
+    expect(e.message).toBe(`Can't assign to Liam: a PAUSE_DISPATCH stop signal (TEAM, set by ${setter}, until ${until.toISOString()}) covers them. Assign someone else, or whoever manages the App lifts it (\`amalit team stop lift\`, signal id ${s.id}).`);
     expect(e.extensions).toMatchObject({
       code: 'TASK_STOPPED', workerId: liam.id, workerUrn: expect.stringMatching(/^hrn:worker:.*:liam$/), moreBlockers: false,
       blockers: [{ id: s.id, level: 'PAUSE_DISPATCH', scope: 'TEAM', setByUserId: max.id, setByHandle: handle, setByHostKey: false, until: until.toISOString() }],

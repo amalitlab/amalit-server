@@ -56,7 +56,7 @@ async function refundEmailQuota(db: PrismaClient, scopeKind: QuotaScopeKind, sco
   });
 }
 
-export const hadronSendEmail: RunToolDef = {
+export const amalitSendEmail: RunToolDef = {
   name: 'hadron_send_email',
   description:
     'Send ONE plain-text email to one recipient through the organization\'s configured Resend sender. ' +
@@ -161,4 +161,4 @@ export const hadronSendEmail: RunToolDef = {
   },
 };
 
-export const EMAIL_TOOLS: readonly RunToolDef[] = [hadronSendEmail];
+export const EMAIL_TOOLS: readonly RunToolDef[] = [amalitSendEmail];

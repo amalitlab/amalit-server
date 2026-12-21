@@ -27,7 +27,7 @@ was the one it forbade. `genfix.go` is that program, committed.
 #    older one regenerates retired rules (@codex, PR #1295).
 COMMIT=3582c97
 rm -rf /tmp/cli && mkdir -p /tmp/cli
-gh api repos/hadron-memory/hadron-cli/tarball/$COMMIT | tar xz -C /tmp/cli --strip-components=1
+gh api repos/amalitlab/hadron-cli/tarball/$COMMIT | tar xz -C /tmp/cli --strip-components=1
 
 # 2. The generator must live INSIDE the module — it imports internal/skilldoc.
 mkdir -p /tmp/cli/cmd/genfix && cp scripts/skilldoc-fixtures/genfix.go /tmp/cli/cmd/genfix/main.go

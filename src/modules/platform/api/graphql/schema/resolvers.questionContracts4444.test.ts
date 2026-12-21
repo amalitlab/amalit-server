@@ -4,15 +4,13 @@
  * out here on purpose: a fixture and an expectation that import the same constant cannot catch
  * that constant being wrong.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { questionError, type QuestionRefusalCode } from '../../../lib/questions/index.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };
@@ -91,9 +89,20 @@ describe('question refusal-code contract (#4444)', () => {
   it('QUESTION_LOG_TOO_LARGE_FOR_FILTER: a log past the 5000-question evaluation cap', async () => {
     const log = await createLog();
     const rows = Array.from({ length: 5001 }, (_, i) => ({ id: generateId(), memoryId: memory.id, loc: `questions:Z${i}`, name: `q${i}`, role: 'question' }));
-    await db.node.createMany({ data: rows });
-    expect(await codeOf(Q.questions(null, { logRef: log.row.id }, as()))).toBe('QUESTION_LOG_TOO_LARGE_FOR_FILTER');
-  });
+    // #6698: the 5001 rows are inserted and judged inside one transaction that is rolled back, so the next
+    // beforeEach's cleanDb does not delete them. That DELETE fires 34 per-row foreign-key and row triggers per
+    // node (about 170,000 trigger calls, ~380 ms idle, all CPU) and ran past the 10 s hook timeout in full runs.
+    const rolledBack = new Error('roll back the 5001 rows');
+    let code: string | undefined;
+    await expect(db.$transaction(async (tx) => {
+      await tx.node.createMany({ data: rows });
+      code = await codeOf(Q.questions(null, { logRef: log.row.id }, { ...as(), db: tx as unknown as Context['db'] }));
+      throw rolledBack;
+    }, { timeout: 60_000 })).rejects.toBe(rolledBack);
+    expect(code).toBe('QUESTION_LOG_TOO_LARGE_FOR_FILTER');
+    expect(await db.node.count({ where: { memoryId: memory.id, role: 'question' } })).toBe(0);
+    // #6820: the transaction above has 60 s, so the test body gets the same; vitest's 5 s default timed it out under CI load.
+  }, 60_000);
 });
 
 describe('question codec and renderer ids (#4444)', () => {

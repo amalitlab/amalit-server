@@ -12,7 +12,10 @@
  * instances, race for the one open row: the loser's transaction rolls back and raises nothing.
  *
  * HELD (#5735, R7): while every host registration listing a worker has an open host-delivery alarm, its episode and
- * alarm are recorded with no post and no wake (`held_at`); see ./hostDelivery.ts.
+ * alarm are recorded with no wake (`held_at`); see ./hostDelivery.ts.
+ *
+ * NO POST (#6057, Holger 2026-12-07: "the platform should not post any worker availability updates"): an episode writes
+ * nothing in the team chat. The alarm and its chain wake are how it is told.
  *
  * EXCEPTIONS (cor:agt:050:26's, kept): a worker with no live session (NO_SESSION), a retired worker, a worker of a
  * dead App, and one that is PENDING because its team is paused, it is paused or stopped
@@ -33,8 +36,8 @@ import { loadLastEventBySession, recentlyTouchedFilter, sessionActivityAt, toNai
 import { loadWorkerCheckStatuses, type WorkerCheckStatus } from '../../../platform/lib/workerCheckStatus.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { computeDueWakes, type DueWakeOut } from '../tickers/dueWakes.js';
-import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../proj/lib/agentTasks/events.js';
-import { darkAlarmChain } from '../../../proj/lib/agentTasks/alarmChain.js';
+import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK_EVENT_TYPE, type AlarmChain } from '../../../platform/lib/agentTasks/events.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
 
@@ -50,6 +53,16 @@ export const EXEMPT_PENDING = new Set(['TEAM_PAUSED', 'PAUSED', 'STOPPED']);
 type DarkWorker = { workerId: string; reason: DarkReason; status: WorkerCheckStatus; oldestWakeAgeSeconds: number | null };
 
 /**
+ * #7092: whether any of these workers has an open session (not ended, not deleted). Where none has, none has a live one,
+ * so the check status of every one of them is NO_SESSION (`loadWorkerCheckStatuses` finds its live sessions among the open
+ * ones), and the twenty-odd statements that would work the statuses out are not needed. Most Apps are in that state at any
+ * moment, and every evaluator pass asks about each of them.
+ */
+export async function anyOpenSession(db: PrismaClient, workerIds: string[]): Promise<boolean> {
+  return (await db.session.findFirst({ where: { workerId: { in: workerIds }, endedAt: null, deletedAt: null }, select: { id: true } })) !== null;
+}
+
+/**
  * The workers of one App that are dark now, with the reason that would open an episode (OVERDUE first), and the
  * evidence: the last check and the age of the oldest wake left unacknowledged past the window.
  */
@@ -61,6 +74,7 @@ async function darkWorkersOf(
   const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true } });
   const out = new Map<string, DarkWorker>();
   if (workers.length === 0) return out;
+  if (!(await anyOpenSession(db, workers.map((w) => w.id)))) return out; // all NO_SESSION: none is eligible below
   // Dynamic: resolvers.teamChat imports modules that import this one.
   const { locateTeamChatChannel } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
   const channel = await locateTeamChatChannel({ db } as Context, app.id);
@@ -214,35 +228,6 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
   }
 }
 
-const REASON_WORDS: Record<string, string> = { overdue: 'overdue', 'wake-unacked': 'wake unacknowledged' };
-
-/**
- * The platform's ONE team-channel post per episode (H2, held on Holger): it names the worker and the reason and nothing
- * else, and it carries no mention. The evidence stays on the alarm. The post is claimed in the append's own transaction
- * (`notice_posted_at`, set once), so two passes post once; an open episode whose post failed or found no live chat is
- * retried on the next pass. An episode that has ended never posts late.
- */
-async function postEpisodeNotices(db: PrismaClient, appId: string, now: Date): Promise<void> {
-  const open = await db.darkWorkerEpisode.findMany({
-    where: { appId, endedAt: null, noticePostedAt: null, heldAt: null },
-    select: { id: true, reason: true, workerId: true, worker: { select: { name: true } } },
-  });
-  if (open.length === 0) return;
-  // Lazy: resolvers.teamChat imports a long chain of resolvers.
-  const { postSystemNotice } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
-  for (const e of open) {
-    try {
-      await postSystemNotice(db, appId, `${e.worker.name} has gone dark (${REASON_WORDS[e.reason] ?? e.reason}).`, async (tx) => {
-        // #5735 (R7): judged again in the claim, so a host alarm committed since the list holds this notice.
-        if (await isWorkerHeld(tx, appId, e.workerId)) return false;
-        return (await tx.darkWorkerEpisode.updateMany({ where: { id: e.id, endedAt: null, noticePostedAt: null, heldAt: null }, data: { noticePostedAt: now } })).count > 0;
-      });
-    } catch (err) {
-      console.error(`[dark-worker] posting the notice for episode ${e.id} failed:`, err);
-    }
-  }
-}
-
 /**
  * One pass: end the open episodes whose conditions have cleared, and open one for each dark worker that has none.
  * Returns the ids of the alarms this pass raised.
@@ -261,7 +246,7 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
       const open = await db.darkWorkerEpisode.findMany({ where: { appId: app.id, endedAt: null }, select: { id: true, workerId: true, openedAt: true } });
       const dark = await darkWorkersOf(db, app, now);
       const openWorkers = new Set(open.map((e) => e.workerId));
-      // One worker's failure (a fence or CHECK refusal, say) must not stop the App's other workers or its notices.
+      // One worker's failure (a fence or CHECK refusal, say) must not stop the App's other workers.
       for (const e of open) {
         if (dark.has(e.workerId)) continue;
         try {
@@ -285,7 +270,6 @@ export async function evaluateDarkWorkers(db: PrismaClient, now = new Date()): P
       // so only a worker still dark is released and told).
       await markHeldDarkEpisodes(db, app.id, now);
       await releaseHeldDarkEpisodes(db, app.id, app.deliveryDarkAlarmWindowSeconds * 1000, now);
-      await postEpisodeNotices(db, app.id, now);
     } catch (err) {
       console.error(`[dark-worker] evaluating App ${app.id} failed:`, err);
     }

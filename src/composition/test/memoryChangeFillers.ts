@@ -3,7 +3,7 @@
  * required slots of what a module above writes inside `core`'s memory doors (`core/needs.ts`), as they are now, and a
  * function that provides them again after the register was emptied. Read them BEFORE `clearForTests()`. It keeps the
  * required record of who acts on an `app` row (`appRowActs`) and the required check of a memory's Git fields
- * (`memoryGitFields`) too, each under the name it was provided with, so that a test about another slot still sees every
+ * (`memoryGitFields`) and the two required slots of the client-error register (`clientErrorMappings`, `toolRefusal`, #6871) too, each under the name it was provided with, so that a test about another slot still sees every
  * required slot but its own filled.
  */
 import { coreNeeds } from '../../modules/core/needs.js';
@@ -22,7 +22,15 @@ export function keptMemoryChangeFillers(): () => void {
   const actsProvider = coreNeeds.providers().appRowActs[0]!;
   const gitFields = coreNeeds.use('memoryGitFields');
   const gitFieldsProvider = coreNeeds.providers().memoryGitFields[0]!;
+  const agentListsTask = coreNeeds.use('agentListsTask');
+  const clientErrors = coreNeeds.use('clientErrorMappings');
+  const clientErrorsProvider = coreNeeds.providers().clientErrorMappings[0]!;
+  const toolRefusal = coreNeeds.use('toolRefusal');
+  const toolRefusalProvider = coreNeeds.providers().toolRefusal[0]!;
   return () => {
+    coreNeeds.provide('clientErrorMappings', clientErrorsProvider, clientErrors);
+    coreNeeds.provide('toolRefusal', toolRefusalProvider, toolRefusal);
+    coreNeeds.provide('agentListsTask', 'platform', agentListsTask);
     coreNeeds.provide('appRowActs', actsProvider, acts);
     coreNeeds.provide('memoryGitFields', gitFieldsProvider, gitFields);
     coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', promotion);

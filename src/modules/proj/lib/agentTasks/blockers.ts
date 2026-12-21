@@ -14,6 +14,8 @@ export function taskPriority(value: number | null | undefined): number {
   }
   return value;
 }
+/** A link that would make a task wait for itself; also raised by the match preview (#6431), which links nothing. */
+export const blockerCycle = (): GraphQLError => new GraphQLError('This blocker would create a cycle.', { extensions: { code: 'TASK_BLOCKER_CYCLE' } });
 /** Caller holds the App graph lock and has checked assigner authority and same-App refs. */
 export async function addTaskBlocker(tx: Prisma.TransactionClient, taskId: string, blockerTaskId: string): Promise<void> {
   const cyclic = await tx.$queryRaw<{ found: boolean }[]>`
@@ -21,7 +23,7 @@ export async function addTaskBlocker(tx: Prisma.TransactionClient, taskId: strin
       SELECT ${blockerTaskId}::text UNION
       SELECT b.blocker_task_id FROM agent_task_blockers b JOIN reach r ON b.task_id = r.id
     ) SELECT EXISTS(SELECT 1 FROM reach WHERE id = ${taskId}) AS found`;
-  if (cyclic[0]?.found) throw new GraphQLError('This blocker would create a cycle.', { extensions: { code: 'TASK_BLOCKER_CYCLE' } });
+  if (cyclic[0]?.found) throw blockerCycle();
   await tx.agentTaskBlocker.upsert({ where: { taskId_blockerTaskId: { taskId, blockerTaskId } },
     create: { taskId, blockerTaskId }, update: {} });
 }

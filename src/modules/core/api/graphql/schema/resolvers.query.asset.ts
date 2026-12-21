@@ -9,6 +9,7 @@ import {
 import {
   type Context,
 } from './resolvers.helpers.js';
+import type { AssetSortInput } from '../../../lib/asset/assetSort.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 export const assetQueries = {
@@ -22,6 +23,7 @@ export const assetQueries = {
         count?: number;
         includeDeleted?: boolean;
         mine?: boolean;
+        sort?: AssetSortInput[] | null;
       },
       ctx: Context,
     ) => {

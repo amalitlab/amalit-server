@@ -12,7 +12,7 @@
  *
  * The pure transforms (flat projection, loc/name derivation, match→where and
  * sort→sortProperty desugaring with schema-inferred casts) live in
- * src/lib/objectStore.ts. Design: `hadron-server::design:object-store-api`.
+ * src/modules/core/lib/objectStore.ts. Design: `hadron-server::design:object-store-api`.
  */
 import { GraphQLError } from 'graphql';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -190,7 +190,8 @@ export const objectQueries = {
     const result = await nodeQueries.findNodes(
       _,
       {
-        filter: { memoryRefs: [memoryRef], objectType: t, ...(combinedWhere ? { where: combinedWhere } : {}) },
+        // #5452: a collection is scoped by objectType, never by node type, so the info-only default does not apply.
+        filter: { memoryRefs: [memoryRef], objectType: t, allNodeTypes: true, ...(combinedWhere ? { where: combinedWhere } : {}) },
         includeTotal: true,
         ...(sortProperty ? { sortProperty } : {}),
         limit: limit ?? undefined,

@@ -34,6 +34,7 @@ import { createToolConnection, deleteToolConnection, subscribeToolFolder } from 
 import { db } from '../../../shared/integrations/db/client.js';
 import { faultRequestId, logInternalFault, respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
+import { log } from '../../../shared/lib/log/index.js';
 import { isPortalPath, portalPathOrRoot } from '../../auth/integrations/portalRedirect.js';
 
 export interface MailboxConnectConfig {
@@ -649,7 +650,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // the pending state, so a GraphQL-started flow ends on the server page instead of the portal.
       const refused = state ? pendingStates.get(state) : undefined;
       if (state) pendingStates.delete(state);
+      // #6155 (cor:api:260:01, QBA): the redirect carries the request id as `ref` only when the warning below is
+      // written, so a `ref` always finds its line. ONE id for both: outside a request callbackRequestId mints a new one.
+      let ref: string | undefined;
       if (stable === null && refused && refused.expiresAt >= Date.now()) {
+        ref = callbackRequestId(res);
         // #5770 (cor:api:260:01): the caller sees `provider_error`; the value goes to the log, made safe, and nothing
         // else from the query (not `code`, not `state`). Only for a known, live pending state, so a request that names
         // no flow (missing, unknown, expired or replayed state) cannot write to the log at all. A provider's own error
@@ -658,7 +663,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // eslint-disable-next-line no-console
         console.warn(
           `[${cfg.logPrefix}] provider_error_unmapped ${JSON.stringify({
-            requestId: callbackRequestId(res),
+            requestId: ref,
             site: `${cfg.routeName}/callback`,
             ...providerErrorForLog(oauthError as string | string[] | Record<string, unknown>),
           })}`,
@@ -674,6 +679,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       const errorUrl = new URL('/app/dashboard', frontendUrl);
       errorUrl.searchParams.set('exchangeError', stable ?? 'provider_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
       return;
     }
@@ -731,7 +737,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // review).
       const forbidden = err instanceof Error && err.message === 'Forbidden';
       // #5770: an operational fault goes through the shared fault log with the request id; a refusal logs nothing.
-      if (!forbidden) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, callbackRequestId(res), err);
+      // #6155: an operational fault is logged under the request id, and the redirect carries the same id as `ref`.
+      const ref = forbidden ? undefined : callbackRequestId(res);
+      if (ref) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback/re-check`, ref, err);
       if (pending.origin === 'graphql') {
         const failureCode = forbidden ? 'not_authorized' : 'server_error';
         await settleConnectionFlow(pending.flowId, { failureCode });
@@ -741,6 +749,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       const errorUrl = new URL('/app/dashboard', frontendUrl);
       errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
       return;
     }
@@ -757,13 +766,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         redirectUri: cfg.getRedirectUri(),
       });
 
-      // Reconnecting an existing connection mints a NEW tool connection;
-      // tear down the superseded one so it doesn't keep a live token +
-      // subscriptions on the tool side. Fire-and-forget (never throws) —
-      // the browser redirect must not wait on the tool. The key is
-      // PROVIDER-SCOPED: a calendar connect for an address that already has
-      // a mail connection (same Google account) must never tear down or
-      // overwrite the mail row (PR-638 Codex P1).
+      // This provider-scoped lookup selects only the authority anchor. The
+      // teardown identity is re-read under the anchors and row lock; a calendar
+      // connect must never tear down a mail connection for the same address.
       const existing = await db.exchangeConnection.findUnique({
         where: {
           organizationId_provider_mailboxEmail: {
@@ -772,16 +777,11 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
             mailboxEmail: identity.mailboxEmail,
           },
         },
-        select: { toolConnectionId: true, provider: true },
+        select: { id: true },
       });
-      // Its teardown waits for the commit below: a rollback keeps the row on this old tool connection.
-      const superseded =
-        existing?.toolConnectionId && existing.toolConnectionId !== identity.id
-          ? { provider: existing.provider, id: existing.toolConnectionId }
-          : null;
 
       const minted = identity;
-      const connection = await db.$transaction(async (tx) => {
+      const { connection, superseded } = await db.$transaction(async (tx) => {
         // #5580 SEC10 (Rook P2-1 on #5590): the re-check above is a once-only judgement, and the tool exchange
         // between it and this write is an external call — an account deletion can commit while it is in flight,
         // its own connection sweep already run. Re-judge INSIDE the write's transaction, under the same org+user
@@ -793,6 +793,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         await lockAuthorityAnchors(tx, [
           { kind: 'org', id: pending.orgId },
           { kind: 'user', id: pending.userId },
+          ...(existing ? [{ kind: 'connection' as const, id: existing.id }] : []),
         ], 'shared');
         // The shared gates declare `db: PrismaClient`; a Prisma transaction client is the same runtime
         // object minus the denied admin methods ($disconnect and kin), none of which the gates touch —
@@ -807,6 +808,19 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
           pending.orgId,
           'ADMIN',
         );
+        // Lock the connection after the complete ordered anchor set. The query
+        // includes tombstones: reconnect can revive a row deleted while it waited.
+        await tx.$queryRaw`SELECT id FROM exchange_connections
+          WHERE organization_id = ${pending.orgId} AND provider = ${cfg.provider}
+            AND mailbox_email = ${minted.mailboxEmail} FOR UPDATE`;
+        const locked = await tx.exchangeConnection.findUnique({
+          where: { organizationId_provider_mailboxEmail: {
+            organizationId: pending.orgId, provider: cfg.provider, mailboxEmail: minted.mailboxEmail,
+          } },
+          select: { provider: true, toolConnectionId: true },
+        });
+        const superseded = locked?.toolConnectionId && locked.toolConnectionId !== minted.id
+          ? { provider: locked.provider, id: locked.toolConnectionId } : null;
         const row = await tx.exchangeConnection.upsert({
           where: {
             organizationId_provider_mailboxEmail: {
@@ -850,7 +864,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         });
         // The flow settles in the same transaction as the connection it announces: both land or neither does.
         if (pending.origin === 'graphql') await settleConnectionFlow(pending.flowId, { connectionId: row.id }, tx);
-        return row;
+        return { connection: row, superseded };
       }, { timeout: CONNECT_TX_TIMEOUT_MS });
 
       if (superseded) void deleteToolConnection(superseded.provider, superseded.id);
@@ -861,16 +875,22 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // request/reply operations. Skipped for providers without a
       // folder-subscription surface (subscribeInbox: false).
       if (cfg.subscribeInbox !== false) {
-        subscribeToolFolder(identity.provider, identity.id, 'inbox').catch((err) => {
-          console.log(
-            `[${cfg.logPrefix}] inbox subscription not created for ${identity!.mailboxEmail} (event plane off?): ${err instanceof Error ? err.message : err}`,
-          );
+        // #7149: the line names the connection, never the mailbox address; the error goes by name and code only
+        // (the logger's serializer), because the tool's message can repeat the address.
+        const toolConnectionId = identity.id;
+        subscribeToolFolder(identity.provider, identity.id, 'inbox').catch((err: unknown) => {
+          log.warn({
+            event: 'mailbox_connect.inbox_subscription_failed', provider: cfg.provider, connection_id: connection.id,
+            tool_connection_id: toolConnectionId, err: err instanceof Error ? err : { thrown: typeof err },
+          }, 'inbox subscription not created (event plane off?)');
         });
       }
 
-      console.log(
-        `[${cfg.logPrefix}] Connected ${cfg.provider} for ${identity.mailboxEmail} → org ${pending.orgId} (tool connection ${identity.id})`,
-      );
+      // #7149: provider, connection and org, never the mailbox address.
+      log.info({
+        event: 'mailbox_connect.connected', provider: cfg.provider, connection_id: connection.id,
+        tool_connection_id: identity.id, org_id: pending.orgId,
+      }, 'mailbox connected');
 
       // `exchangeError`/`exchangeConnected` are the pre-#580 portal contract
       // (Microsoft-era names, kept for compatibility); `provider` tells the
@@ -894,9 +914,9 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // read 'Forbidden' (an HTTP 403 body) must stay an operational fault — logged, `connection_failed`
       // — not pass as an authority refusal (Gaia P2 on the #5590 delta).
       const forbidden = err instanceof GraphQLError && err.extensions?.code === AUTHORIZATION_DENIED_CODE;
-      if (!forbidden) {
-        logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, callbackRequestId(res), err);
-      }
+      // #6155: as the re-check arm, one id for the fault line and the redirect's `ref`.
+      const ref = forbidden ? undefined : callbackRequestId(res);
+      if (ref) logInternalFault(cfg.logPrefix, `${cfg.routeName}/callback`, ref, err);
       // If the tool already minted a connection but core failed to record it,
       // tear the orphan down — otherwise every failed attempt leaks a live
       // refresh token + auto-renewing subscriptions with no core record. This
@@ -916,6 +936,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
       // #5612 (cor:api:260:01): a fault is the existing `server_error` code; its text went to the log above.
       errorUrl.searchParams.set('exchangeError', forbidden ? 'not_authorized' : 'server_error');
       errorUrl.searchParams.set('provider', cfg.provider);
+      if (ref) errorUrl.searchParams.set('ref', ref);
       res.redirect(errorUrl.toString());
     }
   });

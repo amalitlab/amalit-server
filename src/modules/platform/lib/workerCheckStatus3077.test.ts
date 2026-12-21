@@ -1,7 +1,7 @@
 /**
  * #3077 — the NO_SESSION reason in the pure derivation and the renderings.
  * The classification from session rows is pinned end to end in
- * src/api/graphql/schema/resolvers.workerNoSessionReason3077.test.ts.
+ * src/modules/platform/api/graphql/schema/resolvers.workerNoSessionReason3077.test.ts.
  */
 
 import { describe, expect, it } from 'vitest';

@@ -2,7 +2,26 @@ import { poolDatasourceUrl } from './poolUrl.js';
 import { dbClientNeeds } from './needs.js';
 import { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { generateId } from '../../lib/id.js';
+import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
+import { currentTaskUsed } from '../../lib/taskUsedScope.js';
+import { currentWorkScope, recordDbOperation } from '../../lib/telemetry/workScope.js';
+import { statementLinesOn, writeDbOpLine } from '../../lib/telemetry/jobLine.js';
+import { performance } from 'node:perf_hooks';
+
+/** Operations whose result, when it is not a list, is one row (or none). A count or a batch result is no row. */
+const SINGLE_ROW_OPERATIONS: ReadonlySet<string> = new Set([
+  'findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'create', 'update', 'upsert', 'delete',
+]);
+
+/**
+ * #7097: the rows an operation returned: a list's length (model reads and raw queries), one for a single-row result,
+ * and none for anything else (a count, `{ count }` of a batch write, an aggregate).
+ */
+function rowsOf(model: string | undefined, operation: string, result: unknown): number {
+  if (Array.isArray(result)) return result.length;
+  return model !== undefined && SINGLE_ROW_OPERATIONS.has(operation) && result !== null && typeof result === 'object' ? 1 : 0;
+}
 
 /**
  * #455: the models the id hooks below must leave alone, because they have no
@@ -62,6 +81,8 @@ function stampNodeCreate(data: NodeData): void {
   const actor = currentActor();
   if (!('createdByWorkerId' in data)) data.createdByWorkerId = actor.workerId;
   if (!('createdByAgentId' in data)) data.createdByAgentId = actor.agentId;
+  // #6360: a new node, a copy included, starts with this write's own claim.
+  stampTaskUsed(data);
 }
 
 function stampNodeUpdate(data: NodeData): void {
@@ -76,6 +97,15 @@ function stampNodeUpdate(data: NodeData): void {
   if (!('updatedByAgentId' in data)) data.updatedByAgentId = actor.agentId;
   // #2176: the User behind the edit, stamped with the Worker / Agent so a clear is a clear for all three.
   if (!('updatedByUserId' in data)) data.updatedByUserId = actor.userId ?? null;
+  // #6360: the claim is per write and never carried, so an authored write with none clears it.
+  stampTaskUsed(data);
+}
+
+function stampTaskUsed(data: NodeData): void {
+  const claim = currentTaskUsed();
+  if (!('updatedUsing' in data)) data.updatedUsing = claim.updatedUsing;
+  if (!('updatedUsingRevision' in data)) data.updatedUsingRevision = claim.updatedUsingRevision;
+  if (!('updatedUsingReason' in data)) data.updatedUsingReason = claim.updatedUsingReason;
 }
 
 /**
@@ -130,6 +160,20 @@ const eachData = (data: unknown, stamp: (d: NodeData) => void): void => {
  */
 function assertDbClientComposed(): void {
   dbClientNeeds.use('authoredNodeFields');
+}
+
+/**
+ * #6364 (cor:api:260:01): the refusal the filler names for a database error, or null. A filler that throws answers
+ * null, so the database's own error passes unchanged and a typed mapping further up still applies; the filler's fault
+ * goes to the server log only.
+ */
+function refusalFor(refusalOf: (error: unknown) => Error | null, error: unknown): Error | null {
+  try {
+    return refusalOf(error);
+  } catch (fault) {
+    logInternalFault('db', 'refusalOfDatabaseError', faultRequestId(), fault);
+    return null;
+  }
 }
 
 /**
@@ -207,11 +251,35 @@ export const db = basePrisma.$extends({
     // Model and raw-query writes share the same typed trigger-error boundary. Both slots are read BEFORE the
     // statement runs (`needs.ts`): a process that did not load the composition is refused here, at its first
     // statement, and never later, where the refusal would stand in for the database's own error.
-    async $allOperations({ args, query }) {
+    //
+    // #7097: an operation run inside a request's work scope is counted there (operations, time and rows) for the
+    // request line. It counts Prisma operations, not SQL statements (decided by the project lead), including those of an
+    // interactive transaction's client; raw `pg` use is not counted. Outside a scope nothing is timed.
+    //
+    // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `HADRON_LOG_DETAIL=statements`
+    // writes one `db.op` line per operation, in a scope or not: model, operation, time, rows and where it ran, never
+    // its arguments or SQL text.
+    async $allOperations({ model, operation, args, query }) {
       assertDbClientComposed();
       const refusalOf = dbClientNeeds.use('refusalOfDatabaseError');
-      try { return await query(args); }
-      catch (error) { throw refusalOf(error) ?? error; }
+      const counted = currentWorkScope() !== undefined;
+      const detailed = statementLinesOn();
+      const started = counted || detailed ? performance.now() : 0;
+      let rows = 0;
+      let failed = false;
+      try {
+        const result = await query(args);
+        if (counted || detailed) rows = rowsOf(model, operation, result);
+        return result;
+      }
+      catch (error) { failed = true; throw refusalFor(refusalOf, error) ?? error; }
+      finally {
+        if (counted || detailed) {
+          const ms = performance.now() - started;
+          if (counted) recordDbOperation(ms, rows);
+          if (detailed) writeDbOpLine(model, operation, ms, rows, failed);
+        }
+      }
     },
   },
 }) as unknown as PrismaClient;

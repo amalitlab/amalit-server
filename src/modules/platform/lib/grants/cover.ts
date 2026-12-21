@@ -31,7 +31,7 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { PLATFORM_ACTIONS, REFERENCE_PARAMETER_TYPES, type ActionParameter, type GrantReach } from './actions.js';
+import { CLOSED_VALUE_PARAMETER_TYPES, PLATFORM_ACTIONS, REFERENCE_PARAMETER_TYPES, type ActionParameter, type GrantReach } from './actions.js';
 import { GRANT_DB_NOW, chargeGrantUse, grantLiveSql } from './live.js';
 import { workersReachedByGrant } from './reach.js';
 
@@ -60,7 +60,12 @@ const WILDCARD = '*';
 /** Whether a grant's stored value for `param` covers an act that names `id` there. */
 export function valueCovers(action: CoverableAction, param: string, stored: unknown, id: string): boolean {
   const p = action.parameters.find((x) => x.name === param);
-  if (!p || !REFERENCE_TYPES.has(p.type)) return false;
+  if (!p) return false;
+  // #6405: a closed-set type (`prod-target`, `prod-query-shape`) is covered by EXACT equality with the stored token, and only for a token in
+  // the type's set (the act's value is judged too, so a value outside the set covers nothing, the wildcard included).
+  const closed = CLOSED_VALUE_PARAMETER_TYPES.get(p.type);
+  if (closed) return typeof stored === 'string' && closed.includes(id) && stored === id;
+  if (!REFERENCE_TYPES.has(p.type)) return false;
   if (typeof stored === 'string') return stored === WILDCARD ? !p.refusesWildcard : stored === id;
   if (Array.isArray(stored)) return id !== WILDCARD && (action.listParameters ?? []).includes(param) && stored.some((x) => typeof x === 'string' && x === id);
   return false;
@@ -77,11 +82,22 @@ function valueCoversSql(action: CoverableAction, p: ActionParameter, col: Prisma
 /** The SQL spelling of "this grant's values cover the act" over the grants table aliased `alias` (a literal, never input). */
 export function coverSql(action: CoverableAction, alias: string, values: Record<string, string>): Prisma.Sql {
   const a = Prisma.raw(`"${alias.replace(/"/g, '')}"`);
-  if (action.parameters.length === 0) return Prisma.sql`FALSE`;
+  // Only the two declared App-wide actions have no parameters. Unknown or synthetic
+  // parameterless actions must not become an accidental universal grant.
+  if (action.parameters.length === 0) {
+    if (!['workers.staff', 'app.members'].includes(action.name) || Object.keys(values).length !== 0) return Prisma.sql`FALSE`;
+    return Prisma.sql`${a}.action_values = '{}'::jsonb`;
+  }
   const parts: Prisma.Sql[] = [];
   for (const p of action.parameters) {
     const id = values[p.name];
-    if (typeof id !== 'string' || !REFERENCE_TYPES.has(p.type)) return Prisma.sql`FALSE`;
+    const closed = CLOSED_VALUE_PARAMETER_TYPES.get(p.type);
+    if (typeof id !== 'string' || (!closed && !REFERENCE_TYPES.has(p.type))) return Prisma.sql`FALSE`;
+    if (closed) {
+      // #6405: the SQL spelling of the closed-set rule in {@link valueCovers}: the stored value is the one string equal to the act's value.
+      parts.push(closed.includes(id) ? Prisma.sql`(jsonb_typeof((${a}.action_values -> ${p.name})) = 'string' AND ((${a}.action_values -> ${p.name}) #>> '{}') = ${id})` : Prisma.sql`FALSE`);
+      continue;
+    }
     parts.push(valueCoversSql(action, p, Prisma.sql`(${a}.action_values -> ${p.name})`, id));
   }
   return Prisma.sql`(${Prisma.join(parts, ' AND ')})`;
@@ -150,11 +166,15 @@ export async function findCoveringGrants(db: Db, a: CoverArgs): Promise<Covering
 export async function spendGrant(
   tx: Prisma.TransactionClient,
   grantId: string,
-  record: { appId: string; workerId: string; sessionId: string | null },
+  record: { appId: string; workerId: string; sessionId: string | null; detail?: string },
   refusal: () => Error,
 ): Promise<void> {
   if (!(await chargeGrantUse(tx, grantId, record.appId))) throw refusal();
   await tx.grantEvent.create({
-    data: { id: generateId(), grantId, appId: record.appId, action: 'USE', workerId: record.workerId, sessionId: record.sessionId },
+    data: {
+      id: generateId(), grantId, appId: record.appId, action: 'USE', workerId: record.workerId, sessionId: record.sessionId,
+      // #6405: the use-recording door's own words about the act (chk_grant_events_shape bounds them); the server-enforced doors pass none.
+      ...(record.detail !== undefined ? { detail: record.detail } : {}),
+    },
   });
 }

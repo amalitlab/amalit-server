@@ -4,7 +4,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { readdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { absDirsOf } from '../../../shared/test/layout.js';
+import { REPO_ROOT, dirsOf } from '../../../shared/test/layout.js';
 import { buildSchema, getNullableType, isListType, parse, type GraphQLObjectType } from 'graphql';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
 import { createServerOnCleanDb } from '../../test/startServerFixture.js';
@@ -14,10 +14,10 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { LIST_PAGE_CAP, listPageTake, validateListPageInput } from '../../../shared/lib/listPage.js';
 import { typeDefs } from './schema/typeDefs.js';
-import { hadronListEstimator, LIST_PAGE_ARGS_FIELDS, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
+import { amalitListEstimator, LIST_PAGE_ARGS_FIELDS, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
 
 const schema = buildSchema(typeDefs);
-const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [hadronListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
 
 const surfaces = [
   ['Query.webPollsPage', (f: string) => `{ webPollsPage(orgRef: "o", ${f}) { items { jobId } } }`],
@@ -48,18 +48,34 @@ describe('LIST_PAGE_ARGS_FIELDS cannot drift from the resolvers (#4390 blind P2-
     }
   });
   it('every listPageArgs/validateListPageInput call site is audited: a new file OR a new call inside an audited file fails here until its fields are registered', () => {
+    // #6160 p05f3: keyed by repo-relative path, so two schema directories holding the same file name are two entries.
     const sites: Record<string, number> = {};
-    for (const dir of absDirsOf('api/graphql/schema').map((d) => pathToFileURL(`${d}/`))) for (const f of readdirSync(dir).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts')).sort()) {
-      const n = (readFileSync(new URL(f, dir), 'utf8').match(/\b(listPageArgs|validateListPageInput)\(/g) ?? []).length;
-      if (n) sites[f] = n;
+    let scanned = 0;
+    for (const dir of dirsOf('api/graphql/schema')) for (const f of readdirSync(pathToFileURL(`${REPO_ROOT}/${dir}/`)).filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts')).sort()) {
+      scanned += 1;
+      const n = (readFileSync(pathToFileURL(`${REPO_ROOT}/${dir}/${f}`), 'utf8').match(/\b(listPageArgs|validateListPageInput)\(/g) ?? []).length;
+      if (n) sites[`${dir}/${f}`] = n;
     }
+    expect(scanned).toBeGreaterThan(50);
     // Audited sites and the LIST_PAGE_ARGS_FIELDS key each serves:
     //  resolvers.webPoll.ts 2: loadWebPolls (validate + window), shared by Query.webPollsPage and Query.webPolls.
     //  resolvers.signing.ts 1: signingRequestsWindow, shared by Node.signingRequestsPage and Node.signingRequests.
     //  installConcealment.ts 1 (installMemory.ts's until #6153 moved the concealment to core), resolvers.inheritedNode.ts 1:
     //  the Node.signingRequestsPage twins (same type and field name).
     //  branchNodeFields.ts 1 (#5412): the branch-only twin of Node.signingRequestsPage (an empty page, validated the same way).
-    expect(sites).toEqual({ 'branchNodeFields.ts': 1, 'installConcealment.ts': 1, 'resolvers.inheritedNode.ts': 1, 'resolvers.signing.ts': 1, 'resolvers.webPoll.ts': 2 });
+    //  resolvers.query.app.ts 1 (#3232): keyPageWindow decodes the cursor only; take is then set by pageTake (cap 200), so
+    //  Query.appKeysPage and Query.myUserApiKeysPage stay in PAGE_ARGS_FIELDS, not here.
+    //  resolvers.agentTask.ts 1 (#2753): Query.agentTasksPage uses only the cursor part, with its own cap of 200 passed as
+    //  `cap`; it is charged by PAGE_ARGS_FIELDS (pageTake, 200), not LIST_PAGE_ARGS_FIELDS, so the two stay equal.
+    expect(sites).toEqual({
+      'src/modules/core/api/graphql/schema/branchNodeFields.ts': 1,
+      'src/modules/core/api/graphql/schema/installConcealment.ts': 1,
+      'src/modules/core/api/graphql/schema/resolvers.signing.ts': 1,
+      'src/modules/platform/api/graphql/schema/resolvers.inheritedNode.ts': 1,
+      'src/modules/platform/api/graphql/schema/resolvers.query.app.ts': 1,
+      'src/modules/platform/api/graphql/schema/resolvers.webPoll.ts': 2,
+      'src/modules/proj/api/graphql/schema/resolvers.agentTask.ts': 1,
+    });
   });
 });
 

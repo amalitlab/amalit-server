@@ -1,5 +1,5 @@
 /**
- * #4111 contract section B — the ONLY supported logical restore of a Hadron database: a dump goes into a NEW database,
+ * #4111 contract section B — the ONLY supported logical restore of an Amalit database: a dump goes into a NEW database,
  * fenced from every client until it is final, with the `agent_team_events` key rebase (section A) applied before
  * anyone can read it.
  *

@@ -12,7 +12,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import * as revision from '../../../lib/nodeRevisionSnapshot.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 let orgId: string, memoryId: string, userId: string, nodeId: string, ordinaryId: string;
 const ctx = (): Context => ({ db, roles: ['ADMIN'], userId, clientId: `user:${userId}` });
 beforeEach(async () => {

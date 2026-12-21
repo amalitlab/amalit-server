@@ -1,5 +1,5 @@
 /** #3819 count/ranked slice: V1–V5, optimistic availability and roster admission. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createServer as httpServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -11,7 +11,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { registerHost } from '../../../lib/agentTasks/hosts.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 const HOUR = 3_600_000;
@@ -176,6 +175,15 @@ describe('#3819 LOCAL history discriminators', () => {
     ]});
     const rows=(await read()).combinations;
     expect(Object.fromEntries(rows.map((r:any)=>[r.role,r.busyWorkers]))).toEqual({first:0,returned:1,future:0});
+  });
+  it('a rejection counts the former holder as busy during the window', async () => {
+    const id=await worker();
+    const t=await db.agentTask.create({data:{appId,title:'Rejected work',ownerUserId:memberId,createdAt:ago(60),status:'backlog'}});
+    await db.agentTeamEvent.createMany({data:[
+      {appId,taskId:t.id,type:'task.assigned',subjectWorkerId:id,createdAt:ago(30),payload:{assignee:{workerId:id}}},
+      {appId,taskId:t.id,type:'task.rejected',createdAt:ago(1),payload:{code:'refused'}},
+    ]});
+    expect((await read()).combinations[0].busyWorkers).toBe(1);
   });
   it('a hand-back recognizes a prior automatic assignment.matched as its last assignment', async () => {
     const id=await worker();

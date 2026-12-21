@@ -8,7 +8,7 @@
  * injection (`return_to=javascript:alert(1)`) attacks.
  *
  * The predicate is intentionally **conservative**: server-local
- * URLs in Hadron's threat model never need backslashes, protocol
+ * URLs in Amalit's threat model never need backslashes, protocol
  * prefixes, or leading double-slash. Anything that smells like
  * it could be normalized to a non-server origin by a browser is
  * rejected.

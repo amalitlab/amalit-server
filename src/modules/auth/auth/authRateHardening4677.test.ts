@@ -29,6 +29,8 @@ const GUARDED: Inventory = [
   ['GET', '/auth/email/verify', 'rest', 'none', 'page'], ['POST', '/auth/session', 'rest', 'none', 'json'],
   ['GET', '/auth/me', 'rest', 'bearer', 'json'],
   ['GET', '/oauth/authorize', 'oauth', 'cookie', 'page'], ['POST', '/oauth/authorize', 'oauth', 'cookie', 'json'],
+  // #6772: the consent page's "Switch account" form, charged as the consent POST it sits beside.
+  ['POST', '/oauth/authorize/switch', 'oauth', 'cookie', 'json'],
   ['POST', '/oauth/token', 'oauth', 'none', 'json'],
   ...['microsoft', 'gmail', 'google-cal', 'google-drive'].flatMap(p => [
     ['POST', `/auth/${p}/start`, 'rest', 'bearer', 'json'], ['GET', `/auth/${p}`, 'rest', 'none', 'json'],

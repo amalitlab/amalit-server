@@ -5,14 +5,12 @@
  * is an explicit ask, exactly as naming a `nodeType` is: `system` is not left out. `chat-message` and comments stay
  * out, and the memory-class SYSTEM default is not lifted.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { defaultExcludedNodeTypes } from '../../../../core/lib/retrieval/defaultNodeTypes.js';
+import { defaultNodeTypeClause } from '../../../../core/lib/retrieval/defaultNodeTypes.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const Q = resolvers.Query as any;
 let reader: { id: string };
@@ -59,14 +57,14 @@ beforeEach(async () => {
 });
 
 describe('#5485 the lift is decided in the one helper', () => {
-  it('defaultExcludedNodeTypes lifts system for isRunnable true and for an instruction role, and never chat-message', () => {
-    expect([...defaultExcludedNodeTypes({})]).toEqual(['system', 'chat-message']);
-    expect([...defaultExcludedNodeTypes({ isRunnable: true } as never)]).toEqual(['chat-message']);
+  it('defaultNodeTypeClause keeps every type but chat-message for isRunnable true and for an instruction role (#5452: info only otherwise)', () => {
+    expect(defaultNodeTypeClause({})).toEqual({ in: ['info'] });
+    expect(defaultNodeTypeClause({ isRunnable: true } as never)).toEqual({ notIn: ['chat-message'] });
     for (const role of ['task', 'task.role', 'process', 'process.x', 'prompt', 'prompt.boot.rule', 'chatbot', 'chatbot.stage']) {
-      expect([...defaultExcludedNodeTypes({ role } as never)], role).toEqual(['chat-message']);
+      expect(defaultNodeTypeClause({ role } as never), role).toEqual({ notIn: ['chat-message'] });
     }
     for (const filter of [{ isRunnable: false }, { isRunnable: null }, { role: 'notes' }, { role: 'tasks' }, { role: 'processor' }, { role: 'review' }]) {
-      expect([...defaultExcludedNodeTypes(filter as never)], JSON.stringify(filter)).toEqual(['system', 'chat-message']);
+      expect(defaultNodeTypeClause(filter as never), JSON.stringify(filter)).toEqual({ in: ['info'] });
     }
   });
 });

@@ -20,10 +20,10 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
-import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './appAccessGate.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeInApp } from '../../../../team/api/graphql/schema/resolvers.ticker.js';
-import { appendAppPropertiesChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendAppPropertiesChangedEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import {
   changedTopLevelKeys,
   checkAppPropertiesShape,
@@ -52,7 +52,7 @@ function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> 
         return true;
       } catch (e) {
         if (!(e instanceof GraphQLError) || e.extensions?.code !== 'FORBIDDEN') throw e;
-        return managesApp(ctx, app);
+        return managesApp(ctx, app, 'content');
       }
     })();
     perCtx.set(a.id, verdict);
@@ -88,7 +88,7 @@ export async function writeAppProperties(
   const { app } = participated;
   const actor = withInstruction(participated.actor, instruction);
   return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-    if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+    if (!(await actorManagesApp(txCtx, fresh, actor, 'manage', actor.instructed))) {
       throw taskError('FORBIDDEN', 'Only whoever manages this App can change its properties.');
     }
     let next: Prisma.InputJsonObject | null = null;

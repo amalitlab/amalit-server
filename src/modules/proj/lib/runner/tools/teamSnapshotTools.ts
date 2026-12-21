@@ -67,7 +67,7 @@ const taskSelect = {
   resultOutcome: true, resultSummary: true, resultEvidence: true,
 } satisfies Prisma.AgentTaskSelect;
 
-export const hadronTeamSnapshot: RunToolDef = {
+export const amalitTeamSnapshot: RunToolDef = {
   name: 'hadron_team_snapshot', cost: 0,
   description: 'Read this running App’s team roster and tasks only while its root automation holds a live team snapshot grant. ' +
     'since and until are ISO UTC timestamps ending in Z, at most 93 days apart; until defaults to now. ' +
@@ -167,4 +167,4 @@ export const hadronTeamSnapshot: RunToolDef = {
     }
   },
 };
-export const TEAM_SNAPSHOT_TOOLS: readonly RunToolDef[] = [hadronTeamSnapshot];
+export const TEAM_SNAPSHOT_TOOLS: readonly RunToolDef[] = [amalitTeamSnapshot];

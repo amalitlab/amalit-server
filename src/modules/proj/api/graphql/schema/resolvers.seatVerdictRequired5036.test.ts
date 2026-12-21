@@ -3,7 +3,7 @@
  * a PR review seat with no verdict recorded at its ASSIGNED head is refused with SEAT_VERDICT_REQUIRED, before any write.
  * Exempt, finishing unchanged: a seat never assigned, a superseded seat, a failed or cancelled outcome.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -11,8 +11,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 
 const M = resolvers.Mutation as Record<string, (...args: any[]) => Promise<any>>;
 const Q = settledTeamEventQueries(resolvers.Query, db) as Record<string, (...args: any[]) => Promise<any>>;
@@ -80,7 +78,7 @@ describe('#5036 a review seat is not finished with no verdict at its assigned he
     await M.startAgentTask!({}, { taskRef: t.id }, ctx(reviewer.id));
     const e: any = await finishWith(t, 'reviewed').catch((x) => x);
     expect(e.extensions.code).toBe('SEAT_VERDICT_REQUIRED');
-    expect(e.message).toContain('hadron team pr verdict');
+    expect(e.message).toContain('amalit team pr verdict');
     expect(e.message).toContain(H);
     expect(await status(t)).toBe('started');
     expect(await db.agentTeamEvent.count({ where: { taskId: t.id, type: 'task.finished' } })).toBe(0);

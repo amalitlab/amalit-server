@@ -15,7 +15,6 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { cloneMemoryGraph } from '../controller/operations/cloneMemory.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../tools/gh/integrations/github/mirrorNodeMove.js', () => ({ mirrorNodeMoveToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let mover: { id: string };

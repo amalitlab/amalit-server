@@ -274,48 +274,27 @@ describe('#2755 escalation, acknowledgement and delivery', () => {
   });
 });
 
-describe('#2755 one platform post per episode in the team channel', () => {
-  const posts = async () =>
-    (await db.node.findMany({ where: { messageChannelId: teamChannel.id, nodeType: 'chat-message' }, orderBy: { seq: 'asc' } }))
-      .filter((n) => (n.data as any)?.authorSystem === true);
+describe('#6057 a dark episode posts nothing in the team channel (Holger, 2026-12-07)', () => {
+  const posts = () => db.node.findMany({ where: { messageChannelId: teamChannel.id, nodeType: 'chat-message', data: { path: ['authorSystem'], equals: true } } });
 
-  it('posts once, as the platform, naming the worker and the reason and nothing else', async () => {
+  it('the alarm is raised and its owner woken, with no post on the raise, a later pass, the end or a second episode', async () => {
+    const { pendingTaskWakes } = await import('../../../proj/lib/agentTasks/taskWakes.js');
     await liamOverdue();
     await evaluateDarkWorkers(db, NOW);
-    const [post, ...rest] = await posts();
-    expect(rest).toEqual([]);
-    expect(post.content).toBe('Liam has gone dark (overdue).');
-    expect((post.data as any).mentions ?? []).toEqual([]);
-    // evidence stays on the alarm: no times, no ages
-    expect(post.content).not.toMatch(/\d{2}:\d{2}|minute|second|checked/i);
+    const [alarm] = await alarms('Liam');
+    expect(await posts()).toEqual([]);
+    const schedule = await db.agentTeamAlarmSchedule.findMany({ where: { eventId: alarm.id }, orderBy: { chainIndex: 'asc' } });
+    expect(schedule[0].wokenAt).not.toBeNull();
+    const owner = (alarm.chain as { workerId?: string }[])[0].workerId!;
+    expect((await pendingTaskWakes(db, [owner], NOW)).get(owner)).toMatchObject([{ eventId: alarm.id, event: 'ALARM', handle: 'DARK' }]);
     await evaluateDarkWorkers(db, new Date(NOW.getTime() + 5 * MIN));
-    expect(await posts()).toHaveLength(1);
-  });
-
-  it('a later episode of the same worker posts again; an ended episode never posts late', async () => {
-    await liamOverdue();
-    await evaluateDarkWorkers(db, NOW);
     await checked('Liam', 0);
     await evaluateDarkWorkers(db, NOW);
-    expect(await posts()).toHaveLength(1);
     const later = new Date(NOW.getTime() + 60 * MIN);
     await db.session.updateMany({ where: { workerId: w.Liam.id }, data: { updatedAt: later } });
     await evaluateDarkWorkers(db, later);
-    expect(await posts()).toHaveLength(2);
-  });
-
-  it('retries a post that failed, on the next pass, without a second alarm', async () => {
-    const chat = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
-    await liamOverdue();
-    await db.channel.update({ where: { id: teamChannel.id }, data: { deletedAt: new Date() } });
-    await evaluateDarkWorkers(db, NOW); // no live team chat: nothing posted, nothing claimed
-    expect(await posts()).toHaveLength(0);
-    expect(await alarms('Liam')).toHaveLength(1);
-    await db.channel.update({ where: { id: teamChannel.id }, data: { deletedAt: null } });
-    await evaluateDarkWorkers(db, new Date(NOW.getTime() + MIN));
-    expect(await posts()).toHaveLength(1);
-    expect(await alarms('Liam')).toHaveLength(1);
-    expect(chat.postSystemNotice).toBeTypeOf('function');
+    expect(await alarms('Liam')).toHaveLength(2);
+    expect(await posts()).toEqual([]);
   });
 });
 

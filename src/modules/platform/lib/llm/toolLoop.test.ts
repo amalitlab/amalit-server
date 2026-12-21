@@ -24,7 +24,7 @@ import {
   ToolExecutionError,
   LlmInvocationError,
 } from './index.js';
-import { hadronLog, hadronFail, AuthorFailError, type RunToolDef } from '../../../../composition/lib/runner/tools/index.js';
+import { amalitLog, amalitFail, AuthorFailError, type RunToolDef } from '../../../../composition/lib/runner/tools/index.js';
 
 const mockedGenerate = aiGenerateText as unknown as ReturnType<typeof vi.fn>;
 
@@ -104,14 +104,14 @@ describe('generateWithTools', () => {
   it('AuthorFailError from hadron_fail passes through un-wrapped (intent, not malfunction)', async () => {
     sdkRunsTools({ name: 'hadron_fail', args: { reason: 'stop here' } });
     await expect(
-      generateWithTools(resolved, req, [hadronFail], { toolCtx: stubCtx() }),
+      generateWithTools(resolved, req, [amalitFail], { toolCtx: stubCtx() }),
     ).rejects.toBeInstanceOf(AuthorFailError);
   });
 
   it('hadron_log writes through the tool context to the trail sink', async () => {
     sdkRunsTools({ name: 'hadron_log', args: { message: 'took the urgent branch' } });
     const log = vi.fn();
-    const out = await generateWithTools(resolved, req, [hadronLog], { toolCtx: stubCtx(log) });
+    const out = await generateWithTools(resolved, req, [amalitLog], { toolCtx: stubCtx(log) });
     expect(log).toHaveBeenCalledWith('took the urgent branch');
     expect(out.toolCalls[0]).toMatchObject({ name: 'hadron_log', ok: true });
   });
@@ -142,7 +142,7 @@ describe('generateWithTools', () => {
       await opts.tools.hadron_log.execute({ message: 'about to act' });
       throw Object.assign(new Error('overloaded'), { statusCode: 529 });
     });
-    const err = await generateWithTools(resolved, req, [hadronLog], { toolCtx: stubCtx() }).catch((e) => e);
+    const err = await generateWithTools(resolved, req, [amalitLog], { toolCtx: stubCtx() }).catch((e) => e);
     expect(err).toBeInstanceOf(LlmInvocationError);
     expect((err as LlmInvocationError).transient).toBe(true); // the log ran, retry stays safe
   });

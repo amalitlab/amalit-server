@@ -1,7 +1,7 @@
 name: No Agent-Specific Code
 
 # Per Constitution Invariant #14 (added in 008-agent-installation
-# FR-028): the Hadron platform code MUST NOT reference any specific
+# FR-028): the Amalit platform code MUST NOT reference any specific
 # Agent by name, slug, or id. Chatbot support, the four-class memory
 # typology, the installation policy, and the import system are the
 # canonical agent-agnostic primitives — everything an Agent-author

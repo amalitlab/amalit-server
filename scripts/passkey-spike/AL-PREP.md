@@ -2,9 +2,9 @@
 
 Holger's hosting choices are settled; the one-hour session is **not booked**.
 This document is preparation, not authorization to change alpha, DNS, routing or
-any device settings. Source: [#2037](https://github.com/hadron-memory/hadron-server/issues/2037),
+any device settings. Source: [#2037](https://github.com/amalitlab/hadron-server/issues/2037),
 Marco's relay of Holger's 2026-10-17 ruling (team chat #20335), and
-[#1865](https://github.com/hadron-memory/hadron-server/pull/1865)'s hosting review
+[#1865](https://github.com/amalitlab/hadron-server/pull/1865)'s hosting review
 (Rook #10476 / Xylon #10479). Eden confirmed the agreed hostname and
 Cloudflare proxy setting after Marco's content check (team chat #20348).
 
@@ -12,7 +12,7 @@ Cloudflare proxy setting after Marco's content check (team chat #20348).
 | --- | --- | --- |
 | Q1: ceremony origin | **`passkey-al.hadronmemory.com`, Cloudflare-proxied like `srv.`**, not the `srv.hadronmemory.com` ceremony origin; RP stays **`hadronmemory.com`** | No production-session cookies on the ceremony origin. The name is agreed; Holger/ops adds its DNS record with the agreed proxy setting; exact HTTPS origin/TLS and cookie isolation must be verified before use. A dedicated host alone does not exclude parent-domain cookies. |
 | Q2: exposure | **Fresh random base path** ending in `/` | Meets the reviewed exposure condition without reopening the random-path/allowlist choice. Keep the path private before use; it is not authentication. |
-| Q3: process | **Option A: temporary container behind Traefik** | Isolates the throwaway process/state, uses existing TLS/proxy infrastructure, and has a small removal surface; no Hadron restart or migration. |
+| Q3: process | **Option A: temporary container behind Traefik** | Isolates the throwaway process/state, uses existing TLS/proxy infrastructure, and has a small removal surface; no Amalit restart or migration. |
 
 The exact ceremony origin is **`https://passkey-al.hadronmemory.com`**.
 Serve only the chosen `AL_BASE_PATH` on that origin. Neither option
@@ -28,7 +28,7 @@ values. If isolation cannot be established, stop rather than falling back to
 
 Holger reports that everything worked but he timed out on every attempt; which
 clock expired is unproved. Five-minute sessions and 60-second pairing
-codes were too short for the workflow; [#1984](https://github.com/hadron-memory/hadron-server/pull/1984)
+codes were too short for the workflow; [#1984](https://github.com/amalitlab/hadron-server/pull/1984)
 made both configurable. Holger also reported device-setting friction and **did
 not use Apple Passwords for the Mac flow**. The Mac leg spent about 30 minutes
 before the provider was chosen. Do not repeat an Apple-first prompt hunt or count the page's provider
@@ -114,7 +114,7 @@ Compose deployment (30 minutes / five minutes; the old defaults are 300/60).
 The spike defaults to **600 seconds (10 minutes) server ceremony expiry** and a
 **300000 ms (five-minute) browser timeout hint**. The browser/provider may clamp
 that hint; it is not a guaranteed prompt duration. These settings follow
-[#2039](https://github.com/hadron-memory/hadron-server/issues/2039); they replace
+[#2039](https://github.com/amalitlab/hadron-server/issues/2039); they replace
 the former fixed 60-second expiry / 20-second hint without claiming which clock
 caused the earlier failures. Request options when the devices are ready.
 
@@ -169,7 +169,7 @@ Remove: `docker compose -f scripts/passkey-spike/al.compose.yml down` removes th
 
 ## B — archived alternative, not selected or an automatic fallback
 
-Retained for reference only; changing the ruled container plan requires a new explicit decision. Prepared: `al-host.service`, `al-host.env.example`, `al-host-traefik.yml.example`, and this standalone directory plus `src/shared/lib/signaturePayload.fixture.json`. Install under `/opt/hadron-passkey-al` as a dedicated unprivileged account, install the locked package with `npm ci --omit=dev`, fill the explicit origin and private Docker host-gateway bind address, then start the temporary systemd unit. Add the prepared Host+path router to the existing Traefik file provider, with the existing HTTPS entrypoint and private gateway address. No Hadron server change/restart or migration.
+Retained for reference only; changing the ruled container plan requires a new explicit decision. Prepared: `al-host.service`, `al-host.env.example`, `al-host-traefik.yml.example`, and this standalone directory plus `src/shared/lib/signaturePayload.fixture.json`. Install under `/opt/hadron-passkey-al` as a dedicated unprivileged account, install the locked package with `npm ci --omit=dev`, fill the explicit origin and private Docker host-gateway bind address, then start the temporary systemd unit. Add the prepared Host+path router to the existing Traefik file provider, with the existing HTTPS entrypoint and private gateway address. No Amalit server change/restart or migration.
 
 Touches alpha: temporary `/opt` directory, dedicated account, environment file, systemd unit and one dynamic proxy snippet. Trade-off: no image build; more host cleanup and relies on an existing Node 22 runtime and file provider. Bind only the private proxy-facing address, not public interfaces; do not add an Internet-facing port. This is not the scheduled plan; if A is blocked, stop/reschedule rather than switching to B without authorization.
 

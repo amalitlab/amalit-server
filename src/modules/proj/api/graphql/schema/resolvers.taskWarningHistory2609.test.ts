@@ -16,11 +16,10 @@ import { pendingTaskWakes } from '../../../lib/agentTasks/taskWakes.js';
 import { loadStallInputs } from '../../../lib/agentTasks/stall.js';
 import * as warnings from './resolvers.taskWarnings.js';
 import * as workerGate from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { appendTaskEvent } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { finishableParents, finishField, type Assignee } from '../../../../../shared/test/finishWarningCarrier.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;
 let app: { id: string };

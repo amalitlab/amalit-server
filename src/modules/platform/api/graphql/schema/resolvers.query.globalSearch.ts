@@ -10,9 +10,10 @@ import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
+import { unrelatedPublicWhere } from '../../../../core/lib/auth/unrelatedPublicMemory.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { mayReadAppTasks } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { mayReadAppTasks } from './appAccessGate.js';
 
 /**
  * #3945: the Apps a caller's task read could ever admit, as an App `where` (a superset that tracks `isAppParticipant`
@@ -156,6 +157,9 @@ export const globalSearchQueries = {
         // so an admin still finds a hidden org they belong to.
         viewerOrgIds: callerOrgIds,
         orgScopeId,
+        // #470: unrelated PUBLIC memories leave an unscoped search (platform admin included); a saved scope that lists
+        // memories names them, so it keeps searching them.
+        leaveOutWhere: scopeRes?.memoryIds ? null : await unrelatedPublicWhere(ctx.db, ctx),
         impersonationOrgId: ctx.impersonation?.orgId ?? null,
         // #3945: the per-kind task read gate, reused as-is, minus the ruled userless carve-out: an App key or a userless run
         // gets no task hits even where the direct read would admit it (every admitting arm of resolveTaskActor needs a user).

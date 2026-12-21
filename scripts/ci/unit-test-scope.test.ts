@@ -10,6 +10,9 @@ describe('unit test scope (#5787)', () => {
   it.each([
     'prisma/schema.prisma', 'prisma/a.sql', 'prisma.config.ts', 'vitest.config.ts', 'vite.config.ts',
     'tsconfig.json', 'tsconfig.scripts.json', 'src/shared/test/helpers.ts', 'src/shared/test/fixtures/a.json',
+    // #6160 p03f4: every test-harness root the classifier names, so a regex change cannot drop one.
+    'src/modules/core/test/helpers.ts', 'src/modules/platform/test/fixtures/a.json', 'src/composition/test/helpers.ts',
+    'src/tools/gh/test/helpers.ts',
     'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', '.nvmrc',
     '.github/workflows/test.yml', 'scripts/ci/watchdog.sh',
     'packages/foo/package.json', 'packages/foo/tsconfig.app.json', '.github/workflows/other.yml',
@@ -24,6 +27,9 @@ describe('unit test scope (#5787)', () => {
   });
   it('allows harness test files through related selection', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'src/shared/test/a.test.ts' }], ['src/shared/test/a.test.ts'])).toBe('related');
+    for (const path of ['src/modules/core/test/a.test.ts', 'src/composition/test/a.test.ts', 'src/tools/gh/test/a.test.ts']) {
+      expect(classify('pull_request', [{ status: 'M', path }], [path]), path).toBe('related');
+    }
   });
   it('reports none when no tests are selected', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'docs/a.md' }], [])).toBe('none');

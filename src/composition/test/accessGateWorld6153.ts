@@ -24,6 +24,7 @@ import {
 } from '../../modules/core/mcp/access-control.js';
 import {
   canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds as gqlAccessibleMemoryIds, memoryAccessFilter,
+  accessibleMemoryIdsAmong,
   requireMemoryManageAccess, requireMemoryWriteAccess, MEMORY_RECORD_GATE_SELECT, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
@@ -32,7 +33,7 @@ import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
 import { mcpBranchPrefixesFor } from '../../modules/core/mcp/branchRead.js';
 
 export const COLUMNS = [
-  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML', 'gRecL',
+  'mR', 'mRx', 'mW', 'mF', 'mL', 'gN', 'gL', 'gRec', 'gW', 'gWp', 'gM', 'eA', 'mWd', 'mWo', 'gWd', 'mB', 'gB', 'gML', 'gRecL', 'gS',
 ] as const;
 export type Column = (typeof COLUMNS)[number];
 export type Row = Record<Column, string>;
@@ -235,7 +236,7 @@ export async function seedWorld(): Promise<void> {
   // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
   //   AgentOrgGrant of O1), agent-z of O1 (a second installed Agent, same organization), agent-y of O2 (a third, cross-
   //   organization with no grant: unlicensed). Its participants read the system memory of every licensed Agent
-  //   (participantSystemMemoryFolds); a key of app-x reads its first Agent's only (getAppMemoryAccess's primary).
+  //   (participantSystemMemoryFolds); a key of app-x reads every installed licensed Agent's too (#6690).
   //   x-member is an AppMember of app-x and an O1 READER: a participant by its member row alone.
   // - po-app is po-owner's own App (person-owned; po-owner is an O1 READER) installing two ORGANIZATION Agents of O1:
   //   agent-po, licensed by po-owner's subscription (the text licence of #1148, ruling 0235), and agent-po2, held by no
@@ -317,6 +318,7 @@ export async function seedWorld(): Promise<void> {
   // unset (`composition/mcp/transportRegistry.ts`); the gate reads it through `mcpRequestSessionContext`.
   callers['o1-contrib+mcp-request-session'] = { ...callers['o1-contrib']!, requestSession: { sessionId: workerSession.id, refused: false } };
   callers['run:app1:o1-contrib'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: users['o1-contrib']!, organizationId: o1.id });
+  callers['run:app1:o1-admin'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: users['o1-admin']!, organizationId: o1.id });
   callers['run:app1:userless'] = runAuthContext({ id: generateId(), appId: app1.appId, userId: null, organizationId: o1.id });
   const imp = await db.impersonationSession.create({
     data: { id: generateId(), adminUserId: users.padmin!, targetUserId: users['o1-reader']!, organizationId: o1.id, expiresAt: new Date(Date.now() + 3_600_000) },
@@ -331,7 +333,7 @@ export async function seedWorld(): Promise<void> {
     anon: '', padmin: 'U', 'o1-owner': 'U', 'o1-admin': 'U', 'o1-contrib': 'U', 'o1-reader': 'U', 'o1-departed': 'U',
     'o2-contrib': 'U', 'app-member': 'U', nobody: 'U', solo: 'U', 'o1-contrib+app1': 'UA', 'o1-contrib+worker-session': 'US',
     'key:app1': 'AK', 'key:app1+session': 'AKS', 'key:app2': 'AK', 'key:app-gone': 'AK', 'key:solo-app': 'AK',
-    'run:app1:o1-contrib': 'UAR', 'run:app1:userless': 'AR', 'imp:padmin>o1-reader': 'UI',
+    'run:app1:o1-contrib': 'UAR', 'run:app1:o1-admin': 'UAR', 'run:app1:userless': 'AR', 'imp:padmin>o1-reader': 'UI',
     'x-member': 'U', 'po-owner': 'U', 'po-member-in': 'U', 'po-member-out': 'U', 'key:app-x': 'AK', 'key:po-app': 'AK',
     'o1-contrib+mcp-request-session': 'U',
   });
@@ -355,6 +357,8 @@ export function code(err: unknown): string {
   return `ERR:${(err as Error)?.name ?? 'unknown'}`;
 }
 const yn = (v: boolean): string => (v ? 'Y' : '-');
+/** The set form asked with every memory of the world, and with one id: `?` when the two disagree. */
+const setCell = (amongAll: boolean, alone: boolean): string => (amongAll === alone ? yn(amongAll) : '?');
 async function attempt(ok: string, run: () => Promise<unknown>): Promise<string> {
   try {
     await run();
@@ -393,8 +397,8 @@ export async function recordListIds(auth: AuthContext): Promise<Set<string>> {
 }
 
 export async function decide(
-  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[] | null, gqlList: Set<string>, listed: Set<string> | string,
-  recordList: Set<string>,
+  auth: AuthContext, memoryName: string, batch: Set<string>, mcpList: string[], gqlList: Set<string>, listed: Set<string> | string,
+  recordList: Set<string>, setAll: Set<string>,
 ): Promise<Row> {
   const { id, urn } = memories[memoryName]!;
   const row = await db.memory.findUniqueOrThrow({ where: { id }, select: MEMORY_RECORD_GATE_SELECT });
@@ -413,7 +417,7 @@ export async function decide(
     mRx: yn(await canReadMemory(db, auth, id, EXPLICIT_REF)),
     mW: yn(await canWriteToMemory(db, auth, id, EXPLICIT_REF)),
     mF: yn(batch.has(id)),
-    mL: mcpList === null ? '*' : yn(mcpList.includes(id)),
+    mL: yn(mcpList.includes(id)),
     gN: yn((await gqlAccessibleMemoryIds(gctx(auth), id)).includes(id)),
     gL: yn(gqlList.has(id)),
     gRec: yn(await canReadMemoryRecord(gctx(auth), row)),
@@ -428,6 +432,7 @@ export async function decide(
     gB: branchCell((await nodeBranchScopes(gctx(auth))).get(id)),
     gML: typeof listed === 'string' ? listed : yn(listed.has(id)),
     gRecL: yn(recordList.has(id)),
+    gS: setCell(setAll.has(id), (await accessibleMemoryIdsAmong(gctx(auth), [id])).has(id)),
   };
 }
 
@@ -446,8 +451,9 @@ export async function buildTable(): Promise<Table> {
     const gqlList = new Set(filter.memoryId.in);
     const listed = await listedMemoryIds(auth);
     const recordList = await recordListIds(auth);
+    const setAll = await accessibleMemoryIdsAmong(gctx(auth), allIds);
     for (const memoryName of Object.keys(memories).sort(byCode)) {
-      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList));
+      table.set(cellKey(callerName, memoryName), await decide(auth, memoryName, batch, mcpList, gqlList, listed, recordList, setAll));
     }
   }
   return table;

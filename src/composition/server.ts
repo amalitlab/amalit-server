@@ -4,6 +4,9 @@ import { isSessionSupersededError, respondSessionSuperseded } from '../modules/p
 import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
+import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
+import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../shared/lib/requestHostKeyUse.js';
+import { hostKeyUsePlugin } from '../modules/team/api/graphql/hostKeyUsePlugin.js';
 import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
@@ -34,7 +37,6 @@ import {
   exchangeGoogleCode,
   verifyGoogleIdToken,
   resolveGoogleUser,
-  isAppleConfigured,
   buildAppleAuthUrl,
   exchangeAppleCode,
   verifyAppleIdToken,
@@ -57,7 +59,7 @@ import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modu
 import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
 import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
 import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
-import { mountSigningCeremonyRoutes } from '../modules/core/api/signingCeremonyRoutes.js';
+import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
 import { mountGrantSelectionSigningCeremonyRoutes } from '../modules/platform/api/grantSelectionSigningCeremonyRoutes.js';
@@ -65,7 +67,8 @@ import { mountSecretRevealRoutes } from '../modules/platform/api/secretRevealRou
 import { mountPasskeySignInRoutes } from '../modules/auth/api/passkeySignInRoutes.js';
 import { signingSurfacePolicy } from '../modules/auth/lib/signing/surface.js';
 import { completeCeremonyLeg, mountFreshSignInRoutes } from '../modules/auth/api/freshSignInRoutes.js';
-import { googleReauthenticatedSince, isGoogleConfigured } from '../modules/auth/auth/google.js';
+import { googleReauthenticatedSince } from '../modules/auth/auth/google.js';
+import { isSignInProviderConfigured } from '../modules/auth/auth/signInProviders.js';
 import {
   oauthSurfaceRefusal,
   oauthSurfaceRefusalMessage,
@@ -74,9 +77,10 @@ import {
   portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
-import { initCloudflareIps } from '../modules/auth/auth/cloudflare-ips.js';
+import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
 import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
+import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
@@ -92,23 +96,30 @@ import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
-import { deploymentSchema, moduleDeploymentSchema } from './api/graphql/schema/deploymentSchema.js';
-import { modules } from './modules.js';
-import { moduleGraphqlPath, moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
+import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
+import { moduleManifests, modules } from './modules.js';
+import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
   isExpectedClientError,
-} from './api/graphql/formatError.js';
+} from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/userProvision.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
+import { graphqlMountMatcher } from './requestMounts.js';
+import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { logDetail } from '../shared/lib/telemetry/jobLine.js';
+import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
+import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
+import { callerKind } from '../modules/auth/lib/callerKind.js';
+import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
+import { finishMcpRequestWork } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
-import { startAnonymousMemoryCleanupLoop } from '../modules/core/jobs/cleanupAnonymousMemories.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
 import { startPasskeyCeremonySweepLoop } from '../modules/auth/jobs/sweepPasskeyCeremonies.js';
 import { startMergeConsentSweepLoop } from '../modules/auth/jobs/sweepMergeConsents.js';
@@ -116,20 +127,14 @@ import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowt
 import { startUsageReadFoldLoop } from '../modules/analytics/jobs/foldReadUsageEvents.js';
 import { creditExpirySweepDisabledReason, startCreditExpirySweepLoop } from '../modules/billing/jobs/expireCreditGrants.js';
 import { startChatToolTeardownSweepLoop } from '../modules/platform/jobs/sweepChatToolTeardown.js';
+import { piiAccessSweepDisabledReason, startPiiAccessSweepLoop } from '../modules/platform/jobs/piiAccessSweep.js';
 import { secretSweepDisabledReason, startSecretSweepLoop } from '../modules/platform/jobs/secretSweep.js';
 import { startGitMirrorObligationSweepLoop } from '../tools/gh/jobs/sweepGitMirrorObligations.js';
 import { startOauthClientGcLoop } from '../modules/auth/jobs/gcOauthClients.js';
 import { startGrantLapseSweepLoop } from '../modules/platform/jobs/sweepGrantLapse.js';
-import { startAssetJanitorLoop } from '../modules/core/jobs/janitorAssets.js';
-import { startAssetScanSweepLoop } from '../modules/core/jobs/scanPendingAssets.js';
-import { checkPgvectorAtBoot } from '../modules/core/services/embedding/vectors.js';
-import { startOrphanObjectReaperLoop } from '../modules/core/jobs/reapOrphanAssetObjects.js';
-import { startAssetBytesSweepLoop } from '../modules/core/jobs/sweepAssetBytes.js';
-import { startSessionKeySweepLoop } from '../modules/core/lib/sessionKeyCache.js';
 import { startAppKeyCacheSweepLoop } from '../modules/platform/lib/secrets/appKeys.js';
 import { startSessionReaperLoop } from '../modules/platform/jobs/reapSessions.js';
-import { startPendingEdgePromotionSweepLoop } from '../modules/core/jobs/promotePendingEdges.js';
-import { startEmbeddingWorkerLoop, startEmbeddingBusListener, stopEmbeddingWorkerOutcome, assertEmbeddingObligationsReconciled } from '../modules/core/jobs/embedNodes.js';
+import { stopEmbeddingWorkerOutcome } from '../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../modules/core/services/embedding/enqueue.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../shared/lib/shutdownSteps.js';
 import { startGitMirrorSubscriber } from '../tools/gh/integrations/github/nodeWrittenSubscriber.js';
@@ -143,18 +148,17 @@ import {
 import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
 import { OPERATION_KEY_HEADER, requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
-import { isEmbeddingConfigured } from '../modules/core/lib/embedding/index.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
 import { makeProdRunDeps } from '../modules/platform/jobs/appRunDeps.js';
 import { startSchedulerLoop } from '../modules/platform/jobs/scheduler.js';
 import { startTaskStallEvaluatorLoop } from '../modules/proj/jobs/taskStallEvaluator.js';
 import { startTaskMatcherLoop } from '../modules/proj/jobs/taskMatcher.js';
+import { startAccountLoginExpirySweepLoop } from '../modules/team/jobs/accountLoginExpirySweep.js';
 import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
 import { mountCapabilitiesRoute } from './api/capabilities.js';
 import { mountModuleEndpointsRoute } from './api/moduleEndpoints.js';
-import { mountPublicAssetRoutes } from '../modules/core/api/assetPublic.js';
 import { mountEmailEventRoutes } from '../modules/platform/api/emailEvents.js';
 import { mountSlackEventRoutes } from '../modules/platform/api/slackEvents.js';
 import { mountTelegramEventRoutes } from '../modules/platform/api/telegramEvents.js';
@@ -173,7 +177,6 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
-import { INDEXED_MEMORY_WHERE } from '../modules/core/lib/embedding/indexing.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -235,9 +238,28 @@ const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
  * shutdown signal. Omitted (tests that never start up), `/ready` answers
  * `starting`.
  */
+/**
+ * #7097: a refusal of the GraphQL context builder never reaches a plugin (Apollo answers it before any plugin runs), so
+ * the request line takes its outcome here: the refusal's stable code, or `INTERNAL_SERVER_ERROR` for an error that is
+ * not a GraphQL error (Apollo answers that one 500), and a superseded session is noted as refused. The error is
+ * rethrown untouched.
+ */
+async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
+  try {
+    return await build();
+  } catch (error) {
+    setWorkOutcome(error instanceof GraphQLError ? stableCode(error.extensions?.code) ?? 'ERROR' : 'INTERNAL_SERVER_ERROR');
+    // A superseded session refuses wherever the context builder meets it; the line says the session was refused.
+    if (isSessionSupersededError(error)) noteSessionRefused();
+    throw error;
+  }
+}
+
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
+  // #7110: nor does a production server that was not told its own addresses.
+  assertProductionAddresses();
   // #6153 (decision D2): a module's register may declare a slot the server cannot run without. `./hooks.js` fills the
   // registers when it is imported (above); a required slot nothing filled refuses the start here, naming the slot,
   // before any route, loop or database write. The registers of `core`, `auth` and the database client declare required
@@ -272,12 +294,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // refuses (fail-closed) — emitting permissive `true` URLs in prod
   // is a security regression we won't accept silently. Dev tolerates
   // the failure path by retaining the permissive setting.
-  if (process.env.NODE_ENV === 'production') {
-    const ips = await initCloudflareIps();
-    app.set('trust proxy', [...ips.ipv4_cidrs, ...ips.ipv6_cidrs]);
-  } else {
-    app.set('trust proxy', true);
-  }
+  //
+  // #7195: TRUSTED_PROXIES adds the operator's own proxies (Caddy or nginx in front of the server) to Cloudflare's
+  // ranges in production; a bad entry refuses boot in every environment (trustedProxies.ts).
+  await applyTrustProxy(app);
 
   // #4111: a database logically restored without the event-key rebase holds agent_team_events keys this cluster never
   // issued, and the changed-since read would hide those rows. Refuse before any route, loop or listener exists AND
@@ -321,6 +341,24 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     }),
   );
   mountTeamSpecSchemaRoutes(app);
+  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
+  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
+  // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
+  // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
+  // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
+  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath. The GraphQL mounts are
+  // normalised once (#7162): a trailing slash is dropped, a mount at the root refuses server creation, and the same
+  // matcher decides the large-body limit below.
+  // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
+  const openGraphqlWork = openRequestWork('graphql');
+  const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
+  const isGraphqlMount = graphqlMountMatcher(graphqlPaths);
+  app.use((req, res, next) => {
+    if (req.method !== 'OPTIONS' && isGraphqlMount(req.path)) return openGraphqlWork(req, res, next);
+    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
+    if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
+    next();
+  });
   // Default express.json cap is 100kb, which rejects large payloads such as
   // full-page HTML clips from the Web Clipper with 413. Raise it for
   // /graphql only — every other JSON endpoint (auth, webhooks, usage, ...)
@@ -353,10 +391,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       },
     }),
   );
-  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
-  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
   app.use((req, res, next) => {
-    if (graphqlPaths.some((path) => req.path === path || req.path.startsWith(`${path}/`))) {
+    if (isGraphqlMount(req.path)) {
       jsonParserLarge(req, res, next);
     } else {
       jsonParser(req, res, next);
@@ -437,6 +473,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   };
 
   app.get('/auth/github', authRate, async (req, res) => {
+    // #7190: as for Google and Apple, a deployment without the GitHub OAuth App answers 503 here instead of
+    // redirecting with client_id=undefined. The same check decides whether /capabilities lists `signin-github`.
+    if (!isSignInProviderConfigured('github')) {
+      res.status(503).json({ error: 'GitHub login is not configured on this server' });
+      return;
+    }
+
     const redirect = (req.query.redirect as string) || '/';
 
     // Option-C: optional `return_to` query param routes the post-
@@ -486,7 +529,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'github', data: { redirect, returnTo, clientState } }))) {
       return;
     }
-    res.redirect(buildAuthUrl(state));
+    // #6772: the sign-in choice after "Switch account" asks for GitHub's account picker; nothing else does.
+    res.redirect(buildAuthUrl(state, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/github/callback', authRate, async (req, res) => {
@@ -640,7 +684,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // Fail loud and early when the deployment doesn't carry the Google OAuth
     // client — a 302 built with an undefined client_id would send the user to
     // a Google error page instead.
-    if (!isGoogleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-google`.
+    if (!isSignInProviderConfigured('google')) {
       res.status(503).json({ error: 'Google login is not configured on this server' });
       return;
     }
@@ -679,7 +724,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     if (!(await persistStateOrFail(res, state, { provider: 'google', data: { redirect, returnTo, clientState, providerNonceHash: nonceHash } }))) {
       return;
     }
-    res.redirect(buildGoogleAuthUrl(state, nonce));
+    // #6772: the sign-in choice after "Switch account" asks for Google's account chooser; nothing else does.
+    res.redirect(buildGoogleAuthUrl(state, nonce, { selectAccount: req.query.select_account === '1' }));
   });
 
   app.get('/auth/google/callback', authRate, async (req, res) => {
@@ -793,7 +839,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     // All four vars are required together (client id for the authorize URL,
     // team id + key id + private key for the token-call client secret) — a
     // half-configured deployment must fail loud here, not 500 mid-callback.
-    if (!isAppleConfigured()) {
+    // #7190: the shared check, which also decides whether /capabilities lists `signin-apple`.
+    if (!isSignInProviderConfigured('apple')) {
       res.status(503).json({ error: 'Apple login is not configured on this server' });
       return;
     }
@@ -1151,11 +1198,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   mountDevLoginRoutes(app, db);
   mountPasskeyCeremonyRoutes(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
-  mountSigningCeremonyRoutes(app);
+  moduleManifests.core.routes.signingCeremony(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
   mountSecretChangeCeremonyRoutes(app);
+  // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
+  mountActConfirmationRoutes(app);
   mountSecretRevealRoutes(app);
   mountPasskeySignInRoutes(app);
   mountFreshSignInRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
@@ -1259,6 +1308,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #5009: the deployment's default owner limits; a malformed value refuses boot.
   loadOwnerDefaultLimits();
   nodeContentMaxBytes(); // #5019: a malformed ceiling refuses boot
+  slowRequestMs(); // #7097: a malformed HADRON_SLOW_REQUEST_MS refuses boot
+  logDetail(); // #7098: a malformed HADRON_LOG_DETAIL refuses boot
   // #5022: the default monthly grant; a malformed value refuses boot. The effective amounts on one line (micro-cents).
   const monthlyGrant = loadOwnerDefaultMonthlyGrant();
   console.log(JSON.stringify({
@@ -1288,8 +1339,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // Keep the 4 answer: flipping it is a client-visible contract change (S2 of #4521), not part of the bump.
       status400ForVariableCoercionErrors: false,
       typeDefs,
-      resolvers: deploymentResolvers,
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin()],
+      // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
+      resolvers: withRootFieldOrdinals(deploymentResolvers),
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,
@@ -1300,8 +1352,8 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     });
     await apollo.start();
 
-    // #499 — schema discovery for CLI / raw-`hadron api` agents. Apollo
-    // introspection is disabled in production (its default), yet `hadron api
+    // #499 — schema discovery for CLI / raw-`amalit api` agents. Apollo
+    // introspection is disabled in production (its default), yet `amalit api
     // <raw GraphQL>` is the documented fallback for anything the curated CLI
     // commands don't cover — which is unusable without the schema. Serve the SDL
     // at a stable route for any AUTHENTICATED principal (an anonymous scraper
@@ -1359,15 +1411,23 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       // invisible to concurrent requests and vanish with the request's async
       // context — aborted responses included (PR-514 review, Codex P1 ×2).
       bindRequestId,
+      // #7097: back into the request's work scope (opened before the body parser), so the context builder's own reads
+      // count; one line per request is written when the response closes.
+      enterRequestWork,
       (_req, _res, next) => requestKeyStorage.run(new Map(), next),
       (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
       (_req, _res, next) => requestOperationKeyStorage.run({}, next),
+      // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult. #6234: and the
+      // uses the request holds for its one row (hostKeyUsePlugin).
+      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
       // #1610: the Worker / Agent behind this request's writes, filled by
       // resolveAuthContext from the validated session binding.
       (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
       expressMiddleware(apollo, {
-        context: async ({ req }) => {
+        context: async ({ req }) => recordContextRefusal(async () => {
           const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
+          // #7097: who called, as soon as the credential is read, so a refusal below still says it.
+          noteCaller(callerKind(auth), 'none');
           const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
           if (surfaceRefusal) {
             // #1303: `code` and prose unchanged; `reason` & co. are additive.
@@ -1387,6 +1447,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
             });
             throw error;
           }
+          noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
           stageRequestOperationKey(req.headers[OPERATION_KEY_HEADER], auth);
           // Stage caller-held unlock keys from the request header. Every
           // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
@@ -1409,19 +1470,16 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
           });
           const portalHuman = portalHumanUserId(auth);
           return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
-        },
+        }),
       }),
     );
   };
   await mountGraphqlEndpoint('/graphql', deploymentSchema());
   // #6153 (D15, D15a): a module that states a part of the API is served at its own path too, beside /graphql,
-  // which keeps serving everything. The same deployment switches prune it (moduleDeploymentSchema).
-  for (const manifest of modules) {
-    const path = moduleGraphqlPath(manifest);
-    if (!path || !manifest.graphql) continue;
-    // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
-    // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
-    const { typeDefs, resolvers } = moduleDeploymentSchema(manifest.graphql);
+  // which keeps serving everything. The same deployment switches prune it (moduleEndpoints).
+  // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
+  // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
+  for (const { path, typeDefs, resolvers } of moduleEndpoints(modules)) {
     await mountGraphqlEndpoint(path, { typeDefs, resolvers: resolvers as GraphqlResolvers });
   }
 
@@ -1453,7 +1511,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
    *
    * ## This RESTORES the design rather than reversing it
    *
-   * The 2026-02-21 usage-data design is often quoted as "Hadron doesn't care
+   * The 2026-02-21 usage-data design is often quoted as "Amalit doesn't care
    * who sends it", which reads as deliberately open. That sentence is a lossy
    * summary. The design document it summarizes specifies:
    *
@@ -1937,7 +1995,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #1610: each MCP request gets its own actor holder (see requestActor.ts).
   // #2605: MCP_SERVING_MODE=sessionless (off by default, read per request) serves every method through the
   // sessionless path; anything else is today's sessionful serving.
-  app.post('/mcp', bindRequestId, async (req, res) => {
+  // #7097: POST and DELETE re-enter the work scope opened before the body parser; their request lines (one per tool
+  // call) are written when the response closes. GET opens none (see where the scopes open).
+  app.post('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpRequest;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -1947,7 +2007,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
 
-  app.delete('/mcp', bindRequestId, async (req, res) => {
+  app.delete('/mcp', bindRequestId, enterRequestWork, async (req, res) => {
     const handle = mcpServingMode() === 'sessionless' ? handleMcpSessionlessRequest : handleMcpDelete;
     await requestActorStorage.run(emptyActor(), () => handle(req, res));
   });
@@ -1969,10 +2029,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // Spec 040 §8 — webhook triggers (/hooks/<secret>/<name>?hpt=...).
   mountWebhookRoutes(app, db);
 
-  // Unauthenticated asset hotlinks (GET /assets/:id). Deliberately
-  // public and deliberately temporary — see the header of
-  // src/api/assetPublic.ts before touching or extending it.
-  mountPublicAssetRoutes(app, db);
+  // Unauthenticated asset hotlinks (GET /assets/:id): core's mount (`modules/core/module.ts`), at its place among the
+  // routes. Deliberately public and deliberately temporary — see the header of api/assetPublic.ts.
+  moduleManifests.core.routes.publicAssets(app);
 
   // #1906: /health runs SELECT 1 through this pool, so a wedged pool reads
   // unhealthy. #2998: /ready adds the first startup and the shutdown signal
@@ -1982,12 +2041,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
 
   // #430: interval-only retries of recorded Git failures; helper skips tests and the disable flag.
   startGitMirrorObligationSweepLoop(db);
-
-  // Background job: purge expired anonymous memories hourly.
-  // Skipped in test environments to avoid leaking timers.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ANON_CLEANUP !== 'true') {
-    startAnonymousMemoryCleanupLoop(db);
-  }
 
   // #1770 — retention for account-merge consent requests: a retired request
   // is deleted 30 days after the later of its expiry and consumption
@@ -2032,6 +2085,13 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     else if (off !== 'NODE_ENV=test') console.warn(`secret_sweep.disabled reason=${off} window_end_auto_delete=off`);
   }
 
+  // #6321 — personal-data access records are deleted 13 months after they were recorded. Hourly. A disabled sweep is logged.
+  {
+    const off = piiAccessSweepDisabledReason();
+    if (off === null) startPiiAccessSweepLoop(db);
+    else if (off !== 'NODE_ENV=test') console.warn(`pii_access_sweep.disabled reason=${off} retention=off`);
+  }
+
   // #3122: transient passkey/signing ceremonies; independent of feature flags so old rows still retire.
   startPasskeyCeremonySweepLoop(db);
   startSecretChangeSweepLoop(db);
@@ -2058,50 +2118,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startPasskeyRegistrationNoticeLoop(db);
   }
 
-  // Background job: purge soft-deleted assets past their 24h recovery
-  // window (object first, then the row). Before this the janitor had no
-  // schedule at all — it only ran when someone invoked the file by hand,
-  // so expired assets' bytes accumulated in the bucket indefinitely.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ASSET_JANITOR !== 'true') {
-    startAssetJanitorLoop(db);
-  }
-
-  // #896 — retry sweep for assets stuck in scanStatus PENDING (inline
-  // scan at complete-upload is the primary path; this settles rows the
-  // inline pass couldn't). No-ops per run when SCAN_TOOL_URL is unset.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_SCAN_SWEEP !== 'true'
-  ) {
-    startAssetScanSweepLoop(db);
-  }
-
-  // Background job (#889): daily sweep for object-store objects with no
-  // Asset row — the catch-all for every leak path the retention janitor
-  // cannot see (cascaded rows, encrypted memories, abandoned uploads).
-  // Deletes on the ABSENCE of a row, so it is dry-run until an operator
-  // sets ASSET_ORPHAN_REAP_ENABLED=true.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_ORPHAN_SWEEP !== 'true'
-  ) {
-    startOrphanObjectReaperLoop(db);
-  }
-
-  // #2772: read the pgvector version once so the `vector.iterative_scan_unsupported` line (older than 0.8.0)
-  // appears at startup. It never throws and never refuses to start: an older version just uses the exact scan.
-  if (process.env.NODE_ENV !== 'test') void checkPgvectorAtBoot(db);
-
-  // Background job (#1140): hourly bounded sweep for Asset rows whose bytes are
-  // missing from object storage — the mirror of the orphan sweep. Read-only
-  // against the store; raises the `asset.bytes_missing` alarm.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_ASSET_BYTES_SWEEP !== 'true'
-  ) {
-    startAssetBytesSweepLoop(db);
-  }
-
   // Background job (#930, narrowed by #1114): end sessions past `expiresAt`,
   // stamping `autoExpiredAt`. Inactivity no longer ends anything — liveness is
   // derived at read time — so this loop honours the hard-expiry promise and
@@ -2115,6 +2131,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   if (process.env.NODE_ENV !== 'test') {
     startMcpTransportSweepLoop();
   }
+
+  // #7098 — one `process.minute` line a minute: CPU, event-loop delay and utilisation, memory.
+  if (process.env.NODE_ENV !== 'test') startProcessMinuteLine();
 
   // #1706 — agent-task stall evaluator: the four stall rules, owner-chain
   // escalation, and clearing stall marks. Idempotent per episode, so it needs
@@ -2130,22 +2149,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startTaskMatcherLoop(db);
   }
 
-  // PendingEdge rows retargeted to stable node ids are durable retry work.
-  // The inline timer is only a latency optimization; this sweep recovers the
-  // relationship after a restart or transient promotion failure.
-  if (
-    process.env.NODE_ENV !== 'test' &&
-    process.env.DISABLE_PENDING_EDGE_SWEEP !== 'true'
-  ) {
-    startPendingEdgePromotionSweepLoop(db);
-  }
-
-  // #1114 — the session-key cache's TTL sweep, on its OWN timer.
-  // Deliberately NOT gated on DISABLE_SESSION_REAPER: an eviction policy for
-  // process-held key material must not be reachable through another
-  // subsystem's off switch (#1120 review, Codex P2).
-  if (process.env.NODE_ENV !== 'test') {
-    startSessionKeySweepLoop();
+  // #6309 — the login expiry warning: every stored expiry is judged against the clock, so a host that stops reporting
+  // still gets both warnings.
+  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_ACCOUNT_LOGIN_EXPIRY_SWEEP !== 'true') {
+    startAccountLoginExpirySweepLoop(db);
   }
 
   // #3996 — the App secret key cache's sweep, on its OWN timer for the same reason: it is never behind
@@ -2154,37 +2161,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     startAppKeyCacheSweepLoop();
   }
 
-  // 033 — embedding worker sweep (retries / restarts / backfill). Skipped in
-  // tests (which drive embedNode/drainEmbeddingQueue directly). Warns if any
-  // memory is vector-indexed but no embedding endpoint is configured.
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_EMBED_WORKER !== 'true') {
-    // No legacy timestamp-only work may slip into the new token worker. Serving writes
-    // remains available with explicit pending status if operator reconciliation is needed.
-    let embeddingReady = false;
-    try { await assertEmbeddingObligationsReconciled(db); embeddingReady = true; }
-    catch (error) { console.error('[embed-worker] admission stays closed:', error); }
-    if (embeddingReady) startEmbeddingWorkerLoop(db);
-    // Same-process bus listener (spec 039): near-instant retries + backfill
-    // drains via embed.wake.v1. No-op (null) when NATS_URL is unset — the
-    // sweep loop above is the standalone fallback (D-2026-06-17-004).
-    if (embeddingReady) startEmbeddingBusListener(db).catch((err) => {
-      // A subscribe/consumer failure (broker auth, incompatible durable)
-      // must not become an unhandled rejection that can take boot down —
-      // the sweep loop above keeps draining regardless (PR-489 review,
-      // Codex P2 + Gemini).
-      console.error('[embed-worker] failed to start bus listener (sweep continues):', err);
-    });
-    void db.memory
-      .count({ where: { ...INDEXED_MEMORY_WHERE, deletedAt: null } })
-      .then((n) => {
-        if (n > 0 && !isEmbeddingConfigured()) {
-          console.warn(
-            `[embed-worker] ${n} memory(ies) have vectorIndexEnabled but EMBEDDING_API_URL is unset — ` +
-              `nodes will queue (embeddingPendingAt) but not embed until an endpoint is configured.`,
-          );
-        }
-      })
-      .catch(() => {});
+  // #6896: core's jobs (`modules/core/jobs/coreJobs.ts`), in their order, here, where the last of them stood: the
+  // embedding worker, whose start is awaited, so the jobs below still start after it. Each is off in tests and
+  // behind its own switch, as it was here.
+  for (const job of moduleManifests.core.jobs) {
+    if (job.disabledReason() === null) await job.start();
   }
 
   // Event pivot: the git mirror consumes evt.node.written.v1. Registers its
@@ -2218,14 +2199,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // features fall back to their DB-backed sweep loops — absence of a broker
   // never breaks boot or the API. Boot only establishes + logs the
   // connection; consumers are started by their features (the spec-039
-  // webimport worker lands in Phase 4).
+  // webimport worker lands in Phase 4). getBusClient() writes the
+  // bus.connected or bus.connect_failed line itself, with the host only
+  // (#7149: NATS_URL may carry credentials).
   if (process.env.NODE_ENV !== 'test' && process.env.NATS_URL) {
-    void getBusClient().then((bus) => {
-      if (bus) {
-        console.log(`[bus] connected to NATS at ${process.env.NATS_URL}`);
-      }
-      // The unreachable-broker case already logged inside getBusClient().
-    });
+    void getBusClient();
   }
 
   // Sentry — must be the last middleware, after every route/controller is

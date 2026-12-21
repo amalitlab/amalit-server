@@ -1,7 +1,8 @@
 /**
  * updateMemoryShareRole — spec 023-app-shape US3 (T041).
  *
- * Updates the role on an existing MemoryShare row. Rejects with a
+ * Updates the role and/or end time on an existing MemoryShare row (#7258: a left-out role is kept, so an end-time change
+ * never rewrites a role another write set in between). Rejects with a
  * typed not-found error if the row doesn't exist (use
  * createMemoryShare to upsert).
  *
@@ -19,6 +20,7 @@ import {
   type MemoryShareRole,
   type MemoryShare,
 } from '../../../../generated/prisma/index.js';
+import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
 
 export class MemoryShareNotFoundError extends Error {
   constructor(memoryId: string, granteeId: string) {
@@ -34,16 +36,21 @@ export async function updateMemoryShareRole(
   args: {
     memoryId: string;
     granteeId: string;
-    role: MemoryShareRole;
+    /** #7258: `undefined` keeps the stored role (as `endsAt` does); the resolver refuses a call that gives neither. */
+    role?: MemoryShareRole;
+    /** #6561: `undefined` leaves the end time, `null` clears it, a future date sets it (renewing a lapsed share). */
+    endsAt?: Date | null;
     actorId: string;
   },
 ): Promise<MemoryShare> {
   try {
+    // #6561: judged at the write, inside the caller's transaction and after its row-lock wait (see createMemoryShare).
+    await requireFutureShareEnd(db, args.endsAt);
     return await db.memoryShare.update({
       where: {
         memoryId_granteeId: { memoryId: args.memoryId, granteeId: args.granteeId },
       },
-      data: { role: args.role, updatedBy: args.actorId },
+      data: { ...(args.role !== undefined ? { role: args.role } : {}), ...(args.endsAt !== undefined ? { endsAt: args.endsAt } : {}), updatedBy: args.actorId },
     });
   } catch (e) {
     if (

@@ -29,7 +29,7 @@ import { runAuthContext, RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/run
 import { attestedAuthoring, judgeAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { runAuthoring, runReadsNode } from '../../../lib/runner/runAuthoring.js';
 import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-control.js';
-import { hadronCreateNode, hadronReadNode, hadronUpdateNode } from '../../../lib/runner/tools/nodeTools.js';
+import { amalitCreateNode, amalitReadNode, amalitUpdateNode } from '../../../lib/runner/tools/nodeTools.js';
 import { isMemoryReadableFresh } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
@@ -40,8 +40,6 @@ import { activeMemoryReadGrant, activeMemoryWriteGrant, revokeGrantRow } from '.
 import { testRunAgentId } from '../../../test/runAgent.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 beforeEach(async () => { await cleanDb(db); await upsertPlatformActions(db); });
 
 const M = resolvers.Mutation as any;
@@ -479,7 +477,7 @@ const node = (memoryId: string, loc: string) => db.node.create({ data: { id: gen
 async function readAs(x: { id: string; appId: string; userId: string | null }, memoryUrn: string, loc: string) {
   const runRow = await db.appRun.findUniqueOrThrow({ where: { id: x.id } });
   const principal = { db, appId: x.appId, userId: x.userId ?? undefined, organizationId: r.org.id, clientId: `${RUN_CLIENT_PREFIX}${x.id}`, roles: [] } as unknown as Context;
-  return hadronReadNode.execute({ log: () => undefined, db, run: runRow, principal } as never, { urn: `hrn:node:${memoryUrn}:${loc}` });
+  return amalitReadNode.execute({ log: () => undefined, db, run: runRow, principal } as never, { urn: `hrn:node:${memoryUrn}:${loc}` });
 }
 const readable = async (x: { id: string; appId: string; userId: string | null }, loc = 'tasks:report') => {
   try { await readAs(x, r.know.urn, loc); return true; } catch (e) { if (/not readable/.test((e as Error).message)) return false; throw e; }
@@ -559,7 +557,7 @@ describe('memory.read: what a run of the App reads (2883, restated)', () => {
     const runRow = await db.appRun.findUniqueOrThrow({ where: { id: x.id } });
     const principal = { db, appId: r.app.id, organizationId: r.org.id, clientId: `${RUN_CLIENT_PREFIX}${x.id}`, roles: [] } as unknown as Context;
     const before = await db.node.count({ where: { memoryId: r.know.id } });
-    await expect(hadronCreateNode.execute({ log: () => undefined, db, run: runRow, principal } as never, { urn: `hrn:node:${r.know.urn}:tasks:new`, name: 'n' })).rejects.toBeTruthy();
+    await expect(amalitCreateNode.execute({ log: () => undefined, db, run: runRow, principal } as never, { urn: `hrn:node:${r.know.urn}:tasks:new`, name: 'n' })).rejects.toBeTruthy();
     expect(await db.node.count({ where: { memoryId: r.know.id } })).toBe(before);
   });
 
@@ -574,7 +572,7 @@ describe('memory.read: what a run of the App reads (2883, restated)', () => {
       await db.nodeRoleRule.create({ data: { id: generateId(), configId: cfg.id, role: 'guide', authorTaskId: t.id, authorTaskRequired: true } });
       const x = await run('SCHEDULE', r.s1.id);
       const principal = { db, appId: x.appId, organizationId: r.org.id, clientId: `${RUN_CLIENT_PREFIX}${x.id}`, roles: [] } as unknown as Context;
-      const write = (authoredWith?: { task: string; revision: number }) => hadronUpdateNode.execute(
+      const write = (authoredWith?: { task: string; revision: number }) => amalitUpdateNode.execute(
         { db, run: x, principal, log: () => {} } as never,
         { urn: `hrn:node:${dest.urn}:reports:a`, content: 'updated', ...(authoredWith ? { authoredWith } : {}) },
       );

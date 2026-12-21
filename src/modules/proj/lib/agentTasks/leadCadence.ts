@@ -10,7 +10,7 @@
  * (`reportExternalTasks`, an App manager's call; `apps.external_tasks_exist`). An App that never reported (null) or whose
  * latest report says none (false) raises no NEW alarm. There is no setting and no staleness rule: an old report is still the
  * latest. A report of none does not end an open episode (an episode ends only as below). Clocks are kept for every lead
- * either way, so the first report, or a flip to exists, alarms at once for a lead already idle for the window. Hadron tasks
+ * either way, so the first report, or a flip to exists, alarms at once for a lead already idle for the window. Amalit tasks
  * play no part: no clause reads queued tasks.
  *
  * WHO. Every LEAD: a worker that at least one worker reports to, not retired (cor:agt:020:12), as defined once in
@@ -52,15 +52,15 @@
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { loadPendingReasons } from '../../../team/lib/tickers/checkPending.js';
-import { darkAlarmChain, EXEMPT_PENDING } from '../../../team/lib/agentTasks/darkWorker.js';
-import { LEAD_CADENCE_EVENT_TYPE } from './events.js';
+import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
+import { projNeeds } from '../../needs.js';
+import { LEAD_CADENCE_EVENT_TYPE } from '../../../platform/lib/agentTasks/events.js';
 import { leadWorkerIds } from './leads.js';
 import { loadWorkerWorkStates, matchingTeamPool } from './matcher.js';
 import { isSerializationFailure } from './stall.js';
-import { coveringSignals } from '../../../team/lib/stopSignals/state.js';
+import { createAlarmSchedule } from '../../../platform/lib/agentTasks/teamLogStore.js';
 
-export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from './events.js';
+export { LEAD_CADENCE_EVENT_TYPE, LEAD_CADENCE_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 /** Ruling 0094 A: 60 minutes, fixed for now (a per-App setting is out of scope). */
 export const LEAD_CADENCE_WINDOW_MINUTES = 60;
 /** The events that count as a lead's own assignment. `assignment.matched` is deliberately absent. */
@@ -68,14 +68,27 @@ export const COUNTED_ASSIGNMENT_EVENT_TYPES = ['task.assigned', 'task.reassigned
 
 type App = { id: string; organizationId: string | null; ownerUserId: string | null };
 
-/** The newest counted assignment each lead made. */
-async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
-  const rows = await db.agentTeamEvent.groupBy({
-    by: ['actorWorkerId'],
-    where: { appId, actorWorkerId: { in: workerIds }, type: { in: [...COUNTED_ASSIGNMENT_EVENT_TYPES] } },
-    _max: { createdAt: true },
-  });
-  return new Map(rows.filter((r) => r.actorWorkerId && r._max.createdAt).map((r) => [r.actorWorkerId as string, r._max.createdAt as Date]));
+/**
+ * The counted types as SQL literals. The partial index `agent_team_events_counted_assignment_idx` (#7161) serves a statement
+ * only when its `type` condition implies the index predicate, which the planner can prove for literals and never for a
+ * bound parameter. The list is a constant of this file, never input.
+ */
+const COUNTED_TYPES_SQL = Prisma.raw(COUNTED_ASSIGNMENT_EVENT_TYPES.map((t) => `'${t}'`).join(', '));
+
+/**
+ * The newest counted assignment each lead made, in this App. #7161: one probe per lead from the top of
+ * `agent_team_events_counted_assignment_idx` (actor, App, time; counted events only), so the read costs the same whether
+ * a lead assigned a minute ago or never. main's `groupBy` was served by no index: a sequential scan of the whole table,
+ * once per App and once more per lead on every stall pass. Exported for #7161's pins.
+ */
+export async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
+  if (workerIds.length === 0) return new Map();
+  const rows = await db.$queryRaw<{ workerId: string; last: Date | null }[]>`
+    SELECT w AS "workerId",
+           (SELECT max(e.created_at) FROM agent_team_events e
+             WHERE e.actor_worker_id = w AND e.app_id = ${appId} AND e.type IN (${COUNTED_TYPES_SQL})) AS "last"
+    FROM unnest(${workerIds}::text[]) AS w`;
+  return new Map(rows.filter((r) => r.last).map((r) => [r.workerId, r.last as Date]));
 }
 
 async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promise<Map<string, Date>> {
@@ -126,8 +139,9 @@ async function decide(db: PrismaClient, appId: string, workerId: string, now: Da
   const first = (await firstSessionStarts(db, [workerId])).get(workerId);
   // The pending reason is read directly, not through the check status: NO_SESSION would hide it, and a lead with no live
   // session is NOT exempt (cor:agt:050:31 r3), but a paused one without a session still is.
+  const { loadPendingReasons, exemptPending, coveringSignals } = await projNeeds.use('stoppedAndHeld')();
   const reason = (await loadPendingReasons(db, appId, [workerId], now)).get(workerId);
-  if (reason && EXEMPT_PENDING.has(reason)) return null;
+  if (reason && exemptPending.has(reason)) return null;
   const clock = Math.max(last?.getTime() ?? -Infinity, first?.getTime() ?? -Infinity, observed.get(workerId)?.getTime() ?? -Infinity);
   if (now.getTime() - clock < LEAD_CADENCE_WINDOW_MINUTES * 60_000) return null;
   const pool = await matchingTeamPool(db, appId, workerId);
@@ -174,7 +188,7 @@ async function raise(db: PrismaClient, app: App, late: Late, now: Date): Promise
       await tx.leadCadenceEpisode.create({ data: { appId: app.id, workerId: late.workerId, eventId, openedAt: now } });
       const windowMs = LEAD_CADENCE_WINDOW_MINUTES * 60_000;
       // cor:agt:050:19 — the nearest owner is woken now; owner i falls due i windows later, unless acknowledged first.
-      await tx.agentTeamAlarmSchedule.createMany({
+      await createAlarmSchedule(tx, {
         data: chain.map((_, i) => ({ eventId, chainIndex: i, dueAt: new Date(now.getTime() + i * windowMs), wokenAt: i === 0 ? now : null })),
       });
       return eventId;

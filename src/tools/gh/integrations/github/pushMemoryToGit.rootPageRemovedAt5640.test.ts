@@ -1,5 +1,5 @@
 /**
- * #5640 — the no-manifest state outlasts the tombstone: after a root page is deleted in Hadron,
+ * #5640 — the no-manifest state outlasts the tombstone: after a root page is deleted in Amalit,
  * HARD (or its soft-deleted tombstone is purged), the next push must not write the manifest back
  * at the deleted page's address. cor:int:010:01 (Decided, answer A): when a memory's root page is
  * deleted, its README.md is removed from the repository like any other deleted node's file, "so
@@ -326,7 +326,7 @@ describe('#5640 a root page hard-deleted DURING a push (local F1)', () => {
   });
 });
 
-describe('#5640 condition 1, leg a: a repository-side removal is not a Hadron deletion', () => {
+describe('#5640 condition 1, leg a: a repository-side removal is not an Amalit deletion', () => {
   it('repo-wins cleanup of a LIVE root row leaves the flag unset; the push writes the manifest as on main', async () => {
     await setup();
     await seedRootPage();
@@ -361,7 +361,7 @@ describe('#5640 condition 1, leg a: a repository-side removal is not a Hadron de
   });
 });
 
-describe('#5640 condition 1, leg b: a flag set in Hadron survives the cleanup purging the tombstone', () => {
+describe('#5640 condition 1, leg b: a flag set in Amalit survives the cleanup purging the tombstone', () => {
   it('soft delete stamps the flag; the sync purge keeps it; the push writes no manifest', async () => {
     await setup();
     const { root } = await seedRootPage();
@@ -452,7 +452,7 @@ describe('#5640 condition 4 / acceptance 4: a live node at the slug loc clears t
     await db.memory.update({ where: { id: memoryId }, data: { readBranch: 'main' } });
     expect((await pushMemoryToGit(memoryId)).error).toBeUndefined();
 
-    // Hard delete in Hadron: the flag is stamped, the sweep removes the file, the push leaves
+    // Hard delete in Amalit: the flag is stamped, the sweep removes the file, the push leaves
     // the address empty.
     const root = await db.node.findFirstOrThrow({ where: { memoryId, loc: slugLoc } });
     await db.node.delete({ where: { id: root.id } });

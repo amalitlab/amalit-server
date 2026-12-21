@@ -171,16 +171,21 @@ describe('inside a transaction, each check reads that transaction\'s rows', () =
     expect([await canWriteToMemory(db, admin, id), (await getOrgReadableMemoryIds(db, w.admin!, id)).includes(id)]).toEqual([false, false]);
   });
 
-  it('a person-owned definition: an Agent pointed at it in the transaction lets a platform admin write it (MCP and GraphQL)', async () => {
-    const id = w['sys:solo']!;
+  // #6715 (QMT A, QMX A): turned round. A platform admin no longer writes a person-owned definition at all (the pin that
+  // stood here); what reads the transaction's rows for a platform admin now is `definitionManagers.definitions`: an
+  // org-owned system row no live Agent points at is nobody's instructions and the platform role writes it, until an Agent
+  // is pointed at it in the same transaction.
+  it('an org-owned row no Agent points at: an Agent pointed at it in the transaction takes the platform admin\'s write away (MCP and GraphQL)', async () => {
+    const id = w['sys:org']!;
     const padmin = userAuth(w.padmin!, ['ADMIN']);
+    expect(await canWriteToMemory(db, padmin, id)).toBe(true);
     const seen = await inRolledBackTx(async (tx) => {
-      await tx.agent.create({ data: { id: generateId(), name: 'tx-solo', urn: `${tag}-solo:tx`, ownerUserId: w.solo!, systemMemoryId: id } });
+      await tx.agent.create({ data: { id: generateId(), name: 'tx-padmin', urn: `${tag}-o:tx-padmin`, organizationId: w.org!, systemMemoryId: id } });
       const c = tx as unknown as typeof db;
       return [await canWriteToMemory(c, padmin, id), await allowed(requireMemoryWriteAccess(withoutRequestCaches(ctxOf(padmin), tx), id))];
     });
-    expect(seen).toEqual([true, true]);
-    expect(await canWriteToMemory(db, padmin, id)).toBe(false);
+    expect(seen).toEqual([false, false]);
+    expect(await canWriteToMemory(db, padmin, id)).toBe(true);
   });
 });
 

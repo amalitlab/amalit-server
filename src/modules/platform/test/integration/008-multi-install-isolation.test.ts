@@ -115,9 +115,6 @@ async function buildFixture(): Promise<MultiInstallFixture> {
       name: 'Juno',
       visibility: 'PUBLIC',
       systemMemoryId: sysMem.id,
-      // appMemory='user' is Juno's spec-008 case; not load-bearing for the
-      // personal-memory isolation test, but matches the narrative.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: { maxMembers: 2, memberRoles: ['principal', 'guide'] },
     },
   });

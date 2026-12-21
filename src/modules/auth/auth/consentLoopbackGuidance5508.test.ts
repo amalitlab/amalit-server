@@ -19,13 +19,16 @@ const base = {
   state: 'state',
   csrfToken: 'csrf',
   grantProof: 'proof',
+  account: { handle: 'synthetic', email: null },
 };
 type Doc = ReturnType<typeof parseHTML>['document'];
 const page = (redirectUri: string, codeDelivery?: 'redirect' | 'page') =>
   parseHTML(renderConsent({ ...base, redirectUri, ...(codeDelivery ? { codeDelivery } : {}) })).document;
 const guidance = (doc: Doc) => doc.querySelector('#loopback-guidance');
-const formFields = (doc: Doc) =>
-  [...doc.querySelectorAll('form input, form button')].map((i) => `${i.getAttribute('name')}=${i.getAttribute('value')}`);
+/** The decision form's fields (#6772 added a second form, "Switch account", pinned on its own below). */
+const formFields = (doc: Doc, action = '/oauth/authorize') =>
+  [...doc.querySelectorAll(`form[action="${action}"] input, form[action="${action}"] button`)]
+    .map((i) => `${i.getAttribute('name')}=${i.getAttribute('value')}`);
 
 
 describe('#5508 consent page: guidance before a loopback redirect', () => {
@@ -35,7 +38,7 @@ describe('#5508 consent page: guidance before a loopback redirect', () => {
     expect(line).not.toBeNull();
     expect(line!.textContent).toContain('can’t be reached');
     expect(line!.textContent).toContain('paste it into the application');
-    expect(line!.textContent).toContain('hadron auth login --no-browser');
+    expect(line!.textContent).toContain('amalit auth login --no-browser');
     // It sits directly under "Returns to:", the only redirect-target text on the page.
     expect(line!.previousElementSibling?.textContent).toMatch(/^Returns to: /);
   });
@@ -59,6 +62,15 @@ describe('#5508 consent page: guidance before a loopback redirect', () => {
       `code_challenge=${'a'.repeat(43)}`, 'code_challenge_method=S256', 'resource=https://hadron.example/mcp',
       'scope=mcp', 'state=state', 'decision=deny', 'decision=approve',
     ]);
+    // #6772: the only other form is "Switch account", with the whole query and no code_delivery either.
+    expect([...withLine.querySelectorAll('form')].map((f) => f.getAttribute('action'))).toEqual(['/oauth/authorize', '/oauth/authorize/switch']);
+    expect(formFields(withLine, '/oauth/authorize/switch')).toEqual([
+      '_csrf=csrf', 'response_type=code', 'client_id=client-1', 'redirect_uri=http://localhost:64061/callback',
+      `code_challenge=${'a'.repeat(43)}`, 'code_challenge_method=S256', 'resource=https://hadron.example/mcp',
+      'scope=mcp', 'state=state',
+    ]);
+    // Its one button sits on the "Signed in as" line and submits that form by the form attribute.
+    expect(withLine.querySelector('#signed-in-as button.switch')?.getAttribute('form')).toBe('switch-account');
     // Removing the one guidance paragraph leaves exactly the page a non-loopback target gets, apart from the
     // redirect values themselves.
     guidance(withLine)!.remove();

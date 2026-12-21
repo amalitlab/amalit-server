@@ -13,7 +13,7 @@
  *    principal. Anything else is the notice, so what runs is what was adopted.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
@@ -27,9 +27,6 @@ import { setResolutionLimits } from '../../core/lib/includes/resolutionBudget.js
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { parseDataKey } from '../../../shared/lib/crypto.js';
 import { encryptNodeFieldsWithKey } from '../../core/lib/nodeCrypto.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const NOTICE = '[Include unavailable]';
 const T = {
@@ -53,7 +50,7 @@ const urnOf: Partial<Record<Slot, string>> = {};
 
 const callerCtx = (): Context => ({ db, roles: ['READER'], userId: ownerId, clientId: `user:${ownerId}` } as Context);
 const callerAuth = (): AuthContext => ({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
-/** The context the run kernel executes under (`runContext`, src/jobs/appRunDeps.ts). */
+/** The context the run kernel executes under (`runContext`, src/modules/platform/jobs/appRunDeps.ts). */
 const principal = (onBehalf: boolean): AuthContext =>
   runAuthContext({ id: generateId(), appId, userId: onBehalf ? ownerId : null, organizationId: orgId });
 const principalCtx = (onBehalf: boolean): Context => ({ db, ...principal(onBehalf) } as Context);

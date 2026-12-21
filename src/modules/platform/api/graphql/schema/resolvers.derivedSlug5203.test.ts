@@ -27,7 +27,6 @@ vi.mock('../../../../../shared/config.js', async (original) => ({
   ...await original<typeof import('../../../../../shared/config.js')>(),
   get GRAPHS_PATH() { return graphsPath; },
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 beforeAll(() => { graphsPath = mkdtempSync(join(process.env.GRAPHS_PATH!, 'derivedslug5203-')); });
 beforeEach(() => { rmSync(graphsPath, { recursive: true, force: true }); mkdirSync(graphsPath); });
 afterAll(() => rmSync(graphsPath, { recursive: true, force: true }));
@@ -170,10 +169,10 @@ describe('#5203 S3 a SUPPLIED slug keeps today\'s answers on a deleted holder', 
     expect(await db.agent.findUnique({ where: { id: old.id } })).toBeNull();
   });
 
-  it('createApp with a supplied urn still answers CONFLICT on a live holder', async () => {
+  it('createApp with a supplied urn still refuses a live holder (APP_URN_TAKEN since #6188)', async () => {
     await M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'One', urn: 'taken' }, ctx(admin.id));
     await expect(M.createApp({}, { orgRef: org.id, agentRef: source.id, name: 'Two', urn: 'taken' }, ctx(admin.id)))
-      .rejects.toMatchObject({ extensions: { code: 'CONFLICT' } });
+      .rejects.toMatchObject({ extensions: { code: 'APP_URN_TAKEN' } });
   });
 });
 

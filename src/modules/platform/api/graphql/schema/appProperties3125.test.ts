@@ -4,10 +4,10 @@
  * back as written, never validated or rewritten.
  */
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { buildSchema, type GraphQLObjectType } from 'graphql';
 import { ApolloServer } from '@apollo/server';
-import { canonicalJson } from '../../../../proj/lib/agentTasks/properties.js';
+import { canonicalJson } from '../../../../../shared/lib/canonicalJson.js';
 import { APP_PROPERTIES_MAX_BYTES, checkAppPropertiesShape } from '../../../lib/appProperties.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -16,8 +16,6 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const M = resolvers.Mutation as any;
 const A = (resolvers as any).App ?? {};
@@ -46,7 +44,7 @@ async function refused(p: Promise<unknown>, code: string, path?: string) {
 /** The shape the retired namespace validated. It is an arbitrary value now. */
 const integration = (over: Record<string, unknown> = {}) => ({
   name: 'github', provider: 'github',
-  repositories: ['Hadron-Memory/Hadron-Server', 'hadron-memory/hadron-cli'],
+  repositories: ['Amalitlab/Hadron-Server', 'amalitlab/hadron-cli'],
   readyLabel: 'cleared', excludeLabels: ['wontfix', 'Epic'],
   teams: [{ lead: 'Ada', label: 'team-ada' }],
   ...over,

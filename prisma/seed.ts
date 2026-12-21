@@ -174,7 +174,6 @@ async function main() {
       description: 'Family meal planner agent (fixture)',
       systemMemoryId: mealplanSystemMemory.id,
       visibility: 'PUBLIC',
-      memoryProvisioning: { appMemory: 'shared' },
       installationPolicy: {
         maxMembers: 'unlimited',
         memberRoles: ['owner', 'cook', 'eater'],
@@ -212,15 +211,13 @@ async function main() {
       description: 'Mentee mentor-chat agent (fixture)',
       systemMemoryId: junoSystemMemory.id,
       visibility: 'PUBLIC',
-      // Per-user app memory — each mentee has private chat history per install.
-      memoryProvisioning: { appMemory: 'user' },
       installationPolicy: {
         maxMembers: 2,
         memberRoles: ['principal', 'guide'],
       },
     },
   });
-  console.log(`  Created Juno agent (maxMembers=2, appMemory=user)`);
+  console.log(`  Created Juno agent (maxMembers=2)`);
 
   // ── AI service configs (spec 036) ─────────────────────────────────────
   // Demo the resolution walk without further setup: an org-level 'default'

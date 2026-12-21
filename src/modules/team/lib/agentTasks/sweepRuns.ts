@@ -1,18 +1,14 @@
 /**
- * #4233 (S10 of the Team on Orca epic, #4229) — sweep observability: the per-run record, the one summary post, and the
- * stale-sweep alarm. Proposed spec wording is drafted by Vera; nothing here mints a citation.
+ * #4233 (S10 of the Team on Orca epic, #4229) — sweep observability: the per-run record and the stale-sweep alarm. Proposed spec wording is drafted by Vera; nothing here mints a citation.
  *
- * RECORD. A host's sweep (every minute, `hadron team host up --apply`) reports each run once through `recordHostSweepRun`:
+ * RECORD. A host's sweep (every minute, `amalit team host up --apply`) reports each run once through `recordHostSweepRun`:
  * its own run token, start and end, mode (OBSERVE or APPLY), the counts planned/applied/skipped/failed, and at most 50
  * per-worker lines, each a worker token, an outcome and a reason CODE. No free text is accepted anywhere, so a host key can
- * put nothing but tokens and numbers into a record that reaches a team chat. The whole report is validated before anything
+ * put nothing but tokens and numbers into a record. The whole report is validated before anything
  * is written; a malformed one stores nothing. A replay of the same run token is the same row and changes nothing.
  *
- * ONE POST. A run that APPLIED or FAILED something produces one summary line in the App's team chat, from the platform's
- * system author (the #4041 notice pattern, cor:agt:070:01; never the host key, a worker or a person). A run that changed
- * nothing posts nothing. The post is one append however many fixes the run made, so a run with 25 fixes is one message
- * under the 10-a-minute cap (cor:agt:020:14). Its marker (`posted_at`) is claimed inside the post's own transaction, so
- * a replay or a second instance posts nothing more.
+ * NO POST (#6057, Holger 2026-12-07: "sweep summaries stop"): a run writes nothing in the team chat. It is read through
+ * `hostSweepRuns`.
  *
  * ONE ALARM. A host of an App whose sweep mode is OBSERVE or APPLY whose newest run was recorded more than five minutes ago
  * raises ONE `alarm.stale-sweep` per episode, to the App's managers (the chain with no reporting line: `appManagerUserIds`).
@@ -25,7 +21,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { isSerializationFailure } from '../../../proj/lib/agentTasks/stall.js';
+import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 
 export const STALE_SWEEP_EVENT_TYPE = 'alarm.stale-sweep';
 /** A host's sweep is stale when the server last recorded a run for it this long ago (the server's clock, never the host's). */
@@ -35,8 +31,6 @@ export const SWEEP_RUN_MAX_LINES = 50;
 /** How far ahead of the server clock a host's run end may be (clock skew), and the longest a run may take. */
 export const SWEEP_RUN_MAX_SKEW_MS = 2 * 60_000;
 export const SWEEP_RUN_MAX_DURATION_MS = 60 * 60_000;
-/** The lines a summary post names before it says "and N more". */
-const SUMMARY_LINES = 10;
 const COUNT_MAX = 1_000_000;
 
 export type SweepOutcome = 'APPLIED' | 'SKIPPED' | 'FAILED';
@@ -105,23 +99,6 @@ export function validateSweepRun(input: SweepRunInput, now: Date): { ok: true; r
   return { ok: true, run: { runKey: input.runId, startedAt, endedAt, mode: input.mode, ...counts, lines } };
 }
 
-/** Does this run need a summary post? Only a run that applied or failed something does: nothing changed, nothing said. */
-export const needsSummary = (r: Pick<CheckedSweepRun, 'applied' | 'failed'>): boolean => r.applied + r.failed > 0;
-
-/** Strip markdown syntax from a token a host key supplied before it reaches a platform-authored line. */
-const plain = (s: string): string => s.replace(/[\[\]()<>`*_~|\\@]/g, ' ').replace(/\s+/g, ' ').trim();
-
-/** The one line a run posts. Plain text; tokens only. Names at most {@link SUMMARY_LINES} worker lines, then the rest as a count. */
-export function summaryBody(args: { hostLabel: string; run: Pick<CheckedSweepRun, 'mode' | 'applied' | 'failed' | 'skipped' | 'planned' | 'lines'> }): string {
-  const { run } = args;
-  const head = `Sweep on ${plain(args.hostLabel)} (${run.mode.toLowerCase()}): ${run.applied} fixed${run.failed ? `, ${run.failed} failed` : ''}, ${run.skipped} skipped, ${run.planned} planned.`;
-  const acted = run.lines.filter((l) => l.outcome !== 'SKIPPED');
-  if (acted.length === 0) return head;
-  const shown = acted.slice(0, SUMMARY_LINES).map((l) => `${plain(l.worker)} ${l.outcome.toLowerCase()} (${l.reason})`);
-  const more = acted.length - shown.length;
-  return `${head} ${shown.join('; ')}${more > 0 ? `; and ${more} more` : ''}.`;
-}
-
 export type RecordedRun = { id: string; created: boolean };
 
 /**
@@ -146,91 +123,6 @@ export async function insertSweepRun(tx: Prisma.TransactionClient, appId: string
   // The host has swept: its stale-sweep episode, if any, is over (on the database clock, which `opened_at` was written on).
   await tx.$executeRaw`UPDATE host_sweep_episodes SET ended_at = GREATEST(opened_at, (now() AT TIME ZONE 'UTC')) WHERE app_id = ${appId} AND host_id = ${hostId} AND ended_at IS NULL`;
   return { id, created: true };
-}
-
-const pending = new Set<Promise<void>>();
-
-/** At most one summary post per host in this window (#4255 Braxton P2-2): a host key cannot flood the team chat as the platform. */
-export const SUMMARY_MIN_GAP_SECONDS = 60;
-/** A run whose post has not landed is retried by the stall tick for this long after it was recorded, then left as a record only. */
-export const SUMMARY_RETRY_MINUTES = 10;
-/** A run is not retried until it is this old: the deferred post of the request itself is still in flight. */
-const SUMMARY_RETRY_GRACE_SECONDS = 20;
-/** The hosts a retry pass looks at, and the posts it may make. */
-const SUMMARY_RETRY_SCAN = 500;
-const SUMMARY_RETRY_POSTS = 50;
-
-/** Post a run's summary off the request path: the host key's answer never waits on a chat append. A failed post leaves the marker unclaimed; {@link postPendingSweepSummaries} retries it. */
-export function postSweepSummaryDeferred(db: PrismaClient, appId: string, runId: string): void {
-  const p: Promise<void> = postSweepSummary(db, appId, runId).then(() => undefined).catch((err) => {
-    console.error('[sweep-summary] posting failed:', err);
-  }).finally(() => { pending.delete(p); });
-  pending.add(p);
-}
-
-/** Resolves when every deferred post has finished. For tests and shutdown. */
-export async function settleSweepSummaries(): Promise<void> {
-  while (pending.size > 0) await Promise.allSettled([...pending]);
-}
-
-/**
- * Post one run's summary, built from the PERSISTED row (never from a caller's payload), as the system author. False when the
- * run needs none, is already posted, is throttled by the host's previous post, or the App has no chat. The marker is claimed in
- * the post's own append transaction, under a per-host lock so two posts of one host cannot both pass the gap check.
- */
-export async function postSweepSummary(db: PrismaClient, appId: string, runId: string): Promise<boolean> {
-  const row = await db.hostSweepRun.findFirst({ where: { id: runId, appId, postedAt: null } });
-  if (!row || row.applied + row.failed <= 0) return false;
-  const reg = await db.hostRegistration.findFirst({ where: { appId, hostId: row.hostId }, select: { label: true } });
-  const body = summaryBody({
-    hostLabel: reg?.label ?? row.hostId,
-    run: { mode: row.mode as 'OBSERVE' | 'APPLY', applied: row.applied, failed: row.failed, skipped: row.skipped, planned: row.planned, lines: (Array.isArray(row.lines) ? row.lines : []) as SweepRunLine[] },
-  });
-  const { postSystemNotice } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
-  return postSystemNotice(db, appId, body, async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'sweep-summary:' + appId + ':' + row.hostId}))`;
-    return (await tx.$executeRaw`
-      UPDATE host_sweep_runs SET posted_at = (now() AT TIME ZONE 'UTC')
-      WHERE id = ${runId} AND app_id = ${appId} AND posted_at IS NULL
-        AND NOT EXISTS (SELECT 1 FROM host_sweep_runs o WHERE o.app_id = ${appId} AND o.host_id = ${row.hostId}
-                        AND o.posted_at > (now() AT TIME ZONE 'UTC') - make_interval(secs => ${SUMMARY_MIN_GAP_SECONDS}))`) > 0;
-  });
-}
-
-/**
- * Durable recovery of the deferred post (#4255 Clark F1): the runs with something to say whose marker is still unclaimed (the
- * append failed, the process stopped after the commit, or the host's previous post was inside the gap), oldest first, within
- * {@link SUMMARY_RETRY_MINUTES} of being recorded. Runs from the stall tick; each post keeps the atomic claim and the gap.
- */
-export async function postPendingSweepSummaries(db: PrismaClient, now = new Date()): Promise<number> {
-  const from = toNaiveUtc(new Date(now.getTime() - SUMMARY_RETRY_MINUTES * 60_000));
-  const to = toNaiveUtc(new Date(now.getTime() - SUMMARY_RETRY_GRACE_SECONDS * 1000));
-  // The queue is the `summary_tried_at` stamp (the scanDueAt pattern): a run whose post has not been tried comes first, and a run
-  // that was tried and did not land (no chat, the host gap, a failed append) goes to the back. So runs that cannot post (any
-  // number of Apps with no chat) are looked at once per round of the queue and never hold the scan against a deliverable run,
-  // whatever their number (#4255 Clark F4). One candidate per HOST (its oldest unposted run: the host gap lets only one post
-  // per minute anyway), round-robin across Apps within the same tried-ness, so one App's hosts do not fill a round either.
-  const due = await db.$queryRaw<{ id: string; appId: string }[]>`
-    SELECT d.id, d."appId" FROM (
-      SELECT h.id, h."appId", h.recorded_at, h.tried_at, row_number() OVER (PARTITION BY h."appId" ORDER BY h.tried_at NULLS FIRST, h.recorded_at, h.id) AS round
-      FROM (
-        SELECT DISTINCT ON (r.app_id, r.host_id) r.id, r.app_id AS "appId", r.recorded_at, r.summary_tried_at AS tried_at
-        FROM host_sweep_runs r
-        WHERE r.posted_at IS NULL AND r.applied + r.failed > 0 AND r.recorded_at > ${from}::timestamp AND r.recorded_at <= ${to}::timestamp
-        ORDER BY r.app_id, r.host_id, r.recorded_at, r.id) h) d
-    ORDER BY d.tried_at NULLS FIRST, d.round, d.recorded_at, d.id LIMIT ${SUMMARY_RETRY_SCAN}`;
-  let posted = 0;
-  for (const r of due) {
-    if (posted >= SUMMARY_RETRY_POSTS) break;
-    try {
-      if (await postSweepSummary(db, r.appId, r.id)) posted++;
-      else await db.$executeRaw`UPDATE host_sweep_runs SET summary_tried_at = ${toNaiveUtc(now)}::timestamp WHERE id = ${r.id} AND posted_at IS NULL`;
-    } catch (err) {
-      await db.$executeRaw`UPDATE host_sweep_runs SET summary_tried_at = ${toNaiveUtc(now)}::timestamp WHERE id = ${r.id} AND posted_at IS NULL`.catch(() => undefined);
-      console.error(`[sweep-summary] retrying run ${r.id} failed:`, err);
-    }
-  }
-  return posted;
 }
 
 /** Open one episode and raise its alarm, in one transaction. Null when the host already has an open episode or is no longer stale. */

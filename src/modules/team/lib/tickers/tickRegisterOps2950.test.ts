@@ -25,9 +25,6 @@ import { inheritable, RegisterData, RegisterLookup } from '../actionRegister/loo
 import { computeDueWakes } from './dueWakes.js';
 import type { WorkerWake } from './wakeRule.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 let f: Awaited<ReturnType<typeof tickFixture2733>>;
 // Deterministic holder ids, distinct within this file and outside the fixture's 2733xx range.
 let nextGithubId = 295_000;

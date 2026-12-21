@@ -11,9 +11,6 @@ vi.mock('../../../../core/integrations/objectstore/index.js', () => ({
   putObject: vi.fn().mockResolvedValue(undefined),
   deleteObject: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({
   getBusClient: vi.fn(async () => null),
 }));
@@ -25,7 +22,7 @@ import { PLATFORM_DEFAULT_MAX_BYTES } from '../../../../core/lib/asset/limits.js
 import { putObject, deleteObject } from '../../../../core/integrations/objectstore/index.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
-import { hadronStoreFile, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitStoreFile, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
@@ -95,7 +92,7 @@ const CAP = 1_048_576;
 const limits = (value: unknown) => reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify(value) });
 const text = (bytes: number) => 'x'.repeat(bytes);
 const store = (run: AppRun, loc: string, bytes: number) =>
-  hadronStoreFile.execute(toolCtx(run), { urn: `${ORG_URN}::filestore::files:${loc}`, filename: `${loc}.txt`, content: text(bytes) });
+  amalitStoreFile.execute(toolCtx(run), { urn: `${ORG_URN}::filestore::files:${loc}`, filename: `${loc}.txt`, content: text(bytes) });
 const seedFile = (bytes: number) =>
   db.asset.create({ data: { id: generateId(), memoryId, filename: 's.txt', mimeType: 'text/plain', sizeBytes: bytes, storageKey: `k/${generateId()}.txt`, scanStatus: 'CLEAN' } });
 

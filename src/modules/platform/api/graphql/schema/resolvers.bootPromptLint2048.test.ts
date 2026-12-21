@@ -8,7 +8,7 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mintUserApiKey } from '../../../../auth/middleware/auth.js';
 import { buildSchema, isObjectType } from 'graphql';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -23,7 +23,6 @@ import { sha256Hex } from '../../../lib/bootCompile/provenance.js';
 import { sessionKeyCache } from '../../../../core/lib/sessionKeyCache.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 let httpServer: Server, mcpUrl: string;
 beforeAll(async () => {
@@ -259,9 +258,12 @@ describe('#2048 S11a post-commit unavailable is not success', () => {
 
 /** Actual mounted Streamable HTTP, including explicit transport teardown. */
 async function callMountedTool(name: string, args: Record<string, unknown>) {
-  // Mounted MCP's system-memory positive control uses a real platform admin.
+  // Mounted MCP's system-memory positive control uses a real manager of the Lint agent: an ADMIN of its organization
+  // (#6715: it was a platform admin, who no longer reads or writes an Agent's instructions by that role).
   // The GraphQL concealment cases retain the separate ordinary org-manager caller.
-  const driver = await db.user.create({ data: { handle: `lint-transport-${generateId().slice(-10)}`, roles: ['ADMIN'] } });
+  const driver = await db.user.create({ data: { handle: `lint-transport-${generateId().slice(-10)}`, roles: [] } });
+  const home = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
+  await db.orgMember.create({ data: { organizationId: home.organizationId!, userId: driver.id, role: 'ADMIN' } });
   const { rawKey } = await mintUserApiKey(db, { userId: driver.id, createdBy: driver.id, label: null, issuedVia: 'test' });
   let session: string | null = null;
   const headers = () => ({ authorization: `Bearer ${rawKey}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(session ? { 'mcp-session-id': session } : {}) });

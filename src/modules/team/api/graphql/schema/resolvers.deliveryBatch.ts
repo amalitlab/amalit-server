@@ -7,7 +7,7 @@
 // host read writes a host-key use row (action 'deliver') in that same transaction. R57 self calls use the validated
 // session's own worker, recheck ownership/liveness in the transaction, and record reads in app_log instead.
 //
-// The batch is DERIVED (src/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/lib/tickers/batchProof.ts).
+// The batch is DERIVED (src/modules/team/lib/tickers/deliveryBatch.ts); its id is a signed proof (src/modules/team/lib/tickers/wakeProof.ts).
 
 import { recordHostDeliveryAck } from '../../../lib/agentTasks/hostDelivery.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
@@ -15,7 +15,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { mayStillDriveWorkerApp, lapsedResumeDecision, tryResumeOwnLapsedSessionInTx, type ResumeRefusalReason } from '../../../../platform/lib/ownWorkerSessions.js';
 import { ownsSession, appPrincipalMayWriteSession } from '../../../../platform/lib/sessionOwnership.js';
-import { isSessionLive, loadLastEventBySession } from '../../../../platform/lib/sessionActivity.js';
+import { isSessionLiveNow } from '../../../../platform/lib/sessionActivity.js';
 import { loadApp, taskError, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
@@ -26,7 +26,7 @@ import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib
 import { recordNoTeamChannelMiss, stampTeamChannelChecks } from '../../../../platform/lib/channelReadState.js';
 import { keyHostId, recordHostKeyUse, recordHostKeyUseApart, type HostKey } from '../../../lib/hostOperations/hostKey.js';
 import { liveCaller } from '../../../../auth/lib/auth/liveCaller.js';
-import { batchProofPayload, loadDeliveryBatches, loadDeliveryChannelPolicy } from '../../../lib/tickers/deliveryBatch.js';
+import { batchProofPayload, deliveryReadersMemo, loadDeliveryBatches, loadDeliveryChannelPolicy, type DeliveryReaders } from '../../../lib/tickers/deliveryBatch.js';
 import { signBatchProof, type BatchProof } from '../../../lib/tickers/wakeProof.js';
 import { acknowledgeBatchProofs, type BatchAck, type BatchThrough } from '../../../lib/tickers/acknowledge.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
@@ -121,8 +121,7 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
   if (lock) {
     if (ctx.userId && initial.appId) await ctx.db.$queryRaw`SELECT user_id FROM app_members WHERE app_id = ${initial.appId} AND user_id = ${ctx.userId} FOR SHARE`;
     if (resume === 'in-tx' && !initial.endedAt) {
-      const before = await loadLastEventBySession(ctx.db as never, [initial.id]);
-      if (!isSessionLive(initial, before.get(initial.id), new Date())) {
+      if (!(await isSessionLiveNow(ctx.db as never, initial, new Date()))) {
         const refused = await tryResumeOwnLapsedSessionInTx(ctx, ctx.db as unknown as Prisma.TransactionClient, initial.id);
         if (refused) throw batchNotLive(refused);
       }
@@ -131,7 +130,9 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
     if (initial.workerId) await ctx.db.$queryRaw`SELECT id FROM workers WHERE id = ${initial.workerId} FOR SHARE`;
     await ctx.db.$queryRaw`SELECT id FROM sessions WHERE id = ${initial.id} FOR SHARE`;
   }
-  const session = await ctx.db.session.findUnique({ where: { id: initial.id } });
+  // #7318: without the lock pass nothing ran since `initial` was read, so a second read would return the same row; the
+  // lock pass re-reads it under its locks (an end or rebind that won the race is seen there).
+  const session = lock ? await ctx.db.session.findUnique({ where: { id: initial.id } }) : initial;
   if (!session || session.deletedAt || !ownsSession(ctx, session)) throw taskError('SESSION_NOT_FOUND', 'Session not found.');
   if (session.appId !== initial.appId || session.workerId !== initial.workerId) throw taskError('SESSION_NOT_LIVE', 'Session binding changed.');
   if (!ctx.userId) {
@@ -140,8 +141,7 @@ export async function ownBatchSession(ctx: Context, expectedAppId?: string, lock
       throw taskError('SESSION_NOT_FOUND', 'Session not found.');
     }
   }
-  const events = await loadLastEventBySession(ctx.db as never, [session.id]);
-  if (!isSessionLive(session, events.get(session.id), new Date())) {
+  if (!(await isSessionLiveNow(ctx.db as never, session, new Date()))) {
     // 'check' names why the read would not resume it; every other call keeps the plain refusal it always had.
     if (resume !== 'check') throw taskError('SESSION_NOT_LIVE', 'Session is not live.');
     const decision = await lapsedResumeDecision(ctx, session.id);
@@ -237,10 +237,20 @@ export const deliveryBatchQueries = {
   }),
 };
 
+/**
+ * #7106: `readersFor` gives the caller's and the holders' reading rights for ONE acknowledgement, read in its transaction by
+ * the first batch that needs them and used by the rest (a new transaction context reads them again). Before, each batch read
+ * both again. Every lock a later batch takes is one the first batch already holds or one these sets do not rest on: the
+ * authority anchors of every App in the call are taken before any batch (withAuthorizedTx); the session arm admits only its
+ * own worker and App, so each batch locks the same app_members, worker and session rows; the host arm admits only its key's
+ * App, so its per-batch anchors are the ones already held, and its per-batch registration lock guards the host's right to
+ * that worker, which is still read per batch. No lock covers a holder's memberships, here or before (#7106 review, Gil P2-1).
+ */
 async function currentBatchChannels(
   ctx: Context, app: TaskApp, worker: { id: string; heldByUserId: string | null }, proof: BatchProof,
+  readersFor: (ctx: Context) => Promise<DeliveryReaders>,
 ): Promise<boolean> {
-  const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker)).map(c => c.id));
+  const channels = new Set((await loadDeliveryChannelPolicy(ctx, app, worker, readersFor)).map(c => c.id));
   return proof.channels.every(c => channels.has(c.channelId));
 }
 
@@ -275,6 +285,7 @@ export const deliveryBatchMutations = {
       const own = await ownBatchSession(ctx);
       if (a.through?.length && a.batchIds.length !== 1) throw taskError('BAD_USER_INPUT', 'through applies to exactly one batch.');
       const through = await throughFromRefs(requestCtx.db, a.through);
+      const readersFor = deliveryReadersMemo();
       return acknowledgeBatchProofs({ ctx, requester: { sessionId: own.session.id },
         acks: a.batchIds.map(proof => ({ proof, ...(through ? { through } : {}) })),
         mayAckBatch: async (p, tx, txCtx) => {
@@ -284,7 +295,7 @@ export const deliveryBatchMutations = {
             if (live.session.id !== own.session.id || live.worker.id !== p.workerId) return false;
             const app = await loadApp(txCtx, p.appId);
             if (!app || app.deletedAt || app.uninstalledAt) return false;
-            return await currentBatchChannels(txCtx, app, live.worker, p);
+            return await currentBatchChannels(txCtx, app, live.worker, p, readersFor);
           } catch { return false; }
         },
       });
@@ -307,6 +318,7 @@ export const deliveryBatchMutations = {
     }
     const through = await throughFromRefs(requestCtx.db, a.through);
     const acks: BatchAck[] = a.batchIds.map((proof) => ({ proof, ...(through ? { through } : {}) }));
+    const readersFor = deliveryReadersMemo();
     return acknowledgeBatchProofs({
       ctx: requestCtx,
       requester: { appKeyId: key.appKeyId },
@@ -339,7 +351,7 @@ export const deliveryBatchMutations = {
           FOR SHARE OF r`;
         if (rows.length === 0) return false;
         const worker = await tx.worker.findUnique({ where: { id: p.workerId } });
-        if (!worker || !(await currentBatchChannels(txCtx, app, worker, p))) return false;
+        if (!worker || !(await currentBatchChannels(txCtx, app, worker, p, readersFor))) return false;
         await recordHostKeyUse(tx, { appKeyId: key.appKeyId, appId: key.appId, hostId: p.hostId }, 'deliver', { count: p.channels.reduce((n, c) => n + c.seqs.length, 0) });
         return true;
       },

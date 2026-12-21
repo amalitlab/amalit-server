@@ -9,4 +9,6 @@ export function checkManifest(args: {
   sdl: string;
   manifest: unknown;
   root?: string;
+  /** Parser override, for tests of the fail-closed paths. */
+  createSource?: (path: string, text: string) => import('typescript').SourceFile;
 }): { problems: string[]; inScope: number };

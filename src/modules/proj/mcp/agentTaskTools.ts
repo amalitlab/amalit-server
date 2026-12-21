@@ -21,23 +21,24 @@ import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
  * refused here. Reads take an optional `session` for the same purpose: a
  * worker on an App key reads as itself through it.
  */
-import { rosterModelGroups } from '../api/graphql/schema/resolvers.agentTaskMatching.js';
+import { agentTaskMatchingQueries, rosterModelGroups } from '../api/graphql/schema/resolvers.agentTaskMatching.js';
 import { renderCheckStatusShort } from '../../platform/lib/workerCheckStatus.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
-import { offTeamTool } from '../../../composition/mcp/disabledTools.js';
-import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { agentTaskFieldResolvers, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
+import { resolverView } from '../../../shared/mcp/resolverView.js';
+import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import { agentTaskFieldResolvers, agentTaskMutations, agentTaskQueries, taskError } from '../api/graphql/schema/resolvers.agentTask.js';
 import { flushTaskWarningHistory, renderTaskWarnings, type TaskWarningsContext } from '../api/graphql/schema/resolvers.taskWarnings.js';
-import { agentTaskAlarmFieldResolvers } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
+import { agentTaskAlarmFieldResolvers, agentTaskAlarmMutations, agentTaskAlarmQueries } from '../api/graphql/schema/resolvers.agentTaskAlarms.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type TaskRow = Record<string, any> & { id: string; status: string };
@@ -65,14 +66,31 @@ export function mcpTaskRefArgs<T extends Record<string, unknown> & { taskId?: un
   return taskId === undefined ? rest : { ...rest, taskRef: taskId };
 }
 
-const Q = resolvers.Query as unknown as {
+/**
+ * #2753: the closing line of hadron_task_list. A count-only page (limit 0) has hasMore and no cursor: it says so rather than
+ * claiming the list is complete (BLIND F2).
+ */
+export function taskListFooter(page: { total: number; hasMore: boolean; nextCursor: string | null }): string {
+  if (page.nextCursor) return `Total: ${page.total}. More tasks remain: pass after: "${page.nextCursor}" for the next page.`;
+  if (page.hasMore) return `Total: ${page.total}. No tasks were read (limit 0): pass a limit of 1 or more to read them.`;
+  return `Total: ${page.total}. No more tasks.`;
+}
+
+// proj's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
+// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+const Q = resolverView<{
   agentTask: Resolver<{ ref: string }, TaskRow | null>;
   agentTasks: Resolver<Record<string, unknown>, TaskRow[]>;
+  agentTasksPage: Resolver<Record<string, unknown>, { items: TaskRow[]; total: number; hasMore: boolean; nextCursor: string | null }>;
   agentTaskTree: Resolver<{ root: string }, TaskRow[] | null>;
   agentTeamEvents: Resolver<Record<string, unknown>, EventRow[]>;
-};
-const M = resolvers.Mutation as unknown as Record<string, Resolver<Record<string, unknown>, TaskRow>>;
-const MA = resolvers.Mutation as unknown as {
+}>()(agentTaskQueries);
+type TaskMutation =
+  | 'createAgentTask' | 'updateAgentTask' | 'assignAgentTask' | 'reassignAgentTask' | 'startAgentTask' | 'recordAgentTaskProgress'
+  | 'finishAgentTask' | 'cancelAgentTask' | 'parkAgentTask' | 'makeAgentTaskReady'
+  | 'addAgentTaskBlocker' | 'removeAgentTaskBlocker' | 'setAgentTaskPriority';
+const M = resolverView<Record<TaskMutation, Resolver<Record<string, unknown>, TaskRow>>>()(agentTaskMutations);
+const MA = resolverView<{
   acknowledgeAlarm: Resolver<{ eventId: string }, EventRow>;
   setWorkerAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
   setModelFamilyAvailability: Resolver<{ input: Record<string, unknown> }, AvailabilityRow>;
@@ -80,15 +98,15 @@ const MA = resolvers.Mutation as unknown as {
   setSaturationAlarmWakeRoles: Resolver<{ appRef: string; roles: string[] }, WakeRolesView>;
   setAppRoleList: Resolver<{ appRef: string; purpose: string; roles: string[] }, { appId: string; purpose: string; roles: string[] }>;
   reportExternalTasks: Resolver<{ appRef: string; exist: boolean }, ExternalTasksReportView>;
-};
-const QA = resolvers.Query as unknown as {
+}>()(agentTaskAlarmMutations);
+const QA = resolverView<{
   teamAvailability: Resolver<{ appRef: string }, { workers: AvailabilityRow[]; families: AvailabilityRow[] }>;
   teamRoster: Resolver<{ appRef: string }, { appId: string; asOf: Date; workers: RosterRow[] }>;
   agentTaskStallSchedule: Resolver<{ appRef: string }, StallScheduleView>;
   saturationAlarmWakeRoles: Resolver<{ appRef: string }, WakeRolesView>;
   appRoleLists: Resolver<{ appRef: string }, RoleListsView>;
   externalTasksReport: Resolver<{ appRef: string }, ExternalTasksReportView>;
-};
+}>()(agentTaskAlarmQueries, agentTaskMatchingQueries);
 type ExternalTasksReportView = { appId: string; exist: boolean | null; reportedAt: Date | null };
 /** #4937: the MCP report tool keeps the GraphQL argument names; it drops `session`. Exported to pin it (the tool is switched off). */
 export function mcpExternalTasksReportArgs(args: { session?: unknown; appRef: string; exist: boolean }): { appRef: string; exist: boolean } {
@@ -168,9 +186,9 @@ export const AGENT_TASK_READ_TOOLS = [
 /** The `hadron_team_roster` description (#4413: exported so its text pin imports it rather than scraping the source). */
 export const HADRON_TEAM_ROSTER_DESCRIPTION =
   'Read a team App\'s roster: each worker that is not retired, with one derived state ' +
-  '(YOUR_MOVE, UNAVAILABLE, WAITING, WORKING, ASSIGNED_NOT_STARTED, AVAILABLE, NO_FAMILY, NOT_LAUNCHABLE) and the ' +
+  '(YOUR_MOVE, UNAVAILABLE, WAITING, WORKING, ASSIGNED_NOT_STARTED, AVAILABLE, NO_FAMILY, NOT_LAUNCHABLE, UNBOUND) and the ' +
   'facts behind it: model family, free for work, availability, its tasks and alarms. The states are defined by ' +
-  'hrn:node:hadronmemory.com:specs:cor:agt:050:22 (Proposed). ' +
+  'hrn:node:hadronmemory.com:specs:cor:agt:050:22 (Proposed). UNBOUND is reserved for a later emission switch; the server currently emits NOT_LAUNCHABLE. ' +
   'Readers: the App\'s participants.';
 
 function textResult(text: string, isError = false) {
@@ -574,13 +592,15 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   off(
     'hadron_task_list',
-    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21).',
+    'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21). The reply ends with the total the filters match and, when more tasks remain, the cursor: pass it back as after (with the same appRef and filters, never with offset) to read the next page (cor:api:120:05).',
     SHAPE_HADRON_TASK_LIST,
     async ({ session, ...args }) =>
       read(session, async (ctx) => {
-        const rows = await Q.agentTasks({}, mcpTaskListArgs(args), ctx);
-        if (!rows.length) return textResult('No tasks match.');
-        return textResult((await Promise.all(rows.map((t) => renderTask(t, ctx)))).join('\n'));
+        const { items, total, hasMore, nextCursor } = await Q.agentTasksPage({}, mcpTaskListArgs(args), ctx);
+        if (!items.length && total === 0) return textResult('No tasks match.');
+        const lines = await Promise.all(items.map((t) => renderTask(t, ctx)));
+        lines.push(`\n${taskListFooter({ total, hasMore, nextCursor })}`);
+        return textResult(lines.join('\n'));
       }),
   );
 
@@ -704,10 +724,10 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         `Set.\n\n${renderWakeRoles(await MA.setSaturationAlarmWakeRoles({}, mcpWakeRolesArgs(args), ctx))}`),
   );
 
-  // #4937 (cor:agt:050:31): whether work exists outside Hadron. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
+  // #4937 (cor:agt:050:31): whether work exists outside Amalit. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
   off(
     'hadron_external_tasks_report',
-    'Read a team App\'s latest report of whether work exists outside Hadron (cor:agt:050:31): never reported until a manager ' +
+    'Read a team App\'s latest report of whether work exists outside Amalit (cor:agt:050:31): never reported until a manager ' +
       'reports. Readers: whoever may read the App\'s roster (cor:agt:050:21).',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT,
     async ({ session, appRef }) =>
@@ -716,7 +736,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   off(
     'hadron_external_tasks_report_set',
-    'Report whether work exists OUTSIDE Hadron for a team App (GitHub issues and the like): whoever manages the App only. ' +
+    'Report whether work exists OUTSIDE Amalit for a team App (GitHub issues and the like): whoever manages the App only. ' +
       'The lead cadence alarm does not exist for an App until its first report, and exists only while the latest report says ' +
       'true. There is no staleness rule. A report of false only stops new alarms; it does not end an open one.',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT_SET,
@@ -889,6 +909,7 @@ const SHAPE_HADRON_TASK_LIST = {
   queued: z.boolean().optional().describe('Only pending tasks with no assignee.'),
   limit: z.number().int().nonnegative().optional().describe('Default 20, cap 200.'),
   offset: z.number().int().nonnegative().optional(),
+  after: z.string().optional().describe('The cursor the previous page ended with; continues strictly after it. Same appRef and filters, no offset, limit 1 or more.'),
   session: SESSION_READ,
 };
 
@@ -921,7 +942,7 @@ const SHAPE_HADRON_SATURATION_WAKE_ROLES_SET = {
 const SHAPE_HADRON_EXTERNAL_TASKS_REPORT = { appRef: z.string().describe('The team App (id or URN).'), session: SESSION_READ };
 const SHAPE_HADRON_EXTERNAL_TASKS_REPORT_SET = {
   appRef: z.string().describe('The team App (id or URN).'),
-  exist: z.boolean().describe('True when work exists outside Hadron, false when none does.'),
+  exist: z.boolean().describe('True when work exists outside Amalit, false when none does.'),
   session: SESSION_WRITE,
 };
 const SHAPE_HADRON_ROLE_LISTS = { appRef: z.string().describe('The team App (id or URN).'), session: SESSION_READ };

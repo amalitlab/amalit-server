@@ -1,7 +1,7 @@
 /**
  * Spec 031 — Node.abstract GraphQL integration coverage. Drives the
  * shared write core + `node(loc)` query directly through the resolver
- * layer (mirrors src/api/graphql/schema/resolvers.encryption.test.ts).
+ * layer (mirrors src/modules/core/api/graphql/schema/resolvers.encryption.test.ts).
  *
  * What this file pins:
  *
@@ -45,12 +45,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 import { generateId } from '../../../../shared/lib/id.js';
-
-// The write core fires writeNodeToGit asynchronously; pin to a
-// no-op so the test doesn't try to push to a real remote.
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 interface Fixture {
   ctx: Context;

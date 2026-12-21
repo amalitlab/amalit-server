@@ -5,7 +5,8 @@ import { echoRootName, ROOT_NAME_RULE_TEXT, RootNameInvalidError, RootNameTakenE
  * Map the #692 principal pool's typed errors to user-facing refusals;
  * re-throw anything else. Use as a `.catch()` on a mint transaction.
  *
- * `RootNameTakenError` → the existing conflict refusal. `RootNameInvalidError`
+ * `RootNameTakenError` → `CONFLICT` (QIG = A, #2822: every "name already taken" answer is one typed `CONFLICT`,
+ * hrn:node:hadronmemory.com:specs:cor:api:260:01; it was `BAD_USER_INPUT` before, CLI exit 2 now 5). `RootNameInvalidError`
  * (#4481, the #4415 root-name rule) → `ROOT_NAME_INVALID`, its own code so a
  * client can tell an unrepeatable name from a taken one.
  *
@@ -29,7 +30,7 @@ export function rethrowRootNameErrors(err: unknown): never {
   }
   if (err instanceof RootNameTakenError) {
     throw new GraphQLError(`The name "${err.rootName}" is already taken.`, {
-      extensions: { code: 'BAD_USER_INPUT' },
+      extensions: { code: 'CONFLICT' },
     });
   }
   throw err;

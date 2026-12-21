@@ -10,7 +10,6 @@ import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-con
 import { getAppMemoryAccess, getAppMemoryCandidates, getPrincipalAppMemoryAccess } from '../../../lib/auth/appIdFold.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const mutations = resolvers.Mutation as any;
 let fixture: Awaited<ReturnType<typeof seed>>;
 

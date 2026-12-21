@@ -31,6 +31,7 @@ describe('cloneAgent lock order', () => {
       'afterAnchors: async (tx) => {',
       'await lockMemoryStructure(tx, plan.systemMemoryId)',
       'await lockAgentBaseGraph(tx)',
+      'await lockAgentImportGraph(tx, plan.importIds)',
       'afterLock: async (tx) => {',
       'FOR UPDATE`',
       'FOR SHARE`',
@@ -39,7 +40,7 @@ describe('cloneAgent lock order', () => {
     ]);
   });
   it('takes each lock exactly once, so an earlier stray call cannot hide behind the ordered one', () => {
-    for (const once of ['lockMemoryStructure(tx', 'lockAgentBaseGraph(tx)', 'FOR UPDATE`']) {
+    for (const once of ['lockMemoryStructure(tx', 'lockAgentBaseGraph(tx)', 'lockAgentImportGraph(tx', 'FOR UPDATE`']) {
       expect(text.split(once).length - 1, once).toBe(1);
     }
   });

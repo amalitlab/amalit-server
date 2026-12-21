@@ -7,12 +7,13 @@
  */
 import { z } from 'zod';
 import { signingSurfacePolicy } from '../../modules/auth/lib/signing/surface.js';
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldResolvers, signingMutations, signingQueries } from '../../modules/core/api/graphql/schema/resolvers.signing.js';
 import { commentErrorText } from './commentTools.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 
 const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 
@@ -81,7 +82,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
       const ctx = ctxOf();
       try {
         const row = await signingQueries.signingRequest({}, { id }, ctx);
-        if (!row) return textResult('[signing_request_not_found] Signing request not found'); // #5168: the caller's id is not echoed
+        if (!row) return refusalResult('[signing_request_not_found] Signing request not found'); // #5168: the caller's id is not echoed
         return textResult(await renderRequest(row, ctx));
       } catch (e) {
         return commentErrorText(e);

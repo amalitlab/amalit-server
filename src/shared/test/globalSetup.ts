@@ -28,10 +28,21 @@ import {
   parseWorkerDbName,
   type WorkerCloneName,
 } from './dbWorkers.js';
+import { assertGeneratedPrismaClient } from './generatedClient.js';
 import { prepareRunGraphRoot, removeRunGraphRoot } from './graphRoot.js';
 import { assertBaseMatchesSchema, ensureSchemaTemplate } from './schemaTemplate.js';
+import { waitForTestHold } from './testHold.js';
+import { assertNoTrainQuietHold } from './trainQuietGate.js';
 
 export async function setup() {
+  // #7306: first of all, so a host test hold also stops this run's provisioning.
+  await waitForTestHold();
+  // #7502: a merge train's quiet hold on orca1 refuses the run; no hold file, or any fault, changes nothing.
+  assertNoTrainQuietHold();
+
+  // #6401: before anything is provisioned, and before any test file fails on the import.
+  assertGeneratedPrismaClient();
+
   // Stamp this run's id BEFORE any worker is forked (#1091). globalSetup runs
   // in the vitest MAIN process and workers inherit its env, which is what
   // carries the id to `perWorkerDb.ts` — nothing else crosses that boundary.

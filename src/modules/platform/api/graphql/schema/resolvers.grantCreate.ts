@@ -135,7 +135,7 @@ async function createAsManager(ctx: Context, input: CreateGrantInput) {
       async (txCtx) => {
         if ((await resolveGrantPerson(txCtx)) !== userId) throw notManager();
         const fresh = await txCtx.db.app.findUnique({ where: { id: app.id }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
-        if (!fresh || fresh.deletedAt || !(await managesApp(txCtx, fresh))) throw notManager();
+        if (!fresh || fresh.deletedAt || !(await managesApp(txCtx, fresh, 'grant-give'))) throw notManager();
       },
       async (tx, txCtx) => {
         const id = await createPendingGrant(tx, {
@@ -146,7 +146,7 @@ async function createAsManager(ctx: Context, input: CreateGrantInput) {
           heldAgentAnchor: agentAnchor,
           action: input.action, values: input.values, startsAt, expiresAt, maxUses: input.maxUses ?? null, reason: input.reason,
         });
-        const view = await getGrantForManager(tx, app.id, id, true);
+        const view = await getGrantForManager(tx, app.id, id, true, await managesApp(txCtx, app, 'content'));
         if (!view) throw notManager();
         return view;
       },

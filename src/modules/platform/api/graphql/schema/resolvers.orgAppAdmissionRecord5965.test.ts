@@ -5,7 +5,7 @@
  *
  * Red on main: pins 1-4 (statement counts). Green on main and at the head: pins 5-10 (the behaviours the record must not move).
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../../../shared/test/helpers.js';
@@ -14,13 +14,11 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { appAdmissionOf, memberOnlyFromAdmission, recordAppAdmission } from './resolvers.helpers.app.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 let ops: string[] = [];
 const counted = db.$extends({
   query: { $allModels: { async $allOperations({ model, operation, args, query }) { ops.push(`${model}.${operation}`); return query(args); } } },
 });
-const membershipOps = () => ops.filter((o) => (o.startsWith('OrgMember.') || o.startsWith('AppMember.')) && !o.endsWith('.count')); // a count is memberCount's own read, not a decision
+const membershipOps = () => ops.filter((o) => (o.startsWith('OrgMember.') || o.startsWith('AppMember.')) && !o.endsWith('.count') && o !== 'AppMember.groupBy'); // memberCount's own read (a grouped count, #6293), not a decision
 const countOf = (name: string) => ops.filter((o) => o === name).length;
 
 const as = (userId: string, over: Partial<Context> = {}): Context => ({ db: counted as never, userId, roles: ['READER'], ...over }) as Context;

@@ -5,7 +5,7 @@
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { isOrgManagerRole, liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
 
 /**
@@ -15,20 +15,16 @@ import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
  */
 export async function getWorkerMemoryAccess(
   db: PrismaClient,
-  auth: Pick<AuthContext, 'userId' | 'impersonation'>,
+  auth: Pick<AuthContext, 'userId' | 'impersonation'> & { membershipReadsCache?: MembershipReads },
+  /** #7109: judge only the workers of these memories. */
+  onlyIds?: readonly string[],
 ): Promise<string[]> {
   if (!auth.userId) return [];
-  const managerMemberships = await db.orgMember.findMany({
-    where: {
-      userId: auth.userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] },
-      ...(auth.impersonation ? { organizationId: auth.impersonation.orgId } : {}),
-    },
-    select: { organizationId: true },
-  });
-  const orgIds = managerMemberships.map((m) => m.organizationId);
+  const orgIds = (await liveMembershipsOf(db, auth.userId, auth.impersonation?.orgId, auth.membershipReadsCache))
+    .filter((m) => isOrgManagerRole(m.role)).map((m) => m.organizationId);
   const workers = await db.worker.findMany({
     where: {
-      memoryId: { not: null },
+      memoryId: onlyIds ? { in: [...onlyIds] } : { not: null },
       app: { deletedAt: null, uninstalledAt: null },
       OR: [
         ...(!auth.impersonation ? [

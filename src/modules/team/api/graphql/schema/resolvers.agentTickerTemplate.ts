@@ -15,7 +15,8 @@ import { type Context, requireAgentAccess } from '../../../../core/api/graphql/s
 import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
 import { taskError } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { cleanName, checkQuietHours, checkReasons, checkAlarmReasons, combineReasons, enumReasons, alarmReasonsOf, checkRelevance } from './resolvers.ticker.js';
+import { cleanName, checkQuietHours, checkReasons, checkAlarmReasons, combineReasons, checkRelevance } from './resolvers.ticker.js';
+import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { TICKER_MAX_CADENCE_SECONDS } from '../../../lib/tickers/bounds.js';
 import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../lib/tickers/agentTickerTemplates.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';

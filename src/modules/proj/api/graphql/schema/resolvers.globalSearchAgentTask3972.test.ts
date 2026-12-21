@@ -19,9 +19,6 @@ import type { SearchPrincipal } from '../../../../platform/lib/global-search/typ
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { taskAppScopeFor, taskReadGateFor } from '../../../../platform/api/graphql/schema/resolvers.query.globalSearch.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
@@ -308,7 +305,8 @@ describe('the App-only URN fetch is bounded by the room the direct candidates le
     const broadCalls = calls.filter(isBroadFetch);
     expect(broadCalls).toHaveLength(1);
     expect(broadCalls[0]!.take).toBe(1);
-    expect(calls).toHaveLength(4); // the admitted-App page, exact, direct and the one App-only fetch
+    // #6013: the direct admission page, exact, direct, the broad admission page (its own walk) and the one App-only fetch.
+    expect(calls).toHaveLength(5);
     expect(hits).toHaveLength(4);
     // The one slot goes to a task of the App-only fixture, not to another direct row.
     const wideIds = (await db.agentTask.findMany({ where: { appId: wide.id }, select: { id: true } })).map((t) => t.id);

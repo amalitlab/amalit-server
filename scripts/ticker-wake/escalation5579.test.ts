@@ -34,7 +34,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-esc-')); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 const cfg = (over: Partial<Config> = {}): Config => ({
-  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'hadron', orcaCli: 'orca', stateDir: dir,
+  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'amalit', orcaCli: 'orca', stateDir: dir,
   roster: [], busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
   ...over,
 } as Config);
@@ -329,8 +329,8 @@ describe('#5579 — the post body', () => {
 
 describe('#5579 — the post command', () => {
   it('is one `team chat post` for the CONFIGURED App under --json with the body as --body, and never a fallback credential', () => {
-    const argv = escalationArgv('hadron', 'hrn:app:test:team', 'the body');
-    expect(argv).toEqual(['hadron', '--app', 'hrn:app:test:team', 'team', 'chat', 'post', '--json', '--body', 'the body']);
+    const argv = escalationArgv('amalit', 'hrn:app:test:team', 'the body');
+    expect(argv).toEqual(['amalit', '--app', 'hrn:app:test:team', 'team', 'chat', 'post', '--json', '--body', 'the body']);
     expect(argv).not.toContain('--as-me');
     expect(argv.filter((a) => a.startsWith('--')).sort()).toEqual(['--app', '--body', '--json']);
   });

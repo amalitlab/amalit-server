@@ -16,7 +16,6 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const M = resolvers.Mutation as any;
@@ -95,7 +94,7 @@ describe('a host reports context size with the terminal report', () => {
     expect(t.contextTokens).toBe(183_412);
     expect(t.contextMeasuredAt).toEqual(measuredAt);
     const roster = await Q.teamRoster({}, { appRef: app.id }, ctx(manager.id));
-    const view = F.TeamRosterEntry.terminal(roster.workers.find((e: any) => e.workerId === kit.id));
+    const view = await F.TeamRosterEntry.terminal(roster.workers.find((e: any) => e.workerId === kit.id));
     expect(view.contextTokens).toBe(183_412);
     expect(view.contextMeasuredAt).toEqual(measuredAt);
   });

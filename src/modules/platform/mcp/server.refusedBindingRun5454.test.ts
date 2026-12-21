@@ -22,7 +22,6 @@ import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../auth/middleware/auth.
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const ON = 'PERSONAL_APP_RUNS_ENABLED';
 let saved: string | undefined;
@@ -77,12 +76,12 @@ const initializeBody = {
   jsonrpc: '2.0', id: 1, method: 'initialize',
   params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'pin5454', version: '1.0.0' } },
 };
-async function post(body: unknown, opts: { mcpSession?: string; hadronSession?: string }) {
+async function post(body: unknown, opts: { mcpSession?: string; amalitSession?: string }) {
   const headers: Record<string, string> = {
     accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${ownerKey}`,
   };
   if (opts.mcpSession) headers['mcp-session-id'] = opts.mcpSession;
-  if (opts.hadronSession) headers['x-hadron-session'] = opts.hadronSession;
+  if (opts.amalitSession) headers['x-hadron-session'] = opts.amalitSession;
   return fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
 async function open(): Promise<string> {
@@ -97,8 +96,8 @@ async function open(): Promise<string> {
   return id;
 }
 let rpc = 10;
-async function call(mcpSession: string, name: string, args: Record<string, unknown>, hadronSession?: string): Promise<string> {
-  const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name, arguments: args } }, { mcpSession, hadronSession });
+async function call(mcpSession: string, name: string, args: Record<string, unknown>, amalitSession?: string): Promise<string> {
+  const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name, arguments: args } }, { mcpSession, amalitSession });
   expect(res.status).toBe(200);
   const raw = await res.text();
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;

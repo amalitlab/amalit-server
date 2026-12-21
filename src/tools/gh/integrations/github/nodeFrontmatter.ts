@@ -1,12 +1,19 @@
-import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
-import { parse } from 'yaml';
+import { checkoutPathExists, readCheckoutFile } from '../localFs/confinedCheckoutPath.js';
+import { join, dirname } from 'path';
+import { parse, stringify } from 'yaml';
+import { slugRootLoc } from './rootPages.js';
 
 // #6153: the frontmatter builders moved to `modules/core/lib/nodeFrontmatterBuilders.ts` (core's node export renders the
 // same frontmatter). `buildNodeFrontmatter` is re-exported because pushMemoryToGit takes it from here, and
 // pushMemoryToGit.restoreRemote2396.test.ts replaces it through this file's `vi.mock`.
 export { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
+
+/** Git mirrors add the loc as an Obsidian alias; standalone node exports remain canonical. */
+export function gitNodeFrontmatterYaml(frontmatter: Record<string, unknown>, loc: string): string {
+  // Spec: hrn:node:hadronmemory.com:specs:cor:urn:020:01. Legacy root nodes retain their empty loc.
+  // JSON strings are valid YAML double-quoted scalars, including escaped characters.
+  return `${stringify(frontmatter, { lineWidth: 0 }).trim()}\naliases: [${JSON.stringify(loc)}]`;
+}
 
 /**
  * Split a loc into safe path segments. A loc maps directly onto filesystem
@@ -53,15 +60,9 @@ function locToSegments(loc: string): string[] {
 export function nodeFilePath(localPath: string, loc: string, memoryUrn?: string): string {
   // Compound legacy memories can still export ordinary non-root nodes;
   // only a valid single slug identifies a root README (#1228).
-  let rootLoc: string | undefined;
-  if (memoryUrn) {
-    try { rootLoc = rootLocForMemory(memoryUrn); } catch (err) {
-      if (!(err instanceof InvalidRootMemoryError)) throw err;
-    }
-  }
-  if (loc === '' || loc === rootLoc) {
-    const hadronRoot = join(localPath, '.hadron', 'README.md');
-    return existsSync(hadronRoot) ? hadronRoot : join(localPath, 'README.md');
+  if (loc === '' || loc === slugRootLoc(memoryUrn)) {
+    const amalitRoot = join(localPath, '.hadron', 'README.md');
+    return checkoutPathExists(localPath, amalitRoot) ? amalitRoot : join(localPath, 'README.md');
   }
   return join(localPath, ...locToSegments(loc)) + '.md';
 }
@@ -107,10 +108,10 @@ export function orphanedLegacyPaths(
  * NOT treated as a match: an id-less file was written by a human or another
  * tool, and is not the mirror's to delete either.
  */
-export function readNodeFileId(mdPath: string): string | null {
-  if (!existsSync(mdPath)) return null;
+export function readNodeFileId(mdPath: string, checkoutRoot = dirname(mdPath)): string | null {
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return null;
   try {
-    const existing = readFileSync(mdPath, 'utf-8');
+    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return null;
@@ -119,7 +120,8 @@ export function readNodeFileId(mdPath: string): string | null {
       const id = (meta as Record<string, unknown>).id;
       return typeof id === 'string' ? id : null;
     }
-  } catch {
+  } catch (err) {
+    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
     // Malformed frontmatter — we cannot claim the file, so we don't.
   }
   return null;
@@ -133,10 +135,11 @@ export function readNodeFileId(mdPath: string): string | null {
 export function preserveUnmanagedFrontmatter(
   frontmatter: Record<string, unknown>,
   mdPath: string,
+  checkoutRoot = dirname(mdPath),
 ): void {
-  if (!existsSync(mdPath)) return;
+  if (!checkoutPathExists(checkoutRoot, mdPath)) return;
   try {
-    const existing = readFileSync(mdPath, 'utf-8');
+    const existing = readCheckoutFile(checkoutRoot, mdPath);
     // Tolerate CRLF (Windows / git core.autocrlf) as well as LF.
     const fmMatch = existing.match(/^---\r?\n([\s\S]*?)\r?\n---/);
     if (!fmMatch) return;
@@ -151,7 +154,8 @@ export function preserveUnmanagedFrontmatter(
         }
       }
     }
-  } catch {
+  } catch (err) {
+    if ((err as { code?: string }).code === 'UNSAFE_PATH' || (err as { code?: string }).code === 'ELOOP') throw err;
     // Malformed existing frontmatter — nothing to preserve.
   }
 }

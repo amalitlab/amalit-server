@@ -6,8 +6,8 @@ name: Module Boundaries
 # package's install script (`--ignore-scripts`): the parser needs none.
 #
 # 1. The REPORT, as the job summary: the imports that cross a module folder (`src/modules/*`, `src/shared`,
-#    `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and where
-#    `scripts/modules/map.tsv` and the tree disagree. It never fails on what it counts (exit 2 only when the tree cannot
+#    `src/composition`, `src/tools/gh`), how many break the allowed order, the files per folder, and the files
+#    outside every folder. It never fails on what it counts (exit 2 only when the tree cannot
 #    be read).
 # 2. The CHECK (`scripts/modules/check-boundaries.mjs`): the counts per file in `scripts/modules/boundary-baseline.tsv`
 #    may only fall. It fails when a file gains an import against the order, when a test gains an import of a module
@@ -18,8 +18,11 @@ name: Module Boundaries
 #    the read is refused when the script is run (`NeedsNotComposedError`); this names the script before that.
 #
 # It listens to `merge_group` so that two pull requests that each hold are also judged together on the merged tree.
-# NOT a required check yet: making it one is a change to the `main` ruleset (Holger's ruling of 2026-12-05 on #6153:
-# required from the day the team resumes). Until then a red run here does not block a merge; it is a finding to fix.
+# REQUIRED (#6868, Holger's ruling of 2026-12-05 on #6153): the `main` ruleset requires the check `module-boundaries`,
+# so a red run blocks the merge. The check context is the job id below. Renaming the job, giving it a `name:` or a
+# matrix, or a `paths:` filter leaves the required check unreported and blocks every merge. A job-level `if:` that
+# skips the job is worse: a skipped job counts as passing, so the check stops guarding without any sign.
+# `scripts/check-merge-queue-workflows.test.ts` (REQUIRED) refuses all of these.
 #
 # No `paths:` filter: any file under `src/` can add an import. The report and the check take seconds; the install is
 # the rest of the run.

@@ -18,7 +18,6 @@ import { dropTestActions, seedReadableNodes, seedWorld, type World } from '../..
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let http: Server;

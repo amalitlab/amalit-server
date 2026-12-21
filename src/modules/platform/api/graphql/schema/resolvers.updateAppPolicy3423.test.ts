@@ -13,18 +13,14 @@
  * cor:acl:040:07 states it. The platform-ADMIN arm on an org-owned App is as built with no ruling of
  * its own (that rule's Edge Cases).
  */
-import { describe, it, expect, beforeEach, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
 const server = new ApolloServer({ typeDefs, resolvers, formatError: formatGraphQLError });
 afterAll(async () => { await server.stop(); });
@@ -206,24 +202,15 @@ describe('#3428 updateApp(policy): variables, platform ADMIN, refusal order', ()
       expect(await policyOf(orgApp.id)).toBeNull();
     });
 
-    // BUILT-AS, NOT LAW (hadron-server#1734). cor:dmo:050:12 (Decided) counts platform admins among
-    // those who manage a user-owned App too; its Built line records that as not built, tracked in
-    // #1734, and cor:acl:040:07 lists whether a platform admin may write this link as open to change.
-    // Today requireOwnerOrOrgRole runs spec 047's strict owner-only branch before the platform bypass,
-    // so the platform ADMIN is refused. This pins that built boundary so a change to it is deliberate:
-    // whoever builds #1734 (or a later ruling that changes the gate) flips this expectation knowingly.
-    // It is not a guard on a platform rule.
-    it('is refused on someone else\'s user-owned App, policy unchanged (gate as built under #1734)', async () => {
-      await db.app.update({ where: { id: soloApp.id }, data: { policy: STORED } });
-      const baseline = await run(UPDATE_NAME_ONLY, { ref: soloApp.id, name: 'x' }, platformAdmin.id, ['ADMIN']);
-      expect(baseline.errors?.length).toBe(1);
-      // #3982 model A: this caller has no reach to the user-owned App.
-      expect(baseline.errors?.[0]?.extensions?.code).toBe('APP_NOT_FOUND');
-      for (const policy of [{ allow: ['*'] }, null]) {
+    // #1734 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): the platform role manages a person's App, its settings with
+    // it, and this link has the gate of every other updateApp field. cor:acl:040:07 still lists as open whether a platform
+    // admin may write it, so a ruling there changes this expectation.
+    it('sets and clears it on someone else\'s user-owned App, as every other setting', async () => {
+      for (const policy of [STORED, { allow: ['*'] }, null]) {
         const out = await run(UPDATE, { ref: soloApp.id, policy }, platformAdmin.id, ['ADMIN']);
-        expect(shape(out.errors)).toBe(shape(baseline.errors));
+        expect(out.errors).toBeUndefined();
+        expect(await policyOf(soloApp.id)).toEqual(policy);
       }
-      expect(await policyOf(soloApp.id)).toEqual(STORED);
     });
   });
 

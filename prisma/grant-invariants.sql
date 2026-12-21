@@ -1,5 +1,5 @@
 -- #3668 (S1a): the database half of the grant row, its events and the actions table. One source; the newest migration to
--- carry it (today 20261129120000_grant_agent_requester_withdraw) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
+-- carry it (today 20261220170000_grant_event_detail_blanking) ends with it verbatim (pinned by src/lib/grants/grantRow3668.test.ts), and
 -- post-push.sql applies it.
 --
 -- GRANTS. Exactly one holder (a user, an agent, a worker or an App); the CHECK cannot pass on NULL, because
@@ -404,7 +404,7 @@ FOR EACH ROW EXECUTE FUNCTION hadron_grant_import_parent_gone();
 
 -- GRANT EVENTS. Each event is bound to its grant's App at insert: the grant must exist and be in the event's App (#3690;
 -- the event's own app_id carries the cascade, so an event naming another App's grant would outlive, or be deleted with, the wrong one).
--- Append-only: no UPDATE (an INSERT ... ON CONFLICT DO UPDATE rewrite is an UPDATE), and a DELETE only
+-- Append-only: no UPDATE but the one blanking of a use's note (#6518, below; an INSERT ... ON CONFLICT DO UPDATE rewrite is an UPDATE), and a DELETE only
 -- once the App is gone. Actor, worker, session and run ids carry no foreign key: sealed history (mergeUsers leaves the
 -- actors alone; worker and session ids are fenced at write time by the #1162 migration).
 ALTER TABLE grant_events DROP CONSTRAINT IF EXISTS chk_grant_events_shape;
@@ -413,7 +413,19 @@ ALTER TABLE grant_events ADD CONSTRAINT chk_grant_events_shape CHECK (
   -- #4767 (R6): a WITHDRAW event attributes its act — a person, or the run that made it the agent's (Beatrix P3-1 on #4803,
   -- the event half of the row's run-made-only marker above). endGrant is the one writer and always names one of the two.
   AND (action <> 'WITHDRAW' OR actor_user_id IS NOT NULL OR run_id IS NOT NULL)
+  -- #6405 (cor:acl:140:03, the use-recording door): the agent's own words about the act it is about to do, on a USE event only, 1 to 500
+  -- characters. Never a secret (the door's contract); the bound is the database's, so no writer can store an essay.
+  AND (detail IS NULL OR (action = 'USE' AND char_length(detail) BETWEEN 1 AND 500))
+  -- #6518 (cor:acl:140:03, QHM answer A): a blanked note is stamped on its own USE event, when and by whom: both or neither, only on a
+  -- USE event, only with the note gone, and a blanker that is not empty.
+  AND ((detail_blanked_at IS NULL) = (detail_blanked_by_user_id IS NULL))
+  AND (detail_blanked_at IS NULL OR (action = 'USE' AND detail IS NULL AND detail_blanked_by_user_id <> ''))
 );
+-- #6518 (cor:acl:140:03, QHB answer A: "a manager may blank one note; the event and the count stay and the blanking is recorded"):
+-- exactly ONE UPDATE is admitted, blanking a USE event's note. `detail` goes from a value to NULL while both blanking columns go
+-- from NULL to a value in the same statement, and nothing else moves: every other column, present or added later, is compared as
+-- the row minus those three, so a new column is sealed without editing this function. The time is the database clock, whatever
+-- the statement wrote. A blanked event never moves again (its stamps are no longer NULL). Every other UPDATE is refused.
 CREATE OR REPLACE FUNCTION hadron_append_only_grant_event() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -422,6 +434,14 @@ BEGIN
       RAISE EXCEPTION 'grant events are append-only' USING ERRCODE = '23514';
     END IF;
     RETURN OLD;
+  END IF;
+  IF OLD.action = 'USE' AND OLD.detail IS NOT NULL AND NEW.detail IS NULL
+     AND OLD.detail_blanked_at IS NULL AND OLD.detail_blanked_by_user_id IS NULL
+     AND NEW.detail_blanked_at IS NOT NULL AND NEW.detail_blanked_by_user_id IS NOT NULL
+     AND (to_jsonb(NEW) - 'detail' - 'detail_blanked_at' - 'detail_blanked_by_user_id')
+       = (to_jsonb(OLD) - 'detail' - 'detail_blanked_at' - 'detail_blanked_by_user_id') THEN
+    NEW.detail_blanked_at := (clock_timestamp() AT TIME ZONE 'UTC');
+    RETURN NEW;
   END IF;
   RAISE EXCEPTION 'grant events are append-only' USING ERRCODE = '23514';
 END $$;

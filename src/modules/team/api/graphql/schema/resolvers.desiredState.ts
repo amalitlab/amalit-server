@@ -30,7 +30,7 @@ import { writeInApp } from './resolvers.ticker.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../proj/lib/agentTasks/events.js';
+import { appendLeaveAloneChangedEvent, appendSweepModeChangedEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
 import { keyEverHeldHostOperate, keyHostId, recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
 import { loadHostDesiredState, SWEEP_MODES, type SweepMode } from '../../../lib/desiredState/desiredState.js';
 
@@ -70,7 +70,11 @@ export const desiredStateQueries = {
     }),
 };
 
-type LeaveAloneInput = { worker: string; appRef?: string | null; leaveAlone: boolean; reason?: string | null };
+type LeaveAloneInput = {
+  worker: string; appRef?: string | null; leaveAlone: boolean; reason?: string | null;
+  /** #6429: on a clear, the `at` of the mark the caller means to remove. */
+  expectedLeaveAloneAt?: string | Date | null;
+};
 
 export const desiredStateMutations = {
   /**
@@ -87,12 +91,17 @@ export const desiredStateMutations = {
     const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason.trim() : null;
     if (reason && !input.leaveAlone) throw badInput('A reason is given only when marking a worker leave-alone.');
     if (reason && reason.length > LEAVE_ALONE_REASON_MAX) throw badInput(`A leave-alone reason is at most ${LEAVE_ALONE_REASON_MAX} characters.`);
+    // #6429: the mark a clear means to remove. Only a clear takes it (a conditional replace is not asked for); the DateTime
+    // scalar has already refused a non-timestamp on the wire, so this also covers a direct caller.
+    const expectedAt = input.expectedLeaveAloneAt == null ? null : new Date(input.expectedLeaveAloneAt);
+    if (expectedAt && input.leaveAlone) throw badInput('expectedLeaveAloneAt is given only when clearing the marker.');
+    if (expectedAt && Number.isNaN(expectedAt.getTime())) throw badInput('expectedLeaveAloneAt is not a valid timestamp.');
     const resolved = await resolveAvailabilityWorker(ctx, input.worker, input.appRef);
     const { workerId, app } = resolved;
     const actor = withInstruction(resolved.actor, instruction);
     requireWritable(ctx, app);
     return inTaskWriteTx(ctx, app, actor, () => workerNotFound(input.worker), async (tx, txCtx, fresh) => {
-      if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
         throw taskError('WORKER_LEAVE_ALONE_NOT_PERMITTED', 'Only whoever manages this App marks a worker leave-alone or clears the marker.');
       }
       // The row this write changes, locked last: two writers of one marker serialize, and each judges what the other left.
@@ -103,12 +112,26 @@ export const desiredStateMutations = {
       if (!w || w.appId !== fresh.id) throw workerNotFound(input.worker);
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'This worker is retired.', { workerId });
       const view = (r: { leaveAlone: boolean; reason: string | null; by: string | null; at: Date | null }) => ({ workerId, ...r });
+      // #6429: a clear that names a mark is refused when the mark on the worker is another one (a newer mark must not be
+      // erased by a rollback of an older one). Judged under the row lock, after the permission and retired refusals, and
+      // before any write. An unmarked worker falls through to the unchanged answer below: nothing is left to protect.
+      // The column is millisecond precision, the same the answer serves.
+      if (expectedAt && !input.leaveAlone && w.leaveAlone && w.at?.getTime() !== expectedAt.getTime()) {
+        throw taskError('WORKER_LEAVE_ALONE_CHANGED', 'The leave-alone marker is no longer the one named; it was set again. Read it and decide again.', { workerId });
+      }
       // Unchanged: the marker as it is, and (when marked) the reason as it is.
       if (w.leaveAlone === input.leaveAlone && (!input.leaveAlone || w.reason === reason)) {
         return view({ leaveAlone: w.leaveAlone, reason: w.reason, by: w.by, at: w.at });
       }
+      // #6429 ruling: a mark that replaces a mark gets a time later than the old one (the old `at` is in hand under the
+      // lock), so a clear naming the old mark can never match the new one. Mark, clear and mark again inside one
+      // millisecond is a stated limit (expectedLeaveAloneAt's description), not covered here.
+      const markedAt = (() => {
+        const now = new Date();
+        return w.leaveAlone && w.at && now.getTime() <= w.at.getTime() ? new Date(w.at.getTime() + 1) : now;
+      })();
       const next = input.leaveAlone
-        ? { leaveAlone: true, reason, by: txCtx.userId ?? null, at: new Date() }
+        ? { leaveAlone: true, reason, by: txCtx.userId ?? null, at: markedAt }
         : { leaveAlone: false, reason: null, by: null, at: null };
       await tx.worker.update({
         where: { id: workerId },
@@ -138,7 +161,7 @@ export const desiredStateMutations = {
     const { app } = participated;
     const actor = withInstruction(participated.actor, instruction);
     return writeInApp(ctx, app, actor, () => taskError('APP_NOT_FOUND', 'App not found.'), async (tx, txCtx, fresh) => {
-      if (!(await actorManagesApp(txCtx, fresh, actor, actor.instructed))) {
+      if (!(await actorManagesApp(txCtx, fresh, actor, 'host-command', actor.instructed))) {
         throw taskError('FORBIDDEN', "Only whoever manages this App can set its sweep mode.");
       }
       // writeInApp holds the App exclusively for this write, so the read and the update are one decision.
