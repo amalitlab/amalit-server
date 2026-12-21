@@ -7794,7 +7794,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -8831,7 +8831,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null, and it reads null once that account is erased."
+    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -9258,7 +9258,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
