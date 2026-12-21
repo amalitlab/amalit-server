@@ -25,9 +25,6 @@ const groupBy = <Row>(rows: readonly Row[], keyOf: (row: Row) => string | null):
 };
 const byId = <Row extends { id: string }>(rows: readonly Row[]) => new Map(rows.map((row) => [row.id, row]));
 
-export const organizationRowOf = tickBatch<string, Prisma.OrganizationGetPayload<object> | null>(
-  async (ctx, ids) => byId(await ctx.db.organization.findMany({ where: { id: { in: ids } } })), null);
-
 export const agentRowOf = tickBatch<string, Prisma.AgentGetPayload<object> | null>(
   async (ctx, ids) => byId(await ctx.db.agent.findMany({ where: { id: { in: ids } } })), null);
 
