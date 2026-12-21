@@ -605,7 +605,9 @@ describe('#6867 module boundary report: tests that import the composition', () =
   // The comment forms are read in linear time: an import list of line comments with no `from`, or an unclosed block comment, ends at once.
   it('reads a long run of comments in time linear in its length', () => {
     const started = performance.now();
-    for (const text of [`import {\n${'a, // c\n'.repeat(4000)}}\n`, `import {\n${'/* a '.repeat(8000)}\n} nofrom`, `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`, `import { ${'//'.repeat(8000)}\n} from './x.js'`]) importsOf(text);
+    for (const text of [`import {\n${'a, // c\n'.repeat(4000)}}\n`, `import {\n${'/* a '.repeat(8000)}\n} nofrom`, `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`, `import { ${'//'.repeat(8000)}\n} from './x.js'`,
+      // closed block comments, in an import-less list (STATEMENT_RE) and before an import call (TRAILING_TRIVIA_RE): the lazy block pattern backtracks on these
+      `export enum E {\n${'  /** d */\n  M,\n'.repeat(30)}  Z = 'z',\n}\n`, `${'/** d */\n'.repeat(30)}foo(import('./a.js'));\n`]) importsOf(text);
     expect(performance.now() - started).toBeLessThan(2000);
   });
 
