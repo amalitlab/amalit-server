@@ -781,6 +781,11 @@ export const MEMORY_RECORD_GATE_SELECT = {
  *   5. other non-strict classes → platform ADMIN/OWNER, a live org membership,
  *      or whatever the shared node gate already admits (PUBLIC, subscription).
  */
+/** hadron-internal#122: a pure App key (no user, no impersonation) whose named session binding was refused. */
+function refusedPureKeyBinding(ctx: Pick<Context, 'appId' | 'userId' | 'impersonation' | 'sessionBindingRefused'>): boolean {
+  return Boolean(ctx.appId) && !ctx.userId && !ctx.impersonation && ctx.sessionBindingRefused === true;
+}
+
 export async function canReadMemoryRecord(
   ctx: Context,
   // EVERY field is required, and none of it is style (#1104, PR #1105 review —
@@ -883,6 +888,8 @@ export async function canReadMemoryRecord(
   // short-circuit and the org-member fast path below, so neither can admit it; an impersonated session, an App key and a
   // run principal never read it. App-class records keep their own shape-aware audience (below).
   if (isUserHolding(memory)) return userHoldingCreatorMayRead(ctx, memory);
+  // hadron-internal#122: a pure App key whose named binding was refused reads no record (see accessibleMemoryIdsWithin).
+  if (refusedPureKeyBinding(ctx)) return false;
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
     const ids = await accessible();
     return ids.includes(memory.id);
@@ -1620,6 +1627,10 @@ async function accessibleMemoryIdsWithin(
   // narrowing at best, a grant (a bound agent's system memory the user cannot
   // read) at worst. Same shape as `requireSessionWriteAccess`'s App branch
   // (#932) and the #967 narrow-never-grant rule.
+  // hadron-internal#122 (cor:aut:020:02): a pure App key that named a session whose binding was refused (ended, dormant,
+  // expired, unknown, another App's) reaches nothing, never what the key reaches bound to no session. The MCP twin is
+  // `refusedKeyBinding` in `core/mcp/access-control.ts`; writes go through that gate (`requireMemoryWriteAccess`).
+  if (refusedPureKeyBinding(ctx)) return [];
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
     // #6153 S5: the register's `boundSessionReach` (it replaces: the session's ids are this branch's answer).
     const ids = await memoryAccessRules().boundSessionReach.ids({ db: ctx.db, appId: ctx.appId, sessionId: ctx.sessionId, caller: ctx });
