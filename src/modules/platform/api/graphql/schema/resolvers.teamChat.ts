@@ -170,7 +170,7 @@ type AppRow = {
  * App or cross-org membership never widens the support view.
  */
 async function requireTeamChatAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow,
   mode: 'post' | 'read',
 ): Promise<void> {
@@ -776,7 +776,7 @@ const channelNotFound = (ref: string): GraphQLError =>
  * Run as a POINT check (`onlyMemoryId`), never a materialised set (Copilot).
  */
 async function hostMemoryReadable(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   app: AppRow | null,
 ): Promise<boolean> {
@@ -808,7 +808,7 @@ async function hostMemoryReadable(
  * the chat it must never reach (#876 class).
  */
 async function requireChannelPostAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow | null,
   memoryId: string,
 ): Promise<void> {

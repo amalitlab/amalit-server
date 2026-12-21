@@ -57,7 +57,7 @@ export async function appManager(ctx: ContextBase, appId: string): Promise<AppSe
  * {@link appManager} for many Apps at once, judged per App: the live App rows the caller manages (#4567; the rows, for a
  * caller that reads them next, #7312). For a read; a write keeps {@link appManager} under its held anchors.
  */
-export async function managedApps(ctx: Context, appIds: string[]): Promise<AppSecretRow[]> {
+export async function managedApps(ctx: ContextBase, appIds: string[]): Promise<AppSecretRow[]> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
   const apps = await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
   const manages = await managesAppBatch(ctx, apps, 'secret');
@@ -65,7 +65,7 @@ export async function managedApps(ctx: Context, appIds: string[]): Promise<AppSe
 }
 
 /** {@link managedApps}, as the ids. */
-export async function appsManaged(ctx: Context, appIds: string[]): Promise<Set<string>> {
+export async function appsManaged(ctx: ContextBase, appIds: string[]): Promise<Set<string>> {
   return new Set((await managedApps(ctx, appIds)).map((app) => app.id));
 }
 

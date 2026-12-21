@@ -256,7 +256,7 @@ function systemMemoryClaimedError(): GraphQLError {
  *
  * Owner congruence and the already-claimed check stay at the call sites.
  */
-async function assertPromotableSystemMemory(ctx: Context, target: PromotionTarget | null, callerRef: string): Promise<void> {
+async function assertPromotableSystemMemory(ctx: ContextBase, target: PromotionTarget | null, callerRef: string): Promise<void> {
   const notFound = () => promotionTargetNotFound(callerRef);
   if (!target || target.deletedAt) throw notFound();
   const readable = await getAccessibleMemoryIds(ctx, target.id);

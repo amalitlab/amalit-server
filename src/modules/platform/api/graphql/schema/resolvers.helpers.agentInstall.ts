@@ -22,10 +22,11 @@ import { planOrgAgentInstallGrant } from '../../../lib/auth/orgAgentInstallLicen
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /** #4142 (S6 chunk F) — the collapsed single-ref agent form (revokeAgentSubscription's pair is gone). */
 export const resolveRequiredAgentRef = (
-  db: Context['db'],
+  db: DbClient,
   ref?: string | null,
 ): Promise<string> =>
   resolveRequiredRefArg(db, (d, r) => resolveAgentRef(d, r), { ref, label: 'agent' });
@@ -56,7 +57,7 @@ export async function requirePersonalAppAgentInstall(
  * refusal included).
  */
 export async function resolveReadableAgentRefArg(
-  ctx: Context,
+  ctx: ContextBase,
   ref?: string | null,
 ): Promise<Agent> {
   const chosen = ref?.trim();

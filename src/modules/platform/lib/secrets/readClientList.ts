@@ -13,7 +13,7 @@ import { secretRevealUrl } from '../../../auth/lib/signing/ceremonyUrl.js';
 type Args = { limit?: number | null; offset?: number | null; activeOnly?: boolean };
 
 /** A user id in an authenticated context does not turn an App key or an erased account into a person. */
-async function currentPerson(ctx: Context): Promise<string | null> {
+async function currentPerson(ctx: ContextBase): Promise<string | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   return (await ctx.db.user.findFirst({ where: { id: ctx.userId, deletedAt: null }, select: { id: true } }))?.id ?? null;
 }
@@ -62,7 +62,7 @@ type ReadClientRow = {
  * `from` adds what the audience needs to the tables c, g and a; `group` is the key a page belongs to. A group with no visible
  * client is absent. A take of zero is count-only.
  */
-async function pages(ctx: Context, { take, skip, activeOnly }: PageWindow, q: { from: Prisma.Sql; group: Prisma.Sql; audience: Prisma.Sql; fullId: Prisma.Sql }, viewerPersonUserId: string | null) {
+async function pages(ctx: ContextBase, { take, skip, activeOnly }: PageWindow, q: { from: Prisma.Sql; group: Prisma.Sql; audience: Prisma.Sql; fullId: Prisma.Sql }, viewerPersonUserId: string | null) {
   const live = Prisma.sql`(c.ended_at IS NULL AND g.issuer_user_id IS NOT NULL AND ${grantLiveSql('g', Prisma.sql`clock.now`)})`;
   const rows = await ctx.db.$queryRaw<Array<{ page: string; total: number } & (ReadClientRow | { id: null })>>(Prisma.sql`
     WITH clock AS MATERIALIZED (SELECT ${GRANT_DB_NOW} AS now),

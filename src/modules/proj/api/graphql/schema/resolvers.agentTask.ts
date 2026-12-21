@@ -331,7 +331,7 @@ export { runMayReadTeam };
 
 /** The callback projection stays under shared authority anchors in one coherent view; later GraphQL fields re-gate separately. */
 export async function inRunTeamReadTx<T>(
-  ctx: Context, appId: string, onGone: () => T, body: (c: ContextBase, app: TaskApp) => Promise<T>,
+  ctx: ContextBase, appId: string, onGone: () => T, body: (c: ContextBase, app: TaskApp) => Promise<T>,
   /**
    * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
    * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
@@ -351,7 +351,7 @@ export async function inRunTeamReadTx<T>(
  * (and its refusal propagates) when the key may not read.
  */
 async function inKeyReadTx<T>(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   onGone: () => T,
   body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,
@@ -367,7 +367,7 @@ async function inKeyReadTx<T>(
 
 /** One transaction holding the App's authority anchors SHARED, with the App re-read after the lock (see `inKeyReadTx`). */
 async function inAnchoredAppTx<T>(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   onGone: () => T,
   body: (txCtx: ContextBase, app: TaskApp) => Promise<T>,

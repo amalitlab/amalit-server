@@ -285,7 +285,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
  */
 export async function deleteEdgeInDoorTx(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   args: { edgeId: string; edgeRef: string; memoryId: string; expectedSourceId?: string },
 ): Promise<void> {
   const { edgeId, edgeRef, memoryId, expectedSourceId } = args;
@@ -2378,7 +2378,7 @@ async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string,
  */
 async function mergePropertiesAndWrite(a: {
   fields: Omit<UpdateNodeInput, 'id' | 'memoryId' | 'loc' | 'expectedRevision'>;
-  ctx: Context;
+  ctx: ContextBase;
   expectedRevision: number | null | undefined;
   op: string;
   targetNodeId: string | undefined;
@@ -2689,7 +2689,7 @@ async function isMergeSourceHidden(ctx: Context, nodeId: string): Promise<boolea
  * memories. No compiled-node guard: history pruning is deliberately allowed.
  */
 async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: string, notFound: () => Error,
-  work: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>): Promise<T> {
+  work: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return ctx.db.$transaction(async tx => {
     await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId] });
     // #3329 (ruling 0195; cor:dmo:010:04, cor:dmo:060:04): a soft-deleted memory takes no history write, whoever the
