@@ -786,6 +786,13 @@ describe('#7672 close-out: --dropped and --accept', () => {
     expect(again.code).toBe(0);
   });
 
+  it('an acceptance is saved even when no other step is left to do in that run', () => {
+    const first = go(stuck(), true); // every other step done and recorded
+    const second = go(stuck(), true, { accept: ['evidence-5002'] }, { [STATE]: first.store[STATE] });
+    expect(second.code).toBe(6);
+    expect(JSON.parse(second.store[STATE]).accepted).toEqual(['evidence-5002']);
+  });
+
   it('accepting an item that is not unresolved changes nothing: its step still runs', () => {
     const r = go(world(), true, { accept: ['evidence-5001', 'finish-6001'] });
     expect(r.code).toBe(0);

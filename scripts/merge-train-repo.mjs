@@ -88,3 +88,36 @@ export function dedupeTasksById(rows) {
   }
   return [...byId.values()];
 }
+
+/** The end (exclusive) of the bracketed value that starts at `from`, brackets inside strings not counted; -1 if none. */
+function endOfValue(text, from) {
+  let depth = 0; let inString = false;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i += 1; else if (c === '"') inString = false; continue; }
+    if (c === '"') inString = true;
+    else if (c === '[' || c === '{') depth += 1;
+    else if ((c === ']' || c === '}') && (depth -= 1) === 0) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * The JSON in a command's output or a suite log (the operator scripts): the whole text, else the FIRST complete value
+ * that starts a line with `[` or `{` and ends its line. So a note line before the payload may hold a bracket (#6498),
+ * and a structured log line after it is not taken for it (#7672). A literal `null` or no JSON throws a named error.
+ */
+export function jsonIn(s) {
+  const text = String(s);
+  let v; let found = false;
+  try { v = JSON.parse(text); found = true; } catch {
+    for (const m of text.matchAll(/^[[{]/gm)) {
+      const end = endOfValue(text, m.index);
+      if (end < 0 || !/^[ \t\r]*(?:\n|$)/.test(text.slice(end))) continue; // a note such as "[1] a note"
+      try { v = JSON.parse(text.slice(m.index, end)); found = true; break; } catch { /* try the next line */ }
+    }
+  }
+  if (!found) throw new Error('no JSON in the answer');
+  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
+  return v;
+}

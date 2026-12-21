@@ -9,7 +9,9 @@
 // The reject is `task hand-back --code refused` (an assignee cannot cancel): the task is started first, then
 // handed back: the server clears the assignee and excludes this worker from re-matching, so it waits in the queue for
 // another operator and never returns to this one (cor:agt:050:29; a hand-back is refused on a pending task, hence the
-// start). A PR comment gives the reason.
+// start). A PR comment gives the reason. It is posted after the hand-back, so when it fails the task is already handed
+// back and no later run finds it: the text is printed for you to post, the other tasks are still judged, and the run
+// ends with an error naming the PR (#7672).
 //
 // hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
 // tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `gh` and `amalit` calls go through
@@ -19,7 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, dedupeTasksById, mergeTaskTitle, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, jsonIn, mergeTaskTitle, pullRequestUrls } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --operator <worker> [--apply]';
@@ -27,23 +29,8 @@ export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --ope
 /** The real runner: stdout of the command, or a throw on a non-zero exit. */
 export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 
-/**
- * The JSON in a command's output: the whole text, else from the first line that STARTS with `[` or `{` (a note line
- * before it may itself contain a bracket, #6498). A literal `null` (an unbound session) or no JSON throws a named error.
- */
-export const json = (s) => {
-  const text = String(s);
-  let v; let found = false;
-  try { v = JSON.parse(text); found = true; } catch {
-    // each line that starts with `[` or `{`, first to last: a bracketed note line fails to parse and the next is tried
-    for (const m of text.matchAll(/^[[{]/gm)) {
-      try { v = JSON.parse(text.slice(m.index)); found = true; break; } catch { /* try the next line */ }
-    }
-  }
-  if (!found) throw new Error('no JSON in the answer');
-  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
-  return v;
-};
+/** The JSON in a command's output (see merge-train-repo.mjs, shared with the close-out script). */
+export const json = jsonIn;
 
 /** `a` is an ancestor of `b` when `b` is under it in the handle tree (AT0.7 of AT0.7.3, never of AT0.73). */
 export const isAncestor = (a, b) => b.startsWith(`${a}.`);
@@ -69,7 +56,7 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     .filter((t) => t.status === 'PENDING' && mergeTaskTitle(repo).test(t.title));
   if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0, wouldReject: 0 }; }
 
-  let rejected = 0; let wouldReject = 0;
+  let rejected = 0; let wouldReject = 0; const notTold = [];
   for (const t of tasks) {
     const n = Number(/#(\d+)/.exec(t.title)[1]);
     const pr = tryRun('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}']);
@@ -96,10 +83,16 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     run('amalit', ['team', 'task', 'start', t.handle]);
     run('amalit', ['team', 'task', 'hand-back', t.handle, '--code', 'refused', '--text', `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}).`.slice(0, 1900)]);
     rejected += 1;
-    const c = run('gh', ['pr', 'comment', String(n), '-R', repo, '--body', body]).trim().split('\n').pop();
-    log(`  rejected #${n}: ${c}`);
+    try {
+      const url = run('gh', ['pr', 'comment', String(n), '-R', repo, '--body', body]).trim().split('\n').pop();
+      log(`  rejected #${n}: ${url}`);
+    } catch (e) {
+      notTold.push(n);
+      log(`  rejected #${n}, but its PR comment was NOT POSTED (${String(e?.message ?? e).split('\n')[0]}). Post it by hand:\n${body}`);
+    }
   }
   log(`${tasks.length} unstarted checked, ${apply ? rejected : wouldReject} ${apply ? 'rejected' : 'would be rejected'}`);
+  if (notTold.length) throw new Error(`${notTold.map((n) => '#' + n).join(' ')} handed back but not told: the PR comment failed; its text is above`);
   return { checked: tasks.length, rejected, wouldReject };
 }
 
