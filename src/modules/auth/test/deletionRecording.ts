@@ -8,6 +8,7 @@
  * fresh-snapshot reads): model, action and arguments; raw SQL with its text. What differs between two runs (the
  * clock, generated ids, the random handle, ciphertext) is replaced by a word.
  */
+import { readRenamedEnv } from '../../../shared/lib/renamedEnv.js';
 import { expect } from 'vitest';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -31,13 +32,13 @@ const KNOWN_IDS = new Map<string, string>([
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), '..', 'controller', 'operations', '__fixtures__');
 /**
- * Whether this run re-records the deletion's statement order (`HADRON_RECORD_DELETION_ORDER=1`). Refused on a CI machine
+ * Whether this run re-records the deletion's statement order (`AMALIT_RECORD_DELETION_ORDER=1`). Refused on a CI machine
  * (#6365): a recording run rewrites the fixtures and passes whatever the deletion now sends, so on CI it would turn a
  * changed order green. Re-recording is a decision made by hand, on a developer's machine, and said in the pull request.
  */
 export function recordingRequested(env: Record<string, string | undefined>): boolean {
-  if (env.HADRON_RECORD_DELETION_ORDER !== '1') return false;
-  if (env.CI && env.CI !== 'false' && env.CI !== '0') throw new Error('HADRON_RECORD_DELETION_ORDER=1 is refused under CI: a recording run rewrites the fixtures instead of comparing with them.');
+  if (readRenamedEnv('RECORD_DELETION_ORDER', env) !== '1') return false;
+  if (env.CI && env.CI !== 'false' && env.CI !== '0') throw new Error('AMALIT_RECORD_DELETION_ORDER=1 is refused under CI: a recording run rewrites the fixtures instead of comparing with them.');
   return true;
 }
 const RECORD = recordingRequested(process.env);

@@ -8,8 +8,8 @@
  *
  *   - when the command names files or directories (`pnpm test src/lib/rateLimit` runs every test in there, slow ones
  *     included: a targeted run is the case where the slow pin is the one that matters),
- *   - with `HADRON_TEST_SLOW=1` (everything; CI sets it, so the merge gate is unchanged),
- *   - with `pnpm test:slow` (`HADRON_TEST_SLOW=only`: just the listed tests).
+ *   - with `AMALIT_TEST_SLOW=1` (everything; CI sets it, so the merge gate is unchanged),
+ *   - with `pnpm test:slow` (`AMALIT_TEST_SLOW=only`: just the listed tests).
  *
  * The list is `slowTestList.ts`. This module holds the rules; `slowTestsSetup.ts` applies them in each worker and
  * `vitest.config.ts` resolves the mode once, in the main process (`slowTestCommand.ts` reads the command line there).
@@ -21,14 +21,14 @@ import { SLOW_TESTS } from './slowTestList.js';
 export type SlowTestMode = 'skip' | 'all' | 'only';
 
 /** The env variable a person sets, and the one `vitest.config.ts` hands each worker with the resolved mode. */
-export const SLOW_TEST_ENV = 'HADRON_TEST_SLOW';
-export const SLOW_TEST_MODE_ENV = 'HADRON_TEST_SLOW_MODE';
+export const SLOW_TEST_ENV = 'AMALIT_TEST_SLOW';
+export const SLOW_TEST_MODE_ENV = 'AMALIT_TEST_SLOW_MODE';
 
 /** The note a skipped slow test carries in the report. */
-export const SLOW_TEST_SKIP_NOTE = 'slow test: left out of a whole-suite run; HADRON_TEST_SLOW=1 or naming its file runs it';
+export const SLOW_TEST_SKIP_NOTE = 'slow test: left out of a whole-suite run; AMALIT_TEST_SLOW=1 or naming its file runs it';
 
 /**
- * The mode of this run, from `HADRON_TEST_SLOW` and whether the command named files.
+ * The mode of this run, from `AMALIT_TEST_SLOW` and whether the command named files.
  *
  * Unset or empty: `all` when files were named, `skip` for a whole-suite run. `0` is `skip` and `1` is `all`, whatever
  * was named; `only` is `only`. Any other value throws: a typo (`true`, `yes`) must not quietly leave the slow tests

@@ -1,6 +1,6 @@
 /**
  * hadron-server#7098 — one `job.pass` log line per pass of a background job, with its steps, so the log alone names the
- * slowest step of a pass and its database work; and the `HADRON_LOG_DETAIL` switch, which adds one `db.op` line per
+ * slowest step of a pass and its database work; and the `AMALIT_LOG_DETAIL` switch, which adds one `db.op` line per
  * database operation.
  *
  * A pass runs in a root work scope of surface `job` ({@link runJobPass}); each step of it in a child scope
@@ -12,6 +12,7 @@
  * Writing a line never changes what the job does: the line is written after the pass, a logger that throws is caught
  * and dropped, and a step's result and error pass through unchanged.
  */
+import { readRenamedEnv } from '../renamedEnv.js';
 import { performance } from 'node:perf_hooks';
 import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
@@ -104,18 +105,18 @@ export async function jobStep<T>(step: string, fn: () => T | PromiseLike<T>): Pr
   });
 }
 
-/** What `HADRON_LOG_DETAIL` asks for: nothing more (`off`), or one line per database operation (`statements`). */
+/** What `AMALIT_LOG_DETAIL` asks for: nothing more (`off`), or one line per database operation (`statements`). */
 export type LogDetail = 'off' | 'statements';
 
 /**
- * `HADRON_LOG_DETAIL`: unset or empty is `off`; `statements` (case ignored) adds the `db.op` lines. Anything else throws,
+ * `AMALIT_LOG_DETAIL`: unset or empty is `off`; `statements` (case ignored) adds the `db.op` lines. Anything else throws,
  * without echoing the value; the server reads it at boot, so a malformed value refuses boot.
  */
 export function readLogDetail(env: NodeJS.ProcessEnv = process.env): LogDetail {
-  const raw = env.HADRON_LOG_DETAIL?.trim().toLowerCase();
+  const raw = readRenamedEnv('LOG_DETAIL', env)?.trim().toLowerCase();
   if (!raw || raw === 'off') return 'off';
   if (raw === 'statements') return 'statements';
-  throw new Error('HADRON_LOG_DETAIL must be unset, "off" or "statements" (the value set is not shown).');
+  throw new Error('AMALIT_LOG_DETAIL must be unset, "off" or "statements" (the value set is not shown).');
 }
 
 let detail: LogDetail | null = null;
@@ -144,7 +145,7 @@ export function statementLinesOn(): boolean {
   } catch {
     detailUnreadable = true;
     try {
-      log.warn({ event: 'log.detail_invalid' }, 'HADRON_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
+      log.warn({ event: 'log.detail_invalid' }, 'AMALIT_LOG_DETAIL must be unset, "off" or "statements"; writing no db.op lines');
     } catch {
       // A failing logger loses the warning only.
     }

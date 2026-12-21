@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../lib/renamedEnv.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -24,11 +25,11 @@ import type { Client } from 'pg';
  * there. Isolation held over workers within a run and over nothing else, which
  * is why it read as sound. See {@link testRunId}.
  *
- * Escape hatch: `HADRON_TEST_PARALLEL=0` falls back to the old single-DB,
+ * Escape hatch: `AMALIT_TEST_PARALLEL=0` falls back to the old single-DB,
  * serial behavior (one `hadron_test`, `fileParallelism: false`).
  */
-/** Parallel per-worker DBs are the default; set HADRON_TEST_PARALLEL=0 to opt out. */
-export const PARALLEL_DBS = process.env.HADRON_TEST_PARALLEL !== '0';
+/** Parallel per-worker DBs are the default; set AMALIT_TEST_PARALLEL=0 to opt out. */
+export const PARALLEL_DBS = readRenamedEnv('TEST_PARALLEL') !== '0';
 
 /**
  * Per-worker Prisma connection-pool bound (#1091).
@@ -51,23 +52,23 @@ export const PARALLEL_DBS = process.env.HADRON_TEST_PARALLEL !== '0';
  * a global resource that runs out.
  *
  * 5 x ~13 forks = ~65, leaving headroom for the short-lived maintenance clients
- * and anything else on the box. Raise via HADRON_TEST_CONNECTION_LIMIT if a
+ * and anything else on the box. Raise via AMALIT_TEST_CONNECTION_LIMIT if a
  * future test genuinely needs more concurrency in one file.
  */
 export const WORKER_CONNECTION_LIMIT = (() => {
-  const raw = process.env.HADRON_TEST_CONNECTION_LIMIT;
+  const raw = readRenamedEnv('TEST_CONNECTION_LIMIT');
   if (raw === undefined || raw.trim() === '') return 5;
   const n = Number(raw);
   // Fail loud rather than silently falling back — a typo here reintroduces the
   // exact starvation this exists to prevent, and it would present as a flake.
   if (!Number.isInteger(n) || n < 1) {
-    throw new Error(`HADRON_TEST_CONNECTION_LIMIT must be a positive integer, got: ${raw}`);
+    throw new Error(`AMALIT_TEST_CONNECTION_LIMIT must be a positive integer, got: ${raw}`);
   }
   return n;
 })();
 
 /**
- * Cap on vitest's fork count, from HADRON_TEST_MAX_WORKERS. Each fork holds its
+ * Cap on vitest's fork count, from AMALIT_TEST_MAX_WORKERS. Each fork holds its
  * own Postgres clone, and vitest's default (~cores - 1) ran a shared 32-core host
  * out of memory under parallel full suites (Hugo, 2026-10-21). Undefined keeps
  * vitest's default, so CI and laptops are unchanged. An invalid value also keeps
@@ -77,7 +78,7 @@ export function testMaxWorkers(raw: string | undefined): number | undefined {
   if (raw === undefined || raw.trim() === '') return undefined;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < 1) {
-    console.warn(`HADRON_TEST_MAX_WORKERS must be a positive integer, got: ${raw}; using vitest's default.`);
+    console.warn(`AMALIT_TEST_MAX_WORKERS must be a positive integer, got: ${raw}; using vitest's default.`);
     return undefined;
   }
   return n;
@@ -122,10 +123,10 @@ export function baseDbName(url = baseTestDbUrl()): string {
  * original flake.
  */
 export function testRunId(): string {
-  const raw = process.env.HADRON_TEST_RUN_ID;
+  const raw = process.env.AMALIT_TEST_RUN_ID;
   if (raw === undefined || !/^[0-9]+$/.test(raw)) {
     throw new Error(
-      `HADRON_TEST_RUN_ID must be set to the vitest main process pid (globalSetup stamps it), got: ${raw}`,
+      `AMALIT_TEST_RUN_ID must be set to the vitest main process pid (globalSetup stamps it), got: ${raw}`,
     );
   }
   return raw;
@@ -149,7 +150,7 @@ export function computeRunScope(
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(boot) || ns.dev < 0n || ns.ino <= 0n) throw new Error('unverifiable identity');
       identity = `${boot.toLowerCase()}:${ns.dev}:${ns.ino}`;
     } catch {
-      throw new Error('Cannot verify Linux test-run boot/PID namespace. Parallel mode refuses unsafe cleanup; use HADRON_TEST_PARALLEL=0.');
+      throw new Error('Cannot verify Linux test-run boot/PID namespace. Parallel mode refuses unsafe cleanup; use AMALIT_TEST_PARALLEL=0.');
     }
   } else {
     const host = machine();
@@ -160,19 +161,19 @@ export function computeRunScope(
 }
 
 export function stampTestRunIdentity(): void {
-  process.env.HADRON_TEST_RUN_ID = String(process.pid);
+  process.env.AMALIT_TEST_RUN_ID = String(process.pid);
   let scope: string;
   try { scope = computeRunScope(); }
   catch (error) {
     if (PARALLEL_DBS) throw error;
     scope = `u${randomBytes(10).toString('hex')}`;
   }
-  process.env.HADRON_TEST_RUN_SCOPE = scope;
+  process.env.AMALIT_TEST_RUN_SCOPE = scope;
 }
 
 export function testRunScope(): string {
-  const scope = process.env.HADRON_TEST_RUN_SCOPE;
-  if (!scope || !/^[lnu][0-9a-f]{20}$/.test(scope)) throw new Error('HADRON_TEST_RUN_SCOPE must be stamped by globalSetup.');
+  const scope = process.env.AMALIT_TEST_RUN_SCOPE;
+  if (!scope || !/^[lnu][0-9a-f]{20}$/.test(scope)) throw new Error('AMALIT_TEST_RUN_SCOPE must be stamped by globalSetup.');
   return scope;
 }
 

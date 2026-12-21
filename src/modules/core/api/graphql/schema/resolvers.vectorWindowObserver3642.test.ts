@@ -16,6 +16,7 @@
  * Scores are exact by construction: a node's stored vector is (0, s, sqrt(1-s^2), 0...), the query is (0, 1, 0...), so its
  * cosine similarity is s (pgvector stores float4, so a score can sit ~1e-7 either side of s; boundary cases say so).
  */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -125,7 +126,8 @@ afterAll(() => {
   if (savedVectorTimeout === undefined) delete process.env.VECTOR_SEARCH_TIMEOUT_MS; else process.env.VECTOR_SEARCH_TIMEOUT_MS = savedVectorTimeout;
   resetEmbeddingClientForTests();
   delete process.env.EMBEDDING_API_URL;
-  if (process.env.HADRON_OBSERVER_OUT) { mkdirSync(process.env.HADRON_OBSERVER_OUT, { recursive: true }); writeFileSync(`${process.env.HADRON_OBSERVER_OUT}/3642-report.json`, JSON.stringify(report, null, 2)); }
+  const observerOut = readRenamedEnv('OBSERVER_OUT');
+  if (observerOut) { mkdirSync(observerOut, { recursive: true }); writeFileSync(`${observerOut}/3642-report.json`, JSON.stringify(report, null, 2)); }
 });
 afterEach(() => vi.restoreAllMocks());
 beforeEach(async () => {
