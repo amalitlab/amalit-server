@@ -8,7 +8,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
-import type { Prisma } from '../../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { resolvers, type Context } from './resolvers.js';
 import { pendingTaskWakes, recordUndeliverableTaskWakes } from '../../../../modules/proj/lib/agentTasks/taskWakes.js';
 import { typeDefs } from './typeDefs.js';
