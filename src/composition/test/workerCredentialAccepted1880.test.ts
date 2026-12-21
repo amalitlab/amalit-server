@@ -362,7 +362,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
 
   it('lists its holder\'s sessions of the App, not every person\'s', async () => {
     const stranger = (await db.user.create({ data: { handle: `str-${generateId().slice(-6)}`, roles: [] } })).id;
-    const theirs = await db.session.create({ data: { appId, userId: stranger, type: 'DEVELOPER' } });
+    const theirs = await db.session.create({ data: { id: generateId(), appId, userId: stranger, type: 'DEVELOPER' } });
     const ids = (await gql(a.raw, '{ sessions { id } }')).json.data.sessions.map((x: { id: string }) => x.id);
     expect(ids).toContain(a.sessionId);
     expect(ids).not.toContain(theirs.id);
