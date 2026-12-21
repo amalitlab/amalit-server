@@ -36,8 +36,8 @@ const OPEN: [string, string][] = [
   ['a raw-text element with no end tag', 'Text.\n\n<script>\nlet a = 1;'],
   ['an open code fence', 'Text.\n\n```js\ncode'],
 ];
-/** The body of #7593: its fence stays open and the pass has no closing lines for it, so the document shows it as authored. */
-const NO_CLOSER = '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~';
+/** A body the pass has no closing lines for, so the document shows it as authored. It was the body of #7593 until that was fixed (it now gets a closer); this one ends in a comment that is never closed, after a list item. */
+const NO_CLOSER = '```\n```\n- i\n<!--\n\n<!--';
 const CLOSED: [string, string][] = [
   ['a closed pre', 'Text.\n\n<pre x="1">a</pre>'],
   ['a closed comment', 'Text.\n\n<!-- later -->'],
@@ -78,7 +78,7 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     expect(f!.message).not.toContain('It opens at');
   });
 
-  it('an open fence the document finds but cannot close (#7593) is reported too, though the document leaves the body as it is', () => {
+  it('a construct the document finds but cannot close is reported too, though the document leaves the body as it is', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try { expect(shown(NO_CLOSER)).toBe(NO_CLOSER); } finally { warn.mockRestore(); }
     expect(open(NO_CLOSER)).toEqual([expect.objectContaining({ severity: 'ERROR', line: null })]);
