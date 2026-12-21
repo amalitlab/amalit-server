@@ -171,11 +171,26 @@ describe('the sweep has its OWN loop (#1120 review)', () => {
 /**
  * #7558 / #7618: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
  * `moduleManifests.core.jobs`: the jobs after that loop start only once the embedding-obligation check has finished.
- * (Red-first version: the original pattern, kept to show the gaps the tests below name.)
+ * The loop is found by its header, not by the first mention of the jobs (#7618 F4), and the `await` must be on the
+ * `job.start()` call itself, not on some other start near it (F1). The body is read loosely: a reformat that keeps the
+ * await passes, a loop that is gone or has lost its await does not.
  */
 function loopAwaitsEachStart(server: string): boolean {
-  const loop = server.slice(server.indexOf('moduleManifests.core.jobs'));
-  return /disabledReason\(\)[\s\S]*await[\s\S]*\.start\(\)/.test(loop.slice(0, 200));
+  const header = /for\s*\(\s*const\s+job\s+of\s+moduleManifests\.core\.jobs\s*\)\s*/.exec(server);
+  if (!header) return false;
+  const rest = server.slice(header.index + header[0].length);
+  let body = '';
+  if (rest.startsWith('{')) {
+    let depth = 0;
+    for (let i = 0; i < rest.length; i += 1) {
+      if (rest[i] === '{') depth += 1;
+      else if (rest[i] === '}' && (depth -= 1) === 0) {
+        body = rest.slice(0, i + 1);
+        break;
+      }
+    }
+  } else body = rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
+  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(body);
 }
 
 describe('the sweep is actually WIRED, and not behind the reaper switch', () => {
