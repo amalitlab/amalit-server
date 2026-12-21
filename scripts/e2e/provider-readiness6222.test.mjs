@@ -45,14 +45,22 @@ function keys(mapping, indentation, key) {
 const NODE_START = /(^|\n|[[{,])[ \t]*$|:[ \t]+$|(^|\n|[ \t])[?-][ \t]+$/;
 // #7495: a tag (`!!str`) or an anchor (`&a`), in any order, may sit between the node start and its quote or block scalar.
 const DECORATIONS = /(?<=^|[\s[{,])(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/g;
-const atNodeStart = out => NODE_START.test(out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), ''));
+// #7554: inside a flow collection a colon right after a quoted key needs no space (`{"a":[1]`, `{"a":"b"`, JSON style), so the
+// value starts there too. `out` holds a quoted key as `""` by then. Outside a flow collection the colon needs its space.
+const JSON_KEY_COLON = /(^|\n|[[{,])[ \t]*(?:(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+)*""\n*[ \t]*:$/;
+const atNodeStart = (out, inFlow = false) => {
+  const bare = out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), '');
+  return NODE_START.test(bare) || (inFlow && JSON_KEY_COLON.test(bare));
+};
 // A key with a plain value (`key: text`): its deeper-indented lines continue that scalar, so a quote there is text.
 const PLAIN_VALUE = /^([ \t]*(?:[-?][ \t]+)*)[^\s:#\[{"'|>&!*-][^:]*:[ \t]+[^\s\[{"'|>&!*#]/;
 const lineIndent = line => line.match(/^[ \t]*/)[0].length;
 // `where` and the line of the opening quote are named in the refusal; none of the YAML text is.
 function structure(mapping, where = 'the mapping') {
   let out = '';
-  let depth = 0; // flow collections opened where a node starts (a bracket in plain text is not one)
+  // The flow collections open at this point, innermost last: `[` or `{` where a node starts (a bracket in plain text is not
+  // one). A closer ends the innermost one only if it is that one's own (`{a:[1]}`: the `]` is text, #7554).
+  const flow = [];
   let plain = null; // the key column of the plain scalar the lines below continue, or null
   const startOfLine = () => out.slice(out.lastIndexOf('\n') + 1);
   for (let i = 0; i < mapping.length; i++) {
@@ -61,25 +69,26 @@ function structure(mapping, where = 'the mapping') {
       const line = startOfLine();
       const value = PLAIN_VALUE.exec(line);
       // Inside a flow collection (`{`/`[` still open) a line is no plain `key: value` of the block structure.
-      if (depth > 0) plain = null;
+      if (flow.length > 0) plain = null;
       else if (value) plain = value[1].length;
       else if (line.trim() && !(plain !== null && lineIndent(line) > plain)) plain = null;
       out += c;
     } else if (c === '#' && (i === 0 || /\s/.test(mapping[i - 1]))) {
       while (i < mapping.length && mapping[i] !== '\n') i++;
       i--; // the newline itself is handled by the first branch, so the line state sees this line
-    } else if ((c === '[' || c === '{') && atNodeStart(out)) {
-      depth++;
+    } else if ((c === '[' || c === '{') && atNodeStart(out, flow.length > 0)) {
+      flow.push(c);
       out += c;
-    } else if ((c === ']' || c === '}') && depth > 0) {
-      depth--;
+    } else if ((c === ']' || c === '}') && flow[flow.length - 1] === (c === ']' ? '[' : '{')) {
+      flow.pop();
       out += c;
     } else if ((c === '|' || c === '>') && atNodeStart(out) && /^[+\-1-9]{0,2}[ \t]*(#[^\n]*)?(\r?\n|$)/.test(mapping.slice(i + 1))) {
       // A block scalar: its body (the lines indented deeper than the key) is text, not structure. Newlines are kept.
       // The parent's column: the key's for `- k: |`, the dash's for a bare `- |` (a body there is indented past the dash).
       const line = startOfLine();
       const prefix = line.replace(/^([ \t]*(?:[-?][ \t]+)*).*$/, '$1');
-      const key = /:/.test(line.slice(prefix.length)) ? prefix.length : prefix.search(/[-?][ \t]+$/) >= 0 ? prefix.search(/[-?][ \t]+$/) : lineIndent(line);
+      // A key's colon is followed by a space (`k: |`); a colon inside a tag (`- !local:tag |`) is not a key (#7554).
+      const key = /:[ \t]/.test(line.slice(prefix.length)) ? prefix.length : prefix.search(/[-?][ \t]+$/) >= 0 ? prefix.search(/[-?][ \t]+$/) : lineIndent(line);
       out += c;
       i = mapping.indexOf('\n', i);
       if (i === -1) break;
@@ -92,7 +101,7 @@ function structure(mapping, where = 'the mapping') {
         if (end === -1) break;
       }
       i--;
-    } else if ((c === '"' || c === "'") && atNodeStart(out) && !(plain !== null && /^[ \t]*$/.test(startOfLine()) && startOfLine().length > plain)) {
+    } else if ((c === '"' || c === "'") && atNodeStart(out, flow.length > 0) && !(plain !== null && /^[ \t]*$/.test(startOfLine()) && startOfLine().length > plain)) {
       const opened = mapping.slice(0, i).split('\n').length;
       let text = '';
       let closed = false;
@@ -389,7 +398,8 @@ test('#7554 gap 1: an unspaced colon opens nothing outside a flow collection', (
   // Block context: `"a":[1]` is not a quoted key with a flow value, so nothing is a flow collection and the quote below is
   // still plain-scalar text.
   accepts('    a: x\n      "q:[1]\n    b: y"');
-  accepts('    "k":[1\n    b: y');
+  // Were `[` an opener there, its depth would stay open and read the `"q` below as a string, hiding the merge key.
+  refuses('    "k":[1\n    a: x\n      "q\n    <<: *off\n    b: y\n      z"', /merge key/);
 });
 
 test('#7554 gap 2: a colon inside a tag is not the key of a sequence item with a block scalar', () => {
