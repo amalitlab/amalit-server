@@ -330,6 +330,19 @@ describe('the sentence the signer reads (acceptance 5)', () => {
     }
   });
 
+  // Named one by one, never taken from the code's own list, so a character missing there fails here (security seat AT0.14487.2.14, F4).
+  it.each([
+    ['U+2800 blank braille', '\u2800', '2800'], ['U+00A0 no-break space', '\u00a0', '00A0'], ['U+1D159 null notehead', '\u{1d159}', '1D159'],
+    ['U+FFFC object replacement', '\ufffc', 'FFFC'], ['U+13441 hieroglyph full blank', '\u{13441}', '13441'],
+    ['U+13442 hieroglyph half blank', '\u{13442}', '13442'], ['U+16FE4 Khitan filler', '\u{16fe4}', '16FE4'],
+  ])('%s draws nothing, so it is escaped alone, in a run, and in turn with ordinary spaces', (_, c, hex) => {
+    const quoted = (act: string) => render(act).slice(BEFORE.length);
+    expect(quoted(`a${c}b`)).toBe(`"a\\u{${hex}}b"`);
+    expect(quoted(`a${c.repeat(900)}b`)).toBe(`"a\\u{${hex} x900}b"`);
+    expect(quoted(`a${` ${c}`.repeat(3)} b`)).toBe(`"a${`\\u{0020}\\u{${hex}}`.repeat(3)}\\u{0020}b"`);
+    expect(readBack(render(`a${` ${c}`.repeat(900)} b`))).toBe(`a${` ${c}`.repeat(900)} b`);
+  });
+
   it('words no door would admit have no sentence at all, so nobody can sign them', () => {
     for (const act of [undefined, null, '', ' ', '*', [WORDS], { t: WORDS }, 7, 'a\u202eb', 'a\rb', 'a\u0000b', 'a'.repeat(2001), 'a\ud800']) {
       expect(() => render(act), JSON.stringify(act)?.slice(0, 40)).toThrow(GrantSummaryError);
