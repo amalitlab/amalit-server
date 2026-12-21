@@ -418,6 +418,11 @@ describe('GET /auth/email/verify — Option-C return_to (#804)', () => {
     const setCookie = res.headers.get('set-cookie');
     expect(setCookie).toMatch(/amalit_token=/);
     expect(setCookie).toMatch(/HttpOnly/i);
+    // #7679: the sign-in also expires the former name, so an older `hadron_token` cannot answer again.
+    const former = res.headers.getSetCookie().find((c) => c.startsWith('hadron_token='));
+    expect(former, 'the verify leg expires hadron_token').toBeDefined();
+    expect(former).toMatch(/^hadron_token=;/);
+    expect(former).toMatch(/Expires=Thu, 01 Jan 1970/);
 
     // The user was upserted by email, same as the portal flow.
     const user = await db.user.findUnique({ where: { email: 'optionc@example.test' } });

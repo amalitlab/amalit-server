@@ -50,6 +50,7 @@ import {
   findTextCitations,
   renumberedLoc,
   rewriteCorpusReferences,
+  rewriteWikilinkTargets,
   type ScannedField,
   foreignNodeUrn,
   NODE_URN_PREFIX,
@@ -1137,10 +1138,12 @@ function planRewrite(
   for (const field of SCANNED_FIELDS) {
     const before = n.fields[field];
     if (!before) continue;
-    const r = rewriteCorpusReferences(before, pattern, fromLoc, toLoc, accept, currentMemoryUrn);
-    if (r.count > 0) {
+    // #1618 slice 2: bare wikilink targets first (a bare target is never a URN), then the URNs.
+    const links = rewriteWikilinkTargets(before, fromLoc, toLoc);
+    const r = rewriteCorpusReferences(links.text, pattern, fromLoc, toLoc, accept, currentMemoryUrn);
+    if (r.count + links.count > 0) {
       patch[field] = r.text;
-      count += r.count;
+      count += r.count + links.count;
     }
   }
   return count === 0 ? null : { patch, count };
