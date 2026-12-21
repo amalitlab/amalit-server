@@ -194,7 +194,7 @@ describe('name resolution in an App context — App › Agent › organization, 
     // GraphQL argument name this message used to tell a CLI user to pass.
     // Without this the wording could regress and only the code would be pinned.
     expect(err.message).toMatch(/address one by id: /);
-    expect(err.message).not.toMatch(/appRef|orgId|scopeRef|hadron_|\(MCP\)|\(GraphQL\)/);
+    expect(err.message).not.toMatch(/appRef|orgId|scopeRef|(?:hadron|amalit)_|\(MCP\)|\(GraphQL\)/);
     // The ids are named in BOTH halves — the prose for a human, `candidates`
     // for the client that offers the choice.
     const candidates = err.extensions?.candidates as string[];
@@ -255,7 +255,7 @@ describe('order — the one thing only the customization operation consumes', ()
 });
 
 describe('#1173 — scopeExplain refusals state the condition too', () => {
-  const FOREIGN_VOCABULARY = /appRef|orgId|scopeRef|hadron_|\(MCP\)|\(GraphQL\)/;
+  const FOREIGN_VOCABULARY = /appRef|orgId|scopeRef|(?:hadron|amalit)_|\(MCP\)|\(GraphQL\)/;
 
   it('a name with no App context, and no selector at all, both name the condition', async () => {
     await expect(Q.scopeExplain({}, { name: 'marketing' }, ctx(reader.id))).rejects.toMatchObject({

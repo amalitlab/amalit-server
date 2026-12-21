@@ -122,7 +122,7 @@ describe.each(doors)('#5700 %s: structured args in a prompt', (_name, door) => {
 
   it('a top-level __proto__ argument is never a source of other names', async () => {
     const args = JSON.parse('{"__proto__":{"ghost":"from-proto"},"s":"str"}') as Args;
-    if (_name.startsWith('hadron_')) {
+    if (_name.startsWith('amalit_')) {
       // #5751: the MCP run tools refuse the key itself, after the read gate and before the render (gate ruling,
       // issuecomment-7346424529); the GraphQL doors, out of that issue's scope, drop it at the render.
       const loc = `tasks:t-${generateId()}`;

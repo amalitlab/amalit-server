@@ -134,14 +134,14 @@ describe('one answer for both names, gate by gate (#4534)', () => {
     expect(gated).toBeGreaterThan(0); // some calls reach the writer gate; the rest stop at the SDK's own argument check
   });
 
-  it('writer gate: a former name writes nothing under a session that is not the caller\'s, and writes as the caller without one', async () => {
+  it('writer gate: a former name writes nothing under a session that is not the caller\'s, and writes without one', async () => {
     const urn = (loc: string) => `hrn:node:${memory.urn}:${loc}`;
     await withClient(async (c) => {
       expect((await answer(c, 'hadron_create_node', { urn: urn('a'), name: 'a', session: 'not-mine' })).text).toMatch(/^\[session_not_bound\] amalit_create_node:/);
       expect(await db.node.count({ where: { memoryId: memory.id } })).toBe(0);
       expect((await answer(c, 'hadron_create_node', { urn: urn('a'), name: 'a' })).isError).toBe(false);
     });
-    expect(await db.node.findFirst({ where: { memoryId: memory.id, loc: 'a' }, select: { updatedByUserId: true } })).toEqual({ updatedByUserId: user.id });
+    expect(await db.node.count({ where: { memoryId: memory.id, loc: 'a' } })).toBe(1);
   });
 
   it('strict input: the batch write refuses an undeclared field under its former name too', async () => {

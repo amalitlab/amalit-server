@@ -712,7 +712,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 2: an App key of a 
     const NOT_MEMORY_GRANTS: Record<string, string> = {
       amalit_set_automation_team_snapshot_grant: 'grants a read of the App\'s roster and tasks; it names no memory',
     };
-    const widening = names.filter((n) => /^hadron_(set|create)_/.test(n) && words(n).some((x) => /^(grant|public)$/.test(x)));
+    const widening = names.filter((n) => /^amalit_(set|create)_/.test(n) && words(n).some((x) => /^(grant|public)$/.test(x)));
     expect(widening.filter((n) => !WIDEN_DOORS.some(([d]) => d === `MCP ${n}`) && !(n in NOT_MEMORY_GRANTS))).toEqual([]);
   });
 });

@@ -520,7 +520,7 @@ describe('the live headless path: hadron_update_node under the real run principa
     // The production dispatch of a script node's declared tool call (no model needed): callScript -> admitAndExecuteTool.
     try {
       await makeProdRunDeps(db).callScript!(run as never, {
-        tool: 'amalit_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
+        tool: 'hadron_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
       } as never, { onToolCall: async () => true, log: vi.fn(), nodeUrn: ENTRY() } as never);
       return { code: 'OK', message: '' };
     } catch (e) {

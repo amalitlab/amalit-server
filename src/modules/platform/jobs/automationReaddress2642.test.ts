@@ -138,7 +138,7 @@ for (const kind of ['SCHEDULE', 'WEBHOOK'] as Kind[]) describe(`#2642 ${kind}`, 
       expect(reason.summary).toContain(`“${NAME}”`);
       expect(reason.summary).toMatch(/edited or moved/);
       expect(reason.nextStep).toMatch(/adopt it again/);
-      expect(JSON.stringify(reason)).not.toMatch(/[0-9a-f]{16,}|hrn:|hadron_|AUTOMATION_/);
+      expect(JSON.stringify(reason)).not.toMatch(/[0-9a-f]{16,}|hrn:|(?:hadron|amalit)_|AUTOMATION_/);
       expect(JSON.stringify((await db.appRun.findUniqueOrThrow({ where: { id: r.row.id } })).failure)).toBe(before);
     });
     it('a run-readable caller who cannot list triggers gets the generic wording, same shape', async () => {

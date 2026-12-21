@@ -174,7 +174,7 @@ describe('#1173 — a refusal states the condition, never another surface\'s rem
   // #5188: the argument was renamed orgId → orgRef (#5166), so the guard grew
   // `orgRef`; `orgId` stays so a message drifting back to the old name is
   // still caught. The control test below pins every term.
-  const FOREIGN_VOCABULARY = /appRef|orgRef|orgId|scopeRef|hadron_|\(MCP\)|\(GraphQL\)/;
+  const FOREIGN_VOCABULARY = /appRef|orgRef|orgId|scopeRef|(?:hadron|amalit)_|\(MCP\)|\(GraphQL\)/;
 
   it('#5188 control: the vocabulary guard knows every current argument name, so a green not.toMatch is proof of absence', async () => {
     // A refusal message that DID say `orgRef` (or any other term) must be

@@ -77,7 +77,7 @@ const RUN_TOOL_FILES = [
   /^src\/modules\/core\/lib\/retrieval\/nodeWhere\.integration\.test\.ts$/, // a flow node's `data.tools`
 ];
 /** Lines elsewhere that name a run tool. */
-const RUN_TOOL_LINE = /\brun tool\b|resolveRunTools|runner's (?:own )?hadron_|runner `hadron_|\btool\.hadron_|script\.call\.tool|live headless path|toolByName|getRunTool/;
+const RUN_TOOL_LINE = /\brun tool\b|resolveRunTools|runner's (?:own )?hadron_|runner `hadron_|\btool\.hadron_|script\.call\.tool|live headless path|tools\.find\(\(t\) => t\.name|\btool: 'hadron_\w+', args: \{/;
 
 const SKIP_PATH = [
   /^prisma\/migrations\//,
