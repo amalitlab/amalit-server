@@ -15,7 +15,7 @@
  * Key lifecycle (Xylon #92967 accepted conditionally; Vera 6750118215 §2; Rico
  * #92969): random purpose-scoped 32-byte keys in `stamp_signing_keys`, stored
  * AES-256-GCM-wrapped with AAD `hadron:stamp-key:v1:<id>` — never derived from
- * `HADRON_ENCRYPTION_KEY` (retaining an old root would retain a key that decrypts
+ * `AMALIT_ENCRYPTION_KEY` (retaining an old root would retain a key that decrypts
  * everything; a stamp key retains only stamp power). Verification keys are retained
  * forever; rotating the root RE-WRAPS registry rows (`rewrapStampSigningKeys`),
  * never invalidates them, so no signature ever stops counting because of a key

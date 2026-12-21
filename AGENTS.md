@@ -121,7 +121,7 @@ dev, the test databases and the disposable E2E stacks run **single-role**: `holg
   deprecated.
 - Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test`. Parallel runs (the default) clone
   a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
-  template by hand. Serial mode (`HADRON_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
+  template by hand. Serial mode (`AMALIT_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.
 - **Never run a bare `prisma db push` / `pnpm db:push`**: it drops the pgvector HNSW index and fails on the generated
   `app_runs.duration_ms` column. Use `pnpm db:dev-setup` (additive sync) or `pnpm db:dev-reset` (wipe + reseed, the
   human runs it).
@@ -147,7 +147,7 @@ psql postgresql://holger@localhost:5432/hadron
 
 - A test that opens its own raw pg connection must read `process.env.DATABASE_URL` (the per-worker URL), not
   `TEST_DATABASE_URL`.
-- On a shared host cap the forks with `HADRON_TEST_MAX_WORKERS=<n>`.
+- On a shared host cap the forks with `AMALIT_TEST_MAX_WORKERS=<n>`.
 - More (prod snapshot restore, bootstrap token minting, backfills, legacy clone pruning):
   `docs/engineering/local-database-and-tests.md`.
 
