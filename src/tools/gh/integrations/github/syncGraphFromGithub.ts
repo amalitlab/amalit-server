@@ -1,3 +1,5 @@
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
 import { acquireSyncRunLock } from './syncRunLock.js';
 import { committedSyncReport, failedSyncReport, type SyncReportEntry } from './syncReport.js';
@@ -7,6 +9,7 @@ import { requireNodeHeadroom } from '../../../../modules/auth/lib/ownerLimits/no
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE, OwnerLimitReachedError } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
 import { GitSyncRefusalError, SYNC_REFUSAL_TEXT, syncFailureText } from './syncErrorText.js';
+import { ownerRepoOfSource } from './rootPages.js';
 import { stampEmbeddingObligation } from '../../../../modules/core/services/embedding/obligation.js';
 import { BOOT_PROMPT_NODE_TYPE, NOT_COMPILED_BOOT_PROMPT_WHERE, RETIRED_COMPILED_BOOT_PROMPT_NODE_TYPE, assertNoBootPromptRows, isBootPromptPartRole, isCompiledBootPrompt, isCompiledBootPromptRole } from '../../../../modules/platform/lib/bootPrompt.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -33,12 +36,12 @@ import {
   protectedDeletionFilter,
 } from '../../../../modules/core/lib/protectedLoc.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
+import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -56,9 +59,11 @@ import { validateGitBranch } from '../../lib/gitRef.js';
 import { withMirrorCheckoutLock } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { checkoutFailureText, isCheckoutFilesystemFailure } from './checkoutFailureText.js';
 import { lockMemoryStructures } from '../../../../modules/core/lib/memoryStructureLock.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCount, reconcilePendingEdgeCounts } from '../../../../modules/core/lib/pendingEdgePromotion.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
+import { ArchivePlanStaleError, archiveTombstone, discoverArchivePlan, validateArchivePlan } from '../../../../modules/core/lib/tombstoneArchive.js';
 import {
   buildNodeRevisionSnapshot,
   createNodeRevision,
@@ -68,8 +73,8 @@ import {
 } from '../../../../modules/core/lib/nodeRevisionSnapshot.js';
 
 function decryptToken(ciphertext: string): string {
-  const key = process.env.HADRON_ENCRYPTION_KEY;
-  if (!key) throw new Error('HADRON_ENCRYPTION_KEY env var is required');
+  const key = readRenamedEnv('ENCRYPTION_KEY');
+  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
   const keyBuf = Buffer.from(key, 'hex');
   const buf = Buffer.from(ciphertext, 'base64');
   const iv = buf.subarray(0, 12);
@@ -149,7 +154,7 @@ export interface SkippedInvalidInclude {
 
 /**
  * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
- * marker that tells the root-page capture trigger these are not deletions made in Hadron. SETS the marker, deletes,
+ * marker that tells the root-page capture trigger these are not deletions made in Amalit. SETS the marker, deletes,
  * then CLEARS it again, so the marker covers exactly this delete and nothing later in the sync's transaction (the
  * only node hard delete in that transaction today is this one; its other deletes touch pending edges).
  */
@@ -247,7 +252,7 @@ export function describeSyncOutcome(result: {
  */
 export class GitSyncUnreadableFileError extends GitSyncRefusalError {
   constructor(readonly files: ReadonlyArray<UnreadableFile>) {
-    const list = files.map((f) => JSON.stringify(f.file)).join(', ');
+    const list = files.map((f) => JSON.stringify(f.unsafe ? f.loc : f.file)).join(', ');
     super(
       `Git sync cannot read ${list}: the file could not be read or parsed (for example missing or invalid frontmatter, or malformed YAML). ` +
       `${files.length === 1 ? 'It holds an existing node' : 'They hold existing nodes'}, ` +
@@ -516,7 +521,7 @@ const syncGraphFromGithubAsSystem = async (
     // Mirror writes use this same checkout. Hold their lock through the read:
     // otherwise a writer can switch to the write branch between checkout and
     // loadGraphFromFs, even when the read branch was selected correctly.
-    const { graph: fsGraph, edges, skippedInvalidLoc, unreadable, rootNode, sources = [] } = await withMirrorCheckoutLock(graph.id, async () => {
+    const { graph: fsGraph, edges, skippedInvalidLoc, unreadable, refusedPrefixes, refusedSources, rootNode, sources = [] } = await withMirrorCheckoutLock(graph.id, async () => {
       try {
         await gitSync(cloneUrl, localPath, graph.readBranch ?? undefined);
         // Await the read so finally runs after its async success or failure.
@@ -679,6 +684,10 @@ const syncGraphFromGithubAsSystem = async (
         .map((n) => n.loc)
         .filter((l): l is string => typeof l === 'string' && !isProtected(l));
 
+      // #7067: a soft-deleted node keeps its loc. If one holds the root page's slug loc, it is moved out of the way below,
+      // so its deleted descendants' keys belong to the one set taken here.
+      const slugPlan = rootNode && !isProtected(rootNode.loc!) ? await discoverArchivePlan(tx, graph.id, rootNode.loc!) : null;
+
       // Declare the COMPLETE loc-key set before taking any of it. Incoming
       // nodes need ancestor keys for create/delete coordination; every edge
       // source and preflighted external endpoint needs its full path (strict
@@ -690,6 +699,7 @@ const syncGraphFromGithubAsSystem = async (
         ...readmeSources.flatMap(source => [source.node.loc!, source.node.loc! + ':README']
           .map(loc => ({ memoryId: graph.id, loc }))),
         ...(rootNode ? [{ memoryId: graph.id, loc: rootNode.loc! }, { memoryId: graph.id, loc: '' }] : []),
+        ...(slugPlan?.occupant?.deletedAt ? slugPlan.descendantLocs.map((loc) => ({ memoryId: graph.id, loc })) : []),
         ...writableLocs.flatMap((loc) =>
           ancestorLocs(loc).map((ancestor) => ({ memoryId: graph.id, loc: ancestor })),
         ),
@@ -708,6 +718,11 @@ const syncGraphFromGithubAsSystem = async (
         // all, so the cleanup below also never deletes at these locs.
         ...unreadable.flatMap((f) =>
           [...ancestorLocs(f.loc), f.loc].map((loc) => ({ memoryId: graph.id, loc })),
+        ),
+        // Unknown refused subtrees need the same fence as exact unreadable
+        // sources, so descendant authoring/moves cannot cross cleanup's view.
+        ...refusedPrefixes.flatMap((prefix) =>
+          [...ancestorLocs(prefix), prefix].map((loc) => ({ memoryId: graph.id, loc })),
         ),
       ]);
       // #1568: refuse before any write if an unreadable file sits on a live
@@ -749,6 +764,7 @@ const syncGraphFromGithubAsSystem = async (
       // #1228: operator-owned rollout prerequisites, judged before any Node
       // write. Never replace a legacy root via loc fallback or silently park
       // an API node at an invalid address. README owns the slug after repair.
+      let slugTombstone: { id: string; loc: string; memoryId: string } | null = null;
       if (rootNode) {
         if (memoryState.urn !== graph.urn) {
           throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeRenamed);
@@ -763,7 +779,9 @@ const syncGraphFromGithubAsSystem = async (
           where: { loc_memoryId: { loc: rootNode.loc!, memoryId: graph.id } },
         });
         if (occupant && occupant.id !== rootNode.id && occupant.ownerRepo !== ownerRepo) {
-          throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          // #7067: deleting the redundant node is one of the two repairs this text asks for, so a soft delete must do.
+          if (occupant.deletedAt === null || slugPlan === null) throw new GitSyncRefusalError(SYNC_REFUSAL_TEXT.readmeSlugOccupied);
+          slugTombstone = occupant;
         }
       }
 
@@ -875,6 +893,18 @@ const syncGraphFromGithubAsSystem = async (
         // duplicate-loc imports retain their existing loc-keyed semantics.
         readmeSourceRows.set(candidate.source, child.id);
         readmeSourceRows.set(parentSources[0].source, parent.id);
+      }
+      // #7067: free the slug loc, keeping the deleted node, its text and its edges (`<slug>__deleted-<id>`, the address every
+      // other door that reuses a deleted node's loc archives it at). Here, not at the check above: the archive is the
+      // sync's first row write, and every scan that takes node rows in id order comes before it, the prelock above when a
+      // file carries a role and the README candidates' scan when none does (#7075). The scan reads live rows only, so
+      // it sees the same rows whichever side of the archive it runs on.
+      if (slugTombstone && slugPlan) {
+        try { await validateArchivePlan(tx, slugPlan); } catch (err) {
+          if (err instanceof ArchivePlanStaleError) throw new EdgeEndpointPreflightStale('The root slug changed after preflight');
+          throw err;
+        }
+        await archiveTombstone(tx, slugTombstone, slugPlan);
       }
 
       // Locs of files refused for their role: nothing of theirs is written,
@@ -1555,8 +1585,8 @@ const syncGraphFromGithubAsSystem = async (
       // the whole-memory wildcard twice (@copilot, PR #1190) — `loc = '*'`
       // matches nothing, so the NOT excluded nothing and this cleanup deleted
       // the very rows the declaration exists to preserve.
-      const deletionFilter = protectedDeletionFilter(protectedLocs);
-      if (unprotectableSkips.length > 0) {
+      const deletionFilter = protectedDeletionFilter([...protectedLocs, ...refusedPrefixes.map(loc => ({ loc, live: true }))]);
+      if (unprotectableSkips.length > 0 || refusedPrefixes.includes('')) {
         // Fail CLOSED (@copilot's second remedy). At least one file was
         // skipped for an unusable path and names no row we can identify in
         // this memory — its old loc is what would identify it, and a file
@@ -1565,7 +1595,7 @@ const syncGraphFromGithubAsSystem = async (
         // so it does not run: pruning is deferrable, a hard delete is not.
         // The upserts above still applied, so content still syncs.
         console.warn(
-          `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} file(s) have a path that is not a valid loc and carry no id naming a row in this memory: ${unprotectableSkips.join(', ')}`,
+          `[syncGraphFromGithub] "${graphName}": destructive cleanup SUPPRESSED — ${unprotectableSkips.length} unaddressable file(s), root boundary refused=${refusedPrefixes.includes('')}`,
         );
       } else {
         // Protected and skipped rows are excluded from cleanup. Find and lock
@@ -1599,7 +1629,7 @@ const syncGraphFromGithubAsSystem = async (
         await assertNoBootPromptRows(tx, pruned.map((n) => n.id), 'import');
         if (memoryState.readBranch == null && !memoryState.readBranchCorrected && pruned.length > 0) {
           // #1566: old blank-read syncs could ingest the write branch and
-          // adopt Hadron-created nodes as repo-owned. Boot sync runs before an
+          // adopt Amalit-created nodes as repo-owned. Boot sync runs before an
           // operator can inspect them. On this memory's FIRST corrected sync,
           // an absent repo-owned row needs human review. Roll back the WHOLE
           // transaction (cor:int:010:01); the outer catch records the coded
@@ -1626,7 +1656,7 @@ const syncGraphFromGithubAsSystem = async (
             : 0);
           // #1606 — a pruned (hard-deleted) target takes its comment threads.
           await hardDeleteThreadsOfTargets(tx, pruned.map((n) => n.id));
-          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Hadron, so its
+          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Amalit, so its
           // hard deletes — a live row whose file the author removed from the repository, and a
           // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
           // not stamp memories.root_page_removed_at. The capture trigger in
@@ -1641,7 +1671,7 @@ const syncGraphFromGithubAsSystem = async (
       // A suppressed cleanup cannot prove that an old write-branch import is
       // absent. Keep the first-sync guard pending until a complete pass checks
       // it. An explicit Read branch is itself the operator's release action.
-      correctionCheckCompleted = memoryState.readBranch != null || unprotectableSkips.length === 0;
+      correctionCheckCompleted = memoryState.readBranch != null || (unprotectableSkips.length === 0 && refusedPrefixes.length === 0);
 
       // #1411 review (Andi) — a parked row is settled by its own file (which
       // deletes it from this map) or pruned by the cleanup above. One that
@@ -1672,7 +1702,7 @@ const syncGraphFromGithubAsSystem = async (
             const beforeTarget = edge.targetId === movedRoot.id ? oldLoc : edge.target.loc;
             // #4583: each edge keeps the spelling its loc carries, so twins do not land on one loc.
             // #2947: an AUTHORED loc is never rewritten, even one that equals the derivation.
-            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc);
+            const rekeyed = edge.locAuthored ? null : rekeyDerivedEdgeLoc(edge.loc, beforeSource, edge.name, beforeTarget, edge.source.loc, edge.target.loc, edge.type, edge.locAuthored);
             if (rekeyed !== null) {
               await tx.edge.update({ where: { id: edge.id }, data: { loc: rekeyed } });
             }
@@ -1723,6 +1753,7 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
+            type: edge.type,
           });
           const edgeCondition = edge.condition ?? null;
           const edgePriority = edge.priority ?? 0;
@@ -1740,6 +1771,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
+              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1774,10 +1806,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
+              ...(edge.type !== undefined ? { type: edge.type } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
+              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },
@@ -1818,6 +1852,7 @@ const syncGraphFromGithubAsSystem = async (
                 sourceLoc: pSrc.loc,
                 targetLoc: target.loc,
                 name: p.name,
+                type: p.type,
               });
               const promotedEdge = await tx.edge.upsert({
                 where: { loc_memoryId: { loc: pLoc, memoryId: pSrc.memoryId } },
@@ -1829,6 +1864,7 @@ const syncGraphFromGithubAsSystem = async (
                   loc: pLoc,
                   locAuthored: isAuthoredLoc(p.loc), // #2947: a loc the pending edge carried was supplied
                   name: p.name,
+                  type: p.type, // #721
                   description: p.description,
                   ...(p.data != null ? { data: p.data as Prisma.InputJsonValue } : {}),
                 },
@@ -1878,7 +1914,7 @@ const syncGraphFromGithubAsSystem = async (
           where: { id: graph.id },
           data: {
             lastSyncedAt: recordedAt, syncStatus: 'OK', syncError: null,
-            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length),
+            lastSyncReport: committedSyncReport(reportEntries, recordedAt, skippedInvalidLoc.length, refusedSources),
             ...(correctionCheckCompleted ? { readBranchCorrected: true } : {}),
           },
         });
@@ -1972,15 +2008,18 @@ const syncGraphFromGithubAsSystem = async (
       console.warn(`Sync of "${graph.name}" refused: the owner's nodes limit (OWNER_LIMIT_REACHED)`);
       return { error: error.message, errorCode: 'OWNER_LIMIT_REACHED' as const, ownerLimitError: error };
     }
+    // Keep the fixed checkout refusal and sanitized provider diagnostics.
+    const failureText = checkoutFailureText(error, syncFailureText(error));
     // Update sync status to ERROR
     await db.memory.update({
       where: { id: graph.id },
-      data: { syncStatus: 'ERROR', syncError: syncFailureText(error),
+      data: { syncStatus: 'ERROR', syncError: failureText,
         lastSyncReport: failedSyncReport(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError ? 'BAD_USER_INPUT' : 'SYNC_FAILED') },
     }).catch(() => {});
-    console.error(`Failed to sync memory "${graph.name}":`, error);
+    console.error(`Failed to sync memory "${graph.name}":`, isCheckoutFilesystemFailure(error)
+      ? mirrorFailureMetadata(error, 'tree', 'TREE_WRITE') : error);
     return {
-      error: syncFailureText(error), // #4731: no host or port from a driver or Prisma fault, in the row or the return
+      error: failureText,
       ...(error instanceof InvalidNodeNameError || error instanceof GitSyncUnreadableFileError
         ? { errorCode: 'BAD_USER_INPUT' as const }
         : error instanceof GitSyncEncryptedMemoryError ? { errorCode: ENCRYPTED_GIT_SYNC_UNAVAILABLE }
@@ -2000,7 +2039,7 @@ const syncGraphFromGithubAsSystem = async (
  */
 async function restoreReadRemote(localPath: string, source: string): Promise<void> {
   try {
-    if (!existsSync(join(localPath, '.git'))) return;
+    if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
     await execGit(['remote', 'set-url', 'origin', source], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
   } catch (error) {
     console.error(
@@ -2016,9 +2055,10 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
   // <branch>` on the other. The first version of this guard sat inside the
   // pull arm only, so a fresh clone bypassed it entirely (@copilot, PR #1247):
   // a guard in one branch of an if/else is narrower than the claim it makes.
+  confinedCheckoutPath(localPath, localPath);
   if (readBranch) validateGitBranch(readBranch, 'readBranch');
 
-  if (existsSync(join(localPath, '.git'))) {
+  if (checkoutPathExists(localPath, join(localPath, '.git'))) {
     // Update remote URL with fresh token before pulling
     await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
     // A mirror may have left HEAD on the write branch. With no configured
@@ -2029,7 +2069,7 @@ async function gitSync(cloneUrl: string, localPath: string, readBranch?: string)
     await checkoutReadBranch(localPath, branch);
     await execGit(['merge', '--ff-only', `origin/${branch}`], { cwd: localPath });
   } else {
-    mkdirSync(dirname(localPath), { recursive: true });
+    ensureCheckoutDirectory(dirname(localPath), dirname(localPath));
     const cloneArgs = ['clone'];
     if (readBranch) cloneArgs.push('--branch', readBranch);
     // `--` ends option parsing (#561). Without it a `source` beginning with `-`
@@ -2069,15 +2109,7 @@ async function checkoutReadBranch(localPath: string, branch: string): Promise<vo
   else await execGit(['checkout', '-b', branch, `origin/${branch}`], { cwd: localPath });
 }
 
-function extractOwnerRepo(gitUrl: string): string {
-  const sshMatch = gitUrl.match(/:([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (sshMatch) return sshMatch[1];
-
-  const httpsMatch = gitUrl.match(/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/);
-  if (httpsMatch) return httpsMatch[1];
-
-  return gitUrl;
-}
+const extractOwnerRepo = ownerRepoOfSource;
 
 /**
  * #1610: Git sync writes the repository's content, not the requester's, and

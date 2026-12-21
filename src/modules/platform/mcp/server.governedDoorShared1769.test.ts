@@ -9,7 +9,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * so no governed node could be written at all. Over the real Streamable HTTP
  * transport, because the shared-connection registry lives in that layer.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -19,10 +19,6 @@ import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../auth/middleware/auth.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
-
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 let server: Server;
 let baseUrl: string;
@@ -73,9 +69,9 @@ async function connection() {
   expect(init.status).toBe(200);
   const sid = init.headers.get('mcp-session-id')!;
   let id = 10;
-  return async (name: string, args: Record<string, unknown>, hadronSession?: string): Promise<string> => {
+  return async (name: string, args: Record<string, unknown>, amalitSession?: string): Promise<string> => {
     const res = await fetch(`${baseUrl}/mcp`, {
-      method: 'POST', headers: { ...h, 'mcp-session-id': sid, ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}) },
+      method: 'POST', headers: { ...h, 'mcp-session-id': sid, ...(amalitSession ? { 'x-hadron-session': amalitSession } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } }),
     });
     expect(res.status).toBe(200);

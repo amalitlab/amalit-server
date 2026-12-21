@@ -8,7 +8,7 @@
  */
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
@@ -17,14 +17,10 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { taskStallTick } from '../../jobs/taskStallEvaluator.js';
 import { evaluateStalls, isSerializationFailure, raiseStallAlarm, stallCandidates, STALL_EVENT_TYPE, STALL_RULES, STALL_WINDOW_DEFAULTS, wakeDueOwners } from './stall.js';
-import { ALARM_EVENT_TYPES } from './events.js';
+import { ALARM_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 import { loadAvailableForWork } from './availability.js';
 useTeamEventHorizonTimeout(); // #4316: this file waits on the horizon; its own 30 s timeout, not an import side effect.
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const M = resolvers.Mutation as any;
 const Q = settledTeamEventQueries(resolvers.Query, db) as any;
@@ -104,7 +100,7 @@ const assignedToAnne = (assignedAt: string, extra: TaskData = {}) =>
 const startedByAnne = (startedAt: string, extra: TaskData = {}) =>
   assignedToAnne('09:30', { status: 'started', startedAt: at(startedAt), ...extra });
 
-/** A Hadron call by `w` through its worker session at `t` (cor:agt:050:12). */
+/** An Amalit call by `w` through its worker session at `t` (cor:agt:050:12). */
 async function drive(w: { id: string }, t: string) {
   await db.session.create({
     data: { id: generateId(), appId: app.id, workerId: w.id, agentId, startedAt: at(t), updatedAt: at(t) },

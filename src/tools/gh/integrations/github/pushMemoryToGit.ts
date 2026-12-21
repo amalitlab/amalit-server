@@ -1,7 +1,9 @@
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
+import { preflightNodeFile } from './writeNodeToGit.js';
+import { refuseStagedCheckoutLinks } from './stagedCheckoutLinks.js';
+import { UnsafeCheckoutPathError, confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { createDecipheriv } from 'crypto';
-import { existsSync, mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join, dirname } from 'path';
-import { stringify } from 'yaml';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot, ProjectionPathError } from '../localFs/pathUnderGraphsRoot.js';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -17,13 +19,17 @@ import {
   nodeFilePath,
   orphanedLegacyPaths,
 } from './nodeFrontmatter.js';
-import { InvalidRootMemoryError, rootLocForMemory } from '../localFs/loadNodeFromFs.js';
+import {
+  GIT_ROOT_README_OWNED_BY_REPOSITORY, GIT_TWO_ROOT_PAGES, renderRootManifest, rootReadmeBelongsToRepository,
+  rootReadmeOwnedByRepositoryMessage, slugRootLoc, twoRootPagesMessage,
+} from './rootPages.js';
 import { removeLegacySidecar } from './legacySidecar.js';
 import { validateGitBranch } from '../../lib/gitRef.js';
 import { hasIncompleteMirrorMutation } from './mirrorFileMutation.js';
 import { withMirrorCheckoutLock, EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
 import { RESTORE_DEADLINE_MS } from './originRestoreDeadline.js';
 import { mirrorFailureMetadata } from './mirrorFailureMetadata.js';
+import { checkoutFailureText } from './checkoutFailureText.js';
 import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE, logEncryptedGitSyncRefusal } from './encryptedGitSync.js';
 
 function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
@@ -34,8 +40,8 @@ function memoryLocalPath(orgUrn: string, memoryUrn: string): string {
 export interface PushResult {
   nodeCount: number;
   error?: string;
-  /** R206: set when an encrypted memory refused the push, whatever key the caller holds. */
-  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE;
+  /** Set for a typed refusal: an encrypted memory, whatever key the caller holds (R206), two live root pages (#7067), or an API-made slug node beside the repository's own README.md (#7069). */
+  errorCode?: typeof ENCRYPTED_GIT_SYNC_UNAVAILABLE | typeof GIT_TWO_ROOT_PAGES | typeof GIT_ROOT_README_OWNED_BY_REPOSITORY;
 }
 
 const encryptedRefusal = (memoryId: string): PushResult => {
@@ -59,8 +65,12 @@ export async function pushMemoryToGit(
     return await withMirrorCheckoutLock(memoryId, () => pushMemoryToGitUnderLock(memoryId), { fenceEncryption: true });
   } catch (err) {
     if (err instanceof EncryptedMemoryFenceError) return encryptedRefusal(memoryId);
-    console.error('[pushMemoryToGit] Checkout lock failed:', err);
-    return { nodeCount: 0, error: `Git checkout lock failed: ${String(err)}` };
+    if (err instanceof UnsafeCheckoutPathError) {
+      console.error('[pushMemoryToGit] Checkout path refused', mirrorFailureMetadata(err, 'tree', 'TREE_WRITE'));
+      return { nodeCount: 0, error: 'Git checkout path refused' };
+    }
+    console.error('[pushMemoryToGit] Checkout lock failed', mirrorFailureMetadata(err, 'lock', 'LOCK_FAILED'));
+    return { nodeCount: 0, error: checkoutFailureText(err, `Git checkout lock failed: ${String(err)}`) };
   }
 }
 
@@ -125,6 +135,7 @@ async function pushMemoryToGitUnderLock(
   // (#2396). Restoration runs under the checkout lock; it never throws, so it
   // cannot mask the operation's own outcome.
   try {
+    confinedCheckoutPath(localPath, localPath);
     // 3. Clone or pull the repo, then check out the write branch. `prepareWriteBranch`
     // picks checkout/create from the branch's real local+remote existence — see
     // gitBranch.ts for why the old "pull --ff-only; on failure checkout -b" logic
@@ -144,7 +155,7 @@ async function pushMemoryToGitUnderLock(
 
       const cloneUrl = token ? toHttpsUrl(memory.source, token) : memory.source;
 
-      if (existsSync(join(localPath, '.git'))) {
+      if (checkoutPathExists(localPath, join(localPath, '.git'))) {
         if (token) {
           await execGit(['remote', 'set-url', 'origin', cloneUrl], { cwd: localPath });
         }
@@ -154,8 +165,15 @@ async function pushMemoryToGitUnderLock(
         // without a `.git` — `git clone` would then fail forever with
         // "destination path already exists and is not an empty directory".
         // Clearing it first makes the clone self-healing. (force ignores ENOENT.)
-        rmSync(localPath, { recursive: true, force: true });
-        mkdirSync(dirname(localPath), { recursive: true });
+        try {
+          removeCheckoutPath(localPath, localPath);
+        } catch (error) {
+          if (!(error instanceof UnsafeCheckoutPathError)) throw error;
+          // Preserve the entire refused tree. Repair requires a separate
+          // operator ownership/quiescence decision; this is not self-heal.
+          return { nodeCount: 0, error: 'Checkout needs operator repair after refused cleanup' };
+        }
+        ensureCheckoutDirectory(dirname(localPath), dirname(localPath));
         const cloneArgs = ['clone'];
         if (memory.readBranch) cloneArgs.push('--branch', memory.readBranch);
         // `--` ends option parsing (#561) — see the note in syncGraphFromGithub's
@@ -173,7 +191,7 @@ async function pushMemoryToGitUnderLock(
       }
       await prepareWriteBranch(localPath, branch, memory.readBranch ?? undefined);
     } catch (err) {
-      return { nodeCount: 0, error: `Git setup failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Git setup failed: ${(err as Error).message}`) };
     }
 
     // 4. Load all LIVE nodes with edges. A soft-deleted node is a tombstone, not
@@ -208,6 +226,28 @@ async function pushMemoryToGitUnderLock(
     const nodes = snapshot;
     const liveLocs = new Set(nodes.map(node => node.loc));
 
+    // Refuse the complete target/delete set before the first byte is changed.
+    for (const node of nodes) preflightNodeFile(localPath, node.loc, memory.urn);
+    confinedCheckoutPath(localPath, join(localPath, 'README.md'));
+
+    // #7067: a live legacy root and a live node at the slug loc share README.md. Refuse the WHOLE push, judged on the
+    // snapshot the files are rendered from and before any of them is written: the mutation answers only a Boolean, so a
+    // push that left one of the two out would read as a full one.
+    const rootLoc = slugRootLoc(memory.urn);
+    const legacyRoot = nodes.find(node => node.loc === '');
+    const slugNode = nodes.find(node => node.loc === rootLoc);
+    if (legacyRoot && slugNode) {
+      return { nodeCount: 0, error: twoRootPagesMessage(legacyRoot.id, slugNode), errorCode: GIT_TWO_ROOT_PAGES };
+    }
+    // #7069: the repository's own root page wins the slug over a node made through the API (cor:int:010:01). Same whole-push
+    // refusal, same reason: a push that left the node out would read as a full one.
+    if (slugNode) {
+      const owned = await rootReadmeBelongsToRepository(db, localPath, memoryId, { ...memory, source: memory.source }, slugNode);
+      if (owned) {
+        return { nodeCount: 0, error: rootReadmeOwnedByRepositoryMessage(slugNode.id, owned.path), errorCode: GIT_ROOT_README_OWNED_BY_REPOSITORY };
+      }
+    }
+
     // 5. Write each node as a self-contained frontmatter markdown file. A node
     // — leaf or parent — is `<...loc>.md` (children live in the sibling
     // `<seg>/` folder); edges are inline in `nodes:`, no sidecar.
@@ -240,12 +280,11 @@ async function pushMemoryToGitUnderLock(
         authoredByTask: node.authoredByTask,
         authoredByRevision: node.authoredByRevision,
       }, node.outgoingEdges);
-      preserveUnmanagedFrontmatter(frontmatter, mdPath);
+      preserveUnmanagedFrontmatter(frontmatter, mdPath, localPath);
 
       const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
       const body = node.content ?? '';
-      mkdirSync(dirname(mdPath), { recursive: true });
-      writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');
+      writeCheckoutFile(localPath, mdPath, `---\n${fmYaml}\n---\n\n${body}\n`);
 
       // Remove leftover old-format files (parent README + sidecar dir) so a
       // migrating repo reshapes cleanly and no stale sidecar masks the inline
@@ -254,8 +293,8 @@ async function pushMemoryToGitUnderLock(
       if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
         const legacy = orphanedLegacyPaths(localPath, node.loc);
         // The same-memory LIVE snapshot is authoritative; stale/id-less parent READMEs must not roll back rows on sync (#3507).
-        if (!liveLocs.has(node.loc + ':README')) rmSync(legacy.readme, { force: true });
-        removeLegacySidecar(legacy.sidecar);
+        if (!liveLocs.has(node.loc + ':README')) removeCheckoutFile(localPath, legacy.readme);
+        removeLegacySidecar(legacy.sidecar, localPath);
       }
     }
 
@@ -265,11 +304,7 @@ async function pushMemoryToGitUnderLock(
     // or not, is not a root page; without one the manifest carries the memory's
     // identity. A compound slug has no slug loc (its root is an open spec
     // question), so only the empty-loc root can stand in for it.
-    let rootLoc: string | undefined;
-    try { rootLoc = rootLocForMemory(memory.urn); } catch (err) {
-      if (!(err instanceof InvalidRootMemoryError)) throw err;
-    }
-    const hasRootNode = nodes.some((n) => n.loc === '' || n.loc === rootLoc);
+    const hasRootNode = legacyRoot !== undefined || slugNode !== undefined;
     // #5204 / cor:int:010:01 (Decided, answer A): a deleted root page's README.md is removed
     // like any other deleted node's file, and the repository has no front page until a new one
     // is written. While the root page survives only as a soft-deleted tombstone, step 6 writes
@@ -284,7 +319,7 @@ async function pushMemoryToGitUnderLock(
     // it must outlast the tombstone row the check above reads. `memories.root_page_removed_at`
     // (kept by the triggers in prisma/git-mirror-obligation-invariants.sql) remembers the
     // deletion past the row: set when the node at the slug loc is soft- or hard-deleted in
-    // Hadron, kept when the tombstone is later purged, cleared when a live node lands at the
+    // Amalit, kept when the tombstone is later purged, cleared when a live node lands at the
     // slug loc again. While it is set, step 6 writes no manifest, for the same re-publication
     // reason as the tombstone leg. It is NOT set by the sync's own repo-wins cleanup — that is
     // a repository-side removal (scope guard 2), which behaves exactly as on main. No backfill:
@@ -299,20 +334,15 @@ async function pushMemoryToGitUnderLock(
     })) !== null;
     if (!rootPageTombstoned && rootPageRemovedAt == null) {
       const rootPath = join(localPath, 'README.md');
-      if (!existsSync(rootPath)) {
-        const rootFm = stringify({
-          urn: memory.urn,
-          name: memory.name,
-          description: memory.shortDescription ?? memory.description ?? '',
-          tags: memory.tags,
-        }, { lineWidth: 0 }).trim();
-        writeFileSync(rootPath, `---\n${rootFm}\n---\n\n# ${memory.name}\n\n${memory.description ?? ''}\n`, 'utf-8');
+      if (!checkoutPathExists(localPath, rootPath)) {
+        writeCheckoutFile(localPath, rootPath, renderRootManifest(memory));
       }
     }
 
     // 7. Commit and push
     try {
       await execGit(['add', '-A'], { cwd: localPath });
+      await refuseStagedCheckoutLinks(localPath);
       const { stdout } = await execGit(['status', '--porcelain'], { cwd: localPath });
       if (!stdout.trim()) {
         // #2308: a clean tree is not "nothing to publish" (see withMirrorCheckout):
@@ -331,7 +361,7 @@ async function pushMemoryToGitUnderLock(
         };
 
         await execGit([
-          'commit', '-m', `Push ${nodes.length} nodes from Hadron\n\n[hadron-server pushMemoryToGit]`,
+          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[hadron-server pushMemoryToGit]`,
         ], { cwd: localPath, env: gitEnv });
       }
 
@@ -356,7 +386,7 @@ async function pushMemoryToGitUnderLock(
 
       return { nodeCount: nodes.length };
     } catch (err) {
-      return { nodeCount: 0, error: `Commit/push failed: ${(err as Error).message}` };
+      return { nodeCount: 0, error: checkoutFailureText(err, `Commit/push failed: ${(err as Error).message}`) };
     }
   } finally {
     await restoreRemote(localPath, memory.source);
@@ -373,7 +403,7 @@ async function pushMemoryToGitUnderLock(
  */
 async function restoreRemote(localPath: string, originalUrl: string): Promise<void> {
   try {
-    if (!existsSync(join(localPath, '.git'))) return;
+    if (!checkoutPathExists(localPath, join(localPath, '.git'))) return;
     await execGit(['remote', 'set-url', 'origin', originalUrl], { cwd: localPath, timeout: RESTORE_DEADLINE_MS });
   } catch (err) {
     console.error(
@@ -384,8 +414,8 @@ async function restoreRemote(localPath: string, originalUrl: string): Promise<vo
 }
 
 function decryptToken(ciphertext: string): string {
-  const key = process.env.HADRON_ENCRYPTION_KEY;
-  if (!key) throw new Error('HADRON_ENCRYPTION_KEY env var is required');
+  const key = readRenamedEnv('ENCRYPTION_KEY');
+  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
   const keyBuf = Buffer.from(key, 'hex');
   const buf = Buffer.from(ciphertext, 'base64');
   const iv = buf.subarray(0, 12);

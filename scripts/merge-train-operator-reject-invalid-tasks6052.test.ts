@@ -7,13 +7,13 @@
  * comment, then `task start` and `task hand-back --code refused` (an assignee cannot cancel, and a hand-back is refused
  * on a pending task, cor:agt:050:29). Everything else is left alone. Dry run unless `--apply`.
  *
- * Every test drives the script through its injected runner; the fake answers `gh` and `hadron` from a small world and
+ * Every test drives the script through its injected runner; the fake answers `gh` and `amalit` from a small world and
  * records every call, so a write that should not happen is visible.
  */
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as reject from './merge-train-operator-reject-invalid-tasks.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const COMMENT_URL = `https://github.com/${REPO}/pull/5999#issuecomment-1`;
 
@@ -24,6 +24,8 @@ interface World {
   prs: Record<number, { state: string; head: string } | null>;
   /** per PR number: the handles of the tasks that carry it, or null when the list fails */
   carriers: Record<number, string[] | null>;
+  /** when set, `task list --ref` answers only for PR URLs under this owner (tasks recorded before the org rename, #7273) */
+  refOwner?: string;
   /** per build handle: the readiness answer, or null when the call fails */
   readiness: Record<string, unknown>;
 }
@@ -45,28 +47,29 @@ function fake(w: World) {
   const run = (cmd: string, args: string[]): string => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
-    if (cmd === 'hadron' && a === 'team task mine --json') return JSON.stringify(w.mine);
+    if (cmd === 'amalit' && a === 'team task mine --json') return JSON.stringify(w.mine);
     if (cmd === 'gh' && args[0] === 'api') {
       const n = Number(/pulls\/(\d+)$/.exec(args[1])?.[1]);
       const p = w.prs[n];
       if (!p) throw new Error('gh: Not Found (HTTP 404)');
       return JSON.stringify(p);
     }
-    if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
+    if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'list') {
       const n = Number(/pull\/(\d+)$/.exec(args[4])?.[1]);
       const c = w.carriers[n];
-      if (!c) throw new Error('hadron: list failed');
+      if (!c) throw new Error('amalit: list failed');
+      if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `app: hrn:app:x (from the App context)\n[]`;
       // the CLI prints a note line before the JSON; the script must skip it
-      return `app: hrn:app:x (from the App context)\n${JSON.stringify(c.map((handle) => ({ handle })))}`;
+      return `app: hrn:app:x (from the App context)\n${JSON.stringify(c.map((handle) => ({ id: `id-${handle}`, handle })))}`;
     }
-    if (cmd === 'hadron' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
+    if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
       const r = w.readiness[args[3]];
-      if (r === undefined || r === null) throw new Error('hadron: readiness failed');
+      if (r === undefined || r === null) throw new Error('amalit: readiness failed');
       return JSON.stringify(r);
     }
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'comment') return `${COMMENT_URL}\n`;
-    if (cmd === 'hadron' && a.startsWith('team task start ')) return '✓ started\n';
-    if (cmd === 'hadron' && a.startsWith('team task hand-back ')) return '✓ handed back\n';
+    if (cmd === 'amalit' && a.startsWith('team task start ')) return '✓ started\n';
+    if (cmd === 'amalit' && a.startsWith('team task hand-back ')) return '✓ handed back\n';
     throw new Error(`unexpected call: ${cmd} ${a}`);
   };
   const writes = () => calls.filter(([cmd, ...args]) => WRITES.has(cmd === 'gh' ? args.slice(0, 2).join(' ') : args.slice(0, 3).join(' ')));
@@ -93,8 +96,8 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
     const w = writes();
     expect(w.map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
       'gh pr comment 5999',
-      'hadron team task start AT0.7.3.1',
-      'hadron team task hand-back AT0.7.3.1',
+      'amalit team task start AT0.7.3.1',
+      'amalit team task hand-back AT0.7.3.1',
     ]);
     const [comment, , handBack] = w;
     expect(comment).toEqual(expect.arrayContaining(['-R', REPO, '--body']));
@@ -137,6 +140,14 @@ describe('#6052 reject-invalid-tasks: every other answer leaves the task', () =>
   }
 });
 
+describe('#7273 reject-invalid-tasks: the old owner', () => {
+  it('a build task recorded under hadron-memory is found for an amalitlab repo, so the false readiness rejects', () => {
+    // Under a lookup that names only the given owner, no build task is found and the task is left.
+    const r = go(world({ refOwner: 'hadron-memory' }), false);
+    expect(r.lines.some((l) => l.startsWith('would reject #5999'))).toBe(true);
+  });
+});
+
 describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
   it('reads only PENDING tasks titled "Merge hadron-server#<n>"', () => {
     const mine: Task[] = [
@@ -145,7 +156,7 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
       { handle: 'AT0.3.1', title: 'Merge hadron-portal#12', status: 'PENDING' },
     ];
     const { calls, lines, result } = go(world({ mine }), true);
-    expect(calls).toEqual([['hadron', 'team', 'task', 'mine', '--json']]);
+    expect(calls).toEqual([['amalit', 'team', 'task', 'mine', '--json']]);
     expect(lines).toEqual(['no unstarted merge tasks']);
     expect(result).toEqual({ checked: 0, rejected: 0 });
   });
@@ -167,7 +178,7 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
 
   it('asks readiness at the PR head', () => {
     const { calls } = go(world(), false);
-    expect(calls.find((c) => c[2] === 'pr')).toEqual(['hadron', 'team', 'pr', 'readiness', 'AT0.7', '--head', HEAD, '--json']);
+    expect(calls.find((c) => c[2] === 'pr')).toEqual(['amalit', 'team', 'pr', 'readiness', 'AT0.7', '--head', HEAD, '--json']);
   });
 
   it('two tasks: one rejected, one left, each judged on its own PR', () => {
@@ -182,7 +193,7 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
     });
     const { writes, lines, result } = go(w, true);
     expect(writes().map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
-      'gh pr comment 5999', 'hadron team task start AT0.7.3.1', 'hadron team task hand-back AT0.7.3.1',
+      'gh pr comment 5999', 'amalit team task start AT0.7.3.1', 'amalit team task hand-back AT0.7.3.1',
     ]);
     expect(lines).toContain('leave   #6001 AT0.9.2.1: readiness true');
     expect(lines.at(-1)).toBe('2 unstarted checked, 1 rejected');

@@ -52,15 +52,35 @@ async function ask(door: Door, ref: string, readable: string): Promise<string> {
     return `thrown ${(e as Error).name}: ${(e as Error).message}`;
   }
 }
-/** Four shapes, so a read, a fault and a concealment can never pass for one another: a refusal, an error, a served node, a miss. */
-const outcomeOf = (text: string): Outcome => {
+/**
+ * What a concealed address looks like on each door, spelled out (#7035): a miss is only a miss when the door answers with ITS miss
+ * shape for this address, so an MCP tool error, a GraphQL error or any unrecognised text can never pass for a concealment.
+ */
+const missShape = (door: Door, ref: string, text: string): boolean => {
+  if (door === 'mcpBatch') return text.includes(JSON.stringify(`Unavailable (denied or not found):\n  - ${ref}`).slice(1, -1)) && !text.includes('marker6509');
+  if (door === 'gqlBatch') return text.includes(`"unavailable":[${JSON.stringify(ref)}]`) && !text.includes('"errors"') && !text.includes('marker6509');
+  if (door === 'gqlNode') return text === '{"data":{"node":null}}';
+  return text === JSON.stringify('Memory not found.');
+};
+/**
+ * Four shapes, so a read, a fault and a concealment can never pass for one another: a refusal, an error, a served node, a miss.
+ * A `read` is the claimant's OWN node id in the answer (`servedId`), never just a marker string; a miss is the door's own miss shape;
+ * anything else is `error`.
+ */
+const outcomeOf = (door: Door, ref: string, text: string, servedId?: string): Outcome => {
   if (AMBIGUOUS.test(text)) return 'refused';
   if (/^thrown |"errors":/.test(text)) return 'error';
-  return text.includes('marker6509') ? 'read' : 'unavailable';
+  if (servedId && text.includes(servedId)) return 'read';
+  return missShape(door, ref, text) ? 'unavailable' : 'error';
 };
 
 /** `except`: doors whose answer is settled by something other than the claimant predicate (read ADMISSION, not ambiguity). */
-interface Scenario { addr: string; expected: Outcome; names: string[]; except?: Partial<Record<Door, Outcome>> }
+interface Scenario {
+  addr: string; expected: Outcome; names: string[]; except?: Partial<Record<Door, Outcome>>;
+  /** The id a served answer must carry (the claimant node the caller reads), and the foreign claimant's names it must not carry. */
+  served?: string; foreign?: string[];
+}
+const outcome = (door: Door, s: Scenario, text: string) => outcomeOf(door, s.addr, text, s.served);
 const want = (s: Scenario, door: Door): Outcome => s.except?.[door] ?? s.expected;
 const scenarios = new Map<string, Scenario>();
 let readableUrn: string;
@@ -119,7 +139,10 @@ beforeEach(async () => {
         id: `a6509-${key}-${i}`, urn: `${addr}:docs`, entityType: 'NODE' as const, entityId: n.id, reason: 'RENAME' as const,
       })),
     });
-    scenarios.set(`node ${key}`, { addr: `hrn:node:${addr}:docs`, expected, except: opts.except, names: [foreign.id, foreign.urn, x.id, x.urn, fnode.id, xnode.id] });
+    scenarios.set(`node ${key}`, {
+      addr: `hrn:node:${addr}:docs`, expected, except: opts.except, names: [foreign.id, foreign.urn, x.id, x.urn, fnode.id, xnode.id],
+      served: xnode.id, foreign: [foreign.id, foreign.urn, fnode.id],
+    });
   };
   await nodeCase('whole', 'refused', (x) => activeGrant({ memory: x.id }).then(() => undefined));
   await nodeCase('branch-contains-node', 'refused', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined));
@@ -131,46 +154,57 @@ beforeEach(async () => {
   await nodeCase('branch-sibling-prefix', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false, { target: 'docs2' });
   // A moved node with ONE claimant is not ambiguous: it is read through, or concealed, by the single read's own gate.
   await nodeCase('moved-whole', 'read', (x) => activeGrant({ memory: x.id }).then(() => undefined), false, { single: true });
-  // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:) and MCP hadron_get_nodes serve a
-  // moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) and GraphQL nodeBatch (not a branch
-  // surface, #5412) answer as a miss. Pinned as they are today; reported, not changed here.
+  // Read ADMISSION by a branch is not uniform and is not what #6509 decides: GraphQL node(ref:), GraphQL nodeBatch (#7037) and MCP
+  // hadron_get_nodes serve a moved node inside the branch; MCP hadron_get_node (old address in an unreadable memory) answers as a miss.
+  // Pinned as it is today; reported, not changed here.
   await nodeCase('moved-branch-inside', 'read', (x) => activeGrant({ memory: x.id, branch: 'docs' }).then(() => undefined), false,
-    { single: true, except: { mcpNode: 'unavailable', gqlBatch: 'unavailable' } });
+    { single: true, except: { mcpNode: 'unavailable' } });
   await nodeCase('moved-branch-outside', 'unavailable', (x) => activeGrant({ memory: x.id, branch: 'other' }).then(() => undefined), false, { single: true });
 });
 
 describe('#6509: one claimant predicate on every door', () => {
+  /** Ask first, judge after: every request has answered before the first assertion, so a failure cannot leave one running into the next reset (#7035). */
+  const answersOf = (door: Door) => Promise.all([...scenarios].map(async ([name, s]) => ({ name, s, text: await ask(door, s.addr, readableUrn) })));
+
   for (const door of DOORS) {
     it(`${door}: refuses when a claimant counts as read, conceals when none does`, async () => {
       const got: Record<string, Outcome> = {};
       const expected: Record<string, Outcome> = {};
-      await Promise.all([...scenarios].map(async ([name, s]) => {
-        got[name] = outcomeOf(await ask(door, s.addr, readableUrn));
+      for (const { name, s, text } of await answersOf(door)) {
+        got[name] = outcome(door, s, text);
         expected[name] = want(s, door);
-      }));
+      }
       expect(got).toEqual(expected);
     });
 
     it(`${door}: a refusal names no claimant, and a concealed address is byte-identical to a never-existing one`, async () => {
       const missing = await ask(door, `hrn:node:${MISSING}`, readableUrn);
-      expect(outcomeOf(missing), 'the never-existing address is a clean miss, not a fault').toBe('unavailable');
-      await Promise.all([...scenarios].map(async ([name, s]) => {
-        const text = await ask(door, s.addr, readableUrn);
-        // A node the caller is served legitimately names itself; a refusal or a miss names no claimant.
-        if (want(s, door) !== 'read') for (const n of s.names) expect(text, name).not.toContain(n);
+      expect(outcomeOf(door, `hrn:node:${MISSING}`, missing), 'the never-existing address is a clean miss, not a fault').toBe('unavailable');
+      for (const { name, s, text } of await answersOf(door)) {
+        if (want(s, door) === 'read') {
+          // Served: the claimant's own node, and nothing of the foreign claimant.
+          expect(s.served, name).toBeDefined();
+          expect(text, name).toContain(s.served!);
+          for (const n of s.foreign ?? []) expect(text, name).not.toContain(n);
+        } else {
+          // A refusal or a miss names no claimant.
+          for (const n of s.names) expect(text, name).not.toContain(n);
+        }
         if (want(s, door) === 'unavailable') {
           expect(text.replaceAll(s.addr, 'REF'), name).toBe(missing.replaceAll(`hrn:node:${MISSING}`, 'REF'));
         }
-      }));
+      }
     });
   }
 
   it('the doors agree: the same caller and refs answer the same on all four', async () => {
-    await Promise.all([...scenarios].map(async ([name, s]) => {
-      if (s.except) return; // admission differs by door there (see the scenario's note); the predicate cases all agree
-      const outcomes = await Promise.all(DOORS.map(async (d) => outcomeOf(await ask(d, s.addr, readableUrn))));
+    const answers = await Promise.all([...scenarios].map(async ([name, s]) => ({
+      name, s, outcomes: await Promise.all(DOORS.map(async (d) => outcome(d, s, await ask(d, s.addr, readableUrn)))),
+    })));
+    for (const { name, s, outcomes } of answers) {
+      if (s.except) continue; // admission differs by door there (see the scenario's note); the predicate cases all agree
       expect({ name, outcomes }, name).toEqual({ name, outcomes: DOORS.map(() => s.expected) });
-    }));
+    }
   });
 
   it('positive control: the readable ref alone is served by both batch doors, so the refusal pin is not vacuous', async () => {
@@ -181,10 +215,10 @@ describe('#6509: one claimant predicate on every door', () => {
 
   it('a refusal returns nothing of the rest of the batch', async () => {
     for (const door of ['mcpBatch', 'gqlBatch'] as const) {
-      await Promise.all([...scenarios].map(async ([name, s]) => {
-        if (s.expected !== 'refused') return;
-        expect(await ask(door, s.addr, readableUrn), `${door} ${name}`).not.toContain(readableId);
-      }));
+      for (const { name, s, text } of await answersOf(door)) {
+        if (s.expected !== 'refused') continue;
+        expect(text, `${door} ${name}`).not.toContain(readableId);
+      }
     }
   });
 
@@ -196,5 +230,59 @@ describe('#6509: one claimant predicate on every door', () => {
     const judged = keyCtx();
     await Q.nodeBatch({}, { refs: [scenarios.get('memory unreadable')!.addr] }, judged);
     expect(judged.branchScopeCache).toBeDefined();
+  });
+});
+
+/**
+ * #7302: the off-shape-is-error rule of `outcomeOf` / `missShape`, pinned on synthetic texts (no door is asked). A text that is
+ * not a door's own miss shape must classify as `error`, never `unavailable`; otherwise a fault would pass for a concealment.
+ * Mutants each case kills (all three were applied by hand and shown red):
+ *   M1 the fallthrough at the end of `outcomeOf` answers `unavailable` instead of `error`: the four per-door cases turn red;
+ *   M2 `missShape` accepts anything for mcpBatch or gqlNode: the MCP tool-error and GraphQL error-with-miss cases of those doors;
+ *   M3 the `!text.includes('"errors"')` exclusion dropped from gqlBatch's `missShape`: the direct `missShape` case.
+ */
+describe('#7302: an off-shape text classifies as error on every door', () => {
+  const REF = 'hrn:node:off6509:shape:docs';
+  const mcpMiss = JSON.stringify(`Unavailable (denied or not found):\n  - ${REF}`);
+  const gqlBatchMiss = `"data":{"nodeBatch":{"nodes":[],"unavailable":[${JSON.stringify(REF)}]}}`;
+  /** One synthetic MCP tool-error text and one GraphQL error-with-miss text per door. */
+  const offShape: Record<Door, Record<string, string>> = {
+    mcpBatch: {
+      'MCP tool-error text': JSON.stringify('Error: hadron_get_nodes failed: internal fault'),
+      'GraphQL error-with-miss text': `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`,
+    },
+    mcpNode: {
+      'MCP tool-error text': JSON.stringify('Error: hadron_get_node failed: internal fault'),
+      'GraphQL error-with-miss text': `{"data":{"node":null},"errors":[{"message":"boom"}]}`,
+    },
+    gqlBatch: {
+      'MCP tool-error text': JSON.stringify('Error: nodeBatch failed: internal fault'),
+      'GraphQL error-with-miss text': `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`,
+    },
+    gqlNode: {
+      'MCP tool-error text': JSON.stringify('Error: node failed: internal fault'),
+      'GraphQL error-with-miss text': `{"data":{"node":null},"errors":[{"message":"boom"}]}`,
+    },
+  };
+
+  for (const door of DOORS) {
+    it(`${door}: MCP tool-error and GraphQL error-with-miss texts are error, not unavailable`, () => {
+      for (const [label, text] of Object.entries(offShape[door])) {
+        expect(outcomeOf(door, REF, text), `${door}: ${label}`).toBe('error');
+      }
+    });
+  }
+
+  it('control: each door\'s own miss shape is still unavailable, so the error pins are not vacuous', () => {
+    expect(outcomeOf('mcpBatch', REF, mcpMiss)).toBe('unavailable');
+    expect(outcomeOf('gqlBatch', REF, `{${gqlBatchMiss}}`)).toBe('unavailable');
+    expect(outcomeOf('gqlNode', REF, '{"data":{"node":null}}')).toBe('unavailable');
+    expect(outcomeOf('mcpNode', REF, JSON.stringify('Memory not found.'))).toBe('unavailable');
+  });
+
+  it('missShape alone refuses an error-bearing or marker-bearing miss on the batch doors (the exclusions are not leaned on from outcomeOf)', () => {
+    expect(missShape('gqlBatch', REF, `{${gqlBatchMiss},"errors":[{"message":"boom"}]}`)).toBe(false);
+    expect(missShape('gqlBatch', REF, `{${gqlBatchMiss},"x":"marker6509"}`)).toBe(false);
+    expect(missShape('mcpBatch', REF, `${mcpMiss} marker6509`)).toBe(false);
   });
 });

@@ -183,18 +183,34 @@ const POLL_MS = 50;
  */
 async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   try {
+    // #6697: a waiter's blocker may hold no xid or snapshot of its own, so the backends that block a listed one are
+    // listed too. `application_name` is `t<run pid> w<slot> <test file>` (perWorkerDb); `blocked_by` is
+    // pg_blocking_pids; the times say how long the transaction has been open and idle.
     const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
-      SELECT pid, datname, state, wait_event_type, wait_event,
-             backend_xid::text AS backend_xid, backend_xmin::text AS backend_xmin,
-             to_char(now() - xact_start, 'HH24:MI:SS.MS') AS xact_age,
-             left(regexp_replace(query, '\s+', ' ', 'g'), 200) AS query
-        FROM pg_stat_activity
-       WHERE pid <> pg_backend_pid() AND xact_start IS NOT NULL
-         AND (backend_xid IS NOT NULL OR backend_xmin IS NOT NULL)
-       ORDER BY xact_start ASC LIMIT 10`;
+      SELECT a.pid, a.datname, a.application_name, a.state, a.wait_event_type, a.wait_event,
+             a.backend_xid::text AS backend_xid, a.backend_xmin::text AS backend_xmin,
+             to_char(now() - a.xact_start, 'HH24:MI:SS.MS') AS xact_age,
+             a.backend_start, a.xact_start, a.state_change,
+             pg_blocking_pids(a.pid) AS blocked_by,
+             left(regexp_replace(a.query, '\s+', ' ', 'g'), 200) AS query
+        FROM pg_stat_activity a
+       WHERE a.pid <> pg_backend_pid() AND a.xact_start IS NOT NULL
+         AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL
+              OR a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w))
+       ORDER BY a.xact_start ASC LIMIT 10`;
     return rows.length ? JSON.stringify(rows) : 'none visible in pg_stat_activity';
   } catch (error) {
     return `holder lookup failed: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+/** #6697: who is refused: the run (vitest main pid), the test's database, its session and its `application_name`. */
+async function describeFailingSession(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
+  try {
+    const [row] = await db.$queryRaw<Array<Record<string, unknown>>>`
+      SELECT current_database() AS database, pg_backend_pid() AS pid, current_setting('application_name') AS application_name`;
+    return JSON.stringify({ run: process.env.AMALIT_TEST_RUN_ID ?? null, ...row });
+  } catch (error) {
+    return JSON.stringify({ run: process.env.AMALIT_TEST_RUN_ID ?? null, lookup: `failed: ${error instanceof Error ? error.message : String(error)}` });
   }
 }
 export async function settleTeamEventHorizon(
@@ -212,7 +228,7 @@ export async function settleTeamEventHorizon(
     await new Promise(resolve => setTimeout(resolve, POLL_MS));
   }
   throw new Error(
-    `team event horizon: an older transaction stayed open for ${Math.round(budgetMs / 1000)} seconds; holders: ${await describeHorizonHolders(db)}`,
+    `team event horizon: an older transaction stayed open for ${Math.round(budgetMs / 1000)} seconds; holders: ${await describeHorizonHolders(db)}; failing: ${await describeFailingSession(db)}`,
   );
 }
 /** Preserve the real resolvers/gates; only wait before positive forward-read fixture assertions. */

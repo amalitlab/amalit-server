@@ -20,11 +20,12 @@ import { appKeyCaller } from '../../platform/lib/appKeyScopes/scopes.js';
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
-import { reasonEnum, tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
+import { reasonEnum } from '../lib/tickers/reasonViews.js';
+import { tickerFieldResolvers, tickerMutations, tickerQueries } from '../api/graphql/schema/resolvers.ticker.js';
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../api/graphql/schema/resolvers.agentTickerTemplate.js';
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../api/graphql/schema/resolvers.agentTickerSubscription.js';
 import { deliverySettingsMutations, deliverySettingsQueries } from '../api/graphql/schema/resolvers.deliverySettings.js';
@@ -36,7 +37,7 @@ import { validateSessionBinding } from '../../platform/lib/requestSessionBinding
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
 

@@ -40,9 +40,6 @@ vi.mock('../../../lib/grants/readGrant.js', async (importOriginal) => {
     },
   };
 });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 

@@ -142,15 +142,14 @@ describe('#6642 a worker free only as a family the task does not allow', () => {
     await claudeUnavailable();
     const task = { requirements: { familyIn: ['claude'] } };
     const p = await preview([task]), distinct = await preview([task], true);
-    // The whole answers as they are today, the preview's list and the single create's included, which differ. #6640 (open)
-    // makes both say FAMILY_UNAVAILABLE; its change updates the two `reasons` below.
+    // The whole answers: the preview and the single create list the same reason (#6640).
     const item = { position: 1, named: false, pick: null, failureReason: 'NOBODY_FREE',
-      candidates: [{ workerId: x!.id, name: 'Xavier', eligible: false, reasons: [], takenByPosition: null }] };
+      candidates: [{ workerId: x!.id, name: 'Xavier', eligible: false, reasons: ['FAMILY_UNAVAILABLE'], takenByPosition: null }] };
     expect([p.items, p.refusal]).toEqual([[item], null]);
     expect([distinct.items, distinct.refusal]).toEqual([[item], { position: 1, reason: 'NOBODY_FREE' }]);
     expect((await refusal(batch([task], true))).extensions).toMatchObject({ code: 'TASK_MATCH_FAILED', position: 1, reason: 'NOBODY_FREE' });
     const single = await create(task), [inBatch] = await batch([task]);
-    expect([single.assigneeWorkerId, single.matchFailedReason, single.matchSkipped]).toEqual([null, 'NOBODY_FREE', [{ workerId: x!.id, name: 'Xavier', reasons: ['NO_LONGER_FREE'] }]]);
+    expect([single.assigneeWorkerId, single.matchFailedReason, single.matchSkipped]).toEqual([null, 'NOBODY_FREE', [{ workerId: x!.id, name: 'Xavier', reasons: ['FAMILY_UNAVAILABLE'] }]]);
     expect([inBatch.assigneeWorkerId, inBatch.matchFailedReason, inBatch.matchSkipped ?? null]).toEqual([null, 'NOBODY_FREE', null]); // a batch answers no list
   });
 });

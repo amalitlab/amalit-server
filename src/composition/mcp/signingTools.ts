@@ -7,13 +7,13 @@
  */
 import { z } from 'zod';
 import { signingSurfacePolicy } from '../../modules/auth/lib/signing/surface.js';
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldResolvers, signingMutations, signingQueries } from '../../modules/core/api/graphql/schema/resolvers.signing.js';
 import { commentErrorText } from './commentTools.js';
-import { refusalResult } from './toolError.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 
 const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }] });
 

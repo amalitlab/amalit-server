@@ -24,9 +24,8 @@ import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { RUN_CLIENT_PREFIX } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deploymentSchema } from '../../../../../composition/api/graphql/schema/deploymentSchema.js';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 let direct: ApolloServer<Context>;
@@ -61,7 +60,7 @@ const issue = async (userId: string): Promise<string> => ((await resolvers.Mutat
 const requestCount = () => db.grantSigningRequest.count();
 
 beforeEach(async () => {
-  process.env.HADRON_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
   process.env.SECRET_ROOT_KEY = '22'.repeat(32);
   await cleanDb(db); await upsertPlatformActions(db);
   const user = async () => (await db.user.create({ data: { email: `${generateId()}@4544.test` } })).id;

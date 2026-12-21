@@ -11,9 +11,6 @@ import { computeApprovalHash } from '../../../../core/lib/approvalHash.js';
 import { loadOfferedMemberRoles } from '../../../lib/memberRoles.js';
 import { lockAppInstallation, listUnfilteredAppInstallations, readInstallBootPrompt } from '../../../lib/appInstallations.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 const M = resolvers.Mutation as any;
 let user: { id: string },
   org: { id: string },

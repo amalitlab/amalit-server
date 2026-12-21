@@ -6,10 +6,10 @@ import { createDbAppWithKey } from '../test/appWithKey.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { loadFlowNode } from '../lib/runner/loadFlowNode.js';
 import { makeProdRunDeps } from '../jobs/appRunDeps.js';
-import { hadronStoreFile } from '../lib/runner/tools/storeTools.js';
+import { amalitStoreFile } from '../lib/runner/tools/storeTools.js';
 import { putObject } from '../../core/integrations/objectstore/index.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
-import { hadronReadNode, hadronCreateNode } from '../lib/runner/tools/nodeTools.js';
+import { amalitReadNode, amalitCreateNode } from '../lib/runner/tools/nodeTools.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { canReadMemory, canWriteToMemory, getMemoryAccess } from '../../core/mcp/access-control.js';
 import { getPrincipalAppMemoryAccess } from '../lib/auth/appIdFold.js';
@@ -21,7 +21,6 @@ import type { RunToolContext } from '../lib/runner/tools/types.js';
 import { testRunAgentId } from '../test/runAgent.js';
 import { activeMemoryReadGrant, activeMemoryWriteGrant } from '../test/appGrants5404.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../../core/integrations/objectstore/index.js', () => ({ putObject: vi.fn(), deleteObject: vi.fn() }));
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -77,9 +76,9 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
   it.each(['read', 'write'] as const)('refuses item-only %s reads exactly as no item', async kind => {
     const m = f[kind];
     expect(await getAccessibleMemoryIds(ctx(f.user.id), m.id, { excludeAppDerived: true })).toEqual([]);
-    const withItem = await rejection(hadronReadNode.execute(backed, { urn: urn(m) }));
+    const withItem = await rejection(amalitReadNode.execute(backed, { urn: urn(m) }));
     await db.agentMemoryItem.delete({ where: { agentId_memoryId: { agentId: f.agent.id, memoryId: m.id } } });
-    const without = await rejection(hadronReadNode.execute(backed, { urn: urn(m) }));
+    const without = await rejection(amalitReadNode.execute(backed, { urn: urn(m) }));
     expect(without).toMatchObject({ message: expect.stringContaining('not readable') });
     expect(withItem).toEqual(without);
   });
@@ -98,9 +97,9 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
   });
   it('refuses item-only writes exactly as no item without creating a node', async () => {
     const args = { urn: urn(f.write, 'docs:new'), name: 'new' };
-    const withItem = await rejection(hadronCreateNode.execute(backed, args));
+    const withItem = await rejection(amalitCreateNode.execute(backed, args));
     await db.agentMemoryItem.delete({ where: { agentId_memoryId: { agentId: f.agent.id, memoryId: f.write.id } } });
-    const without = await rejection(hadronCreateNode.execute(backed, args));
+    const without = await rejection(amalitCreateNode.execute(backed, args));
     expect(without).not.toBeNull(); expect(withItem).toEqual(without);
     expect(await db.node.count({ where: { memoryId: f.write.id, loc: 'docs:new' } })).toBe(0);
   });
@@ -117,15 +116,15 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
   }, 20000);
   it('independent READER plus read-write item reads but cannot write', async () => {
     await db.orgMember.create({ data: { userId: f.user.id, organizationId: f.org.id, role: 'READER' } });
-    expect(await hadronReadNode.execute(backed, { urn: urn(f.write) })).toMatchObject({ content: 'secret write' });
+    expect(await amalitReadNode.execute(backed, { urn: urn(f.write) })).toMatchObject({ content: 'secret write' });
     expect((await getPrincipalAppMemoryAccess(db, backed.principal)).get(f.write.id)).toBe('READ_ONLY');
     expect(await canWriteToMemory(db, backed.principal, f.write.id)).toBe(false);
-    expect(await rejection(hadronCreateNode.execute(backed, { urn: urn(f.write, 'docs:no'), name: 'no' }))).not.toBeNull();
+    expect(await rejection(amalitCreateNode.execute(backed, { urn: urn(f.write, 'docs:no'), name: 'no' }))).not.toBeNull();
   });
   it('independent CONTRIBUTOR plus read-write item keeps read and write', async () => {
     await db.orgMember.create({ data: { userId: f.user.id, organizationId: f.org.id, role: 'CONTRIBUTOR' } });
-    expect(await hadronReadNode.execute(backed, { urn: urn(f.write) })).toMatchObject({ content: 'secret write' });
-    expect(await hadronCreateNode.execute(backed, { urn: urn(f.write, 'docs:allowed'), name: 'allowed' })).toMatchObject({ created: true });
+    expect(await amalitReadNode.execute(backed, { urn: urn(f.write) })).toMatchObject({ content: 'secret write' });
+    expect(await amalitCreateNode.execute(backed, { urn: urn(f.write, 'docs:allowed'), name: 'allowed' })).toMatchObject({ created: true });
   });
   it('read item caps an independently writable user to read', async () => {
     await db.orgMember.create({ data: { userId: f.user.id, organizationId: f.org.id, role: 'CONTRIBUTOR' } });
@@ -133,7 +132,7 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
     expect(await canWriteToMemory(db, backed.principal, f.read.id)).toBe(false);
   });
   it('PUBLIC item is independently readable but stays read-only for a non-org user', async () => {
-    expect(await hadronReadNode.execute(backed, { urn: urn(f.publicMemory) })).toMatchObject({ content: 'secret public' });
+    expect(await amalitReadNode.execute(backed, { urn: urn(f.publicMemory) })).toMatchObject({ content: 'secret public' });
     expect((await getPrincipalAppMemoryAccess(db, backed.principal)).get(f.publicMemory.id)).toBe('READ_ONLY');
     expect(await canWriteToMemory(db, backed.principal, f.publicMemory.id)).toBe(false);
   });
@@ -217,7 +216,7 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
     await db.orgMember.create({ data: { userId: f.user.id, organizationId: f.org.id, role: 'READER' } });
     const run = await db.appRun.create({ data: { id: generateId(), organizationId: f.org.id, appId: f.app.id, agentId: await testRunAgentId(db, f.org.id, f.app.id), userId: f.user.id, triggerKind: 'SCHEDULE', triggerId: f.schedule.id, entryNodeUrn: f.run.entryNodeUrn } });
     const tool = { ...backed, run, principal: { db, ...runAuthContext(run) } as Context };
-    const answer = () => hadronReadNode.execute(tool, { urn: urn(f.granted) }).then((r) => JSON.stringify(r), (e) => `ERR ${(e as Error).message}`);
+    const answer = () => amalitReadNode.execute(tool, { urn: urn(f.granted) }).then((r) => JSON.stringify(r), (e) => `ERR ${(e as Error).message}`);
     const without = await answer();
     await activeMemoryReadGrant(f.app.id, f.granted.id, { issuerUserId: f.admin.id });
     expect(await answer()).toBe(without);
@@ -227,7 +226,7 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
   it('a signed memory.write grant is unchanged at an unlinked node destination (#5404, replaces the App write grant)', async () => {
     // Userless grant authority is a separate path and must not be removed by the user ceiling.
     await activeMemoryWriteGrant(f.app.id, f.granted.id, { issuerUserId: f.admin.id, prefix: 'docs' });
-    expect(await hadronCreateNode.execute(f.tool, { urn: urn(f.granted, 'docs:granted'), name: 'granted' })).toMatchObject({ created: true });
+    expect(await amalitCreateNode.execute(f.tool, { urn: urn(f.granted, 'docs:granted'), name: 'granted' })).toMatchObject({ created: true });
   });
 
   it('ownership ceiling equals the independent-user read oracle for non-personal memory', async () => {
@@ -243,7 +242,7 @@ describe('#3280 independent user ceiling on item-folded run reach', () => {
   });
   it('item-only user-backed file write is refused before object storage', async () => {
     vi.mocked(putObject).mockClear();
-    expect(await rejection(hadronStoreFile.execute(backed, { urn: urn(f.write, 'docs:file'), filename: 'report.txt', content: 'no upload' }))).not.toBeNull();
+    expect(await rejection(amalitStoreFile.execute(backed, { urn: urn(f.write, 'docs:file'), filename: 'report.txt', content: 'no upload' }))).not.toBeNull();
     expect(putObject).not.toHaveBeenCalled();
   });
   it('user-backed output refuses an item-only destination with a readable PUBLIC flow', async () => {

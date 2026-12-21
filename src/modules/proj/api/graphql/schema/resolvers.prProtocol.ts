@@ -6,23 +6,23 @@
  * writes. Reads hold the graph shared and the contributing task rows shared for one coherent answer.
  */
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
-import { recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { workerHasRole } from '../../../../team/lib/agentTasks/workerRole.js';
+import { workerHasRole } from '../../../lib/agentTasks/workerRole.js';
 import { isLeadWorker } from '../../../lib/agentTasks/leads.js';
-import type { AppRolePurpose } from '../../../../team/lib/agentTasks/appRoleLists.js';
-import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
-import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../lib/agentTasks/prProtocol.js';
-import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../lib/agentTasks/references.js';
-import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint } from '../../../lib/agentTasks/properties.js';
+import type { AppRolePurpose } from '../../../lib/agentTasks/appRoleLists.js';
+import { appendTaskEvent, eventActor } from '../../../../platform/lib/agentTasks/events.js';
+import { PR_EVENT_TYPES, REVIEW_VERDICTS, type ReviewVerdict, type PrProtocolEvent } from '../../../../platform/lib/agentTasks/prProtocol.js';
+import { normalizeTaskReferences, storedTaskReferences, TaskReferenceError } from '../../../../platform/lib/agentTasks/references.js';
+import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint } from '../../../../platform/lib/agentTasks/properties.js';
 import { lockTaskGraph } from '../../../lib/agentTasks/blockers.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
-import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
-import type { PublicTickAction } from '../../../../team/lib/tickers/tickActions.js';
+import { resolveActionAnswer } from '../../../../platform/lib/needsCalls.js';
+import type { ActionAnswer } from '../../../../platform/needs.js';
 import type { StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 
 const RECEIPT_IF_UNBINDABLE = 'post the verdict as a signed PR receipt at the exact head, which is then the record.';
@@ -196,7 +196,10 @@ async function record(tx: Prisma.TransactionClient, c: Context, task: TaskRow, e
  * action answer, so this delegates to the shared producer instead of keeping a node-by-node reading.
  * No Agent means no register answer (never the Team Agent for a person; #3448 gate clarification 76106).
  */
-async function action(ctx: Context, appId: string, code: string): Promise<PublicTickAction> {
+/** An action answer as a PR protocol answer carries it: the code and its state, and the task only when it is mapped. */
+type ActionView = Pick<ActionAnswer, 'code' | 'state'> & { taskLoc?: string; taskUrn?: string };
+
+async function action(ctx: Context, appId: string, code: string): Promise<ActionView> {
   const answer = await resolveActionAnswer(ctx, appId, code, currentActor().agentId);
   return { code: answer.code, state: answer.state, ...(answer.taskLoc ? { taskLoc: answer.taskLoc } : {}), ...(answer.taskUrn ? { taskUrn: answer.taskUrn } : {}) };
 }

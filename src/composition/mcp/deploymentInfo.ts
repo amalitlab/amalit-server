@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
 
 /**
@@ -11,7 +12,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  */
 
 /**
- * Hadron MCP server version — single source of truth for the MCP-
+ * Amalit MCP server version — single source of truth for the MCP-
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface
@@ -147,7 +148,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `teamAttentionSwitchoverPreview` and the `confirmTeamAttentionSwitchover`
 // mutation are gone, and with them the `hadron_team_attention*` MCP tools
 // (already wire-disabled by #3082). A router still polling must move to the
-// wake path (`dueWakes` / the CLI's `hadron team wakes`); the explicit
+// wake path (`dueWakes` / the CLI's `amalit team wakes`); the explicit
 // `markOwnTeamChatRead` mark and every wake/mark/resume rule it shared a module
 // with are unchanged.
 //
@@ -592,7 +593,84 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // reading one row, and throws `NoAiConfigAvailableError` where the old reads answered null; the two writers create
 // and update separately where `updateAgentAIConfig` did either. `clearAgentAIConfig` (cor:dmo:050:13), the
 // `updateApp` AI arguments and the Agent/App AI fields are unchanged. No migration.
-export const HADRON_SERVER_VERSION = '0.98.0';
+// 0.99.0 — ADDITIVE (migration; behaviour) (#6366, Holger QGD A, 2026-12-13): a task whose assignee's host lapsed or was removed is HELD (never
+// reassigned) and its owner chain gets ONE alarm per episode, `alarm.host-lapsed`, naming the host; when the host registers again the platform
+// starts the worker again. A valid `alarm:<event-type>` ticker reason. Table: `host_lapsed_episodes`. No existing field, type or code changes.
+// 0.100.0 — ANSWER CHANGE (GraphQL; migration) (#6560, cor:aut:040, QJR = A, QLG = C): where passkey signing and
+// registration are both on, `createUserApiKey`, `deleteUser`, and every grant of an organization's OWNER role (`addOrgMember` and
+// `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER) no longer act in the call. A person gets
+// PASSKEY_CONFIRMATION_REQUIRED with `requestId` and `ceremonyUrl` (a `/confirmations/<id>` server page, completed with their own
+// passkey, which shows a new key or an invitation's slug once); a person with no registered passkey gets PASSKEY_REGISTRATION_REQUIRED;
+// a worker session, App key, run or impersonation gets PASSKEY_CONFIRMATION_REQUIRED with no request. With either switch off, and for
+// the OAuth `/token` exchange, nothing changes. No MCP tool performs these acts. Table: `act_confirmation_requests`.
+// 0.101.0 — BEHAVIOR CHANGE (#6562, cor:dmo:060:22 R3): `Mutation.attachMemoryToApp` refuses a memory of class `app` with
+// `UNSUPPORTED_MEMORY_CLASS` (`memoryClass: app`), as it already refused `system`, judged after MEMORY_NOT_FOUND and before the App. An App's
+// own app memories are already in its scope, and an attachment gives no access. A call that used to succeed now fails; a link written
+// before this stays and `detachMemoryFromApp` still removes it. No SDL shape change, no migration.
+// 0.102.0 — ADDITIVE (MCP) (#7217, cor:api:120:04, cor:api:090:04): `hadron_find_nodes` takes an optional `offset` (truncated,
+// floored at 0, at most 2147483647 (the GraphQL Int bound; larger is refused)) and passes `FindNodesResult.hasMore` on as a note after a page from the
+// search: `[has_more]` (more results follow; the offset to send next) when true, `[has_more_unknown]` (the search does not
+// say: vector, hybrid, any minScore, passages) when null, none when false. The next offset is the offset sent plus the
+// page size used after the clamp. Pages that end for a stated reason (no_vector_index, stopped_early,
+// embedding_unavailable, empty_vector_query, a scope with no readable memory) are unchanged. No SDL change, no migration.
+// 0.103.0 — ADDITIVE (GraphQL and MCP) (#5961, cor:api:020:01; Holger's QCE answer B): `ServerInfo.commit` and a `commit:` line
+// on `hadron_server_info`, the 40-hex SHA the image was built from (the `AMALIT_COMMIT_SHA` build argument), for a signed-in
+// caller (a person or a key) only; anonymous, unset or malformed answers null (MCP: `none`). Identifies a build, never a feature:
+// test capability tokens, not the commit. No migration.
+// 0.104.0 — BEHAVIOUR (#3464 Q2, Holger's ruling B): `Agent.appCount` counts
+// usable installs only: installed, licensed and live. The field, its type and who may read it are unchanged; the number
+// can now be smaller than the list of Apps, which keeps installs that are not usable.
+// Newly left out: a foreign organization's or user's direct install without a live licence, an uninstalled App and
+// a deleted organization's App.
+// 0.105.0 — ADDITIVE (GraphQL and MCP) and a BEHAVIOR CHANGE (#7040, cor:dmo:060:16, cor:agt:110:02): `UpdateNodesInput` and
+// `hadron_update_nodes` take `authoredWith`, ONE claim for the whole batch, as `updateNode` takes it for one node. It is judged once, before
+// any node is read (a dry run too): a claim naming a task the worker does not list refuses the whole call under every
+// TASK_USED_ENFORCEMENT, and so does a call with no claim under `refuse`. Each node then carries the claim as `updateNode` does: a
+// node whose role rule names the claimed task is written and stamped TASK, any other governed node is SKIPPED, and the claim is
+// recorded as `updatedUsing` on every node it reaches, an UNCHANGED one included. Before, a batch could pass no claim, so a worker
+// was warned on every call. No migration.
+// 0.106.0 — BEHAVIOR CHANGE (hadron-cli#4001): `recordPiiAccess` no longer refuses a GAP row whose `gapLastAt` is more than 5 minutes ahead of the
+// database clock (a fast host clock; the host dropped the refused row, so the record lost the fact that accesses were missed). The row is stored with
+// `gapLastAt` lowered to the database's time, and `gapFirstAt` lowered with it when it would lie after. The count and the other refusals (a count outside
+// 1 to 1,000,000, a missing time, a first time after the last as sent) are unchanged. No SDL shape change, no migration.
+// 0.107.0 — ADDITIVE (GraphQL) (#6915, cor:api:010:02): `mergeUsersPreview.entitlements` also lists the two collisions the merge
+// resolves by keeping the target's row that it left out, both with rule `target-wins`: `app-security-reviewer` (resourceId the App;
+// listed to whoever manages the App, only while both accounts are still eligible reviewers) and `app-memory-link` (resourceId the
+// memory, the new nullable `MergeEntitlementOutcome.appId` the App; listed under `App.attachedMemories`' gates). `appId` is null on
+// every other kind. The preview's credential counts, passkey blocker and alarm count now share their predicates with the merge.
+// No migration, no MCP change.
+// 0.108.0 — BREAKING (behaviour; the SDL and MCP change in descriptions only) (#5452, Holger 2026-11-28 "By default, the search should only include `info`",
+// cor:api:090:02): an unqualified `findNodes` and `hadron_find_nodes` (`appNodes` applies no node-type default and is unchanged) (no `nodeType`, `nodeTypes` or `allNodeTypes`) includes ONLY `info` nodes, in every mode;
+// `record`, `task`, `parent`, `system`, `chat-message` and every free-form type are reached by naming them. Unchanged: an explicit `nodeType` / `nodeTypes`, `allNodeTypes`,
+// an ask for instructions (`isRunnable: true`, or a role in an instruction family: every type but chat-message), the memory-class SYSTEM default, access, deleted rows and
+// comments. `findObjects` applies no node-type default (it is scoped by `objectType`), so it now also returns `system` and `chat-message` objects. The task matcher names no
+// node type. No migration.
+// 0.109.0 — BEHAVIOR CHANGE (GraphQL) (#7258, cor:dmo:060:08): `updateMemoryShareRole` takes `role` optionally. Left out (or null), the stored
+// role is kept, as a left-out `endsAt` keeps the end time, so an end-time-only change cannot overwrite a role another write set in between. A call
+// with neither `role` nor `endsAt` is refused BAD_USER_INPUT and nothing is written (`endsAt: null` counts as given). Authorization and the
+// not-found answer are unchanged. Required to optional argument, so not a breaking SDL change. No migration.
+// 0.110.0 — ADDITIVE (GraphQL) (#6849, cor:acl:070:01, cor:urn:010:01): `AppSecurityReviewer.urn` and `PiiAccessActor.urn` (a person `hrn:user:<handle>`, a worker
+// `hrn:worker:<root>:<app-slug>:<worker-slug>` built on the slug; null when the account or worker no longer exists, the handle cannot form a URN, the App's URN cannot be
+// composed, or the record is read after the App was deleted or uninstalled; never null because of who reads), and `PiiAccessRecord.reviewers` (a REVIEWERS_CHANGE row's set as
+// `PiiAccessReviewer { id, name, urn, erased }` in the order of `reviewerUserIds`, which stays; the name follows cor:acl:070:01 and is the handle where the reader may not see it;
+// null on every other kind, empty when the new set names nobody). Who may read the record and the reviewers is unchanged. No migration, no MCP change.
+// 0.111.0 — ANSWER CHANGE (GraphQL and MCP) (#7269, cor:aut:040, QRC = A): at the five passkey-confirmed doors of 0.100.0 (`createUserApiKey`,
+// `deleteUser`, `addOrgMember` and `updateOrgMember` with role OWNER, `createUserInvitation` with memberRole OWNER), a caller that can never
+// confirm (a worker session, App key, run or impersonated session) is no longer refused PASSKEY_CONFIRMATION_REQUIRED with no request: it gets
+// PASSKEY_CONFIRMATION_UNAVAILABLE with `extensions.reason` from the closed set IMPERSONATION, RUN, WORKER_SESSION, APP_KEY (one reason, judged in
+// that order, so a run of an App is RUN). The message is fixed and names no reason. Over MCP the coded refusal text prints `reason: <value>` after
+// the code. A person acting as themselves (REQUIRED with a request), a person with no passkey (REGISTRATION_REQUIRED), the cooling-off answer,
+// a caller with no user id and none of the four kinds (it keeps REQUIRED with no request; a run or an App key with no user id is one of the four), and both switches off are unchanged. `createUserApiKey` still refuses an impersonated session FORBIDDEN, before the gate.
+// No migration, no SDL shape change (descriptions only).
+// 0.112.0 — ADDITIVE (GraphQL) (#7322, cor:api:120:02): `sessionsPage` and `usageEventsPage` take `sort`, with the enums, rules and
+// field sets of `sessions` and `usageEvents` (#603). Left out, null or empty keeps newest first; `total`, `hasMore`, the filters and
+// the read gates are unchanged. No migration, no MCP change.
+// 0.113.0 — BREAKING (GraphQL behaviour, no SDL shape change) (hadron-internal#117, cor:api:140:00): `startImpersonation`,
+// `revokeAgentSubscription`, `ensureAppMember`, `removeAppMember` and `heldWorkers` take a user as an id, handle or
+// `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
+// target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
+// 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.114.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
@@ -673,6 +751,34 @@ export interface DeploymentInfo {
   /** On-only rollout disclosure; missing never means a grant to sign. */
   signing?: true;
   passkeyRegistration?: true;
+}
+
+/** #5961: a full git commit SHA, the only shape `buildCommit` ever returns. */
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+/**
+ * #5961 (cor:api:020:01) — the commit the running image was built from, or null when the build recorded none (a local
+ * checkout, a test run) or recorded anything but 40 lowercase hex: a short SHA, padding, upper case or any other text
+ * is never echoed, so a misconfigured build argument cannot put arbitrary text on the surface. The value comes from the
+ * `AMALIT_COMMIT_SHA` build argument, which the Dockerfile keeps in the image environment; nothing else is a source.
+ * It is trusted deployment metadata: this function checks only its shape, never where it came from, so whoever sets
+ * the build argument (or the process environment) decides which SHA is reported.
+ *
+ * It is NOT part of {@link getDeploymentInfo}: only a signed-in caller may read it (Holger, QCE answer B: any user or
+ * key; anonymous gets null), so each surface asks for it after its own authentication check. The env is read per call
+ * (it is fixed for the process's life in an image), which keeps the check in one place.
+ */
+export function buildCommit(): string | null {
+  const raw = readRenamedEnv('COMMIT_SHA');
+  return raw !== undefined && COMMIT_SHA_PATTERN.test(raw) ? raw : null;
+}
+
+/**
+ * #5961: may this caller read {@link buildCommit}? Any authenticated principal, a person (`userId`, from a session or a
+ * user key) or an App key (`appId`): the same "signed-in" test as `importNode` (`ctx.userId || ctx.appId`).
+ */
+export function mayReadBuildCommit(caller: { userId?: string; appId?: string }): boolean {
+  return Boolean(caller.userId || caller.appId);
 }
 
 export function getDeploymentInfo(): DeploymentInfo {

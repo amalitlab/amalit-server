@@ -8,9 +8,9 @@
  * `execGit` is replaced by a wrapper that runs real git (file transport only, one insteadOf rule) and, like the real
  * wrapper, throws a GitCommandError that keeps ONLY the numeric exit code. Nothing here reaches the network.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -67,13 +67,43 @@ let memoryId: string;
 let local: string;
 let logs: string[];
 
-async function setup(opts: { encrypted?: boolean } = {}) {
-  git(env.bare, 'init', '--bare', '-b', 'main');
+/**
+ * #7030: the budget is sized to a measured cost, not the 5 s default. A cell runs a few dozen real `git` spawns; measured
+ * with the host about ten times oversubscribed (320 busy loops on 32 cores, this file alone) the slowest CELL took 6.5 s
+ * in total (about 0.5 s on an idle host), and the template hook below, five spawns, a fraction of that. 30 s is about four
+ * times the worst cell. It covers the cells (the describe option) AND the template hooks (`hookTimeout` defaults to 10 s
+ * and is not covered by a describe's `timeout`); a hang still fails.
+ */
+const GIT_CELL_BUDGET_MS = 30_000;
+
+/**
+ * #7030: every test used to pay six real `git` spawns (init the bare, init + add + commit + push a seed, clone) before its
+ * own work; on a loaded runner each spawn costs far more than on an idle host, and two cells of this file crossed the 5 s
+ * default (CI shard 7, runs 49670567684 and 49844229890). The bare remote and its clone are the same for every test, so
+ * they are built ONCE in `beforeAll` and each test copies them. Nothing in a copy names its own path: the remote is
+ * reached through the `insteadOf` rule the wrapper injects, so a copied pair behaves as a fresh one.
+ */
+const template = { root: '', bare: '', clone: '' };
+beforeAll(() => {
+  template.root = mkdtempSync(join(tmpdir(), 'hadron-q3234-tpl-'));
+  template.bare = join(template.root, 'bare');
+  template.clone = join(template.root, 'clone');
+  mkdirSync(template.bare);
+  git(template.bare, 'init', '--bare', '-b', 'main');
   const seed = mkdtempSync(join(tmpdir(), 'hadron-seed3234-'));
-  git(seed, 'init', '-b', 'main');
-  writeFileSync(join(seed, 'seed.txt'), 'seed');
-  git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', env.bare, '--all');
-  rmSync(seed, { recursive: true, force: true });
+  try {
+    git(seed, 'init', '-b', 'main');
+    writeFileSync(join(seed, 'seed.txt'), 'seed');
+    git(seed, 'add', '-A'); git(seed, 'commit', '-m', 'seed'); git(seed, 'push', template.bare, '--all');
+  } finally {
+    rmSync(seed, { recursive: true, force: true });
+  }
+  execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', `url.${template.bare}.insteadOf=${SOURCE}`, 'clone', SOURCE, template.clone], { stdio: 'ignore' });
+}, GIT_CELL_BUDGET_MS);
+afterAll(() => { rmSync(template.root, { recursive: true, force: true }); }, GIT_CELL_BUDGET_MS);
+
+async function setup(opts: { encrypted?: boolean } = {}) {
+  cpSync(template.bare, env.bare, { recursive: true });
   const org = await db.organization.create({ data: { id: generateId(), name: 'o', urn: ORG_URN } });
   orgId = org.id;
   const memory = await db.memory.create({ data: {
@@ -83,7 +113,10 @@ async function setup(opts: { encrypted?: boolean } = {}) {
   memoryId = memory.id;
   local = join(env.root, ORG_URN, 'mem');
   mkdirSync(join(env.root, ORG_URN), { recursive: true });
-  execFileSync('git', ['-c', 'protocol.file.allow=always', '-c', `url.${env.bare}.insteadOf=${SOURCE}`, 'clone', SOURCE, local], { stdio: 'ignore' });
+  cpSync(template.clone, local, { recursive: true });
+  // The copy must behave as a fresh clone: clean tree, the remote's main resolves.
+  expect(git(local, 'status', '--porcelain')).toBe('');
+  expect(git(local, 'rev-parse', '--verify', 'origin/main')).toMatch(/^[0-9a-f]{40}$/);
 }
 
 /** A path-specific rejection: any proposed tree containing a path with `bad` in it is refused. */
@@ -108,8 +141,8 @@ const remoteRefs = () => git(env.bare, 'for-each-ref', '--format=%(refname)').sp
 const tick = () => gitMirrorSweepTick(db, new Date());
 
 beforeEach(async () => {
-  env.root = mkdtempSync(join(tmpdir(), 'bob-q3234-'));
-  env.bare = mkdtempSync(join(tmpdir(), 'bob-q3234-bare-'));
+  env.root = mkdtempSync(join(tmpdir(), 'hadron-q3234-'));
+  env.bare = mkdtempSync(join(tmpdir(), 'hadron-q3234-bare-'));
   env.failPush = null; env.rawFailOnPush = null; env.pushes = 0;
   logs = [];
   const capture = (...a: unknown[]) => { logs.push(a.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')); };
@@ -124,7 +157,7 @@ afterEach(() => {
   rmSync(env.bare, { recursive: true, force: true });
 });
 
-describe('#3234: a rejected unpublished commit is quarantined, so a healthy sibling still publishes', () => {
+describe('#3234: a rejected unpublished commit is quarantined, so a healthy sibling still publishes', { timeout: GIT_CELL_BUDGET_MS }, () => {
   it('acceptance 1+2+3: bad and healthy owed at attempts 9; healthy lands and clears, bad is charged alone and held', async () => {
     await setup(); rejectBad();
     const bad = await makeNode('bad', BAD_BODY); const healthy = await makeNode('healthy');
@@ -212,7 +245,7 @@ describe('#3234: a rejected unpublished commit is quarantined, so a healthy sibl
     await withMirrorCheckout({ memoryId, commitSubject: 'w', logPrefix: '[t]' },
       ({ localPath }) => { writeFileSync(join(localPath, 'first.md'), 'x'); });
     env.failPush = null;
-    const other = mkdtempSync(join(tmpdir(), 'bob-q3234-other-'));
+    const other = mkdtempSync(join(tmpdir(), 'hadron-q3234-other-'));
     try {
       execFileSync('git', ['clone', '-q', env.bare, other]);
       git(other, 'checkout', '-q', '-b', BRANCH); writeFileSync(join(other, 'theirs.md'), 't');

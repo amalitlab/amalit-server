@@ -26,7 +26,7 @@ import { renderCheckStatusShort } from '../../platform/lib/workerCheckStatus.js'
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { offTeamTool } from '../../../shared/mcp/disabledTools.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -38,7 +38,7 @@ import { validateSessionBinding } from '../../platform/lib/requestSessionBinding
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../../composition/api/graphql/formatError.js';
+import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type TaskRow = Record<string, any> & { id: string; status: string };
@@ -186,9 +186,9 @@ export const AGENT_TASK_READ_TOOLS = [
 /** The `hadron_team_roster` description (#4413: exported so its text pin imports it rather than scraping the source). */
 export const HADRON_TEAM_ROSTER_DESCRIPTION =
   'Read a team App\'s roster: each worker that is not retired, with one derived state ' +
-  '(YOUR_MOVE, UNAVAILABLE, WAITING, WORKING, ASSIGNED_NOT_STARTED, AVAILABLE, NO_FAMILY, NOT_LAUNCHABLE) and the ' +
+  '(YOUR_MOVE, UNAVAILABLE, WAITING, WORKING, ASSIGNED_NOT_STARTED, AVAILABLE, NO_FAMILY, NOT_LAUNCHABLE, UNBOUND) and the ' +
   'facts behind it: model family, free for work, availability, its tasks and alarms. The states are defined by ' +
-  'hrn:node:hadronmemory.com:specs:cor:agt:050:22 (Proposed). ' +
+  'hrn:node:hadronmemory.com:specs:cor:agt:050:22 (Proposed). UNBOUND is reserved for a later emission switch; the server currently emits NOT_LAUNCHABLE. ' +
   'Readers: the App\'s participants.';
 
 function textResult(text: string, isError = false) {
@@ -724,10 +724,10 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
         `Set.\n\n${renderWakeRoles(await MA.setSaturationAlarmWakeRoles({}, mcpWakeRolesArgs(args), ctx))}`),
   );
 
-  // #4937 (cor:agt:050:31): whether work exists outside Hadron. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
+  // #4937 (cor:agt:050:31): whether work exists outside Amalit. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
   off(
     'hadron_external_tasks_report',
-    'Read a team App\'s latest report of whether work exists outside Hadron (cor:agt:050:31): never reported until a manager ' +
+    'Read a team App\'s latest report of whether work exists outside Amalit (cor:agt:050:31): never reported until a manager ' +
       'reports. Readers: whoever may read the App\'s roster (cor:agt:050:21).',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT,
     async ({ session, appRef }) =>
@@ -736,7 +736,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   off(
     'hadron_external_tasks_report_set',
-    'Report whether work exists OUTSIDE Hadron for a team App (GitHub issues and the like): whoever manages the App only. ' +
+    'Report whether work exists OUTSIDE Amalit for a team App (GitHub issues and the like): whoever manages the App only. ' +
       'The lead cadence alarm does not exist for an App until its first report, and exists only while the latest report says ' +
       'true. There is no staleness rule. A report of false only stops new alarms; it does not end an open one.',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT_SET,
@@ -942,7 +942,7 @@ const SHAPE_HADRON_SATURATION_WAKE_ROLES_SET = {
 const SHAPE_HADRON_EXTERNAL_TASKS_REPORT = { appRef: z.string().describe('The team App (id or URN).'), session: SESSION_READ };
 const SHAPE_HADRON_EXTERNAL_TASKS_REPORT_SET = {
   appRef: z.string().describe('The team App (id or URN).'),
-  exist: z.boolean().describe('True when work exists outside Hadron, false when none does.'),
+  exist: z.boolean().describe('True when work exists outside Amalit, false when none does.'),
   session: SESSION_WRITE,
 };
 const SHAPE_HADRON_ROLE_LISTS = { appRef: z.string().describe('The team App (id or URN).'), session: SESSION_READ };

@@ -29,15 +29,13 @@
 import type { GraphQLResolveInfo } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { withoutRequestCaches, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent, eventActor, RECORDED_TASK_WARNING_CODES, type EventActor, type RecordedTaskWarningCode } from '../../../../platform/lib/agentTasks/events.js';
 import { currentActor, requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { takeNodeWriteWarnings, TASK_USED_MISSING_CODE } from '../../../../core/lib/taskUsed.js';
 import { loadAvailabilityByFamily } from '../../../lib/agentTasks/availability.js';
 import { loadWorkerCheckStatuses } from '../../../../platform/lib/workerCheckStatus.js';
 import { maySeeWorkerInternals } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { RegisterLookup } from '../../../../team/lib/actionRegister/lookup.js';
-import { answerWithLookup } from '../../../../team/lib/actionRegister/answerCore.js';
-export { registerTaskLoc } from '../../../../team/lib/actionRegister/lookup.js';
+import { projNeeds } from '../../../needs.js';
 
 export const TASK_WARNING_CODES = [
   'task.create.no-source',
@@ -75,7 +73,7 @@ export const TASK_WARNING_TEXT: Record<TaskWarningCode, string> = {
   'task.cancel.open-children': 'This task still has open child tasks; cancelling it does not end them.',
   'alarm.ack.outside-chain': 'You acknowledged an alarm outside its chain, as a manager of the App.',
   'ticker.code.unmapped': "No register entry you can read maps this ticker's code to a task, so its wakes will say no task is mapped.",
-  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
+  'node.write.task-used-missing': 'This write names no role task. Pass the task you followed, or none with a reason; find one with `amalit agent tasks list <agent> --phrase "<what you see>"`',
 };
 
 export type TaskWarningRegister =
@@ -323,8 +321,9 @@ export async function flushTaskWarningHistory(ctx: TaskWarningsContext, erroredP
  * Resolve each code through the register inside an open bounded read, storing the outcomes in the request state. The
  * deadline is checked between codes (the aggregate bound); a code not reached, or any failure, is `withheld`.
  * #3491 (ruling 0176): every system memory on the chains looked up (the Team Agent's and the caller Agent's) must be
- * readable by the CALLER under the canonical memory read gate, else `withheld`; the shared {@link answerWithLookup}
- * is the one gate, the same as for every action answer.
+ * readable by the CALLER under the canonical memory read gate, else `withheld`; `team`'s shared `answerWithLookup`
+ * is the one gate, the same as for every action answer. hadron-server#6891: asked through `proj`'s slot
+ * `registerAnswers` (`proj/needs.ts`), which opens the one lookup of this read.
  */
 async function resolveRegistersIn(
   tx: Prisma.TransactionClient,
@@ -339,12 +338,13 @@ async function resolveRegistersIn(
   const keyOf = (code: TaskWarningCode) => `${appId}\u0000${agentId}\u0000${code}`;
   const c = withoutRequestCaches(txCtx, tx);
   // The ONE gate (#3491, ruling 0176): the shared lookup, whole chains, the same answer as every action answer.
-  const lookup = new RegisterLookup(tx, c, appId, deadline, false, state.team.has(appId) ? state.team.get(appId) : undefined);
+  const { openRegisterAnswers } = await projNeeds.use('registerAnswers')();
+  const lookup = openRegisterAnswers(tx, c, appId, deadline, state.team.has(appId) ? state.team.get(appId) : undefined);
   let reached = 0;
   try {
     for (const code of codes) {
       if (Date.now() >= deadline) break; // aggregate bound: the rest are withheld below
-      const answer = await answerWithLookup(lookup, c, code, agentId);
+      const answer = await lookup.answer(code, agentId);
       state.registers.set(keyOf(code), answer.state === 'MAPPED' ? { state: 'mapped', taskLoc: answer.taskLoc!, taskUrn: answer.taskUrn! }
         : answer.state === 'UNMAPPED' ? { state: 'unmapped' } : answer.state === 'UNRESOLVED' ? { state: 'unresolved' } : WITHHELD_REGISTER);
       reached += 1;
@@ -420,7 +420,7 @@ export async function emitNodeWriteWarnings(ctx: TaskWarningsContext, writes = t
       // Advice never fails a committed write: without the App the register is simply not answered.
     }
     await requestActorStorage.run({ workerId: filed.workerId, agentId: filed.agentId }, () => emitTaskWarnings(
-      ctx, filed.path === 'mcp' ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
+      ctx, filed.path === null ? null : { path: { prev: undefined, key: filed.path, typename: 'Mutation' } }, appId ?? '',
       { codes: [TASK_USED_MISSING_CODE] },
     ));
   }

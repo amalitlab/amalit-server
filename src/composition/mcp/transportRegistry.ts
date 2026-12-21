@@ -10,6 +10,7 @@
  * every caller reaches these handlers through `./server.js`, which registers it before any request can arrive.
  */
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
+import { noteMcpCaller } from './requestWorkName.js';
 import { respondSessionSuperseded } from '../../modules/platform/lib/sessionSuperseded.js';
 import { randomUUID } from 'crypto';
 import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
@@ -398,7 +399,7 @@ export const activeAppByMcpSession = new Map<
 >();
 
 /**
- * DAC (Holger, 2026-10-05; #1610 follow-on): the Hadron sessions
+ * DAC (Holger, 2026-10-05; #1610 follow-on): the Amalit sessions
  * `hadron_start_session` bound on this MCP connection, oldest first. Later
  * requests on the connection write as the bound Worker / Agent, re-validated
  * every time through the same ownership check as the X-Hadron-Session header,
@@ -421,7 +422,7 @@ const workerSessionsByMcpSession = new Map<string, string[]>();
  * EVER been bound, overlapping or not (PR #1702 reviews, Codex P1 twice).
  * Sticky until the transport goes away.
  *
- * Ending a Hadron session does not end the chat session that drove it, so
+ * Ending an Amalit session does not end the chat session that drove it, so
  * the live-binding list proves nothing about who is still calling. Chat A
  * binds Iris and ends it, chat B binds Dara, and A's next unnamed write looks
  * EXACTLY like one chat session that switched from Iris to Dara: the server
@@ -453,11 +454,11 @@ const actorsSeenByMcpSession = new Map<string, Set<string>>();
  */
 export function rememberConnectionBinding(
   mcpSessionId: string,
-  hadronSessionId: string,
+  amalitSessionId: string,
   actor: { workerId: string | null; agentId: string | null },
 ): void {
-  const list = (workerSessionsByMcpSession.get(mcpSessionId) ?? []).filter((id) => id !== hadronSessionId);
-  list.push(hadronSessionId);
+  const list = (workerSessionsByMcpSession.get(mcpSessionId) ?? []).filter((id) => id !== amalitSessionId);
+  list.push(amalitSessionId);
   workerSessionsByMcpSession.set(mcpSessionId, list);
   const seen = actorsSeenByMcpSession.get(mcpSessionId) ?? new Set<string>();
   seen.add(actorKey(actor));
@@ -761,6 +762,7 @@ async function handleKnownMcpSession(
     // a queued request may never borrow the prior request's bearer.
     const presented = await authenticateBoundMcpSession(req, res, sessionId, active);
     if (!presented) return;
+    noteMcpCaller(presented);
     // Credential resolution re-reads the live user after the liveness check
     // above. A demotion between those reads must win before tool dispatch.
     active.auth.roles = presented.roles ?? [];
@@ -945,6 +947,7 @@ async function openOrRejectMcpSession(
   // authenticate; user-credential MCP arrives via OAuth or portal-minted
   // hdr_user_<…> bearer tokens.
   const { auth } = await resolveCredentialContextWithStatus(req, db);
+  noteMcpCaller(auth);
   // Admin impersonation: impersonation tokens are not accepted on /mcp (v1).
   // MCP binds credential identity at session init. Ordinary-user roles are
   // refreshed per request below, but the impersonation SESSION row's full
@@ -983,6 +986,7 @@ async function openOrRejectMcpSession(
   }
 
   await bindPresentedSession(req, db, auth);
+  noteMcpCaller(auth);
 
   // #2261: reserve capacity NOW, before the first await below, so concurrent initializes cannot jointly exceed
   // the per-principal cap. The key is read before `auth.appId` is filled in from a default or a restored selection.
@@ -1127,7 +1131,7 @@ interface SessionlessPrincipal {
 }
 
 /** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
-const SESSIONLESS_PRINCIPAL_KEY = 'hadronPrincipal';
+const SESSIONLESS_PRINCIPAL_KEY = 'amalitPrincipal';
 
 const sessionlessMcpHandler = createMcpHandler(
   ({ authInfo }) => {
@@ -1223,6 +1227,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
   let auth: AuthContext;
   try {
     auth = (await resolveCredentialContextWithStatus(req, db)).auth;
+    noteMcpCaller(auth);
   } catch (error) {
     mcpLog('error', 'mcp_sessionless_auth_failed', sessionlessFaultFields(error, { kind: sessionlessFaultKind(error) }));
     res.status(503).json({ error: 'Authentication temporarily unavailable' });
@@ -1310,6 +1315,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     }
     // #2123: session-sensitive consumers read THIS request's binding result.
     auth.requestSession = { sessionId: auth.sessionId, refused: auth.sessionBindingRefused === true };
+    noteMcpCaller(auth);
     const { cachedAppResolution, clientKey, restored } = await prepareMcpPrincipal(req, auth, null, namedSelection);
     principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
@@ -1380,7 +1386,9 @@ export async function handleMcpDelete(req: Request, res: Response): Promise<void
   }
 
   const active = transports.get(sessionId)!;
-  if (!(await authenticateBoundMcpSession(req, res, sessionId, active))) return;
+  const presented = await authenticateBoundMcpSession(req, res, sessionId, active);
+  if (!presented) return;
+  noteMcpCaller(presented);
   const { transport } = active;
   // Another close/reconnect may have replaced the transport during auth.
   if (transports.get(sessionId) !== active) {

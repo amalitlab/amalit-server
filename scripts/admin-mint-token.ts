@@ -3,7 +3,7 @@
  *
  * Mint the first `hdr_user_*` credential for a portal-less `hadron-server`
  * directly against the database — no browser, no external IdP. After this,
- * `hadron auth token create` (hadron-cli#68) covers everything else.
+ * `amalit auth token create` (hadron-cli#68) covers everything else.
  *
  * With a selector it requires an EXISTING user (and never creates one).
  * Identify the user by exactly one selector:
@@ -84,8 +84,8 @@ async function main(): Promise<void> {
     console.log(rawKey);
     console.log(
       '\nThis is shown ONCE — store it now. Use it as a Bearer token, e.g.:\n' +
-        `  hadron auth login --token ${rawKey.slice(0, 12)}…\n` +
-        'After this first token, `hadron auth token create` can mint and manage the rest.',
+        `  amalit auth login --token ${rawKey.slice(0, 12)}…\n` +
+        'After this first token, `amalit auth token create` can mint and manage the rest.',
     );
   } catch (err) {
     if (err instanceof BootstrapTokenError) {

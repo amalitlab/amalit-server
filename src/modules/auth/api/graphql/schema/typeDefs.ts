@@ -125,6 +125,15 @@ export const authTypeDefs = `#graphql
   type User {
     "Live organization memberships, visible only to the person and platform admins. Empty under impersonation, App keys, runs and worker sessions. Unpaged, ordered by membership creation."
     organizationMemberships: [UserOrganizationMembership!]!
+    """
+    True when \`organizationMemberships\` was withheld from the caller, so an empty list there means "hidden", not "no
+    organizations" (#7504, hrn:node:hadronmemory.com:specs:cor:dmo:040:03). True for an App key, an App run, a worker session, an admin acting as the
+    person, and another person's profile read by anyone who is not a platform admin. False for the person reading their
+    own record and for a platform admin, also when the list is empty. It says only that the WHOLE list was withheld:
+    an organization that was deleted or a membership that has ended is left out of a list that was shown, and this
+    stays false then. The list and this flag come from one decision.
+    """
+    organizationMembershipsWithheld: Boolean!
     "Live shared memberships only; null for unsupported viewers or deleted users, empty for no intersection. Default 20, cap 200, nonnegative offset, organization id order. Impersonation stays in its one organization. Pages are live across requests."
     sharedOrganizations(limit: Int, offset: Int): SharedOrganizationsPage
     id: ID!
@@ -392,7 +401,7 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  A company or team that owns one or more Hadron memories.
+  A company or team that owns one or more Amalit memories.
   """
   type Organization {
     id: ID!
@@ -556,6 +565,8 @@ export const authTypeDefs = `#graphql
     resourceId: String!
     "Names the merge rule; does not predict its winner."
     rule: String!
+    "The App, for a collision keyed on an App and another resource together: on kind app-memory-link, resourceId is the memory. Null on every other kind."
+    appId: String
   }
   type MergePreviewBlocker { code: String!, count: Int! }
   "Counts of source sign-ins ended, keys revoked, and authorization/handoff codes deleted."
@@ -744,6 +755,9 @@ export const authTypeDefs = `#graphql
     read gates remain applicable. Every mutation except
     stopImpersonation is rejected. Every request re-validates the session
     row, so stopping it (or demoting the admin) kills the token immediately.
+    userRef is a user id, handle or hrn:user:<handle> URN; an email is refused
+    (URN_NOT_QUALIFIED). The caller's authority is judged before the target is
+    looked up.
     """
     startImpersonation(orgRef: String!, userRef: String!, reason: String): StartImpersonationResult!
     """
@@ -836,6 +850,16 @@ export const authTypeDefs = `#graphql
     User row itself is kept for audit/billing FK integrity but scrubbed
     (identity fields nulled, handle replaced with a random deleted-...
     value) and soft-deleted; a deleted account can no longer authenticate.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, the deletion is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
+    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
+    The sole-owner block is judged again when the page completes.
     """
     deleteUser(userRef: ID, reason: String): Boolean!
     # Organization management
@@ -884,6 +908,15 @@ export const authTypeDefs = `#graphql
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
     null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01), judged after the org-admin gate.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, an invitation with memberRole OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
+    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserInvitation(orgRef: ID!, memberRole: Role!, name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
     """
@@ -907,6 +940,15 @@ export const authTypeDefs = `#graphql
     # survivors resolve id / slug / URN (user: id / email / handle / URN).
     """
     orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
+    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     addOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."
@@ -917,6 +959,15 @@ export const authTypeDefs = `#graphql
     ): OrgMember!
     """
     orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner.
+
+    Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
+    are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
+    with extensions.requestId and extensions.ceremonyUrl, a server page link to copy verbatim; the act happens only when
+    they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
+    refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key, a run or an impersonated session is refused
+    PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY, RUN or IMPERSONATION (one reason, judged in
+    the order IMPERSONATION, RUN, WORKER_SESSION, APP_KEY) and no request; neither stages anything. More than five open requests of one person
+    are refused ACT_CONFIRMATION_LIMIT.
     """
     updateOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."
@@ -926,7 +977,7 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user never held a membership, and with CONFLICT when it would remove the last live owner; removing an already-revoked member succeeds again.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user never held a membership, and with CONFLICT when it would remove the last live owner; removing an already-revoked member succeeds again. Removing another person takes ADMIN, and removing an owner takes OWNER (a platform admin passes both). Any live member may name themselves whatever their role, to leave the organization (hrn:node:hadronmemory.com:specs:cor:dmo:040:03); this needs a person acting as themselves, not a worker session, an impersonation, an App run or an App key, and a second leave is refused as for any non-member.
     """
     removeOrgMember(
       "#764 — the organization as an id / slug / hrn:org:<slug> URN."

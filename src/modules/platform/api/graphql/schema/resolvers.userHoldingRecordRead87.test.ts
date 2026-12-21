@@ -3,7 +3,7 @@
  * the startChat no-App path (userMemoryOfAgentId set, ownerUserId null) is read by its CREATOR alone. #5394 retired that
  * path, so the shape is seeded from a real startChat under a seed App, reshaped to the row the retired path wrote.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helpers.js';
@@ -11,9 +11,6 @@ import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { runAuthContext } from '../../../../auth/lib/auth/runPrincipal.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;

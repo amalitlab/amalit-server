@@ -146,7 +146,7 @@ async function createAsManager(ctx: Context, input: CreateGrantInput) {
           heldAgentAnchor: agentAnchor,
           action: input.action, values: input.values, startsAt, expiresAt, maxUses: input.maxUses ?? null, reason: input.reason,
         });
-        const view = await getGrantForManager(tx, app.id, id, true);
+        const view = await getGrantForManager(tx, app.id, id, true, await managesApp(txCtx, app, 'content'));
         if (!view) throw notManager();
         return view;
       },

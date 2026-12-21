@@ -213,7 +213,7 @@ describe('#2257 flag ON — POST /oauth/authorize/email', () => {
   beforeEach(async () => {
     await cleanDb(db);
     clientId = `dcr_${'f'.repeat(32)}`;
-    await db.oAuthClient.create({ data: { clientId, clientName: 'Hadron iOS', redirectUris: [REDIRECT] } });
+    await db.oAuthClient.create({ data: { clientId, clientName: 'Amalit iOS', redirectUris: [REDIRECT] } });
   });
 
   async function entry() {

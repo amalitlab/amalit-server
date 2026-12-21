@@ -18,9 +18,9 @@
  * marked proper ancestor ({@link nearestProjectSql}), or in the visible "No project" bucket (AT0) when it has none.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../proj/lib/agentTasks/events.js';
+import { ASSIGNMENT_EVENT_TYPES, PASSIVE_EVENT_TYPES, TASK_EVENT_TYPES } from '../../../platform/lib/agentTasks/events.js';
 import { loadTeamRoster } from '../../../proj/lib/agentTasks/roster.js';
-import { alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
+import { ALARM_HAS_RECORDED_END_SQL, alarmEpisodeKey, endedAlarmEpisodes } from '../../../proj/lib/agentTasks/stall.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -298,6 +298,9 @@ async function overdueWorkerIds(db: Db, appId: string, now: Date): Promise<Set<s
     FROM agent_team_events e JOIN agent_tasks t ON t.id = e.task_id AND t.app_id = e.app_id
     WHERE e.app_id = ${appId} AND e.severity = 'alarm' AND e.acknowledged_at IS NULL
       AND e.type = ANY(${OVERDUE_ALARM_TYPES}::text[])
+      -- #7108: a recorded escalation end takes the alarm out of effect for good; the live classification below catches
+      -- an end no pass has recorded yet.
+      AND NOT ${ALARM_HAS_RECORDED_END_SQL}
       AND t.status IN ('pending', 'started') AND t.assignee_worker_id IS NOT NULL`);
   // The roster's own classification of an ended episode: one loader, so the two cannot disagree.
   const ended = await endedAlarmEpisodes(db, rows, now);
@@ -308,8 +311,7 @@ async function overdueWorkerIds(db: Db, appId: string, now: Date): Promise<Set<s
  * Report 3 (cor:agt:150:02-:05) over the roster's workers (retired ones left out). `inop` reads the roster-state clause only:
  * the terminal-report clause of :05 has no corpus definition yet and is not invented here.
  */
-export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promise<MetricsWorkers> {
-  const [entries, overdue] = await Promise.all([loadTeamRoster(db, appId, now), overdueWorkerIds(db, appId, now)]);
+export function countRosterWorkers(entries: Awaited<ReturnType<typeof loadTeamRoster>>, overdue: Set<string>): MetricsWorkers {
   const pick = (f: (e: (typeof entries)[number]) => boolean) => {
     const ids = entries.filter(f).map((e) => e.workerId).sort();
     return count(ids.length, ids);
@@ -318,8 +320,13 @@ export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promis
     active: pick((e) => e.startedTaskIds.length > 0),
     idle: pick((e) => e.state === 'AVAILABLE' && e.startedTaskIds.length === 0 && e.pendingTaskIds.length === 0),
     overdue: pick((e) => overdue.has(e.workerId)),
-    inop: pick((e) => e.state === 'UNAVAILABLE' || e.state === 'NO_FAMILY' || e.state === 'NOT_LAUNCHABLE'),
+    inop: pick((e) => e.state === 'UNAVAILABLE' || e.state === 'NO_FAMILY' || e.state === 'NOT_LAUNCHABLE' || e.state === 'UNBOUND'),
   };
+}
+
+export async function loadWorkerCounts(db: Db, appId: string, now: Date): Promise<MetricsWorkers> {
+  const [entries, overdue] = await Promise.all([loadTeamRoster(db, appId, now), overdueWorkerIds(db, appId, now)]);
+  return countRosterWorkers(entries, overdue);
 }
 
 /**

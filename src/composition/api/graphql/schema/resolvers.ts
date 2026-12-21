@@ -1,3 +1,4 @@
+import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
@@ -32,6 +33,8 @@ import { moduleManifests } from '../../../modules.js';
 
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
+/** #6896: specs' resolvers, through its manifest (specs has no endpoint of its own, so they join this schema only). */
+const specs = moduleManifests.specs.schema;
 
 import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
 import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
@@ -46,6 +49,7 @@ import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
+import { serverInfoQueries } from './resolvers.serverInfo.js';
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
 import { sessionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.session.js';
 import { sessionRecoveryMutations, sessionRecoveryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRecovery5532.js';
@@ -141,14 +145,6 @@ import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/
 import { signingFieldResolvers, signingMutations, signingQueries } from '../../../../modules/core/api/graphql/schema/resolvers.signing.js';
 import { commentFieldResolvers, commentMutations, commentQueries } from '../../../../modules/core/api/graphql/schema/resolvers.comments.js';
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
-import { specDocumentQueries } from '../../../../modules/specs/api/graphql/schema/resolvers.specDocument.js';
-import { retireSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.js';
-import { searchReplaceSpecMutations } from '../../../../modules/specs/api/graphql/schema/resolvers.searchReplaceSpec.js';
-import {
-  specCorpusMutations,
-  specCorpusQueries,
-  specCorpusRenumberMutations,
-} from '../../../../modules/specs/api/graphql/schema/resolvers.specCorpus.js';
 import {
   memoryConfigTemplateFieldResolvers,
   memoryConfigTemplateMutations,
@@ -219,6 +215,7 @@ export const resolvers = {
   ActionRegisterIndexEntry: actionRegisterIndexFieldResolvers.ActionRegisterIndexEntry,
   GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
+  GrantUse: grantFieldResolvers.GrantUse,
   Comment: commentFieldResolvers.Comment,
   Question: questionFieldResolvers.Question,
   QuestionLog: questionFieldResolvers.QuestionLog,
@@ -234,6 +231,7 @@ export const resolvers = {
   MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
   MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
+    chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,
     ...accountLoginQueries,
     ...chatbotAiConfigQueries,
@@ -243,8 +241,7 @@ export const resolvers = {
     ...runNodeQueries,
     ...compiledPromptQueries,
     ...nodeAuthoringCheckQueries,
-    ...specCorpusQueries,
-    ...specDocumentQueries,
+    ...specs.Query,
     ...nodeApprovalQueries,
     ...signingQueries,
     ...commentQueries,
@@ -264,6 +261,7 @@ export const resolvers = {
     ...agentQueries,
     ...agentServedBootPromptQueries,
     ...orgBootPromptSigningQueries,
+    ...serverInfoQueries,
     ...appQueries,
     ...appKeyScopeQueries,
     ...chatQueries,
@@ -382,10 +380,7 @@ export const resolvers = {
     ...memoryConfigMutations,
     ...memoryConfigTemplateMutations,
     ...memoryConfigApplyMutations,
-    ...specCorpusMutations,
-    ...retireSpecMutations,
-    ...searchReplaceSpecMutations,
-    ...specCorpusRenumberMutations,
+    ...specs.Mutation,
     ...nodeApprovalMutations,
     ...contentValidationReportMutations,
     ...signingMutations,
@@ -402,7 +397,7 @@ export const resolvers = {
     ...appMutations,
     ...chatMutations,
     // #1418: the server-owned chat turn and judge (src/modules/platform/controller/operations/chatTurn.ts).
-    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null }, ctx: Context) => runChatTurn(ctx, args),
+    runChatTurn: (_: unknown, args: { chatId: string; userMessage?: string | null; clientKey: string; aiConfigChoice?: string | null; retrievalQuery?: string | null }, ctx: Context) => runChatTurn(ctx, args),
     judgeChatReply: (_: unknown, args: { chatId: string; messageId: string; criterion: string; clientKey: string }, ctx: Context) => judgeChatReply(ctx, args),
     ...sessionMutations,
     ...sessionRecoveryMutations,

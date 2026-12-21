@@ -2,18 +2,17 @@
 // Module boundary report (#6153, phase P0). REPORTING ONLY: it prints numbers and exits 0 whatever it finds.
 //
 // The folder move placed every file under `src/` in one folder: a module (`src/modules/<name>/`), `src/shared/`,
-// `src/composition/` or `src/tools/gh/`. This script reads the tree and `scripts/modules/map.tsv` and prints:
+// `src/composition/` or `src/tools/gh/`. This script reads the tree and prints:
 //
 //   1. imports between folders, and how many break the allowed order (ALLOWED below);
 //   2. source and test files per folder;
-//   3. where the map and the tree disagree (a file with no row, a row with no file, a row naming another folder);
+//   3. the files under `src/` that sit outside every one of those folders;
 //   4. table access: which folder's source reads and writes the tables another folder owns, by
 //      `scripts/modules/table-owners.tsv` (one PROPOSED owner per Prisma model until each row is ruled);
 //   5. per folder, the test files that import a source file of `src/composition`, themselves or through a test helper
-//      (#6867): the tests that cannot run without the whole server. The check holds it for `auth` and `core` only.
+//      (#6867): the tests that import the composition (a type-only import counts). The check holds it for `auth` and `core` only.
 //
-// A file's folder is taken from its path. The map is compared against that, never used in its place, so a file added
-// after the move is counted even when its author forgot the row.
+// A file's folder is taken from its path, and from nothing else (#6914).
 //
 // An import edge is one (importing file, imported file) pair between two source `.ts` files under the tree. Test
 // files (`*.test.ts`, `*.test.mjs`) are left out on both ends: P3 of #6153 settles what a test may load. An edge is
@@ -32,7 +31,7 @@
 // Usage: node scripts/modules/report-boundaries.mjs [--json] [--root <dir>]
 //   --json   print the numbers as one JSON object in place of the Markdown report
 //   --root   the repository root to read (default: the root this script sits in); tests point it at a fixture tree
-// Exit codes: 0 = report printed (also when imports break the order), 2 = the tree or the map could not be read.
+// Exit codes: 0 = report printed (also when imports break the order), 2 = the tree could not be read.
 
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { dirname, join, posix, resolve, sep } from 'node:path';
@@ -96,6 +95,7 @@ const STATEMENT_RE = /^[ \t]*(?:import|export)\s+(type\s+(?=[\w{*]))?(?:[\w*{}\s
 // `import('…')` and `require('…')` anywhere in a line. Followed by `.Name` it is a type (`import('./a.js').Row`), as it
 // is after `typeof`; anything else loads the module.
 const CALL_RE = /\b(?:import|require)\s*\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1\s*\)(\s*\.\s*[A-Z_$])?/g;
+const MOCK_ARGUMENT_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*$/;
 const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\/|\/\*(?:(?!\*\/).)*$/;
 
 /** The relative specifiers a source text imports: `[{ spec, typeOnly }]`, one entry per statement, in source order. */
@@ -106,6 +106,9 @@ export function importsOf(text) {
     const lineStart = text.lastIndexOf('\n', m.index) + 1;
     const before = text.slice(lineStart, m.index);
     if (IN_COMMENT_RE.test(before)) continue;
+    // `vi.mock(import('…'))` and `vi.doMock(import('…'))` name a module to replace: a mock, as for the check, not an import.
+    // The call may wrap, so the text before the match is read across lines.
+    if (MOCK_ARGUMENT_RE.test(text.slice(Math.max(0, m.index - 80), m.index))) continue;
     found.push({ at: m.index, spec: m[2], typeOnly: m[3] !== undefined || /\btypeof\s*$/.test(before) });
   }
   return found.sort((x, y) => x.at - y.at).map(({ spec, typeOnly }) => ({ spec, typeOnly }));
@@ -117,19 +120,6 @@ export function resolveImport(from, spec, files) {
   const candidates = [base, base.replace(/\.js$/, '.ts'), base.replace(/\.mjs$/, '.mts'), `${base}.ts`, `${base}/index.ts`];
   for (const c of candidates) if (files.has(c)) return c;
   return null;
-}
-
-function readMap(root) {
-  const mapPath = join(root, 'scripts', 'modules', 'map.tsv');
-  if (!existsSync(mapPath)) return null;
-  const rows = new Map();
-  const lines = readFileSync(mapPath, 'utf8').split('\n');
-  for (const line of lines.slice(1)) {
-    if (!line.trim()) continue;
-    const [path, folder] = line.split('\t');
-    rows.set(path, folder);
-  }
-  return rows;
 }
 
 export const WRITE_METHODS = ['create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'updateManyAndReturn', 'upsert', 'delete', 'deleteMany'];
@@ -368,17 +358,6 @@ export function buildReport(root) {
     .map(([k, n]) => ({ file: k.split('\t')[0], placedIn: folderOf(k.split('\t')[0]), importingFolder: k.split('\t')[1], importingFiles: n }))
     .sort((x, y) => y.importingFiles - x.importingFiles || (x.file < y.file ? -1 : x.file > y.file ? 1 : 0) || (x.importingFolder < y.importingFolder ? -1 : 1));
 
-  const map = readMap(root);
-  const drift = { mapPresent: map !== null, noRow: [], noFile: [], otherFolder: [] };
-  if (map) {
-    for (const path of all) {
-      const folder = folderOf(path);
-      if (!map.has(path)) drift.noRow.push(path);
-      else if (map.get(path) !== folder) drift.otherFolder.push({ path, map: map.get(path), tree: folder });
-    }
-    for (const path of map.keys()) if (!files.has(path)) drift.noFile.push(path);
-  }
-
   const tables = buildTableReport(root, all.filter((p) => isSourceTs(p) && folderOf(p) && perFolder[folderOf(p)]));
 
   // #6867: the test files of every folder but the composition that import a source file of it, themselves or through
@@ -395,7 +374,7 @@ export function buildReport(root) {
     }
     return scanned.get(path);
   };
-  const testComposition = { total: 0, held: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
+  const testComposition = { total: 0, heldFolders: TEST_COMPOSITION_HELD, perFolder: Object.fromEntries(FOLDERS.filter((f) => f !== 'composition').map((f) => [f, 0])) };
   for (const path of all) {
     const folder = folderOf(path);
     if (!isTest(path) || testComposition.perFolder[folder] === undefined) continue;
@@ -404,11 +383,11 @@ export function buildReport(root) {
     testComposition.total++;
   }
 
-  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, drift, tables, testComposition };
+  return { files: all.length, perFolder, unplaced, crossFolder, notAllowed, notAllowedTypeOnly, matrix, topTargets, tables, testComposition };
 }
 
 const code = (s) => `\`${s}\``;
-const list = (items, max = 20) => items.slice(0, max).map((p) => `- ${code(typeof p === 'string' ? p : `${p.path} (map: ${p.map}, tree: ${p.tree})`)}`).join('\n') + (items.length > max ? `\n- … and ${items.length - max} more` : '');
+const list = (items, max = 20) => items.slice(0, max).map((p) => `- ${code(p)}`).join('\n') + (items.length > max ? `\n- … and ${items.length - max} more` : '');
 
 export function renderMarkdown(r) {
   const out = [];
@@ -449,15 +428,7 @@ export function renderMarkdown(r) {
     out.push('');
   }
 
-  out.push('### The map and the tree', '');
-  if (!r.drift.mapPresent) out.push('`scripts/modules/map.tsv` is missing.', '');
-  else if (!r.drift.noRow.length && !r.drift.noFile.length && !r.drift.otherFolder.length && !r.unplaced.length) out.push(`\`scripts/modules/map.tsv\` and the tree agree on all ${r.files.toLocaleString('en-US')} files.`, '');
-  else {
-    if (r.unplaced.length) out.push(`**${r.unplaced.length} file(s) under \`src/\` sit outside every folder:**`, list(r.unplaced), '');
-    if (r.drift.noRow.length) out.push(`**${r.drift.noRow.length} file(s) have no row in the map:**`, list(r.drift.noRow), '');
-    if (r.drift.noFile.length) out.push(`**${r.drift.noFile.length} map row(s) name a file that does not exist:**`, list(r.drift.noFile), '');
-    if (r.drift.otherFolder.length) out.push(`**${r.drift.otherFolder.length} map row(s) name another folder than the file's path:**`, list(r.drift.otherFolder), '');
-  }
+  if (r.unplaced.length) out.push('### Files outside every folder', '', `**${r.unplaced.length} file(s) under \`src/\` sit outside every folder:**`, list(r.unplaced), '');
   if (r.tables) out.push(...renderTables(r.tables));
   out.push(...renderTestComposition(r));
   return out.join('\n') + '\n';
@@ -469,12 +440,12 @@ function renderTestComposition(r) {
   const out = [
     '### Tests that import the composition',
     '',
-    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: these tests cannot run without the whole server (#6867). Counted from text; a type-only import counts. The boundary check holds the number of ${r.testComposition.held.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
+    `**${n(r.testComposition.total)} of the ${n(tests)} test files outside \`src/composition\` import a source file of it**, themselves or through a test helper: tests that import the composition (a type-only import counts). Counted from text (#6867). The boundary check holds the number of ${r.testComposition.heldFolders.map(code).join(' and ')} per file, read with the parser, as \`test-composition\` (decision D9: it may only fall). A test of another folder may import the composition; its number is reported here and held nowhere.`,
     '',
     '| Folder | Test files | Import the composition | Held by the check |',
     '|---|---|---|---|',
   ];
-  for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.held.includes(f) ? 'yes' : 'no'} |`);
+  for (const f of folders) out.push(`| ${code(f)} | ${r.perFolder[f].tests} | ${r.testComposition.perFolder[f]} | ${r.testComposition.heldFolders.includes(f) ? 'yes' : 'no'} |`);
   out.push(`| **Total** | ${tests} | ${r.testComposition.total} | |`, '');
   return out;
 }

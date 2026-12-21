@@ -6,8 +6,6 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { waitForLockWaiters, waitForLockWaitersOfType } from '../../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-
 const M = resolvers.Mutation as any;
 let userId: string;
 let alpha: { id: string };
@@ -45,12 +43,13 @@ async function refusedDelete(target: { id: string; systemMemoryId: string }) {
   expect(await snapshot(target.id, target.systemMemoryId)).toEqual(before);
 }
 
-/** Demote after the resolver's request-context check, before its transaction. */
-function demotedAdminContext(): Context {
+/** Demote after the resolver's request-context check, before its transaction. The default demotion drops the platform role;
+ *  a door whose first gate already refuses the platform role alone passes its own (the org role), or the demotion proves nothing. */
+function demotedAdminContext(demote: () => Promise<unknown> = () => db.user.update({ where: { id: userId }, data: { roles: ['READER'] } })): Context {
   const wrapped = new Proxy(db, { get(target, property) {
     if (property !== '$transaction') return Reflect.get(target, property);
     return async (callback: (tx: any) => Promise<unknown>, options: any) => {
-      await db.user.update({ where: { id: userId }, data: { roles: ['READER'] } });
+      await demote();
       return target.$transaction(callback, options);
     };
   } });
@@ -73,7 +72,7 @@ describe('#1890 P3 fresh-role authorization pins', () => {
     expect(await M.deleteAgent(null, { ref: target.id }, { ...ctx(), roles: ['ADMIN'] })).toBe(true);
   });
 
-  it('import refuses a demoted platform admin without creating an edge or changing either Agent', async () => {
+  it('import refuses an organization admin demoted after the first check, without creating an edge or changing either Agent', async () => {
     const target = await makeAgent('Stale import target');
     const parent = await makeAgent('Stale import parent', alpha);
     await M.createAgentOrgGrant(null, { agentRef: target.id, orgRef: alpha.id }, ctx());
@@ -81,17 +80,29 @@ describe('#1890 P3 fresh-role authorization pins', () => {
     const beforeTarget = await snapshot(target.id, target.systemMemoryId);
     const beforeParent = await snapshot(parent.id, parent.systemMemoryId);
     const beforeGrants = await db.agentOrgGrant.findMany();
+    // #7081 (BLIND F4): since #6902 the platform role alone is refused at the first gate, so the demotion that proves a fresh
+    // read is the org role: the caller is the parent organization's ADMIN at the first check and is dropped before the transaction.
     await db.orgMember.deleteMany({ where: { userId } });
+    await db.orgMember.create({ data: { organizationId: alpha.id, userId, role: 'ADMIN' } });
     await db.user.update({ where: { id: userId }, data: { roles: ['ADMIN'] } });
 
-    await expect(M.publishAgentImport(null, input, demotedAdminContext()))
+    // #7443 (BLIND F3 on #7438): the demotion ran, so the refusal came from the read inside the transaction, not from the first gate.
+    const demote = vi.fn(() => db.orgMember.deleteMany({ where: { userId } }));
+    await expect(M.publishAgentImport(null, input, demotedAdminContext(demote)))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(demote).toHaveBeenCalledTimes(1);
     expect(await db.agentImport.findMany()).toEqual([]);
     expect(await snapshot(target.id, target.systemMemoryId)).toEqual(beforeTarget);
     expect(await snapshot(parent.id, parent.systemMemoryId)).toEqual(beforeParent);
     expect(await db.agentOrgGrant.findMany()).toEqual(beforeGrants);
 
     await db.user.update({ where: { id: userId }, data: { roles: ['ADMIN'] } });
+    // #6902 (QPF A): the platform role alone no longer publishes an import, even when not demoted; nothing is written.
+    await expect(M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.agentImport.findMany()).toEqual([]);
+    // The parent organization's ADMIN publishes it.
+    await db.orgMember.create({ data: { organizationId: alpha.id, userId, role: 'ADMIN' } });
     expect(await M.publishAgentImport(null, input, { ...ctx(), roles: ['ADMIN'] }))
       .toMatchObject({ parentAgentId: parent.id, importedAgentId: target.id });
   });

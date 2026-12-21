@@ -13,7 +13,7 @@ vi.mock('@ai-sdk/openai', () => ({ createOpenAI: () => () => state.model }));
 vi.mock('@ai-sdk/amazon-bedrock', () => ({ createAmazonBedrock: () => () => state.model }));
 
 import { generateWithTools, ToolDeniedError, ToolExecutionError } from './index.js';
-import { hadronFail, AuthorFailError, type RunToolDef } from '../../../../composition/lib/runner/tools/index.js';
+import { amalitFail, AuthorFailError, type RunToolDef } from '../../../../composition/lib/runner/tools/index.js';
 
 const U = (i: number, o: number) => ({
   inputTokens: { total: i, noCache: i, cacheRead: 0, cacheWrite: 0 },
@@ -64,7 +64,7 @@ describe('generateWithTools on the real ai SDK: tool terminals end the run', () 
   it('hadron_fail rejects with AuthorFailError', async () => {
     const steps = script(callStep('hadron_fail', '1', 10, 2), textStep(20, 3));
     await expect(
-      generateWithTools(resolved, req, [hadronFail], { toolCtx: stubCtx() }),
+      generateWithTools(resolved, req, [amalitFail], { toolCtx: stubCtx() }),
     ).rejects.toBeInstanceOf(AuthorFailError);
     expect(steps()).toBe(1);
   });
@@ -91,7 +91,7 @@ describe('generateWithTools on the real ai SDK: tool terminals end the run', () 
       finishReason: { unified: 'tool-calls', raw: 'x' }, usage: U(10, 2), warnings: [],
     }, textStep(20, 3));
     await expect(
-      generateWithTools(resolved, req, [hadronFail, throwing('t', () => { throw new Error('boom'); })], { toolCtx: stubCtx() }),
+      generateWithTools(resolved, req, [amalitFail, throwing('t', () => { throw new Error('boom'); })], { toolCtx: stubCtx() }),
     ).rejects.toBeInstanceOf(AuthorFailError);
     expect(steps()).toBe(1);
   });

@@ -5,14 +5,14 @@
  *
  * `scopeCtx` stays defined in `createMcpServerInstance`: other tools share it, so it arrives through `deps`.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.js';
 import { SYNC_NOT_ATTEMPTED, syncNotAttemptedMessage } from '../../tools/gh/integrations/github/syncNotAttempted.js';
 import { recordNodeUsage } from '../../modules/analytics/lib/usageRecorder.js';
 import { assertFullyQualifiedUrn, UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { db } from '../../shared/integrations/db/client.js';
-import { ownerLimitResult, refusalResult } from './toolError.js';
+import { ownerLimitResult, refusalResult } from '../../modules/core/mcp/toolError.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { SHAPE_HADRON_VALIDATE, SHAPE_HADRON_CHECK_NODE_SCHEMA, SHAPE_HADRON_SYNC_GRAPH } from '../../modules/core/mcp/coreToolShapes.js';
 import { canWriteToMemory, EXPLICIT_REF } from '../../modules/core/mcp/access-control.js';

@@ -149,7 +149,7 @@ function fake(): Fake {
   const fArg = (argv: string[], k: string): string | undefined => argv.find((a, i) => argv[i - 1] === '-F' && a.startsWith(`${k}=`))?.slice(k.length + 1);
   f.run = (argv) => {
     const out = (o: unknown) => ({ code: 0, stdout: JSON.stringify(o), stderr: '' });
-    if (argv[0] === 'hadron') {
+    if (argv[0] === 'amalit') {
       const q = argv[2];
       if (q.includes('acknowledgeWakes')) {
         if (f.ackReply) return out(f.ackReply());
@@ -265,7 +265,7 @@ const wake = (id: string, name: string, reasons: any[], p = proof(['T:1']), chan
   ...(timing ?? { anchorAt: iso(Date.now() - 600_000), deliverAfter: iso(Date.now() - 300_000), busyDeadline: iso(Date.now() + 3_600_000) }),
 });
 const cfg = (): Config => ({
-  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'hadron', orcaCli: 'orca', stateDir: dir,
+  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'amalit', orcaCli: 'orca', stateDir: dir,
   roster: [{ worker: 'w-ada', name: 'Ada', worktree: dir, terminal: 'term_a' }],
   busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
 } as Config);
@@ -407,9 +407,9 @@ describe('selection and delivery', () => {
 
 describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
   /** The reads and the mark-read a nudge must name (Yuri #26114; George's #2156 P2: a cursorless read is the newest page only). */
-  const PROBE = '`hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
-  const FULL = '`hadron team chat read --mentions-me --since C --all`';
-  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `hadron team chat mark-read --through H` with the H that read printed";
+  const PROBE = '`amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
+  const FULL = '`amalit team chat read --mentions-me --since C --all`';
+  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `amalit team chat mark-read --through H` with the H that read printed";
   const CHECK = `run ${PROBE}, then ${FULL} and act on the tagged messages it returns; ${MARK}`;
 
   /**
@@ -426,7 +426,7 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     tool: { shows?: number; canReadRest?: boolean } = {}) => {
     const toldSeeAll = nudge.includes('you saw all of its output');
     let sawAll = true;
-    const cmds = [...nudge.matchAll(/`(hadron team chat [^`]+)`/g)].map((m) => m[1].split(/\s+/).slice(3));
+    const cmds = [...nudge.matchAll(/`(amalit team chat [^`]+)`/g)].map((m) => m[1].split(/\s+/).slice(3));
     const seen = new Set<number>();
     let printed: { cursor: number; head: number } | null = null;
     let lastOk = false;
@@ -498,14 +498,14 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
   it('a tick nudge names the exact commands, in order, on one line (pinned text): the coordinator-tick runs the base tick', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK])];
     await go();
-    expect(f.sent).toEqual([`Hadron ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
+    expect(f.sent).toEqual([`Amalit ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
     expect(f.sent[0]).not.toContain('\n');
   });
 
   it('#2138: a team-tick nudge keeps today\'s text; a wake carrying both tickers is the coordinator\'s (pinned texts)', () => {
-    expect(nudgeText(['team-tick'], [])).toBe(`Hadron ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
+    expect(nudgeText(['team-tick'], [])).toBe(`Amalit ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
     expect(nudgeText(['coordinator-tick', 'team-tick'], [])).toBe(
-      `Hadron ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
+      `Amalit ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['team-tick', 'coordinator-tick'], [])).toContain(BASE);
     for (const t of [nudgeText(['team-tick'], []), nudgeText(['coordinator-tick'], [])]) expect(t).not.toContain('\n');
@@ -520,12 +520,12 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
 
   it('a task nudge names the same reads and mark, then the task, on one line (pinned text)', () => {
     expect(nudgeText(['team-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`hadron team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['coordinator-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`hadron team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
-    expect(nudgeText([], ['t1', 't2'])).toContain('(`hadron team task list`)');
+    expect(nudgeText([], ['t1', 't2'])).toContain('(`amalit team task list`)');
     for (const t of [nudgeText(['a'], []), nudgeText([], ['t1']), nudgeText(['a'], ['t1', 't2'])]) expect(t).not.toContain('\n');
   });
 
@@ -542,9 +542,9 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     f.wakes = [wake('w-ada', 'Ada', [task('t42', event)], p)];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]).toContain('Hadron task assigned (t42)');
-    expect(f.sent[0]).toContain('hadron team task get t42');
-    expect(f.sent[0]).toContain('hadron team chat mark-read --through');
+    expect(f.sent[0]).toContain('Amalit task assigned (t42)');
+    expect(f.sent[0]).toContain('amalit team task get t42');
+    expect(f.sent[0]).toContain('amalit team chat mark-read --through');
     expect(f.sent[0]).toContain('No unfiltered chat catch-up');
     expect(f.acked).toEqual([p]);
     expect(JSON.parse(readFileSync(receiptsFile(), 'utf8'))).toEqual({});
@@ -556,7 +556,7 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     await go();
     expect(f.sent).toHaveLength(1);
     expect(f.sent[0]).toContain('(t1, t2)');
-    expect(f.sent[0]).toContain('hadron team task list');
+    expect(f.sent[0]).toContain('amalit team task list');
     expect(f.acked).toEqual([p]);
   });
 
@@ -1436,7 +1436,7 @@ describe('diagnostics never carry a proof, typed text or a server message (P2-2)
   it('an unparsable hadron reply does not log its stderr', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK], proof(['T:1']))];
     const run = f.run;
-    f.run = (argv) => (argv[0] === 'hadron' && String(argv[2]).includes('acknowledgeWakes')
+    f.run = (argv) => (argv[0] === 'amalit' && String(argv[2]).includes('acknowledgeWakes')
       ? { code: 1, stdout: 'not json', stderr: `boom ${PROOF_SENTINEL} ${TEXT_SENTINEL}` }
       : run(argv));
     await go();
@@ -1673,7 +1673,7 @@ describe('#2138 experiment: a pass must fit inside one cadence', () => {
       return { data: { acknowledgeWakes: { acknowledged: 1, unchanged: 0 } } };
     };
     const acks: string[] = [];
-    const run: Runner = (argv) => { if (argv[0] === 'hadron' && argv[2].includes('acknowledgeWakes')) acks.push(JSON.parse(argv[argv.indexOf('-F') + 1].slice(2))[0]); return f.run(argv); };
+    const run: Runner = (argv) => { if (argv[0] === 'amalit' && argv[2].includes('acknowledgeWakes')) acks.push(JSON.parse(argv[argv.indexOf('-F') + 1].slice(2))[0]); return f.run(argv); };
     await pass(cfg(), run, {}, (l) => lines.push(l));
     expect(f.sent).toHaveLength(1);
     expect(acks).toHaveLength(2);
@@ -2468,9 +2468,9 @@ describe('#2138: the roster comes from the ticker\'s subscribers and this host\'
 });
 
 describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and named; END_SESSION is left alone', () => {
-  const PROBE = '`hadron team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
-  const FULL = '`hadron team chat read --mentions-me --since C --all`';
-  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `hadron team chat mark-read --through H` with the H that read printed";
+  const PROBE = '`amalit team chat read --mentions-me --limit 1` (it prints `cursor #C; channel head #H`)';
+  const FULL = '`amalit team chat read --mentions-me --since C --all`';
+  const MARK = "only if that read succeeded and you saw all of its output (if your tool truncated or saved it, read the rest first; if you can't, don't mark), run `amalit team chat mark-read --through H` with the H that read printed";
   const CHECK = `run ${PROBE}, then ${FULL} and act on the tagged messages it returns; ${MARK}`;
   /** An alarm on task `t` as agentTeamEvents returns it. */
   const alarm = (t: string, id = `e-${t}`, type = 'stall.not-started', acknowledgedAt: string | null = null) => ({ id, type, acknowledgedAt });
@@ -2482,8 +2482,8 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM', 'a1', 1)], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`hadron team task get t1\`), `
-      + 'then acknowledge its alarm with `hadron team alarm ack a1` (this message is not an acknowledgement). No unfiltered chat catch-up.',
+      `Amalit task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`amalit team task get t1\`), `
+      + 'then acknowledge its alarm with `amalit team alarm ack a1` (this message is not an acknowledgement). No unfiltered chat catch-up.',
     ]);
     expect(f.alarmQueries).toEqual(['hrn:app:test:team t1']);
     expect(f.acked).toEqual([p]);
@@ -2495,7 +2495,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('c1', 'CHILD_FINISHED')], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`hadron team task get c1\`). No unfiltered chat catch-up.`,
+      `Amalit task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`amalit team task get c1\`). No unfiltered chat catch-up.`,
     ]);
     expect(f.alarmQueries).toEqual([]);
     expect(f.acked).toEqual([p]);
@@ -2508,15 +2508,15 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     await go();
     expect(f.sent).toHaveLength(1);
     const t = f.sent[0];
-    expect(t).toMatch(/^Hadron task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
-    for (const c of ['`hadron team task get t1`', '`hadron team alarm ack a2`', '`hadron team task get c3`', 'hadron team chat mark-read --through H']) expect(t).toContain(c);
+    expect(t).toMatch(/^Amalit task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
+    for (const c of ['`amalit team task get t1`', '`amalit team alarm ack a2`', '`amalit team task get c3`', 'amalit team chat mark-read --through H']) expect(t).toContain(c);
     expect(t).not.toContain('\n');
     expect(f.acked).toEqual([p]);
   });
 
   it('nudgeText keeps the assignment-only text unchanged', () => {
     expect(nudgeText(['coordinator-tick'], [{ id: 't1', event: 'ASSIGNED' }])).toBe(nudgeText(['coordinator-tick'], ['t1']));
-    expect(nudgeText([], ['t1'])).toMatch(/^Hadron task assigned \(t1\): /);
+    expect(nudgeText([], ['t1'])).toMatch(/^Amalit task assigned \(t1\): /);
   });
 
   it.each([
@@ -2542,7 +2542,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [TICK, task('t1', 'ALARM', 'new201')], proof(['T:1'], 'x', [taskEntry('t1', 'new201')]))];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]).toContain('`hadron team alarm ack new201`');
+    expect(f.sent[0]).toContain('`amalit team alarm ack new201`');
     expect(f.alarmQueries).toHaveLength(2);
     expect(f.acked).toHaveLength(1);
   });
@@ -2561,7 +2561,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.alarms = { t1: [...Array.from({ length: 200 }, (_, i) => alarm('t1', `old${i}`)), alarm('t1', 'new201')] };
     const run = f.run;
     let n = 0;
-    f.run = (argv) => (argv[0] === 'hadron' && argv[2]?.includes('agentTeamEvents(') && ++n === 2
+    f.run = (argv) => (argv[0] === 'amalit' && argv[2]?.includes('agentTeamEvents(') && ++n === 2
       ? { code: 0, stdout: JSON.stringify({ errors: [{ message: 'x', extensions: { code: 'INTERNAL_SERVER_ERROR' } }] }), stderr: '' } : run(argv));
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM', 'new201')], proof([], 'x', [taskEntry('t1', 'new201')]))];
     await go();
@@ -2595,7 +2595,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM')], proof([], 'x', [taskEntry('t1')]))];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(calls.filter((a) => a[0] === 'hadron' && /mutation/.test(a[2] ?? '')).map((a) => a[2])).toEqual([ACK]);
+    expect(calls.filter((a) => a[0] === 'amalit' && /mutation/.test(a[2] ?? '')).map((a) => a[2])).toEqual([ACK]);
   });
 
   describe('an ambiguous alarm or child send resolves on the channel check alone (its receiver need not be the assignee)', () => {
@@ -3096,7 +3096,7 @@ describe('#2275 same-receiver never-accepted recovery', () => {
 describe('#2613 — the open-task line on every ticker-wake form', () => {
   const open = (worker: string, n: number, status = 'STARTED') =>
     Array.from({ length: n }, (_, i) => ({ id: `o${i}`, status, assignee: { kind: 'WORKER', id: worker } }));
-  const LINE = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`hadron team task mine\`.`;
+  const LINE = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
 
   it('appends the line after the existing bytes on the team-tick, assignment, alarm and finished-child forms', () => {
     expect(nudgeText(['team-tick'], [], LINE(2))).toBe(nudgeText(['team-tick'], []) + LINE(2));
@@ -3229,7 +3229,7 @@ describe('#2613 — the open-task line on every ticker-wake form', () => {
 
 describe('#2754 — the server tick line', () => {
   const stored = () => JSON.parse(readFileSync(receiptsFile(), 'utf8'));
-  const OPEN = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`hadron team task mine\`.`;
+  const OPEN = (n: number) => ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
   const FORMS = [
     'tick team-tick: run hrn:node:hadronmemory.com:x-system:tasks:on-team-tick',
     'tick eden-queue-tick: same task as above',
@@ -3259,7 +3259,7 @@ describe('#2754 — the server tick line', () => {
     it(`3. types the line byte for byte: ${form.slice(0, 40)}`, async () => {
       f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, form)];
       await go();
-      expect(f.sent[0].startsWith(form + ' Hadron ticker wake (team-tick)')).toBe(true);
+      expect(f.sent[0].startsWith(form + ' Amalit ticker wake (team-tick)')).toBe(true);
       expect(f.sent[0]).not.toContain('\n');
     });
   }
@@ -3340,7 +3340,7 @@ describe('#2754 — the server tick line', () => {
     expect(rest).not.toContain('coordinator-system:tasks:on-base-tick');
     expect(rest).not.toContain('run your base tick');
     expect(rest).toBe(nudgeText(['coordinator-tick'], [], '', new Set(['coordinator-tick'])));
-    expect(rest).toContain('hadron team chat read --mentions-me --limit 1');
+    expect(rest).toContain('amalit team chat read --mentions-me --limit 1');
   });
 
   for (const action of [null, undefined, { state: 'UNMAPPED' }, { state: 'UNRESOLVED' }, { state: 'WITHHELD' }]) {
@@ -3387,7 +3387,7 @@ describe('#2754 — the server tick line', () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK, TICK2], proof(['T:1', 'U:1'], 'c'), [], undefined, whole)];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0].startsWith(whole + ' Hadron ticker wake (eden-queue-tick)')).toBe(true);
+    expect(f.sent[0].startsWith(whole + ' Amalit ticker wake (eden-queue-tick)')).toBe(true);
   });
 
   it('puts the tick line before the open-task line\'s host text: line, nudge, then the open-task count', async () => {
@@ -4110,7 +4110,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     const postingDir = join(dir, 'posting'); mkdirSync(postingDir);
     const executable = join(dir, 'fake-hadron');
     writeFileSync(executable, `#!/bin/sh\npwd > '${join(dir, 'post-cwd.txt')}'\n`); chmodSync(executable, 0o755);
-    const run: Runner = (argv) => base(argv[0] === executable ? ['hadron', ...argv.slice(1)] : argv);
+    const run: Runner = (argv) => base(argv[0] === executable ? ['amalit', ...argv.slice(1)] : argv);
     await pass({ ...c, hadronCli: executable, tickerEscalation: { postingDir } }, run, { now: () => T0 }, (l) => lines.push(l));
     expect(realpathSync(readFileSync(join(dir, 'post-cwd.txt'), 'utf8').trim())).toBe(realpathSync(postingDir));
   });
@@ -4118,7 +4118,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
   it('#5771 a missing posting directory fails each tail post across separate passes', async () => {
     const { c, run: base } = twoRetained();
     // A known existing executable: the spawn can only fail on the missing working directory.
-    const run: Runner = (argv) => base(argv[0] === process.execPath ? ['hadron', ...argv.slice(1)] : argv);
+    const run: Runner = (argv) => base(argv[0] === process.execPath ? ['amalit', ...argv.slice(1)] : argv);
     const config = { ...c, hadronCli: process.execPath, tickerEscalation: { postingDir: join(dir, 'missing') } };
     await pass(config, run, { now: () => T0 }, (l) => lines.push(l));
     expect(lines.filter((l) => l.endsWith('needs-person escalation not posted (post failed: exit 1)')), log()).toHaveLength(1);
@@ -4165,9 +4165,9 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
 
   it('#5626 tail walks use the async runner even when synchronous runner differs', async () => {
     const { c, run: base } = twoRetained();
-    const run: Runner = (argv) => { if (argv[0] === 'hadron' && argv[2]?.includes('reportsTo')) throw new Error('sync walk'); return base(argv); };
+    const run: Runner = (argv) => { if (argv[0] === 'amalit' && argv[2]?.includes('reportsTo')) throw new Error('sync walk'); return base(argv); };
     let walks = 0;
-    const runAsync = async (argv: string[]) => { if (argv[0] === 'hadron' && argv[2]?.includes('reportsTo')) walks++; return base(argv); };
+    const runAsync = async (argv: string[]) => { if (argv[0] === 'amalit' && argv[2]?.includes('reportsTo')) walks++; return base(argv); };
     await pass(c, run, { now: () => T0, runAsync, runPost: f.runPost }, (l) => lines.push(l));
     expect(walks, log()).toBe(1);
     expect(f.posts).toHaveLength(1);
@@ -4183,7 +4183,7 @@ else console.log(JSON.stringify({data:{worker:{reportsTo:{id:'head',name:'Bruce'
     await goEsc(at(T0 + 1_200_000));
     expect(f.posts).toHaveLength(1);
     expect(f.posts[0].cwd).toBe('/tmp/posting');
-    expect(f.posts[0].argv[0]).toBe('hadron');
+    expect(f.posts[0].argv[0]).toBe('amalit');
     expect(f.posts[0].argv).not.toContain('--as-me');
     expect(bodies()[0].startsWith('@bruce ')).toBe(true);
     expect(log()).toContain('needs-person escalation posted to Bruce');

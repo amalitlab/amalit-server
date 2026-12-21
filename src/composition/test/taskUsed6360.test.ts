@@ -303,7 +303,7 @@ describe('#6360 TASK_USED_ENFORCEMENT for a worker session naming nothing', () =
     expect(r.extensions.warnings).toEqual([{
       path: 'createNode',
       code: MISSING,
-      text: 'This write names no role task. Pass the task you followed, or none with a reason; find one with `hadron agent tasks list <agent> --phrase "<what you see>"`',
+      text: 'This write names no role task. Pass the task you followed, or none with a reason; find one with `amalit agent tasks list <agent> --phrase "<what you see>"`',
       register: { state: 'unmapped' },
     }]);
   });
@@ -452,6 +452,18 @@ describe('#6360 every GraphQL node write refuses without a claim and records one
     expect(r.errors).toBeUndefined();
     expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: name, code: MISSING })]);
   });
+
+  // #7403: the warning is answered for the response key the write was sent under, `mcp` included. Green before the change too:
+  // the filed key `mcp` was read as "a tool call" and answered with no key, which names `mcp` again. This holds it so.
+  it.each([['createNode', 'createNode'], ['probe', 'probe: createNode'], ['mcp', 'mcp: createNode']])(
+    'a committed write that names nothing warns under the response key %s', async (key, field) => {
+      const r = await gql('worker', CREATE.replace('createNode(', `${field}(`), {
+        input: { memoryRef: notesId, loc: `key-${key}`, name: key, content: 'body' },
+      });
+      expect(r.errors).toBeUndefined();
+      expect(r.extensions?.warnings).toEqual([expect.objectContaining({ path: key, code: MISSING })]);
+    },
+  );
 
   it('an identical save that names nothing warns nothing: no write committed (George F2)', async () => {
     await seeded('d', 'cat');
@@ -679,5 +691,38 @@ describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
     }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(r.isError, r.content.map((c) => c.text).join()).not.toBe(true);
     expect((await stored('mv2'))!.updatedUsing).toBeNull();
+  });
+
+  /**
+   * #7023: `loc` is an attributed field, so a move is an authored write; the claim is per write and never carried
+   * (`stampTaskUsed`, `shared/integrations/db/client.ts`), so it clears `updatedUsing` on the node AND on the child whose
+   * address follows it. The authorship stamp (`authorshipKind`, `authoredBy*`, `authoredAt`) is not an attributed field and
+   * stays. The test above starts from no stored claim, so it cannot tell clearing from never storing.
+   */
+  it('#7023: an address-only move clears a stored updatedUsing on the node and its child and keeps both authorship stamps', async () => {
+    const stampedAt = new Date('2026-01-02T03:04:05.000Z');
+    const withClaim = (loc: string) => db.node.create({ data: {
+      id: generateId(), memoryId: notesId, loc, name: loc, content: 'cat',
+      updatedUsing: listedId, updatedUsingRevision: 1, updatedUsingReason: 'followed it',
+      authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1, authoredAt: stampedAt,
+    } });
+    await withClaim('top');
+    await withClaim('top:kid');
+    const before = [await stored('top'), await stored('top:kid')];
+    expect(before.map((n) => n!.updatedUsing)).toEqual([listedId, listedId]);
+
+    const r = await move('top', 'moved', { authoredWith: { task: listedId, revision: 1 } });
+    expect(r.isError, r.text).toBe(false);
+
+    for (const [loc, old] of [['moved', before[0]], ['moved:kid', before[1]]] as const) {
+      const after = await stored(loc);
+      expect(after, loc).toMatchObject({
+        id: old!.id, updatedUsing: null, updatedUsingRevision: null, updatedUsingReason: null,
+        authorshipKind: 'TASK', authoredByTask: listedId, authoredByRevision: 1,
+      });
+      expect(after!.authoredAt, loc).toEqual(stampedAt);
+    }
+    expect(await stored('top')).toBeNull();
+    expect(await stored('top:kid')).toBeNull();
   });
 });

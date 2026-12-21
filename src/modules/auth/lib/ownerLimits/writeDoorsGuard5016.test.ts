@@ -158,8 +158,8 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#nodeMutations.cloneNode`]: { limits: ['refuse'], size: ['skip'], because: 'cloneNode' },
   [`src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts#importNode.store`]: { limits: ['refuse'], because: 'importNode (update or upsert)' },
   'src/modules/core/controller/operations/createAssetReferenceNode.ts#createAssetReferenceNode': { limits: ['refuse'], because: 'an asset\'s reference node' },
-  'src/modules/platform/lib/runner/tools/nodeTools.ts#hadronCreateNode.execute': { limits: ['refuse'], because: 'run tool create; the refusal is returned to the model (createRefusalToolError)' },
-  'src/modules/platform/lib/runner/tools/storeTools.ts#hadronStoreFile.execute': { limits: ['refuse'], because: 'hadron_store_file\'s reference node; returned to the model, asset row and object removed' },
+  'src/modules/platform/lib/runner/tools/nodeTools.ts#amalitCreateNode.execute': { limits: ['refuse'], because: 'run tool create; the refusal is returned to the model (createRefusalToolError)' },
+  'src/modules/platform/lib/runner/tools/storeTools.ts#amalitStoreFile.execute': { limits: ['refuse'], because: 'hadron_store_file\'s reference node; returned to the model, asset row and object removed' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#specCorpusMutations.reserveSpecCitation`]: { limits: ['refuse'], size: ['skip'], because: 'a reserved spec citation' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#specCorpusMutations.allocateSpecNode`]: { limits: ['refuse'], size: ['skip'], because: 'an allocated spec node' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.createQuestionLog`]: { limits: ['count-only'], size: ['skip'], because: 'a question log; asking a question is never refused' },
@@ -173,7 +173,7 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#updateNodePropertiesWith`]: { limits: ['count-only'], because: 'update only' },
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#mergePropertiesAndWrite`]: { limits: ['count-only'], because: 'update only' },
   [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#nodeMutations.updateNodeData`]: { limits: ['count-only'], because: 'update only' },
-  'src/modules/platform/lib/runner/tools/nodeTools.ts#hadronUpdateNode.execute': { limits: ['count-only'], because: 'update only' },
+  'src/modules/platform/lib/runner/tools/nodeTools.ts#amalitUpdateNode.execute': { limits: ['count-only'], because: 'update only' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#rewriteWithRetry`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts#retireSpecWrite`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.amendQuestion`]: { limits: ['count-only'], size: ['skip'], because: 'update only' },
@@ -207,7 +207,7 @@ describe('#5015 every node write door under src is classified', () => {
   it('CONTROL: the scan finds the sites known to exist', () => {
     const keys = new Set(sites.map(keyOf));
     for (const k of [`src/modules/core/api/graphql/schema/resolvers.mutation.node.ts#writeNodeCoreRaw`, 'src/modules/core/controller/operations/cloneMemory.ts#cloneMemoryGraphInTx',
-      'src/modules/platform/lib/runner/tools/nodeTools.ts#hadronCreateNode.execute']) expect(keys).toContain(k);
+      'src/modules/platform/lib/runner/tools/nodeTools.ts#amalitCreateNode.execute']) expect(keys).toContain(k);
   });
 
   it('every node insert is listed, by file, function and count (and nothing listed is gone)', () => {

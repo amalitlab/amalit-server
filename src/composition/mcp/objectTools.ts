@@ -6,10 +6,10 @@
  * `objectCtx` stays defined in `createMcpServerInstance`: the node tools and the edge tools share it, so it arrives
  * through `deps` rather than being copied.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from './toolError.js';
+import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
 import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
 import { encryptedNoticeOf } from '../../modules/core/lib/retrieval/encryptedDataNotice.js';
 import {

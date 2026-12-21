@@ -75,7 +75,9 @@ describe('#6022: the variants are built without touching the walk', () => {
 });
 
 describe.each([
-  ['bareCr6022.bareCrAsLf.json', 31],
+  // #7289: 31 -> 28. Main now keeps the anchor of `\n<!-[\n\n<!<style><xmp></title><?` (a start behind a bare `<!` and a blank line), so its
+  // bare-CR twin's three pairs are no regression of the variant any more.
+  ['bareCr6022.bareCrAsLf.json', 28],
   ['bareCr6022.narrow.json', 2],
   ['bareCr6022.union.json', 2],
 ] as Array<[string, number]>)('#6022: the regressing pairs of %s', (name, size) => {

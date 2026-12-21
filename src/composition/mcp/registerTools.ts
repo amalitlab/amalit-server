@@ -8,7 +8,7 @@
  * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance` (the scope and channel tools share them),
  * so they arrive through `deps`.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
@@ -16,7 +16,7 @@ import { normalizeUrnForLookup } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { offTeamTool } from '../../shared/mcp/disabledTools.js';
-import { refusalResult } from './toolError.js';
+import { refusalResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_REGISTER_LIST, SHAPE_HADRON_REGISTER_ADD, SHAPE_HADRON_REGISTER_REMOVE } from '../../modules/team/mcp/teamToolShapes.js';
 
 export function registerChatRegisterTools(

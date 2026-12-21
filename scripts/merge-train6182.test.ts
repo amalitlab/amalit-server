@@ -2,7 +2,7 @@
  * #6182 (parent #6066): behavioural pins for the existing `merge-train record` refusal guards.
  *
  * Every case runs the real `main(['record', ...])` against an isolated fake runner: no real GitHub or chat call is made.
- * A refusal must come before any write (a `gh api ... --method POST` comment or a `hadron team chat post`) and before
+ * A refusal must come before any write (a `gh api ... --method POST` comment or a `amalit team chat post`) and before
  * any finish command is printed, and each guard has a valid control that does record. The guard each pin protects is
  * named on its `describe`; removing that guard turns the pin red (each mutant and the tests it fails are in the PR).
  */
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 /** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
 const LOCKS = mkdtempSync(join(tmpdir(), 'mt6182-locks-'));
 afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));
@@ -53,10 +53,10 @@ function fixture(k: Knobs = {}) {
   const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
   const run = (cmd: string, a: string[]) => {
     calls.push([cmd, ...a]);
-    if (cmd === 'hadron' && a[1] === 'session') return ok({ workerName: k.workerName ?? 'Maren', workerId: 'worker-id', checked: true, active: true });
-    if (cmd === 'hadron' && a[1] === 'worker') return ok({ id: 'worker-id', urn: URN, portalUrl: `https://hadronmemory.com/app/u/${URN}` });
-    if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: k.frozenHead ?? PR_HEAD, pullRequest: PR_URL } }] });
-    if (cmd === 'hadron' && a[1] === 'task') {
+    if (cmd === 'amalit' && a[1] === 'session') return ok({ workerName: k.workerName ?? 'Maren', workerId: 'worker-id', checked: true, active: true });
+    if (cmd === 'amalit' && a[1] === 'worker') return ok({ id: 'worker-id', urn: URN, portalUrl: `https://hadronmemory.com/app/u/${URN}` });
+    if (cmd === 'amalit' && a[1] === 'events') return ok({ events: [{ payload: { head: k.frozenHead ?? PR_HEAD, pullRequest: PR_URL } }] });
+    if (cmd === 'amalit' && a[1] === 'task') {
       const build = { id: 'build', handle: 'AT0.42', parentTaskId: 'external', status: 'STARTED' };
       const completion = { id: 'completion', handle: 'AT0.42.1', parentTaskId: 'build', status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
       const merge = { id: MERGE_TASK, handle: 'AT0.42.1.1', parentTaskId: 'completion', status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
@@ -69,8 +69,8 @@ function fixture(k: Knobs = {}) {
       if (a.includes('POST')) { writes.push(`comment ${a[1]}`); return ok({}); }
       return ok(k.previous ?? []);
     }
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'read') return ok(k.chatPage ?? { messages: [], prevBefore: null, readState: { suspectedStale: false } });
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'read') return ok(k.chatPage ?? { messages: [], prevBefore: null, readState: { suspectedStale: false } });
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
   const execute = (extra: string[] = [], signature = SIG) => {
@@ -93,7 +93,7 @@ function expectRefused(r: ReturnType<typeof record>, message: string) {
   expect(r.code).toBe(1);
   expect(r.errors).toContain(message);
   expect(r.writes).toEqual([]);
-  expect(r.out).not.toContain('hadron team task finish');
+  expect(r.out).not.toContain('amalit team task finish');
 }
 
 /** The valid control: both writes happen and the finish command is printed. */
@@ -101,7 +101,7 @@ function expectRecorded(r: ReturnType<typeof record>) {
   expect(r.errors).toBe('');
   expect(r.code).toBe(0);
   expect(r.writes).toEqual([`comment repos/${REPO}/issues/42/comments`, 'chat']);
-  expect(r.out).toContain(`hadron team task finish ${MERGE_TASK} --outcome delivered --summary ${HEAD}`);
+  expect(r.out).toContain(`amalit team task finish ${MERGE_TASK} --outcome delivered --summary ${HEAD}`);
 }
 
 describe('#6182 record guards: the valid baseline records', () => {
@@ -144,7 +144,7 @@ describe('#6182 (3) newest frozen event vs the intended PR head (resolveRecordTa
   it('control: reads only the newest frozen event and records when it names the tested head', () => {
     const r = record({});
     expectRecorded(r);
-    expect(r.calls).toContainEqual(['hadron', 'team', 'events', '--task', 'build', '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']);
+    expect(r.calls).toContainEqual(['amalit', 'team', 'events', '--task', 'build', '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']);
   });
 });
 

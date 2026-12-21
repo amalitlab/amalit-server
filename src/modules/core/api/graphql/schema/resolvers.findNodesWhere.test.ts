@@ -4,15 +4,11 @@
  * (keyword) path, scope intersection, the datetime guard end-to-end, and the
  * BAD_USER_INPUT surfaces (malformed tree; where + vector/hybrid).
  */
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
 
 const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
 const admin = () => ctx({ roles: ['ADMIN'], userId: 'admin-where' });

@@ -15,7 +15,7 @@ import { typeDefs } from './schema/typeDefs.js';
 import { readGraphqlAdmissionConfig, GRAPHQL_ADMISSION_DEFAULTS, type GraphqlAdmissionConfig } from './admission.js';
 import {
   DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryTooComplexError, complexityAdmissionPlugin,
-  hadronListEstimator, selectedOperationDepth,
+  amalitListEstimator, selectedOperationDepth,
 } from './admissionComplexity.js';
 
 const REVIEWED_PAGED_FIELDS = [
@@ -29,6 +29,7 @@ const REVIEWED_PAGED_FIELDS = [
   "AppKey.hostUsesPage", // #5061: pageArgs, default 20, cap 200 (PAGE_ARGS_FIELDS).
   "Chat.servedPrompts",
   "CompiledBootPrompt.lintWarnings", // #2048: default 50, cap 100; shared pageLintWarnings.
+  "Grant.uses", // #6518: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Memory.appLinksPage", // #5276: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Mutation.collectHostOperations",
   "Mutation.planNodeMove", // #3424: limit default100/cap1000; common omitted bound100 matches.
@@ -60,6 +61,7 @@ const REVIEWED_PAGED_FIELDS = [
   "Query.appNodes",
   "Query.appNodesPage",
   "Query.appRuns",
+  "Query.appWorkerGrants", // #7219: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
   "Query.apps",
   "Query.assets",
   "Query.attachableMemories", // #5393: clampListTake, default 20, cap 200; the common omitted bound 100 is conservative.
@@ -279,7 +281,7 @@ describe('depth (hand-written), enforce', () => {
 
 describe('cost (graphql-query-complexity), enforce', () => {
   const schema = buildSchema(typeDefs);
-  const est = hadronListEstimator({ maxCost: 25_000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 25_000, listFactor: 10 });
   const cost = (query: string, variables: Record<string, unknown> = {}, e = est) =>
     getComplexity({ schema, query: parse(query), variables, estimators: [e, simpleEstimator({ defaultComplexity: 1 })] });
 

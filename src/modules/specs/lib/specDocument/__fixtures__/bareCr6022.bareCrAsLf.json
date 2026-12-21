@@ -14,21 +14,6 @@
   "newOverEscapes": 64,
   "regressions": [
     {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "commonmark.js",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "markdown-it",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
-      "body": "\r<!-[\n\n<!<style><xmp></title><?",
-      "reader": "marked",
-      "lfTwin": "\n<!-[\n\n<!<style><xmp></title><?"
-    },
-    {
       "body": "=\r<div/\r<![CDATA[```](/>",
       "reader": "commonmark.js",
       "lfTwin": "=\n<div/\n<![CDATA[```](/>"

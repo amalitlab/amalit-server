@@ -1,0 +1,86 @@
+/**
+ * hadron-server#7099 (slice 3a) — the seam between the lines of #7097/#7098 and the OpenTelemetry spans made from them.
+ *
+ * This file imports no OpenTelemetry package: it holds one nullable sink, which otel.ts installs only when telemetry is
+ * on (src/composition/instrument.ts). With no sink, writing a line costs one null check here and nothing else.
+ *
+ * The sink is handed what the line was built from (the work scope, the line's own fields, the time it closed), never
+ * anything else a request carried, so a span holds no value a line does not. A sink that throws is caught here and
+ * dropped: the response, the job's result and every access decision are the same with telemetry on, off or failing.
+ */
+import type { WorkScope } from './workScope.js';
+
+/** One request line as it was written, and the window of the work it describes (`performance.now()` milliseconds). */
+export interface RequestLineRecord {
+  readonly fields: Record<string, unknown>;
+  readonly startedAt: number;
+  readonly endedAt: number;
+}
+
+/** What telemetry does with a finished unit of work. Implemented by otel.ts. */
+export interface SpanSink {
+  /** A closed request and the lines it wrote: one root span per line. */
+  requestLines(records: readonly RequestLineRecord[]): void;
+  /** A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. */
+  jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void;
+  /** Flush what is buffered and stop; called once on shutdown. */
+  shutdown(): Promise<void>;
+}
+
+let sink: SpanSink | null = null;
+
+/** Install (or with null remove) the sink. Returns the sink it replaced. */
+export function setSpanSink(next: SpanSink | null): SpanSink | null {
+  const previous = sink;
+  sink = next;
+  return previous;
+}
+
+/** Whether a sink is installed (telemetry is on in this process). */
+export function spanSinkActive(): boolean {
+  return sink !== null;
+}
+
+/** Hand a closed request's lines to the sink. Never throws. */
+export function emitRequestSpans(records: readonly RequestLineRecord[]): void {
+  if (sink === null) return;
+  try {
+    sink.requestLines(records);
+  } catch {
+    // Telemetry observes a request that has already been answered; a failing sink loses its spans only.
+  }
+}
+
+/** Hand a finished job pass to the sink. Never throws. */
+export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void {
+  if (sink === null) return;
+  try {
+    sink.jobPass(scope, fields, endedAt);
+  } catch {
+    // A failing sink loses the pass's spans only; the pass has run and its result stands.
+  }
+}
+
+/** How long the server's shutdown waits for buffered spans to leave (#7442 BLIND P2-2). */
+export const SPAN_FLUSH_LIMIT_MS = 2000;
+
+/**
+ * Flush and stop the sink, if any, and remove it. Never throws, and never waits longer than `limitMs`: an unreachable
+ * collector (the exporter's own timeout is about 10 s) must not eat the shutdown deadline that Prisma's disconnect and
+ * the drain's exit code rely on (index.ts). Spans not out by then are lost.
+ */
+export async function shutdownSpanSink(limitMs = SPAN_FLUSH_LIMIT_MS): Promise<void> {
+  const current = sink;
+  sink = null;
+  if (current === null) return;
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, limitMs);
+    timer.unref();
+  });
+  try {
+    await Promise.race([Promise.resolve().then(() => current.shutdown()).catch(() => undefined), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -5,7 +5,7 @@ import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRe
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
-import { registerTaskLoc } from '../../../../proj/api/graphql/schema/resolvers.taskWarnings.js';
+import { registerTaskLoc } from '../../../lib/actionRegister/lookup.js';
 import { findEffectiveNodeIdByLoc, findEffectiveNodeIdsByLoc } from '../../../../platform/lib/effectiveSystemMemory.js';
 import type { InheritedFrom } from '../../../../core/lib/inheritedFrom.js';
 import { agentBaseChains } from '../../../../platform/lib/agentBase.js';

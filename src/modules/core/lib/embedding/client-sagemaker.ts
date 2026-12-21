@@ -1,14 +1,14 @@
 /**
  * 033-rag-vector-retrieval — AWS SageMaker Real-Time Inference embedding client.
  *
- * Production path. Hosts `nomic-embed-text-v1.5` on a SageMaker endpoint via
+ * Hosts the configured model on a SageMaker endpoint via
  * the HuggingFace Text-Embeddings-Inference (TEI) container; the worker
  * invokes the endpoint via the SageMaker Runtime SDK. Authentication uses the
  * AWS SDK's standard credential chain (IAM role on the host, AWS_PROFILE,
  * AWS_ACCESS_KEY_ID/SECRET, etc.) — no app-level secret handling.
  *
  * Privacy posture: SageMaker is AWS-tenant compute — the model is hosted in
- * Hadron's AWS account, the request never reaches a hosted-inference vendor
+ * Amalit's AWS account, the request never reaches a hosted-inference vendor
  * (no OpenAI / Voyage / Bedrock), and so FR-026 is preserved. The trust
  * boundary widens to "AWS as infrastructure provider," same shape as running
  * the model on any other Linux host you control.

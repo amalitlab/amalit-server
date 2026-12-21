@@ -24,9 +24,6 @@ import { cleanDb, chatNodeByLocOrThrow } from '../../../../../shared/test/helper
 import { serveEveryAgent } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
-
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, agentOrgId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] });

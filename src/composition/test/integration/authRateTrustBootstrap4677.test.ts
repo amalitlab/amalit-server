@@ -54,13 +54,19 @@ async function bootAndProbe(ipv4: string[]) {
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, DATABASE_URL: process.env.DATABASE_URL, NODE_ENV: 'production',
       JWT_SECRET: process.env.JWT_SECRET, RATE_LIMIT_KEYRING: process.env.RATE_LIMIT_KEYRING,
-      HADRON_ENCRYPTION_KEY: process.env.HADRON_ENCRYPTION_KEY,
-      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: '',
+      AMALIT_ENCRYPTION_KEY: process.env.AMALIT_ENCRYPTION_KEY,
+      BASE_URL: 'http://127.0.0.1:4000', FRONTEND_URL: 'http://127.0.0.1:5173', RESEND_API_KEY: '', // #7110: a .env key would require the mail addresses
       EMBEDDING_API_URL: '', EMBEDDING_SAGEMAKER_ENDPOINT_NAME: '', NATS_URL: '', PDF_SERVICE_URL: '',
       MS_EXCHANGE_TOOL_URL: '', GMAIL_TOOL_URL: '', SLACK_TOOL_URL: '', MCP_TOOL_URL: '', RESEND_TOOL_URL: '', SENTRY_DSN: '',
       CLOUDFLARE_IPS_API_URL: `http://127.0.0.1:${address.port}/ips`,
       CLOUDFLARE_IPS_CACHE_PATH: join(cache, 'ips.json'),
       DISABLE_RUN_WORKER: 'true', DISABLE_SCHEDULER: 'true',
+      // The child loads the whole server through tsx. tsx's disk cache (one directory for a user on a host,
+      // `<tmpdir>/tsx-<uid>`) is listed at start and searched from its first entry for every module, so the boot
+      // gets slower as that directory grows: with 161,538 files in it this import took 5.4 s on an idle host and
+      // more than the 20 s below under a full suite, against 2.0 s with the cache off. The child transforms in
+      // memory instead; nothing else of the boot changes.
+      TSX_DISABLE_CACHE: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });

@@ -61,9 +61,14 @@ import {
 } from './email.js';
 import { requireSignupBotCheck } from './turnstile.js';
 import { isServerLocalPath } from './server-local-path.js';
-import { SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
-import { isGoogleConfigured } from './google.js';
-import { isAppleConfigured } from './apple.js';
+import { SIGNIN_PROMPT_EMAIL_FALLBACK, SIGNIN_PROMPT_TEMPLATE } from './signin-prompt.template.js';
+import { START_AGAIN_FROM_APP, START_AGAIN_LINK, START_AGAIN_TEMPLATE, SWITCH_CHOICE_TEMPLATE } from './switch-account.template.js';
+import {
+  DEFAULT_SIGN_IN_ORDER,
+  defaultLoginProvider,
+  signInProviderLabel,
+  isSignInProviderConfigured,
+} from './signInProviders.js';
 import { redirectAnchor } from './redirectAnchor.js';
 import { isLoopbackRedirect } from './loopbackRedirect.js';
 import { isLiveOAuthClient, oauthClientExpiresAt } from '../lib/oauthClientLifetime.js';
@@ -209,7 +214,7 @@ export function getServerOrigin(req: Request): string | null {
  *
  * Note: this builder bakes in the assumption that the Authorization
  * Server and the Resource Server are co-located on the same origin.
- * Today they are (Hadron runs both on the same listener). RFC 9728
+ * Today they are (Amalit runs both on the same listener). RFC 9728
  * explicitly allows a split deployment (`authorization_servers` can
  * be any URL); if that's ever needed, accept an explicit AS origin
  * rather than reusing the resource origin.
@@ -557,6 +562,23 @@ interface ConsentParams {
   codeDelivery?: CodeDelivery;
   /** The signed-in account the grant will bind to (#1716), from the user the server resolved, never from the request. */
   account: ConsentAccount;
+  /** #6772: the `login_provider` the request named (allow-listed), or null; only the switch form carries it. */
+  loginProvider?: string | null;
+}
+
+/**
+ * #6772 — the switch form's fields that the authorize query carries only sometimes: `login_provider` when the request
+ * named one, `code_delivery` when it asked for the page. Spliced into the template before `renderTemplate`, so the
+ * values are escaped like every other; a page without them carries no such field (the #5125 and #5508 pins: a request
+ * that did not ask for the code page has no `code_delivery` anywhere on the page).
+ */
+const SWITCH_FIELDS_PLACEHOLDER = '{{switchOptionalFields}}';
+if (!CONSENT_TEMPLATE.includes(SWITCH_FIELDS_PLACEHOLDER)) throw new Error('consent template: the switch form lost its optional fields');
+function switchOptionalFields(params: ConsentParams): string {
+  return [
+    ...(params.loginProvider ? ['<input type="hidden" name="login_provider" value="{{loginProvider}}">'] : []),
+    ...(params.codeDelivery === 'page' ? ['<input type="hidden" name="code_delivery" value="page">'] : []),
+  ].join('\n      ');
 }
 
 /** The viewer's own handle and email (cor:acl:070:01: a person always sees their own record). */
@@ -603,7 +625,7 @@ if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consen
 const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
   CONSENT_RETURNS_TO_LINE,
   `${CONSENT_RETURNS_TO_LINE}
-    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>hadron auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Amalit CLI, run <code>amalit auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
 );
 
 /**
@@ -628,7 +650,9 @@ export function renderConsent(params: ConsentParams): string {
   const template = params.codeDelivery === 'page'
     ? CODE_PAGE_CONSENT_TEMPLATE
     : isLoopbackRedirect(params.redirectUri) ? LOOPBACK_CONSENT_TEMPLATE : CONSENT_TEMPLATE;
-  return renderTemplate(template, {
+  // A function replacement (#7201): nothing in the fragment is read as a replacement pattern.
+  return renderTemplate(template.replace(SWITCH_FIELDS_PLACEHOLDER, () => switchOptionalFields(params)), {
+    loginProvider: params.loginProvider ?? '',
     account: accountLabel(params.account),
     clientName: params.clientName,
     scope,
@@ -643,13 +667,13 @@ export function renderConsent(params: ConsentParams): string {
     grantProof: params.grantProof,
     grantHeading: accountGrant
       ? 'This token has the same account access you do.'
-      : 'This token is limited to Hadron\'s MCP interface.',
+      : 'This token is limited to Amalit\'s MCP interface.',
     grantBody: accountGrant
-      ? 'It can read and change everything in your Hadron account through every interface, and it can create further API keys of its own.'
-      : 'Hadron will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
+      ? 'It can read and change everything in your Amalit account through every interface, and it can create further API keys of its own.'
+      : 'Amalit will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
     grantSub: accountGrant
       ? 'Approve only applications you trust with your whole account. Revoking this token also revokes keys created with it and their descendants. Historical keys with no recorded parent are not included.'
-      : 'Approve only if you want this application to use Hadron\'s MCP tools on your behalf.',
+      : 'Approve only if you want this application to use Amalit\'s MCP tools on your behalf.',
   });
 }
 
@@ -889,36 +913,36 @@ async function validateClientAndRedirectUri(
   rawClientId: unknown,
   rawRedirectUri: unknown,
 ): Promise<ValidatedClient | null> {
-  if (typeof rawClientId !== 'string' || rawClientId.length === 0) {
-    res.status(400).json({
-      error: 'invalid_client',
-      error_description: 'client_id is required',
-    });
+  const found = await lookupClientAndRedirectUri(rawClientId, rawRedirectUri);
+  if ('error' in found) {
+    res.status(400).json({ error: found.error, error_description: found.description });
     return null;
   }
+  return found;
+}
+
+/**
+ * The check of {@link validateClientAndRedirectUri} without the response, for a caller that must not answer with it
+ * (#6772: the "start again" link on a stale form is shown only when the form's client and redirect URI still validate).
+ */
+async function lookupClientAndRedirectUri(
+  rawClientId: unknown,
+  rawRedirectUri: unknown,
+): Promise<ValidatedClient | { error: 'invalid_client' | 'invalid_redirect_uri'; description: string }> {
+  if (typeof rawClientId !== 'string' || rawClientId.length === 0) {
+    return { error: 'invalid_client', description: 'client_id is required' };
+  }
   if (typeof rawRedirectUri !== 'string' || rawRedirectUri.length === 0) {
-    res.status(400).json({
-      error: 'invalid_redirect_uri',
-      error_description: 'redirect_uri is required',
-    });
-    return null;
+    return { error: 'invalid_redirect_uri', description: 'redirect_uri is required' };
   }
   const client = await db.oAuthClient.findUnique({
     where: { clientId: rawClientId },
   });
   if (!isLiveOAuthClient(client)) {
-    res.status(400).json({
-      error: 'invalid_client',
-      error_description: 'client_id is unknown',
-    });
-    return null;
+    return { error: 'invalid_client', description: 'client_id is unknown' };
   }
   if (!client.redirectUris.includes(rawRedirectUri)) {
-    res.status(400).json({
-      error: 'invalid_redirect_uri',
-      error_description: 'redirect_uri is not registered for this client',
-    });
-    return null;
+    return { error: 'invalid_redirect_uri', description: 'redirect_uri is not registered for this client' };
   }
   return {
     clientId: client.clientId,
@@ -1008,12 +1032,82 @@ function isValidCodeChallenge(v: string): boolean {
   );
 }
 
+/** The authorize request's shape once the client, the redirect URI, the state and the provider are known good. */
+interface AuthorizeShape {
+  codeChallenge: string;
+  codeChallengeMethod: 'S256';
+  resource: string;
+  oauthScopes: OAuthScope[];
+  codeDelivery: CodeDelivery;
+}
+
+/**
+ * Step 3 of the authorize GET (the shape checks after sign-in), one copy: the GET, the switch POST (#6772) and the
+ * stale-form "start again" link all judge a query by it, so they cannot drift. The first failing check names the
+ * OAuth error the GET has always answered with, in the GET's order.
+ */
+function parseAuthorizeShape(
+  q: Record<string, unknown>,
+): { ok: true; shape: AuthorizeShape } | { ok: false; error: 'invalid_request' | 'invalid_scope' } {
+  const responseType = typeof q.response_type === 'string' ? q.response_type : '';
+  if (responseType !== 'code') return { ok: false, error: 'invalid_request' };
+  const codeChallenge = typeof q.code_challenge === 'string' ? q.code_challenge : '';
+  if (codeChallenge.length === 0 || !isValidCodeChallenge(codeChallenge)) return { ok: false, error: 'invalid_request' };
+  const codeChallengeMethod = typeof q.code_challenge_method === 'string' ? q.code_challenge_method : '';
+  if (codeChallengeMethod !== 'S256') return { ok: false, error: 'invalid_request' };
+  const resource = typeof q.resource === 'string' ? q.resource : '';
+  if (resource.length === 0 || resource.length > RESOURCE_MAX_LENGTH) return { ok: false, error: 'invalid_request' };
+  const parsedScopes = parseRequestedOAuthScopes(q.scope);
+  if (!parsedScopes.ok) return { ok: false, error: parsedScopes.error };
+  const codeDelivery = parseCodeDelivery(q.code_delivery);
+  if (codeDelivery === null) return { ok: false, error: 'invalid_request' };
+  return { ok: true, shape: { codeChallenge, codeChallengeMethod, resource, oauthScopes: parsedScopes.scopes, codeDelivery } };
+}
+
+/**
+ * #6772 — the authorize URL rebuilt from validated values only, never echoed from the request: a fixed local path,
+ * the parameters in one order, `scope` in its canonical order, `state` and `login_provider` only when the request
+ * carried them, `code_delivery` only when it asked for the page. It carries no switch marker, so a sign-in that
+ * returns to it shows consent and never the choice page again.
+ */
+function authorizePathOf(v: {
+  clientId: string;
+  redirectUri: string;
+  shape: AuthorizeShape;
+  state: string;
+  loginProvider: string | null;
+}): string {
+  const p = new URLSearchParams({
+    response_type: 'code',
+    client_id: v.clientId,
+    redirect_uri: v.redirectUri,
+    code_challenge: v.shape.codeChallenge,
+    code_challenge_method: v.shape.codeChallengeMethod,
+    resource: v.shape.resource,
+    scope: v.shape.oauthScopes.join(' '),
+  });
+  if (v.state !== '') p.set('state', v.state);
+  if (v.loginProvider !== null) p.set('login_provider', v.loginProvider);
+  if (v.shape.codeDelivery === 'page') p.set('code_delivery', 'page');
+  return `/oauth/authorize?${p}`;
+}
+
+/**
+ * A named `login_provider`: absent is none (null); a value off the allow-list, empty or repeated, is `false` (refuse),
+ * as the authorize GET refuses it.
+ */
+function parseNamedLoginProvider(value: unknown): string | null | false {
+  if (value === undefined) return null;
+  return typeof value === 'string' && LOGIN_PROVIDERS.has(value) ? value : false;
+}
+
 /**
  * `GET /oauth/authorize` per the contract in contracts/oauth-endpoints.md.
  * Validation order (load-bearing):
  *   1. `client_id` + `redirect_uri` — pre-redirect 400 if invalid.
  *   2. Login-provider validation, then sign-in check — Option-C bounce to
- *      /auth/github (default) or /auth/google with return_to.
+ *      /auth/<provider> with return_to; the provider named, else (#7191) the
+ *      first configured of GitHub, Google, Apple, else the email page.
  *   3. Other param shape — post-client-validated → redirect with
  *      `?error=invalid_request|invalid_scope`.
  *   4. Happy path — issue CSRF token + render consent HTML.
@@ -1051,12 +1145,16 @@ function buildHandleAuthorizeGet(
     }
 
     // The CLI can select which first-party identity provider performs the
-    // browser sign-in. Omission remains GitHub for compatibility with older
-    // CLI versions and bookmarked authorize URLs. This is deliberately an
-    // allow-list: never interpolate an arbitrary query value into an auth
-    // route. Validate it after the registered redirect URI so malformed
-    // requests can use the standard OAuth error redirect safely.
-    const loginProvider = q.login_provider === undefined ? 'github' : q.login_provider;
+    // browser sign-in. Omission (older CLI versions, bookmarked authorize URLs,
+    // MCP connectors) picks the first CONFIGURED provider in the order GitHub,
+    // Google, Apple, else email (#7191): GitHub where it is configured, as
+    // before, and never a provider whose route answers 503. A provider the
+    // request names is kept as named, configured or not, so an unconfigured one
+    // is refused by its own route (503), never swapped for another. This is
+    // deliberately an allow-list: never interpolate an arbitrary query value
+    // into an auth route. Validate it after the registered redirect URI so
+    // malformed requests can use the standard OAuth error redirect safely.
+    const loginProvider = q.login_provider === undefined ? defaultLoginProvider() : q.login_provider;
     if (typeof loginProvider !== 'string' || !LOGIN_PROVIDERS.has(loginProvider)) {
       redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
       return;
@@ -1065,6 +1163,53 @@ function buildHandleAuthorizeGet(
     // 2. Sign-in check. Not signed in → Option-C bounce.
     const userId = await getUserIdFromCookie(req);
     if (!userId) {
+      // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
+      // pick a provider gets an explanatory page instead of a silent bounce.
+      // EXACT string equality on both conditions: `login_provider` omitted
+      // (so the CLI's explicit/default flows stay one-click) and `resource`
+      // === `${origin}/mcp` (no normalizing, case-folding or prefix match).
+      // `getServerOrigin` null means no trustworthy origin: never prompt.
+      if (q.login_provider === undefined && typeof q.resource === 'string') {
+        const origin = getServerOrigin(req);
+        if (origin !== null && q.resource === `${origin}/mcp`) {
+          const returnTo = encodeURIComponent(req.originalUrl);
+          // Fixed local path + the original query: never derived from the
+          // request target's origin (an absolute-form request line).
+          const emailUrl = `/oauth/authorize${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '?'}&login_provider=email`;
+          // #2844: the other first-party providers, offered only when the
+          // deployment can actually serve them (`/auth/<provider>` answers 503
+          // otherwise). The main button is the default (#7191), so it is left
+          // out here. Same `return_to` as the main button; the href is a fixed
+          // local path plus the encoded original URL, escaped here because
+          // `providerLinks` is a pre-rendered fragment.
+          const providerLinks = DEFAULT_SIGN_IN_ORDER
+            // #7190: the shared check, the one /capabilities reports.
+            .filter((id) => id !== loginProvider && isSignInProviderConfigured(id))
+            .map((id) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${signInProviderLabel(id)}</a>`)
+            .join('\n    ');
+          // #7191: with no provider configured, the default and so the main
+          // button is email, and the "Use email instead" line is left out.
+          const isEmail = loginProvider === 'email';
+          res.type('html').send(
+            renderTemplate(
+              SIGNIN_PROMPT_TEMPLATE
+                // Function replacements (#7201): a `$` in either fragment is never read as a replacement pattern.
+                .replace('{{providerLinks}}', () => providerLinks)
+                .replace('{{emailFallback}}', () => (isEmail ? '' : SIGNIN_PROMPT_EMAIL_FALLBACK)),
+              {
+                clientName,
+                redirectAnchor: redirectAnchor(redirectUri),
+                // `loginProvider` passed the LOGIN_PROVIDERS allow-list above, so the label lookup throws only for a
+                // provider added there without a label (#7201): a loud failure, never "Continue with undefined".
+                signInLabel: isEmail ? 'email' : signInProviderLabel(loginProvider),
+                signInUrl: isEmail ? emailUrl : `/auth/${loginProvider}?return_to=${returnTo}`,
+                emailUrl,
+              },
+            ),
+          );
+          return;
+        }
+      }
       // #804: the email leg has no provider to redirect to — render the
       // server-hosted email-entry page instead. Its form POSTs the address
       // to /oauth/authorize/email (CSRF-protected, same double-submit
@@ -1082,40 +1227,6 @@ function buildHandleAuthorizeGet(
           }),
         );
         return;
-      }
-      // #168 (Holger's scoped (b) ruling): an MCP connector flow that did not
-      // pick a provider gets an explanatory page instead of a silent bounce.
-      // EXACT string equality on both conditions: `login_provider` omitted
-      // (so the CLI's explicit/default flows stay one-click) and `resource`
-      // === `${origin}/mcp` (no normalizing, case-folding or prefix match).
-      // `getServerOrigin` null means no trustworthy origin: never prompt.
-      if (q.login_provider === undefined && typeof q.resource === 'string') {
-        const origin = getServerOrigin(req);
-        if (origin !== null && q.resource === `${origin}/mcp`) {
-          const returnTo = encodeURIComponent(req.originalUrl);
-          // #2844: the other first-party providers, offered only when the
-          // deployment can actually serve them (`/auth/google` and `/auth/apple`
-          // answer 503 otherwise). Same `return_to` as the GitHub link; the href
-          // is a fixed local path plus the encoded original URL, escaped here
-          // because `providerLinks` is the one pre-rendered fragment.
-          const providerLinks = [
-            ...(isGoogleConfigured() ? [['google', 'Google']] : []),
-            ...(isAppleConfigured() ? [['apple', 'Apple']] : []),
-          ]
-            .map(([id, label]) => `<a class="button" href="${escapeHtml(`/auth/${id}?return_to=${returnTo}`)}">Continue with ${label}</a>`)
-            .join('\n    ');
-          res.type('html').send(
-            renderTemplate(SIGNIN_PROMPT_TEMPLATE.replace('{{providerLinks}}', providerLinks), {
-              clientName,
-              redirectAnchor: redirectAnchor(redirectUri),
-              signInUrl: `/auth/${loginProvider}?return_to=${returnTo}`,
-              // Fixed local path + the original query: never derived from the
-              // request target's origin (an absolute-form request line).
-              emailUrl: `/oauth/authorize${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '?'}&login_provider=email`,
-            }),
-          );
-          return;
-        }
       }
       // req.originalUrl is the path + query that hit Express
       // (e.g., `/oauth/authorize?client_id=…&state=…`). The
@@ -1136,40 +1247,15 @@ function buildHandleAuthorizeGet(
     }
 
     // 3. Post-client-validation shape checks — redirect with OAuth error.
-    const responseType = typeof q.response_type === 'string' ? q.response_type : '';
-    if (responseType !== 'code') {
-      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
+    const parsed = parseAuthorizeShape(q);
+    if (!parsed.ok) {
+      redirectWithOAuthError(res, redirectUri, parsed.error, state);
       return;
     }
-    const codeChallenge = typeof q.code_challenge === 'string' ? q.code_challenge : '';
-    if (codeChallenge.length === 0 || !isValidCodeChallenge(codeChallenge)) {
-      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
-      return;
-    }
-    const codeChallengeMethod =
-      typeof q.code_challenge_method === 'string' ? q.code_challenge_method : '';
-    if (codeChallengeMethod !== 'S256') {
-      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
-      return;
-    }
-    const resource = typeof q.resource === 'string' ? q.resource : '';
-    if (resource.length === 0 || resource.length > RESOURCE_MAX_LENGTH) {
-      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
-      return;
-    }
-    const parsedScopes = parseRequestedOAuthScopes(q.scope);
-    if (!parsedScopes.ok) {
-      redirectWithOAuthError(res, redirectUri, parsedScopes.error, state);
-      return;
-    }
-    const codeDelivery = parseCodeDelivery(q.code_delivery);
-    if (codeDelivery === null) {
-      redirectWithOAuthError(res, redirectUri, 'invalid_request', state);
-      return;
-    }
+    const { codeChallenge, codeChallengeMethod, resource, oauthScopes, codeDelivery } = parsed.shape;
 
     // #1716: the account the grant will bind to, read from the user resolved above, never from the request.
-    const account = await db.user.findUnique({ where: { id: userId }, select: { handle: true, email: true } });
+    const account = await db.user.findFirst({ where: { id: userId, deletedAt: null }, select: { handle: true, email: true } });
     if (!account) {
       res.status(401).json({ error: 'unauthorized', error_description: 'Not signed in' });
       return;
@@ -1184,13 +1270,13 @@ function buildHandleAuthorizeGet(
       resource,
       codeChallenge,
       codeChallengeMethod,
-      oauthScopes: parsedScopes.scopes,
+      oauthScopes,
       state,
       codeDelivery,
     });
     const html = renderConsent({
       clientName,
-      oauthScopes: parsedScopes.scopes,
+      oauthScopes,
       resource,
       clientId: validated.clientId,
       redirectUri,
@@ -1201,6 +1287,8 @@ function buildHandleAuthorizeGet(
       grantProof,
       codeDelivery,
       account,
+      // #6772: the switch form carries the provider only when the request named it (it passed the allow-list above).
+      loginProvider: q.login_provider === undefined ? null : loginProvider,
     });
     // The page now carries the viewer's email address: keep it out of the browser's cache, as the code page does.
     res.set('Cache-Control', 'no-store').type('html').send(html);
@@ -1384,6 +1472,140 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
   // /token handler atomically claims it via updateMany-with-conditional.
   const url = buildRedirectWithParams(redirectUri, { code: rawCode, state });
   res.redirect(302, url);
+}
+
+// ── /oauth/authorize/switch (#6772 — "Not you? Switch account") ──────
+
+/**
+ * The providers whose sign-in shows its account picker when our start link asks for it (`select_account=1` on
+ * `/auth/<provider>`, sent to the provider as `prompt=select_account`): GitHub and Google document it; for Apple we
+ * could not confirm one, so its link asks for nothing. This is our request to the provider, not `prompt=` on our own
+ * authorize endpoint, which stays out of scope (Holger's option A on #1716).
+ */
+const ACCOUNT_PICKER_PROVIDERS: ReadonlySet<string> = new Set(['github', 'google']);
+
+/** The cookie options `hadron_token` is set with (`server.ts`, `passkeySignInRoutes.ts`, the email leg below). */
+function authCookieClearOptions() {
+  return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/' };
+}
+
+/**
+ * The authorize query a switch or stale form carries, judged by the same checks as a fresh authorize GET (the client
+ * and its registered redirect URI, one `resource`, the `state` bound, the provider allow-list, then
+ * {@link parseAuthorizeShape}). Never writes a response.
+ */
+async function judgeAuthorizeForm(body: Record<string, unknown>): Promise<
+  | { ok: true; client: ValidatedClient; path: (loginProvider?: string) => string }
+  | { ok: false; client: null; error: string; description: string }
+  | { ok: false; client: ValidatedClient; error: string; state: string }
+> {
+  const found = await lookupClientAndRedirectUri(body.client_id, body.redirect_uri);
+  if ('error' in found) return { ok: false, client: null, error: found.error, description: found.description };
+  const state = typeof body.state === 'string' ? body.state : '';
+  const refuse = (error: string) => ({ ok: false as const, client: found, error, state });
+  if (Array.isArray(body.resource)) return refuse('invalid_request');
+  if (state.length > STATE_MAX_LENGTH) return refuse('invalid_request');
+  const loginProvider = parseNamedLoginProvider(body.login_provider);
+  if (loginProvider === false) return refuse('invalid_request');
+  const parsed = parseAuthorizeShape(body);
+  if (!parsed.ok) return refuse(parsed.error);
+  return {
+    ok: true,
+    client: found,
+    path: (override) => authorizePathOf({
+      clientId: found.clientId, redirectUri: found.redirectUri, shape: parsed.shape, state,
+      loginProvider: override ?? loginProvider,
+    }),
+  };
+}
+
+/**
+ * `POST /oauth/authorize/switch` (#6772; hrn:node:hadronmemory.com:specs:cor:aut:030:01). CSRF middleware has already
+ * validated `_csrf` against the browser's account (a stale or forged form never reaches here). Judges the whole
+ * authorize query first: an invalid one is answered as the authorize GET answers it and signs nobody out. Then it
+ * clears the one `hadron_token` cookie of this browser (same name, path and flags it was set with; no other cookie, no
+ * key, token, sign-in or other browser is touched) and answers with the sign-in choice page: every configured provider
+ * and email, even when the request named a provider or is for `/mcp`, so the person can pick another account. Each
+ * link returns to the authorize URL rebuilt from the validated values, with no switch marker, so the next visit shows
+ * consent again (fresh consent; nothing is approved here). Someone who stops here is signed out on this host, no code
+ * is issued, and the client's login times out.
+ */
+async function handleAuthorizeSwitch(req: Request, res: Response): Promise<void> {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  let judged: Awaited<ReturnType<typeof judgeAuthorizeForm>>;
+  try {
+    judged = await judgeAuthorizeForm(body);
+  } catch (error) {
+    // A database fault is a 500 that signs nobody out, never an unhandled rejection (as the consent POST, #5585).
+    respondOAuthServerError(res, 'Failed to read the client', error);
+    return;
+  }
+  if (!judged.ok) {
+    if (judged.client === null) {
+      // As the GET: no redirect before the client and its redirect URI are proved (FR-011).
+      res.status(400).json({ error: judged.error, error_description: judged.description });
+      return;
+    }
+    if (Array.isArray(body.resource)) {
+      res.status(400).json({ error: 'invalid_request', error_description: 'multiple resource values are not supported in v1' });
+      return;
+    }
+    redirectWithOAuthError(res, judged.client.redirectUri, judged.error, judged.state);
+    return;
+  }
+
+  res.clearCookie(AUTH_COOKIE_NAME, authCookieClearOptions());
+
+  const returnTo = encodeURIComponent(judged.path());
+  const links = DEFAULT_SIGN_IN_ORDER
+    .filter((id) => isSignInProviderConfigured(id))
+    .map((id) => {
+      const href = `/auth/${id}?return_to=${returnTo}${ACCOUNT_PICKER_PROVIDERS.has(id) ? '&select_account=1' : ''}`;
+      return `<a class="button" href="${escapeHtml(href)}">Continue with ${escapeHtml(signInProviderLabel(id))}</a>`;
+    });
+  // The email page is the authorize URL itself with `login_provider` REPLACED (a second value is `invalid_request`).
+  links.push(`<a class="button" href="${escapeHtml(judged.path('email'))}">Continue with email</a>`);
+  res.status(200).set('Cache-Control', 'no-store').type('html').send(
+    renderTemplate(
+      // Function replacement (#7201); the fragment's hrefs are escaped above, and hold no `{{` (all percent-encoded).
+      SWITCH_CHOICE_TEMPLATE.replace('{{choiceLinks}}', () => links.join('\n    ')),
+      { clientName: judged.client.clientName, redirectAnchor: redirectAnchor(judged.client.redirectUri) },
+    ),
+  );
+}
+
+/**
+ * #6772 — the answer to a consent or switch form that the CSRF check refused: the browser's account changed since the
+ * page was shown (a switch, another tab, a back navigation) or the token is otherwise wrong. Still the #1716 refusal
+ * (403, no code, no redirect, nothing cleared), now as a page that offers to start again at the authorize URL. The
+ * link is rebuilt from the form's values only when they pass the authorize GET's checks; otherwise there is no link,
+ * and a line tells the reader to start the sign-in again from the application (Uma's UX seat on #7508).
+ * The consent form carries no `response_type`, whose only valid value is `code`, so it is assumed when absent. Any
+ * other error passes on unchanged.
+ */
+function buildStaleFormRefusal(csrf: DoubleCsrfUtilities) {
+  return function staleFormRefusal(err: unknown, req: Request, res: Response, next: NextFunction): void {
+    if (err !== csrf.invalidCsrfTokenError) {
+      next(err);
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    // One catch over the whole answer (Griffen F1 on #7508): a fault in the check or in the render is a 500, never an
+    // unhandled rejection that leaves the request without a response.
+    void (async () => {
+      try {
+        const judged = await judgeAuthorizeForm({ ...body, response_type: body.response_type ?? 'code' });
+        const startAgain = judged.ok ? START_AGAIN_LINK : START_AGAIN_FROM_APP;
+        res.status(403).set('Cache-Control', 'no-store').type('html').send(
+          renderTemplate(START_AGAIN_TEMPLATE.replace('{{startAgain}}', () => startAgain), {
+            startAgainUrl: judged.ok ? judged.path() : '',
+          }),
+        );
+      } catch (error) {
+        respondInternalFault(res, 'oauth.staleFormRefusal', error);
+      }
+    })();
+  };
 }
 
 /** The code page (#5125). Its policy admits only the one copy script; the code is never stored, framed or referred. */
@@ -2006,6 +2228,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
  *   - POST /oauth/register                            (Phase 2B)
  *   - GET  /oauth/authorize                           (Phase 2C)
  *   - POST /oauth/authorize                           (Phase 2C, CSRF-protected)
+ *   - POST /oauth/authorize/switch                    (#6772, CSRF-protected: clear hadron_token, choose an account)
  *   - POST /oauth/authorize/email                     (#804, CSRF-protected + rate-limited)
  *   - POST /oauth/token                               (Phase 2D)
  */
@@ -2045,6 +2268,9 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
   // on the `cookie-parser` middleware mounted in server.ts.
   const csrf = buildAuthorizeCsrfProtection();
   router.get('/oauth/authorize', authorizePageRate, buildHandleAuthorizeGet(csrf));
+  // #6772: a consent or switch form the CSRF check refuses (the account changed, a stale page) gets the "start again"
+  // page instead of the bare 403; every other error passes on.
+  const staleFormRefusal = buildStaleFormRefusal(csrf);
   router.post(
     '/oauth/authorize',
     authRate,
@@ -2056,6 +2282,17 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
     express.urlencoded({ extended: false }),
     csrf.doubleCsrfProtection,
     handleAuthorizePost,
+    staleFormRefusal,
+  );
+  // #6772: "Not you? Switch account". POST only, CSRF-protected like the consent POST: a GET link could sign someone
+  // out from another page, so there is no GET route.
+  router.post(
+    '/oauth/authorize/switch',
+    authRate,
+    express.urlencoded({ extended: false }),
+    csrf.doubleCsrfProtection,
+    handleAuthorizeSwitch,
+    staleFormRefusal,
   );
 
   // /oauth/authorize/email (#804): parse, check CSRF, and reject every

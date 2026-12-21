@@ -1,0 +1,56 @@
+name: DB Ops Budget
+
+# hadron-server#7101 (control 5 of #7091, under #7095): the database operations of the most common requests may only fall.
+# src/composition/test/dbOpsBudget7101.dbops.test.ts asks each request of scripts/dbops/dbops-baseline.tsv in a seeded world
+# (dbOpsBudget7101.fixture.ts) and compares its `dbOps` count (#7097) with the stored number; the per-worker rows are asked
+# again at twice the workers. A rise fails; a rise that is right is a hand edit of the baseline with its reason in the pull
+# request; a fall is kept with `pnpm dbops:lower`. The file is left out of the default suite (vitest.config.ts), so this
+# workflow is the only place it runs. Advisory: making it a required check is a ruleset change, the project lead's decision.
+# It runs beside the test shards and takes about three minutes, most of it install and template build.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+
+# A queue entry (merge_group) has no PR number, so it gets its own group and is never cancelled; see AGENTS.md, Merge notes (#4819).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  db-ops-budget:
+    # #5765: skipped on a draft pull request only, like the test shards; a merge queue entry always runs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+    services:
+      postgres:
+        # PG17 like production and the test shards.
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hadron_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma generate
+      # The counts are of operations, not time: the cluster's durability settings do not change them. The vitest
+      # globalSetup builds the test template from an empty database, as in the shards (#1922).
+      - name: Database operations of the common requests (#7101)
+        run: pnpm test:dbops

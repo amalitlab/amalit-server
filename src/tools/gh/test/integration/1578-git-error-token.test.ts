@@ -58,7 +58,7 @@ beforeAll(async () => {
     data: {
       id: generateId(), organizationId: org.id, urn: `git-error-memory-${generateId()}`,
       name: 'git-error-memory', class: 'knowledge', createdBy: user.id,
-      source: 'https://github.com/hadron-memory/nonexistent-1578.git',
+      source: 'https://github.com/amalitlab/nonexistent-1578.git',
     },
   });
   memoryId = memory.id;

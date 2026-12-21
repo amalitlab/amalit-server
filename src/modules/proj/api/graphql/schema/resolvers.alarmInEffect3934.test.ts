@@ -20,7 +20,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { taskStallTick } from '../../../jobs/taskStallEvaluator.js';
 import { recordEndedEscalations } from '../../../lib/agentTasks/stall.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
-import { appendTaskEvent, ASSIGNEE_CLEARED_EVENT_TYPES } from '../../../lib/agentTasks/events.js';
+import { appendTaskEvent, ASSIGNEE_CLEARED_EVENT_TYPES } from '../../../../platform/lib/agentTasks/events.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';

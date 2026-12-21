@@ -1,13 +1,13 @@
 /** #6055: a personal App key reads its owner's personal class, including shares, but never private or another user's unshared memory. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbAppAgent, createDbAppMember } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { personalAppKeyReadIds } from '../lib/auth/personalAppKeyRead.js';
+import { canReadMemory, canWriteToMemory } from '../../core/mcp/access-control.js';
 
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 let owner: { id: string }, member: { id: string }, other: { id: string };
@@ -180,6 +180,36 @@ describe('#6055 personal App key reads', () => {
     const args = { user: owner.id, resource: `hrn:mem:${own.urn}` };
     expect((await Q.effectiveAccess(null, args, ownerContext)).canRead).toBe(true);
     await expect(Q.effectiveAccess(null, args, keyContext)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+  }, 15_000);
+
+  // #6958 item 7: a `writer` share the key's owner holds. The key reads the memory through its own reach
+  // (`personalAppKeyReadIds`, #6055), never through the share arm, and the share's role does not reach the key.
+  // The write half is BUILT, NOT RULED: cor:dmo:060:20 gives the key its App owner's rights, yet says that today it gains
+  // no edit right on any memory (#6121). This pins today's behaviour; it is not a rule to cite.
+  it('a writer share to the owner: the key reads it, and every write to it is refused', async () => {
+    const writerShared = await db.memory.create({ data: { id: generateId(), urn: 'member6055:writer-shared', name: 'writer shared', class: 'personal', userId: member.id, ownerUserId: member.id } });
+    await db.memoryShare.create({ data: { memoryId: writerShared.id, grantorId: member.id, granteeId: owner.id, role: 'writer' } });
+    await db.node.create({ data: { id: generateId(), memoryId: writerShared.id, loc: 'probe', name: 'probe', content: 'sentinel6958' } });
+    // The owner, as themselves, writes it: the share is a live writer share.
+    expect(await canWriteToMemory(db, { userId: owner.id, clientId: `user:${owner.id}`, signInCredential: true, roles: [] } as never, writerShared.id)).toBe(true);
+    const key = { appId: app.id, appKeyId: generateId(), roles: ['READER'], clientId: `app:${app.id}` } as never;
+    expect(await personalAppKeyReadIds(db, key, writerShared.id)).toEqual([writerShared.id]);
+    expect(await canReadMemory(db, key, writerShared.id)).toBe(true);
+    expect(await canWriteToMemory(db, key, writerShared.id)).toBe(false);
+    const mcp = client(app.id);
+    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${writerShared.urn}:probe` })).toContain('sentinel6958');
+    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(writerShared.urn);
+    for (const [tool, args, refusal] of [
+      ['hadron_create_node', { urn: `hrn:node:${writerShared.urn}:intrusion`, name: 'intrusion' }, 'Write access denied for this memory.'],
+      ['hadron_update_node', { urn: `hrn:node:${writerShared.urn}:probe`, content: 'changed' }, 'Write access denied for this memory.'],
+    ] as const) {
+      const result = await mcp.callTool(tool, args);
+      expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: refusal }] });
+    }
+    await expect(M.createNode(null, { input: { memoryRef: writerShared.id, loc: 'forbidden', name: 'forbidden' } }, keyCtx(app.id)))
+      .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+    expect(await db.node.count({ where: { memoryId: writerShared.id, loc: { in: ['intrusion', 'forbidden'] } } })).toBe(0);
+    expect((await db.node.findFirstOrThrow({ where: { memoryId: writerShared.id, loc: 'probe' } })).content).toBe('sentinel6958');
   }, 15_000);
 
   it('a refused session binding does not fall back to the owner', async () => {

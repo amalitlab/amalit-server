@@ -2,7 +2,7 @@
  * #3820 — the token-burn projection per account. PURE: no database, no clock of its own (`asOf` is passed in).
  *
  * A subscription account has two rolling windows (the 5-hour and the 7-day), each reporting a used percentage and
- * the instant it resets. The host collector (`hadron team usage collect`) writes one `account-usage` record per
+ * the instant it resets. The host collector (`amalit team usage collect`) writes one `account-usage` record per
  * account per observation; this module turns a history of them into "how much will be used when the window resets",
  * as a RANGE, and answers the what-ifs "add a worker" and "move a worker to another account" from the same function.
  *

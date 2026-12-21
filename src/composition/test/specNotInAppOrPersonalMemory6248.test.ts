@@ -16,6 +16,9 @@ import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
+import { runContext } from '../../modules/platform/jobs/appRunDeps.js';
+import { amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import type { RunToolContext } from '../../modules/platform/lib/runner/tools/types.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
@@ -35,6 +38,9 @@ type Mem = { id: string; urn: string };
 let orgId: string;
 let adminId: string;
 let outsiderId: string;
+let agentId: string;
+let appId: string;
+let ownAppId: string;
 let m: Record<Name, Mem>;
 
 const as = (userId: string): Context => ({ db, userId, roles: [], clientId: `user:${userId}` }) as unknown as Context;
@@ -61,14 +67,29 @@ async function mcpText(name: string, args: Record<string, unknown>): Promise<str
 }
 const MCP_REFUSAL = `[spec_not_allowed_in_memory] ${MESSAGE}`;
 
-async function someoneWaits(otherwise: string): Promise<void> {
-  for (let i = 0; ; i++) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-    if (n > 0n) return;
-    if (i > 200) throw new Error(otherwise);
-    await new Promise((r) => setTimeout(r, 25));
-  }
+type Tx = Parameters<Parameters<typeof db.$transaction>[0]>[0];
+/**
+ * Hold locks in one transaction, start `operation` against them, and wait until a backend is blocked by THIS transaction:
+ * another session's lock wait does not count. `then` runs while the operation waits. The operation is settled either way.
+ */
+async function whileBlocked(hold: (tx: Tx) => Promise<unknown>, operation: () => Promise<string>, then: (tx: Tx) => Promise<unknown> = async () => {}): Promise<string> {
+  let answer: Promise<string> | undefined;
+  try {
+    await db.$transaction(async (tx) => {
+      const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+      await hold(tx);
+      answer = operation();
+      for (let i = 0; ; i++) {
+        const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
+          SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
+        if (n > 0n) break;
+        if (i > 200) throw new Error('the operation never waited for the held rows');
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      await then(tx);
+    }, { timeout: 20_000 });
+  } finally { await answer; }
+  return answer!;
 }
 
 beforeEach(async () => {
@@ -78,17 +99,17 @@ beforeEach(async () => {
   adminId = await user('sa-admin');
   outsiderId = await user('sa-outsider');
   await db.orgMember.create({ data: { organizationId: orgId, userId: adminId, role: 'ADMIN' } });
-  const appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG_URN}:app`, name: 'app' } as never })).id;
+  appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG_URN}:app`, name: 'app' } as never })).id;
   await db.appMember.create({ data: { appId, userId: adminId, role: 'ADMIN' } });
   // A knowledge memory of an App is written by its owner, so this one belongs to a person and a person's App.
-  const ownAppId = (await db.app.create({ data: { id: generateId(), ownerUserId: adminId, urn: 'sa-admin:app', name: 'own app' } as never })).id;
+  ownAppId = (await db.app.create({ data: { id: generateId(), ownerUserId: adminId, urn: 'sa-admin:app', name: 'own app' } as never })).id;
   const memory = async (name: string, data: Record<string, unknown>): Promise<Mem> => {
     const r = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG_URN}:${name.toLowerCase()}`, name, ...data } as never });
     if (data.class === 'group') await db.memoryMember.create({ data: { memoryId: r.id, userId: adminId, role: 'owner', createdBy: adminId } });
     return { id: r.id, urn: r.urn };
   };
   const system = await memory('system', { class: 'system', acceptsUploads: false });
-  const agentId = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG_URN}:agent`, name: 'agent', systemMemoryId: system.id } as never })).id;
+  agentId = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG_URN}:agent`, name: 'agent', systemMemoryId: system.id } as never })).id;
   m = {
     appShared: await memory('appShared', { class: 'app', appId }),
     appKnowledge: await memory('appKnowledge', { class: 'knowledge', appId: ownAppId, organizationId: null, ownerUserId: adminId, urn: 'sa-admin:appknowledge' }),
@@ -165,6 +186,33 @@ describe('#6248 node doors, in every covered memory', () => {
     expect([await count(x), (await stored(x, 'u'))?.tags, (await stored(x, 'rt'))?.tags]).toEqual([2, [], ['specx']]);
   });
 
+  /** What the run tools answer for a run on behalf of the admin, in this memory. */
+  async function runTools(name: Name) {
+    const x = m[name];
+    const personApp = name === 'appKnowledge';
+    const run = await db.appRun.create({ data: {
+      id: generateId(), ...(personApp ? { ownerUserId: adminId, appId: ownAppId } : { organizationId: orgId, appId }), agentId, userId: adminId,
+      triggerKind: 'MANUAL', entryNodeUrn: nodeUrn(x, 'entry'), status: 'RUNNING',
+    } as never });
+    const tool = { log: () => {}, db, run, principal: runContext(db, run) } as unknown as RunToolContext;
+    const ask = (def: typeof amalitCreateNode, loc: string, tags: string[]) => gql(def.execute(tool, { urn: nodeUrn(x, loc), name: 'n', tags }) as Promise<unknown>);
+    return {
+      create: (loc: string, tags: string[]) => ask(amalitCreateNode, loc, tags),
+      update: (loc: string, tags: string[]) => ask(amalitUpdateNode, loc, tags),
+    };
+  }
+  it.each(['appShared', 'appKnowledge', 'personal'] as const)('%s: the run tools refuse a spec where the run may write', async (name) => {
+    const run = await runTools(name);
+    expect(await run.create('plain', ['x'])).toBe('ADMITTED');
+    expect(await run.create('c', ['spec'])).toBe(CODE);
+    expect(await run.update('plain', ['spec'])).toBe(CODE);
+    expect([await count(m[name]), (await stored(m[name], 'plain'))?.tags]).toEqual([1, ['x']]);
+  });
+  it.each(['appGroup', 'appPersonal', 'private'] as const)('%s: this run may not write there, and is told only that', async (name) => {
+    const run = await runTools(name);
+    expect([await run.create('c', ['x']), await run.create('c', ['spec'])]).toEqual(['FORBIDDEN', 'FORBIDDEN']);
+  });
+
   it.each(COVERED)('%s: move, clone, fold, replace, undelete and revision restore refuse', async (name) => {
     const x = m[name];
     const p = await seed(m.knowledge, 'tree');
@@ -196,11 +244,16 @@ describe('#6248 node doors, in every covered memory', () => {
     const held = await seed(m.personal, 'h', { role: 'spec', tags: ['spec'] });
     expect(await gql(M.updateSpecNode(null, { input: { ref: held.id, content: 'edited' } }, ctx()))).toBe('ADMITTED');
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.personal, 'h2') }, ctx()))).toBe('ADMITTED');
-    expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.private, 'h') }, ctx()))).toBe(CODE);
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.knowledge, 'h') }, ctx()))).toBe('ADMITTED');
     const t = await seed(m.appShared, 'tg', { tags: ['spec'] });
     expect(await mcpText('hadron_update_node', { urn: nodeUrn(m.appShared, 'tg'), content: 'again' })).toBe('ADMITTED');
     expect(await gql(M.updateNode(null, { input: { ref: t.id, tags: [] } }, ctx()))).toBe('ADMITTED');
+  });
+
+  it('a spec a covered memory already holds does not move into another covered memory', async () => {
+    const held = await seed(m.personal, 'h', { role: 'spec', tags: ['spec'] });
+    expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.private, 'h') }, ctx()))).toBe(CODE);
+    expect([await count(m.personal), await count(m.private)]).toEqual([1, 0]);
   });
 
   it('look-alikes are admitted', async () => {
@@ -224,9 +277,10 @@ describe('#6248 the refusal comes after the access gates', () => {
     await db.orgMember.create({ data: { organizationId: orgId, userId: outsiderId, role: 'READER' } });
     await db.memoryShare.create({ data: { memoryId: m.personal.id, granteeId: outsiderId, grantorId: adminId, role: 'reader' } as never });
     const ask = (tags: string[]) => M.createNode(null, { input: { memoryRef: m.personal.id, loc: 'o', name: 'n', tags } }, as(outsiderId)).then(() => 'ADMITTED', (e) => [e.name, e.extensions?.code, e.message]);
+    const refused = ['GraphQLError', 'FORBIDDEN', expect.any(String)];
     const without = await ask([]);
+    expect(without).toEqual(refused);
     expect(await ask(['spec'])).toEqual(without);
-    expect([without === ('ADMITTED' as never), without[0], without[1] === CODE]).toEqual([false, expect.not.stringMatching('MemoryNotFoundError'), false]);
   });
 });
 
@@ -255,10 +309,28 @@ describe('#6248 whole-memory doors', () => {
     expect(await gql(M.extractParentNodeToMemory(null, { parentRef: p.id, targetUrn: memUrn('ex') }, ctx()))).toBe('ADMITTED');
   });
 
+  it.each(PERSONAL)('extractParentNodeToMemory from a %s memory judges the role as well as the tag', async (name) => {
+    const p = await seed(m[name], 'p');
+    const leaf = await seed(m[name], 'p:leaf');
+    const before = await db.memory.count();
+    for (const role of ['spec', 'spec.law']) {
+      await db.node.update({ where: { id: leaf.id }, data: { role, tags: [] } });
+      expect([role, await gql(M.extractParentNodeToMemory(null, { parentRef: p.id, targetUrn: memUrn('ex') }, ctx()))]).toEqual([role, CODE]);
+    }
+    expect([await db.memory.count(), await count(m[name])]).toEqual([before, 2]);
+  });
+
   it('a clone or an extract of an App\'s knowledge memory makes a free-standing one, which takes the spec', async () => {
+    const made = async (slug: string) => {
+      const x = await db.memory.findUniqueOrThrow({ where: { urn: `${ORG_URN}:${slug}` } });
+      const specs = await db.node.findMany({ where: { memoryId: x.id, deletedAt: null }, select: { role: true } });
+      return { appId: x.appId, class: x.class, specs };
+    };
+    const freeWithTheSpec = { appId: null, class: 'knowledge', specs: [{ role: 'spec' }] };
     const p = await seed(m.appKnowledge, 'p', { role: 'spec' });
     expect(await gql(M.cloneMemory(null, { ref: m.appKnowledge.id, targetUrn: memUrn('copy') }, ctx()))).toBe('ADMITTED');
     expect(await gql(M.extractParentNodeToMemory(null, { parentRef: p.id, targetUrn: memUrn('ex') }, ctx()))).toBe('ADMITTED');
+    expect([await made('copy'), await made('ex')]).toEqual([freeWithTheSpec, freeWithTheSpec]);
   });
 
   it.each(['appKnowledge', 'appGroup', 'appPersonal', 'personal', 'private'] as const)(
@@ -297,8 +369,11 @@ describe('#6248 whole-memory doors', () => {
       sourceMemoryId: m.knowledge.id, targetMemoryId: m.personal.id, fields: new Set(['CONTENT', 'TAGS']), deleteSourceMem: false,
       editor: { userId: adminId, info: 'test' }, ownerLimitCaller: null, batchSize: 1,
     } as never));
-    for (const loc of ['a', 'b']) await seed(m.knowledge, loc);
-    const last = await seed(m.knowledge, 'z', { tags: ['spec'] });
+    // The merge reads and relocates in id order, so the spec gets the highest id: with one node a batch, `a` and `b` go first.
+    const ids = [generateId(), generateId(), generateId()].sort();
+    await seed(m.knowledge, 'a', { id: ids[0] });
+    await seed(m.knowledge, 'b', { id: ids[1] });
+    const last = await seed(m.knowledge, 'z', { id: ids[2], tags: ['spec'] });
     expect([await merge(), await count(m.knowledge), await count(m.personal)]).toEqual([CODE, 3, 0]);
     await db.node.update({ where: { id: last.id }, data: { loc: 'fold' } });
     await seed(m.personal, 'fold');
@@ -307,18 +382,15 @@ describe('#6248 whole-memory doors', () => {
 
   /** Run the merge and mark `loc` of the source as a spec once the preflight has read it and the batch waits for its row. */
   async function markedDuringMerge(loc: string): Promise<string> {
-    let answer!: Promise<string>;
     const n = (await stored(m.knowledge, loc))!;
-    await db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${n.id} FOR UPDATE`;
-      answer = gql(mergeMemoryGraph(db, {
+    return whileBlocked(
+      (tx) => tx.$queryRaw`SELECT id FROM nodes WHERE id = ${n.id} FOR UPDATE`,
+      () => gql(mergeMemoryGraph(db, {
         sourceMemoryId: m.knowledge.id, targetMemoryId: m.personal.id, fields: new Set(['CONTENT', 'TAGS']), deleteSourceMem: false,
         editor: { userId: adminId, info: 'test' }, ownerLimitCaller: null,
-      } as never));
-      await someoneWaits('the merge never waited for the node row');
-      await tx.node.update({ where: { id: n.id }, data: { tags: ['spec'] } });
-    }, { timeout: 20_000 });
-    return answer;
+      } as never)),
+      (tx) => tx.node.update({ where: { id: n.id }, data: { tags: ['spec'] } }),
+    );
   }
   it('a relocate batch judges the locked rows: a spec marked after the preflight does not move in', async () => {
     await seed(m.knowledge, 'late');
@@ -360,14 +432,11 @@ describe('#6248 a memory\'s class changing while it holds a spec', () => {
   });
 
   it('the transfer sees a spec that commits while it waits for the memory row', async () => {
-    let answer!: Promise<string>;
-    await db.$transaction(async (tx) => {
+    const answer = await whileBlocked(async (tx) => {
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${m.knowledge.id} FOR SHARE`;
       await tx.node.create({ data: { id: generateId(), memoryId: m.knowledge.id, loc: 'late', name: 'late', tags: ['spec'] } as never });
-      answer = gql(toPerson(m.knowledge, 'personal'));
-      await someoneWaits('the transfer never waited for the writer');
-    }, { timeout: 20_000 });
-    expect(await answer).toBe(CODE);
+    }, () => gql(toPerson(m.knowledge, 'personal')));
+    expect(answer).toBe(CODE);
     expect((await row(m.knowledge)).class).toBe('knowledge');
   });
 

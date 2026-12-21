@@ -1,20 +1,31 @@
 import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerdictGate.js';
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
-import { hasUnstorableJsonText } from '../../../lib/agentTasks/references.js';
-import { effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
-import { appendAppActionEvent } from '../../../lib/agentTasks/events.js';
+import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/references.js';
+import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
+import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
-import { requireAppActionCode } from '../../../../team/lib/actionRegister/appCode.js';
-import { resolveActionAnswer } from '../../../../team/lib/actionRegister/answer.js';
-import { runMayReadTeam } from '../../../lib/auth/runTeamRead.js';
+import { requireAppActionCode } from '../../../lib/agentTasks/appActionCode.js';
+import { resolveActionAnswer } from '../../../../platform/lib/needsCalls.js';
+import { runMayReadTeam } from '../../../../platform/lib/auth/runTeamRead.js';
 import { retryOnSerializationFailure } from '../../../../../shared/lib/serializableRetry.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
-import { finishFindings, countFindings, type TaskFinding } from '../../../lib/agentTasks/findings.js';
+import { finishFindings, countFindings, type TaskFinding } from '../../../../platform/lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
 import { lockTaskGraph, taskPriority, addTaskBlocker, removeTaskBlocker } from '../../../lib/agentTasks/blockers.js';
 import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
+import {
+  taskError, forbidden, appNotFound, APP_SELECT, withInstruction, recordInstructedManagerAct, resolveTaskActor, requireWritable, loadApp,
+  resolveParticipatedApp, keyMayReadApp, mayReadAppTasks, actorManagesApp, managerArmAfterOwn, admitOnHolderRight,
+  type TaskApp, type TaskActor, type ManagerInstruction,
+} from '../../../../platform/api/graphql/schema/appAccessGate.js';
+// #6881: the App access gate lives in platform; the names proj's own callers import from here keep their path.
+export {
+  taskError, withInstruction, recordInstructedManagerAct, resolveTaskActor, requireWritable, loadApp, resolveParticipatedApp,
+  mayReadAppTasks, actorManagesApp, managerArmAfterOwn, admitOnHolderRight,
+  type TaskApp, type TaskActor, type ManagerInstruction,
+};
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
@@ -92,16 +103,16 @@ import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 import { normalizeFamily } from '../../../../platform/lib/family.js';
 import {
   checkRunSettingsAgainst, restampAppliedRunSettings, RunSettingsError, stampAppliedRunSettings, taskRunSettingsOf, validateTaskRunSettings, type TaskRunSettings,
-} from '../../../lib/agentTasks/runSettings.js';
+} from '../../../../platform/lib/agentTasks/runSettings.js';
 import { GraphQLError } from 'graphql';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
-import { lockWakeBudget } from '../../../../team/lib/tickers/dueWakes.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { type Context, withoutRequestCaches, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../../platform/lib/auth/appParticipantRead.js';
 import { createHash } from 'node:crypto';
 import { listPage, listPageArgs, type ListWindow } from '../../../../../shared/lib/listPage.js';
 import { PAGE_ARGS_MAX } from '../../../../../shared/api/graphql/pageBounds.js';
+import { normalizeSort, prismaSortOrder, type SortInput } from '../../../../../shared/lib/listSort.js';
 import { clampListTake, LIST_PAGE_MAX } from '../../../../../shared/api/graphql/listTake.js';
 import { loadAppUrn } from '../../../../platform/api/graphql/schema/resolvers.helpers.app.js';
 import { resolveAppRef } from '../../../../platform/lib/entityRef/appRef.js';
@@ -113,17 +124,15 @@ import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
-import { resolveWorkerRef as resolveWorkerRefId } from '../../../../platform/lib/entityRef/workerRef.js';
+import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
-import { resolveWorkerIdByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
+import { resolveWorkerIdByName, resolveWorkerIdsByName } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/appManagement.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../lib/agentTasks/events.js';
+import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../../platform/lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
 import { lockAppReportsTo } from '../../../../platform/lib/workerReportsTo.js';
-import { lockStopFence } from '../../../../team/lib/stopSignals/state.js';
-import { refuseStoppedAssignee } from '../../../../team/lib/stopSignals/enforce.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
 import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
@@ -131,11 +140,15 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
-import { countListOrOne, keyHostId, recordedKeyCall } from '../../../../team/lib/hostOperations/hostKey.js';
-import { launchForAssignment } from '../../../../team/lib/hostOperations/launch.js';
-import { requestSessionEnd } from '../../../../team/lib/hostOperations/sessionEnd.js';
+import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
+import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
+import { isWorkerResetting } from '../../../../platform/lib/workerWriteNeeds.js';
+import { operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
+import {
+  eventPayloadFor, keyHostId, launchForAssignment, lockStopFence, lockWakeBudget, refuseStoppedAssignee, requestContextResetSafely,
+  requestSessionEnd, runAsSelfRecordedKeyCall, withdrawSessionEndRequests,
+} from '../../../lib/agentTasks/taskWriteNeeds.js';
 import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
-import { isWorkerResetting, requestContextResetSafely } from '../../../../team/lib/contextReset/contextReset.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import {
   appendTaskEvent,
@@ -149,13 +162,13 @@ import {
   type WaitingEndCause,
   type TaskEventPayload,
   type TaskParty,
-} from '../../../lib/agentTasks/events.js';
+} from '../../../../platform/lib/agentTasks/events.js';
 import { loadAppModelGroups, matchAfterChange, matchTaskNow, matchTaskNowInTx } from '../../../lib/agentTasks/matcher.js';
 import { normalizeModelGroupName } from '../../../lib/agentTasks/modelGroups.js';
-import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../lib/agentTasks/properties.js';
+import { checkAgainstTeamSchema, normalizeTaskProperties, propertiesFingerprint, type PropertiesFingerprint } from '../../../../platform/lib/agentTasks/properties.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { checkOutcomeInTeamSet } from '../../../lib/agentTasks/outcomeSet.js';
-import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../lib/agentTasks/references.js';
+import { checkExternalIdText, normalizeExternalId, normalizeTaskReferences, referenceKind, storedTaskReferences, REFERENCE_KIND_TO_GQL, TaskReferenceError, TASK_EXTERNAL_ID_MAX, TASK_REFERENCE_TARGET_MAX, type TaskReference } from '../../../../platform/lib/agentTasks/references.js';
 import { isUniqueViolationOn } from '../../../../auth/auth/userProvision.js';
 import { emitTaskWarnings, readAssigneeFacts, type TaskWarningCode } from './resolvers.taskWarnings.js';
 import type { GraphQLResolveInfo } from 'graphql';
@@ -200,9 +213,6 @@ function normalizeCreateStatus(value: string | null | undefined): 'backlog' | 'p
 
 // ── Errors ────────────────────────────────────────────────────────────────
 
-export function taskError(code: string, message: string, ext: Record<string, unknown> = {}): GraphQLError {
-  return new GraphQLError(message, { extensions: { code, ...ext } });
-}
 /**
  * #3863: TASK_NOT_ASSIGNEE for one request shape that looks identical from outside — a request that carried no worker
  * session (it acted as the person) versus one that acted as a worker who is not the assignee. The refusal now says which
@@ -283,50 +293,14 @@ async function startedWithAppliedSettings(tx: Prisma.TransactionClient, taskId: 
   await stampAppliedRunSettings(tx, taskId);
   return tx.agentTask.findUniqueOrThrow({ where: { id: taskId } });
 }
-const forbidden = (message = 'You are not a participant of this App.'): GraphQLError =>
-  taskError('FORBIDDEN', message);
 
 // ── Rows ──────────────────────────────────────────────────────────────────
 
-const APP_SELECT = {
-  id: true, name: true, urn: true, organizationId: true, ownerUserId: true,
-  uninstalledAt: true, deletedAt: true,
-} as const;
-export type TaskApp = Prisma.AppGetPayload<{ select: typeof APP_SELECT }>;
 export type TaskRow = Omit<Prisma.AgentTaskGetPayload<Record<string, never>>, 'resultFindings'> & { resultFindings?: Prisma.JsonValue | null };
 
-/**
- * #3323 (S4a of #2483, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): the instruction a wired door was called with,
- * and what the App-manager arm made of it in the current attempt. `admitted` is set only when #3307's check admitted
- * the caller's held worker on its holder's right; the door records that act, after every refusal.
- */
-export type ManagerInstruction = { claim: ActInstruction; admitted: Extract<ActAdmission, { kind: 'instructed-worker' }> | null };
 
-/**
- * Who is acting on a task: a worker through its session, or a person as themselves. `instructed` is attached only by
- * a door wired for #3323 ({@link withInstruction}); every other caller resolves an actor without one.
- */
-export type TaskActor =
-  | { kind: 'worker'; workerId: string; agentId: string | null; userId: string | null; instructed?: ManagerInstruction }
-  | { kind: 'user'; userId: string; instructed?: ManagerInstruction };
 
-/** #3323: the actor a wired door acts as, carrying the instruction it was called with (none: the actor unchanged). */
-export function withInstruction<A extends TaskActor>(actor: A, claim: ActInstruction | null | undefined): A {
-  return claim == null ? actor : { ...actor, instructed: { claim, admitted: null } };
-}
 
-/**
- * #3323: one ids-only `app.manager-act` record for an act the instructed App-manager arm admitted (cor:agt:050:11).
- * Called by the door in the act's own transaction, after every refusal and only when the act changed something; a
- * person, and a worker admitted on another arm (owner, reportsTo, assignee, itself, the alarm chain), record nothing.
- */
-export async function recordInstructedManagerAct(
-  tx: Prisma.TransactionClient, appId: string, actor: TaskActor, act: ManagerAct,
-  subject: ManagerActSubject = {},
-): Promise<void> {
-  const admission = actor.instructed?.admitted;
-  if (admission) await appendManagerInstructionEvent(tx, { appId, admission, act, subject });
-}
 
 /**
  * #1756 (cor:agt:050:06): a headless run of the App creating a root task. Not a `TaskActor`: a run is never an
@@ -351,105 +325,6 @@ async function requireRunLive(txCtx: Context, app: TaskApp, runId: string): Prom
   if (rows.length !== 1 || rows[0]!.app_id !== app.id || rows[0]!.status !== 'RUNNING') throw new TaskGateRefused();
 }
 
-// ── The access gate ───────────────────────────────────────────────────────
-
-/**
- * The actor for this request in `app`, or null when the caller is not a
- * participant. ONE computation for every read and write surface, built on the
- * shared participation predicate rather than a per-resolver gate.
- */
-export async function resolveTaskActor(ctx: Context, app: TaskApp): Promise<TaskActor | null> {
-  if (app.deletedAt) return null;
-  const bound = currentActor();
-  if (bound.workerId) {
-    // INTERIM until cor:agt:050:21 is ruled (Rook P2-1): no App key acts as a
-    // worker, even through a validated session of its own App.
-    if (!ctx.userId) return null;
-    const worker = await ctx.db.worker.findUnique({
-      where: { id: bound.workerId },
-      select: { appId: true, retiredAt: true },
-    });
-    if (!worker || worker.appId !== app.id || worker.retiredAt) return null;
-    // The credential must STILL be able to drive this App's workers (Rook P1-2).
-    if (!(await mayStillDriveWorkerApp(ctx, app.id))) return null;
-    return { kind: 'worker', workerId: bound.workerId, agentId: bound.agentId, userId: ctx.userId };
-  }
-  if (!ctx.userId) return null;
-  if (!(await isAppParticipant(ctx, app))) return null;
-  return { kind: 'user', userId: ctx.userId };
-}
-
-/**
- * The write-side preconditions every task mutation shares, after the actor resolved. `allowUninstalled` (#4167,
- * hrn:node:hadronmemory.com:specs:cor:acl:140:05, Holger 2026-11-14) is ONLY the revoke door: whoever manages the
- * App may end its grants also while the App is uninstalled (not deleted), so that door names the exception —
- * impersonation and a refused binding still refuse, and every other caller keeps the uninstalled refusal.
- */
-export function requireWritable(ctx: Context, app: TaskApp, options: { allowUninstalled?: boolean } = {}): void {
-  if (ctx.impersonation) throw forbidden('Impersonation sessions are read-only.');
-  if (ctx.sessionBindingRefused) {
-    throw taskError(
-      'SESSION_NOT_BOUND',
-      'The session this request names is not one of your open sessions (it may have ended). ' +
-        'Nothing was written. Bind a live session, or send no session to act as yourself.',
-    );
-  }
-  if (app.uninstalledAt && !options.allowUninstalled) throw taskError('APP_UNINSTALLED', 'This App is uninstalled; its tasks are read-only.');
-}
-
-export async function loadApp(ctx: Context, appId: string): Promise<TaskApp | null> {
-  return ctx.db.app.findUnique({ where: { id: appId }, select: APP_SELECT });
-}
-
-// #5168: the refusal never relays the caller's ref (it is their own text, possibly a pasted secret).
-const appNotFound = (_appRef: string): GraphQLError => taskError('APP_NOT_FOUND', 'App not found.');
-
-/**
- * Resolve an App ref the caller participates in. An App that does not exist
- * and one the caller may not read answer the SAME refusal (Rook P3-1).
- */
-export async function resolveParticipatedApp(ctx: Context, appRef: string): Promise<{ app: TaskApp; actor: TaskActor }> {
-  let appId: string;
-  try {
-    ({ id: appId } = await resolveAppRef(ctx.db, appRef));
-  } catch (e) {
-    if (isAppRefResolutionFailure(e)) throw appNotFound(appRef);
-    throw e;
-  }
-  const app = await loadApp(ctx, appId);
-  if (!app) throw appNotFound(appRef);
-  const actor = await resolveTaskActor(ctx, app);
-  if (!actor) throw appNotFound(appRef);
-  return { app, actor };
-}
-
-/**
- * cor:agt:050:21 (#1755): a pure App key reads the tasks and events of its OWN
- * App, and nothing else. READ-ONLY by construction: it yields no `TaskActor`,
- * so every write path (which needs one) still refuses it, and it never acts as a
- * worker. A foreign, deleted or revoked-key App answers like a missing one; only
- * then is a session refused, so a key learns nothing about an App not its own.
- * Judged on `ctx.db`, which for a key's read is the read's own transaction.
- */
-async function keyMayReadApp(ctx: Context, app: TaskApp): Promise<boolean> {
-  const key = appKeyCaller(ctx);
-  if (!key || app.deletedAt || app.id !== key.appId) return false;
-  const live = await ctx.db.appKey.findFirst({
-    where: { id: key.appKeyId, appId: app.id, revokedAt: null },
-    select: { id: true },
-  });
-  if (!live) return false;
-  if (app.organizationId) {
-    const org = await ctx.db.organization.findFirst({ where: { id: app.organizationId, deletedAt: null }, select: { id: true } });
-    if (!org) return false;
-  }
-  // A key never narrows or widens its read through a session (Holger #8097).
-  refuseSessionBound(ctx);
-  if (currentActor().workerId) {
-    throw taskError('APP_KEY_SESSION_BOUND', 'An App key does not act as a worker. Send no session.');
-  }
-  return true;
-}
 
 export { runMayReadTeam };
 
@@ -653,18 +528,6 @@ export async function withReadableApp<T>(
   }, opts.countOf ?? countListOrOne);
 }
 
-/**
- * #1708 — may this caller read the App's tasks and events (cor:agt:050:21)? The arms of `withReadableApp`,
- * as a boolean: a participant (a person, or a worker session whose credential may still drive the App), or
- * the App's own live key. App-wide: whoever reads one of the App's tasks reads them all.
- */
-export async function mayReadAppTasks(ctx: Context, appId: string): Promise<boolean> {
-  const app = await loadApp(ctx, appId);
-  if (!app || app.deletedAt) return false;
-  if (isRunPrincipal(ctx) && !ctx.userId) return runMayReadTeam(ctx, app);
-  if (appKeyCaller(ctx)) return keyMayReadApp(ctx, app);
-  return (await resolveTaskActor(ctx, app)) !== null;
-}
 
 /** The Apps a person belongs to for tasks: those where the shared participation predicate admits them. Read in pages of this size. */
 const HANDLE_APP_CAP = 200;
@@ -812,62 +675,6 @@ const isOwner = (actor: TaskActor, t: Pick<TaskRow, 'ownerWorkerId' | 'ownerUser
 export const isAssignee = (actor: TaskActor, t: Pick<TaskRow, 'assigneeWorkerId' | 'assigneeUserId'>): boolean =>
   actorIs(actor, t.assigneeWorkerId, t.assigneeUserId);
 
-/** The App-manager arm's own refusal inside #3307's check; the door answers with its own refusal. */
-class ManagerArmRefused extends Error {}
-
-/**
- * Whoever manages the App — cor:acl:010:01 as Holger ruled it on 2026-10-10 (`managesApp`, #1731). Called with the
- * transaction context, so it reads committed state under the write's anchors, with platform roles re-read.
- *
- * #3323 (S4a of #2483, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a worker's session acts with its holder's
- * manager right ONLY when the door passes the instruction it was called with (`instructed`, an explicit input). With
- * none, a worker actor is refused exactly as before: every caller not wired for S4a (the grant and key-scope doors,
- * the stop-signal, ticker, settings, host and wake doors until #3321) passes none, so widening this helper widens no
- * door no slice has re-read. With one, #3307's shared check decides on the live transaction (the caller's session row
- * fenced first): the request user holds the worker, the session is hand-started in this App, the claim is valid, and
- * `managesApp` holds for that holder. An admitted worker is noted in `instructed.admitted` for the door's record.
- * A person with an instruction is judged by the same check (a present claim is validated), and records nothing.
- * `act` is `managesApp`'s (#1734): it decides only a platform admin's reach into a user-owned App.
- */
-export async function actorManagesApp(ctx: Context, app: TaskApp, actor: TaskActor, act: AppManagerAct, instructed?: ManagerInstruction): Promise<boolean> {
-  if (ctx.impersonation) return false;
-  if (!instructed) return actor.kind === 'user' && managesApp(ctx, app, act);
-  return admitOnHolderRight(ctx, app, actor, instructed, () => managesApp(ctx, app, act));
-}
-
-/**
- * #3321: the manager arm of a door whose own arms need no instruction (the ticker's owner, the worker itself, a grant).
- * Those decide first for a worker, so a worker admitted on its own arm spends no instruction and writes no record
- * (acceptance 5). A person is asked as before: whether they manage decides which authority a door reports.
- */
-export async function managerArmAfterOwn(ctx: Context, app: TaskApp, actor: TaskActor, ownArm: () => boolean): Promise<boolean> {
-  if (actor.kind === 'worker' && ownArm()) return false;
-  return actorManagesApp(ctx, app, actor, 'manage', actor.instructed);
-}
-
-/**
- * #3307's check for one right of the holder: `holderRight` is judged on the holder, never on a worker grant. Sets
- * `instructed.admitted` only for the same worker the door is acting as.
- */
-export async function admitOnHolderRight(
-  ctx: Context, app: TaskApp, actor: TaskActor, instructed: ManagerInstruction, holderRight: () => boolean | Promise<boolean>,
-): Promise<boolean> {
-  if (ctx.impersonation) return false;
-  await lockCallerSession(ctx.db as Prisma.TransactionClient, ctx.sessionId);
-  let admission: ActAdmission;
-  try {
-    admission = await requireInstructedActKeepingRuns(
-      ctx, app.id, instructed.claim, async () => holderRight(), readActInstruction, () => new ManagerArmRefused(),
-    );
-  } catch (e) {
-    if (e instanceof ManagerArmRefused) return false;
-    throw e;
-  }
-  if (actor.kind === 'user') return admission.kind === 'person';
-  if (admission.kind !== 'instructed-worker' || admission.workerId !== actor.workerId) return false;
-  instructed.admitted = admission;
-  return true;
-}
 
 /**
  * #1726 / cor:agt:050:09 (Holger, team chat #7804): a worker may assign,
@@ -940,6 +747,8 @@ const AGENT_SETTING_ALLOWED_FIELDS: readonly string[] = ['title', 'description',
  * - the worker's OWN recorded Agent (`Worker.agentId`, not the request's published agent id, and never a base Agent via
  *   `extendsAgentId`: R6) is not deleted and has `mayEditAnyTask` on, read `FOR SHARE` so a manager turning it off either
  *   committed first or waits for this edit (the last lock this door takes; `updateAgent` locks no task row);
+ * - #6551 (QKC = A, QKP = A): that Agent has the App's own owner, the same organization or the same person. The owner
+ *   PAIR is compared, by the App's ownership class: `organizationId` alone would match two user-owned rows, both null;
  * - that Agent is installed and licensed in the task's App (`isAgentInstalledAndLicensed`, the installation predicate
  *   plus the App-holder licence: a removed or revoked installation authorizes nothing).
  *
@@ -953,9 +762,14 @@ async function mayEditViaAgentSetting(
   if (named.length === 0 || named.some(k => !AGENT_SETTING_ALLOWED_FIELDS.includes(k))) return false;
   const worker = await tx.worker.findUnique({ where: { id: actor.workerId }, select: { appId: true, agentId: true, retiredAt: true } });
   if (!worker || worker.retiredAt || worker.appId !== app.id) return false;
-  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null }>>`
-    SELECT may_edit_any_task, deleted_at FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
-  if (rows.length !== 1 || rows[0]!.deleted_at || !rows[0]!.may_edit_any_task) return false;
+  const rows = await tx.$queryRaw<Array<{ may_edit_any_task: boolean; deleted_at: Date | null; organization_id: string | null; owner_user_id: string | null }>>`
+    SELECT may_edit_any_task, deleted_at, organization_id, owner_user_id FROM agents WHERE id = ${worker.agentId} FOR SHARE`;
+  const agent = rows[0];
+  if (!agent || agent.deleted_at || !agent.may_edit_any_task) return false;
+  const sameOwner = app.ownerUserId !== null
+    ? agent.owner_user_id === app.ownerUserId
+    : app.organizationId !== null && agent.organization_id === app.organizationId;
+  if (!sameOwner) return false;
   return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
@@ -1028,6 +842,17 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
     }
   }
   return resolveWorkerIdByName(ctx.db, appId, ref);
+}
+
+/**
+ * #7063 — {@link resolveTaskWorkerId} for a batch, in a fixed number of queries when its URNs name one App. Every reference
+ * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
+ */
+export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
+  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
+  const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
+  return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
 }
 
 function partyColumns(prefix: 'owner' | 'assignee' | 'creator', p: TaskParty | null) {
@@ -1340,8 +1165,8 @@ export async function inTaskWriteTx<T>(
     lockWorkerPool?: Set<string>;
     /**
      * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens. A deleted App still refuses everywhere, and every
-     * other task write keeps the liveness check.
+     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
+     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
     /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
@@ -1665,6 +1490,11 @@ async function insertTask(
     }
     throw e;
   });
+  // #7057 (cor:agt:050:10, short-lived): a worker given an open task has its open session-end request withdrawn.
+  // Every caller holds the named assignee's per-worker lock (`lockWorkerIds: [lockedAssignee]`).
+  if (a.assignee?.workerId && (a.status ?? 'pending') !== 'backlog') {
+    await withdrawSessionEndRequests(tx, a.assignee.workerId, new Date());
+  }
   await appendTaskEvent(tx, {
     appId: a.app.id, taskId: created.id, actor: a.evActor, forParty: a.evFor,
     // The owner rides the event (#1757): a named owner is visible to the
@@ -2674,6 +2504,8 @@ export const agentTaskMutations = {
       if (n.count === 0) {
         throw taskError('TASK_INVALID_TRANSITION', 'This task already has an assignee; reassign it instead.', { taskId });
       }
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       const evActor = eventActor(ctx.userId);
       if (fromBacklog) {
         // The uniform left-the-backlog signal (#1790 review, Emerson P3-1):
@@ -2818,6 +2650,8 @@ export const agentTaskMutations = {
       // away is asked to end its session, as on a finish or a cancel. `task` is the row before the move, so its
       // assignee is the worker that lost it; that worker's per-worker lock is held (`assignee: true`).
       await requestSessionEnd(tx, { appId: app.id, task, actor: eventActor(ctx.userId), now: new Date(), cause: 'reassigned' });
+      // #7057 (cor:agt:050:10, short-lived): the new assignee's open session-end request is withdrawn (its lock is held).
+      await withdrawSessionEndRequests(tx, party.workerId, new Date());
       await recordInstructedManagerAct(tx, app.id, actor, 'task.reassign', { taskId: task.id });
     }, { assignee: true, workers: async (appId) => [await partyWorkerForLock(ctx, appId, assignee)] }, instruction);
     await launchAssignee(ctx.db, reassigned);
@@ -3620,6 +3454,8 @@ async function dbNowFor(c: { db: { $queryRaw: (...a: any[]) => Promise<any> } })
 }
 
 type ListArgs = {
+  /** #603: the sort keys (see {@link AGENT_TASK_SORT_COLUMNS}); the field type is the schema enum's. */
+  sort?: SortInput<AgentTaskSortField>[] | null;
   matchFailed?: boolean | null;
   appRef: string;
   status?: string[] | null;
@@ -3886,6 +3722,26 @@ function projectOf(c: Context, t: { id: string; appId: string }): Promise<unknow
 const AGENT_TASK_CURSOR_ORDER = 'createdAt-desc-id-desc' as const;
 const AGENT_TASK_LIST_ORDER: Prisma.AgentTaskOrderByWithRelationInput[] = [{ createdAt: 'desc' }, { id: 'desc' }];
 
+/** #603: the fields `agentTasks` and `agentTasksPage` sort by, each with its column and whether the column can be NULL. */
+const AGENT_TASK_SORT_COLUMNS = {
+  title: { column: 'title', nullable: false },
+  status: { column: 'status', nullable: false },
+  createdAt: { column: 'createdAt', nullable: false },
+  updatedAt: { column: 'updatedAt', nullable: true },
+  startBy: { column: 'startBy', nullable: true },
+  finishBy: { column: 'finishBy', nullable: true },
+} as const;
+type AgentTaskSortField = keyof typeof AGENT_TASK_SORT_COLUMNS;
+const AGENT_TASK_SORT_FIELDS = Object.keys(AGENT_TASK_SORT_COLUMNS) as AgentTaskSortField[];
+
+/** The order a task list reads in: the caller's `sort` (id last), or today's newest first. Judged before any read. */
+function agentTaskOrder(sort: readonly SortInput<AgentTaskSortField>[] | null | undefined): { orderBy: Prisma.AgentTaskOrderByWithRelationInput[]; sorted: boolean } {
+  const keys = normalizeSort(sort, AGENT_TASK_SORT_FIELDS);
+  return keys
+    ? { orderBy: prismaSortOrder(keys, AGENT_TASK_SORT_COLUMNS) as Prisma.AgentTaskOrderByWithRelationInput[], sorted: true }
+    : { orderBy: AGENT_TASK_LIST_ORDER, sorted: false };
+}
+
 export const agentTaskQueries = {
   /** One task, or null when it does not exist or the caller may not read it (cor:agt:050:21). */
   agentTask: async (_: unknown, { ref }: { ref: string }, ctx: Context) => {
@@ -3893,17 +3749,20 @@ export const agentTaskQueries = {
   },
 
   /** An App's tasks, newest first, for its participants and the App's own key (cor:agt:050:21, #1755). */
-  agentTasks: async (_: unknown, args: ListArgs, ctx: Context) =>
-    withReadableApp(ctx, args.appRef, async (c, app) => {
+  agentTasks: async (_: unknown, args: ListArgs, ctx: Context) => {
+    // #603: a bad sort is refused before the App is read, like a bad cursor on the page below.
+    const { orderBy } = agentTaskOrder(args.sort);
+    return withReadableApp(ctx, args.appRef, async (c, app) => {
     const where = await agentTaskListWhere(c, app, args);
     return c.db.agentTask.findMany({
       omit: { resultFindings: true },
       where,
-      orderBy: AGENT_TASK_LIST_ORDER,
+      orderBy,
       take: agentTaskListTake(args, clampListTake(args.limit)),
       skip: Math.max(0, args.offset ?? 0),
     });
-    }, true),
+    }, true);
+  },
 
   /**
    * #2212 A3 (hrn:node:hadronmemory.com:specs:cor:api:120:04): agentTasks as a page, `{ items, total, hasMore }`. The same
@@ -3923,8 +3782,14 @@ export const agentTaskQueries = {
       if (args.offset != null) throw badInput('Invalid page cursor or size.');
       if (args.limit != null && !(args.limit >= 1)) throw badInput('Invalid page cursor or size.');
     }
+    // #603 (cor:api:120:02 Sorting, cor:api:120:05): a cursor belongs to the order it was made under. The cursors this page
+    // makes are the newest-first ones, so one used with a `sort` is another order's cursor and is refused; a sorted page
+    // makes none (nextCursor null) and continues by offset.
+    const { orderBy, sorted } = agentTaskOrder(args.sort);
+    if (sorted && args.after != null) throw badInput('A cursor cannot be used with sort: continue a sorted page with offset.');
     return withReadableApp(ctx, args.appRef, async (c, app) => {
     const { where, filterKey } = await agentTaskListQuery(c, app, args);
+    // The cursor scope names the filter set only, not the sort: a cursor is made on unsorted pages alone, and `after` beside a sort is refused above.
     const scope = `agentTasksPage:${app.id}:${filterKey}`;
     const { take, skip } = pageArgs(args);
     // Count-only: no rows, no cursor.
@@ -3938,11 +3803,12 @@ export const agentTaskQueries = {
       ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: window.after!.id } }] }
       : {};
     const rows = await c.db.agentTask.findMany({
-      omit: { resultFindings: true }, where: { AND: [where, boundary] }, orderBy: AGENT_TASK_LIST_ORDER,
+      omit: { resultFindings: true }, where: { AND: [where, boundary] }, orderBy,
       take: window.take + 1, skip: window.offset,
     });
     const total = await c.db.agentTask.count({ where });
-    return listPage(rows, window, total, (row) => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+    const page = listPage(rows, window, total, (row) => ({ id: row.id, createdAt: row.createdAt.toISOString() }));
+    return sorted ? { ...page, nextCursor: null } : page;
     }, true, undefined, { coherent: true, countOf: (page) => page.items.length });
   },
 
@@ -4328,7 +4194,7 @@ export async function readTeamEvents(c: Context, app: { id: string }, args: Team
       ${args.types?.length ? Prisma.sql`AND e.type IN (${Prisma.join(args.types)})` : Prisma.empty}
       ${args.codePrefix != null ? Prisma.sql`AND starts_with(e.type,${args.codePrefix})` : Prisma.empty}
       ${args.alarmsOnly || args.alarmsInEffect ? Prisma.sql`AND e.severity='alarm'` : Prisma.empty}
-      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT EXISTS (SELECT 1 FROM alarm_escalation_ends z WHERE z.event_id=e.id)` : Prisma.empty}
+      ${args.alarmsInEffect ? Prisma.sql`AND e.acknowledged_at IS NULL AND NOT ${ALARM_HAS_RECORDED_END_SQL}` : Prisma.empty}
       ${taskId ? Prisma.sql`AND e.task_id=${taskId}` : Prisma.empty}
     ORDER BY e.tx_id,e.created_at,e.id
     LIMIT ${take}`;
@@ -4657,7 +4523,12 @@ export const agentTaskFieldResolvers = {
      */
     clonedFrom: async (task: TaskRow, _: unknown, ctx: Context) => {
       if (!task.clonedFromId) return null;
-      return withReadableTask(ctx, task.clonedFromId, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      const source = () => withReadableTask(ctx, task.clonedFromId!, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      // #5989 (cor:agt:070:07, QCM): a host key's call is one use, and this nested read is part of the operation that selected
+      // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
+      // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
+      // request there is no operation to join, so the read records for itself as any call does.
+      return operationFieldReadCall(ctx, () => runAsSelfRecordedKeyCall(source), { outside: source });
     },
     /** #2553: the per-App handle. Never null in the database; the column is optional only in the client type. */
     handle: (t: TaskRow) => t.handle!,
@@ -4793,7 +4664,6 @@ export const agentTaskFieldResolvers = {
     },
     // #2755: a dark-worker alarm's evidence is for a reader of the worker's internals; every other payload is as written.
     payload: async (e: { type: string; appId: string; payload: unknown }, _: unknown, ctx: Context) => {
-      const { eventPayloadFor } = await import('../../../../team/lib/agentTasks/darkWorker.js');
       return eventPayloadFor(e, ctx);
     },
     severity: (e: { severity: string | null }) => (e.severity === 'alarm' ? 'ALARM' : null),

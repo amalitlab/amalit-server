@@ -14,6 +14,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { computeDueWakes } from '../tickers/dueWakes.js';
 import { recordCeilingHolds, raiseWakeBudgetAlarm, logWakeAlarmFailure, runAlarmInBackground } from './wakeLimitAlarms.js';
+import { drainNodeUsage } from '../../../../shared/lib/pendingUsageWrites.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
@@ -83,6 +84,8 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await db.$executeRawUnsafe('DROP TRIGGER IF EXISTS refuse_wake_alarm_5900 ON agent_team_events');
+  // The function too: left in the worker's database, it fails guardSearchPath5096 for every later file (AT0.15493).
+  await db.$executeRawUnsafe('DROP FUNCTION IF EXISTS refuse_wake_alarm_5900()');
 });
 /** Make every write of a wake-limit alarm event fail, as a database fault would; `lift` restores it. */
 const refuseWakeAlarms = async () => {
@@ -451,11 +454,17 @@ describe('ceiling alarm: wake kinds, quiet episodes, off the wake path (#6526 LO
     let release!: () => void;
     const stalled = new Promise<void>((r) => { release = r; });
     const t0 = Date.now();
-    runAlarmInBackground('ceiling', app.id, () => stalled);
-    expect(Date.now() - t0).toBeLessThan(50);
-    runAlarmInBackground('budget', app.id, async () => { throw new Error('boom with SQL'); });
-    await new Promise((r) => setTimeout(r, 20));
-    release();
+    try {
+      runAlarmInBackground(db, 'ceiling', app.id, () => stalled);
+      expect(Date.now() - t0).toBeLessThan(50);
+      runAlarmInBackground(db, 'budget', app.id, async () => { throw new Error('boom with SQL'); });
+      // #7223: the work is registered with the client's usage-write tracker, so a boundary can wait for it: not while it stalls,
+      // and once it is released (the registered promise is the catch-and-log wrapper, so the rejection is logged first).
+      await expect(drainNodeUsage(db, { timeoutMs: 50 })).rejects.toThrow(/Timed out draining/);
+    } finally {
+      release(); // #7238: a failed expect above must not leave a never-settling promise registered on the shared db
+    }
+    await drainNodeUsage(db);
     expect(log).toHaveBeenCalledTimes(1);
     expect(String(log.mock.calls[0]![0])).toContain('wake_budget_alarm.failed');
     expect(String(log.mock.calls[0]![0])).not.toContain('SQL');

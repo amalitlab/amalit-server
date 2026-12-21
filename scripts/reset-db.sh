@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reset a local Hadron DB from scratch and run the seed.
+# Reset a local Amalit DB from scratch and run the seed.
 #
 # Usage:
 #   scripts/reset-db.sh                     # uses $DATABASE_URL (or .env)

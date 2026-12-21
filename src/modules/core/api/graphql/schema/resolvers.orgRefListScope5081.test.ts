@@ -315,7 +315,7 @@ describe('#5081 — behaviour through real GraphQL', () => {
       expect(bytes(missing)).not.toBe(bytes(real));
     });
 
-    // #6213 (gate answer https://github.com/hadron-memory/hadron-server/issues/6213#issuecomment-7718216373): an unknown org
+    // #6213 (gate answer https://github.com/amalitlab/hadron-server/issues/6213#issuecomment-7718216373): an unknown org
     // now carries the caller's own member list too, so it no longer differs from a non-member org (it used to carry []).
     it.each(['findNodes', 'globalSearch'])('%s with scope:"global": unknown and non-member orgRef answer the same bytes (#6213) — URN and PK', async (name) => {
       const withScope = (ref: string) =>

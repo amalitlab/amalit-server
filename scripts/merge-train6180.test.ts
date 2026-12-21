@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
-const REPO = 'hadron-memory/hadron-server';
+const REPO = 'amalitlab/hadron-server';
 const HEAD = '6'.repeat(40);
 const OTHER_HEAD = '7'.repeat(40);
 const SCRIPT = pathToFileURL(join(__dirname, 'merge-train.mjs')).href;
@@ -66,9 +66,9 @@ const run = (cmd, args) => {
     return ok({});
   }
   if (cmd === 'gh' && m) return { code: 0, stdout: JSON.stringify((load().comments[m[1]] ?? []).map((body) => ({ body, assoc: 'MEMBER' }))), stderr: '' };
-  if (cmd === 'hadron' && args[2] === 'read')
+  if (cmd === 'amalit' && args[2] === 'read')
     return ok({ messages: load().messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
-  if (cmd === 'hadron' && args[2] === 'post') {
+  if (cmd === 'amalit' && args[2] === 'post') {
     hold();
     appendFileSync(statePath + '.writes.' + label, 'chat\\n');
     const s = load(); s.messages.push(args[3]); save(s);
@@ -231,8 +231,8 @@ describe('#6180 record lock: ownership and release (in process)', () => {
       const m = a[1]?.match(/\/issues\/(\d+)\/comments/);
       if (cmd === 'gh' && m && a.includes('POST')) { (comments[m[1]] ??= []).push(a[a.indexOf('-f') + 1].slice(5)); return ok({}); }
       if (cmd === 'gh' && m) return ok((comments[m[1]] ?? []).map((body) => ({ body, assoc: 'MEMBER' })));
-      if (cmd === 'hadron' && a[2] === 'read') return ok({ messages: messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
-      if (cmd === 'hadron' && a[2] === 'post') { messages.push(a[3]); return ok({}); }
+      if (cmd === 'amalit' && a[2] === 'read') return ok({ messages: messages.map((body) => ({ body, at: '2026-12-01T00:01:00Z' })), prevBefore: null, readState: { suspectedStale: false } });
+      if (cmd === 'amalit' && a[2] === 'post') { messages.push(a[3]); return ok({}); }
       throw new Error(`unexpected command ${cmd} ${a.join(' ')}`);
     };
     return { run, calls, comments, messages, batch: b };
@@ -247,14 +247,14 @@ describe('#6180 record lock: ownership and release (in process)', () => {
 
   it('releases the lock when record refuses partway (a data error after the lock is taken)', () => {
     const w = world();
-    const run = (cmd: string, a: string[]) => (cmd === 'hadron' && a[2] === 'post' ? { code: 1, stdout: '', stderr: 'x' } : w.run(cmd, a));
+    const run = (cmd: string, a: string[]) => (cmd === 'amalit' && a[2] === 'post' ? { code: 1, stdout: '', stderr: 'x' } : w.run(cmd, a));
     expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
 
   it('releases the lock when the runner throws an unexpected error', () => {
     const w = world();
-    const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'read') throw new Error('runner exploded'); return w.run(cmd, a); };
+    const run = (cmd: string, a: string[]) => { if (cmd === 'amalit' && a[2] === 'read') throw new Error('runner exploded'); return w.run(cmd, a); };
     expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/runner exploded/);
     expect(readdirSync(lockRoot)).toEqual([]);
   });
@@ -269,7 +269,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   });
 
   it('keys the lock by repository without case and by batch head', () => {
-    expect(train.recordLockName('Hadron-Memory/Hadron-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
+    expect(train.recordLockName('AmalitLab/Hadron-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName(REPO, OTHER_HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName('hadron-memory/other', HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
   });
@@ -293,7 +293,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const name = train.recordLockName(REPO, HEAD);
     const theirs = '{"pid":424242}\n';
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), theirs); }
+      if (cmd === 'amalit' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), theirs); }
       return w.run(cmd, a);
     };
     let result: { finishCommands: string[] } | undefined;
@@ -301,7 +301,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     expect(result!.finishCommands).toHaveLength(2);
     expect(err).toMatch(/recording completed, but record lock ownership changed/);
     expect(readFileSync(join(lockRoot, name), 'utf8')).toBe(theirs); // the other run's lock, intact, at its path
-    expect(readdirSync(lockRoot)).toEqual([name]); // the path was never emptied or renamed
+    expect(readdirSync(lockRoot)).toEqual([name]); // after the run, the lock directory holds only that entry
     expect(w.messages).toHaveLength(1);
   });
 
@@ -309,12 +309,27 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const w = world();
     const third = world();
     const name = train.recordLockName(REPO, HEAD);
+    const recordThird = () => {
+      try {
+        train.recordTrain(third.run, third.batch, REPO, { recordLockRoot: lockRoot });
+        return 'recorded';
+      } catch (e) {
+        return String((e as Error).message);
+      }
+    };
+    // Captured here and asserted below: an assertion thrown inside the runner would be handled as a failed post.
+    let beforeRelease: { outcome: string; runnerCalls: number } | undefined;
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), '{"pid":424242}\n'); }
+      if (cmd === 'amalit' && a[2] === 'post') {
+        rmSync(join(lockRoot, name));
+        writeFileSync(join(lockRoot, name), '{"pid":424242}\n');
+        beforeRelease = { outcome: recordThird(), runnerCalls: third.calls.length };
+      }
       return w.run(cmd, a);
     };
     stderrOf(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }));
-    expect(() => train.recordTrain(third.run, third.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/already being recorded/);
+    expect(beforeRelease).toEqual({ outcome: expect.stringMatching(/already being recorded/), runnerCalls: 0 });
+    expect(recordThird()).toMatch(/already being recorded/);
     expect(third.calls).toEqual([]);
   });
 
@@ -323,7 +338,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const name = train.recordLockName(REPO, HEAD);
     let seen: Record<string, unknown> | undefined;
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') seen = JSON.parse(readFileSync(join(lockRoot, name), 'utf8'));
+      if (cmd === 'amalit' && a[2] === 'post') seen = JSON.parse(readFileSync(join(lockRoot, name), 'utf8'));
       return w.run(cmd, a);
     };
     train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot });
@@ -335,7 +350,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   it('a lock removed during the run is reported, not recreated or failed over (BLIND F3)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
-    const run = (cmd: string, a: string[]) => { if (cmd === 'hadron' && a[2] === 'post') rmSync(join(lockRoot, name)); return w.run(cmd, a); };
+    const run = (cmd: string, a: string[]) => { if (cmd === 'amalit' && a[2] === 'post') rmSync(join(lockRoot, name)); return w.run(cmd, a); };
     let result: { finishCommands: string[] } | undefined;
     const err = stderrOf(() => { result = train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot }); });
     expect(result!.finishCommands).toHaveLength(2);
@@ -347,7 +362,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
     const w = world();
     const name = train.recordLockName(REPO, HEAD);
     const run = (cmd: string, a: string[]) => {
-      if (cmd === 'hadron' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), 'x'); return { code: 1, stdout: '', stderr: 'x' }; }
+      if (cmd === 'amalit' && a[2] === 'post') { rmSync(join(lockRoot, name)); writeFileSync(join(lockRoot, name), 'x'); return { code: 1, stdout: '', stderr: 'x' }; }
       return w.run(cmd, a);
     };
     const err = stderrOf(() => { expect(() => train.recordTrain(run, w.batch, REPO, { recordLockRoot: lockRoot })).toThrow(/announcement failed/); });

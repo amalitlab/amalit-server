@@ -98,13 +98,29 @@ async function setInstalledApp(ctx: InstallGrantReportContext, ref: string, inst
           // request left unwritten); the opposite skew (an edge stamped after the uninstall that was already installed by it) could be
           // written a request it already had, so "never a twin" is not claimed.
           // No marker of the uninstall's own membership exists to judge it any other way.
+          //
+          // #6753 (cor:acl:140:01, cor:dmo:050:06/:07): a LICENCE installs too. An imported agent counts as installed from the LATEST of its
+          // import, its importer's install and its licence (several importers: the earliest result, which is the later of the derived time
+          // and the licence time, as the licence is one for all of them). The licence time counts only for an agent of ANOTHER organization:
+          // an own-organization agent is usable without a licence row (`orgAgentLicenseUsable`), so a row added during the uninstall must not
+          // make it look new. A usable row was never reactivated (cor:dmo:050:07), so its own start is its install time here. The clock limit
+          // above applies to the licence time as well: the uninstall's application-clock stamp against the row's database `createdAt` (and its
+          // application-clock `activatedAt`).
           const since = current.uninstalledAt;
-          const owed = (await listUnfilteredAppInstallations(tx as never, current.id))
-            .filter((i) => i.installationKind === 'DERIVED' && i.createdAt > since)
+          const derived = (await listUnfilteredAppInstallations(tx as never, current.id)).filter((i) => i.installationKind === 'DERIVED');
+          const foreign = derived.filter((i) => i.agent.organizationId !== current.organizationId).map((i) => i.agentId);
+          const licences = current.organizationId && foreign.length > 0
+            ? await tx.agentOrgGrant.findMany({ where: { orgId: current.organizationId, agentId: { in: foreign } }, select: { agentId: true, createdAt: true, activatedAt: true } })
+            : [];
+          const licenceStart = new Map(licences.map((l) => [l.agentId, Math.max(l.createdAt.getTime(), l.activatedAt?.getTime() ?? 0)]));
+          const owed = derived
+            .filter((i) => Math.max(i.createdAt.getTime(), licenceStart.get(i.agentId) ?? 0) > since.getTime())
             .map((i) => i.agentId);
           if (owed.length > 0) {
             const requests = await writeInstallGrantRequests(tx, { appId: current.id, agentIds: owed, triggeredByUserId: ctx.userId ?? null });
-            // Only what a person managing this App may read reaches the caller's report (cor:acl:140:05); the writes stand regardless.
+            // Only what a person managing this App may read reaches the caller's report (cor:acl:140:05): the filter never drops a
+            // write. A collection that FAILS (a throw here) aborts the reinstall and rolls it back, as it does on the other install
+            // doors, which also collect inside their transaction (#6845).
             await collectInstallGrantReport({ ...txCtx, installGrantReportCollector: ctx.installGrantReportCollector }, requests);
           }
           return;
@@ -148,12 +164,17 @@ export const reinstallApp = (ctx: Context, ref: string) => setInstalled(ctx, ref
  * #5547 (cor:acl:140:01): `reinstallApp`'s successor. Same gate and writes; also returns the install report of the pairs it newly installed.
  * The App comes back only to a caller who may READ it, by the read door's own gate (`Query.app`: `requireAppRead`, then the admission it
  * records): a platform admin who reinstalls a person's App (#6717, hrn:node:hadronmemory.com:specs:cor:dmo:050:21) cannot read it, so
- * `app` is null for them and nothing of the App's identity travels back through the payload.
+ * `app` is null for them and nothing of the App's identity travels back through the payload. It is also null when the App was
+ * deleted after the commit (#6845), and the report still travels.
  */
 export async function reinstallAppWithGrantReport(ctx: Context, ref: string) {
   const grantRequests = emptyInstallGrantReport();
   const id = await setInstalledApp({ ...ctx, installGrantReportCollector: grantRequests }, ref, true);
-  const row = await ctx.db.app.findUniqueOrThrow({ where: { id }, include: APP_INCLUDE });
+  // #6845: an App deleted between the commit and this read comes back as `app: null` WITH the report, whether the delete was
+  // soft (`deleteApp` keeps the row, `deletedAt` set, and `requireAppRead` does not look at it) or hard (the row is gone: account
+  // erasure, a reclaimed URN). The caller cannot tell the two apart, which is intended (cor:dmo:050:21: a deleted App is never revived).
+  const row = await ctx.db.app.findUnique({ where: { id }, include: APP_INCLUDE });
+  if (!row || row.deletedAt) return { app: null, grantRequests };
   try {
     const admission = await requireAppRead(ctx, row);
     return { app: admission ? recordAppAdmission(ctx, { ...row }, admission) : row, grantRequests };

@@ -4,7 +4,7 @@
  *
  * The provider's verified claim at sign-in is the one independent evidence of
  * which address the account holder controls. A mismatch is often legitimate
- * (a Hadron address chosen apart from the provider account), so this only logs
+ * (an Amalit address chosen apart from the provider account), so this only logs
  * it for an operator to review; sign-in proceeds unchanged.
  *
  * The log carries the user id and provider, never either address.

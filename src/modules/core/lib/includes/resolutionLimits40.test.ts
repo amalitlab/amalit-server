@@ -4,7 +4,7 @@
  * to run safely on a shared host at the default limits; this file uses no new module, so it runs
  * (red) against the base commit as written.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import Mustache from 'mustache';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -15,13 +15,6 @@ import { resolvers, type Context } from '../../../../composition/api/graphql/sch
 import { BROKEN_INCLUDE_NOTICE } from './resolveNodeContent.js';
 import { compileTemplate } from './template.js';
 
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({
-  writeNodeToGit: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({
-  syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }),
-}));
-
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables?: Record<string, unknown>) {
   const res = await server.executeOperation({ query, variables }, { contextValue: ctx });
@@ -30,6 +23,14 @@ async function run(query: string, ctx: Context, variables?: Record<string, unkno
 }
 
 const CODE = 'CONTENT_RESOLUTION_LIMIT_EXCEEDED';
+// The time limit of the three tests that do a whole default limit's work in this process: a read that makes the
+// default 1,000 lookups, or a request that serves the default 8 MB aggregate. That work is the bound under test, so it
+// is not made smaller here (resolutionLimitsBoundaries40.test.ts pins the exact boundaries on tiny fixtures). It is CPU
+// in the test process (842 ms of an 899 ms read at the lookup limit), so it slows in step with the host. Alone the
+// three take about 1.0 s, 2.3 s and 1.3 s. Pinned to two cores shared with fourteen busy loops they took up to 9.8 s,
+// 36.0 s and 8.9 s; at that load the default 5 s failed them in merge train runs: the first in runs 78, 79, 80 and 92,
+// the third in runs 78 and 80. The second test makes two reads at the lookup limit and takes twice this limit.
+const FULL_LIMIT_READ_MS = 30_000;
 let memoryId: string;
 let memoryUrn: string;
 let foreignMemoryId: string;
@@ -138,7 +139,7 @@ describe('#40 work limits', () => {
   it('many distinct missing targets refuse on lookups', async () => {
     await mk('p', Array.from({ length: 1_001 }, (_, i) => `{{> m${i}}}`).join(''));
     expect(await read('p')).toMatchObject({ code: CODE, limit: 'lookups', content: null });
-  });
+  }, FULL_LIMIT_READ_MS);
 
   it('missing and unreadable targets cost the same: both refuse identically, neither reveals the other', async () => {
     // Only some unreadable targets exist; a missing one costs the same.
@@ -149,7 +150,7 @@ describe('#40 work limits', () => {
     const b = await read('missing');
     expect(a).toMatchObject({ code: CODE, limit: 'lookups', content: null });
     expect(b).toEqual(a);
-  }, 30_000);
+  }, 2 * FULL_LIMIT_READ_MS);
 
   it('an unreadable target larger than the limit costs only its notice: the reader still gets the node', async () => {
     await db.node.create({ data: { id: generateId(), memoryId: foreignMemoryId, loc: 'huge', name: 'h', content: 'H'.repeat(2_000_000) } });
@@ -170,7 +171,7 @@ describe('#40 request aggregate', () => {
     expect(served).toBe(8);
     expect(refused).toHaveLength(1);
     expect(Object.values(data).filter(n => n?.content === null)).toHaveLength(1);
-  });
+  }, FULL_LIMIT_READ_MS);
 });
 
 describe('#40 no retained parse', () => {

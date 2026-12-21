@@ -81,9 +81,9 @@ async function laterPageFailureIsRecoverable(ctx: RunToolContext, error: unknown
   } catch { return false; }
 }
 
-export const hadronFindNodes: RunToolDef = {
+export const amalitFindNodes: RunToolDef = {
   name: 'hadron_find_nodes', policyAction: 'tool.hadron_find_nodes', cost: 0,
-  description: 'Search Hadron memory by keyword and return ranked node references with bounded snippets. ' +
+  description: 'Search Amalit memory by keyword and return ranked node references with bounded snippets. ' +
     'Searches only memories readable by this run in its own organization; encrypted memories are excluded. ' +
     'Optionally narrow to memoryUrn. Integer limits are clamped to 1–20 (default 10). Read a chosen hit with hadron_read_node. ' +
     'Two classes of content: knowledge (the default) and instructions for an LLM (nodes of type system). Ask for instructions with nodeType "system", isRunnable true or an instruction role (task, process, prompt, chatbot). ' +
@@ -94,10 +94,10 @@ export const hadronFindNodes: RunToolDef = {
     memoryUrn: { type: 'string', minLength: 1, description: 'Optional memory URN within this run’s organization.' },
     limit: { type: 'integer', minimum: 1, maximum: MAX_LIMIT, default: DEFAULT_LIMIT },
     // #5485: the node-type vocabulary of the MCP tool, so a run can ask for instructions (nodes of type system).
-    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Not comment or chat-message.' },
-    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these. Not together with nodeType. Not comment or chat-message.' },
-    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it lifts the default that leaves system nodes out.' },
-    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) lifts the default that leaves system nodes out.' },
+    nodeType: { type: 'string', minLength: 1, description: 'Only nodes of exactly this type. Names the type, so it decides alone. Without nodeType or nodeTypes only info nodes are searched. Not comment or chat-message.' },
+    nodeTypes: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1, maxItems: 20, description: 'Only nodes whose type is one of these, for example ["record"] for run outputs. Not together with nodeType. Not comment or chat-message. Without nodeType or nodeTypes only info nodes are searched.' },
+    isRunnable: { type: 'boolean', description: 'true returns only runnable nodes (tasks) and is an explicit ask for instructions: it keeps every type but chat-message instead of info only.' },
+    role: { type: 'string', minLength: 1, description: 'Only nodes with this role or a dotted descendant. A role in an instruction family (task, process, prompt, chatbot) keeps every type but chat-message instead of info only.' },
   } },
   execute: async (ctx, args) => {
     if (Object.keys(args).some(key => !['query', 'memoryUrn', 'limit', 'nodeType', 'nodeTypes', 'isRunnable', 'role'].includes(key))) throw invalidArguments();
@@ -210,4 +210,4 @@ export const hadronFindNodes: RunToolDef = {
     return searchResult(ctx, hits, 'SCAN_CAP'); // a full scan window ended before the requested output filled
   },
 };
-export const MEMORY_SEARCH_TOOLS: readonly RunToolDef[] = [hadronFindNodes];
+export const MEMORY_SEARCH_TOOLS: readonly RunToolDef[] = [amalitFindNodes];

@@ -3,7 +3,7 @@
  * `viewerMayAnswer`. Spec: cor:dmo:140:05 (who may act on a question), cor:dmo:140:09 (how
  * questions show: refusals typed). Every pin drives the resolvers, as the portal, CLI and MCP do.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
@@ -14,11 +14,9 @@ import { questionDataSchema, MAX_ANSWERS, LONG_TEXT_MAX, SHORT_TEXT_MAX, type An
 import { questionName, renderQuestion, renderQuestionAbstract } from '../../../lib/questions/render.js';
 import { approvedMergeProof } from '../../../../auth/test/mergeConsent.js';
 import { ApolloServer } from '@apollo/server';
-import { formatGraphQLError } from '../../../../../composition/api/graphql/formatError.js';
+import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let admin: { id: string };
 let writer: { id: string };
@@ -102,8 +100,8 @@ describe('answerQuestion: a decider answers, again, and takes it back', () => {
   it('free text alone, or beside an option, is an answer; the client states where it was given', async () => {
     const log = await createLog();
     const a = await freeText(log.row.id);
-    await answer(a.row.id, { text: 'Call it Hadron.', via: 'CLI' }, a.row.revSeq);
-    expect((await dataOf(a.row.id)).answers[0]).toMatchObject({ key: null, text: 'Call it Hadron.', via: 'cli' });
+    await answer(a.row.id, { text: 'Call it Amalit.', via: 'CLI' }, a.row.revSeq);
+    expect((await dataOf(a.row.id)).answers[0]).toMatchObject({ key: null, text: 'Call it Amalit.', via: 'cli' });
     const b = await ask(log.row.id);
     await answer(b.row.id, { optionKey: 'no', text: 'Not before Friday.', via: 'MCP' }, b.row.revSeq);
     expect((await dataOf(b.row.id)).answers[0]).toMatchObject({ key: 'no', text: 'Not before Friday.', via: 'mcp' });

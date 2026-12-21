@@ -31,8 +31,15 @@ import {
 import { assertGeneratedPrismaClient } from './generatedClient.js';
 import { prepareRunGraphRoot, removeRunGraphRoot } from './graphRoot.js';
 import { assertBaseMatchesSchema, ensureSchemaTemplate } from './schemaTemplate.js';
+import { waitForTestHold } from './testHold.js';
+import { assertNoTrainQuietHold } from './trainQuietGate.js';
 
 export async function setup() {
+  // #7306: first of all, so a host test hold also stops this run's provisioning.
+  await waitForTestHold();
+  // #7502: a merge train's quiet hold on orca1 refuses the run; no hold file, or any fault, changes nothing.
+  assertNoTrainQuietHold();
+
   // #6401: before anything is provisioned, and before any test file fails on the import.
   assertGeneratedPrismaClient();
 
@@ -67,7 +74,7 @@ export async function setup() {
 async function setupDatabases(): Promise<(() => Promise<void>) | undefined> {
 
   // SERIAL MODE touches the test database and NOTHING ELSE (#1136 review, Codex
-  // P2). `HADRON_TEST_PARALLEL=0` is the escape hatch for a setup that has no
+  // P2). `AMALIT_TEST_PARALLEL=0` is the escape hatch for a setup that has no
   // CREATE DATABASE infrastructure — including a role that can reach the test
   // database but not the `postgres` maintenance one — so opening a maintenance
   // connection up front would have broken exactly the configuration the hatch
@@ -90,7 +97,7 @@ async function setupDatabases(): Promise<(() => Promise<void>) | undefined> {
   // Scope tokens protect Linux PID-namespace sharing of local endpoints (#1137).
   // Remote Postgres remains outside the supported locality model.
   if (!isLocalDbHost()) {
-    throw new Error('Parallel test databases require a local loopback/Unix-socket Postgres endpoint. Remote ownership is unsupported; use HADRON_TEST_PARALLEL=0.');
+    throw new Error('Parallel test databases require a local loopback/Unix-socket Postgres endpoint. Remote ownership is unsupported; use AMALIT_TEST_PARALLEL=0.');
   }
 
   // Serialize provisioning against other lock-honouring runs (#1091). Since

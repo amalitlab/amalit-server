@@ -8,17 +8,15 @@
  * #5446: the three read-grant tools are removed (retired by #5404, answering DOOR_RETIRED until then); their absence is pinned in
  * src/lib/grants/retiredGrantRemoval5446.test.ts. The team snapshot tools are unchanged.
  */
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, it } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { McpServer } from '@modelcontextprotocol/server';
-import { withPositionalTool } from '../../../../shared/mcp/hadronMcpServer.js';
+import { withPositionalTool } from '../../../../shared/mcp/amalitMcpServer.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../mcp/automationTeamSnapshotGrantTools.js';
-
-vi.mock('../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 let appId: string, orgId: string, managerId: string, adminId: string, memoryId: string;
 let newTriggerId: string, teamGrantId: string;

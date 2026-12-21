@@ -190,11 +190,11 @@ it('#378 warns a non-owner contributor about a readable cross-memory reverse on 
 });
 
 it('#378 direct calls have no response warning and a reused context does not retain one', async () => {
-  const { takeReverseEdgeWarning } = await import('../../modules/core/lib/reverseEdgeWarning.js');
+  const { takeReverseEdgeWarnings } = await import('../../modules/core/lib/reverseEdgeWarning.js');
   const ctx = await ownerCtx();
   await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'direct' }, ctx);
   const direct = await M.createEdge({}, { sourceRef: bId, targetRef: aId, name: 'direct' }, ctx);
-  expect(takeReverseEdgeWarning(direct)).toBeUndefined();
+  expect(takeReverseEdgeWarnings(direct)).toEqual([]); // #6948: the carrier holds a list
   const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
   try {
     const query = 'mutation($a: ID!, $b: ID!, $name: String!) { createEdge(sourceRef: $a, targetRef: $b, name: $name) { id } }';
@@ -288,3 +288,165 @@ it('#378 an advisory read that exceeds its database budget returns no warning', 
     expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
   } finally { log.mockRestore(); }
 }, 15000);
+
+// #6775: pins for the defense-in-depth checks of the reverse-edge warning. Each is red under the mutation named in its comment.
+describe('#6775 reverse-edge warning pins', () => {
+  type Saved = { memoryId: string; loc: string };
+  const lookup = async () => (await import('../../modules/core/lib/reverseEdgeWarning.js')).reverseEdgeWarning;
+  const strangerMemory = async (handle: string, urn: string, over: Record<string, unknown> = {}) => {
+    const stranger = await db.user.create({ data: { id: generateId(), handle } });
+    return db.memory.create({ data: { id: generateId(), name: handle, urn, class: 'private', userId: stranger.id, ownerUserId: stranger.id, ...over } });
+  };
+  const run = async (server: ApolloServer<Context>, query: string, variables: Record<string, unknown>, contextValue?: Context) => {
+    const result = await server.executeOperation({ query, variables }, { contextValue: contextValue ?? await ownerCtx() });
+    if (result.body.kind !== 'single') throw new Error('unexpected response');
+    return result.body.singleResult;
+  };
+  const fresh = (): Saved => ({ memoryId, loc: 'saved:6775' });
+
+  // Mutation: drop `deletedAt: null` from the candidate `where`.
+  it('F1: a soft-deleted reverse edge is not a candidate, whatever the gate says', async () => {
+    const reverse = await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, await ownerCtx());
+    await db.edge.update({ where: { id: reverse.id }, data: { deletedAt: new Date() } });
+    const canRead = vi.fn(async () => true);
+    expect(await (await lookup())(db, bId, aId, 'relates', fresh(), async () => [memoryId], canRead)).toBeNull();
+    expect(canRead).not.toHaveBeenCalled();
+  });
+
+  // Mutation: drop the `.filter(warning => !failedWrites.has(warning.path))` in taskWarningsPlugin.
+  it('F2: a createEdge whose response root is nulled by a nested field error carries no edge warning', async () => {
+    await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'relates' }, await ownerCtx());
+    const failing = { ...resolvers, Edge: { ...(resolvers as unknown as { Edge?: object }).Edge, id: () => { throw new Error('nested failure'); } } };
+    const server = new ApolloServer<Context>({ typeDefs, resolvers: failing as never, plugins: [taskWarningsPlugin] });
+    try {
+      const body = await run(server, 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }', { a: aId, b: bId });
+      expect(body.errors?.length).toBeGreaterThan(0);
+      expect(body.data == null).toBe(true);
+      // The write itself committed, so the lookup did produce advice for it; only the carrier withholds it.
+      expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, name: 'relates' } })).toBe(1);
+      expect(body.extensions?.warnings).toBeUndefined();
+    } finally { await server.stop(); }
+  });
+
+  // Mutation: at both GraphQL callbacks, use `ctx` (with `db: tx`) instead of `withoutRequestCaches(ctx, tx)`.
+  it('F3: request caches that allow a memory the database does not never produce a warning', async () => {
+    const org = await db.organization.create({ data: { id: generateId(), name: 'o6775', urn: `o6775-${generateId().toLowerCase()}` } });
+    const foreign = await db.memory.create({ data: { id: generateId(), name: 'foreign6775', urn: `${org.urn}:foreign`, class: 'knowledge', organizationId: org.id } });
+    await db.edge.create({ data: { id: generateId(), memoryId: foreign.id, sourceId: aId, targetId: bId, loc: 'foreign-edge', name: 'relates' } });
+    const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+    try {
+      const query = 'mutation($a: ID!, $b: ID!) { createEdge(sourceRef: $b, targetRef: $a, name: "relates") { id } }';
+      const poisoned = { ...await ownerCtx(), appDerivedMemoryIdCache: Promise.resolve([foreign.id]), memoryReadCache: new Map([[foreign.id, Promise.resolve(true)]]) } as Context;
+      const body = await run(server, query, { a: aId, b: bId }, poisoned);
+      expect(body.errors).toBeUndefined();
+      expect(body.data?.createEdge).toBeTruthy();
+      expect(body.extensions?.warnings).toBeUndefined();
+    } finally { await server.stop(); }
+  });
+
+  // Mutation: drop `edge.memory.deletedAt ||`.
+  it('F4: a live reverse edge in a soft-deleted memory is withheld even when the gate allows it', async () => {
+    const gone = await strangerMemory('gone6775', 'gone6775.example:m', { deletedAt: new Date() });
+    await db.edge.create({ data: { id: generateId(), memoryId: gone.id, sourceId: aId, targetId: bId, loc: 'in-deleted-memory', name: 'relates' } });
+    const canRead = vi.fn(async () => true);
+    expect(await (await lookup())(db, bId, aId, 'relates', fresh(), async () => [gone.id], canRead)).toBeNull();
+    expect(canRead).not.toHaveBeenCalled();
+  });
+
+  // Mutation: drop the `canReadMemory` line in the writer's `canRead` callback (core/mcp/edgeWriters.ts).
+  it('F5: MCP withholds a reverse edge whose memory canReadMemory denies, though the edge gate allows it', async () => {
+    const accessControl = await import('../../modules/core/mcp/access-control.js');
+    const third = await M.createMemory({}, { orgRef: (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).organizationId, name: 'third6775' }, await ownerCtx());
+    await db.edge.create({ data: { id: generateId(), memoryId: third.id, sourceId: aId, targetId: bId, loc: 'third-edge', name: 'relates' } });
+    const original = accessControl.canReadMemory;
+    const deniedFor: string[] = [];
+    const spy = vi.spyOn(accessControl, 'canReadMemory').mockImplementation(async (...args: Parameters<typeof original>) => {
+      if (args[2] === third.id) { deniedFor.push(args[2]); return false; }
+      return original(...args);
+    });
+    const gate = vi.spyOn(edgeQueries, 'edge').mockResolvedValue({ id: 'allowed' } as never);
+    try {
+      const client = createTestableMcpServer({ userId: ownerId, roles: ['READER'], clientId: `user:${ownerId}` });
+      const output = await client.callToolText('hadron_create_edge', { sourceUrn: bId, targetUrn: aId, name: 'relates' });
+      expect(output).toContain('Edge saved:');
+      expect(output).not.toContain('edge.create.reverse-exists');
+      expect(output).not.toContain('third-edge');
+      expect(deniedFor.length).toBeGreaterThan(0);
+    } finally { spy.mockRestore(); gate.mockRestore(); }
+  });
+
+  // Mutation: drop the `{ loc: after.loc, id: { gt: after.id } }` branch of the seek filter.
+  it('LOCAL F3: the seek reaches an edge that shares its loc with the last edge of the previous page', async () => {
+    const stranger = await db.user.create({ data: { id: generateId(), handle: 'tie6775' } });
+    const mems = Array.from({ length: 65 }, () => generateId());
+    await db.memory.createMany({ data: mems.map((id, i) => ({ id, name: `tie-${i}`, urn: `tie6775.example:m${i}`, class: 'private', userId: stranger.id, ownerUserId: stranger.id })) });
+    const edges = mems.map(m => ({ id: generateId(), memoryId: m, sourceId: aId, targetId: bId, loc: 'tie', name: 'relates' }));
+    await db.edge.createMany({ data: edges });
+    const lastId = edges.map(e => e.id).sort().pop()!;
+    const lastMemory = edges.find(e => e.id === lastId)!.memoryId;
+    const canRead = vi.fn(async (_tx: unknown, id: string) => id === lastId);
+    const warning = await (await lookup())(db, bId, aId, 'relates', fresh(), async () => mems, canRead as never);
+    expect(warning).toEqual(expect.objectContaining({ code: 'edge.create.reverse-exists', edgeUrn: expect.stringContaining('tie6775.example:m') }));
+    expect(canRead).toHaveBeenCalledTimes(65);
+    expect(warning?.edgeUrn).toContain(`:m${mems.indexOf(lastMemory)}`);
+  });
+
+  // Mutation: drop `.slice(0, MAX_WARNINGS_PER_RESPONSE)` in taskWarningsPlugin.
+  it('LOCAL F4: 21 aliased createEdge fields that each warn yield 20 warnings', async () => {
+    await M.createEdge({}, { sourceRef: aId, targetRef: bId, name: 'cap' }, await ownerCtx());
+    const aliases = Array.from({ length: 21 }, (_, i) => `e${i}: createEdge(sourceRef: $b, targetRef: $a, name: "cap", loc: "cap:${i}") { id }`);
+    const server = new ApolloServer<Context>({ typeDefs, resolvers, plugins: [taskWarningsPlugin] });
+    try {
+      const body = await run(server, `mutation($a: ID!, $b: ID!) { ${aliases.join(' ')} }`, { a: aId, b: bId });
+      expect(body.errors).toBeUndefined();
+      expect(await db.edge.count({ where: { sourceId: bId, targetId: aId, name: 'cap' } })).toBe(21);
+      expect(body.extensions?.warnings).toHaveLength(20);
+    } finally { await server.stop(); }
+  }, 30000);
+
+  const skewedClock = () => {
+    const real = Date.now.bind(Date);
+    let skew = 0;
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => real() + skew);
+    return { advance: (ms: number) => { skew += ms; }, restore: () => spy.mockRestore() };
+  };
+  const candidates = async (n: number) => {
+    await db.edge.createMany({ data: Array.from({ length: n }, (_, i) => ({ id: generateId(), memoryId, sourceId: aId, targetId: bId, loc: `cand:${String(i).padStart(3, '0')}`, name: 'relates' })) });
+  };
+
+  // Mutation: drop the deadline check inside the candidate loop.
+  it('SECURITY F1: a deadline passed between two gate calls stops the lookup before the second call', async () => {
+    await candidates(2);
+    const clock = skewedClock();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+    try {
+      const result = await (await lookup())(db, bId, aId, 'relates', fresh(), async () => [memoryId], async () => {
+        calls += 1;
+        if (calls === 1) { clock.advance(10_000); return false; }
+        return true;
+      });
+      expect(result).toBeNull();
+      expect(calls).toBe(1);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+    } finally { clock.restore(); log.mockRestore(); }
+  });
+
+  // Mutation: drop the deadline check at the top of the page loop.
+  it('SECURITY F1: a deadline passed during the last candidate of a full page ends the lookup with the unavailable event', async () => {
+    await candidates(64);
+    const clock = skewedClock();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let calls = 0;
+    try {
+      const result = await (await lookup())(db, bId, aId, 'relates', fresh(), async () => [memoryId], async () => {
+        calls += 1;
+        if (calls === 64) clock.advance(10_000);
+        return false;
+      });
+      expect(result).toBeNull();
+      expect(calls).toBe(64);
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: 'edge.create.reverse_warning.unavailable' }));
+    } finally { clock.restore(); log.mockRestore(); }
+  });
+});

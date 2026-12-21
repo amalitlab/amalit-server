@@ -137,8 +137,8 @@ if [ -n "${DIAG_FIXTURE_COUNT:-}" ]; then
     || { echo 'scale fixture load failed' >&2; exit 4; }
   DIAG_ACTIVE_MEMORY="e2e-alpha:perf-2899-$((10#$DIAG_FIXTURE_COUNT))"
 fi
-HADRON_DIAG_ADMIN_KEY=$(app_exec node -e "process.stdout.write(require('/fixtures/credentials.json')['alpha-admin'])")
-export HADRON_DIAG_ADMIN_KEY
+AMALIT_DIAG_ADMIN_KEY=$(app_exec node -e "process.stdout.write(require('/fixtures/credentials.json')['alpha-admin'])")
+export AMALIT_DIAG_ADMIN_KEY
 # take_snapshot <label>: ask the server for a snapshot, reduce it in the stub container (outside the server's cgroup),
 # keep only the reduction, delete the file at once.
 take_snapshot() {
@@ -178,7 +178,7 @@ if [ "$workload" = active ]; then credjs="const c=require('/fixtures/credentials
 # the counts on the load line are exactly what explains an invalid run (5: acceptance failed,
 # 124: wall-budget timeout), so the line is persisted and echoed before that exit propagates.
 load_rc=0
-load_line=$(app_exec sh -c 'HADRON_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" DIAG_ACTIVE_RATE="${7:-}" DIAG_ACTIVE_MEMORY="${8:-}" DIAG_ACTIVE_CLIENTS="${9:-}" DIAG_SERVING_MODE="${10:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))" "${DIAG_ACTIVE_RATE:-}" "${DIAG_ACTIVE_MEMORY:-}" "${DIAG_ACTIVE_CLIENTS:-}" "$DIAG_SERVING_MODE") || load_rc=$?
+load_line=$(app_exec sh -c 'AMALIT_DIAG_KEY=$(node -e "$1") DIAG_SESSION_CAP="${2:-}" DIAG_PROBE_N="${3:-}" DIAG_ACTIVE_RATE="${7:-}" DIAG_ACTIVE_MEMORY="${8:-}" DIAG_ACTIVE_CLIENTS="${9:-}" DIAG_SERVING_MODE="${10:-}" exec timeout "$6" node /app/scripts/e2e/diagnose/load.mjs http://127.0.0.1:4000 "$4" "$5"' - "$credjs" "${DIAG_SESSION_CAP:-}" "${DIAG_PROBE_N:-}" "$workload" "$dur" "$((dur + 300))" "${DIAG_ACTIVE_RATE:-}" "${DIAG_ACTIVE_MEMORY:-}" "${DIAG_ACTIVE_CLIENTS:-}" "$DIAG_SERVING_MODE") || load_rc=$?
 if [ -n "$load_line" ]; then
   printf '%s\n' "$load_line" >&2
   printf '%s\n' "$load_line" > "$stage/load-line.json"

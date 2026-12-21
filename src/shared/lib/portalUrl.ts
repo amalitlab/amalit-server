@@ -4,7 +4,7 @@
  * Node reads carry a ready-made portal URL so an agent never has to
  * *construct* one. Constructing means guessing which URN spelling the portal's
  * `/app/u/<urn>` route resolves, and the guess is easy to get wrong: the tools
- * accept the legacy `::` forms, project instructions and Hadron nodes are
+ * accept the legacy `::` forms, project instructions and Amalit nodes are
  * written in them, but the route resolves the canonical v2 form. An agent that
  * assembles a link out of what it has been reading all session produces a
  * plausible URL that 404s — or an `hrn:`-scheme href, which renders as a link
@@ -17,7 +17,7 @@
  * canonical PK page. Deliberately the URN form:
  *
  *   - it is the link shape this project already tells contributors to hand a
- *     human (`AGENTS.md`: "link `https://hadronmemory.com/app/u/<URN>`"), and
+ *     human (`AGENTS.md`: link `<portal>/app/u/<URN>`), and
  *     the one the portal's own "Copy URL" button emits — one shape platform-wide;
  *   - it is the same URN the read projection prints one line above, so the link
  *     and the printed identifier cannot disagree about what they address;

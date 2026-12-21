@@ -6,14 +6,14 @@
  * `recoveryCtx` stays defined in `createMcpServerInstance`: the node writers share it, so it arrives through `deps`.
  */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { GraphQLError as ScopeGraphQLError } from 'graphql';
 import { UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import { refusalText } from '../../shared/lib/refEcho.js';
 import { textResult } from '../../shared/mcp/textResult.js';
-import { toolErrorResult } from './toolError.js';
+import { toolErrorResult } from '../../modules/core/mcp/toolError.js';
 import { SHAPE_HADRON_GET_RECOVERY_NODE, SHAPE_HADRON_RESTORE_NODE } from '../../modules/core/mcp/coreToolShapes.js';
 
 const recoveryPageArgs = {

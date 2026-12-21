@@ -6,7 +6,7 @@
  * compiled node (serve.ts's FOR SHARE) — the switch, signature and passkey reads race exactly as every approval-walk
  * read does, and a change there is picked up by the next resolve (Bob item 2, delta review of deef730133).
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey } from '../../../../auth/test/softPasskey.js';
@@ -19,8 +19,6 @@ import { clearSignatureVerifyCache } from '../../../../auth/lib/signing/verify.j
 import { completeSigningRequestInTransaction, createSigningRequestInTransaction } from '../../../../core/lib/signing/requests.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { serveBindInTransaction } from './resolvers.worker.js';
-
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 
 const ORIGIN = 'https://sign.example.test';
 const RP = 'example.test';

@@ -1,5 +1,4 @@
-import { mkdirSync, writeFileSync, rmSync } from 'fs';
-import { dirname } from 'path';
+import { confinedCheckoutPath, preflightCheckoutTree, writeCheckoutFile, removeCheckoutPath, removeCheckoutFile } from '../localFs/confinedCheckoutPath.js';
 import { withMirrorCheckout } from './gitMirrorCheckout.js';
 import { db as defaultDb } from '../../../../shared/integrations/db/client.js';
 import { isCiphertext } from '../../../../shared/lib/crypto.js';
@@ -11,7 +10,8 @@ import {
   readNodeFileId,
 } from './nodeFrontmatter.js';
 import { buildNodeFrontmatter } from '../../../../modules/core/lib/nodeFrontmatterBuilders.js';
-import { removeLegacySidecar } from './legacySidecar.js';
+import { legacySidecarEdgesFile, removeLegacySidecar } from './legacySidecar.js';
+import { LegacyRootOwnsReadmeError, RepositoryOwnsReadmeError, legacyRootAheadOf, repositoryReadmeAheadOf } from './rootPages.js';
 
 export interface NodeForGit {
   id: string;
@@ -74,6 +74,8 @@ export interface NodeForGit {
     condition?: unknown;
     /** Resolution-order hook (lower fires first), DB default 0. */
     priority?: number | null;
+    /** #721: the edge's type (a scalar column, loaded with the edge). */
+    type?: string | null;
   }>;
 }
 
@@ -108,6 +110,7 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   // A node — leaf or parent — is one self-contained `<...loc>.md` (children
   // live in the sibling `<seg>/` folder); edges are inline in the frontmatter
   // `nodes:` array, no sidecar.
+  preflightNodeFile(localPath, node.loc, memoryUrn);
   const mdPath = nodeFilePath(localPath, node.loc, memoryUrn);
 
   // Build frontmatter (shared builder — keeps this incremental path and the
@@ -136,13 +139,17 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
     role: node.role,
     isRunnable: node.isRunnable,
     isPlaceholder: node.isPlaceholder,
+    // The verified authoring claim crosses the mirror on both export paths (cor:int:020:01);
+    // without it a governed node's later repository edit is refused as unattested.
+    authorshipKind: node.authorshipKind,
+    authoredByTask: node.authoredByTask,
+    authoredByRevision: node.authoredByRevision,
   }, node.outgoingEdges);
-  preserveUnmanagedFrontmatter(frontmatter, mdPath);
+  preserveUnmanagedFrontmatter(frontmatter, mdPath, localPath);
 
   const fmYaml = gitNodeFrontmatterYaml(frontmatter, node.loc);
   const body = node.content ?? '';
-  mkdirSync(dirname(mdPath), { recursive: true });
-  writeFileSync(mdPath, `---\n${fmYaml}\n---\n\n${body}\n`, 'utf-8');
+  writeCheckoutFile(localPath, mdPath, `---\n${fmYaml}\n---\n\n${body}\n`);
 
   // Remove any leftover old-format files for this node (parent `README.md` +
   // edge sidecar dir) so a migrating repo reshapes cleanly and a stale sidecar
@@ -151,8 +158,8 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
   if (node.loc !== '' && mdPath === nodeFilePath(localPath, node.loc)) {
     const legacy = orphanedLegacyPaths(localPath, node.loc);
     // Xan #3507: only a live <loc>:README in THIS memory protects the path. A stale/id-less parent can overwrite on sync.
-    if (!hasLiveReadmeChild) rmSync(legacy.readme, { force: true });
-    removeLegacySidecar(legacy.sidecar);
+    if (!hasLiveReadmeChild) removeCheckoutFile(localPath, legacy.readme);
+    removeLegacySidecar(legacy.sidecar, localPath);
   }
   return true;
 }
@@ -183,16 +190,28 @@ export function writeNodeFile(localPath: string, node: NodeForGit, memoryUrn?: s
  */
 export function removeNodeFile(localPath: string, loc: string, expectedNodeId: string, memoryUrn?: string): boolean {
   if (loc === '') return false;
+  preflightNodeFile(localPath, loc, memoryUrn);
   const legacy = orphanedLegacyPaths(localPath, loc);
   let removed = false;
   for (const path of [nodeFilePath(localPath, loc, memoryUrn), legacy.readme]) {
-    if (readNodeFileId(path) !== expectedNodeId) continue;
-    rmSync(path, { force: true });
+    if (readNodeFileId(path, localPath) !== expectedNodeId) continue;
+    removeCheckoutPath(localPath, path);
     removed = true;
   }
   // The sidecar belongs to whichever file we just took; it stays if we took none.
-  if (removed) removeLegacySidecar(legacy.sidecar);
+  if (removed) removeLegacySidecar(legacy.sidecar, localPath);
   return removed;
+}
+
+/**
+ * #7067: called before {@link removeNodeFile} when the memory's live legacy root owns the file at the loc a node left (the
+ * slug loc, so README.md). If that file still names the node that left, the legacy root is written over it, so the removal
+ * finds nothing of its own there. Nothing else owes the root's text back (a root owes no WRITE): removing the file would
+ * leave the repository without its front page until the next full push.
+ */
+export function restoreLegacyRootFile(localPath: string, legacyRoot: NodeForGit, leftNodeId: string, memoryUrn: string | undefined): void {
+  if (readNodeFileId(nodeFilePath(localPath, legacyRoot.loc, memoryUrn)) !== leftNodeId) return;
+  if (!writeNodeFile(localPath, legacyRoot, memoryUrn, false)) throw new Error('The legacy root payload cannot be written');
 }
 
 /**
@@ -236,10 +255,26 @@ export async function writeNodeToGit(
       const latest = refresh ? await refresh() : ('loc' in node ? node : null);
       if (!latest) return false;
       if (!checkoutMemoryId) throw new Error('Mirror checkout omitted memory identity');
-      const child = latest.loc ? await (retryOptions.db ?? defaultDb).node.findFirst({
+      const db = retryOptions.db ?? defaultDb;
+      // #7067: thrown before any file is touched, so the attempt settles FAILED and the node's file stays owed.
+      if (await legacyRootAheadOf(db, checkoutMemoryId, memoryUrn, latest.loc)) throw new LegacyRootOwnsReadmeError(latest.id);
+      // #7069: likewise when the repository's own README.md is the root page and this API-made node was not made from it.
+      if (await repositoryReadmeAheadOf(db, localPath, checkoutMemoryId, memoryUrn, latest.loc, latest.id)) throw new RepositoryOwnsReadmeError(latest.id);
+      const child = latest.loc ? await db.node.findFirst({
         where: { memoryId: checkoutMemoryId, loc: latest.loc + ':README', deletedAt: null }, select: { id: true },
       }) : null;
       return writeNodeFile(localPath, latest, memoryUrn, child !== null);
     },
   );
+}
+
+/** Complete preflight before writes or a caller's checkpoint. */
+export function preflightNodeFile(localPath:string, loc:string, memoryUrn?:string):void {
+  confinedCheckoutPath(localPath,nodeFilePath(localPath,loc,memoryUrn));
+  if(loc !== '') {
+    const legacy=orphanedLegacyPaths(localPath,loc);
+    preflightCheckoutTree(localPath,legacy.readme);
+    // Only the bounded sidecar file can change; reserved/unrelated content stays untouched.
+    legacySidecarEdgesFile(legacy.sidecar, localPath);
+  }
 }

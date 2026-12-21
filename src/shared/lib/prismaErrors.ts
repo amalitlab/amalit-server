@@ -36,6 +36,17 @@ export function isNodeLocUniqueViolation(err: unknown): boolean {
   return NODE_LOC_UNIQUE_COLUMNS.some((cols) => cols.every((c) => target.includes(c)));
 }
 
+/** `meta.target` spellings of the Node primary key. */
+const NODE_PKEY_NAME = 'nodes_pkey';
+
+/** #6994: true only for a P2002 on the Node primary key — a write that chose an `id` some node already holds. */
+export function isNodeIdUniqueViolation(err: unknown): boolean {
+  if (!(err instanceof Prisma.PrismaClientKnownRequestError) || err.code !== 'P2002') return false;
+  if (err.meta?.modelName !== 'Node') return false;
+  const target = err.meta.target;
+  return target === NODE_PKEY_NAME || (Array.isArray(target) && target.length === 1 && target[0] === 'id');
+}
+
 /** The #992 per-chat message-seq partial unique index (raw SQL — see prisma/chat-seq-invariants.sql). */
 const CHAT_SEQ_UNIQUE_NAME = 'nodes_chat_message_seq_unique_idx';
 

@@ -15,7 +15,7 @@ const head = 'a'.repeat(40), prHead = 'c'.repeat(40), task = '1'.repeat(32);
 function fixture() {
   const dir = mkdtempSync(join(tmpdir(), 'record6179-'));
   const path = join(dir, 'result.json');
-  const result = { version: 1, repo: 'hadron-memory/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
+  const result = { version: 1, repo: 'amalitlab/hadron-server', batchHead: head, baseMain: 'd'.repeat(40), suite: 'PASS', wallSeconds: 1, historical: false, diagnostic: false, prs: [{ number: 42, head: prHead }], dropped: [] };
   writeFileSync(path, JSON.stringify(result));
   writeFileSync(join(dir, 'merge-train-push.json'), JSON.stringify({ version: 1, verified: true, repo: result.repo, batchHead: head, baseMain: result.baseMain, pushedAt: '2026-01-01T00:00:00Z', prs: result.prs }));
   const writes: string[] = [];
@@ -27,10 +27,10 @@ function fixture() {
   const run = (cmd: string, a: string[]) => {
     const ok = (value: unknown) => ({ code: 0, stdout: JSON.stringify(value), stderr: '' });
     calls.push([cmd, ...a]);
-    if (cmd === 'hadron' && a[1] === 'session') return ok(session);
-    if (cmd === 'hadron' && a[1] === 'worker') return workerResponse ?? ok(worker);
-    if (cmd === 'hadron' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/hadron-memory/hadron-server/pull/42' } }] });
-    if (cmd === 'hadron' && a[1] === 'task') {
+    if (cmd === 'amalit' && a[1] === 'session') return ok(session);
+    if (cmd === 'amalit' && a[1] === 'worker') return workerResponse ?? ok(worker);
+    if (cmd === 'amalit' && a[1] === 'events') return ok({ events: [{ payload: { head: prHead, pullRequest: 'https://github.com/amalitlab/hadron-server/pull/42' } }] });
+    if (cmd === 'amalit' && a[1] === 'task') {
       const build = { id: 'build', handle: 'AT0.42', parentTaskId: 'external', status: 'STARTED' };
       const completion = { id: 'completion', handle: 'AT0.42.1', parentTaskId: 'build', status: 'STARTED', assignee: { id: 'manager' }, properties: {} };
       const merge = { id: task, handle: 'AT0.42.1.1', parentTaskId: 'completion', status: 'STARTED', assignee: { name: 'Maren' }, createdBy: { id: 'manager' }, properties: {} };
@@ -42,8 +42,8 @@ function fixture() {
       if (a.includes('POST')) { writes.push('comment'); return ok({}); }
       return ok(previous);
     }
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'read') return ok({ messages: [], prevBefore: null, readState: { suspectedStale: false } });
-    if (cmd === 'hadron' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'read') return ok({ messages: [], prevBefore: null, readState: { suspectedStale: false } });
+    if (cmd === 'amalit' && a[1] === 'chat' && a[2] === 'post') { writes.push('chat'); return ok({}); }
     throw new Error(`unexpected ${cmd} ${a.join(' ')}`);
   };
   const execute = (signature: string, extra: string[] = []) => { const errors: string[] = []; const code = train.main(['record', '--result', path, '--signature', signature, ...extra], { run, out: () => {}, err: (s: string) => errors.push(s), recordLockRoot: LOCKS }); return { code, errors }; };
@@ -55,7 +55,7 @@ describe('#6179 new input signature identity', () => {
     expect(train.HELP).toContain('linking to the current bound worker’s server-provided URL');
   });
   it('accepts a signed line carrying the exact bound worker URN', () => {
-    const f = fixture(); try { expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); expect(f.calls).toContainEqual(['hadron', 'team', 'session', 'whoami', '--check', '--json']); expect(f.calls).toContainEqual(['hadron', 'team', 'worker', 'get', 'worker-id', '--json']); } finally { f.close(); }
+    const f = fixture(); try { expect(f.execute(sig).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']); expect(f.calls).toContainEqual(['amalit', 'team', 'session', 'whoami', '--check', '--json']); expect(f.calls).toContainEqual(['amalit', 'team', 'worker', 'get', 'worker-id', '--json']); } finally { f.close(); }
   });
   it.each([
     '— No worker identity',
@@ -82,8 +82,8 @@ describe('#6179 new input signature identity', () => {
     } finally { f.close(); }
   });
   it.each([
-    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'hadron team worker get worker-id exited 1'],
-    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'hadron team worker get worker-id printed no JSON'],
+    ['failed lookup', { code: 1, stdout: '', stderr: 'unavailable' }, 'amalit team worker get worker-id exited 1'],
+    ['invalid JSON', { code: 0, stdout: 'not-json', stderr: '' }, 'amalit team worker get worker-id printed no JSON'],
   ])('refuses %s before any write', (_label, response, message) => {
     const f = fixture(); try {
       f.setWorkerResponse(response); const r = f.execute(sig);

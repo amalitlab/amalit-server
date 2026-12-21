@@ -29,7 +29,6 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
-vi.mock('../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
 // assetDownloadUrl: no object store here, so the owner's download URL is minted by this stand-in.
 vi.mock('../../core/integrations/objectstore/index.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../core/integrations/objectstore/index.js')>()),
@@ -48,14 +47,14 @@ afterAll(async () => { await closeServerIfStarted(server); });
 // ─── The wire ────────────────────────────────────────────────────────────
 
 /**
- * `hadronSession` is the worker session the key acts in (the `x-hadron-session` header); `mcpSessionId` is the MCP
+ * `amalitSession` is the worker session the key acts in (the `x-hadron-session` header); `mcpSessionId` is the MCP
  * transport's own session id, set on the first MCP call. They are unrelated.
  */
-interface Caller { bearer: string; hadronSession?: string; mcpSessionId?: string }
+interface Caller { bearer: string; amalitSession?: string; mcpSessionId?: string }
 
 const headersOf = (c: Caller) => ({
   'content-type': 'application/json', authorization: `Bearer ${c.bearer}`,
-  ...(c.hadronSession ? { 'x-hadron-session': c.hadronSession } : {}),
+  ...(c.amalitSession ? { 'x-hadron-session': c.amalitSession } : {}),
 });
 
 async function gql(c: Caller, query: string, variables: Record<string, unknown>): Promise<string> {
@@ -541,7 +540,7 @@ describe.each(['organization', 'user'] as const)('#5614: in a session, an App ke
     w = await makeWorld(kind);
     t = await seed(w, 'personal', SHAPES[0]);
     const sid = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id } })).id;
-    session = { ...w.key, hadronSession: sid };
+    session = { ...w.key, amalitSession: sid };
     const mark = `team${generateId().toLowerCase().slice(-10)}`;
     // The App's team space: an app-class memory of the App, no Agent, no worker (teamSpaceAudienceFilter).
     const space = await db.memory.create({ data: { id: generateId(), class: 'app', appId: w.appId, ...w.tenant, name: `${mark}M`, urn: `${w.root}:ts${generateId().toLowerCase().slice(-8)}` } as never });
@@ -646,7 +645,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 2: an App key of a 
           t = await seed(w, cls, SHAPES[0]);
           await db.memoryShare.create({ data: { memoryId: t.id, granteeId: w.leo, grantorId: w.mia, role: 'reader', createdBy: w.mia } });
           const sid = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id } })).id;
-          caller = bound ? { ...w.key, hadronSession: sid } : { ...w.key };
+          caller = bound ? { ...w.key, amalitSession: sid } : { ...w.key };
         }, 60_000);
 
         it.each(SHARE_DOORS)('%s: typed, the same for a memory that does not exist, and writes nothing', async (_name, query, vars) => {
@@ -883,6 +882,15 @@ it('#5286: deleting the rows of any GraphQL read door in the matrix turns the gu
 
 // ─── Item 3: the session read of ruling 0203 is unchanged ────────────────
 
+/**
+ * Each test of item 3 builds its own world (`makeWorld`: an organization or a user, an App, an Agent, a key, two people) and
+ * seeds a memory before it reads: the slowest, "not the person's other memories", seeds seven memories and reads seven times, and takes
+ * 1.5 s on a host at load ~25. In train 129 (load 33-45) '#5224 item 3' died at 5010 ms, vitest's default test timeout, not
+ * an assertion. Items 1 and 2 and #5614 of this file already give their world-building tests 60 s or 120 s; item 3 gets
+ * the same, so it does not depend on the load of the runner.
+ */
+const ITEM_3_TEST_MS = 120_000;
+
 describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, the key of a %s-owned App reads the subscribed person\'s session memory', (kind) => {
   for (const cls of ['personal', 'private'] as const) {
     for (const surface of ['GraphQL', 'MCP'] as const) {
@@ -898,19 +906,19 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
 
       it(`${surface}, ${cls}: read, until the subscription ends, on the same connection`, async () => {
         const { w, t, session, read } = await setup();
-        const c: Caller = { ...w.key, hadronSession: (await session()).id };
+        const c: Caller = { ...w.key, amalitSession: (await session()).id };
         expect(await read(c)).toContain(`${t.mark}C`);
         await db.agentSubscription.update({ where: { userId_agentId: { userId: w.mia, agentId: w.agentId } }, data: { revokedAt: new Date() } });
         const refused = await read(c);
         for (const f of LIVE_MARKS) expect(refused).not.toContain(`${t.mark}${f}`);
-      });
+      }, ITEM_3_TEST_MS);
 
       it(`${surface}, ${cls}: not in a session for another subscribed person`, async () => {
         const { w, t, session, read } = await setup();
         await createDbAgentSubscription(db, w.leo, w.agentId);
-        const c: Caller = { ...w.key, hadronSession: (await session({ userId: w.leo })).id };
+        const c: Caller = { ...w.key, amalitSession: (await session({ userId: w.leo })).id };
         expect(await read(c)).not.toContain(`${t.mark}C`);
-      });
+      }, ITEM_3_TEST_MS);
 
       it(`${surface}, ${cls}: not for a memory of another App, nor of another Agent`, async () => {
         for (const column of ['appId', 'userMemoryOfAgentId'] as const) {
@@ -920,13 +928,13 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
             : (await db.agent.create({ data: { id: generateId(), ...w.tenant, name: 'B', urn: `${w.root}:b` } as never })).id;
           await db.memory.update({ where: { id: t.id }, data: { [column]: other } });
           if (column === 'userMemoryOfAgentId') await createDbAgentSubscription(db, w.mia, other);
-          expect(await read({ ...w.key, hadronSession: (await session()).id }), column).not.toContain(`${t.mark}C`);
+          expect(await read({ ...w.key, amalitSession: (await session()).id }), column).not.toContain(`${t.mark}C`);
         }
-      });
+      }, ITEM_3_TEST_MS);
 
       it(`${surface}, ${cls}: not the person's other memories, which the session does not name`, async () => {
         const { w, t, session, read } = await setup();
-        const c: Caller = { ...w.key, hadronSession: (await session()).id };
+        const c: Caller = { ...w.key, amalitSession: (await session()).id };
         expect(await read(c)).toContain(`${t.mark}C`);
         for (const shape of SHAPES) {
           const other = await seed(w, cls, shape);
@@ -935,16 +943,16 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
             : await mcp(c, 'hadron_get_node', { urn: node(other) });
           for (const f of LIVE_MARKS) expect(out, shape).not.toContain(`${other.mark}${f}`);
         }
-      });
+      }, ITEM_3_TEST_MS);
 
       it(`${surface}, ${cls}: not once the session has ended`, async () => {
         const { w, t, session, read } = await setup();
         const s = await session();
-        const c: Caller = { ...w.key, hadronSession: s.id };
+        const c: Caller = { ...w.key, amalitSession: s.id };
         expect(await read(c)).toContain(`${t.mark}C`);
         await db.session.update({ where: { id: s.id }, data: { endedAt: new Date() } });
         expect(await read(c)).not.toContain(`${t.mark}C`);
-      });
+      }, ITEM_3_TEST_MS);
     }
   }
 });

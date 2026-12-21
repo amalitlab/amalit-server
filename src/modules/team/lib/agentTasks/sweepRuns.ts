@@ -1,7 +1,7 @@
 /**
  * #4233 (S10 of the Team on Orca epic, #4229) — sweep observability: the per-run record and the stale-sweep alarm. Proposed spec wording is drafted by Vera; nothing here mints a citation.
  *
- * RECORD. A host's sweep (every minute, `hadron team host up --apply`) reports each run once through `recordHostSweepRun`:
+ * RECORD. A host's sweep (every minute, `amalit team host up --apply`) reports each run once through `recordHostSweepRun`:
  * its own run token, start and end, mode (OBSERVE or APPLY), the counts planned/applied/skipped/failed, and at most 50
  * per-worker lines, each a worker token, an outcome and a reason CODE. No free text is accepted anywhere, so a host key can
  * put nothing but tokens and numbers into a record. The whole report is validated before anything
@@ -21,7 +21,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
-import { isSerializationFailure } from '../../../proj/lib/agentTasks/stall.js';
+import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 
 export const STALE_SWEEP_EVENT_TYPE = 'alarm.stale-sweep';
 /** A host's sweep is stale when the server last recorded a run for it this long ago (the server's clock, never the host's). */

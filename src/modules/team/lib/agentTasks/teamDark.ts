@@ -45,12 +45,14 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { generateId } from '../../../../shared/lib/id.js';
 import { loadLastEventBySession, OPEN_SESSION_SCAN_CAP, sessionActivityAt, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
-import { activeInsideWindow, EXEMPT_PENDING, unackedWakeAges } from './darkWorker.js';
+import { activeInsideWindow, anyOpenSession, EXEMPT_PENDING, unackedWakeAges } from './darkWorker.js';
 import { loadLastGapEnd } from '../../../proj/lib/agentTasks/stallGap.js';
 import { computeLeadIds } from '../../../proj/lib/agentTasks/leads.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import { TEAM_DARK_EVENT_TYPE } from '../../../proj/lib/agentTasks/alarmWords.js';
 
-export const TEAM_DARK_EVENT_TYPE = 'team.dark';
+/** #6888: the type word is `proj`'s (its acknowledge door refuses this alarm); handed out here under the same name. */
+export { TEAM_DARK_EVENT_TYPE };
 export const TEAM_RECOVERED_EVENT_TYPE = 'team.recovered';
 
 /**
@@ -133,6 +135,13 @@ async function liveSessionActivity(db: PrismaClient, workerIds: string[], now: D
   return out;
 }
 
+async function teamCheckStatuses(db: PrismaClient, appId: string, workerIds: string[], now: Date) {
+  // Dynamic: resolvers.teamChat imports modules that import this one.
+  const { locateTeamChatChannelOfApp } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
+  const channel = await locateTeamChatChannelOfApp(db, appId);
+  return loadWorkerCheckStatuses(db, { appId, teamChannelId: channel?.channelId ?? null, workerIds, now });
+}
+
 /** The age in seconds of the oldest queued task (pending, not blocked, no assignee: the matcher's own queue), counted from its queueing and floored. */
 async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Date | null, now: Date): Promise<number | null> {
   const [row] = await db.$queryRaw<{ since: Date | null }[]>`
@@ -148,28 +157,29 @@ async function oldestQueuedSeconds(db: PrismaClient, appId: string, floorAt: Dat
  * Whether one App's team is dark at `now`, with the evidence. Read-only: it writes nothing, so the read door and the
  * evaluator share one derivation.
  */
-export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Promise<TeamDarkState> {
+export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date, /** Read here when left out; a pass reads it once for all its Apps. */ lastGapEnd?: Date | null): Promise<TeamDarkState> {
   const windowSeconds = teamDarkWindowSeconds(app);
   const workers = await db.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true, role: true, reportsToWorkerId: true, retiredAt: true }, orderBy: { id: 'asc' } });
   const leadIds = computeLeadIds(workers);
   const base: TeamDarkState = { dark: false, reason: null, windowSeconds, workers: workers.map((w) => ({ workerId: w.id, role: w.role, oldestWakeAgeSeconds: null })), darkWorkerIds: [], waitingSeconds: null };
   if (workers.length === 0) return base;
   const ids = workers.map((w) => w.id);
-  const gapEnd = await loadLastGapEnd(db);
-  // Dynamic: resolvers.teamChat imports modules that import this one.
-  const { locateTeamChatChannelOfApp } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
-  const channel = await locateTeamChatChannelOfApp(db, app.id);
-  const statuses = await loadWorkerCheckStatuses(db, { appId: app.id, teamChannelId: channel?.channelId ?? null, workerIds: ids, now });
+  const gapEnd = lastGapEnd === undefined ? await loadLastGapEnd(db) : lastGapEnd;
+  // #7092: with no open session every status is NO_SESSION: no worker is exempt by it and none has a `resumedAt`.
+  const anyOpen = await anyOpenSession(db, ids);
+  const statuses = anyOpen ? await teamCheckStatuses(db, app.id, ids, now) : null;
   const shed = await midShedWorkers(db, ids, now);
   const counted = workers.filter((w) => {
+    if (shed.has(w.id)) return false;
+    if (statuses === null) return true;
     const st = statuses.get(w.id);
-    if (!st || shed.has(w.id)) return false;
-    return !(st.status === 'PENDING' && st.pendingReason && EXEMPT_PENDING.has(st.pendingReason));
+    return st !== undefined && !(st.status === 'PENDING' && st.pendingReason && EXEMPT_PENDING.has(st.pendingReason));
   });
   const countedIds = new Set(counted.map((w) => w.id));
   // Every age, however small: the window is applied below, and teamHealth shows each worker's own age.
-  const ages = await unackedWakeAges(db, app, new Map(counted.map((w) => [w.id, statuses.get(w.id)?.resumedAt ?? null])), -1, now, gapEnd);
-  const activity = await liveSessionActivity(db, ids, now);
+  const ages = await unackedWakeAges(db, app, new Map(counted.map((w) => [w.id, statuses?.get(w.id)?.resumedAt ?? null])), -1, now, gapEnd);
+  // From the same answer as the statuses: a session opened since counts from the next pass, with its `resumedAt`.
+  const activity: Awaited<ReturnType<typeof liveSessionActivity>> = anyOpen ? await liveSessionActivity(db, ids, now) : new Map();
 
   const darkWorkerIds: string[] = [];
   let reason: TeamDarkReason | null = null;
@@ -184,7 +194,7 @@ export async function teamDarkOf(db: PrismaClient, app: AppRow, now: Date): Prom
     // A lead whose live session has shown no turn since it started or was relaunched is dark on its own account.
     const live = activity.get(w.id);
     if (leadIds.has(w.id) && live && live.activityAt.getTime() - live.startedAt.getTime() <= NO_TURN_TOLERANCE_MS) {
-      const from = Math.max(live.startedAt.getTime(), statuses.get(w.id)?.resumedAt?.getTime() ?? -Infinity, gapEnd?.getTime() ?? -Infinity);
+      const from = Math.max(live.startedAt.getTime(), statuses?.get(w.id)?.resumedAt?.getTime() ?? -Infinity, gapEnd?.getTime() ?? -Infinity);
       if ((now.getTime() - from) / 1000 > windowSeconds) {
         darkWorkerIds.push(w.id);
         reason ??= 'no-turn';
@@ -295,6 +305,7 @@ export async function recoverTeamDark(db: PrismaClient, appId: string, episodeId
  */
 export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Promise<string[]> {
   const raised: string[] = [];
+  const evaluated = new Set<string>();
   // An App gone from the live set has no team left to be dark: its open episodes end (no recovery is recorded for a team
   // that was deleted rather than cured).
   await db.$executeRaw`
@@ -305,12 +316,15 @@ export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Prom
     where: { deletedAt: null, uninstalledAt: null, OR: [{ workers: { some: { retiredAt: null } } }, { teamDarkEpisodes: { some: { endedAt: null } } }] },
     select: { id: true, organizationId: true, ownerUserId: true, teamDarkWindowSeconds: true },
   });
+  const gapEnd = apps.length > 0 ? await loadLastGapEnd(db) : null;
   for (const app of apps) {
     try {
       // Read BEFORE deriving (darkWorker.ts's order): a pass can end only an episode that existed when its derivation
       // began, so one a concurrent pass opened since, on a newer snapshot, is left to that pass's successors.
       const open = await db.teamDarkEpisode.findFirst({ where: { appId: app.id, endedAt: null }, select: { id: true, openedAt: true } });
-      const state = await teamDarkOf(db, app, now);
+      const state = await teamDarkOf(db, app, now, gapEnd);
+      recordTeamHealthPass(app.id, now, state.workers);
+      evaluated.add(app.id);
       if (open && !state.dark) {
         await recoverTeamDark(db, app.id, open.id, open.openedAt, { workerCount: state.workers.length }, now);
       } else if (!open && state.dark) {
@@ -321,20 +335,68 @@ export async function evaluateTeamDark(db: PrismaClient, now = new Date()): Prom
       console.error(`[team-dark] evaluating App ${app.id} failed:`, err);
     }
   }
+  // An App this pass did not evaluate (gone, no workers left, or its evaluation failed) keeps no answer from an older one.
+  for (const appId of lastPassOf.keys()) if (!evaluated.has(appId)) lastPassOf.delete(appId);
   return raised;
+}
+
+/**
+ * #7107 — the evaluator's last pass per App, in this process, for `teamHealth` to serve (Logan, team chat #189401). Each pass
+ * already derives every worker's oldest unacknowledged wake (the whole wake engine, about a second on a 130-worker App);
+ * the portal's banner polls `teamHealth` every 15 s from each open tab, so the read serves the pass instead of deriving it
+ * again. Every server process runs the evaluator loop (taskStallEvaluator.ts), so each holds its own Apps' passes.
+ */
+const lastPassOf = new Map<string, { at: Date; workers: TeamHealthWorker[] }>();
+/** When the live fallback was last logged per App: once per cadence, so a tab polling every 15 s does not flood the log. */
+const lastFallbackWarnOf = new Map<string, number>();
+
+/** The evaluator's cadence (`startTaskStallEvaluatorLoop`'s default); a pass older than two of them is not served. */
+export const TEAM_HEALTH_PASS_CADENCE_MS = 60_000;
+export const TEAM_HEALTH_PASS_MAX_AGE_MS = 2 * TEAM_HEALTH_PASS_CADENCE_MS;
+
+function recordTeamHealthPass(appId: string, at: Date, workers: TeamHealthWorker[]): void {
+  // A copy: the pass's own objects are never shared with a reader.
+  lastPassOf.set(appId, { at, workers: workers.map((w) => ({ ...w })) });
+}
+
+/** Test seam: forget every recorded pass. */
+export function forgetTeamHealthPasses(): void {
+  lastPassOf.clear();
+  lastFallbackWarnOf.clear();
 }
 
 /**
  * `Query.teamHealth` (cor:agt:050:34): whether the team is dark (an open episode), the episode's start, and for each
  * worker the age of its oldest unacknowledged wake. The caller's right to read is the resolver's gate, not this function's.
+ *
+ * #7107 (Logan, team chat #189401): the workers' ages come from the evaluator's last pass in this process, each advanced
+ * to `now`, so an acknowledgement shows at the next pass (up to a minute late); `asOf` names that pass. With no pass
+ * from the last two cadences (none since boot, the loop disabled, or a stalled pass) the state is derived for this
+ * call, as before, `live: true`, and the fallback is logged. The episode and the window are always read now.
  */
 export async function teamHealthView(db: PrismaClient, caller: Omit<AppRow, 'teamDarkWindowSeconds'>, now = new Date()) {
   // The caller-gated row does not carry the window: read it here, once, so no caller can forget it.
   const { teamDarkWindowSeconds: window } = await db.app.findUniqueOrThrow({ where: { id: caller.id }, select: { teamDarkWindowSeconds: true } });
   const app: AppRow = { ...caller, teamDarkWindowSeconds: window };
-  const [open, state] = await Promise.all([
+  const pass = lastPassOf.get(app.id);
+  const served = pass && now.getTime() - pass.at.getTime() <= TEAM_HEALTH_PASS_MAX_AGE_MS && pass.at.getTime() <= now.getTime() ? pass : null;
+  const lastWarn = lastFallbackWarnOf.get(app.id);
+  if (!served && (lastWarn === undefined || Math.abs(now.getTime() - lastWarn) >= TEAM_HEALTH_PASS_CADENCE_MS)) {
+    lastFallbackWarnOf.set(app.id, now.getTime());
+    console.warn(`[team-health] no evaluator pass for App ${app.id} in the last ${TEAM_HEALTH_PASS_MAX_AGE_MS / 1000} s (last: ${pass ? pass.at.toISOString() : 'none'}); deriving live`);
+  }
+  const [open, workers] = await Promise.all([
     db.teamDarkEpisode.findFirst({ where: { appId: app.id, endedAt: null }, select: { openedAt: true } }),
-    teamDarkOf(db, app, now),
+    served ? advancedWorkers(served, now) : teamDarkOf(db, app, now).then((s) => s.workers),
   ]);
-  return { appId: app.id, dark: open !== null, episodeStart: open?.openedAt ?? null, windowSeconds: state.windowSeconds, workers: state.workers };
+  return {
+    appId: app.id, dark: open !== null, episodeStart: open?.openedAt ?? null, windowSeconds: teamDarkWindowSeconds(app), workers,
+    asOf: served ? served.at : now, live: !served,
+  };
+}
+
+/** A pass's workers with each age moved on to `now`: an unacknowledged wake has aged by the time since the pass. */
+function advancedWorkers(pass: { at: Date; workers: TeamHealthWorker[] }, now: Date): TeamHealthWorker[] {
+  const since = Math.floor((now.getTime() - pass.at.getTime()) / 1000);
+  return pass.workers.map((w) => ({ ...w, oldestWakeAgeSeconds: w.oldestWakeAgeSeconds === null ? null : w.oldestWakeAgeSeconds + since }));
 }

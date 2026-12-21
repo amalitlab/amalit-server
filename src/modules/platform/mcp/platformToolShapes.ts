@@ -145,7 +145,7 @@ export const SHAPE_HADRON_RESUME_SESSION = {
 };
 
 export const SHAPE_HADRON_END_SESSION = {
-  id: z.string().describe('Id of the session to end — a Hadron session id (the worker session id, when one is bound), never anything about your chat session'),
+  id: z.string().describe('Id of the session to end — an Amalit session id (the worker session id, when one is bound), never anything about your chat session'),
   summary: z
     .string()
     .optional()
@@ -165,7 +165,7 @@ export const SHAPE_HADRON_END_SESSION = {
     .boolean()
     .optional()
     .describe(
-      '#1956: also write a RESUME CLAIM, with the handoff and before the end, so the fresh context after this rotation recovers the worker with the CLI (`hadron team session start`, no --as). Single use, 60 seconds, redeemable only by you. Your own worker session only.',
+      '#1956: also write a RESUME CLAIM, with the handoff and before the end, so the fresh context after this rotation recovers the worker with the CLI (`amalit team session start`, no --as). Single use, 60 seconds, redeemable only by you. Your own worker session only.',
     ),
   inputTokens: z.number().optional().describe('Total input tokens used'),
   outputTokens: z.number().optional().describe('Total output tokens used'),

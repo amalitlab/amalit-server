@@ -15,7 +15,7 @@
 // Writes wait for a stable API first (a push deploys; 503s for about a minute) and verify state before any retry.
 //
 // hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
-// tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `git`, `gh` and `hadron` calls go
+// tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `git`, `gh` and `amalit` calls go
 // through an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), and
 // the file system and the sleep are injected too, so scripts/merge-train-operator-close-out-train6052.test.ts drives it
 // with fake output.
@@ -23,7 +23,9 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, dedupeTasksById, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 export const RUNTASK = 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train';
 export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator <worker> --train <id> --suite <file> --prs <n,n,...> [--dropped n:reason,...] [--worktree <path>] [--apply]';
 
@@ -82,7 +84,13 @@ export function closeOutTrain(run, {
   // ---- read-only: main, merge commits, merge tasks ----
   tryRun('git', ['fetch', '-q', 'origin', 'main']);
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
-  json(run('hadron', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
+  json(run('amalit', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
+  // A PR's tasks under every name its owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
+  // A task listed under two names of the owner is one task (dedupeTasksById).
+  const tasksByPr = (n) => dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
+    const lst = tryRun('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
+    return rowsOf(lst ? json(lst) : []);
+  }));
   const info = [];
   for (const n of prs) {
     const ms = mergeSha(n);
@@ -90,10 +98,9 @@ export function closeOutTrain(run, {
     const p = merged ? json(merged) : { m: false };
     const anc = p.head && tryRun('git', ['merge-base', '--is-ancestor', p.head, 'origin/main']) !== null;
     // Found by PR reference, so a task already finished by an earlier (partial) run is found too.
-    const lst = tryRun('hadron', ['team', 'task', 'list', '--ref', `https://github.com/${repo}/pull/${n}`, '--ref-kind', 'pull-request', '--json']);
-    const cand = lst ? json(lst) : [];
-    const task = rowsOf(cand).filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
-    const full = task ? json(run('hadron', ['team', 'task', 'get', task.handle, '--json'])) : null;
+    const cand = tasksByPr(n);
+    const task = cand.filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
+    const full = task ? json(run('amalit', ['team', 'task', 'get', task.handle, '--json'])) : null;
     const desc = full?.description ?? '';
     // Only issue numbers that FOLLOW the word Closes directly ("Closes #5114", "Closes: #1, #2"); "Closes no issue; Refs #5" is none.
     const closes = [...desc.matchAll(/\bCloses:?\s+((?:#\d+(?:\s*(?:,|;|and)\s*)?)+)/gi)].flatMap((m) => [...m[1].matchAll(/#(\d+)/g)].map((x) => Number(x[1])));
@@ -110,15 +117,13 @@ export function closeOutTrain(run, {
   }
 
   // ---- stable API before any write: four good reads in a row, ten seconds apart, for at most ten minutes ----
-  const stable = () => { for (let ok = 0, i = 0; i < 60; i++) { if (tryRun('hadron', ['team', 'task', 'get', info[0].handle, '--json']) !== null) ok += 1; else ok = 0; if (ok >= 4) return; sleep(10000); } throw new Error('API not stable after 10 minutes'); };
+  const stable = () => { for (let ok = 0, i = 0; i < 60; i++) { if (tryRun('amalit', ['team', 'task', 'get', info[0].handle, '--json']) !== null) ok += 1; else ok = 0; if (ok >= 4) return; sleep(10000); } throw new Error('API not stable after 10 minutes'); };
   if (apply) stable();
 
   // ---- seats at the merged head, from the build task (the one whose handle is an ancestor of the merge task) ----
   const seatsOf = (i) => {
-    const list = tryRun('hadron', ['team', 'task', 'list', '--ref', `https://github.com/${repo}/pull/${i.n}`, '--ref-kind', 'pull-request', '--json']);
-    const rows = list ? json(list) : [];
-    const build = rowsOf(rows).map((x) => x.handle).filter((h) => h && i.handle.startsWith(`${h}.`)).sort((a, b) => a.length - b.length)[0];
-    const rd = build ? tryRun('hadron', ['team', 'pr', 'readiness', build, '--head', i.head, '--json']) : null;
+    const build = tasksByPr(i.n).map((x) => x.handle).filter((h) => h && i.handle.startsWith(`${h}.`)).sort((a, b) => a.length - b.length)[0];
+    const rd = build ? tryRun('amalit', ['team', 'pr', 'readiness', build, '--head', i.head, '--json']) : null;
     const r = rd ? json(rd) : null;
     return (r?.slots ?? []).map((s) => `${s.slot} ${s.verdict ?? s.state}`).join(', ') || 'not readable from readiness; see the merge task';
   };
@@ -135,21 +140,21 @@ export function closeOutTrain(run, {
         () => bodies(c).includes(`merge ${i.ms.slice(0, 10)}`));
     }
     act(`finish-${i.n}`, `finish ${i.handle} delivered`, () => {
-      const cur = json(run('hadron', ['team', 'task', 'get', i.handle, '--json']));
+      const cur = json(run('amalit', ['team', 'task', 'get', i.handle, '--json']));
       if (cur.status === 'FINISHED') return; // re-read at the moment of acting (a retry after a 503 may find it applied)
-      if (cur.status === 'PENDING') run('hadron', ['team', 'task', 'start', cur.id]);
-      run('hadron', ['team', 'task', 'finish', cur.id, '--outcome', 'delivered', '--summary', `hadron-server#${i.n} landed on main, merge ${i.ms.slice(0, 10)} (${train})`, '--evidence', `https://github.com/${repo}/commit/${i.ms}`, '--worked-from', RUNTASK]);
+      if (cur.status === 'PENDING') run('amalit', ['team', 'task', 'start', cur.id]);
+      run('amalit', ['team', 'task', 'finish', cur.id, '--outcome', 'delivered', '--summary', `hadron-server#${i.n} landed on main, merge ${i.ms.slice(0, 10)} (${train})`, '--evidence', `https://github.com/${repo}/commit/${i.ms}`, '--worked-from', RUNTASK]);
     }, () => i.task.status === 'FINISHED');
   }
 
   // ---- (5) QA task, (6) chat line, (7) cleanup ----
   const qaTitle = `Check main at ${short} after merge train ${train}`;
-  const qaExists = () => { const all = tryRun('hadron', ['team', 'task', 'list', '--creator', `worker:${operator}`, '--roots-only', '--limit', '200', '--json']); const rows = all ? json(all) : []; return rowsOf(rows).some((t) => t.title === qaTitle && t.status !== 'CANCELLED'); };
+  const qaExists = () => { const all = tryRun('amalit', ['team', 'task', 'list', '--creator', `worker:${operator}`, '--roots-only', '--limit', '200', '--json']); const rows = all ? json(all) : []; return rowsOf(rows).some((t) => t.title === qaTitle && t.status !== 'CANCELLED'); };
   act('qa-task', 'create the QA task', () => {
-    run('hadron', ['team', 'task', 'create', qaTitle, '--require-role', 'qa-engineer', '--description', `Pushed head ${head} (base ${base.slice(0, 10)}). PRs: ${prs.map((x) => 'hadron-server#' + x).join(' ')}; ${dropped.length ? 'dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(', ') : 'nothing dropped'}. Procedure: hrn:node:hadronmemory.com:merge-train-operator-system:tasks:check-main-after-a-train. Pushed under the register row 'Merge-train operators (standing, by role)' in hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:authorizations. Suite PASS, ${suite.wallSeconds | 0} s${flaky ? `, ${flaky} flaky passed on rerun` : ''}. Part 3 (production smoke) stays partial until Hugo names the grant placeholders.`]);
+    run('amalit', ['team', 'task', 'create', qaTitle, '--require-role', 'qa-engineer', '--description', `Pushed head ${head} (base ${base.slice(0, 10)}). PRs: ${prs.map((x) => 'hadron-server#' + x).join(' ')}; ${dropped.length ? 'dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(', ') : 'nothing dropped'}. Procedure: hrn:node:hadronmemory.com:merge-train-operator-system:tasks:check-main-after-a-train. Pushed under the register row 'Merge-train operators (standing, by role)' in hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:authorizations. Suite PASS, ${suite.wallSeconds | 0} s${flaky ? `, ${flaky} flaky passed on rerun` : ''}. Part 3 (production smoke) stays partial until Hugo names the grant placeholders.`]);
   }, qaExists);
   act('chat-line', 'post the train chat line', () => {
-    run('hadron', ['team', 'chat', 'post', `${train}: ${prs.map((x) => '#' + x).join(' ')} pushed at ${short}, suite green, ${minutes} min${dropped.length ? '; dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(' ') : '; none dropped'}.`]);
+    run('amalit', ['team', 'chat', 'post', `${train}: ${prs.map((x) => '#' + x).join(' ')} pushed at ${short}, suite green, ${minutes} min${dropped.length ? '; dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(' ') : '; none dropped'}.`]);
   });
   if (worktree) act('worktree', `remove ${worktree}`, () => { tryRun('git', ['worktree', 'remove', '--force', worktree]); tryRun('git', ['worktree', 'prune']); });
   act('state', 'set train.json status done', () => {

@@ -26,7 +26,7 @@ Any failure is silence with exit 0.
 - Install the file as an ES module (it needs the `.mjs` extension to run as one): for example
   `~/.local/bin/worker-shed-reminder.mjs`, and use that exact path as the command string.
 - Environment: `CLAUDE_CONFIG_DIR` (default `~/.claude`) names the root whose `projects/` the transcript must live under;
-  `HADRON_SHED_REMINDER_STATE_DIR` (default `~/.local/state/hadron-worker-shed`) holds `reminder/<session_id>.json` state,
+  `AMALIT_SHED_REMINDER_STATE_DIR` (default `~/.local/state/hadron-worker-shed`) holds `reminder/<session_id>.json` state,
   `reminder.log` and per-session lock directories.
 - Observed on Claude Code 2.1.306 (print mode, disposable session): `/clear` makes a new `session_id` and transcript, resume and
   `/compact` keep both, a compaction appends a `compact_boundary` line carrying `postTokens`, slash commands fire no

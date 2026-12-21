@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -22,7 +22,7 @@ import { validateSessionBinding } from '../lib/requestSessionBinding.js';
 import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
 
 export const SHAPE_RECORD_GRANT_USE = {
-  grant: z.string().min(1).describe('The grant\'s id or URN (hrn:grant:…), as hadron grants / the grant query show it.'),
+  grant: z.string().min(1).describe('The grant\'s id or URN (hrn:grant:…), as amalit grants / the grant query show it.'),
   values: jsonObjectInput().describe('EVERY parameter of the grant\'s action, each as one string, exactly as you are about to act (for prod.read: {"target":"logs","query-shape":"counts"}). Judged against the signed terms.'),
   detail: z.string().min(1).max(2000).describe('Your own words about the act you are about to do, 1 to 500 characters (the door counts them), no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. Never a secret.'),
   // Declared here, not added by the caller-session gate, so the handler receives it: the USE event records the session the call came from.

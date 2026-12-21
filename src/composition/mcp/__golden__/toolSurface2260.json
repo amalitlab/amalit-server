@@ -26,15 +26,15 @@
   ],
   [
    "hadron_server_info",
-   "5c1af043ce931126e95fc5e61f06f90eb9eaf90a29e5ea95907b8ba1faf749dd"
+   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
   ],
   [
    "hadron_list_apps",
-   "ef50f29d21e0a08cd80c2d0940074c285e2c8ba5a73f636f8b4a6462840fa983"
+   "d7cbfde0a8194f00b154b8c2c3f54c9e707b3b671ed26ab2a700416a2e017fba"
   ],
   [
    "hadron_set_active_app",
-   "1f0f53f745dd4c721cb89aa4c068c8548772c3021f0d4af914a832dd3a3f71f5"
+   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
   ],
   [
    "hadron_set_active_org",
@@ -226,7 +226,7 @@
   ],
   [
    "hadron_match_paths",
-   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
   ],
   [
    "hadron_set_active_scope",
@@ -238,7 +238,7 @@
   ],
   [
    "hadron_find_nodes",
-   "a32410dc787baa799d705d0f7cbaf0f5f40e0b44f77a97070c12ba264e7bc724"
+   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
   ],
   [
    "hadron_get_node",
@@ -254,7 +254,7 @@
   ],
   [
    "hadron_list_nodes",
-   "91892b42a3064716754197ec369d1a06c44d27f75cf33251e602161b346689fc"
+   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
   ],
   [
    "hadron_unlock_memory",
@@ -266,11 +266,11 @@
   ],
   [
    "hadron_create_node",
-   "a503b54d1bbb01d4c5452a0a9f85672f42f1b5aa5ec107acaac9171ef10147b1"
+   "6c8f8357295cc28697c3bb189303714b7c6c749e87938a6a562cf25e01cc8719"
   ],
   [
    "hadron_update_node",
-   "d37496d675e5f7faa4a85a57c81eed5305bcd14e05c76ef94726e2ae6d1e79e8"
+   "c00cb39eee7781a4e1170768a30c96fcd5d7595449e54953f2b71abbb90afa92"
   ],
   [
    "hadron_create_task",
@@ -322,15 +322,15 @@
   ],
   [
    "hadron_update_nodes",
-   "ec7511c669bd40c7ca17f861991c40c4696c9b523b362e3abaff1d774b1f2ff5"
+   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
   ],
   [
    "hadron_create_edge",
-   "605fe9447aa4dd8a355c2d228bc4485f2e77d37694e7b86c9e5a9560aeab6d36"
+   "eb93a03ca6ec670a82fbaf01f131da7c855b75a3ba9c8e9637ae63cf46f6ab57"
   ],
   [
    "hadron_update_edge",
-   "1a36478e6b08d107dd5ceefa8b2f6749502112834020ac413619fe99883772e1"
+   "57c907ad31715a834e4e1ce4daeb828eeb457027cef927fa7ce0cd787080afad"
   ],
   [
    "hadron_delete_edge",
@@ -358,11 +358,11 @@
   ],
   [
    "hadron_start_session",
-   "5ac74b0bfd474153c845e7ff48dc02044d584ae754899a55a7bc5a2c38ebc7df"
+   "d6a039aac8e5781af87a348ed75fade1d397e7cad905cf2acc466d2a2f4d7077"
   ],
   [
    "hadron_end_session",
-   "b8a60367bc9c9154af0b3b0e162b7d64d30399d23fe6fde4d48e5bb1a33a2854"
+   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
   ],
   [
    "hadron_whoami",
@@ -408,15 +408,15 @@
   ],
   [
    "hadron_server_info",
-   "5c1af043ce931126e95fc5e61f06f90eb9eaf90a29e5ea95907b8ba1faf749dd"
+   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
   ],
   [
    "hadron_list_apps",
-   "ef50f29d21e0a08cd80c2d0940074c285e2c8ba5a73f636f8b4a6462840fa983"
+   "d7cbfde0a8194f00b154b8c2c3f54c9e707b3b671ed26ab2a700416a2e017fba"
   ],
   [
    "hadron_set_active_app",
-   "1f0f53f745dd4c721cb89aa4c068c8548772c3021f0d4af914a832dd3a3f71f5"
+   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
   ],
   [
    "hadron_set_active_org",
@@ -608,7 +608,7 @@
   ],
   [
    "hadron_match_paths",
-   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
   ],
   [
    "hadron_set_active_scope",
@@ -620,7 +620,7 @@
   ],
   [
    "hadron_find_nodes",
-   "a32410dc787baa799d705d0f7cbaf0f5f40e0b44f77a97070c12ba264e7bc724"
+   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
   ],
   [
    "hadron_get_node",
@@ -636,7 +636,7 @@
   ],
   [
    "hadron_list_nodes",
-   "91892b42a3064716754197ec369d1a06c44d27f75cf33251e602161b346689fc"
+   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
   ],
   [
    "hadron_unlock_memory",
@@ -648,11 +648,11 @@
   ],
   [
    "hadron_create_node",
-   "a503b54d1bbb01d4c5452a0a9f85672f42f1b5aa5ec107acaac9171ef10147b1"
+   "6c8f8357295cc28697c3bb189303714b7c6c749e87938a6a562cf25e01cc8719"
   ],
   [
    "hadron_update_node",
-   "d37496d675e5f7faa4a85a57c81eed5305bcd14e05c76ef94726e2ae6d1e79e8"
+   "c00cb39eee7781a4e1170768a30c96fcd5d7595449e54953f2b71abbb90afa92"
   ],
   [
    "hadron_create_task",
@@ -704,15 +704,15 @@
   ],
   [
    "hadron_update_nodes",
-   "ec7511c669bd40c7ca17f861991c40c4696c9b523b362e3abaff1d774b1f2ff5"
+   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
   ],
   [
    "hadron_create_edge",
-   "605fe9447aa4dd8a355c2d228bc4485f2e77d37694e7b86c9e5a9560aeab6d36"
+   "eb93a03ca6ec670a82fbaf01f131da7c855b75a3ba9c8e9637ae63cf46f6ab57"
   ],
   [
    "hadron_update_edge",
-   "1a36478e6b08d107dd5ceefa8b2f6749502112834020ac413619fe99883772e1"
+   "57c907ad31715a834e4e1ce4daeb828eeb457027cef927fa7ce0cd787080afad"
   ],
   [
    "hadron_delete_edge",
@@ -740,11 +740,11 @@
   ],
   [
    "hadron_start_session",
-   "5ac74b0bfd474153c845e7ff48dc02044d584ae754899a55a7bc5a2c38ebc7df"
+   "d6a039aac8e5781af87a348ed75fade1d397e7cad905cf2acc466d2a2f4d7077"
   ],
   [
    "hadron_end_session",
-   "b8a60367bc9c9154af0b3b0e162b7d64d30399d23fe6fde4d48e5bb1a33a2854"
+   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
   ],
   [
    "hadron_whoami",
@@ -790,15 +790,15 @@
   ],
   [
    "hadron_server_info",
-   "5c1af043ce931126e95fc5e61f06f90eb9eaf90a29e5ea95907b8ba1faf749dd"
+   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
   ],
   [
    "hadron_list_apps",
-   "ef50f29d21e0a08cd80c2d0940074c285e2c8ba5a73f636f8b4a6462840fa983"
+   "d7cbfde0a8194f00b154b8c2c3f54c9e707b3b671ed26ab2a700416a2e017fba"
   ],
   [
    "hadron_set_active_app",
-   "1f0f53f745dd4c721cb89aa4c068c8548772c3021f0d4af914a832dd3a3f71f5"
+   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
   ],
   [
    "hadron_set_active_org",
@@ -990,7 +990,7 @@
   ],
   [
    "hadron_match_paths",
-   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
   ],
   [
    "hadron_set_active_scope",
@@ -1002,7 +1002,7 @@
   ],
   [
    "hadron_find_nodes",
-   "a32410dc787baa799d705d0f7cbaf0f5f40e0b44f77a97070c12ba264e7bc724"
+   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
   ],
   [
    "hadron_get_node",
@@ -1018,7 +1018,7 @@
   ],
   [
    "hadron_list_nodes",
-   "91892b42a3064716754197ec369d1a06c44d27f75cf33251e602161b346689fc"
+   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
   ],
   [
    "hadron_unlock_memory",
@@ -1030,11 +1030,11 @@
   ],
   [
    "hadron_create_node",
-   "a503b54d1bbb01d4c5452a0a9f85672f42f1b5aa5ec107acaac9171ef10147b1"
+   "6c8f8357295cc28697c3bb189303714b7c6c749e87938a6a562cf25e01cc8719"
   ],
   [
    "hadron_update_node",
-   "d37496d675e5f7faa4a85a57c81eed5305bcd14e05c76ef94726e2ae6d1e79e8"
+   "c00cb39eee7781a4e1170768a30c96fcd5d7595449e54953f2b71abbb90afa92"
   ],
   [
    "hadron_create_task",
@@ -1086,15 +1086,15 @@
   ],
   [
    "hadron_update_nodes",
-   "ec7511c669bd40c7ca17f861991c40c4696c9b523b362e3abaff1d774b1f2ff5"
+   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
   ],
   [
    "hadron_create_edge",
-   "605fe9447aa4dd8a355c2d228bc4485f2e77d37694e7b86c9e5a9560aeab6d36"
+   "eb93a03ca6ec670a82fbaf01f131da7c855b75a3ba9c8e9637ae63cf46f6ab57"
   ],
   [
    "hadron_update_edge",
-   "1a36478e6b08d107dd5ceefa8b2f6749502112834020ac413619fe99883772e1"
+   "57c907ad31715a834e4e1ce4daeb828eeb457027cef927fa7ce0cd787080afad"
   ],
   [
    "hadron_delete_edge",
@@ -1122,11 +1122,11 @@
   ],
   [
    "hadron_start_session",
-   "5ac74b0bfd474153c845e7ff48dc02044d584ae754899a55a7bc5a2c38ebc7df"
+   "d6a039aac8e5781af87a348ed75fade1d397e7cad905cf2acc466d2a2f4d7077"
   ],
   [
    "hadron_end_session",
-   "b8a60367bc9c9154af0b3b0e162b7d64d30399d23fe6fde4d48e5bb1a33a2854"
+   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
   ],
   [
    "hadron_whoami",
@@ -1172,15 +1172,15 @@
   ],
   [
    "hadron_server_info",
-   "5c1af043ce931126e95fc5e61f06f90eb9eaf90a29e5ea95907b8ba1faf749dd"
+   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
   ],
   [
    "hadron_list_apps",
-   "ef50f29d21e0a08cd80c2d0940074c285e2c8ba5a73f636f8b4a6462840fa983"
+   "d7cbfde0a8194f00b154b8c2c3f54c9e707b3b671ed26ab2a700416a2e017fba"
   ],
   [
    "hadron_set_active_app",
-   "1f0f53f745dd4c721cb89aa4c068c8548772c3021f0d4af914a832dd3a3f71f5"
+   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
   ],
   [
    "hadron_set_active_org",
@@ -1372,7 +1372,7 @@
   ],
   [
    "hadron_match_paths",
-   "ee8da6206d4a1c171001c17e0ffc3f4cc8cf9e1e4115bc55dbb9f3c60e110fdc"
+   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
   ],
   [
    "hadron_set_active_scope",
@@ -1384,7 +1384,7 @@
   ],
   [
    "hadron_find_nodes",
-   "a32410dc787baa799d705d0f7cbaf0f5f40e0b44f77a97070c12ba264e7bc724"
+   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
   ],
   [
    "hadron_get_node",
@@ -1400,7 +1400,7 @@
   ],
   [
    "hadron_list_nodes",
-   "91892b42a3064716754197ec369d1a06c44d27f75cf33251e602161b346689fc"
+   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
   ],
   [
    "hadron_unlock_memory",
@@ -1412,11 +1412,11 @@
   ],
   [
    "hadron_create_node",
-   "a503b54d1bbb01d4c5452a0a9f85672f42f1b5aa5ec107acaac9171ef10147b1"
+   "6c8f8357295cc28697c3bb189303714b7c6c749e87938a6a562cf25e01cc8719"
   ],
   [
    "hadron_update_node",
-   "d37496d675e5f7faa4a85a57c81eed5305bcd14e05c76ef94726e2ae6d1e79e8"
+   "c00cb39eee7781a4e1170768a30c96fcd5d7595449e54953f2b71abbb90afa92"
   ],
   [
    "hadron_create_task",
@@ -1468,15 +1468,15 @@
   ],
   [
    "hadron_update_nodes",
-   "ec7511c669bd40c7ca17f861991c40c4696c9b523b362e3abaff1d774b1f2ff5"
+   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
   ],
   [
    "hadron_create_edge",
-   "605fe9447aa4dd8a355c2d228bc4485f2e77d37694e7b86c9e5a9560aeab6d36"
+   "eb93a03ca6ec670a82fbaf01f131da7c855b75a3ba9c8e9637ae63cf46f6ab57"
   ],
   [
    "hadron_update_edge",
-   "1a36478e6b08d107dd5ceefa8b2f6749502112834020ac413619fe99883772e1"
+   "57c907ad31715a834e4e1ce4daeb828eeb457027cef927fa7ce0cd787080afad"
   ],
   [
    "hadron_delete_edge",
@@ -1504,11 +1504,11 @@
   ],
   [
    "hadron_start_session",
-   "5ac74b0bfd474153c845e7ff48dc02044d584ae754899a55a7bc5a2c38ebc7df"
+   "d6a039aac8e5781af87a348ed75fade1d397e7cad905cf2acc466d2a2f4d7077"
   ],
   [
    "hadron_end_session",
-   "b8a60367bc9c9154af0b3b0e162b7d64d30399d23fe6fde4d48e5bb1a33a2854"
+   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
   ],
   [
    "hadron_whoami",

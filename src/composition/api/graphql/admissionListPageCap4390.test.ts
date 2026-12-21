@@ -14,10 +14,10 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { LIST_PAGE_CAP, listPageTake, validateListPageInput } from '../../../shared/lib/listPage.js';
 import { typeDefs } from './schema/typeDefs.js';
-import { hadronListEstimator, LIST_PAGE_ARGS_FIELDS, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
+import { amalitListEstimator, LIST_PAGE_ARGS_FIELDS, PAGE_ARGS_FIELDS } from './admissionComplexity.js';
 
 const schema = buildSchema(typeDefs);
-const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [hadronListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+const cost = (query: string) => getComplexity({ schema, query: parse(query), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
 
 const surfaces = [
   ['Query.webPollsPage', (f: string) => `{ webPollsPage(orgRef: "o", ${f}) { items { jobId } } }`],

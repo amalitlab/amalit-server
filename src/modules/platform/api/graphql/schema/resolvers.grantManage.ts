@@ -23,7 +23,8 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { inTaskWriteTx, loadApp, requireWritable, resolveTaskActor, type TaskApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
+import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -32,7 +33,7 @@ import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js'
 import { lockAppManagerMemberships, managesApp } from '../../../lib/auth/appManagement.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { appendCredentialInstructionEvent } from '../../../../proj/lib/agentTasks/events.js';
+import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { isAppRefResolutionFailure } from '../../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { getGrantForManager, getGrantForWorker, listGrantsForManager } from '../../../lib/grants/read.js';
@@ -112,7 +113,9 @@ export const grantManageQueries = {
   appGrants: async (_p: unknown, { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
     const manager = await resolveGrantManager(ctx, appRef);
     if (!manager) return { items: [], total: 0 };
-    return listGrantsForManager(ctx.db, manager.app.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) });
+    // A use note is 'content' (#6518, #194186): the platform role alone lists a person's App's grants but not their notes.
+    const readsNotes = await managesApp(ctx, manager.app, 'content');
+    return listGrantsForManager(ctx.db, manager.app.id, { take: clampListTake(limit), skip: Math.max(0, offset ?? 0) }, readsNotes);
   },
 };
 
@@ -161,7 +164,7 @@ export const grantManageMutations = {
           beforeStamp: async (t) => { if (admission.kind === 'instructed-worker' && !(await sessionOpen(t, txCtx.sessionId))) throw notManager(); },
         });
         if (changed) await appendCredentialInstructionEvent(tx, { appId: fresh.id, admission, act: 'grant.revoke' });
-        const view = await getGrantForManager(tx, fresh.id, ref, manager);
+        const view = await getGrantForManager(tx, fresh.id, ref, manager, manager && await managesApp(txCtx, fresh, 'content'));
         if (!view) throw notManager();
         return view;
       }, { allowUninstalledApp: true, ...(actor.kind === 'worker' ? { lockWorkerIds: [actor.workerId] } : {}) });
@@ -170,6 +173,59 @@ export const grantManageMutations = {
       // Reachable, not stale: inTaskWriteTx's own catch rewrites a mid-tx gate refusal (e.g. a membership that
       // lapsed between the pre-tx and in-tx actor resolves) to APP_UNINSTALLED while the App is uninstalled.
       // This door answers that as the non-manager does, so no refusal ever names the App's install state.
+      if (e instanceof GraphQLError && e.extensions?.code === 'APP_UNINSTALLED') throw notManager();
+      throw e;
+    }
+  },
+
+  /**
+   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A): whoever manages the App
+   * blanks ONE recorded use's note. The note becomes NULL and the same USE event records when (database clock) and by whom; the event,
+   * its time, actor, worker, session and run and the grant's use count stay as they were. The old text is never read here (only
+   * whether there is one), so no error or log line can repeat it. A database backup already taken still holds it.
+   *
+   * WHO: a PERSON acting as themselves (resolveGrantPerson: not an App key, a run, an impersonated session or a worker session) for
+   * whom `managesApp` holds, judged again in the transaction with the memberships locked. Not the holder, the requester or the issuer.
+   * Every refusal, and an unknown event, another App's event or an event that is not a USE, is the one GRANT_NOT_MANAGER answer
+   * `revokeGrant` gives, so the call reveals nothing. Only the manager is told GRANT_USE_HAS_NO_NOTE (a use recorded without a note).
+   * An event already blanked is returned as it is: the first blanking stands, judged on the locked event row, so two racing calls
+   * record one. Any grant state (ended ones too: a leaked secret does not depend on the grant being live), and an UNINSTALLED (not
+   * deleted) App as well: the same manager-only widening as revokeGrant's (#4167), ruled for this door by Wolfgang on PR #7536
+   * (blind F1, answer A), so a leaked secret never waits for a reinstall. A deleted App answers as an unknown event.
+   */
+  blankGrantUseNote: async (_p: unknown, { eventId }: { eventId: string }, ctx: Context) => {
+    const event = typeof eventId === 'string' ? await ctx.db.grantEvent.findUnique({ where: { id: eventId }, select: { appId: true, action: true } }) : null;
+    const person = await resolveGrantPerson(ctx);
+    if (!event || event.action !== 'USE' || !person || isRunPrincipal(ctx)) throw notManager();
+    const app = await loadApp(ctx, event.appId);
+    if (!app || app.deletedAt) throw notManager();
+    const actor = await resolveTaskActor(ctx, app);
+    if (!actor || actor.kind !== 'user' || actor.userId !== person) throw notManager();
+    try { requireWritable(ctx, app, { allowUninstalled: true }); } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+    try {
+      return await inTaskWriteTx(ctx, app, actor, notManager, async (tx, txCtx, fresh) => {
+        // The caller's session row is fenced and the memberships locked before the judgement, as revokeGrant does.
+        await lockCallerSession(tx, txCtx.sessionId);
+        await lockAppManagerMemberships(tx, person, fresh);
+        // A note is 'content' (#6518, Wolfgang #194186; cor:dmo:050:12): the platform role alone never blanks, nor reads, one on a person's App.
+        if ((await resolveGrantPerson(txCtx)) !== person || !(await managesApp(txCtx, fresh, 'content'))) throw notManager();
+        // The event row is the last lock: two racing calls are ordered here, and the second reads the first's stamp.
+        const [row] = await tx.$queryRaw<Array<{ grant_id: string; app_id: string; action: string; has_note: boolean; blanked: boolean }>>`
+          SELECT grant_id, app_id, action, detail IS NOT NULL AS has_note, detail_blanked_at IS NOT NULL AS blanked
+          FROM grant_events WHERE id = ${eventId} FOR UPDATE`;
+        if (!row || row.app_id !== fresh.id || row.action !== 'USE') throw notManager();
+        if (!row.blanked) {
+          if (!row.has_note) throw new GrantManageRefusal('GRANT_USE_HAS_NO_NOTE');
+          // The one UPDATE hadron_append_only_grant_event admits (prisma/grant-invariants.sql); it stamps the time from the clock.
+          await tx.$executeRaw`UPDATE grant_events SET detail = NULL, detail_blanked_at = (clock_timestamp() AT TIME ZONE 'UTC'),
+            detail_blanked_by_user_id = ${person} WHERE id = ${eventId}`;
+        }
+        const view = await getGrantForManager(tx, fresh.id, row.grant_id, true, true);
+        if (!view) throw notManager();
+        return view;
+      }, { allowUninstalledApp: true });
+    } catch (e) {
+      if (e instanceof GrantManageRefusal) throw manageRefusal(e.code === 'GRANT_USE_HAS_NO_NOTE' ? e : new GrantManageRefusal('GRANT_NOT_MANAGER'));
       if (e instanceof GraphQLError && e.extensions?.code === 'APP_UNINSTALLED') throw notManager();
       throw e;
     }
@@ -224,7 +280,7 @@ export const grantManageMutations = {
           });
           // A manager sees the audit facts; a requester who does not manage reads the plain record.
           const manager = !reader && (await managesApp(txCtx, app, 'manage'));
-          const view = await getGrantForManager(tx, found.appId, ref, manager);
+          const view = await getGrantForManager(tx, found.appId, ref, manager, manager && await managesApp(txCtx, app, 'content'));
           if (!view) throw notFound();
           return view;
         },

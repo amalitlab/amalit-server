@@ -13,6 +13,11 @@
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs build <n>... --historical --base <commit> --no-push [--json]
  *   TMPDIR=<short on-disk dir> node scripts/merge-train.mjs test --worktree <absolute path> --operator <worker> [--workers <n>] [--test-slot]
  *
+ * A live `build` reads each PR's readiness again (`list` for that PR) and drops a PR that is not ELIGIBLE as NOT_READY,
+ * naming every HELD code and its detail (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at
+ * most `MERGEABILITY_REREADS` (3) times, `MERGEABILITY_REREAD_WAIT_MS` (5 s) apart; every other code drops at once. A
+ * head that moved, on the first read or during that wait, drops the PR as HEAD_MOVED (#7215).
+ *
  * The test default is 12 workers for the merge-train operator's explicitly authorized train only. Other full suites
  * on orca1 use `--workers 4 --test-slot`; the operator must confirm its current host-load grant before running 12.
  *
@@ -33,25 +38,25 @@
  *   `previous_filename` (a migration renamed out of `prisma/migrations/` still counts). The endpoint lists at most 3000
  *   files, so a list of 3000 or more may be cut short and is HELD.
  * - PR comments (preflight receipts): `gh api repos/<repo>/issues/<n>/comments --paginate`.
- * - Tasks carrying the PR: `hadron team task list --ref <PR URL> --ref-kind pull-request` and
- *   `hadron team task list --source <PR URL>` (each `--limit 200 --json`), joined by id. Both are read because a task
+ * - Tasks carrying the PR: `amalit team task list --ref <PR URL> --ref-kind pull-request` and
+ *   `amalit team task list --source <PR URL>` (each `--limit 200 --json`), joined by id. Both are read because a task
  *   created with only `--source` has no pull-request reference (the completion task on hadron-server#5773, AT0.11999.14).
  * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
- *   (`hadron team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
+ *   (`amalit team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
  *   newest one is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a root whose task
  *   row says `status` `CANCELLED`, or `FINISHED` with `result.outcome` exactly `superseded`, is not a candidate, since
  *   an ended task refuses edits and its pull-request reference cannot be taken off. Any other readable row stays a
  *   candidate; a row whose status, or a FINISHED row whose result, cannot be read is never left out and holds the PR.
  *   `list` and `record` pick the build task by this same rule.
- * - Seats at the head: `hadron team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
+ * - Seats at the head: `amalit team pr readiness <build> --head <sha> --json` (`{ready, head, slots}`; exit 5 with
  *   PR_HEAD_NOT_FROZEN when the head is not the frozen one). Printed per seat (slot, verdict, seat task, counts).
- * - The ready call: `hadron team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
+ * - The ready call: `amalit team events --task <build> --type pr.ready --newest --limit 200 --json`, payload `{head}`.
  *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts,
  *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
  *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
  * - The completion tasks: the OPEN (PENDING or STARTED) children of the build task that are not seats (a seat carries
- *   `properties["review.slot"]`), from `hadron team task list --parent <build> --limit 200 --json`. No title is read.
+ *   `properties["review.slot"]`), from `amalit team task list --parent <build> --limit 200 --json`. No title is read.
  * - The merge task (#5901: "created by the completion manager and assigned to a merge-train-operator"): an OPEN task
  *   carrying the PR (above) whose parent is one of those completion tasks, created by that completion task's assignee
  *   (compared by worker id; a missing id never matches), and assigned to the
@@ -98,7 +103,7 @@
  * The blocked window (the hourly pg_dump) is the fixed :15-:27 until #5911 gives the App a merge schedule;
  * `inBlockedWindow` is the one function the push guard (#5906) uses.
  *
- * The script runs only `gh` and `hadron`, through an injectable runner, so the tests drive it with fake output. It
+ * The script runs only `gh` and `amalit`, through an injectable runner, so the tests drive it with fake output. It
  * holds, reads and stores no credential.
  */
 import { spawnSync } from 'node:child_process';
@@ -108,7 +113,9 @@ import { hostname } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-export const DEFAULT_REPO = 'hadron-memory/hadron-server';
+import { DEFAULT_REPO, pullRequestUrls } from './merge-train-repo.mjs';
+
+export { DEFAULT_REPO };
 
 /** Every HELD reason `list` can give. Each one has a test that turns red when its check is removed. */
 export const HELD = Object.freeze({
@@ -291,7 +298,10 @@ export function classify(facts) {
   const head = pr?.head;
 
   const builds = facts.buildTasks ?? [];
-  if (builds.length === 0) held(HELD.NO_BUILD_TASK, 'no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)');
+  if (builds.length === 0) {
+    const left = facts.excludedBuilds ?? [];
+    held(HELD.NO_BUILD_TASK, `no task carrying this PR has a pr.frozen event for it (a CANCELLED or superseded one is left out, #7048)${left.length ? `; left out: ${left.join(', ')}` : ''}`);
+  }
   else if (builds.length > 1) held(HELD.BUILD_TASK_AMBIGUOUS, `${builds.length} tasks froze this PR: ${builds.map((b) => b.handle).join(', ')}`);
   const build = builds.length === 1 ? builds[0] : null;
 
@@ -432,27 +442,32 @@ export function buildTaskCandidacy(task) {
 
 /** Find the one open merge task using the same build/completion/creator invariant as list. */
 export function resolveRecordTask(run, repo, number, expectedHead, operator) {
-  const url = `https://github.com/${repo}/pull/${number}`;
+  const urls = pullRequestUrls(repo, number);
   const page = (args) => {
-    const v = runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
+    const v = runJson(run, 'amalit', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value;
     if (!Array.isArray(v?.tasks) || v.hasMore !== false) throw new DataError(`task list for #${number} incomplete`);
     return v.tasks;
   };
   const byId = new Map();
-  for (const t of [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])]) {
+  for (const t of urls.flatMap((url) => [...page(['--ref', url, '--ref-kind', 'pull-request']), ...page(['--source', url])])) {
     if (typeof t?.id !== 'string' || !t.id) throw new DataError(`task identity for #${number} unavailable`);
     byId.set(t.id, t);
   }
   const builds = [];
+  const excluded = [];
   for (const t of [...byId.values()].filter((x) => !byId.has(x.parentTaskId))) {
-    const ev = runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
+    const ev = runJson(run, 'amalit', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value;
     if (!Array.isArray(ev?.events)) throw new DataError(`frozen event for #${number} unavailable`);
     const payload = ev.events[0]?.payload;
-    if (payload?.pullRequest !== url) continue;
+    if (!urls.includes(payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) throw new DataError(`build task for #${number}: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
+    if (candidacy.excluded) excluded.push(t.handle ?? t.id);
+    else builds.push({ id: t.id, handle: t.handle, frozenHead: payload.head });
   }
+  // #7064: no candidate at all is not ambiguity; say which roots were left out.
+  if (builds.length === 0)
+    throw new DataError(`no build task for #${number}${excluded.length ? ` (left out as superseded or cancelled: ${excluded.join(', ')})` : ''}`);
   if (builds.length !== 1 || builds[0].frozenHead !== expectedHead)
     throw new DataError(`build task or frozen head for #${number} is ambiguous`);
   const children = page(['--parent', builds[0].id]);
@@ -615,7 +630,7 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
   const marker = `Merge train batch ${head}`;
   // Scan the chat backwards until a page holds this batch's announcement or a message older than the push.
   // The first call is the newest-page read with no cursor; each later call passes the previous page's prevBefore
-  // as --before. Per `hadron team chat read --help` (CLI 0.67.0, still so in 1.1.1), both kinds of read mark nothing and leave the
+  // as --before. Per `amalit team chat read --help` (CLI 0.67.0, still so in 1.1.1), both kinds of read mark nothing and leave the
   // worktree's rendering cache alone, so the scan never moves the worker's read position. The CLI still sends the
   // worker session, so each read counts as activity. A newest page is not a read watermark either
   // (hrn:node:hadronmemory.com:hadron-server:findings:newest-chat-page-is-not-a-read-watermark).
@@ -626,7 +641,7 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
   do {
     const args = ['team', 'chat', 'read', '--limit', '200', '--json'];
     if (before !== null) args.push('--before', String(before));
-    const page = runJson(run, 'hadron', args).value;
+    const page = runJson(run, 'amalit', args).value;
     if (!Array.isArray(page.messages) || page.readState?.suspectedStale !== false || !Object.hasOwn(page, 'prevBefore') ||
         page.messages.some((m) => !m || typeof m.body !== 'string'))
       throw new DataError('batch chat history unavailable');
@@ -652,10 +667,10 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
   }
   if (!announced) {
     const line = `${marker}: ${prs.map((n) => `#${n}`).join(' ')}; suite ${suite}; ${wallSeconds}s; dropped ${dropped.length ? dropped.map((n) => `#${n}`).join(' ') : 'none'}`;
-    if (run('hadron', ['team', 'chat', 'post', line]).code !== 0) throw new DataError('batch announcement failed');
+    if (run('amalit', ['team', 'chat', 'post', line]).code !== 0) throw new DataError('batch announcement failed');
   }
   const evidence = `https://github.com/${repo}/commit/${head}`;
-  const finishCommands = prs.map((n) => `hadron team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence} --worked-from hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train`);
+  const finishCommands = prs.map((n) => `amalit team task finish ${mergeTasks[n]} --outcome delivered --summary ${head} --evidence ${evidence} --worked-from hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train`);
   return { head, prs, finishCommands };
 }
 
@@ -726,7 +741,7 @@ export function assertOriginIsRepo(run, dir, repo) {
 /** #5954: what a final exit 7 adds to its DATA_UNAVAILABLE detail, so the operator knows to run again. */
 const exitNote = (code) => (code === TRANSPORT_EXIT ? ` (transport error after ${READ_TRIES} tries; run again)` : '');
 
-/** #5954: `hadron`'s transport/unavailable exit code (`hadron agentic-usage`), the one code a read is retried on. */
+/** #5954: `amalit`'s transport/unavailable exit code (`amalit agentic-usage`), the one code a read is retried on. */
 export const TRANSPORT_EXIT = 7;
 /** #5954: tries in all for a read that exits {@link TRANSPORT_EXIT}: the first and at most two more. */
 export const READ_TRIES = 3;
@@ -742,7 +757,7 @@ export function sleepSync(ms) {
  * #5954 — `run`, with a command that exits {@link TRANSPORT_EXIT} run again after `wait(READ_RETRY_WAIT_MS)`, at most
  * {@link READ_TRIES} tries in all; the last answer is returned as it is, so a third 7 still fails the read with its exit
  * code. Every other code is returned at once. Safe only because every command `list` runs is a read (`gh api` GETs,
- * `hadron team task list`, `team events`, `team pr readiness`): a write must never go through this. `build` runs its
+ * `amalit team task list`, `team events`, `team pr readiness`): a write must never go through this. `build` runs its
  * git commands (worktree, fetch, merge, abort) on the runner it was given, never on this wrapper; its two reads retry:
  * the `gh api pulls/<n>` head read (wrapped where it is made) and the readiness check, which calls `list`.
  */
@@ -795,7 +810,7 @@ export function collect(run, repo, number, operator, now = Date.now()) {
     }
   };
   const page = (what, args) => {
-    const v = step(what, () => runJson(run, 'hadron', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value);
+    const v = step(what, () => runJson(run, 'amalit', ['team', 'task', 'list', ...args, '--limit', '200', '--json']).value);
     if (v?.hasMore) facts.errors.push(`${what}: more than 200 tasks`);
     return v?.tasks ?? [];
   };
@@ -807,27 +822,30 @@ export function collect(run, repo, number, operator, now = Date.now()) {
   collectMigrations(run, repo, facts, entries ?? [], step);
 
   const byId = new Map();
-  for (const t of [...page('tasks by reference', ['--ref', url, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', url])]) byId.set(t.id, t);
+  const urls = pullRequestUrls(repo, number);
+  for (const u of urls) for (const t of [...page('tasks by reference', ['--ref', u, '--ref-kind', 'pull-request']), ...page('tasks by source', ['--source', u])]) byId.set(t.id, t);
   facts.tasks = [...byId.values()];
 
   facts.buildTasks = [];
+  facts.excludedBuilds = [];
   for (const t of facts.tasks.filter((x) => !byId.has(x.parentTaskId))) {
-    const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'hadron', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
+    const ev = step(`pr.frozen of ${t.handle}`, () => runJson(run, 'amalit', ['team', 'events', '--task', t.id, '--type', 'pr.frozen', '--newest', '--limit', '1', '--json']).value);
     const last = ev?.events?.[0];
-    if (!last || last.payload?.pullRequest !== url) continue;
+    if (!last || !urls.includes(last.payload?.pullRequest)) continue;
     const candidacy = buildTaskCandidacy(t);
     if (candidacy.unreadable) facts.errors.push(`build task: ${candidacy.unreadable}`);
-    if (!candidacy.excluded) facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
+    if (candidacy.excluded) facts.excludedBuilds.push(t.handle ?? t.id);
+    else facts.buildTasks.push({ id: t.id, handle: t.handle, frozenHead: last.payload.head });
   }
 
   if (facts.buildTasks.length === 1) {
     const build = facts.buildTasks[0];
     if (facts.pr?.head) {
       facts.readiness = step('readiness', () => {
-        const r = runJson(run, 'hadron', ['team', 'pr', 'readiness', build.id, '--head', facts.pr.head, '--json'], { allowCodes: [0, 5] });
+        const r = runJson(run, 'amalit', ['team', 'pr', 'readiness', build.id, '--head', facts.pr.head, '--json'], { allowCodes: [0, 5] });
         return r.value?.error ? { ready: false, error: r.value.error.serverCode ?? r.value.error.message } : r.value;
       });
-      const ready = step('pr.ready', () => runJson(run, 'hadron', ['team', 'events', '--task', build.id, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']).value);
+      const ready = step('pr.ready', () => runJson(run, 'amalit', ['team', 'events', '--task', build.id, '--type', 'pr.ready', '--newest', '--limit', '200', '--json']).value);
       facts.readyCalls = (ready?.events ?? []).filter((e) => e.type === 'pr.ready').map((e) => e.payload?.head).filter(Boolean);
     }
     facts.children = page('children of the build task', ['--parent', build.id]);
@@ -937,7 +955,9 @@ export const DROP = Object.freeze({
   CONFLICT: 'CONFLICT',
   /**
    * A live build only: `list`'s verdict for the PR, read again at build time, was not ELIGIBLE, or could not be read
-   * (the detail then says `readiness unavailable: ...`). A historical build skips this check.
+   * (the detail then says `readiness unavailable: ...`). The detail names every HELD code with its detail, as `list`
+   * prints them (#6651). A PR whose only code is MERGEABILITY_UNKNOWN is read again first, at most
+   * {@link MERGEABILITY_REREADS} times. A historical build skips this check.
    */
   NOT_READY: 'NOT_READY',
   /** The fetched PR head is already an ancestor of the batch so far: merging it would add no commit. */
@@ -949,6 +969,30 @@ export const DROP = Object.freeze({
   /** The fetched head is not the head the operator pinned (`<n>@<sha>`), or not the head GitHub reports for the PR. */
   HEAD_MOVED: 'HEAD_MOVED',
 });
+
+/**
+ * #6651: how many more times `build` reads a PR's readiness when its only HELD code is MERGEABILITY_UNKNOWN (GitHub is
+ * still computing `mergeable_state`), before it drops the PR. No other code is read again: DATA_UNAVAILABLE's failed
+ * reads were already retried inside `list` ({@link retryingReads}), and it also covers holds a new read does not clear
+ * (the file cap).
+ */
+export const MERGEABILITY_REREADS = 3;
+/** #6651: the fixed wait before each of those re-reads. */
+export const MERGEABILITY_REREAD_WAIT_MS = 5000;
+
+/** #6651: a HELD row whose every reason is MERGEABILITY_UNKNOWN (and that has at least one). */
+function onlyMergeabilityUnknown(row) {
+  const reasons = row?.reasons;
+  return row?.status !== 'ELIGIBLE' && Array.isArray(reasons) && reasons.length > 0 && reasons.every((x) => x?.code === HELD.MERGEABILITY_UNKNOWN);
+}
+
+/** #6651: the NOT_READY drop detail: every HELD code and its detail, in `list`'s order. */
+function describeHolds(row) {
+  if (!row) return 'readiness unavailable: the check returned no row for the PR';
+  const reasons = Array.isArray(row.reasons) ? row.reasons : [];
+  if (reasons.length === 0) return `not eligible at build time (status ${row.status ?? 'missing'}, no reason given)`;
+  return `not eligible at build time: ${reasons.map((x) => `${x?.code ?? '?'}: ${x?.detail ?? '(no detail)'}`).join('; ')}`;
+}
 
 /**
  * The longest Unix socket path Postgres accepts: `sun_path` is 108 bytes with its NUL (UNIXSOCK_PATH_BUFLEN).
@@ -1119,10 +1163,23 @@ export function build(run, { repo = DEFAULT_REPO, repoDir = process.cwd(), tmpdi
     if (info.head !== fetched) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(info.head)}, pull/${n}/head fetched ${short(fetched)}`); continue; }
 
     if (!historical) {
-      let ready;
-      try { ready = checkReady(run, repo, n, operator); }
-      catch (e) { drop(n, DROP.NOT_READY, `readiness unavailable: ${e.message}`); continue; }
-      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, 'PR is not eligible at build time'); continue; }
+      const read = () => { try { return { row: checkReady(run, repo, n, operator) }; } catch (e) { return { error: e }; } };
+      // #6651: only a sole MERGEABILITY_UNKNOWN, at the fetched head, is read again; a moved head stops the wait.
+      let r = read();
+      let rereads = 0;
+      while (!r.error && onlyMergeabilityUnknown(r.row) && r.row.head === fetched && rereads < MERGEABILITY_REREADS) {
+        wait(MERGEABILITY_REREAD_WAIT_MS);
+        rereads += 1;
+        r = read();
+      }
+      // #7215: a re-read happens only when the first read was a sole MERGEABILITY_UNKNOWN, so the suffix says that, not
+      // that the last hold was about mergeability.
+      const after = rereads ? ` (after ${rereads} re-read${rereads === 1 ? '' : 's'}, first read ${HELD.MERGEABILITY_UNKNOWN}, ${MERGEABILITY_REREAD_WAIT_MS / 1000} s apart)` : '';
+      if (r.error) { drop(n, DROP.NOT_READY, `readiness unavailable: ${r.error.message}${after}`); continue; }
+      const ready = r.row;
+      // #7215: the head is compared before the hold is judged, on the first read too: a PR whose head moved is HEAD_MOVED.
+      if (ready?.head ? ready.head !== fetched : rereads > 0) { drop(n, DROP.HEAD_MOVED, `GitHub reports head ${short(ready?.head)}${rereads ? ' after the wait' : ''}, pull/${n}/head fetched ${short(fetched)}${after}`); continue; }
+      if (ready?.status !== 'ELIGIBLE') { drop(n, DROP.NOT_READY, `${describeHolds(ready)}${after}`); continue; }
       if (ready.head !== fetched) { drop(n, DROP.HEAD_MOVED, 'readiness was checked at a different head'); continue; }
     }
 
@@ -1227,14 +1284,14 @@ const COMMANDS = {
     // worker and task reads below), and held through the last write. A record of a batch that is already being recorded
     // on this host refuses with no external call at all.
     return withRecordLock(recordLockRoot, batch.repo, batch.head, () => {
-      const session = runJson(run, 'hadron', ['team', 'session', 'whoami', '--check', '--json']).value;
+      const session = runJson(run, 'amalit', ['team', 'session', 'whoami', '--check', '--json']).value;
       if (session?.checked !== true || session?.active !== true || typeof session?.workerName !== 'string' || !session.workerName.trim() ||
           typeof session?.workerId !== 'string' || !session.workerId ||
           (opts.operator && opts.operator.toLowerCase() !== session.workerName.toLowerCase()))
         throw new DataError('bound operator session unavailable or mismatched');
       // #6179: the session supplies the worker ID; the server's worker read supplies
       // its canonical URN and portal URL. Do not derive identity from the display name.
-      const worker = runJson(run, 'hadron', ['team', 'worker', 'get', session.workerId, '--json']).value;
+      const worker = runJson(run, 'amalit', ['team', 'worker', 'get', session.workerId, '--json']).value;
       if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
           typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
         throw new DataError('signature does not identify the bound worker');

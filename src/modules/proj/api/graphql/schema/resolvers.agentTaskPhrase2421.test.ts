@@ -9,8 +9,6 @@ import { setEmbeddingClientForTests, resetEmbeddingClientForTests } from '../../
 import { upsertAbstractVector, upsertChunkVectors } from '../../../../core/services/embedding/vectors.js';
 import { canReadMemory } from '../../../../core/mcp/access-control.js';
 afterEach(() => { vi.unstubAllEnvs(); resetEmbeddingClientForTests(); });
-vi.mock('../../../../../tools/gh/integrations/github/writeNodeToGit.js', () => ({ writeNodeToGit: vi.fn().mockResolvedValue(undefined) }));
-vi.mock('../../../../../tools/gh/integrations/github/syncGraphFromGithub.js', () => ({ syncGraphFromGithub: vi.fn().mockResolvedValue({ error: null }) }));
 const Q = resolvers.Query as any;
 let ctx: Context;
 let child: { id: string; memoryId: string };
@@ -43,6 +41,12 @@ beforeEach(async () => {
   for (const row of taskPhrases2421) await task(child.memoryId, row.loc, row.abstract);
 });
 const list = (args: Record<string, unknown> = {}) => Q.agentTaskList({}, { ref: child.id, ...args }, ctx);
+// The threshold test awaits one agentTaskList ranking per fixture phrase, one after another. A ranking took about 0.2 s
+// on a shared dev host at load 44 with one test worker (2.2 s for the ten), inside the default 5 s test timeout; in merge
+// train 128 (full suite, load about 60) the test failed at 5.47 s while its rankings were still running. Its timeout covers
+// each ranking with room for a slow runner.
+const RANKING_WAIT_MS = 2_000;
+const THRESHOLD_TEST_MS = taskPhrases2421.length * RANKING_WAIT_MS;
 it('meets the fixed provisional 8/10 top-three phrase threshold', async () => {
   const results: PhraseResult[] = [];
   for (const row of taskPhrases2421) {
@@ -61,7 +65,7 @@ it('meets the fixed provisional 8/10 top-three phrase threshold', async () => {
   });
   expect(lines.at(-1)).toBe(`Total hits: ${correct}/10`);
   expect(correct).toBeGreaterThanOrEqual(8);
-});
+}, THRESHOLD_TEST_MS);
 it('ranks only abstract-bearing runnable nodes in the effective chain, nearest once', async () => {
   expect(await canReadMemory(db, ctx, base.memoryId)).toBe(false);
   const inherited = await task(base.memoryId, 'tasks:inherited', 'unicorn recovery');
