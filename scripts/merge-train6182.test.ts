@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
-const REPO = 'amalitlab/hadron-server';
+const REPO = 'amalitlab/amalit-server';
 /** #6180: record takes a per-batch host lock; these pins keep theirs in a private directory, never in /run/lock. */
 const LOCKS = mkdtempSync(join(tmpdir(), 'mt6182-locks-'));
 afterAll(() => rmSync(LOCKS, { recursive: true, force: true }));

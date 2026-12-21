@@ -185,7 +185,9 @@ async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Prom
   try {
     // #6697: a waiter's blocker may hold no xid or snapshot of its own, so the backends that block a listed one are
     // listed too. `application_name` is `t<run pid> w<slot> <test file>` (perWorkerDb); `blocked_by` is
-    // pg_blocking_pids; the times say how long the transaction has been open and idle.
+    // pg_blocking_pids; the times say how long the transaction has been open and idle. A blocker is listed even when
+    // it is idle outside a transaction (a session-level advisory lock has no xact_start), and blockers come first, so
+    // the LIMIT never cuts one behind other runs' older holders.
     const rows = await db.$queryRaw<Array<Record<string, unknown>>>`
       SELECT a.pid, a.datname, a.application_name, a.state, a.wait_event_type, a.wait_event,
              a.backend_xid::text AS backend_xid, a.backend_xmin::text AS backend_xmin,
@@ -194,16 +196,21 @@ async function describeHorizonHolders(db: Pick<PrismaClient, '$queryRaw'>): Prom
              pg_blocking_pids(a.pid) AS blocked_by,
              left(regexp_replace(a.query, '\s+', ' ', 'g'), 200) AS query
         FROM pg_stat_activity a
-       WHERE a.pid <> pg_backend_pid() AND a.xact_start IS NOT NULL
-         AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL
+       WHERE a.pid <> pg_backend_pid()
+         AND ((a.xact_start IS NOT NULL AND (a.backend_xid IS NOT NULL OR a.backend_xmin IS NOT NULL))
               OR a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w))
-       ORDER BY a.xact_start ASC LIMIT 10`;
+       ORDER BY (a.pid IN (SELECT unnest(pg_blocking_pids(w.pid)) FROM pg_stat_activity w)) DESC,
+                a.xact_start ASC NULLS LAST LIMIT 10`;
     return rows.length ? JSON.stringify(rows) : 'none visible in pg_stat_activity';
   } catch (error) {
     return `holder lookup failed: ${error instanceof Error ? error.message : String(error)}`;
   }
 }
-/** #6697: who is refused: the run (vitest main pid), the test's database, its session and its `application_name`. */
+/**
+ * #6697: who is refused: the run (vitest main pid), the test's database, its session and its `application_name`.
+ * `pid` and `application_name` are those of the pooled connection that runs this lookup, which need not be the one
+ * that polled the horizon: read them as "a session of the failing test's database", not as the waiter itself.
+ */
 async function describeFailingSession(db: Pick<PrismaClient, '$queryRaw'>): Promise<string> {
   try {
     const [row] = await db.$queryRaw<Array<Record<string, unknown>>>`
