@@ -24,6 +24,7 @@ import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { projNeeds } from '../../../proj/needs.js';
+import { platformNeeds } from '../../../platform/needs.js';
 import { inHostKeyTickerReadTx } from '../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { declareAllStopLanes } from '../stopLanes.js';
 import { joinHostForKey } from '../agentTeamHost.js';
@@ -57,7 +58,33 @@ const isTx = (client: unknown): boolean | null =>
 let calls: Call[];
 const restore: Array<() => void> = [];
 
+/**
+ * #7497: the task write transaction is platform's now and takes the stop fence through platform's slot `stopSignals`,
+ * which `team` fills with the same `lockStopFence`; it is recorded under the same member name, so a task write's fence
+ * is seen whichever register the door asked.
+ */
+const RECORDED_PLATFORM = ['stopSignals'] as const;
 function recordSlots(): void {
+  for (const slot of RECORDED_PLATFORM) {
+    const fill = (platformNeeds.use as (s: string) => () => Promise<Record<string, unknown>>)(slot);
+    restore.push(() => (platformNeeds.provide as (s: string, p: string, f: unknown) => void)(slot, 'team', fill));
+    (platformNeeds.provide as (s: string, p: string, f: unknown) => void)(slot, 'team', async () => {
+      const own = await fill();
+      const record: Record<string, unknown> = {};
+      for (const [member, fn] of Object.entries(own)) {
+        if (typeof fn !== 'function' || member !== 'lockStopFence') { record[member] = fn; continue; }
+        record[member] = async (...args: unknown[]) => {
+          const call: Call = { member, args, inTx: isTx(args[0]) };
+          calls.push(call);
+          if (call.inTx) call.held = await heldBy(args[0] as Prisma.TransactionClient);
+          const out = await (fn as (...a: unknown[]) => unknown)(...args);
+          if (call.inTx) call.heldAfter = await heldBy(args[0] as Prisma.TransactionClient);
+          return out;
+        };
+      }
+      return Object.freeze(record);
+    });
+  }
   for (const slot of RECORDED) {
     const fill = (projNeeds.use as (s: Slot) => () => Promise<Record<string, unknown>>)(slot);
     restore.push(() => (projNeeds.provide as (s: Slot, p: string, f: unknown) => void)(slot, 'team', fill));

@@ -26,7 +26,7 @@ export interface StartWorkerSessionOptions {
 export async function startWorkerSessionGql(opts: StartWorkerSessionOptions): Promise<string> {
   const ctx = opts.ctx ?? ({ db, userId: opts.userId, appId: opts.appId, roles: ['READER'] } as Context);
   const { workerRef, force, plan, tool } = opts;
-  const out = await (sessionMutations as any).startSession(
+  const out = await sessionMutations.startSession(
     {},
     { input: { id: generateId(), tool: tool ?? 'vitest', workerRef, ...(force ? { force } : {}), ...(plan ? { plan } : {}) } },
     ctx,

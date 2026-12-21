@@ -40,7 +40,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
-import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, EDGE_TYPE_MAX_LENGTH } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -649,6 +649,12 @@ const syncGraphFromGithubAsSystem = async (
         const validation = validateEntryCondition(condition);
         if (!validation.ok) {
           throw new GitSyncRefusalError(`Git sync node loc "${n.loc}" has an invalid entry condition (${validation.error.code}): ${validation.error.message}`);
+        }
+      }
+      // #6933: a file's `type:` over the cap refuses the whole sync the same way, for an edge to be parked as well.
+      for (const e of edges) {
+        if (e.type !== undefined && e.type.length > EDGE_TYPE_MAX_LENGTH) {
+          throw new GitSyncRefusalError(`Git sync edge from "${e.sourceLoc}" has a type of ${e.type.length} characters; at most ${EDGE_TYPE_MAX_LENGTH} are allowed.`);
         }
       }
       // Hold every endpoint memory key in one stable order for the ENTIRE

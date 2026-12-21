@@ -54,7 +54,7 @@ export const subscribeText = (verb: string, r: { subscription: Row | null; exclu
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 // The team's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
   tickers: Resolver<{ appRef: string }, Row[]>;

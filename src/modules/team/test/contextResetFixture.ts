@@ -29,7 +29,7 @@ import { joinHostForKey } from './agentTeamHost.js';
 
 /**
  * The mutations this fixture and its tests call, from the modules that own them (#6153): the same functions the
- * composed GraphQL map serves (pinned in src/composition/test/mcpToolsOwnResolvers6870.test.ts). A test that needs a
+ * composed GraphQL map serves (pinned in src/composition/test/moduleResolverMapsMatchComposed.test.ts). A test that needs a
  * mutation of another map adds that map here; a name no map holds fails as "is not a function". `M` is a copy made
  * when this file loads: to stand a resolver in, spy on the map that owns it, not on `M` (no test spies on `M` today).
  */

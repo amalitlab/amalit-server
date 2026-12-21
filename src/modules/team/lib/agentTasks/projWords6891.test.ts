@@ -17,6 +17,8 @@ describe("#6891 proj's own words and helpers", () => {
     expect(words.SUBSCRIBABLE_ALARM_TYPES).not.toContain(words.TEAM_DARK_EVENT_TYPE);
     expect(words.SUBSCRIBABLE_ALARM_TYPES.length).toBe(ALARM_EVENT_TYPES.length - 1);
     expect(alarmReasons.SUBSCRIBABLE_ALARM_TYPES).toBe(words.SUBSCRIBABLE_ALARM_TYPES);
+    // hadron-server#7539: one array shared by proj and team, frozen, so neither can change the other's list.
+    expect(Object.isFrozen(words.SUBSCRIBABLE_ALARM_TYPES)).toBe(true);
     expect(alarmReasons.ALARM_REASONS).toEqual(words.SUBSCRIBABLE_ALARM_TYPES.map((t) => `alarm:${t}`));
   });
 
@@ -35,6 +37,9 @@ describe("#6891 proj's own words and helpers", () => {
   });
 });
 
+/** The first model the Team Agent's lookup reads: the App rows its installations start from (`platform/lib/appInstallations.ts`). */
+const FIRST_TEAM_READ = 'app';
+
 describe("#6891 team's opener of the register answers", () => {
   /** A client whose every read throws: the hint must answer without one. */
   const noReads = new Proxy({}, { get: (_t, name) => { throw new Error(`unexpected read: ${String(name)}`); } }) as never;
@@ -46,7 +51,13 @@ describe("#6891 team's opener of the register answers", () => {
     expect(await openRegisterAnswers(noReads, { db: noReads } as never, 'app', deadline, null).teamMemory()).toBeNull();
   });
 
-  it('with no hint the lookup reads', async () => {
-    await expect(openRegisterAnswers(noReads, { db: noReads } as never, 'app', Date.now() + 60_000).teamMemory()).rejects.toThrow();
+  it('with no hint the lookup reads: the App, for its installed Agents, on the context it was handed', async () => {
+    // hadron-server#7539: the read that was attempted, not just "it threw". The Team Agent is located through the App's
+    // installations (platform's locateTeamAgent), read on the handed context's client, never on the transaction argument.
+    const reads: string[] = [];
+    const recording = new Proxy({}, { get: (_t, name) => { reads.push(String(name)); throw new Error(`unexpected read: ${String(name)}`); } }) as never;
+    await expect(openRegisterAnswers(noReads, { db: recording } as never, 'app', Date.now() + 60_000).teamMemory())
+      .rejects.toThrow(`unexpected read: ${FIRST_TEAM_READ}`);
+    expect(reads).toEqual([FIRST_TEAM_READ]);
   });
 });
