@@ -59,4 +59,36 @@ describe('the types from below (#6898, QTT = A)', () => {
     const twin = defineModule({ name: 'twin', graphql: { version: 'v1', typeDefs: 'type Person { id: ID! }', resolvers: {} } });
     expect(() => typesFromBelow('extend type Query { person: Person }', [low.graphql!, twin.graphql!])).toThrow(/Two modules below define the type Person/);
   });
+
+  // Two modules below, the second extending the first's type with a resolver of its own.
+  const badge = () => 'b';
+  const extender = defineModule({
+    name: 'extender',
+    graphql: { version: 'v1', typeDefs: 'extend type Person { badge: String }', resolvers: { Person: { badge } } },
+  });
+
+  it('take the resolvers of every module below that adds fields to a type, not only of the module that defines it', () => {
+    const { typeDefs, resolvers } = typesFromBelow('extend type Query { person: Person }', [low.graphql!, extender.graphql!]);
+    expect(typeDefs).toMatch(/badge: String/);
+    expect(resolvers).toHaveProperty('Person.id', userField);
+    expect(resolvers).toHaveProperty('Person.badge', badge);
+  });
+
+  it('accept a module below that extends a type before the module that defines it, whatever the order', () => {
+    const { typeDefs, resolvers } = typesFromBelow('extend type Query { person: Person }', [extender.graphql!, low.graphql!]);
+    expect(Object.keys((buildSchema(`type Query { person: Person }\n${typeDefs}`).getType('Person') as { getFields(): object }).getFields()))
+      .toEqual(expect.arrayContaining(['id', 'signature', 'badge']));
+    expect(resolvers).toHaveProperty('Person.id', userField);
+    expect(resolvers).toHaveProperty('Person.badge', badge);
+  });
+
+  it('still refuse a second definition when an extension came first', () => {
+    const twin = defineModule({ name: 'twin', graphql: { version: 'v1', typeDefs: 'type Person { id: ID! }', resolvers: {} } });
+    expect(() => typesFromBelow('extend type Query { person: Person }', [extender.graphql!, low.graphql!, twin.graphql!]))
+      .toThrow(/Two modules below define the type Person/);
+  });
+
+  it('refuse a type the modules below only extend and never define', () => {
+    expect(() => typesFromBelow('extend type Query { person: Person }', [extender.graphql!])).toThrow(/names the type Person/);
+  });
 });
