@@ -31,11 +31,13 @@ break together fail in the queue and not on `main`.
   `hrn:node:hadronmemory.com:hadron-server:conventions:no-second-chances-for-flaky-tests`). Never re-run a failed test, diagnosed
   or not, and never push an empty commit to get a new run: a diagnosis justifies the fix, not a re-run. A test that fails outside
   your change is a finding to record, and it is fixed first in its own test-only PR on `main`, which boards ahead of the PR it
-  blocked. Then either take `main` into the PR, freeze the new head on green CI and board it, or board it at its red head under
+  blocked. Then either take `main` into the PR, freeze the new head on green CI, bind new seats and board it, or board it at its red head under
   the exception below. Cancel a re-run already started with `gh run cancel <run>`; the cancelled attempt counts for nothing.
   - **Boarding at a red head** (Holger, 2026-12-17, standing). All of these must hold: the cause is found, in code the PR does not
     touch; the repair is already on `main`; the merge train's full suite passes on the merged tree; no job is re-run. A merge that
     is clean as text can still fail to compile, so run `tsc` on the merge result before you say yes.
+  - **In a merge train** (Holger, 2026-12-17, standing, every train). This is the train operator's rule: a failed test in the train's
+    suite means no push. There is no "passed alone twice, so push" check. Post the failure and hold.
   - **A job that failed before any repository code ran** (Holger, 2026-12-18, question QQI, standing). One re-run of that job, once,
     and only if its log shows that no step after checkout or runner setup ran (for example a failed connection to github.com at
     `actions/checkout`). Cite the failed step, with the run and job links, on the PR before the re-run. If the same job fails
