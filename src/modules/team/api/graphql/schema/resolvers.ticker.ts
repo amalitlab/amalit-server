@@ -928,7 +928,7 @@ export async function writeTeamPause(ctx: Context, appRef: string, paused: boole
     return { teamPausedAt: (await tx.app.findUniqueOrThrow({ where: { id: fresh.id }, select: { teamPausedAt: true } })).teamPausedAt };
   }, { lockMode: 'exclusive' });
   // #4223: the lift committed. Tasks assigned during the pause were not started (launchForAssignment); start them now.
-  if (lifted) await launchAfterTeamResume(ctx.db as PrismaClient, app.id, lifted);
+  if (lifted) await launchAfterTeamResume(ctx.db, app.id, lifted);
   return view;
 }
 

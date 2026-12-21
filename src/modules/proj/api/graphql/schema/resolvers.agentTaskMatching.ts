@@ -44,7 +44,7 @@ export async function withRosterAppRead<T>(ctx: Context, appRef: string, project
   // #5810 (cor:agt:070:07): an App key is refused the roster family (resolveParticipatedApp), and that refusal is a use of a host key.
   const key = appKeyCaller(ctx);
   // #5988: the key is refused before any projection, so the counter (one roster view, or a list) is never reached today.
-  return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
+  return key ? recordedKeyCall(ctx.db, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
 }
 
 async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {

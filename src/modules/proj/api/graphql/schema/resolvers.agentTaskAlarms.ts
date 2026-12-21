@@ -708,7 +708,7 @@ async function stallWindowsView(ctx: Context, appId: string) {
  * wrapper inside `withReadableApp`'s key arm is nested in this one and records nothing, so the call is still one row.
  */
 async function readTeamHealthAsOwnKey(ctx: Context, appRef: string, key: { appKeyId: string; appId: string }) {
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall(ctx.db, key, 'read', async () => {
     try {
       return await withReadableApp(ctx, appRef, async (readCtx, app) => (await alarmDoors()).teamHealthView(readCtx.db as never, app), false, undefined, {
         coherent: true,

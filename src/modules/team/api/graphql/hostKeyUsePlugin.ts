@@ -28,7 +28,7 @@ export const hostKeyUsePlugin: ApolloServerPlugin<Context> = {
           await signing?.willSendResponse?.(ctx);
         } finally {
           // A failure above must not drop the uses the request holds: the row is written whatever the signing step did.
-          await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient);
+          await settleRequestHostKeyUses(ctx.contextValue.db);
         }
       },
     };

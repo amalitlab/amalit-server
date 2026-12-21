@@ -525,7 +525,7 @@ export async function withReadableApp<T>(
     ));
   }
   // #5810 (cor:agt:070:07): a host key's read is a use, admitted or refused, recorded apart from this transaction.
-  return recordedKeyCall(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall(ctx.db, key, 'read', async () => {
     let appId: string;
     try {
       ({ id: appId } = await resolveAppRef(ctx.db, appRef));
@@ -664,7 +664,7 @@ export async function withReadableTask<T>(
     return readable ? body(ctx, readable) : null;
   }
   // #5810 (cor:agt:070:07): a host key's task read is a use, an answer of "no such task" included (count 0).
-  return recordedKeyCall<T | null>(ctx.db as PrismaClient, key, 'read', async () => {
+  return recordedKeyCall<T | null>(ctx.db, key, 'read', async () => {
     const taskId = await resolveTaskRef(ctx, taskRef);
     if (!taskId) return null;
     const head = await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } });
@@ -1261,7 +1261,7 @@ export async function inTaskWriteTx<T>(
 /** #5810: the refusal `refusal` of a task write, recorded first when the caller is a host key (`task_write`, with its code); returned for the caller to throw. */
 async function keyTaskWriteRefusal(ctx: Context, refusal: Error): Promise<Error> {
   const key = appKeyCaller(ctx);
-  if (key) await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
+  if (key) await recordedKeyCall(ctx.db, key, 'task_write', () => Promise.reject(refusal), null).catch(() => undefined);
   return refusal;
 }
 
@@ -2185,7 +2185,7 @@ export const agentTaskMutations = {
     // recorded here; a refusal never reaches `mutateTask`, so one call stays one row.
     const key = appKeyCaller(ctx);
     const value = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskPriority(priority), null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', async () => taskPriority(priority), null)
       : taskPriority(priority);
     const task = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
       await setTaskPriorityInTx(tx, txCtx, app, actor, task, value);
@@ -2225,7 +2225,7 @@ export const agentTaskMutations = {
     // #5810 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal, recorded as a `task_write` use.
     const createKey = appKeyCaller(ctx);
     const p = createKey
-      ? await recordedKeyCall(ctx.db as PrismaClient, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
+      ? await recordedKeyCall(ctx.db, createKey, 'task_write', () => prepareTaskCreate(ctx, input), null)
       : await prepareTaskCreate(ctx, input);
     // #3323: the direction arm a create may need (naming its priority, blockers or properties for another owner).
     p.actor = withInstruction(p.actor, instruction);
@@ -2752,7 +2752,7 @@ export const agentTaskMutations = {
     // recorded here (the code only, never the reason text); a refusal never reaches `mutateTask`, so one call stays one row.
     const key = appKeyCaller(ctx);
     const { text, askedUntil } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', async () => taskWaitingInput(reason, until), null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', async () => taskWaitingInput(reason, until), null)
       : taskWaitingInput(reason, until);
     return mutateTask(ctx, taskRef, async (tx, task, actor, app, txCtx) => {
       if (!isAssignee(actor, task) && !(await mayDirectTask(tx, txCtx, app, actor, task))) {
@@ -2862,7 +2862,7 @@ export const agentTaskMutations = {
     };
     const key = appKeyCaller(ctx);
     const { outcome, summary, evidence, findings, carriedWords } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const warn: TaskWarningCode[] = [];
     const finished = await mutateTask(ctx, taskId, async (tx, task, actor, app, txCtx) => {
@@ -3008,7 +3008,7 @@ export const agentTaskMutations = {
     });
     const key = appKeyCaller(ctx);
     const { code, text } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const rejected = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee rejects it.", { taskId: taskRef });
@@ -3083,7 +3083,7 @@ export const agentTaskMutations = {
     });
     const key = appKeyCaller(ctx);
     const { code, text } = key
-      ? await recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', judgeInput, null)
+      ? await recordedKeyCall(ctx.db, key, 'task_write', judgeInput, null)
       : await judgeInput();
     const handedBack = await mutateTask(ctx, taskRef, async (tx, task, actor, app) => {
       if (!isAssignee(actor, task)) {

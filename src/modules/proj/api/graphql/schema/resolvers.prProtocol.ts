@@ -351,7 +351,7 @@ export const prProtocolMutations = {
       };
       // #5810 (cor:agt:070:07): the key is never admitted, so its call is this refusal, recorded once as a `task_write` use (the read inside it records nothing).
       const key = appKeyCaller(ctx);
-      return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', refuse, null) : refuse();
+      return key ? recordedKeyCall(ctx.db, key, 'task_write', refuse, null) : refuse();
     }
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.
