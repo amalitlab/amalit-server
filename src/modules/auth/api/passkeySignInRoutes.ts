@@ -277,7 +277,9 @@ export function mountPasskeySignInRoutes(app: Express, env: NodeJS.ProcessEnv = 
       });
       if (!done) return void refuse(res);
 
-      clearRenamedCookie(res, PENDING_SIGN_IN_COOKIE, { path: COOKIE_PATH });
+      clearRenamedCookie(res, PENDING_SIGN_IN_COOKIE, {
+        httpOnly: true, sameSite: 'lax', secure: secureCookie(req), path: COOKIE_PATH,
+      });
       if (done.kind === 'PORTAL') {
         const callbackUrl = new URL('/auth/callback', process.env.FRONTEND_URL || 'http://localhost:5173');
         callbackUrl.searchParams.set('code', done.code);

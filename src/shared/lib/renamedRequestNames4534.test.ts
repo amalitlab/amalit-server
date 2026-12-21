@@ -71,13 +71,33 @@ describe('the renamed cookies (#4534)', () => {
 });
 
 describe('every read and write goes through the one lookup (#4534)', () => {
-  const sources = readdirSync('src', { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/(^|\/)(test|generated)\//.test(f) && !f.endsWith('lib/renamedRequestNames.ts'))
-    .map((f) => ({ f, text: readFileSync(join('src', f), 'utf8') }));
+  /** Files outside the rule, each with its reason: none of them reads or writes one of the server's renamed names. */
+  const EXEMPT_SCRIPTS = new Map([
+    ['scripts/passkey-spike/preview.mjs', 'a stand-alone spike with its own `spike_sid` cookie'],
+    ['scripts/check-own-hosts.test.ts', 'its fixtures are source text for the host check, not server code'],
+    ['scripts/rename/rename-to-amalit.mjs', 'the rename tool; it names the former spellings to replace them'],
+  ]);
+  const walk = (root: string, keep: (f: string) => boolean) =>
+    readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .map((f) => join(root, f).split('\\').join('/'))
+      .filter((f) => !f.includes('node_modules/') && keep(f))
+      .map((f) => ({ f, text: readFileSync(f, 'utf8') }));
+  const sources = [
+    ...walk('src', (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/\/(test|generated)\//.test(f) && !f.endsWith('lib/renamedRequestNames.ts')),
+    ...walk('scripts', (f) => /\.(ts|mjs|cjs|js)$/.test(f) && !EXEMPT_SCRIPTS.has(f)),
+  ];
   const matching = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ f }) => f);
 
+  it('walks the server source and the scripts, and the exempt scripts still exist', () => {
+    const found = sources.map(({ f }) => f);
+    // A walk that found nothing would pass every rule below, so name files it must reach instead of counting them.
+    expect(found).toContain('src/composition/server.ts');
+    expect(found).toContain('src/modules/auth/auth/oauth.ts');
+    expect(found.some((f) => f.startsWith('scripts/'))).toBe(true);
+    for (const f of EXEMPT_SCRIPTS.keys()) expect(() => readFileSync(f, 'utf8'), f).not.toThrow();
+  });
+
   it('no source reads a renamed header, under either name, without it', () => {
-    expect(sources.length).toBeGreaterThan(500);
     expect(matching(/headers\s*(\?\.)?\[\s*['"`]x-(amalit|hadron)-|\.(get|header)\(\s*['"`]x-(amalit|hadron)-/i)).toEqual([]);
   });
 

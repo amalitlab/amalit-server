@@ -13,7 +13,7 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { finishFindings, countFindings, type TaskFinding } from '../../../../platform/lib/agentTasks/findings.js';
 import { finishRoleTaskRefs } from '../../../lib/agentTasks/roleTaskRefs.js';
 import { isDeepStrictEqual } from 'node:util';
-import { lockTaskGraph, taskPriority, addTaskBlocker, removeTaskBlocker } from '../../../lib/agentTasks/blockers.js';
+import { taskPriority, addTaskBlocker, removeTaskBlocker } from '../../../lib/agentTasks/blockers.js';
 import { taskListDateTime } from '../../../lib/agentTasks/listDateTime.js';
 import {
   taskError, forbidden, appNotFound, APP_SELECT, withInstruction, recordInstructedManagerAct, resolveTaskActor, requireWritable, loadApp,
@@ -26,6 +26,9 @@ export {
   mayReadAppTasks, actorManagesApp, managerArmAfterOwn, admitOnHolderRight,
   type TaskApp, type TaskActor, type ManagerInstruction,
 };
+// #7497: the task write transaction lives in platform; the names proj's own callers import from here keep their path.
+import { inTaskWriteTx, type RunCreator, type KeyCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
+export { inTaskWriteTx, type RunCreator, type KeyCreator };
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
@@ -122,6 +125,7 @@ import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import { getPortalBaseUrl } from '../../../../../shared/lib/portalUrl.js';
 import { parseTaskHandle, composeTaskHandle, handleDepth, MAX_HANDLE_DEPTH, MAX_HANDLE_LENGTH, servedAgentTaskUrn } from '../../../lib/agentTasks/handle.js';
 import { UrnParseError, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
+import { hasCurrentScheme } from '../../../../../shared/lib/urnScheme.js';
 import { composeAppEventUrn } from '../../../../platform/lib/entityRef/appEventRef.js';
 import { ensureProjectZero, PROJECT_ZERO_HANDLE, rootTaskWhere } from '../../../lib/agentTasks/projectZero.js';
 import { resolveWorkerRef as resolveWorkerRefId, resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
@@ -132,11 +136,8 @@ import { managesApp, type AppManagerAct } from '../../../../platform/lib/auth/ap
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appendManagerInstructionEvent, PLATFORM_ACTOR, type ManagerAct, type ManagerActSubject } from '../../../../platform/lib/agentTasks/events.js';
 import { lockCallerSession, readActInstruction, requireInstructedActKeepingRuns } from '../../../../platform/api/graphql/schema/resolvers.instruction.js';
-import { lockAppReportsTo } from '../../../../platform/lib/workerReportsTo.js';
-import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { mayStillDriveWorkerApp } from '../../../../platform/lib/ownWorkerSessions.js';
 import { isAgentInstalledAndLicensed } from '../../../../platform/lib/appAgent.js';
-import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { touchSessionIfLive } from '../../../../platform/lib/sessionActivity.js';
 import { appKeyCaller, refuseSessionBound } from '../../../../platform/lib/appKeyScopes/scopes.js';
@@ -145,10 +146,9 @@ import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
 import { isWorkerResetting } from '../../../../platform/lib/workerWriteNeeds.js';
 import { operationFieldReadCall } from '../../../../core/api/graphql/schema/signingKeyUse5815.js';
 import {
-  eventPayloadFor, keyHostId, launchForAssignment, lockStopFence, lockWakeBudget, refuseStoppedAssignee, requestContextResetSafely,
+  eventPayloadFor, keyHostId, launchForAssignment, refuseStoppedAssignee, requestContextResetSafely,
   requestSessionEnd, runAsSelfRecordedKeyCall, withdrawSessionEndRequests,
 } from '../../../lib/agentTasks/taskWriteNeeds.js';
-import { lockWorkersForAssignment } from '../../../../platform/lib/agentTasks/workerLock.js';
 import { lockAuthorityAnchors } from '../../../../auth/lib/auth/authorityAnchors.js';
 import {
   appendTaskEvent,
@@ -225,6 +225,19 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
     : ' This request acted as a person: it carried no worker session, and a worker\'s task is acted on only with that worker\'s session.';
   return taskError('TASK_NOT_ASSIGNEE', message + note, { ...ext, actor: actor.kind === 'worker' ? 'worker' : 'person' });
 }
+/**
+ * #6577: the most real ancestors (project zero not counted) a rejection's owner walk visits. A task handle is at most 16
+ * levels (the database refuses more, prisma/agent-task-number-invariants.sql), so a real ancestry never reaches this; it only
+ * stops a legacy or corrupted ancestry from keeping the transaction walking until its timeout. A chain of exactly this many
+ * ancestors, topped by project zero, is walked; one more is refused (#7695).
+ */
+export const MAX_OWNER_WALK_DEPTH = 32;
+/**
+ * #6577: the coded refusal for a parent chain the rejection cannot follow to the end (a loop, too many levels, or a parent that
+ * is gone). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
+ */
+const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
+  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. The task's parent links need repair by an App admin; nothing was changed.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -301,29 +314,6 @@ export type TaskRow = Omit<Prisma.AgentTaskGetPayload<Record<string, never>>, 'r
 
 
 
-
-/**
- * #1756 (cor:agt:050:06): a headless run of the App creating a root task. Not a `TaskActor`: a run is never an
- * owner, an assignee or a participant, so no read or transition path ever sees one. It exists for the one write it
- * is allowed, and `inTaskWriteTx` re-gates it under the App's anchors like any other creator.
- */
-export type RunCreator = { kind: 'run'; runId: string };
-
-/**
- * #3132 (cor:agt:050:23, :120:03): the App's own key claiming an outside item, its ONE task write. Like `RunCreator`
- * it is not a `TaskActor`, so no read, transition or assignment path ever sees it; only the claim constructs it.
- * `inTaskWriteTx` re-runs the key read gate (`keyMayReadApp`) under the App's shared anchors, so a revocation or an
- * App or org deletion either committed first (refused, nothing written) or waits for the claim.
- */
-export type KeyCreator = { kind: 'appKey'; appKeyId: string };
-
-/** The run is this App's, and still running, judged under the write's locks (a finished run creates nothing). */
-async function requireRunLive(txCtx: Context, app: TaskApp, runId: string): Promise<void> {
-  if (app.deletedAt) throw new TaskGateRefused();
-  const rows = await txCtx.db.$queryRaw<Array<{ app_id: string; status: string }>>`
-    SELECT app_id, status::text AS status FROM app_runs WHERE id = ${runId} FOR SHARE`;
-  if (rows.length !== 1 || rows[0]!.app_id !== app.id || rows[0]!.status !== 'RUNNING') throw new TaskGateRefused();
-}
 
 
 export { runMayReadTeam };
@@ -773,12 +763,6 @@ async function mayEditViaAgentSetting(
   return isAgentInstalledAndLicensed(tx, app.id, worker.agentId);
 }
 
-function sameActor(a: TaskActor, b: TaskActor): boolean {
-  return a.kind === b.kind && (a.kind === 'worker'
-    ? a.workerId === (b as { workerId: string }).workerId
-    : a.userId === b.userId);
-}
-
 export function actorParty(actor: TaskActor): TaskParty {
   return actor.kind === 'worker' ? { workerId: actor.workerId } : { userId: actor.userId };
 }
@@ -820,7 +804,7 @@ async function resolveParty(
   const row = isId(ref)
     ? await ctx.db.user.findFirst({ where: { id: ref, deletedAt: null }, select: { id: true } })
     : await ctx.db.user.findFirst({
-        where: { handle: { equals: ref, mode: 'insensitive' }, deletedAt: null },
+        where: { handle: { equals: escapePrismaLikePattern(ref), mode: 'insensitive' }, deletedAt: null },
         select: { id: true },
       });
   if (!row) throw invalid();
@@ -833,7 +817,7 @@ async function resolveParty(
 
 /** A worker ref within an App: its id, its URN, or its name. Null when it names nothing. */
 export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: string): Promise<string | null> {
-  if (isId(ref) || ref.startsWith('hrn:')) {
+  if (isId(ref) || hasCurrentScheme(ref)) {
     try {
       return (await resolveWorkerRefId(ctx.db, ref)).id;
     } catch (e) {
@@ -849,7 +833,7 @@ export async function resolveTaskWorkerId(ctx: Context, appId: string, ref: stri
  * has an entry, in the order given. It answers for workers of `appId` only: another App's worker is null, like an absent one.
  */
 export async function resolveTaskWorkerIds(ctx: Context, appId: string, refs: readonly string[]): Promise<Map<string, string | null>> {
-  const isRef = (ref: string) => isId(ref) || ref.startsWith('hrn:');
+  const isRef = (ref: string) => isId(ref) || hasCurrentScheme(ref);
   const byRef = await resolveWorkerRefsInApp(ctx.db, appId, refs.filter(isRef));
   const byName = await resolveWorkerIdsByName(ctx.db, appId, refs.filter((ref) => !isRef(ref)));
   return new Map(refs.map((ref) => [ref, byRef.get(ref) ?? byName.get(ref) ?? null]));
@@ -1124,121 +1108,6 @@ function assignedStamp(ctx: Context, at: Date) {
 async function lockTask(tx: Prisma.TransactionClient, taskId: string): Promise<TaskRow | null> {
   await tx.$queryRaw`SELECT id FROM agent_tasks WHERE id = ${taskId} FOR UPDATE`;
   return tx.agentTask.findUnique({ where: { id: taskId } });
-}
-
-/** The in-transaction gate refused: concealed by the caller as its own not-found. */
-class TaskGateRefused extends Error {}
-
-/**
- * Run a task write under the authority it depends on (#1713 review, Diego
- * P2-A). Takes the App's authority anchors SHARED (the revokers take them
- * EXCLUSIVELY), locks the caller's AppMember row and the bound worker's row
- * FOR SHARE, then re-runs the actor gate and the lifecycle checks on the
- * transaction client: the actor must be the same one the request resolved
- * before the wait. A refusal discovered here is `refused()` — the caller's
- * concealment — except an uninstall that won the race, which says so.
- */
-export async function inTaskWriteTx<T>(
-  ctx: Context,
-  app: TaskApp,
-  actor: TaskActor | RunCreator | KeyCreator,
-  refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp) => Promise<T>,
-  /**
-   * `lockMode: 'exclusive'` for a writer that UPDATEs the anchored App row itself: it cannot upgrade a shared hold
-   * without deadlocking its peers. `stopFence` (#2022): the App's stop fence, taken after the anchors and BEFORE the
-   * reportsTo graph lock (src/lib/stopSignals/state.ts, the lock order). Every task write holds it shared, so an
-   * assignment decision and a stop signal change are ordered; a stop signal writer asks for it exclusive.
-   */
-  options: {
-    lockMode?: 'shared' | 'exclusive';
-    stopFence?: 'shared' | 'exclusive';
-    taskGraph?: 'shared' | 'exclusive';
-    /**
-     * #2162: the workers whose per-worker assignment lock this write takes (src/lib/agentTasks/workerLock.ts), right
-     * after the reportsTo graph and BEFORE the app_members and workers rows below, so every task write takes it in
-     * one order with the matcher, a session bind and a context reset's steps (Dan, #29368: inside `write()` it would
-     * come after the worker row and cycle).
-     */
-    lockWorkerIds?: readonly (string | null | undefined)[];
-    /** #3243: fill and lock the whole live candidate pool at the existing graph-before-worker point. */
-    lockWorkerPool?: Set<string>;
-    /**
-     * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
-     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
-     */
-    allowUninstalledApp?: boolean;
-    /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */
-    wakeBudgetLock?: boolean;
-  } = {},
-): Promise<T> {
-  const anchors: AuthorityAnchor[] = [
-    { kind: 'app', id: app.id },
-    ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
-    ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
-  ];
-  const workerId = currentActor().workerId;
-  let fresh: TaskApp | null = null;
-  try {
-    return await withAuthorizedTx(
-      ctx,
-      anchors,
-      async (txCtx) => {
-        fresh = await txCtx.db.app.findUnique({ where: { id: app.id }, select: APP_SELECT });
-        if (!fresh) throw new TaskGateRefused();
-        if (actor.kind === 'run') {
-          await requireRunLive(txCtx, fresh, actor.runId);
-        } else if (actor.kind === 'appKey') {
-          // The same key, still live, of this App and a live org, sending no session: the read gate, re-run locked.
-          if (appKeyCaller(txCtx)?.appKeyId !== actor.appKeyId || !(await keyMayReadApp(txCtx, fresh))) throw new TaskGateRefused();
-        } else {
-          const again = await resolveTaskActor(txCtx, fresh);
-          if (!again || !sameActor(again, actor)) throw new TaskGateRefused();
-        }
-        // No deleted clause here by design: the anchor liveness check above carries the deleted exclusion for
-        // every writer, opted-in or not; this re-check only relaxes the UNINSTALLED refusal, never that one.
-        requireWritable(txCtx, fresh, { allowUninstalled: options.allowUninstalledApp });
-      },
-      (tx, txCtx) => {
-        // #3323: an admission belongs to the attempt that judged it; a retried attempt judges again.
-        if ('instructed' in actor && actor.instructed) actor.instructed.admitted = null;
-        return write(tx, txCtx, fresh as TaskApp);
-      },
-      {
-        lockMode: options.lockMode,
-        allowUninstalledApp: options.allowUninstalledApp,
-        afterLock: async (tx) => {
-          await lockStopFence(tx, app.id, options.stopFence ?? 'shared');
-          await lockTaskGraph(tx, app.id, options.taskGraph ?? 'shared');
-          // #1726: the reportsTo graph, SHARED, before any membership or worker
-          // row (src/lib/workerReportsTo.ts, the lock protocol). The chain arm
-          // of cor:agt:050:09 then reads a graph no writer can change before
-          // this commits.
-          await lockAppReportsTo(tx, app.id, 'shared');
-          if (options.lockWorkerPool) {
-            const pool = await tx.worker.findMany({ where: { appId: app.id, retiredAt: null }, select: { id: true } });
-            for (const w of pool) options.lockWorkerPool.add(w.id);
-          }
-          const workers = [...(options.lockWorkerIds ?? []), ...(options.lockWorkerPool ?? [])];
-          if (workers.length) await lockWorkersForAssignment(tx, workers);
-          if (ctx.userId) {
-            await tx.$queryRaw`SELECT 1 FROM app_members WHERE app_id = ${app.id} AND user_id = ${ctx.userId} FOR SHARE`;
-          }
-          if (options.wakeBudgetLock) await lockWakeBudget(tx, app.id);
-          if (workerId) await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR SHARE`;
-        },
-      },
-    );
-  } catch (e) {
-    const denied = e instanceof TaskGateRefused || (e instanceof Error && e.message === 'Forbidden');
-    if (!denied) throw e;
-    const now = await ctx.db.app.findUnique({ where: { id: app.id }, select: { deletedAt: true, uninstalledAt: true } });
-    if (now && !now.deletedAt && now.uninstalledAt) {
-      throw taskError('APP_UNINSTALLED', 'This App is uninstalled; its tasks are read-only.');
-    }
-    throw refused();
-  }
 }
 
 /**
@@ -3015,11 +2884,20 @@ export const agentTaskMutations = {
       });
       if (!n.count) throw taskError('TASK_INVALID_TRANSITION', 'Only a pending or started task is rejected.', { taskId: taskRef });
       // Seal the worker recipients at rejection, so a later ownership change cannot redirect a pending notice.
+      // #6577: bounded and cycle-aware. Task creation constrains ancestry, but a legacy or corrupted cycle must end in a
+      // coded refusal, not a walk that runs until the transaction's timeout; the refusal rolls the rejection back.
       let root = task;
+      // #7695: `depth` counts the real ancestors visited (the task itself and project zero are not ancestors in the count).
+      const walked = new Set<string>([task.id]);
+      let depth = 0;
       while (root.parentTaskId) {
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
-        if (!parent) throw new Error('Task parent missing');
+        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that no longer exists in this App');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
+        if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'loops back to itself');
+        depth += 1;
+        if (depth > MAX_OWNER_WALK_DEPTH) throw ancestryRefused(taskRef, `is more than ${MAX_OWNER_WALK_DEPTH} levels deep`);
+        walked.add(parent.id);
         root = parent;
       }
       const recipientIds = [...new Set([task.ownerWorkerId, task.createdByWorkerId, root.ownerWorkerId].filter((id): id is string => id != null && id !== task.assigneeWorkerId))];
@@ -4522,8 +4400,9 @@ export const agentTaskFieldResolvers = {
      * never makes one) and a source since removed all read as null, never as an error.
      */
     clonedFrom: async (task: TaskRow, _: unknown, ctx: Context) => {
-      if (!task.clonedFromId) return null;
-      const source = () => withReadableTask(ctx, task.clonedFromId!, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      const sourceId = task.clonedFromId;
+      if (!sourceId) return null;
+      const source = () => withReadableTask(ctx, sourceId, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
       // #5989 (cor:agt:070:07, QCM): a host key's call is one use, and this nested read is part of the operation that selected
       // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
       // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL

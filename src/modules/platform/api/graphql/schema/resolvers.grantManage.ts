@@ -14,6 +14,11 @@
  * anchors with the caller's memberships locked (a revoked membership never authorizes: `managesApp` reads `deletedAt: null`).
  * Every refusal that could tell a caller an App or grant exists is the same refusal as for one that does not.
  *
+ * #7632 (cor:dmo:050:12, QNL): such a person need not take part in the App. A platform admin manages a person's App without
+ * being a participant, so `revokeGrant` admits them through `managesWithoutParticipating` when `resolveTaskActor` (which asks
+ * participation) refuses, and runs the same judge in `inOutsideManagerTx`. Only the revoke opens: the list already admitted
+ * them, and creating, issuing or signing a grant and reading or blanking a use note ('content') stay refused.
+ *
  * ISSUER. The issuer arm is deliberately narrower than the text of cor:acl:140:05 (Vera's FIT, the gate): an issuer revokes only
  * while still a LIVE member of the App's Org. Whether an issuer who left the Org may still revoke is an open ruling; this
  * door does not widen it.
@@ -24,7 +29,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
-import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { inTaskWriteTx } from './taskWriteTx.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
@@ -109,6 +114,52 @@ export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: strin
   return rows.length > 0;
 }
 
+/**
+ * #7632 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QNL: "They may still revoke a grant or a key scope"): whether the caller
+ * is a person acting as themselves ({@link resolveGrantPerson}: not an App key, a run, an impersonated session or a worker session,
+ * so QMD's "platform-admin powers stay with the person" holds) who manages the App by the one shared predicate. Asked only when
+ * `resolveTaskActor` refused, which needs participation: a platform admin manages a person's App (and an organization's, #7044)
+ * without taking part in it. The revoke's own judge decides again in the transaction.
+ */
+async function managesWithoutParticipating(ctx: Context, app: TaskApp): Promise<boolean> {
+  return (await resolveGrantPerson(ctx)) !== null && managesApp(ctx, app, 'manage');
+}
+
+/**
+ * #7632: the revoke's transaction for {@link managesWithoutParticipating}'s caller. Not `inTaskWriteTx`, whose re-check asks
+ * participation again (the #7378 key-scope door took the same way). Under the App's anchors the gate re-reads the App: live,
+ * uninstalled admitted (#4167). Management is re-decided by `write` itself, the revoke's own judge (`managesApp(txCtx, fresh,
+ * 'manage')` with the memberships locked), so it is not asked twice here; the person half reads only the request's own shape. The
+ * outcome, the event and the view are then the participant manager's, `'content'` deciding the uses as for everyone.
+ */
+async function inOutsideManagerTx<T>(ctx: Context, app: TaskApp, write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp) => Promise<T>): Promise<T> {
+  const anchors: AuthorityAnchor[] = [
+    { kind: 'app', id: app.id },
+    ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
+    ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
+  ];
+  let fresh: TaskApp | null = null;
+  try {
+    return await withAuthorizedTx(
+      ctx,
+      anchors,
+      async (txCtx) => {
+        fresh = await loadApp(txCtx, app.id);
+        if (!fresh || fresh.deletedAt) throw notManager();
+        try {
+          requireWritable(txCtx, fresh, { allowUninstalled: true });
+        } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+      },
+      (tx, txCtx) => write(tx, txCtx, fresh as TaskApp),
+      { allowUninstalledApp: true },
+    );
+  } catch (e) {
+    // The anchor check's own refusal (an App deleted meanwhile) answers as every other refusal here does.
+    if (e instanceof Error && e.message === 'Forbidden') throw notManager();
+    throw e;
+  }
+}
+
 export const grantManageQueries = {
   appGrants: async (_p: unknown, { appRef, limit, offset }: { appRef: string; limit?: number | null; offset?: number | null }, ctx: Context) => {
     const manager = await resolveGrantManager(ctx, appRef);
@@ -125,16 +176,18 @@ export const grantManageMutations = {
     const found = typeof ref === 'string' ? await ctx.db.grant.findUnique({ where: { id: ref }, select: { appId: true } }) : null;
     const app = found ? await loadApp(ctx, found.appId) : null;
     const actor = app ? await resolveTaskActor(ctx, app) : null;
+    // #7632: a person who manages the App without taking part in it (a platform admin on a person's App, cor:dmo:050:12).
+    const outsideManager = app && !app.deletedAt && !actor && !isRunPrincipal(ctx) ? await managesWithoutParticipating(ctx, app) : false;
     // A NEW door: no headless run is admitted (the gate: no headless or impersonation bypass; Xanthos' keep-runs carve-out is for main's
     // older doors). A run, and every write precondition (impersonation, refused binding), answers as a non-manager does. #4167
     // (hrn:node:hadronmemory.com:specs:cor:acl:140:05, Holger 2026-11-14) is the one exception: an UNINSTALLED (not deleted) App no
     // longer refuses this door — whoever manages the App may end its grants — and the judge below scopes that to the manager arm alone.
-    if (!app || app.deletedAt || !actor || isRunPrincipal(ctx)) throw notManager();
+    if (!app || app.deletedAt || !(actor || outsideManager) || isRunPrincipal(ctx)) throw notManager();
     try {
       requireWritable(ctx, app, { allowUninstalled: true });
     } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
     try {
-      return await inTaskWriteTx(ctx, app, actor, notManager, async (tx, txCtx, fresh) => {
+      const revoke = async (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp) => {
         // The caller's session row is fenced before the judgement, so a session end cannot commit between it and the write.
         await lockCallerSession(tx, txCtx.sessionId);
         await lockAppManagerMemberships(tx, txCtx.userId, fresh);
@@ -167,7 +220,10 @@ export const grantManageMutations = {
         const view = await getGrantForManager(tx, fresh.id, ref, manager, manager && await managesApp(txCtx, fresh, 'content'));
         if (!view) throw notManager();
         return view;
-      }, { allowUninstalledApp: true, ...(actor.kind === 'worker' ? { lockWorkerIds: [actor.workerId] } : {}) });
+      };
+      if (!actor) return await inOutsideManagerTx(ctx, app, revoke);
+      return await inTaskWriteTx(ctx, app, actor, notManager, revoke,
+        { allowUninstalledApp: true, ...(actor.kind === 'worker' ? { lockWorkerIds: [actor.workerId] } : {}) });
     } catch (e) {
       if (e instanceof GrantManageRefusal) throw manageRefusal(e.code === 'GRANT_NOT_FOUND' ? new GrantManageRefusal('GRANT_NOT_MANAGER') : e);
       // Reachable, not stale: inTaskWriteTx's own catch rewrites a mid-tx gate refusal (e.g. a membership that
@@ -179,7 +235,7 @@ export const grantManageMutations = {
   },
 
   /**
-   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A): whoever manages the App
+   * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"): whoever manages the App
    * blanks ONE recorded use's note. The note becomes NULL and the same USE event records when (database clock) and by whom; the event,
    * its time, actor, worker, session and run and the grant's use count stay as they were. The old text is never read here (only
    * whether there is one), so no error or log line can repeat it. A database backup already taken still holds it.

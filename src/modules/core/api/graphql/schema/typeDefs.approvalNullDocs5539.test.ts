@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { buildSchema, isObjectType } from 'graphql';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { isObjectType } from 'graphql';
+import { buildCoreSchema } from '../../../test/coreSchema.js';
 
 /**
  * #5539 — every approval field that an encrypted memory withholds says so, with the trigger the code uses:
  * `NodeApproval` on the node's memory, `NodeRevision` on the revision's capture memory
  * (`decryptReadableRevisions`), `RevisionApproval` on either (`revisionApprovalOf`).
  */
-const schema = buildSchema(typeDefs as unknown as string, { assumeValid: true });
+const schema = buildCoreSchema();
 const CITES = '(hrn:node:hadronmemory.com:specs:cor:dmo:120:00, hrn:node:hadronmemory.com:specs:cor:dmo:120:10)';
 
 function doc(type: string, field: string): string {

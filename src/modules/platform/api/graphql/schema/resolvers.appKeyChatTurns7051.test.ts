@@ -461,12 +461,27 @@ describe('#7426 pins the #7206 seats deferred', () => {
       await db.node.update({ where: { id: legacy.id }, data: { data: data as never } });
       const before = await writes();
       for (const call of [() => send(key, sharedChat), () => respond(key, sharedChat)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
-      // N1 (#7503): a person's turn on the chat WITHOUT a stamp is refused too (the turn's own scope check), so there "refused for
-      // everyone" holds. A person's turn on a chat stamped `null` is served today (validateChatScopeInvariants lets `null` through);
-      // the key's admission refuses both, and that is all this test pins (the null case: https://github.com/amalitlab/hadron-server/issues/7532).
-      if (!('scope' in data)) expect((await refusal(send(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
+      // N1 (#7503), closed by #7532: a person's turn on the chat WITHOUT a stamp, and on one stamped `null`, is refused too
+      // (the turn's own scope check, same code and message), so "refused for everyone" holds for both.
+      expect((await refusal(send(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
+      // #7694: and the respond turn too, which has its own call to the same check (processChatResponse).
+      expect((await refusal(respond(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
       expect(await writes()).toEqual(before);
     }
+  });
+
+  it('#7694: a chat whose stamp does not fit its memory is CHAT_MEMORY_OUT_OF_SCOPE to a person on both turns, and nothing is written', async () => {
+    // `scope: 'shared'` on a personal memory (plantChat stamps shared), and `scope: 'private'` on the app-class shared memory.
+    const personal = await mkMemory({ class: 'personal', userId: ann, appId: app.id, userMemoryOfAgentId: agent.id, createdBy: ann });
+    const onPersonal = await plantChat(personal.id, 'mismatch');
+    await db.node.updateMany({ where: { loc: sharedChat, memoryId: sharedHome }, data: { data: { scope: 'private', userId: ann, conversationName: 'flow', stageName: 'step' } as never } });
+    const before = await writes();
+    for (const chatId of [onPersonal, sharedChat]) {
+      for (const call of [() => send(asUser(ann), chatId), () => respond(asUser(ann), chatId)]) {
+        expect((await refusal(call())).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
+      }
+    }
+    expect(await writes()).toEqual(before);
   });
 
   it('a chat re-stamped between the admission and the write is refused as CHAT_NOT_FOUND, and nothing is written', async () => {

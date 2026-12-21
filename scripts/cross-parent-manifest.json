@@ -486,7 +486,7 @@
     "AgentOrgGrant.organization": {
       "target": "Organization",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::loadReadableNestedOrganization",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::loadReadableNestedOrganization",
       "gate": "loadReadableNestedOrganization"
     },
     "AgentSubscription.agent": {
@@ -626,6 +626,12 @@
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
     },
+    "App.agentInstallation": {
+      "target": "AgentInstallationStatus",
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::agentInstallationOf",
+      "gate": "keepInstallListAudience"
+    },
     "App.agents": {
       "target": "Agent",
       "class": "self-gated",
@@ -661,7 +667,7 @@
     "App.organization": {
       "target": "Organization",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::loadReadableNestedOrganization",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::loadReadableNestedOrganization",
       "gate": "loadReadableNestedOrganization"
     },
     "App.sharedMemory": {
@@ -1256,13 +1262,13 @@
     "Edge.source": {
       "target": "Node",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::resolveEdgeEndpoint",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::resolveEdgeEndpoint",
       "gate": "isMemoryReadableCached"
     },
     "Edge.target": {
       "target": "Node",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::resolveEdgeEndpoint",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::resolveEdgeEndpoint",
       "gate": "isMemoryReadableCached"
     },
     "Edge.updatedByUser": {
@@ -1497,31 +1503,31 @@
     "Memory.members": {
       "class": "parent-implies-child",
       "audience": "platform admins, members of the group memory, org ADMIN/OWNER of the owning org; check applied inline, others get []",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::members",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::members",
       "target": "MemoryMember"
     },
     "Memory.myShare": {
       "class": "parent-implies-child",
       "audience": "only the grantee: lookup keyed on (memoryId, ctx.userId)",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::myShare",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::myShare",
       "target": "MemoryShare"
     },
     "Memory.organization": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::organization",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::organization",
       "gate": "loadReadableNestedOrganization",
       "target": "Organization"
     },
     "Memory.shares": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::shares",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::shares",
       "gate": "isStrictOwner",
       "target": "MemoryShare"
     },
     "Memory.subscriptions": {
       "class": "parent-implies-child",
       "audience": "every caller who can read the Memory; rows come from the eager include of a readable parent; MemorySubscription.organization is re-gated; no spec read says who may list a memory's subscriptions",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::MemorySubscription",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::MemorySubscription",
       "target": "MemorySubscription"
     },
     "MemoryConfig.defaultSkips": {
@@ -1589,7 +1595,7 @@
     "MemoryMember.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::MemoryMember",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::MemoryMember",
       "gate": "loadReadableMemoryRecord"
     },
     "MemoryMember.user": {
@@ -1619,7 +1625,7 @@
     "MemoryShare.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::MemoryShare",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::MemoryShare",
       "gate": "loadReadableMemoryRecord"
     },
     "MemorySubscription.memory": {
@@ -1629,7 +1635,7 @@
     },
     "MemorySubscription.organization": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::organization",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::organization",
       "gate": "loadReadableNestedOrganization",
       "target": "Organization"
     },
@@ -1648,18 +1654,18 @@
     "Node.asset": {
       "target": "Asset",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::asset",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.asset",
       "gate": "canReadMemory"
     },
     "Node.updatedUsing": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.updatedUsing",
       "gate": "readableTaskRef",
       "target": "NodeUpdatedUsing"
     },
     "Node.authorship": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::authorship",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.authorship",
       "gate": "getAccessibleMemoryIds",
       "target": "NodeAuthorship"
     },
@@ -1688,7 +1694,7 @@
     "Node.memory": {
       "target": "Memory",
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::Node",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::nodeFields.memory",
       "gate": "loadReadableMemoryRecord"
     },
     "Node.outgoingEdges": {
@@ -1773,7 +1779,7 @@
     },
     "NodeRevision.updatedUsing": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::updatedUsing",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::updatedUsing",
       "gate": "readableTaskRef",
       "target": "NodeUpdatedUsing"
     },
@@ -1864,13 +1870,13 @@
     },
     "Organization.memories": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::memories",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::memories",
       "gate": "filterReadableMemoryRecords",
       "target": "Memory"
     },
     "Organization.subscriptions": {
       "class": "self-gated",
-      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::subscriptions",
+      "resolver": "src/modules/core/api/graphql/schema/resolvers.types.ts::subscriptions",
       "gate": "filterReadableMemoryRecords",
       "target": "MemorySubscription"
     },
@@ -1943,7 +1949,7 @@
     "GrantUsesPage.items": {
       "target": "GrantUse",
       "class": "child-gated",
-      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::R3: an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
+      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
     },
     "GrantsPage.items": {
       "class": "parent-implies-child",

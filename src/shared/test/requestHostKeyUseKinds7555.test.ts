@@ -39,7 +39,7 @@ describe('#7555: the store holds one reference kind per counter', () => {
     expect(recorded).toBe(true);
     // Each counter is asked only about its own kind (the second is not asked at all once the first found a committed use).
     expect(xids.mock.calls.map((c) => c[1])).toEqual([['x1']]);
-    for (const [, ids] of rows.mock.calls) expect(ids).toEqual(['r1']);
+    expect(rows).not.toHaveBeenCalled();
   });
 
   it('a committed late row stands though the held use of the request rolled back', async () => {
@@ -97,5 +97,34 @@ describe('#7555: the store holds one reference kind per counter', () => {
     });
     expect(recorded).toBe(true);
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it('#7668: marks filed under one counter make one group, so that counter is asked once for all of them', async () => {
+    const shared = counter(['r2']);
+    const recorded = await requestHostKeyUseStorage.run(store(), async () => {
+      markHostKeyTxRow('r1', shared);
+      markHostKeyTxRow('r2', shared);
+      markHostKeyTxRow('r3', shared);
+      expect(requestHostKeyUseStorage.getStore()!.txRows).toEqual([{ ids: ['r1', 'r2', 'r3'], count: shared }]);
+      return hostKeyDoorRecorded(db);
+    });
+    expect(recorded).toBe(true);
+    expect(shared.mock.calls.map((c) => c[1])).toEqual([['r1', 'r2', 'r3']]);
+  });
+
+  it('#7668: a counter that rejects in the first group ends the check, and a committed use in a later group is not read', async () => {
+    // Pins today's behaviour: the check fails (the caller then writes its own row, so a use is over-counted, never under-counted).
+    const failing = vi.fn<CommittedUseCounter>(async () => {
+      throw new Error('count failed');
+    });
+    const later = counter(['x1']);
+    await requestHostKeyUseStorage.run(store(), async () => {
+      markHostKeyTxRow('r1', failing);
+      markHostKeyUsesCollected();
+      parkHostKeyUse(use('x1'), later);
+      await expect(hostKeyDoorRecorded(db)).rejects.toThrow('count failed');
+    });
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(later).not.toHaveBeenCalled();
   });
 });

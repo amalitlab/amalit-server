@@ -113,6 +113,8 @@ import {
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { attachIssuedCredential, bindLineageOf, issueWorkerSessionCredential, issuedCredentialOf, mayHoldWorkerOfApp, whyNotTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
+import { requireAgentBindable, resolveBindableAgentRef } from '../../../lib/auth/agentSessionBind.js';
+import { readAgentBindBriefing } from '../../../lib/bootPrompt/agentBind.js';
 import { requireSessionWriteAccess, SESSION_INCLUDE, type SessionInput, sessionScopeFilter } from './resolvers.helpers.session.js';
 import { mapToolCalendarEvent, runOwnedEmailOperation, requireEmailConnection, ConnectionNotFoundError } from './resolvers.helpers.connection.js';
 import { preserveHeartbeatIfLapsed } from '../../../lib/sessionActivity.js';
@@ -1023,7 +1025,13 @@ async function holderMayStillHold(tx: Prisma.TransactionClient, ctx: Context, ap
 }
 
 export const sessionMutations = {
-    startSession: async (_: unknown, { input: given }: { input: SessionInput }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
+    /**
+     * `agentBindGate` is the MCP door's (#7430, cor:agt:020:03; Holger's QSE): the Agent the session is bound to, named or
+     * a worker's own, must pass {@link requireAgentBindable}, and an agent-only bind is served the Agent's boot prompt or
+     * refused. It is not in the SDL, so no GraphQL caller can set or clear it; that door keeps `agentRef`'s read gate, where
+     * the Agent is provenance and nothing is served.
+     */
+    startSession: async (_: unknown, { input: given, agentBindGate }: { input: SessionInput; agentBindGate?: true }, ctx: Context) => withLaunch(given, ctx, async (input, launch) => {
       // #928: optional persona link. `agentRef` (PK or URN, cor:api:140)
       // resolves to Session.agentId. Gate mirrors Query.agent's read gate —
       // a PUBLIC agent attaches for any caller, otherwise owner / org member
@@ -1034,7 +1042,7 @@ export const sessionMutations = {
       // Trimmed: a whitespace-only ref is a trivial client bug and reads as
       // absent, not as a malformed URN (#929 review).
       const agentRef = input.agentRef?.trim();
-      if (agentRef) {
+      if (agentRef && !agentBindGate) {
         try {
           // #1944: Query.agent's read gate, shared, with a denial answered
           // exactly like an absent (or retired) Agent.
@@ -1077,6 +1085,13 @@ export const sessionMutations = {
         // credential's ref was just judged on exactly that: a disagreeing one
         // has no standing and never reaches here.
         if (appSource !== 'credential') appSource = 'argument';
+      }
+      // #7430: judged once the App is settled, because the install arm is about THIS App. With a worker, the worker's
+      // App is settled further down, and both Agents are judged there.
+      if (agentBindGate && agentRef && !input.workerRef?.trim()) {
+        // A selection is a convenience that outlives a lost membership: the App a bind lands in passes its gate now.
+        if (appId !== null && appSource === 'selection') appId = await resolveStartSessionAppRef(ctx, appId);
+        agentId = await resolveBindableAgentRef(ctx, agentRef, appId);
       }
 
       // #974: optional Worker binding (cor:agt:020:03) — the named identity
@@ -1311,6 +1326,12 @@ export const sessionMutations = {
             }
           }
           appId = worker.appId;
+        }
+        // #7430: the worker's Agent passes the same check as an Agent named alone, on top of every worker rule, and
+        // before anything is written. Re-judged on the locked row in the transaction below.
+        if (agentBindGate) {
+          await requireAgentBindable(ctx, worker.agentId, appId, workerRef);
+          if (agentRef) agentId = await resolveBindableAgentRef(ctx, agentRef, appId);
         }
         // #1050 — a NAME is HELD by a person until released. This gate runs
         // before the liveness one below and is not forceable, because the two
@@ -1580,8 +1601,10 @@ export const sessionMutations = {
       // the user), read before the transaction so they can be taken first, before any row.
       // #1880 S2b: a hand bind that issues a credential rests on the same standing, so it holds the same anchors and rows.
       // Without them a loss could commit beside it: the door would not see the new credential, nor the bind the loss.
-      const credentialLineage = workerId && appId && !launch ? bindLineageOf(ctx) : null;
-      const restsOnStanding = !!launch || credentialLineage !== null;
+      // #7430: a bind over MCP gets no credential: its answer is a chat transcript, no place to hand a secret back once. It
+      // rests on the same standing (the bind gate re-judges it below), so it holds the same anchors and rows.
+      const credentialLineage = workerId && appId && !launch && !agentBindGate ? bindLineageOf(ctx) : null;
+      const restsOnStanding = !!launch || credentialLineage !== null || (!!agentBindGate && agentId !== undefined);
       const launchAnchors: AuthorityAnchor[] = [];
       if (restsOnStanding && appId && ctx.userId) {
         const anchorApp = await ctx.db.app.findUnique({ where: { id: appId }, select: { organizationId: true, ownerUserId: true } });
@@ -1877,6 +1900,14 @@ export const sessionMutations = {
         // #5857: the server mints the handle in the call that opens the session; a person's session only (a handle is
         // looked up as (user, handle), so a session with no user has none).
         const handle = ctx.userId ? await mintSessionHandle(tx, ctx.userId) : null;
+        // #7430: judged again on this transaction's view (the locked worker's Agent, an install or a role that ended while
+        // the bind waited). An agent-only bind also resolves its boot prompt here, so one that cannot be served binds
+        // nothing (cor:agt:040:10).
+        if (agentBindGate && agentId) {
+          const txCtx = await liveTxContext(ctx, tx) as Context;
+          if (workerId) await requireAgentBindable(txCtx, agentId, appId, workerRef ?? agentId);
+          else await readAgentBindBriefing(txCtx, { agentId, appId, llmModel: input.llmModel ?? null, ref: agentRef ?? agentId });
+        }
         const created = await tx.session.create({
         data: {
           id: input.id,
