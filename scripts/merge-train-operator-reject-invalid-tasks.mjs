@@ -27,23 +27,37 @@ export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --ope
 /** The real runner: stdout of the command, or a throw on a non-zero exit. */
 export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
 
-/** The JSON in a command's output, skipping any note line the CLI prints before it. */
-const json = (s) => JSON.parse(s.slice(s.search(/[[{]/)));
+/**
+ * The JSON in a command's output: the whole text, else from the first line that STARTS with `[` or `{` (a note line
+ * before it may itself contain a bracket, #6498). A literal `null` (an unbound session) or no JSON throws a named error.
+ */
+export const json = (s) => {
+  const text = String(s);
+  let v;
+  try { v = JSON.parse(text); } catch {
+    const m = /^[[{]/m.exec(text);
+    if (!m) throw new Error('no JSON in the answer');
+    v = JSON.parse(text.slice(m.index));
+  }
+  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
+  return v;
+};
 
 /** `a` is an ancestor of `b` when `b` is under it in the handle tree (AT0.7 of AT0.7.3, never of AT0.73). */
 export const isAncestor = (a, b) => b.startsWith(`${a}.`);
 
 /** `{ operator, apply }`, or null when `--operator` is missing. */
 export function parseArgs(argv) {
-  const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
-  const operator = arg('--operator');
-  if (!operator) return null;
+  const i = argv.indexOf('--operator');
+  const operator = i >= 0 ? argv[i + 1] : undefined;
+  if (!operator || operator.startsWith('--')) return null;
   return { operator, apply: argv.includes('--apply') };
 }
 
 /**
  * Check each of the operator's PENDING merge tasks and, with `apply`, reject those whose PR reads `ready: false`.
- * Returns `{ checked, rejected }` (with `apply` false, `rejected` counts the tasks it would reject).
+ * Returns `{ checked, rejected, wouldReject }`: `rejected` counts tasks actually rejected (apply), `wouldReject` the ones
+ * a dry run found not READY (#6498).
  */
 export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAULT_REPO, log = console.log }) {
   const tryRun = (cmd, args) => { try { return run(cmd, args); } catch { return null; } };
@@ -51,9 +65,9 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
   const mine = json(run('amalit', ['team', 'task', 'mine', '--json']));
   const tasks = (Array.isArray(mine) ? mine : mine.tasks ?? mine.items ?? [])
     .filter((t) => t.status === 'PENDING' && mergeTaskTitle(repo).test(t.title));
-  if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0 }; }
+  if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0, wouldReject: 0 }; }
 
-  let rejected = 0;
+  let rejected = 0; let wouldReject = 0;
   for (const t of tasks) {
     const n = Number(/#(\d+)/.exec(t.title)[1]);
     const pr = tryRun('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}']);
@@ -73,16 +87,18 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     if (!r || r.ready !== false) { log(`leave   #${n} ${t.handle}: readiness ${r ? r.ready : 'unreadable'}`); continue; }
     const seats = (r.slots ?? []).map((s) => `${s.slot}=${s.verdict ?? s.state}@${(s.head ?? 'none').slice(0, 8)}${s.counts ? '' : ' (does not count)'}`).join(', ') || 'none';
     log(`${apply ? 'REJECT' : 'would reject'} #${n} ${t.handle} build ${build} head ${p.head.slice(0, 8)}: readiness false; seats: ${seats}`);
-    rejected += 1;
-    if (!apply) continue;
+    if (!apply) { wouldReject += 1; continue; }
     const body = `Merge task ${t.handle} rejected: \`pr readiness\` ${build} does not read READY at head ${p.head}. Seats: ${seats}. A PR with readiness false does not go on a train. Restore a READY reading at the head and a ready call; the work comes back as a new completion task.\n\n— ${operator}, merge-train-operator`;
-    const c = run('gh', ['pr', 'comment', String(n), '-R', repo, '--body', body]).trim().split('\n').pop();
+    // The hand-back comes first and the PR comment after it is confirmed (#6498): a failed start or hand-back leaves no
+    // announcement of a rejection that did not happen.
     run('amalit', ['team', 'task', 'start', t.handle]);
-    run('amalit', ['team', 'task', 'hand-back', t.handle, '--code', 'refused', '--text', `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}). Comment: ${c}`.slice(0, 1900)]);
+    run('amalit', ['team', 'task', 'hand-back', t.handle, '--code', 'refused', '--text', `#${n} not READY at ${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}).`.slice(0, 1900)]);
+    rejected += 1;
+    const c = run('gh', ['pr', 'comment', String(n), '-R', repo, '--body', body]).trim().split('\n').pop();
     log(`  rejected #${n}: ${c}`);
   }
-  log(`${tasks.length} unstarted checked, ${rejected} ${apply ? 'rejected' : 'would be rejected'}`);
-  return { checked: tasks.length, rejected };
+  log(`${tasks.length} unstarted checked, ${apply ? rejected : wouldReject} ${apply ? 'rejected' : 'would be rejected'}`);
+  return { checked: tasks.length, rejected, wouldReject };
 }
 
 /** The command line: exit 2 on a usage error, 0 after a run. A failed write throws (the process exits non-zero). */

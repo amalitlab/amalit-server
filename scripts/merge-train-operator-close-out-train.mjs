@@ -10,6 +10,10 @@
 // (2) one comment per merged PR; (3) one evidence comment per issue the merge task says it closes (seats read from
 // `pr readiness` at the merged head, known limits copied from the merge task); (4) finishes each merge task
 // `delivered`; (5) creates the QA task; (6) posts the one chat line; (7) removes the train worktree, sets state done.
+// Refuses (exit 5, before any write) unless $TRAIN_HOME/state/train.json is this train (same id, lists the PRs, its
+// worktree is the one named), origin/main refreshes, and the suite's batch head is on it. The worktree is removed only
+// if it is the record's, registered with git, not the one you run from and clean; never forced (#6498). The dry run
+// still runs `git fetch origin main`, which refreshes that remote-tracking ref.
 // Does NOT do (yours, by hand): dropped PRs (comment + `task hand-back --code refused`), closing Refs-only issues
 // or a wrongly closed one, reading the QA outcome, and anything the merge task does not state.
 // Writes wait for a stable API first (a push deploys; 503s for about a minute) and verify state before any retry.
@@ -36,29 +40,61 @@ export const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuff
 /** Where the state files live: $TRAIN_HOME, default /var/tmp/mt. */
 export const trainHome = (env) => env.TRAIN_HOME ?? '/var/tmp/mt';
 
-/** The JSON in a command's output or a suite log, skipping anything printed before it. */
-const json = (s) => JSON.parse(s.slice(s.search(/[[{]/)));
+/**
+ * The JSON in a command's output or a suite log: the whole text, else from the first line that STARTS with `[` or `{`
+ * (a note line before it may itself contain a bracket, #6498). A literal `null` (an unbound session) or no JSON at all
+ * throws a named error, never a bare SyntaxError.
+ */
+export const json = (s) => {
+  const text = String(s);
+  let v;
+  try { v = JSON.parse(text); } catch {
+    const m = /^[[{]/m.exec(text);
+    if (!m) throw new Error('no JSON in the answer');
+    v = JSON.parse(text.slice(m.index));
+  }
+  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
+  return v;
+};
 const rowsOf = (x) => (Array.isArray(x) ? x : x?.tasks ?? x?.items ?? []);
 
-/** The parsed flags, or null when a required one is missing. */
+/** A name usable as a file-name component and an argument: no path separator, no leading dash. */
+const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * The parsed flags, or null when a required one is missing or malformed (#6498): a flag given in place of a value, a
+ * PR that is not a positive integer, a train or operator that is not a safe name, a dropped entry not `n:reason`.
+ */
 export function parseArgs(argv) {
-  const arg = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+  let bad = false;
+  const arg = (f) => {
+    const i = argv.indexOf(f);
+    if (i < 0) return undefined;
+    const v = argv[i + 1];
+    if (v === undefined || v.startsWith('--')) { bad = true; return undefined; }
+    return v;
+  };
   const operator = arg('--operator'); const train = arg('--train'); const suitePath = arg('--suite');
   const prs = (arg('--prs') ?? '').split(',').filter(Boolean).map(Number);
   const dropped = (arg('--dropped') ?? '').split(',').filter(Boolean).map((x) => x.split(':'));
   const worktree = arg('--worktree'); const apply = argv.includes('--apply');
-  if (!operator || !train || !suitePath || !prs.length) return null;
+  if (bad || !operator || !train || !suitePath || !prs.length) return null;
+  if (!SAFE_NAME.test(operator) || !SAFE_NAME.test(train)) return null;
+  if (prs.some((n) => !Number.isSafeInteger(n) || n < 1)) return null;
+  if (dropped.some((d) => !/^\d+$/.test(d[0]) || !d[1])) return null;
   return { operator, train, suitePath, prs, dropped, worktree, apply };
 }
 
 /**
  * Close out one train. Returns the exit code: 0 done (or dry run), 3 suite not PASS, 4 a PR not verifiably merged or
- * without a merge task of this operator. Both refusals come before any write. Throws when the API never reads stable
+ * without a merge task of this operator, 5 the inputs do not belong to the train record (#6498: the record's train id,
+ * PR set and worktree, the suite's head on main, a fresh `origin/main`). All refusals come before any write. Throws when the API never reads stable
  * (before any write) or when a write fails (that step is not recorded, so the next run retries it).
  */
 export function closeOutTrain(run, {
   operator, train, suitePath, prs, dropped = [], worktree, apply = false,
   repo = DEFAULT_REPO, home = trainHome(process.env), fs = realFs, sleep = sleepSync, log = console.log, err = console.error,
+  cwd = process.cwd(),
 }) {
   const tryRun = (cmd, args) => { try { return run(cmd, args); } catch { return null; } };
   const sig = `— ${operator}, merge-train-operator`;
@@ -66,9 +102,35 @@ export function closeOutTrain(run, {
 
   // ---- facts ----
   const suite = json(fs.read(suitePath));
+  if (suite.suite !== 'PASS') { err(`suite is ${suite.suite}, not PASS: nothing to close out`); return 3; }
+  const sha = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+  if (!sha(suite.batchHead) || !sha(suite.baseMain) || !Number.isFinite(suite.wallSeconds)) {
+    err('the suite file is malformed: batchHead and baseMain must be 40-hex SHAs and wallSeconds a number'); return 5;
+  }
   const head = suite.batchHead; const base = suite.baseMain; const short = head.slice(0, 10);
   const minutes = Math.round(suite.wallSeconds / 60); const flaky = (suite.flaky ?? []).length;
-  if (suite.suite !== 'PASS') { err(`suite is ${suite.suite}, not PASS: nothing to close out`); return 3; }
+
+  // ---- the train record (#6498 P1 2): the suite file and --prs are claims; $TRAIN_HOME/state/train.json is the record ----
+  const trainPath = `${home}/state/train.json`;
+  let record;
+  try { record = fs.exists(trainPath) ? JSON.parse(fs.read(trainPath)) : null; } catch { record = null; }
+  if (!record || typeof record !== 'object') { err(`refusing: ${trainPath} is missing or unreadable, so no train record vouches for ${train}`); return 5; }
+  if (record.train !== train) { err(`refusing: ${trainPath} holds train ${record.train ?? 'none'}, not ${train}`); return 5; }
+  const recordPrs = Array.isArray(record.prs) ? record.prs.map(Number) : [];
+  const unlisted = prs.filter((n) => !recordPrs.includes(n));
+  if (unlisted.length) { err(`refusing: ${unlisted.map((n) => '#' + n).join(' ')} not in the train record's PR list`); return 5; }
+  if (Array.isArray(suite.prs)) {
+    const inSuite = suite.prs.map((x) => Number(x?.number ?? x));
+    const off = prs.filter((n) => !inSuite.includes(n));
+    if (off.length) { err(`refusing: ${off.map((n) => '#' + n).join(' ')} not in the suite file's PR list`); return 5; }
+  }
+  if (suite.train !== undefined && suite.train !== train) { err(`refusing: the suite file is for train ${suite.train}, not ${train}`); return 5; }
+  // The ONLY worktree this script removes is the record's own, registered with git, not the caller's, and clean.
+  const sameDir = (a, b) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+  if (worktree) {
+    if (!record.worktree || !sameDir(record.worktree, worktree)) { err(`refusing: --worktree ${worktree} is not the train record's worktree (${record.worktree ?? 'none'})`); return 5; }
+    if (sameDir(cwd, worktree) || cwd.startsWith(`${worktree.replace(/\/+$/, '')}/`)) { err(`refusing: --worktree ${worktree} is the directory you run from`); return 5; }
+  }
 
   const statePath = `${home}/state/closeout-${train}.json`;
   const state = fs.exists(statePath) ? JSON.parse(fs.read(statePath)) : { done: {} };
@@ -83,7 +145,14 @@ export function closeOutTrain(run, {
   };
 
   // ---- read-only: main, merge commits, merge tasks ----
-  tryRun('git', ['fetch', '-q', 'origin', 'main']);
+  try { run('git', ['fetch', '-q', 'origin', 'main']); } catch { err('refusing: git fetch origin main failed, so origin/main may be stale'); return 5; }
+  if (tryRun('git', ['merge-base', '--is-ancestor', head, 'origin/main']) === null) { err(`refusing: the suite's batch head ${short} is not on origin/main`); return 5; }
+  const registered = (w) => (tryRun('git', ['worktree', 'list', '--porcelain']) ?? '').split('\n').some((l) => l.startsWith('worktree ') && sameDir(l.slice(9), w));
+  if (worktree && registered(worktree)) {
+    const dirty = tryRun('git', ['-C', worktree, 'status', '--porcelain']);
+    if (dirty === null) { err(`refusing: cannot read the state of ${worktree}`); return 5; }
+    if (dirty.trim()) { err(`refusing: ${worktree} is not clean:\n${dirty.trim()}`); return 5; }
+  }
   const mergeSha = (n) => (tryRun('git', ['log', 'origin/main', '--merges', '--format=%H', '--grep', `pull request #${n} `, '-1']) ?? '').trim();
   json(run('amalit', ['team', 'task', 'mine', '--json'])); // a failed read here stops the run before anything else
   // A PR's tasks under every name the repository has had (hadron-internal#147, #4534: refs recorded before a rename keep
@@ -119,7 +188,10 @@ export function closeOutTrain(run, {
 
   // ---- stable API before any write: four good reads in a row, ten seconds apart, for at most ten minutes ----
   const stable = () => { for (let ok = 0, i = 0; i < 60; i++) { if (tryRun('amalit', ['team', 'task', 'get', info[0].handle, '--json']) !== null) ok += 1; else ok = 0; if (ok >= 4) return; sleep(10000); } throw new Error('API not stable after 10 minutes'); };
-  if (apply) stable();
+  if (apply) {
+    stable();
+    fs.write(statePath, JSON.stringify(state, null, 1)); // the checkpoint must be writable before the first remote write
+  }
 
   // ---- seats at the merged head, from the build task (the one whose handle is an ancestor of the merge task) ----
   const seatsOf = (i) => {
@@ -136,16 +208,22 @@ export function closeOutTrain(run, {
     act(`pr-comment-${i.n}`, `comment on #${i.n}`, () => run('gh', ['pr', 'comment', String(i.n), '-R', repo, '--body', prBody(i)]),
       () => bodies(i.n).includes(`batch head ${head}`));
     for (const c of i.closes) {
+      const st = tryRun('gh', ['issue', 'view', String(c), '-R', repo, '--json', 'state', '-q', '.state'])?.trim();
+      if (st !== 'CLOSED' && !done(`evidence-${c}`)) { log(`UNRESOLVED evidence-${c}: issue #${c} reads ${st ?? 'unreadable'}, not CLOSED; no closure claimed (close it by hand with evidence)`); continue; }
       act(`evidence-${c}`, `evidence comment on issue #${c} (closed by #${i.n})`,
         () => run('gh', ['issue', 'comment', String(c), '-R', repo, '--body', `Closed by ${name}#${i.n}, landed on main in merge ${i.ms.slice(0, 10)} (${train}, batch head ${short}, full suite PASS). Seats at the landed head: ${seatsOf(i)}. Known limits: ${i.limits}\n\n${sig}`]),
         () => bodies(c).includes(`merge ${i.ms.slice(0, 10)}`));
+    }
+    if (i.task.status === 'FINISHED' && i.task.result?.outcome !== 'delivered' && !done(`finish-${i.n}`)) {
+      log(`UNRESOLVED finish-${i.n}: ${i.handle} is FINISHED with outcome ${i.task.result?.outcome ?? 'unreadable'}, not delivered; left for you`);
+      continue;
     }
     act(`finish-${i.n}`, `finish ${i.handle} delivered`, () => {
       const cur = json(run('amalit', ['team', 'task', 'get', i.handle, '--json']));
       if (cur.status === 'FINISHED') return; // re-read at the moment of acting (a retry after a 503 may find it applied)
       if (cur.status === 'PENDING') run('amalit', ['team', 'task', 'start', cur.id]);
       run('amalit', ['team', 'task', 'finish', cur.id, '--outcome', 'delivered', '--summary', `${name}#${i.n} landed on main, merge ${i.ms.slice(0, 10)} (${train})`, '--evidence', `https://github.com/${repo}/commit/${i.ms}`, '--worked-from', RUNTASK]);
-    }, () => i.task.status === 'FINISHED');
+    }, () => i.task.status === 'FINISHED' && i.task.result?.outcome === 'delivered');
   }
 
   // ---- (5) QA task, (6) chat line, (7) cleanup ----
@@ -157,12 +235,16 @@ export function closeOutTrain(run, {
   act('chat-line', 'post the train chat line', () => {
     run('amalit', ['team', 'chat', 'post', `${train}: ${prs.map((x) => '#' + x).join(' ')} pushed at ${short}, suite green, ${minutes} min${dropped.length ? '; dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(' ') : '; none dropped'}.`]);
   });
-  if (worktree) act('worktree', `remove ${worktree}`, () => { tryRun('git', ['worktree', 'remove', '--force', worktree]); tryRun('git', ['worktree', 'prune']); });
+  // Never forced, and a failed removal throws: the step is not recorded and train.json is not marked done (#6498 P1 1).
+  if (worktree) act('worktree', `remove ${worktree}`, () => { run('git', ['worktree', 'remove', worktree]); tryRun('git', ['worktree', 'prune']); },
+    () => !registered(worktree));
   act('state', 'set train.json status done', () => {
-    const p = `${home}/state/train.json`; const t = fs.exists(p) ? JSON.parse(fs.read(p)) : {};
-    t.status = 'done'; fs.write(p, JSON.stringify(t, null, 1));
+    // Re-read at the moment of writing: another train may have become the active one since the checks above.
+    const cur = fs.exists(trainPath) ? JSON.parse(fs.read(trainPath)) : null;
+    if (!cur || cur.train !== train) throw new Error(`${trainPath} now holds train ${cur?.train ?? 'none'}, not ${train}: not marked done`);
+    cur.status = 'done'; fs.write(trainPath, JSON.stringify(cur, null, 1));
   });
-  log(apply ? 'close-out done; still by hand: dropped PRs, Refs-only issues, the QA outcome.' : 'dry run: nothing written. Add --apply.');
+  log(apply ? 'close-out done; still by hand: dropped PRs, Refs-only issues, the QA outcome.' : 'dry run: nothing written (git fetch refreshed origin/main). Add --apply.');
   return 0;
 }
 
