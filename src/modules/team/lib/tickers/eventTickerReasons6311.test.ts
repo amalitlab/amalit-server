@@ -267,3 +267,23 @@ describe('who sees the wake (cor:agt:050:21, :080:23)', () => {
     expect(eventWakes(platform, liam.id).map((r) => r.eventId)).toEqual([ev.id]);
   });
 });
+
+describe('#6577 the dueWakes resolver projects both a REJECTED and a subscribed EVENT reason', () => {
+  it('carries rejectionCode and eventType through one response, each only on its own reason', async () => {
+    await subscribed(['task:finished'], { worker: liam });
+    const rejectedTask = await mkTask({ status: 'backlog' });
+    const rejection = await mkEvent(rejectedTask.id, 'task.rejected', { actorUserId: manager.id, payload: { code: 'refused' } });
+    await db.workerDeliveryTaskEvent.create({ data: { workerId: liam.id, eventId: rejection.id, chainIndex: 0 } });
+    const finishedTask = await mkTask({ title: 'Finished #43' });
+    const finished = await mkEvent(finishedTask.id, 'task.finished');
+
+    const page = await (resolvers.Query as any).dueWakes({}, { appRef: app.id }, ctx(manager.id));
+    const tasks = (page.wakes.find((w: any) => w.worker.id === liam.id)?.reasons ?? []).filter((r: any) => r.kind === 'TASK').map((r: any) => r.task);
+    const rejectedReason = tasks.find((t: any) => t.event === 'REJECTED');
+    const eventReason = tasks.find((t: any) => t.event === 'EVENT');
+    expect(rejectedReason).toMatchObject({ id: rejectedTask.id, eventId: rejection.id, rejectionCode: 'refused' });
+    expect(eventReason).toMatchObject({ id: finishedTask.id, eventId: finished.id, eventType: 'task.finished' });
+    expect(rejectedReason).not.toHaveProperty('eventType');
+    expect(eventReason).not.toHaveProperty('rejectionCode');
+  });
+});

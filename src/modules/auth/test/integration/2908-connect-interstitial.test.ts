@@ -151,10 +151,30 @@ describe('POST /auth/{provider}', () => {
   it('the page sets the binding as an HttpOnly, SameSite=Strict cookie scoped to the route, and a second tab reuses it', async () => {
     const nonce = await mint();
     const first = await fetch(url(nonce), { redirect: 'manual' });
-    const cookie = first.headers.get('set-cookie')!;
-    expect(cookie).toMatch(/^amalit_connect_bind=[0-9a-f]{32}; Path=\/auth\/gmail; Max-Age=120; HttpOnly; SameSite=Strict/);
+    const [cookie, former] = first.headers.getSetCookie();
+    expect(cookie).toMatch(/^amalit_connect_bind=[0-9a-f]{32}; Max-Age=120; Path=\/auth\/gmail; Expires=[^;]+; HttpOnly; SameSite=Strict$/);
+    // The former name is expired with the same flags, so a browser that holds it drops it.
+    expect(former).toMatch(/^hadron_connect_bind=; Path=\/auth\/gmail; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Strict$/);
     const again = await fetch(url(nonce), { redirect: 'manual', headers: { cookie: cookie.split(';')[0] } });
     expect(fieldOf(await again.text(), 'token')).toBe(fieldOf(await first.text(), 'token'));
+  });
+
+  it('a browser that holds only the former binding cookie (a page opened before the rename) is served and confirms with it (#4534)', async () => {
+    const nonce = await mint();
+    const first = await fetch(url(nonce), { redirect: 'manual' });
+    const binding = /amalit_connect_bind=([0-9a-f]{32})/.exec(first.headers.get('set-cookie') ?? '')![1]!;
+    const former = `hadron_connect_bind=${binding}`;
+    // A second tab reuses the former cookie's binding, so the first page's token keeps working...
+    const again = await fetch(url(nonce), { redirect: 'manual', headers: { cookie: former } });
+    const token = fieldOf(await again.text(), 'token');
+    expect(token).toBe(connectInterstitialToken('gmail', nonce, binding));
+    // ...and the confirming POST that carries only the former name is accepted.
+    const res = await fetch(`${baseUrl}/auth/gmail`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: former },
+      body: new URLSearchParams({ nonce, token }),
+    });
+    expect(res.status).toBe(302);
   });
 
   it('a token for one nonce, or one provider, fails for another', async () => {
