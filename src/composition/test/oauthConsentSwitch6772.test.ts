@@ -405,6 +405,8 @@ describe('#6772 switch account on the OAuth consent page', () => {
 
   describe('#7540 deferred pins', () => {
     const LOOPBACK = 'http://127.0.0.1:8765/callback';
+    // A spy outlives its test otherwise, and the next spyOn returns it with the earlier calls still counted.
+    afterEach(() => { vi.restoreAllMocks(); });
     const faultOnClientRead = () =>
       vi.spyOn(db.oAuthClient, 'findUnique').mockRejectedValueOnce(new Error('simulated database failure (7540)'));
 
