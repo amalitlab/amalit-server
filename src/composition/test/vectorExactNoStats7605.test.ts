@@ -19,6 +19,8 @@ const N = 1300;
 const BOUND = 20_000;
 /** The unplanned statement must read this many times what the planned one does (206,404 against 4,012 is 51x; 15,647 on a CI runner is about 4x). */
 const PREMISE_RATIO = 2;
+/** And at least this many, so a fixture whose tables shrank to a few pages (both reads near zero) cannot pass on the ratio alone; the fixture's planned read is about 4,000 and the lowest unplanned one seen is 15,647. */
+const PREMISE_MIN = 8_000;
 const qvec = () => { const q = new Array(DIM).fill(0); q[1] = 1; return q; };
 const stub: EmbeddingClient = { provider: 'test', model: 'stub-model', dim: DIM, async embed(texts: string[]) { return texts.map(() => qvec()); } };
 const TABLES = ['nodes', 'node_embeddings'];
@@ -83,7 +85,7 @@ describe('#7605 exact ranking without planner statistics', () => {
       const control = await explain(false);
       const hits = await explain(true);
       expect(control, `the unplanned statement is not the quadratic plan, or the search lost its settings (statistics on nodes / node_embeddings?): unplanned ${control} buffers, planned ${hits}`)
-        .toBeGreaterThan(hits * PREMISE_RATIO);
+        .toBeGreaterThan(Math.max(hits * PREMISE_RATIO, PREMISE_MIN));
       expect(hits).toBeLessThan(BOUND);
     } finally {
       await base.$disconnect();
