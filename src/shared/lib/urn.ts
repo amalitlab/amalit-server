@@ -19,19 +19,35 @@ import { EMITTED_SCHEME, hasCurrentScheme, inEmittedScheme } from './urnScheme.j
 
 export * from '@amalit/urn-lib-js';
 
+/**
+ * The library's `CANONICAL_SCHEME` is `ama`, the scheme it writes. Through this door it is the scheme the server writes, so
+ * a URN built from it is written under `hrn:` like every other URN the door hands out. Name schemes through `urnScheme.ts`.
+ */
+export const CANONICAL_SCHEME: string = EMITTED_SCHEME;
+
 /** The wrappers defined here, for the door test. */
 export const WRAPPED = new Set<unknown>();
 
+/** The scheme the library writes, where it starts a word: at the start, or after a space, a quote or a bracket. */
+const LIBRARY_SCHEME_IN_TEXT = new RegExp(`(?<=^|[\\s"'\`(\\[])${lib.CANONICAL_SCHEME}:`, 'g');
+
 /**
  * `text` with each scheme the library wrote changed to the one the server writes, except inside a value the caller sent
- * (`echoed`), which the message quotes as it was given.
+ * (`echoed`), which the library's messages quote (`URN "…"`) as it was given. Only the scheme at the start of a word is
+ * the library's, so a root or slug that ends in it (`obama:`) is never touched. Only a value that holds the scheme
+ * protects anything, and only where it stands whole between quotes, so a short one (`a`, `ama`, `ama:`) cannot hide the
+ * library's own text.
  */
 function inEmittedText(text: string, echoed: readonly unknown[]): string {
-  const kept = [...new Set(echoed.filter((v): v is string => typeof v === 'string' && v !== ''))].sort((a, b) => b.length - a.length);
-  const rewrite = (part: string) => part.split(`${lib.CANONICAL_SCHEME}:`).join(`${EMITTED_SCHEME}:`);
-  const pieces = (part: string, i: number): string =>
-    i === kept.length ? rewrite(part) : part.split(kept[i]!).map((p) => pieces(p, i + 1)).join(kept[i]!);
-  return pieces(text, 0);
+  const scheme = `${lib.CANONICAL_SCHEME}:`;
+  const protectedRanges: Array<[number, number]> = [];
+  for (const value of new Set(echoed)) {
+    if (typeof value !== 'string' || !value.includes(scheme)) continue;
+    const quoted = `"${value}"`;
+    for (let at = text.indexOf(quoted); at !== -1; at = text.indexOf(quoted, at + 1)) protectedRanges.push([at + 1, at + quoted.length - 1]);
+  }
+  return text.replace(LIBRARY_SCHEME_IN_TEXT, (match, at: number) =>
+    protectedRanges.some(([from, to]) => at >= from && at < to) ? match : `${EMITTED_SCHEME}:`);
 }
 
 /**
