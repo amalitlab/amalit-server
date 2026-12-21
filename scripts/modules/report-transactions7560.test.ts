@@ -65,7 +65,12 @@ describe('#7560 a marker never evicts a real client path', () => {
 });
 
 describe('#7560 the other branches of the eviction at the bound', () => {
-  it('a real path longer than every real path held, with no marker held, is not admitted', () => {
+  it('a marker shorter than a held real path is displaced by a shorter real path, not the real path (red on main: the old rule evicts the longest, `d.e`)', () => {
+    const inv = runCli(`const other = { y: 1 }; const o = { ${wide(126)}, d: { e: tx }, m: other.y, r: tx }; await o.d.e.user.create({ data: {} });`);
+    expect(inv.roots[0].writes).toEqual(['User']);
+    expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'm!' })]);
+  });
+  it('branch coverage, not a regression pin: a real path longer than every real path held, with no marker held, is not admitted', () => {
     const inv = runCli(`const o = { ${wide(128)}, z: { a: tx } };`);
     expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'z.a' })]);
   });
