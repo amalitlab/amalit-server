@@ -536,10 +536,15 @@ describe('#6866 the check counts table access across modules', () => {
     expect(of('db.node.update!({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
     expect(of('(db.node.update)({});')).toEqual({ reads: [], writes: ['Node'], rawSql: false });
     expect(of('(db.user.findMany as any)({}); ((db.app.create)!)({});')).toEqual({ reads: ['User'], writes: ['App'], rawSql: false });
+    expect(of('(db.node.update satisfies unknown)({}); (<any>db.user.findMany)({});')).toEqual({ reads: ['User'], writes: ['Node'], rawSql: false });
     // the raw-SQL methods are read the same way
     expect(of('(db.$queryRaw)`select 1`; db.$executeRaw!`select 1`;')).toEqual({ reads: [], writes: [], rawSql: true });
-    // still not a client call: another method, a model the schema does not hold, a string key
-    expect(of("db.node.findManyish!(); (db.widget.findMany)(); (db.node['update'])({});")).toEqual({ reads: [], writes: [], rawSql: false });
+    // still not a client call: another method, a model the schema does not hold
+    expect(of('db.node.findManyish!(); (db.widget.findMany)();')).toEqual({ reads: [], writes: [], rawSql: false });
+    // KNOWN LIMITS (#7620): both of these do call the method, and the checker does not read them, so neither is counted.
+    // It reads only `<client>.<model>.<method>(...)`: not a method named by a key, not one invoked through `.call`.
+    expect(of("(db.node['update'])({});")).toEqual({ reads: [], writes: [], rawSql: false });
+    expect(of('db.node.update.call(db.node, {});')).toEqual({ reads: [], writes: [], rawSql: false });
   });
 
   it('refuses a model listed twice in the owners list, as it refuses a missing row', () => {

@@ -10,17 +10,21 @@ import type { PendingContinuation } from '../auth/pendingEmailSignIn.js';
 
 /** One res.cookie call, whole: the options Express would turn into the Set-Cookie flags (httpOnly, sameSite, secure, path, maxAge). */
 export interface RecordedCookie { name: string; value: string; opts: Record<string, unknown> }
-/** `cookie` / `maxAgeMs` stay as the last-call shortcuts the existing tests read (each res.cookie call overwrites them; the flow sets one cookie); `cookies` is every call, in order. */
-export interface BegunPending { begun: boolean; cookie?: string; maxAgeMs?: number; location?: string; cookies: RecordedCookie[] }
+/** `cookie` / `maxAgeMs` stay as the last-call shortcuts the existing tests read (each res.cookie call overwrites them; the flow sets one cookie); `cookies` is every call, in order. `cleared` is every res.clearCookie call, in order (#4534: the cookie's former name). */
+export interface BegunPending {
+  begun: boolean; cookie?: string; maxAgeMs?: number; location?: string; cookies: RecordedCookie[];
+  cleared: Array<{ name: string; opts: Record<string, unknown> }>;
+}
 
 /** `secure` is the request's own flag (`req.secure`); the cookie's Secure flag follows it outside production. */
 export async function beginPending(userId: string, continuation: PendingContinuation, opts: { secure?: boolean } = {}): Promise<BegunPending> {
-  const out: BegunPending = { begun: false, cookies: [] };
+  const out: BegunPending = { begun: false, cookies: [], cleared: [] };
   const res = {
     cookie: (name: string, value: string, o: { maxAge?: number }) => {
       out.cookies.push({ name, value, opts: { ...o } });
       out.cookie = `${name}=${value}`; out.maxAgeMs = o.maxAge; return res;
     },
+    clearCookie: (name: string, o: Record<string, unknown>) => { out.cleared.push({ name, opts: { ...o } }); return res; },
     redirect: (location: string) => { out.location = location; },
   } as unknown as Response;
   out.begun = await beginPasskeySignIn({ secure: opts.secure ?? false } as unknown as Request, res, { userId, continuation });
