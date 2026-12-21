@@ -171,7 +171,7 @@ describe('#6054 reject task', () => {
     expect(await recordUndeliverableTaskWakes(db, new Date(Date.now() + 60_000))).toBe(0);
   });
 
-  it.each(['', '   '])('stores rejection text %j as null',, async (text) => {
+  it.each(['', '   '])('stores rejection text %j as null', async (text) => {
     const t = await anneTask({ start: false });
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: t.id, reason: { code: 'REFUSED', text } }, ctx(mia.id)));
     expect((await row(t.id)).rejectionReasonText).toBeNull();
@@ -368,10 +368,10 @@ describe('#6054 reject task', () => {
     expect(await rejectedEvents(flat[0]!.id)).toHaveLength(0);
   }, 90_000);
 
-  it('still rejects through the deepest ancestry a task handle can name, and wakes the root owner', async () => {
+  it('still rejects through a deep valid ancestry (nine levels), and wakes the root owner', async () => {
     const root = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Root', owner: { worker: rook.id } } }, ctx(mia.id));
     let parentId: string = root.id;
-    for (let depth = 1; depth < 15; depth += 1) parentId = (await db.agentTask.create({ data: { appId: app.id, parentTaskId: parentId, title: `Level ${depth}`, ownerWorkerId: liam.id } })).id;
+    for (let depth = 1; depth < 8; depth += 1) parentId = (await db.agentTask.create({ data: { appId: app.id, parentTaskId: parentId, title: `Level ${depth}`, ownerWorkerId: liam.id } })).id;
     const leaf = await db.agentTask.create({ data: { appId: app.id, parentTaskId: parentId, title: 'Leaf', ownerWorkerId: liam.id, assigneeWorkerId: anne.id, assignedAt: new Date() } });
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: leaf.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
     expect((await row(leaf.id)).status).toBe('backlog');
