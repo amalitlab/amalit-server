@@ -82,7 +82,11 @@ describe('#6618 App.teamDarkWindowSeconds', () => {
     const fields = ((r as any).body.singleResult.data.__type.fields as { name: string; description: string | null }[]);
     const d = fields.find((f) => f.name === 'teamDarkWindowSeconds')?.description ?? '';
     expect(d).toMatch(/plain member/);
+    // One clause per reader that gets null (appViewIsMemberOnly): each is pinned, so deleting one fails here.
+    expect(d).toMatch(/user-owned App/);
+    expect(d).toMatch(/organization's App/);
     expect(d).toMatch(/outside/i);
+    expect(d).toMatch(/platform admin/i);
     expect(d).toMatch(/null/);
     expect(d).toMatch(/withheld/);
     expect(d).toContain('MEMBER_WITHHELD_APP_COLUMNS');
