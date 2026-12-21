@@ -10297,9 +10297,12 @@ const restTypeDefs = `#graphql
     """
     #1449 — renumber a spec: move it and its subtree from fromLoc to toLoc
     without creating ordinary node aliases, then rewrite every node
-    URN in the corpus that cites the moved specs, each as a normal edit. Bare
-    text citations (labels, names) are reported in textCitations, not
-    rewritten. dryRun returns the plan and writes nothing. The move is atomic;
+    URN in the corpus that cites the moved specs, each as a normal edit.
+    #1618 — the target of a bare wikilink ([[loc]] or [[loc|label]], outside
+    code spans and fences) into the moved subtree is rewritten too, keeping the
+    bare form and the label (hrn:node:hadronmemory.com:specs:cor:spc:020:05).
+    Other bare text citations (labels, names) are reported in textCitations,
+    not rewritten. dryRun returns the plan and writes nothing. The move is atomic;
     each rewrite is a separate guarded edit, and one that fails is reported
     FAILED without undoing the move.
     """
