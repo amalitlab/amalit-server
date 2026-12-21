@@ -357,3 +357,47 @@ test('#7495 review 2: a bracket that is plain text does not count as an open flo
   refuses('    a: foo{\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
   refuses('    a: foo[\n    b: first\n      "x\n    <<: *off\n    c: second\n      y"', /merge key/);
 });
+
+// #7554: an opener that follows a quoted key with no space (`{"a":[1]`, JSON style) is still an opener, a closer that
+// matches no opener is text (`{a:[1]}`), and a colon inside a tag (`- !local:tag |`) is not a key.
+// Each fixture below puts a quote with a `#` in it after a line the tokenizer must still know is inside a flow collection
+// (or, for the block scalars, after a body it must still know is text): if the depth or the column is wrong, the quote is
+// not read as a string, its `#` hides the rest of the line, and a `<<: *off` after it passes.
+test('#7554 gap 1: an unspaced `[` or `{` after a quoted key keeps the flow depth, so the `]` does not close the outer level', () => {
+  refuses('    inline: {\n      "a":[1],\n      b: x,\n        "y # z": 2, <<: *off }', /merge key/);
+  refuses('    inline: {\n      "a":{"c":1},\n      b: x,\n        "y # z": 2, <<: *off }', /merge key/);
+  refuses('    inline: [\n      "a":[1],\n      b: x,\n        "y # z", *off ]', /alias/);
+  accepts('    inline: {\n      "a":[1],\n      b: x,\n        "y # z": 2 }');
+  accepts('    inline: {"a":[1],"b":{"c":"d"}}');
+});
+
+test('#7554 gap 1: a quote right after a quoted key\'s colon is a string, so its # hides nothing', () => {
+  refuses('    inline: {"a":"x # y", <<: *off}', /merge key/);
+  refuses("    inline: {'a':'x # y', <<: *off}", /merge key/);
+  accepts('    inline: {"a":"x # y"}');
+  accepts("    inline: {'a':'x # y', b: 1}");
+});
+
+test('#7554 gap 1: a closer that matches no opener is text, so `{a:[1]}` closes only at its `}`', () => {
+  // `a:[1]`: after a plain key the `[` is text, and so is its `]`; it must not lower the depth of the `{` around it.
+  refuses('    inline: {a:[1],\n      b: x,\n        "y # z": 2, <<: *off }', /merge key/);
+  refuses('    inline: {a: x],\n      b: y,\n        "y # z": 2, <<: *off }', /merge key/);
+  accepts('    inline: {a:[1],\n      b: x,\n        "y # z": 2 }');
+});
+
+test('#7554 gap 1: an unspaced colon opens nothing outside a flow collection', () => {
+  // Block context: `"a":[1]` is not a quoted key with a flow value, so nothing is a flow collection and the quote below is
+  // still plain-scalar text.
+  accepts('    a: x\n      "q:[1]\n    b: y"');
+  accepts('    "k":[1\n    b: y');
+});
+
+test('#7554 gap 2: a colon inside a tag is not the key of a sequence item with a block scalar', () => {
+  // `- !local:tag |`: the block scalar's parent is the dash, so a body indented past the dash (even to the tag's column) is text.
+  accepts('    list:\n      - !local:tag |\n        <<: *off\n      - x');
+  refuses('    list:\n      - !local:tag |\n          text\n      - *off', /alias/);
+  refuses('    list:\n      - !local:tag |\n        "\n    <<: *off\n    other:\n      - |\n        "', /merge key/);
+  // A real key keeps the key's column, tagged or not.
+  refuses('    list:\n      - k: !local:tag |\n          text\n        <<: *off', /merge key/);
+  accepts('    list:\n      - k: !local:tag |\n          <<: *off\n        z: 1');
+});
