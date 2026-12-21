@@ -10,6 +10,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import * as reference from '../../test/bodyEndReference.js';
 import { BODY_END_MAX_CHARS, lintSpec } from '../specLint.js';
+import { stepFence } from './fences.js';
 import { charsReadForTests, resetCharsReadForTests } from './lookups.js';
 import * as pass from './unterminatedHtml.js';
 
@@ -30,6 +31,21 @@ describe('what the lookups read grows with the body', () => {
     const first = read(filled(unit, SIZES[0]!, head, tail));
     expect(first).toBeGreaterThan(0);
     for (const size of SIZES.slice(1)) expect(read(filled(unit, size, head, tail)) / first).toBeLessThan((size / SIZES[0]!) * 1.1);
+  }, 60_000);
+
+  it('quotes that deepen line by line', () => {
+    // Every line is inside the quotes of all lines above it. Twice the lines are four times the characters.
+    const deepening = (lines: number): string => Array.from({ length: lines }, (_, k) => `${'> '.repeat(k + 1)}<script></script>\n`).join('');
+    const [small, large] = [deepening(100), deepening(400)];
+    expect(read(large) / read(small)).toBeLessThan((large.length / small.length) * 1.1);
+  });
+
+  it('a long run that closes no fence', () => {
+    // A pattern's steps cannot be counted, so this one is on the clock: a pattern that gives the run back takes over ten seconds here.
+    const line = `${'~'.repeat(100_000)}x`;
+    const start = performance.now();
+    expect(stepFence(line, { ch: '~', len: 3 }, 'marked')).toEqual({ open: { ch: '~', len: 3 }, fenceLine: false });
+    expect(performance.now() - start).toBeLessThan(2_000);
   }, 60_000);
 });
 
@@ -66,6 +82,8 @@ describe('the output is the one the pass gave before', () => {
     expect(bodies.length).toBeGreaterThan(2000);
     bodies.forEach(same);
   }, 60_000);
+
+  it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { same(body); });
 
   it.each([1, 2, 3, 4])('for a generated corpus, seed %i', (seed) => {
     const next = corpus(seed, bodies);
@@ -123,7 +141,7 @@ function corpus(seed: number, pins: readonly string[]): () => string {
 }
 const FRAGMENTS = [
   '<a', '<b>', '</b>', '</', '<!--', '-->', '<![CDATA[', ']]>', '<?', '?>', '<?>', '<!x', '<!x ', '<!x>', '<!-->', '<!>', '<!', '<![', '>', "'", '"',
-  '=', '="', "='", ' ', '  ', '    ', '\t', 'x', 'a b', '<script>', '</script>', '</script ', '</script >', '<textarea>', '</textarea>', '</textarea',
+  '=', '="', "='", ' ', '  ', '    ', '\t', '\f', 'x', 'a b', '<script>', '</script>', '</script ', '</script >', '<textarea>', '</textarea>', '</textarea',
   '<pre>', '</pre>', '<pre', '</pre >', '<title>', '</title>', '<style>', '</style>', '<style ', '<style\n', '<xmp>', '</xmp>', '<template>',
   '</template>', '<plaintext>', '<div>', '</div>', '<div/', '<div/x', '<div\t', '<div ', '<p>', '<span x>', '\n', '\n', '\n', '\n\n', '\r\n',
   '\r\n\r\n', '\r', '\n> ', '\n> > ', '\n>', '\n- ', '\n1. ', '\n2) ', '\n-', '\n  ', '\n   ', '\n    ', '\n# h', '\n===\n', '\n---\n', '\n***\n', '`',

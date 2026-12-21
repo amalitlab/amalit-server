@@ -32,6 +32,9 @@ export class Lookups {
 
   constructor(readonly text: string) {}
 
+  /** Test seam: a walk over the text that keeps its own answer says here how many characters it read. */
+  walked(characters: number): void { charsRead += characters; }
+
   /** `text.indexOf(needle, from)`. `use` keeps callers that look from positions far apart from dropping each other's answer. */
   index(needle: string, from: number, use = ''): number {
     const key = use + needle;

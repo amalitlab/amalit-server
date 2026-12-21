@@ -1182,6 +1182,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       if (known.to >= n) { known.done = true; break; }
       const nl = text.indexOf('\n', known.to + 1);
       const end = nl === -1 ? n : nl;
+      look.walked(end - known.to);
       const content = contentInside(text.slice(known.to + 1, end), lineContainers);
       if (content === null || (blank && content.trim() === '')) known.done = true;
       else known.to = end;
