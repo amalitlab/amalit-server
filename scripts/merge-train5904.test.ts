@@ -570,7 +570,7 @@ if [ "$1" = vitest ]; then
     shift
   done
   printf '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"%s/a.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"a"}]}]}' "$PWD" > "$report"
-  printf '{"version":1,"unhandledErrors":0}' > "$HADRON_TRAIN_UNHANDLED_FILE"
+  printf '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"
 fi
 exit 0
 `, { mode: 0o755 });

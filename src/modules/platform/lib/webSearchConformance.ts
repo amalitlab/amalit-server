@@ -120,7 +120,7 @@ export interface WebSearchConformanceReport {
 }
 
 export interface RunWebSearchConformanceOptions {
-  /** Tool base URL, e.g. http://hadrontool-websearch:8080. */
+  /** Tool base URL, e.g. http://amatool-websearch:8080. */
   baseUrl: string;
   /** Internal-plane bearer token, sent when set. */
   token?: string;
