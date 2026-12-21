@@ -1,0 +1,99 @@
+/**
+ * #7824 — GraphQL `createNode` over a tombstone judges write access again after the tombstone's row lock.
+ *
+ * The write waits on the tombstone row (another connection holds it `FOR UPDATE`). The caller's org membership is
+ * revoked during that wait; once the row is released the write must be refused and the row left unchanged. Before the
+ * fix the only access check ran before the wait, so the write committed. A caller who keeps access still revives the
+ * tombstone (the control).
+ */
+import { setImmediate } from 'node:timers/promises';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+let orgId: string;
+let userId: string;
+let memoryId: string;
+
+// No platform role: the org membership is the caller's only write authority, so revoking it must refuse.
+const gqlCtx = (): Context => ({ db, roles: [], userId, clientId: `user:${userId}` } as unknown as Context);
+
+/** A transaction that locks node rows `FOR UPDATE` and holds them until released. */
+function holdNodeRows(ids: string[]) {
+  let release!: () => void;
+  let held!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const ready = new Promise<void>((r) => { held = r; });
+  const self = { pid: 0 };
+  const done = db.$transaction(async (tx) => {
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    self.pid = pid;
+    for (const id of [...ids].sort()) await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
+    held();
+    await gate;
+  }, { timeout: 60_000 });
+  return { ready, release, done, self };
+}
+
+/** Waits until some backend is blocked by the holder's backend on a row lock. */
+async function waitingOnHolder(holderPid: number, ms = 8000): Promise<boolean> {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    const rows = await db.$queryRaw<Array<{ pid: number }>>`
+      SELECT l.pid FROM pg_locks l WHERE NOT l.granted AND l.locktype IN ('transactionid', 'tuple')
+        AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
+    if (rows.length) return true;
+    await setImmediate();
+  }
+  return false;
+}
+
+const outcome = (p: Promise<unknown>) => p.then(
+  () => 'ok',
+  (e) => `ERR:${(e as { extensions?: { code?: string } })?.extensions?.code ?? ''}:${String((e as Error)?.message).slice(0, 160)}`,
+);
+
+async function createOverTombstone(loc: string, revoke: boolean) {
+  const t = await db.node.create({
+    data: { id: generateId(), memoryId, loc, name: loc, content: 'old', nodeType: 'note', deletedAt: new Date() } as never,
+  });
+  const h = holdNodeRows([t.id]);
+  await h.ready;
+  const writer = outcome(resolvers.Mutation.createNode({}, { input: { memoryRef: memoryId, loc, name: loc, content: 'late' } as never }, gqlCtx()));
+  try {
+    expect(await waitingOnHolder(h.self.pid)).toBe(true);
+    if (revoke) await db.orgMember.updateMany({ where: { organizationId: orgId, userId }, data: { deletedAt: new Date() } });
+  } finally {
+    h.release();
+    await h.done;
+  }
+  return { answer: await writer, row: await db.node.findUniqueOrThrow({ where: { id: t.id } }) };
+}
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+beforeEach(async () => {
+  await cleanDb(db);
+  const org = await db.organization.create({ data: { id: generateId(), name: 'revoke-7824', urn: 'revoke7824.example' } });
+  orgId = org.id;
+  userId = (await db.user.create({ data: { handle: 'revoke7824', email: 'revoke7824@example.test' } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'ADMIN' } });
+  memoryId = (await db.memory.create({
+    data: { id: generateId(), organizationId: orgId, urn: 'revoke7824.example:mem', name: 'mem', class: 'knowledge' },
+  })).id;
+});
+
+describe('GraphQL createNode over a tombstone: access revoked during the row wait (#7824)', () => {
+  it('refuses the write and leaves the tombstone unchanged', async () => {
+    const { answer, row } = await createOverTombstone('tomb', true);
+    expect(answer).toMatch(/^ERR:/);
+    expect(row).toMatchObject({ content: 'old', deletedAt: expect.any(Date) });
+  });
+
+  it('control: a writer who keeps access revives the tombstone after the wait', async () => {
+    const { answer, row } = await createOverTombstone('tomb2', false);
+    expect(answer).toBe('ok');
+    expect(row).toMatchObject({ content: 'late', deletedAt: null });
+  });
+});

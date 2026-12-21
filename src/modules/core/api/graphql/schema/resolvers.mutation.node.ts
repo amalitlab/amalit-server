@@ -1809,6 +1809,10 @@ async function writeNodeCoreRaw(
             // validate before reconciliation/snapshot/revival side effects.
             if (authoritative) {
               await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${authoritative.id} FOR UPDATE`;
+              // #7824: the row wait can be long, and a membership revoked during it must still refuse. The check in
+              // assertMemoryWriteStateStable above ran before this wait, so judge write access again on the
+              // transaction's own view, without the request caches.
+              await authorizeWrite(withoutRequestCaches(ctx, tx));
               authoritative = await tx.node.findUniqueOrThrow({ where: { id: authoritative.id } });
               if (authoritative.loc !== input.loc || authoritative.memoryId !== input.memoryId) {
                 throw movedConflict(authoritative.memoryId, authoritative.loc);
