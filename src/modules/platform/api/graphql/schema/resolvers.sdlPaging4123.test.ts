@@ -7,7 +7,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { effectiveRequestState } from '../../../../core/lib/signing/requests.js';
 import { webPollList } from '../../../lib/runner/tools/webPollTools.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { withInheritedNodeProjection } from './resolvers.inheritedNode.js';
+import { withInheritedNodeProjection } from '../../../../core/api/graphql/schema/resolvers.inheritedNode.js';
 import { withInstallConcealment, INSTALL_CONCEALED } from '../../../../core/api/graphql/schema/installConcealment.js';
 import { listPolls } from '../../../lib/webfetchClient.js';
 vi.mock('../../../lib/webfetchClient.js', () => ({ listPolls: vi.fn(), cancelPoll: vi.fn(), fetchUrl: vi.fn(), httpRequest: vi.fn(), createPoll: vi.fn(), getPoll: vi.fn() }));

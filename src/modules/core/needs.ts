@@ -1471,10 +1471,17 @@ export interface MemoryGitFieldRefusal {
 /** The client a node read holds when it asks about inheritance: the request's, or a reconciled read's transaction. */
 export type InheritanceReader = PrismaClient | Prisma.TransactionClient;
 
-/** An edge of an inherited node, resolved through the child it was read through: the edge, and its other end's identity and name. */
-export interface InheritedEdge {
+/** How much of the node at an inherited edge's other end is read: its identity, its identity and name, or the whole row. */
+export interface InheritedEdgeEnds {
+  identity: Pick<Node, 'id' | 'memoryId' | 'loc' | 'role' | 'deletedAt'>;
+  named: Pick<Node, 'id' | 'memoryId' | 'loc' | 'role' | 'deletedAt' | 'name'>;
+  whole: Node;
+}
+
+/** An edge of an inherited node, resolved through the child it was read through: the edge, and its other end. */
+export interface InheritedEdge<E extends keyof InheritedEdgeEnds = 'named'> {
   edge: Edge;
-  endpoint: Pick<Node, 'id' | 'memoryId' | 'loc' | 'role' | 'deletedAt' | 'name'> & { inheritedFrom?: InheritedFrom };
+  endpoint: InheritedEdgeEnds[E] & { inheritedFrom?: InheritedFrom };
 }
 
 /** What `core`'s node reads ask about inheritance: see "What a memory inherits" above. Every answer only widens a gated read. */
@@ -1488,7 +1495,7 @@ export interface MemoryInheritance {
   /** Is `row`, as read, still the node its child (`from.via`) passes down at its loc? */
   stillInherited(db: InheritanceReader, from: InheritedFrom, row: { id: string; loc: string; role?: string | null }): Promise<boolean>;
   /** An inherited node's edges in one direction, resolved through the child `via`; an end outside the chain shows only when `canReadMemory` admits its memory. */
-  inheritedEdges(
+  inheritedEdges<E extends keyof InheritedEdgeEnds = 'named'>(
     db: Pick<PrismaClient, '$queryRaw' | 'edge' | 'node'>,
     ask: {
       nodeId: string; via: string; direction: 'out' | 'in'; canReadMemory: (memoryId: string) => Promise<boolean>;
@@ -1496,8 +1503,12 @@ export interface MemoryInheritance {
       maxResults?: number;
       /** #2854: apply the projection's concealment before an edge counts toward `maxResults`. */
       concealFrom?: { nodeMemoryId: string };
+      /** #6898: how much of each other end to read; its identity and name when left out. `identity` only under `maxResults`. */
+      ends?: E;
+      /** #6898: throws the caller's own error once more than `maxResults` edges are admitted; the walk's own error when left out. */
+      onLimit?: () => never;
     },
-  ): Promise<InheritedEdge[]>;
+  ): Promise<InheritedEdge<E>[]>;
 }
 
 /** The stated default of `memoryInheritance`: nothing is inherited, so a read sees the requested memories' own nodes. */
