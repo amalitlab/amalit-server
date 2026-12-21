@@ -3799,11 +3799,11 @@ const restTypeDefs = `#graphql
     """
     agents: [Agent!]
     """
-    #3464 (Holger's ruling A, Q1): whether this Agent is usable in this App and, when it is not, why. `Agent.apps` and
-    `apps(filter: {agentRef})` list every install, usable or not; this answers per install. Null when the caller is outside
+    #3464 (Holger's ruling A, Q1): whether this Agent is usable in this App and, when it is not, why. Agent.apps and
+    apps(filter: {agentRef}) list every install, usable or not; this answers per install. Null when the caller is outside
     the audience of those lists, when the Agent is unknown, unreadable or not installed in this App, and for a deleted
     organization's App: all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
-    the Agent read gate is not loosened to serve a reason. `usable` is `reason == null`. The fine reasons are told only to
+    the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
     an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
     member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an App key, an impersonated session and a
     worker-bound session included). It carries no date, grantor or id.

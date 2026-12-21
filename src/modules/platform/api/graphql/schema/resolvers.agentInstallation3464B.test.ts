@@ -159,7 +159,7 @@ describe('who learns which reason (pin 2, R1)', () => {
     const t = tag();
     const foreign = await db.organization.create({ data: { id: generateId(), name: 'fx', urn: `fx-${t}` } });
     const hidden = await db.agent.create({
-      data: { id: generateId(), organizationId: foreign.id, urn: `fx-${t}:hidden`, name: 'hidden', visibility: 'PRIVATE' },
+      data: { id: generateId(), organizationId: foreign.id, urn: `fx-${t}:hidden`, name: 'hidden', visibility: 'PERSONAL' },
     });
     const asLapsedAdmin = ctxOf(lapsedAdmin);
     const cases = await Promise.all([
@@ -191,10 +191,12 @@ describe('the personal App whose owner is no longer eligible (amendment 1 and 2)
     await db.appAgent.create({ data: { appId: mine.id, agentId: orgAgent.id } });
     await db.agentSubscription.create({ data: { userId: owner, agentId: orgAgent.id, activatedAt: new Date() } });
     const viewer = ctxOf(platformAdmin, ['ADMIN']);
-    expect(await ask(ctxOf(owner), mine.id, orgAgent.id)).toEqual(status(null));
+    expect(await ask(viewer, mine.id, orgAgent.id)).toEqual(status(null));
     const before = await Agent.appCount(orgAgent, {}, viewer);
     await db.orgMember.updateMany({ where: { organizationId: home.id, userId: owner }, data: { deletedAt: new Date() } });
-    expect(await ask(ctxOf(owner), mine.id, orgAgent.id)).toEqual(status('OWNER_NOT_ELIGIBLE'));
+    expect(await ask(viewer, mine.id, orgAgent.id)).toEqual(status('OWNER_NOT_ELIGIBLE'));
+    // The owner, no longer a member, no longer reads the Agent: null, the Agent read gate is not loosened to serve a reason (R2).
+    expect(await ask(ctxOf(owner), mine.id, orgAgent.id)).toBeNull();
     expect(await Agent.appCount(orgAgent, {}, viewer)).toBe(before - 1);
     const listed = await Agent.apps(orgAgent, {}, viewer);
     expect(listed.map((a: { id: string }) => a.id)).toContain(mine.id);
@@ -206,7 +208,8 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     const viewer = ctxOf(platformAdmin, ['ADMIN']);
     const listed: Array<{ id: string }> = await Agent.apps(agent, {}, viewer);
     const answers = await Promise.all(listed.map((a) => ask(viewer, a.id, agent.id)));
-    expect(answers.every((s) => s !== null)).toBe(true); // every listed install has a status
+    const unanswered = listed.filter((_, i) => answers[i] === null).map((a) => Object.keys(appIds).find((k) => appIds[k] === a.id));
+    expect(unanswered).toEqual([]); // every listed install has a status
     const usable = answers.filter((s) => s!.usable).length;
     expect(usable).toBe(await Agent.appCount(agent, {}, viewer));
     expect(listed.length).toBeGreaterThan(usable);
@@ -218,17 +221,17 @@ describe('parity with the lists (R2) and cost (R5)', () => {
   measured.$on('query', (e) => statements.push(e.query));
   afterAll(() => measured.$disconnect());
 
-  it('a list of Apps reads the licences in one batch: the statements do not grow with the Apps', async () => {
+  it('a list of Apps reads the licences in one batch: the licence statements do not grow with the Apps', async () => {
     const viewer = { ...ctxOf(platformAdmin, ['ADMIN']), db: measured } as Context;
     const keys = ['usableRow', 'revokedRow', 'unlicensedRow', 'uninstalled', 'usableDerived', 'unlicensedDerived'];
     const run = async (n: number) => {
       statements = [];
       await Promise.all(keys.slice(0, n).map((k) => App.agentInstallation({ id: appIds[k]! }, { agentRef: agent.id }, viewer)));
-      return statements.length;
+      return statements.filter((q) => /agent_org_grants|agent_subscriptions|"organizations"/.test(q)).length;
     };
-    await run(2); // warm the request-independent state
     const two = await run(2);
     const six = await run(6);
-    expect(six).toBeLessThanOrEqual(two + 3);
+    expect(two).toBeGreaterThan(0);
+    expect(six).toBe(two); // the licence reads are one batch, however many Apps ask
   });
 });
