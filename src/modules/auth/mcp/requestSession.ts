@@ -9,6 +9,15 @@ import { projectAuthContext } from '../lib/auth/principalProjection.js';
  */
 export function mcpDelegatedPrincipal(auth: AuthContext): AuthContext {
   const { portalHumanUserId: _portalHumanUserId, ...principal } = projectAuthContext(auth);
+  // hadron-internal#122: a pure App key is handed the binding the MCP gates judge it by (mcpGateSessionBinding), on all
+  // three fields, so the resolver behind a hand-built context, and any rule that reads the request projection, sees the
+  // session `initialize` bound it to when this request names none. Every hand-built context spreads this LAST.
+  if (!auth.userId && auth.appId) {
+    const binding = mcpGateSessionBinding(auth);
+    const sessionId = binding.sessionId ?? undefined;
+    const refused = binding.sessionBindingRefused === true;
+    return { ...principal, sessionId, sessionBindingRefused: refused, requestSession: { sessionId, refused } };
+  }
   return { ...principal, ...mcpRequestSessionContext(auth) };
 }
 
@@ -19,10 +28,19 @@ export function mcpDelegatedPrincipal(auth: AuthContext): AuthContext {
  * this projection neither publishes an actor nor changes credential scope.
  */
 export function mcpRequestSessionContext(auth: AuthContext): Pick<AuthContext, 'sessionId' | 'sessionBindingRefused'> {
+  const request = requestOnlySessionContext(auth);
+  // hadron-internal#122 (cor:aut:020:02): for a principal with no user, a request that names no session keeps the binding
+  // `initialize` gave the connection (bound, or refused), exactly as the MCP gates read it; a request that names one decides
+  // for itself. Every context built from this therefore matches the gates. A floor can only narrow.
+  if (auth.userId || request.sessionId || request.sessionBindingRefused === true) return request;
+  return { sessionId: auth.sessionId, sessionBindingRefused: auth.sessionBindingRefused === true };
+}
+
+function requestOnlySessionContext(auth: AuthContext): Pick<AuthContext, 'sessionId' | 'sessionBindingRefused'> {
   return {
     // User transports retain their initialization binding as an attribution
     // floor. A later header cannot turn that worker into its human manager.
-    // App-key N5 is request-local as before (#1749); it never grants person rights.
+    // App-key N5: this request's own header (#1749), before the floor above; it never grants person rights.
     sessionId: auth.userId
       ? auth.sessionId ?? auth.requestSession?.sessionId
       : auth.requestSession ? auth.requestSession.sessionId : auth.sessionId,

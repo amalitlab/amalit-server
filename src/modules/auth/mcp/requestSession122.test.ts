@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AuthContext } from '../middleware/auth.js';
-import { mcpDelegatedPrincipal, mcpGateSessionBinding } from './requestSession.js';
+import { mcpDelegatedPrincipal, mcpGateSessionBinding, mcpRequestSessionContext } from './requestSession.js';
 
 const key = (fields: Partial<AuthContext>): AuthContext => ({ appId: 'app-1', roles: [], ...fields }) as AuthContext;
 const binding = (p: AuthContext) => ({ sessionId: p.sessionId, refused: p.sessionBindingRefused === true, request: p.requestSession });
@@ -36,6 +36,9 @@ describe('hadron-internal#122: mcpDelegatedPrincipal carries the gate binding of
       const gate = mcpGateSessionBinding(auth);
       const p = mcpDelegatedPrincipal(auth);
       expect([p.sessionId, p.sessionBindingRefused === true]).toEqual([gate.sessionId ?? undefined, gate.sessionBindingRefused === true]);
+      // The request projection every hand-built context and rule spreads reads the same binding (condition 1 of the gate).
+      const req = mcpRequestSessionContext(auth);
+      expect([req.sessionId ?? undefined, req.sessionBindingRefused === true]).toEqual([gate.sessionId ?? undefined, gate.sessionBindingRefused === true]);
     }
   });
 
