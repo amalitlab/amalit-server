@@ -133,7 +133,7 @@ export async function installMemoryAudience(
 
 /** Is the principal a live participant of THIS App (the register's attendee rule)? */
 async function participantAppIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
   app: AppForInstall,
 ): Promise<string[]> {

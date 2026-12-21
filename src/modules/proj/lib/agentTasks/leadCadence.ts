@@ -82,7 +82,7 @@ const COUNTED_TYPES_SQL = Prisma.raw(COUNTED_ASSIGNMENT_EVENT_TYPES.map((t) => `
  * a lead assigned a minute ago or never. main's `groupBy` was served by no index: a sequential scan of the whole table,
  * once per App and once more per lead on every stall pass. Exported for #7161's pins.
  */
-export async function lastCountedAssignments(db: PrismaClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
+export async function lastCountedAssignments(db: DbClient, appId: string, workerIds: string[]): Promise<Map<string, Date>> {
   if (workerIds.length === 0) return new Map();
   const rows = await db.$queryRaw<{ workerId: string; last: Date | null }[]>`
     SELECT w AS "workerId",
@@ -92,7 +92,7 @@ export async function lastCountedAssignments(db: PrismaClient, appId: string, wo
   return new Map(rows.filter((r) => r.last).map((r) => [r.workerId, r.last as Date]));
 }
 
-async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promise<Map<string, Date>> {
+async function firstSessionStarts(db: DbClient, workerIds: string[]): Promise<Map<string, Date>> {
   // #4273: each worker's earliest start from one end of sessions_worker_started_idx, not a read of all its sessions.
   const rows = await db.$queryRaw<{ workerId: string; first: Date | null }[]>`
     SELECT w AS "workerId", (SELECT min(s.started_at) FROM sessions s WHERE s.worker_id = w AND s.deleted_at IS NULL) AS "first"
@@ -101,7 +101,7 @@ async function firstSessionStarts(db: PrismaClient, workerIds: string[]): Promis
 }
 
 /** Record the first pass that saw each worker as a lead. Never updated: `ON CONFLICT DO NOTHING`, so concurrent passes agree. */
-async function observe(db: PrismaClient, appId: string, workerIds: string[], now: Date): Promise<Map<string, Date>> {
+async function observe(db: DbClient, appId: string, workerIds: string[], now: Date): Promise<Map<string, Date>> {
   if (workerIds.length === 0) return new Map();
   await db.$executeRaw`
     INSERT INTO lead_cadence_clocks (worker_id, app_id, observed_at)
@@ -112,7 +112,7 @@ async function observe(db: PrismaClient, appId: string, workerIds: string[], now
 }
 
 /** True only when the App's latest report says external tasks exist; never reported (null) and none (false) are both off. */
-async function externalTasksExist(db: PrismaClient, appId: string): Promise<boolean> {
+async function externalTasksExist(db: DbClient, appId: string): Promise<boolean> {
   const row = await db.app.findUnique({ where: { id: appId }, select: { externalTasksExist: true } });
   return row?.externalTasksExist === true;
 }

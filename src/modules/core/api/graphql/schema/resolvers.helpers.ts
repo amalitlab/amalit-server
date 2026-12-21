@@ -81,7 +81,7 @@ import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
-import { isClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { isClient, type DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -2569,7 +2569,7 @@ export async function requireMemorySharePrincipal(
  * via OrgMember.
  */
 export async function isOrgAdminFor(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   organizationId: string,
 ): Promise<boolean> {

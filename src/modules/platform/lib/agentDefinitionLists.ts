@@ -105,7 +105,7 @@ export const RANKED_TASK_LIST_MAX = 10;
 export type AgentProcessKind = 'STARTS' | 'INVOLVED';
 export type AgentProcessEntry = { node: ListedNode; kind: AgentProcessKind; trigger: string | null };
 
-import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
+import { requireClient, type DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The Agent as the lists need it, after the read gate. */
 type GatedAgent = {
@@ -326,7 +326,7 @@ export async function openAgentTasks(db: Db, auth: AuthContext, agentId: string,
   const agent = await gatedAgent(db, auth, agentId, ref);
   const ctx = await agentContext(db, agent);
   const entries = await tasksOf(db, auth, agent, ctx);
-  return { entries, rank: (phrase: string) => matchAgentTasks(db, auth, agent, ctx, entries, phrase) };
+  return { entries, rank: (phrase: string) => matchAgentTasks(requireClient(db), auth, agent, ctx, entries, phrase) };
 }
 
 /**
@@ -344,7 +344,7 @@ export async function openAgentTasks(db: Db, auth: AuthContext, agentId: string,
  * Never logs the phrase or a task.
  */
 export async function matchAgentTasks(
-  db: Db,
+  db: PrismaClient,
   auth: AuthContext,
   agent: GatedAgent,
   ctx: Awaited<ReturnType<typeof agentContext>>,

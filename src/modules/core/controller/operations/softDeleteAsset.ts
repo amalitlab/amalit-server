@@ -14,13 +14,14 @@ import { logAssetEvent } from '../../lib/asset/audit.js';
 import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';
 import { requireCurrentAssetMemoryWrite } from './assetMemoryWriteGate.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export interface SoftDeleteAssetInput {
   assetId: string;
 }
 
 export type IsAdminFor = (
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   organizationId: string,
 ) => Promise<boolean>;
