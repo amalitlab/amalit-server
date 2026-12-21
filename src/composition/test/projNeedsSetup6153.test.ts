@@ -48,7 +48,7 @@ async function teamFunctions() {
   };
 }
 
-function expectSameMembers(record: object, teamOwn: Record<string, unknown>) {
+function expectSameMembers(record: object, teamOwn: object) {
   expect(Object.isFrozen(record)).toBe(true);
   expect(Object.keys(record).sort()).toEqual(Object.keys(teamOwn).sort());
   for (const [member, own] of Object.entries(teamOwn)) {
