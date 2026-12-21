@@ -119,10 +119,9 @@ function missingGrantText(base: string, license: OrgAgentLicense): string {
     case 'LICENSED':
     case 'SAME_ORG_PROVISIONABLE':
       return base;
-    default: {
-      const unhandled: never = license;
-      throw new Error(`Unhandled licence answer: ${String(unhandled)}`);
-    }
+    default:
+      license satisfies never; // a new variant fails tsc here; at run time the refusal stays a MissingGrantError
+      return base;
   }
 }
 

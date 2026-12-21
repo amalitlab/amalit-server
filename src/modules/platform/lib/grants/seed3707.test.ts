@@ -17,11 +17,11 @@ const seeded = () => db.$queryRawUnsafe<Row[]>(
   `SELECT name, source, parameters, tool, enforcement, issuer_rule, summary_template, xmin::text AS xmin, updated_at
      FROM actions WHERE name IN ('schedule.create', 'webhook.create') ORDER BY name`);
 
-beforeEach(async () => { await cleanDb(db); await dropTestActions(); await db.$executeRawUnsafe(`DELETE FROM actions WHERE name IN ('schedule.create', 'webhook.create', 'bootprompt.source.edit', 'bootprompt.compile.approve', 'secret.reveal', 'secret.use', 'worker.session.restart', 'prod.read', 'memory.read', 'memory.write', 'workers.staff', 'app.members')`); });
+beforeEach(async () => { await cleanDb(db); await dropTestActions(); await db.$executeRawUnsafe(`DELETE FROM actions WHERE name IN ('schedule.create', 'webhook.create', 'bootprompt.source.edit', 'bootprompt.compile.approve', 'secret.reveal', 'secret.use', 'worker.session.restart', 'prod.read', 'act.described', 'memory.read', 'memory.write', 'workers.staff', 'app.members')`); });
 
 describe('#3707: the shipped platform list', () => {
-  it('names exactly the twelve seeded actions, and nothing else (#3823 added the two boot-prompt grants, #5321 memory.read, #5404 memory.write, #6405 prod.read)', () => {
-    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
+  it('names exactly the thirteen seeded actions, and nothing else (#3823 added the two boot-prompt grants, #5321 memory.read, #5404 memory.write, #6405 prod.read, #6406 act.described)', () => {
+    expect(PLATFORM_ACTIONS.map((a) => a.name).sort()).toEqual(['act.described', 'app.members', 'bootprompt.compile.approve', 'bootprompt.source.edit', 'memory.read', 'memory.write', 'prod.read', 'schedule.create', 'secret.reveal', 'secret.use', 'webhook.create', 'worker.session.restart', 'workers.staff']);
   });
 
   it('each declares the ruled terms: entry-node parameter that refuses a wildcard, server-enforced, platform source, no tool', () => {
@@ -40,14 +40,14 @@ describe('#3707: the shipped platform list', () => {
     expect(Object.fromEntries(PLATFORM_ACTIONS.map((a) => [a.name, a.issuerRule]))).toEqual({
       'workers.staff': 'APP_MANAGER', 'app.members': 'APP_MANAGER',
       'schedule.create': 'APP_SCHEDULE_ADMIN', 'webhook.create': 'APP_WEBHOOK_ADMIN',
-      'bootprompt.source.edit': 'APP_MANAGER', 'bootprompt.compile.approve': 'APP_MANAGER', 'secret.reveal': 'SECRET_READ_CLIENT', 'secret.use': 'SECRET_READ_CLIENT', 'worker.session.restart': 'APP_MANAGER', 'memory.read': 'MEMORY_READ_APPROVER', 'memory.write': 'MEMORY_WRITE_APPROVER', 'prod.read': 'APP_MANAGER',
+      'bootprompt.source.edit': 'APP_MANAGER', 'bootprompt.compile.approve': 'APP_MANAGER', 'secret.reveal': 'SECRET_READ_CLIENT', 'secret.use': 'SECRET_READ_CLIENT', 'worker.session.restart': 'APP_MANAGER', 'memory.read': 'MEMORY_READ_APPROVER', 'memory.write': 'MEMORY_WRITE_APPROVER', 'prod.read': 'APP_MANAGER', 'act.described': 'APP_MANAGER',
     });
   });
 });
 
 describe('#3707: the deploy upsert writes both rows, and a second run changes nothing', () => {
   it('a first upsert inserts both rows with the declared terms', async () => {
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 12, updated: 0, unchanged: 0 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 13, updated: 0, unchanged: 0 });
     const rows = await seeded();
     expect(rows.map((r) => r.name)).toEqual(['schedule.create', 'webhook.create']);
     for (const r of rows) {
@@ -61,14 +61,14 @@ describe('#3707: the deploy upsert writes both rows, and a second run changes no
     await upsertPlatformActions(db);
     const first = await seeded();
     await new Promise((r) => setTimeout(r, 25));
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 12 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 0, unchanged: 13 });
     expect(await seeded()).toEqual(first);
   });
 
   it('a drifted row is put back by the next upsert (the list in code is the source)', async () => {
     await upsertPlatformActions(db);
     await db.$executeRawUnsafe(`UPDATE actions SET enforcement = 'RECORDED_ONLY' WHERE name = 'schedule.create'`);
-    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 1, unchanged: 11 });
+    expect(await upsertPlatformActions(db)).toEqual({ inserted: 0, updated: 1, unchanged: 12 });
     expect((await seeded())[0].enforcement).toBe('SERVER');
   });
 });

@@ -68,12 +68,11 @@ function readRatio(env: NodeJS.ProcessEnv): number {
   return value;
 }
 
-/** The settings this process starts telemetry with. Throws, without echoing a value, on a malformed one. */
 /** The exporter settings this server checks; the exporter would honour any other `OTEL_EXPORTER_OTLP_*` unchecked. */
 const CHECKED_EXPORTER_SETTINGS = new Set(['OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS']);
 
 /**
- * #7442 (SECURITY P3-a, BLIND P3): the OTLP exporter also reads per-signal and transport variables
+ * The OTLP exporter also reads per-signal and transport variables
  * (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._HEADERS`, certificates, timeout, compression). None is checked here or
  * documented, and a per-signal endpoint would silently win over the checked one, so any of them refuses boot. The
  * variable is named (an operator's own setting name, never its value).
@@ -86,6 +85,7 @@ function checkNoOtherExporterSettings(env: NodeJS.ProcessEnv): void {
   }
 }
 
+/** The settings this process starts telemetry with. Throws, without echoing a value, on a malformed one. */
 export function readOtelSettings(env: NodeJS.ProcessEnv = process.env): OtelSettings {
   if (readDisabled(env)) return { on: false };
   if (!readEndpoint(env)) return { on: false };

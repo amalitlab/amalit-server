@@ -8,9 +8,9 @@
  * unreadable. Xan's ruling on #1329, 6661007376.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
-import type { TaskReadGate } from '../../core/lib/authoringAttestation.js';
+import type { TaskReadGate } from '../lib/authoringAttestation.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
+import { canReadMemory, EXPLICIT_REF } from './access-control.js';
 
 export function mcpReadsTask(auth: AuthContext): TaskReadGate {
   return (tx, memoryId) => canReadMemory(tx as unknown as PrismaClient, auth, memoryId, EXPLICIT_REF);
