@@ -12,8 +12,8 @@ import { rejectInvalidTasks } from './merge-train-operator-reject-invalid-tasks.
 import * as train from './merge-train.mjs';
 
 describe('hadron-internal#147 merge-train repository names', () => {
-  it('the default repository is amalitlab/hadron-server, in every script that exports one', () => {
-    expect(DEFAULT_REPO).toBe('amalitlab/hadron-server');
+  it('the default repository is amalitlab/amalit-server (#7594), in every script that exports one', () => {
+    expect(DEFAULT_REPO).toBe('amalitlab/amalit-server');
     expect(train.DEFAULT_REPO).toBe(DEFAULT_REPO);
   });
 
