@@ -150,7 +150,7 @@ describe('/auth/github GET — Option-C return_to (FR-007)', () => {
     // No Set-Cookie header (or at least no amalit_token cookie).
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) {
-      expect(setCookie).not.toMatch(/\bhadron_token\b/);
+      expect(setCookie).not.toMatch(/\b(amalit|hadron)_token\b/);
     }
   });
 

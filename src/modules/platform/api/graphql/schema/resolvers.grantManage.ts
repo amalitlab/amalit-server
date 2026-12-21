@@ -24,7 +24,7 @@ import type { Context, ContextBase } from '../../../../core/api/graphql/schema/r
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { loadApp, requireWritable, resolveTaskActor, type TaskApp } from './appAccessGate.js';
-import { inTaskWriteTx } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { inTaskWriteTx } from './taskWriteTx.js';
 import { lockCallerSession, readActInstruction } from './resolvers.instruction.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';

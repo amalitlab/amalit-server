@@ -9,7 +9,7 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { mayReadAppTasks } from './appAccessGate.js';
-import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { readableInstructionMessageApp } from './resolvers.teamChat.js';
 
 /** #3307: reuse the actual task/channel read gates on the transaction's caller, then narrow to this App. */

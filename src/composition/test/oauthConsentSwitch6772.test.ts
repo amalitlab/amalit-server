@@ -473,7 +473,7 @@ describe('#6772 switch account on the OAuth consent page', () => {
       expect(spy).toHaveBeenCalledTimes(1);
       expect(res.status).toBe(500);
       expect(await res.json()).toMatchObject({ error: 'server_error' });
-      expect(res.headers.getSetCookie().filter((c) => c.startsWith('hadron_token='))).toEqual([]);
+      expect(res.headers.getSetCookie().filter((c) => /^(amalit|hadron)_token=/.test(c))).toEqual([]);
       expect(await db.authCode.count()).toBe(0);
     });
 

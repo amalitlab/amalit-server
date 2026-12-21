@@ -3630,9 +3630,13 @@ const restTypeDefs = `#graphql
     sweepMode: SweepMode
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
-    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
-    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
-    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
+    dark-alarm window. null means withheld, not "unset". Three readers get null (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02): a plain member of a user-owned App, that is, a user who reads it without
+    owning it or holding an owner role in it; a platform admin who manages a user-owned App by that role alone, including the
+    one who just set the window through updateApp; and a user who reads an organization's App without reading the
+    organization and holds no owner role in the App (an outside plain member). A plain member reads the same window as
+    TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
@@ -7788,7 +7792,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 
@@ -8825,7 +8829,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null, and it reads null once that account is erased."
+    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -9252,7 +9256,7 @@ const restTypeDefs = `#graphql
     loc: String
     description: String
     isRunnable: Boolean
-    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string is BAD_USER_INPUT."
+    "#721 (hrn:node:hadronmemory.com:specs:cor:dmo:060:03): the edge's type, a free string. Omit it for relation; next is reserved for flow routing, which nothing routes on yet. Trimmed; an empty string, or one over 64 characters (#6933), is BAD_USER_INPUT."
     type: String
   }
 

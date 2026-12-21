@@ -14,10 +14,10 @@
  * entering at any time drops it (the door's own counted row stands for the operation), and the operation's end
  * ({@link settleSigningFieldUse}, from `signingFieldUsePlugin` at `willSendResponse`) writes what is still parked. That row
  * stands for the OPERATION, so it carries NO count (a field's own row count is one parent's, not the operation's, and which
- * field runs first is not stable). A nested
- * read is not a use of its own (hadron-server#5989, QCM: one call is one use), so this is the rule, one row per operation,
- * and the task family's `AgentTask.clonedFrom` follows it too ({@link operationFieldReadCall}). It assumes one context object per operation (the server builds a fresh one per request): a context
- * shared by several operations (an HTTP batch) records the first of them only.
+ * field runs first is not stable). A nested read is not a use of its own (hadron-server#5989, QCM: one call is one use), so
+ * this is the rule, one row per operation, and the task family's `AgentTask.clonedFrom` follows it too
+ * ({@link operationFieldReadCall}). It assumes one context object per operation (the server builds a fresh one per request):
+ * a context shared by several operations (an HTTP batch) records the first of them only.
  */
 import { GraphQLError } from 'graphql';
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
@@ -27,7 +27,12 @@ import { hostKeyDoorRecorded, inHostKeyUseOperation } from '../../../../../share
 import { countListOrOne, recordedCallByKey } from '../../../lib/keyCallUse.js';
 import type { Context } from './resolvers.helpers.js';
 
-/** The operations (request contexts) a signing DOOR has ENTERED (set before the door records, whatever it answers): no field row is written for them. */
+/**
+ * The operations (request contexts) a signing DOOR has ENTERED (set before the door records, whatever it answers): no field row
+ * is written for them. #7045: this is keyed by the request CONTEXT and holds only the signing doors; the per-request store of
+ * `shared/lib/requestHostKeyUse.ts` is keyed by the request's async context and holds every writer of a use row (the task
+ * doors too). The operation's settlement ({@link settleSigningFieldUse}) writes a parked field row only when neither says a door recorded.
+ */
 const doorInOperation = new WeakSet<object>();
 
 /** What the signing fields of one operation parked: the first field's outcome, written once at the operation's end unless a door dropped it. */

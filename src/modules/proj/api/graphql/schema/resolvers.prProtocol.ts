@@ -190,15 +190,15 @@ async function record(tx: Prisma.TransactionClient, c: ContextBase, task: TaskRo
   }
 }
 
+/** An action answer as a PR protocol answer carries it: the code and its state, and the task only when it is mapped. */
+type ActionView = Pick<ActionAnswer, 'code' | 'state'> & { taskLoc?: string; taskUrn?: string };
+
 /**
  * Optional guidance is resolved after commit. Failure never turns an accepted command into a refusal.
  * #3470 (rulings 0163, 0164; cor:agt:110:03): the same whole-chain gate and fault state as every other
  * action answer, so this delegates to the shared producer instead of keeping a node-by-node reading.
  * No Agent means no register answer (never the Team Agent for a person; #3448 gate clarification 76106).
  */
-/** An action answer as a PR protocol answer carries it: the code and its state, and the task only when it is mapped. */
-type ActionView = Pick<ActionAnswer, 'code' | 'state'> & { taskLoc?: string; taskUrn?: string };
-
 async function action(ctx: Context, appId: string, code: string): Promise<ActionView> {
   const answer = await resolveActionAnswer(ctx, appId, code, currentActor().agentId);
   return { code: answer.code, state: answer.state, ...(answer.taskLoc ? { taskLoc: answer.taskLoc } : {}), ...(answer.taskUrn ? { taskUrn: answer.taskUrn } : {}) };

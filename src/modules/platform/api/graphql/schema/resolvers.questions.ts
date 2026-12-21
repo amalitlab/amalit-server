@@ -64,7 +64,7 @@ import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
-import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
@@ -933,7 +933,7 @@ async function linkedTaskId(txCtx: ContextBase, tx: Tx, memoryId: string, taskRe
   if (!workerId || typeof taskRef !== 'string' || taskRef.trim() === '') return refuse();
   const memory = await tx.memory.findUnique({ where: { id: memoryId }, select: { appId: true } });
   if (!memory?.appId) return refuse();
-  const taskId = await resolveTaskRef({ ...txCtx, db: tx } as Context, taskRef, memory.appId);
+  const taskId = await resolveTaskRef({ ...txCtx, db: tx }, taskRef, memory.appId);
   if (!taskId) return refuse();
   // Beckett P2 on #4644: judged under a share lock on the task row, held to commit, so a concurrent finish, cancel or
   // reassignment (which update the row) either commits first and is seen here, or waits for this ask. The last lock
