@@ -1587,7 +1587,7 @@ export interface CoreNeeds {
   /** A committed move, on the outer client, after the commit; its promise is not awaited and must never reject. */
   nodesMoved: Several<(db: PrismaClient, move: NodesMoved) => Promise<void>>;
   /** One node's embedding spend, after its marker cleared; awaited, and must resolve (its answer is not read). */
-  embeddingSpent: (db: DbClient, spend: EmbeddingSpend) => Promise<unknown>;
+  embeddingSpent: (db: PrismaClient, spend: EmbeddingSpend) => Promise<unknown>;
   /** An App key's call to a door, run once by the filler and recorded apart from it; the call's answer and error unchanged. */
   recordedCall: RecordedCall;
 

@@ -7,12 +7,11 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { EmbeddingSpend } from '../../../core/needs.js';
 import { recordLlmUsage } from './index.js';
-import { requireClient, type DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Record one node's embedding spend. Resolves whatever happens: an internal failure logs and answers null. */
-export function recordEmbeddingSpend(db: DbClient, spend: EmbeddingSpend): ReturnType<typeof recordLlmUsage> {
+export function recordEmbeddingSpend(db: PrismaClient, spend: EmbeddingSpend): ReturnType<typeof recordLlmUsage> {
   // Embedding infra is host-configured (EMBEDDING_* env) ⇒ platform key.
-  return recordLlmUsage(requireClient(db), {
+  return recordLlmUsage(db, {
     type: 'embedding',
     nodeLoc: spend.nodeLoc,
     nodeId: spend.nodeId,
