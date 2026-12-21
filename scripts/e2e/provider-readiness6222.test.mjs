@@ -50,9 +50,12 @@ const DECORATIONS = /(?<=^|[\s[{,])(?:!<[^>\s]*>|![^\s,\]}]*|&[^\s,\]}]+)[ \t]+/
 // #7554: inside a flow collection a colon right after a quoted key needs no space (`{"a":[1]`, `{"a":"b"`, JSON style), so the
 // value starts there too. `out` holds a quoted key as `""` by then. Outside a flow collection the colon needs its space.
 const JSON_KEY_COLON = /(^|\n|[[{,])[ \t]*(?:(?:![^\s,\]}]*|&[^\s,\]}]+)[ \t]+)*""\n*[ \t]*:$/;
+// #7592: the same tags and anchors may follow a quoted key's unspaced colon (`{"a":!!str "x # y"`, `{"a":&z "x # y"`), where no
+// space stands before them, so DECORATIONS does not see them. They are dropped for the quoted-key test only.
+const JSON_VALUE_DECORATIONS = /(?<=:)(?:(?:!<[^>\s]*>|![^\s,\]}]*|&[^\s,\]}]+)[ \t]+)+$/;
 const atNodeStart = (out, inFlow = false) => {
   const bare = out.replace(new RegExp(`(?:${DECORATIONS.source})+$`), '');
-  return NODE_START.test(bare) || (inFlow && JSON_KEY_COLON.test(bare));
+  return NODE_START.test(bare) || (inFlow && JSON_KEY_COLON.test(bare.replace(JSON_VALUE_DECORATIONS, '')));
 };
 // #7537: what a finished block line says about the plain scalar the lines below may continue. A plain scalar starts after
 // `key: text`, `"key": text`, `key: !!str text`, `- text` or on the line after `key:`; a quote on a deeper line is text.
@@ -148,11 +151,12 @@ function structure(mapping, where = 'the mapping') {
   return out.replace(/\r/g, '');
 }
 
+// An alias is also one right after a quoted key's colon with no space (`{"a":*off}`, #7592); `out` holds the key as `""`.
 function refuseMergeKeyOrAlias(mapping, where) {
   const written = mapping.replace(/\r/g, '').split('\n');
   structure(mapping, where).split('\n').forEach((line, i) => {
     assert.ok(!/(^|[\s{,])<<\s*:/.test(line), `${where} must not use a YAML merge key (<<): ${written[i]?.trim()}`);
-    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
+    assert.ok(!/(^[ \t]*|:[ \t]+|-[ \t]+|[[{,][ \t]*|""[ \t]*:[ \t]*)(![^\s,\]}]*[ \t]+)?\*[^\s,\]}]+/.test(line), `${where} must not use a YAML alias (*name): ${written[i]?.trim()}`);
   });
 }
 
