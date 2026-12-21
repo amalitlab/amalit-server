@@ -28,12 +28,29 @@ describe('#7385 F13: the internal findNodes arguments reach no outside surface',
     for (const name of INTERNAL) expect(text, name).not.toContain(name);
   });
 
-  it('no MCP tool takes them as an argument', () => {
+  it('no MCP tool takes them as an argument, at any depth', () => {
     const server: any = (createMcpServerInstance as any)({ userId: 'x', roles: ['ADMIN'], clientId: 'user:x' }, () => undefined, null, {}); // eslint-disable-line @typescript-eslint/no-explicit-any
-    for (const [tool, t] of Object.entries<any>(server._registeredTools)) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      const shape = Object.keys(t.inputSchema?.shape ?? t.inputSchema ?? {});
-      for (const name of INTERNAL) expect(shape, `${tool}.${name}`).not.toContain(name);
+    const tools = Object.entries<any>(server._registeredTools); // eslint-disable-line @typescript-eslint/no-explicit-any
+    // Not vacuous: the registry is read, and the walk finds the arguments it is looking at.
+    expect(tools.length).toBeGreaterThan(20);
+    const keysOf = (z: any, out = new Set<string>(), depth = 0): Set<string> => { // eslint-disable-line @typescript-eslint/no-explicit-any
+      const def = z?._def ?? z?.def;
+      const shape = typeof def?.shape === 'function' ? def.shape() : def?.shape;
+      if (shape && depth < 6) for (const [k, v] of Object.entries<any>(shape)) { out.add(k); keysOf(v, out, depth + 1); } // eslint-disable-line @typescript-eslint/no-explicit-any
+      const inner = [def?.element, def?.innerType, def?.schema].find((x) => x && typeof x === 'object');
+      if (inner && depth < 6) keysOf(inner, out, depth + 1);
+      return out;
+    };
+    const all = new Set<string>();
+    for (const [tool, t] of tools) {
+      const root = t.inputSchema?.shape ?? t.inputSchema ?? {};
+      const keys = new Set<string>();
+      for (const [k, v] of Object.entries<any>(root)) { keys.add(k); keysOf(v, keys); } // eslint-disable-line @typescript-eslint/no-explicit-any
+      for (const k of keys) all.add(k);
+      for (const name of INTERNAL) expect([...keys], `${tool}.${name}`).not.toContain(name);
     }
+    expect(all.has('query')).toBe(true);
+    expect(all.has('memoryUrn')).toBe(true);
   });
 
   it('only the search that defines and reads them, and the chat turn that sets them, name them in source', () => {
