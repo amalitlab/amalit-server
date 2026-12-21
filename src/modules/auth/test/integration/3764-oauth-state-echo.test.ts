@@ -35,7 +35,7 @@ beforeEach(async () => {
   await cleanDb(db);
   const user = await db.user.create({ data: { id: generateId(), handle: 'stateecho', githubUsername: 'stateecho', roles: ['CONTRIBUTOR'] } });
   await db.oAuthClient.create({ data: { clientId, clientName: 'State Echo Client', redirectUris: [REDIRECT] } });
-  cookie = `hadron_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}`;
+  cookie = `amalit_token=${await signJwt({ sub: user.id, roles: ['CONTRIBUTOR'] })}`;
 });
 
 /** The accepted bound, imported so the boundary rows can never test a stale number. */
@@ -63,7 +63,7 @@ async function consentPost(state: string | undefined, decision = 'approve', form
   const html = await res.text();
   const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)![1];
   const proof = html.match(/name="grant_proof"\s+value="([^"]+)"/)![1];
-  const csrfCookie = res.headers.get('set-cookie')!.match(/_hadron_csrf=([^;]+)/)![1];
+  const csrfCookie = res.headers.get('set-cookie')!.match(/_amalit_csrf=([^;]+)/)![1];
   const fields: Record<string, string> = {
     _csrf: csrf, decision, client_id: clientId, redirect_uri: REDIRECT, code_challenge: CHALLENGE,
     code_challenge_method: 'S256', resource: RESOURCE, scope: 'mcp', grant_proof: proof,
@@ -74,7 +74,7 @@ async function consentPost(state: string | undefined, decision = 'approve', form
   if (posted !== undefined) fields.state = posted;
   const post = await fetch(`${baseUrl}/oauth/authorize`, {
     method: 'POST', redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _hadron_csrf=${csrfCookie}` },
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: `${cookie}; _amalit_csrf=${csrfCookie}` },
     body: new URLSearchParams(fields).toString(),
   });
   return { html, post };

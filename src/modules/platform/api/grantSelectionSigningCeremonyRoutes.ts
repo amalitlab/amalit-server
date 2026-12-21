@@ -13,7 +13,7 @@
  *   POST /grant-selection-signing/:id/complete         {grantIds, assertion}; ONE transaction; one outcome per offered grant
  *   POST /grant-selection-signing/:id/decline          {ceremonyId, grantIds}: turns the WHOLE selection down
  *
- * The browser is the HttpOnly cookie `hadron_grant_selection_signing`, scoped to this path, so neither the node ceremony nor the
+ * The browser is the HttpOnly cookie `amalit_grant_selection_signing`, scoped to this path, so neither the node ceremony nor the
  * one-grant ceremony ever sees it. Origin allowlist, rate limits and the one uniform 403 are node signing's.
  */
 import { createHash, randomBytes } from 'node:crypto';
@@ -31,9 +31,10 @@ import {
   openGrantSelectionProofCeremony, proveForGrantSelectionSigning,
 } from '../lib/signing/grantSelectionCeremony.js';
 import { SIGNING_CEREMONY_PER_REQUEST_LIMIT, SIGNING_CEREMONY_RATE_LIMIT_PER_MINUTE } from '../../auth/api/ceremonyLimits.js';
+import { readRenamedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 const PATH = GRANT_SELECTION_SIGNING_CEREMONY_PATH;
-const COOKIE = 'hadron_grant_selection_signing';
+const COOKIE = 'amalit_grant_selection_signing';
 
 const sha256Hex = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
 const refuse = (res: Response) => res.status(403).type('application/json').set('Cache-Control', 'no-store').send('{"error":"forbidden"}');
@@ -47,11 +48,7 @@ const b64 = (v: unknown, max = 4096): Buffer | null => {
 };
 
 function cookieValue(req: Request): string | null {
-  for (const part of (req.headers.cookie ?? '').split(';')) {
-    const [k, ...v] = part.trim().split('=');
-    if (k === COOKIE) return v.join('=') || null;
-  }
-  return null;
+  return readRenamedCookie(req, COOKIE);
 }
 
 function originAllowed(req: Request): boolean {
@@ -221,7 +218,7 @@ export function mountGrantSelectionSigningCeremonyRoutes(app: Express, env: Node
       const existing = cookieValue(req);
       const nonce = existing && /^[A-Za-z0-9_-]{20,64}$/.test(existing) ? existing : randomBytes(32).toString('base64url');
       const { ceremonyId, challenge } = await openGrantSelectionProofCeremony(db, { selectionId: requestId, browserNonceHash: sha256Hex(nonce) });
-      res.cookie(COOKIE, nonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
+      setRenamedCookie(res, COOKIE, nonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
       json(res, 200, { ceremonyId, challenge, rpId: passkeyRpId() });
     } catch { refuse(res); }
   });
@@ -232,7 +229,7 @@ export function mountGrantSelectionSigningCeremonyRoutes(app: Express, env: Node
       if (!parsed) return void refuse(res);
       const result = await proveForGrantSelectionSigning(db, { selectionId: parsed.requestId, ceremonyId: parsed.ceremonyId, browserNonceHash: parsed.browserNonceHash, credentialId: parsed.credentialId, assertion: parsed.assertion, rpId: passkeyRpId(), origins: signingCeremonyOrigins() });
       const { sessionNonce, ...out } = result.outcome === 'open' ? result : { ...result, sessionNonce: undefined };
-      if (sessionNonce) res.cookie(COOKIE, sessionNonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
+      if (sessionNonce) setRenamedCookie(res, COOKIE, sessionNonce, { ...cookieOptions(req), maxAge: GRANT_SIGN_TTL_SECONDS * 1000 });
       json(res, 200, out);
     } catch { refuse(res); }
   });
