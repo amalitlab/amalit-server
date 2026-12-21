@@ -1291,7 +1291,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const wasOpen = fence !== null;
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
-      if (!wasOpen && step.open !== null) fenceContainers = here.list;
+      if (!wasOpen && step.open !== null) {
+        // #7593: a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
+        // as a fence after its marker is: it ends with the item, so a bare run after the item opens a fence of its own. Without this the walk
+        // read it as a top-level fence and paired the runs differently from the readers.
+        const inItem = here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
+          columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
+        fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
+      }
       fence = step.open;
       // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
       if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
@@ -2415,7 +2422,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
   return open !== null ? 'open' : 'not-open';
 }
 
-/** #7453 — a line of a paragraph with nothing a reader could read as markup. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
+/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
 const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
 /**
