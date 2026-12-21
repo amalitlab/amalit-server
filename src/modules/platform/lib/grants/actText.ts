@@ -34,10 +34,29 @@ export function isActText(value: unknown): value is string {
 }
 
 /**
- * The words as the signer reads them, as data: between double quotes, a backslash as `\\`, a double quote as `\"`, a line feed as `\n`.
+ * One character the signer would see as empty space: white space but a line feed (written `\n`), blank braille, and U+1D159 (a musical
+ * notehead that shows nothing). About how the words are SHOWN only; {@link isActText} decides which are admitted.
+ */
+const BLANK = '(?!\\n)[\\s\\u2800\\u{1d159}]';
+const SEEN = `(?!${BLANK})[^]`;
+/** In this order: a lone ordinary space between two seen characters; an escaped character; a run of one blank. */
+const SHOWN = new RegExp(`(?<=${SEEN}) (?=${SEEN})|[\\\\"\\n]|(${BLANK})\\1*`, 'gu');
+
+/**
+ * The words as the signer reads them, as data: between double quotes, a backslash as `\\`, a double quote as `\"`, a line feed as `\n`,
+ * and every blank but a lone ordinary space between two seen characters as `\u{2800}`, a run of one blank as `\u{2800 x1900}`: with its
+ * count, so that padding can neither look like the end of the words nor push the rest of them off the signer's screen.
  * So the only unescaped double quote is the closing one, no character of the words can end the quoted part or start a new line of the
- * platform's own text, and the exact words can be read back (no two different words are written the same). For {@link isActText} words only.
+ * platform's own text, and the exact words can be read back (no two different words are written the same). For {@link isActText} words
+ * only. Display only: the stored, signed and compared words are untouched.
  */
 export function quoteActText(words: string): string {
-  return `"${words.replace(/[\\"\n]/g, (c) => (c === '\n' ? '\\n' : `\\${c}`))}"`;
+  return `"${words.replace(SHOWN, (c: string, blank?: string) => {
+    if (blank !== undefined) {
+      const hex = blank.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+      const count = c.length / blank.length;
+      return `\\u{${hex}${count > 1 ? ` x${count}` : ''}}`;
+    }
+    return c === ' ' ? c : c === '\n' ? '\\n' : `\\${c}`;
+  })}"`;
 }
