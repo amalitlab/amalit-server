@@ -88,18 +88,18 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
     const { writes, lines, result } = go(world(), false);
     expect(writes()).toEqual([]);
     expect(lines.some((l) => l.startsWith('would reject #5999 AT0.7.3.1 build AT0.7 head 7e25dab0: readiness false'))).toBe(true);
-    expect(result).toEqual({ checked: 1, rejected: 1 });
+    expect(result).toEqual({ checked: 1, rejected: 0, wouldReject: 1 });
   });
 
-  it('--apply: one PR comment, then start, then one hand-back with code refused, in that order', () => {
+  it('--apply: start, then one hand-back with code refused, then the one PR comment, in that order', () => {
     const { writes, lines, result } = go(world(), true);
     const w = writes();
     expect(w.map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
-      'gh pr comment 5999',
       'amalit team task start AT0.7.3.1',
       'amalit team task hand-back AT0.7.3.1',
+      'gh pr comment 5999',
     ]);
-    const [comment, , handBack] = w;
+    const [, handBack, comment] = w;
     expect(comment).toEqual(expect.arrayContaining(['-R', REPO, '--body']));
     const body = comment[comment.indexOf('--body') + 1];
     expect(body).toContain(`Merge task AT0.7.3.1 rejected: \`pr readiness\` AT0.7 does not read READY at head ${HEAD}.`);
@@ -107,15 +107,14 @@ describe('#6052 reject-invalid-tasks: a false readiness rejects', () => {
     expect(body).toContain('— Maren, merge-train-operator');
     expect(handBack.slice(5, 8)).toEqual(['--code', 'refused', '--text']);
     expect(handBack[8]).toContain(`#5999 not READY at 7e25dab0 (readiness AT0.7 false;`);
-    expect(handBack[8]).toContain(`Comment: ${COMMENT_URL}`);
     expect(lines).toContain(`  rejected #5999: ${COMMENT_URL}`);
-    expect(result).toEqual({ checked: 1, rejected: 1 });
+    expect(result).toEqual({ checked: 1, rejected: 1, wouldReject: 0 });
   });
 
   it('caps the hand-back text at 1900 characters', () => {
     const slots = Array.from({ length: 200 }, (_, i) => ({ slot: `seat${i}`, verdict: 'APPROVE', head: HEAD, counts: true }));
     const { writes } = go(world({ readiness: { 'AT0.7': { ready: false, slots } } }), true);
-    const handBack = writes()[2];
+    const handBack = writes()[1];
     expect(handBack[8].length).toBe(1900);
   });
 });
@@ -135,7 +134,7 @@ describe('#6052 reject-invalid-tasks: every other answer leaves the task', () =>
       const { writes, lines, result } = go(world(over), true);
       expect(writes()).toEqual([]);
       expect(lines).toContain(`leave   #5999 AT0.7.3.1: ${why}`);
-      expect(result).toEqual({ checked: 1, rejected: 0 });
+      expect(result).toEqual({ checked: 1, rejected: 0, wouldReject: 0 });
     });
   }
 });
@@ -158,14 +157,14 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
     const { calls, lines, result } = go(world({ mine }), true);
     expect(calls).toEqual([['amalit', 'team', 'task', 'mine', '--json']]);
     expect(lines).toEqual(['no unstarted merge tasks']);
-    expect(result).toEqual({ checked: 0, rejected: 0 });
+    expect(result).toEqual({ checked: 0, rejected: 0, wouldReject: 0 });
   });
 
   it('accepts the task list wrapped in {tasks: [...]}', () => {
     const w = world();
     const f = fake(w);
     const run = (cmd: string, args: string[]) => (args.join(' ') === 'team task mine --json' ? JSON.stringify({ tasks: w.mine }) : f.run(cmd, args));
-    expect(reject.rejectInvalidTasks(run, { operator: 'Maren', apply: false, log: () => {} })).toEqual({ checked: 1, rejected: 1 });
+    expect(reject.rejectInvalidTasks(run, { operator: 'Maren', apply: false, log: () => {} })).toEqual({ checked: 1, rejected: 0, wouldReject: 1 });
   });
 
   it('the build task is the shortest ancestor handle; a handle that only shares a string prefix is not an ancestor', () => {
@@ -193,11 +192,11 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
     });
     const { writes, lines, result } = go(w, true);
     expect(writes().map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual([
-      'gh pr comment 5999', 'amalit team task start AT0.7.3.1', 'amalit team task hand-back AT0.7.3.1',
+      'amalit team task start AT0.7.3.1', 'amalit team task hand-back AT0.7.3.1', 'gh pr comment 5999',
     ]);
     expect(lines).toContain('leave   #6001 AT0.9.2.1: readiness true');
     expect(lines.at(-1)).toBe('2 unstarted checked, 1 rejected');
-    expect(result).toEqual({ checked: 2, rejected: 1 });
+    expect(result).toEqual({ checked: 2, rejected: 1, wouldReject: 0 });
   });
 });
 
@@ -220,5 +219,34 @@ describe('#6052 reject-invalid-tasks: the command line', () => {
     const f = fake(world());
     expect(reject.main(['--operator', 'Maren'], { run: f.run, log: () => {}, err: () => {} })).toBe(0);
     expect(f.writes()).toEqual([]);
+  });
+});
+
+describe('#6498 reject-invalid-tasks: P2 rows', () => {
+  it('a failed hand-back after a successful start posts no PR comment (no announcement of a rejection that did not happen)', () => {
+    const w = world(); const f = fake(w);
+    const run = (cmd: string, args: string[]) => { if (args.join(' ').startsWith('team task hand-back ')) throw new Error('503'); return f.run(cmd, args); };
+    expect(() => reject.rejectInvalidTasks(run, { operator: 'Maren', apply: true, log: () => {} })).toThrow('503');
+    expect(f.writes().map((c) => c.slice(0, c[0] === 'gh' ? 4 : 5).join(' '))).toEqual(['amalit team task start AT0.7.3.1']);
+  });
+
+  it('a failed start posts no PR comment either', () => {
+    const w = world(); const f = fake(w);
+    const run = (cmd: string, args: string[]) => { if (args.join(' ').startsWith('team task start ')) throw new Error('503'); return f.run(cmd, args); };
+    expect(() => reject.rejectInvalidTasks(run, { operator: 'Maren', apply: true, log: () => {} })).toThrow('503');
+    expect(f.calls.some((c) => c[0] === 'gh' && c[1] === 'pr')).toBe(false);
+  });
+
+  it('a literal null from an unbound session is a named error, not a SyntaxError', () => {
+    expect(() => reject.rejectInvalidTasks(() => 'null', { operator: 'Maren', apply: false, log: () => {} })).toThrow(/unbound session/);
+  });
+
+  it('a bracketed note line before the payload does not break parsing', () => {
+    expect(reject.json('note [ok]\n[{"a":1}]')).toEqual([{ a: 1 }]);
+    expect(reject.json('[1] a note\n[{"a":1}]')).toEqual([{ a: 1 }]);
+  });
+
+  it('parseArgs refuses a flag in place of the operator', () => {
+    expect(reject.parseArgs(['--operator', '--apply'])).toBeNull();
   });
 });
