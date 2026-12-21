@@ -71,29 +71,23 @@ describe('#7667 a user-owned parent gets a typed refusal', () => {
     expect(error?.extensions.code).toBe(CODE);
     expect(await rows()).toEqual({ imports: 0, grants: 0 });
   });
-
-  it('the refusal is never an internal error', async () => {
-    for (const q of [PUBLISH, PUBLISH_REPORT]) {
-      const { error } = await ask(ctx(owner), q, { p: userParent, r: userChild });
-      expect(error?.extensions.code).not.toBe('INTERNAL_SERVER_ERROR');
-    }
-  });
 });
 
 describe('#7667 the gates before it are unchanged', () => {
   it('a caller who may not edit the parent is refused by the read gate first, not by the new code', async () => {
-    const { error } = await ask(ctx(stranger), PUBLISH, { p: userParent, r: userChild });
-    expect(error).not.toBeNull();
-    expect(error?.extensions.code).not.toBe(CODE);
-    expect(error?.extensions.code).not.toBe('INTERNAL_SERVER_ERROR');
+    const { data, error } = await ask(ctx(stranger), PUBLISH, { p: userParent, r: userChild });
+    expect(data).toBeNull();
+    expect(error).toEqual({ message: 'AGENT_NOT_FOUND: nothing found for the given ref.', extensions: { code: 'AGENT_NOT_FOUND' } });
     expect(await rows()).toEqual({ imports: 0, grants: 0 });
   });
 
-  it('an organization-owned parent never answers the new code', async () => {
+  it('an organization-owned parent still publishes, with its own-organization grant', async () => {
     const orgChild = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'oc', urn: `imp7667-${generateId().slice(-6)}.example:oc`, visibility: 'ORGANIZATION' } })).id;
     const admin = (await db.user.create({ data: { id: generateId(), name: 'adm', handle: `adm7667-${generateId().slice(-6)}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
-    const { error } = await ask(ctx(admin), PUBLISH, { p: orgParent, r: orgChild });
-    expect(error?.extensions.code).not.toBe(CODE);
+    const { data, error } = await ask(ctx(admin), PUBLISH, { p: orgParent, r: orgChild });
+    expect(error).toBeNull();
+    expect(data).toEqual({ parentAgentId: orgParent, importedAgentId: orgChild });
+    expect(await rows()).toEqual({ imports: 1, grants: 1 });
   });
 });
