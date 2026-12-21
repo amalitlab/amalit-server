@@ -795,6 +795,7 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   });
   // #4534: the library reads `req.cookies[CSRF_COOKIE]` itself, so a browser that still holds only the former cookie (a
   // consent page opened before the rename) has it put under the current name first, by the one lookup.
+  // This covers the two wrapped functions below only (`generateCsrfToken`, `doubleCsrfProtection`); a direct `validateRequest` call does not adopt it.
   const adoptFormerCookie = (req: Request) => {
     const value = readRenamedParsedCookie(req, CSRF_COOKIE);
     if (value !== undefined) (req.cookies as Record<string, unknown>)[CSRF_COOKIE] = value;
