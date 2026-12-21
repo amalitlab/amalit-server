@@ -575,7 +575,8 @@ describe('plugin branches the stack cannot reach', () => {
       console.log('RESULT ' + JSON.stringify(lines.map((l) => JSON.parse(l).outcome)));
     `;
     const out = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
-      cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production' }, encoding: 'utf8',
+      // Vitest sets BASE_URL to '/', which auth's manifest refuses outside tests (`auth/oauth.ts`): not a deployment's value.
+      cwd: process.cwd(), env: { ...process.env, NODE_ENV: 'production', BASE_URL: '' }, encoding: 'utf8',
     });
     expect(out).toContain('RESULT ["error"]');
   }, 60_000);
