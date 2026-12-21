@@ -399,6 +399,7 @@ test('#7537: a quote line after a multi-line plain scalar is text, whatever form
   refuses(SWALLOWED('    a: !!str first', 'second'), /merge key/);
   refuses(SWALLOWED('    a: &x first', 'second'), /merge key/);
   refuses(SWALLOWED('    a: !!str &x first', 'second'), /merge key/);
+  // A pin, not a newly fixed form: green before #7537 too, because the old `PLAIN_VALUE` already took a `-x` value (#7588).
   refuses(SWALLOWED('    a: -x', 'second'), /merge key/);
   refuses(SWALLOWED('    a:b: first', 'second'), /merge key/);
   refuses('    list:\n      - first\n        "x\n    <<: *off\n    other:\n      - second\n        y"', /merge key/);
