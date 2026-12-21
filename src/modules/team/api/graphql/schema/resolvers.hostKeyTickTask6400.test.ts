@@ -105,13 +105,15 @@ describe('#6400 a host key is told the role task of a worker on its own host', (
     expect(JSON.stringify(out)).not.toContain('Synthetic task');
   });
 
-  it('leaves a plain attention:deliver key withheld for the same worker', async () => {
+  it('tells a plain attention:deliver key what its own read already allows, not through the host exception', async () => {
+    // #6690 (cor:acl:010:01): the key of an organization's App that never held host:operate reads every installed Agent's
+    // system memory, so this answer is its own and unchanged by #6400. The host exception needs a live host scope
+    // (the revoked-scope case below stays withheld).
     const { w } = await due({ held: false });
     await register(HOST, [w.id]);
     const { ctx } = await appKey(null);
-    // A key with no host reads only unhosted workers, so the door hands it nothing here: ask the enrichment.
     const ticker = await db.ticker.findFirstOrThrow({ where: { appId: f.app.id } });
-    expect(await enrich(ctx, w.id, ticker.id)).toEqual({ code: 'tick.shared', state: 'WITHHELD' });
+    expect(await enrich(ctx, w.id, ticker.id)).toEqual({ code: 'tick.shared', state: 'MAPPED', taskLoc: tickTaskLoc2733, taskUrn });
   });
 
   it.each([true, false])('control: enrich() names the task to the on-host key (held: %s), so the refusals below are real', async (held) => {
