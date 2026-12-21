@@ -65,4 +65,13 @@ describe('#721 a Git-synced edge parked as pending carries its type', () => {
     expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
     expect(await parkedType()).toBe('relation');
   });
+
+  it('slice 2: a file whose `rel:` is a bare routing name and has no `type:` parks as next; an explicit `type:` wins', async () => {
+    write({ id: MISSING_ID, rel: 'next.2.high-confidence' });
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await parkedType()).toBe('next');
+    write({ id: MISSING_ID, rel: 'next.2.high-confidence', type: 'relation' });
+    expect((await syncGraphFromGithub(graph)).error).toBeUndefined();
+    expect(await parkedType()).toBe('relation');
+  });
 });
