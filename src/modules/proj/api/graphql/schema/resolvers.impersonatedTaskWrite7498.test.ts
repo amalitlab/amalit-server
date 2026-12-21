@@ -6,7 +6,10 @@
  * GraphQL path the central refusal of an impersonated mutation answers first and these pins would stay green with the line
  * under test deleted; `requireWritable` is the second layer behind that central refusal, not the rule itself, and the central
  * check keeps its own tests. Red first: delete the `if (ctx.impersonation) throw ...` line of `requireWritable`, the
- * `APP_UNINSTALLED` throw, or the `if (ctx.impersonation) return false` line of `actorManagesApp`, and the matching pins fail.
+ * `APP_UNINSTALLED` throw, and the matching pins fail. `actorManagesApp` is guarded three deep: its own
+ * `if (ctx.impersonation) return false` (and the same line in `admitOnHolderRight`) and the `caller.impersonation` clause of
+ * `planManagesApp` behind it. Deleting only the gate lines leaves the pin green (managesApp still answers false); the pin
+ * fails only when all three are gone, so it guards the outcome, not one line.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -48,7 +51,7 @@ describe('#7498 an impersonated session writes no task', () => {
     // The actor resolves under an ordinary session, as it did before the wait; the transaction then runs impersonated.
     const actor = (await resolveTaskActor(ctx(owner.id), (await loadApp(ctx(owner.id), app.id))!))!;
     let ran = false;
-    await expect(inTaskWriteTx(impersonating(owner.id), (await loadApp(ctx(owner.id), app.id))!, actor, () => new Error('concealed'), async () => { ran = true; }))
+    await expect(inTaskWriteTx(impersonating(owner.id), (await loadApp(ctx(owner.id), app.id))!, actor, () => new Error('concealed') as any, async () => { ran = true; }))
       .rejects.toMatchObject(READ_ONLY);
     expect(ran).toBe(false);
   });
