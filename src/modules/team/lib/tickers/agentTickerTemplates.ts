@@ -21,6 +21,7 @@ import { escapePrismaLikePattern } from '../../../../shared/integrations/db/like
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { TICKER_NAME_MAX } from './bounds.js';
 import { nextFreeTickerSlug } from './tickerSlug.js';
+import { liveTickerNameTaken } from './nameClash.js';
 import { templateTickCode } from './tickCode.js';
 
 /** The only template shape that exists; the CHECK on `agent_ticker_templates` refuses any other. */
@@ -139,10 +140,7 @@ export async function planGeneratedTickers(
   const seen = new Set<string>();
   for (const plan of plans) {
     const key = plan.name.toLowerCase();
-    const clash = seen.has(key) || (await tx.ticker.findFirst({
-      where: { appId: args.appId, deletedAt: null, name: { equals: escapePrismaLikePattern(plan.name), mode: 'insensitive' } },
-      select: { id: true },
-    })) !== null;
+    const clash = seen.has(key) || (await liveTickerNameTaken(tx, args.appId, plan.name));
     if (clash) throw new GeneratedTickerNameTakenError(plan.name);
     seen.add(key);
   }

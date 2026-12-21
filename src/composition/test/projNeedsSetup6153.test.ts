@@ -60,14 +60,17 @@ function expectSameMembers(record: object, teamOwn: object) {
   }
 }
 
+/** Every slot of `proj`, and who fills it: one map for the test setup and the composition. */
+const EXPECTED_PROVIDERS = {
+  matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
+  // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
+  assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
+  hostKeyDoors: ['team'], eventPayloads: ['team'],
+};
+
 describe("proj's slots are filled by team, with team's own functions", () => {
   it('in the test setup', async () => {
-    expect(projNeeds.providers()).toEqual({
-      matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
-      // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-      assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
-      hostKeyDoors: ['team'], eventPayloads: ['team'],
-    });
+    expect(projNeeds.providers()).toEqual(EXPECTED_PROVIDERS);
     expect(projNeeds.unfilled()).toEqual([]);
     const teamFns = await teamFunctions();
     expectSameMembers(await projNeeds.use('matcherTickSteps')(), teamFns.matcher);
@@ -82,12 +85,7 @@ describe("proj's slots are filled by team, with team's own functions", () => {
     try {
       await import('../hooks.js');
       const { projNeeds: composed } = await import('../../modules/proj/needs.js');
-      expect(composed.providers()).toEqual({
-        matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
-        // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-        assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
-        hostKeyDoors: ['team'], eventPayloads: ['team'],
-      });
+      expect(composed.providers()).toEqual(EXPECTED_PROVIDERS);
       const teamFns = await teamFunctions();
       expectSameMembers(await composed.use('matcherTickSteps')(), teamFns.matcher);
       expectSameMembers(await composed.use('stallTickSteps')(), teamFns.stall);

@@ -19,7 +19,6 @@ import { cleanName, checkQuietHours, checkReasons, checkAlarmReasons, combineRea
 import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { TICKER_MAX_CADENCE_SECONDS } from '../../../lib/tickers/bounds.js';
 import { lockAgentTemplates, liveTemplates, type TemplateRow } from '../../../lib/tickers/agentTickerTemplates.js';
-import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../../../shared/lib/entityRef/shape.js';
 import {
@@ -113,6 +112,20 @@ export const isNameClash = (e: unknown): boolean =>
   e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' &&
   (e.meta as { modelName?: unknown } | undefined)?.modelName === 'AgentTickerTemplate';
 
+/**
+ * #7776: whether a live template of the Agent already holds `name`, compared as the unique index does (lower(name) =
+ * lower($1), prisma/agent-ticker-template-invariants.sql). Prisma's `mode: 'insensitive'` is ILIKE, which reads `_` and `%`
+ * in the name as wildcards and would refuse `Run_once` beside `Run-once`. `exceptId` leaves a template's own row out on rename.
+ */
+async function liveTemplateNameTaken(tx: Prisma.TransactionClient, agentId: string, name: string, exceptId?: string): Promise<boolean> {
+  const notSelf = exceptId ? Prisma.sql`AND id <> ${exceptId}` : Prisma.empty;
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT id FROM agent_ticker_templates
+    WHERE agent_id = ${agentId} AND deleted_at IS NULL AND lower(name) = lower(${name}) ${notSelf}
+    LIMIT 1`;
+  return rows.length > 0;
+}
+
 const nameTaken = (name: string): GraphQLError =>
   taskError('TICKER_TEMPLATE_NAME_TAKEN', `This Agent already has a ticker template named "${name}" (names ignore case).`, { name });
 
@@ -165,10 +178,7 @@ export const agentTickerTemplateMutations = {
             { limit: TICKER_TEMPLATES_MAX },
           );
         }
-        const clash = await tx.agentTickerTemplate.findFirst({
-          where: { agentId: agent.id, deletedAt: null, name: { equals: escapePrismaLikePattern(name), mode: 'insensitive' } }, select: { id: true },
-        });
-        if (clash) throw nameTaken(name);
+        if (await liveTemplateNameTaken(tx, agent.id, name)) throw nameTaken(name);
         return tx.agentTickerTemplate.create({
           data: { agentId: agent.id, name, cadenceSeconds, quietHours, relevance, reasons, createdBy: txCtx.userId ?? null, updatedBy: txCtx.userId ?? null },
         });
@@ -195,10 +205,7 @@ export const agentTickerTemplateMutations = {
         if (!current || current.deletedAt || current.agentId !== agent.id) throw notFound(id);
         if (current.revision !== expectedRevision) throw revisionMismatch(id, expectedRevision, current.revision);
         if (typeof data.name === 'string') {
-          const clash = await tx.agentTickerTemplate.findFirst({
-            where: { agentId: agent.id, deletedAt: null, id: { not: current.id }, name: { equals: escapePrismaLikePattern(data.name), mode: 'insensitive' } }, select: { id: true },
-          });
-          if (clash) throw nameTaken(data.name);
+          if (await liveTemplateNameTaken(tx, agent.id, data.name, current.id)) throw nameTaken(data.name);
         }
         return tx.agentTickerTemplate.update({
           where: { id: current.id },
