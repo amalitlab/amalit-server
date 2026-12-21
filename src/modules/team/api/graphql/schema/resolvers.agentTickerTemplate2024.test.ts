@@ -65,6 +65,32 @@ describe('#2024 template CRUD', () => {
     expect(await db.agentTickerTemplate.count({ where: { agentId } })).toBe(1);
   });
 
+  // #7776: the name clash is the unique index's rule, lower(name) = lower($1); `_` and `%` are characters, not wildcards.
+  it('create: a name with _ or % clashes only with the same name, ignoring case', async () => {
+    await declare('Run-once');
+    const underscore = await declare('Run_once');
+    expect(underscore).toMatchObject({ name: 'Run_once' });
+    expect(await refusal(declare('RUN-ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    expect(await refusal(declare('run_ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    await declare('Pct%');
+    await declare('Pctx');
+    expect(await refusal(declare('PCT%'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(5);
+  });
+
+  it('rename: a name with _ or % clashes only with the same name, ignoring case', async () => {
+    await declare('Run-once');
+    const other = await declare('Other');
+    const renamed = await M.updateAgentTickerTemplate({}, { id: other.id, expectedRevision: 1, input: { name: 'Run_once' } }, ctx);
+    expect(renamed).toMatchObject({ name: 'Run_once', revision: 2 });
+    const third = await declare('Third');
+    expect(await refusal(M.updateAgentTickerTemplate({}, { id: third.id, expectedRevision: 1, input: { name: 'run-ONCE' } }, ctx))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    expect(await refusal(M.updateAgentTickerTemplate({}, { id: third.id, expectedRevision: 1, input: { name: 'RUN_ONCE' } }, ctx))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    // A template renamed to its own name in another case is not a clash with itself.
+    const self = await M.updateAgentTickerTemplate({}, { id: other.id, expectedRevision: 2, input: { name: 'RUN_ONCE' } }, ctx);
+    expect(self.name).toBe('RUN_ONCE');
+  });
+
   it('update: omitted fields preserved, revision increments, a stale revision refuses and writes nothing', async () => {
     const t = await declare('Beat', { reasons: ['EVERY_TICK'], relevance: 'MENTIONS' });
     const u = await M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision: 1, input: { cadenceSeconds: 3600 } }, ctx);
