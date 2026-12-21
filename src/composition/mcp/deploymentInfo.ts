@@ -680,7 +680,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // included, or a platform role is not enough. Every other Agent answers one AGENT_NOT_FOUND text, like one that does not exist. An unservable boot prompt
 // refuses the bind (BOOT_PROMPT_*). MCP_WORKER_BINDING_UNSUPPORTED now answers a `launchGrant` only. An MCP bind issues no worker session credential.
 // `hadron_whoami` names the Agent of an agent-only row. The disabled team tools stay disabled. No SDL change, no migration.
-export const HADRON_SERVER_VERSION = '0.117.0';
+// 0.118.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
+// impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an impersonated session is, before the door runs; it never gets the
+// PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
+// and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
+// gates and every answer are unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.118.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
