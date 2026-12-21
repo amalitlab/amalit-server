@@ -212,7 +212,7 @@ describe('readsInOwnRight, the rule itself', () => {
 
   it('leaves a personal memory to the gates of the door, also when its owner has another App selected', async () => {
     const agent = await db.agent.create({ data: { id: generateId(), name: 'Own', urn: 'acme157:own-agent', organizationId: acme } });
-    const own = await mkMemory('own', acme, { class: 'personal', userId: user.pat!, userMemoryOfAgentId: agent.id });
+    const own = await mkMemory('own', acme, { class: 'personal', visibility: null, userId: user.pat!, userMemoryOfAgentId: agent.id });
     const inAnotherApp = { ...as(user.pat!), appId: generateId() } as Context;
     // The shared read gate judges the selected App as well, which the doors do not ask of the owner.
     expect(await canReadMemory(db, { ...inAnotherApp, roles: [] }, own.memory)).toBe(false);
