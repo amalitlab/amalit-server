@@ -1,6 +1,7 @@
 import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
 import { IncludeSyntaxError, locateIncludeTags } from './parseIncludeTags.js';
 import { includeRefusal } from './writeIncludes.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 /**
  * R180 (#2167, cor:api:160:01) — rebind the include tags an extract copies:
@@ -43,7 +44,7 @@ export function rebindIncludeTags(
       // rewriting it would make a tag valid that its author never wrote, so it stays as written.
       const parts = splitNodeUrn(tag.target);
       const rebased = parts.memoryUrn === sourceMemoryUrn ? rebasedLocByLoc.get(parts.loc) : undefined;
-      if (rebased !== undefined) next = `hrn:node:${newMemoryUrn}:${rebased}`;
+      if (rebased !== undefined) next = `${urnPrefix('node')}${newMemoryUrn}:${rebased}`;
     }
     if (next === undefined) continue;
     // The target is the first token after `{{>`, so its first occurrence past the opener is it.
