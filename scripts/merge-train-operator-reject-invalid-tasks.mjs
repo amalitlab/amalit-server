@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { DEFAULT_REPO, dedupeTasksById, pullRequestUrls } from './merge-train-repo.mjs';
+import { DEFAULT_REPO, dedupeTasksById, mergeTaskTitle, pullRequestUrls } from './merge-train-repo.mjs';
 
 export { DEFAULT_REPO };
 export const USAGE = 'usage: merge-train-operator-reject-invalid-tasks.mjs --operator <worker> [--apply]';
@@ -50,7 +50,7 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
 
   const mine = json(run('amalit', ['team', 'task', 'mine', '--json']));
   const tasks = (Array.isArray(mine) ? mine : mine.tasks ?? mine.items ?? [])
-    .filter((t) => t.status === 'PENDING' && /^Merge hadron-server#\d+/.test(t.title));
+    .filter((t) => t.status === 'PENDING' && mergeTaskTitle(repo).test(t.title));
   if (!tasks.length) { log('no unstarted merge tasks'); return { checked: 0, rejected: 0 }; }
 
   let rejected = 0;
@@ -59,8 +59,8 @@ export function rejectInvalidTasks(run, { operator, apply = false, repo = DEFAUL
     const pr = tryRun('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}']);
     const p = pr && json(pr);
     if (!p || p.state !== 'open') { log(`leave   #${n} ${t.handle}: PR not open or unreadable`); continue; }
-    // Under every name the owner has had (hadron-internal#147: refs recorded before the rename name hadron-memory).
-    // A task listed under two names of the owner is one task (dedupeTasksById).
+    // Under every name the repository has had (hadron-internal#147, #4534: refs recorded before a rename keep the old
+    // name). A task listed under two names is one task (dedupeTasksById).
     const rows = dedupeTasksById(pullRequestUrls(repo, n).flatMap((url) => {
       const list = tryRun('amalit', ['team', 'task', 'list', '--ref', url, '--ref-kind', 'pull-request', '--json']);
       const all = list ? json(list) : null;
