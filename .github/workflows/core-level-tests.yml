@@ -4,8 +4,8 @@ name: Core-level Tests
 # queue (a queue run adds nothing a PR-head run does not show). It runs the tests of `auth`, `core` and `shared` at the
 # reduced filler level, AMALIT_TEST_FILLERS=core (src/composition/test/fillerLevel.ts): `auth` and `core` fill what they
 # provide and memory-only answers stand in for the slots a module above `core` fills, with nothing from `platform`.
-# It prints the COUNT of failing tests and always exits 0 on a test failure, so the job stays visible in the checks list
-# without blocking. The normal run (test.yml) keeps every module registered and is unchanged. When this count is 0,
+# It prints the counts of failing tests and failed test files and always exits 0 on a test failure, so the job stays visible in the checks list
+# without blocking. The normal run (test.yml) keeps every module registered and is unchanged. When it reads zero (#7873: tests, test files and exit code),
 # `folder` becomes the default level (docs/engineering/environment-variables.md, AMALIT_TEST_FILLERS).
 
 on:
@@ -26,6 +26,7 @@ jobs:
     timeout-minutes: 45
     env:
       AMALIT_TEST_FILLERS: core
+      # The slow tests (src/shared/test/slowTestList.ts) are left out of a plain run; 1 runs them all, as test.yml does.
       AMALIT_TEST_SLOW: '1'
       AMALIT_TEST_MAX_WORKERS: ${{ github.event.repository.private && '2' || '3' }}
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
@@ -55,17 +56,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm prisma generate
       - name: Run auth, core and shared at the core filler level
-        id: suite
-        # A failing test does not fail the step: the count below is the result. A run that never reached the tests
+        # A failing test does not fail the step: the numbers below are the result. A run that never reached the tests
         # (no report file) does fail, so a broken lane is not read as "0 failing".
+        # The reading is THREE numbers and vitest's exit code (#7873): failed tests, failed test files (a file that
+        # cannot load, such as a required slot left empty, is a failed suite, not a failed test) and unhandled errors.
+        # "Zero" means all three are 0 and vitest exited 0; only then may `folder` become the default.
         run: |
           set +e
           pnpm vitest run src/modules/auth src/modules/core src/shared --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/core-level.json"
           code=$?
           set -e
           test -s "$RUNNER_TEMP/core-level.json" || { echo "::error::no vitest report: the lane did not run the tests (exit $code)"; exit 1; }
-          failed=$(node -e "const r=require(process.argv[1]);console.log(r.numFailedTests)" "$RUNNER_TEMP/core-level.json")
-          total=$(node -e "console.log(require(process.argv[1]).numTotalTests)" "$RUNNER_TEMP/core-level.json")
-          echo "failing=$failed" >> "$GITHUB_OUTPUT"
-          echo "Core-level run (AMALIT_TEST_FILLERS=core): $failed failing of $total tests (vitest exit $code)" | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ "$failed" != "0" ]; then echo "::warning::$failed test(s) fail at the core filler level (advisory, #6897)"; fi
+          read -r failed suites total files < <(node -e "const r=require(process.argv[1]);console.log(r.numFailedTests,r.numFailedTestSuites,r.numTotalTests,r.numTotalTestSuites)" "$RUNNER_TEMP/core-level.json")
+          msg="Core-level run (AMALIT_TEST_FILLERS=core): $failed failing of $total tests; $suites failed test files of $files; vitest exit $code"
+          echo "$msg" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$failed" != "0" ] || [ "$suites" != "0" ] || [ "$code" != "0" ]; then echo "::warning::not zero at the core filler level (advisory, #6897): $msg"; fi
