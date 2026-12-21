@@ -103,6 +103,24 @@ describe("proj's task-door slots are filled by team, with team's own functions (
   });
 });
 
+/** The specifiers of `from '…'` and `import('…')`, in single quotes, double quotes or a template without placeholders. */
+function importSpecifiers(text: string): string[] {
+  return [...text.matchAll(/(?:from\s+|import\(\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+}
+
+describe('the import scan sees every quoting (#7500)', () => {
+  it('single, double and template specifiers, static and dynamic', () => {
+    const text = [
+      "import a from '../x/a.js';",
+      'import b from "../team/b.js";',
+      "const c = await import('../team/c.js');",
+      'const d = await import("../team/d.js");',
+      'const e = await import(`../team/e.js`);',
+    ].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/a.js', '../team/b.js', '../team/c.js', '../team/d.js', '../team/e.js']);
+  });
+});
+
 describe("proj's task doors import no file of team (#6890)", () => {
   const files = [
     '../../modules/proj/api/graphql/schema/resolvers.agentTask.ts',
@@ -111,8 +129,7 @@ describe("proj's task doors import no file of team (#6890)", () => {
   for (const rel of files) {
     it(rel.replace('../../modules/', ''), () => {
       const text = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), 'utf8');
-      const specifiers = [...text.matchAll(/(?:from\s+|import\(\s*)'([^']+)'/g)].map((m) => m[1]);
-      expect(specifiers.filter((s) => /(^|\/)team\//.test(s))).toEqual([]);
+      expect(importSpecifiers(text).filter((s) => /(^|\/)team\//.test(s))).toEqual([]);
     });
   }
 });

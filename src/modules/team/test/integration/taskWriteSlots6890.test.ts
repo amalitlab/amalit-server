@@ -1,4 +1,3 @@
-import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 /**
  * hadron-server#6890 (slice 26 of #6864): `proj`'s task doors ask `team` through `proj`'s slots
  * (`src/modules/proj/needs.ts`, "The task doors' slots") and import none of `team`'s files. Each test wraps the records
@@ -27,6 +26,7 @@ import { projNeeds } from '../../../proj/needs.js';
 import { inHostKeyTickerReadTx } from '../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { declareAllStopLanes } from '../stopLanes.js';
 import { joinHostForKey } from '../agentTeamHost.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 
 vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -38,10 +38,10 @@ const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] }) as
 const RECORDED = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads', 'stoppedAndHeld'] as const;
 type Slot = (typeof RECORDED)[number];
 /** The members whose first argument is the caller's client, and for which the recorder notes the locks held. */
-const LOCK_WATCHED = new Set(['lockStopFence', 'refuseStoppedAssignee']);
+const LOCK_WATCHED = new Set(['lockStopFence', 'refuseStoppedAssignee', 'lockWakeBudget']);
 
 type Held = { advisory: string[] };
-type Call = { member: string; args: unknown[]; inTx: boolean | null; held?: Held; heldAfter?: Held };
+type Call = { member: string; args: unknown[]; inTx: boolean | null; held?: Held; heldAfter?: Held; workerRowFree?: boolean };
 
 /** The advisory locks the backend behind `tx` holds now (key and mode). */
 async function heldBy(tx: Prisma.TransactionClient): Promise<Held> {
@@ -70,6 +70,7 @@ function recordSlots(): void {
           const call: Call = { member, args, inTx: isTx(args[0]) };
           calls.push(call);
           if (LOCK_WATCHED.has(member) && call.inTx) call.held = await heldBy(args[0] as Prisma.TransactionClient);
+          if (member === 'lockWakeBudget') call.workerRowFree = await workerRowIsFree(boundWorkerId);
           const out = await (fn as (...a: unknown[]) => unknown)(...args);
           if (LOCK_WATCHED.has(member) && call.inTx) call.heldAfter = await heldBy(args[0] as Prisma.TransactionClient);
           return out;
@@ -77,6 +78,18 @@ function recordSlots(): void {
       }
       return Object.freeze(record);
     });
+  }
+}
+/** The worker the call under test runs as: its row is the last lock a ticker end takes (after the wake budget). */
+let boundWorkerId = '';
+/** Whether another connection can take the worker's row right now: false while the write's transaction holds it FOR SHARE. */
+async function workerRowIsFree(workerId: string): Promise<boolean> {
+  try {
+    await db.$transaction(async (t) => { await t.$queryRaw`SELECT 1 FROM workers WHERE id = ${workerId} FOR UPDATE NOWAIT`; });
+    return true;
+  } catch (e) {
+    if (/could not obtain lock/i.test(String((e as Error).message))) return false;
+    throw e;
   }
 }
 const callsOf = (member: string) => calls.filter((c) => c.member === member);
@@ -207,5 +220,87 @@ describe('task doors ask team through proj\'s slots, in the write\'s own transac
     const [view] = callsOf('eventPayloadFor');
     expect(view.args[0]).toBe(e);
     expect(view.args[1]).toBe(c);
+  });
+});
+
+describe('the order and the causes the task doors ask team about (#7500, from #7494\'s blind seat)', () => {
+  it('wakeBudget: a worker ending its own ticker takes the wake-budget lock after the worker locks and before the worker row', async () => {
+    const ticker = await db.ticker.create({
+      data: { id: generateId(), appId: app.id, name: 'Beat', slug: `beat-${generateId().slice(-8)}`, ownerUserId: manager.id, tickCode: 'tick.t7500', cadenceSeconds: 600, anchorAt: new Date(Date.now() - 3_600_000), reasons: ['every-tick'] },
+    });
+    await asWorker(kit, () => M.subscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
+    calls = [];
+    boundWorkerId = kit.id;
+    await asWorker(kit, () => M.unsubscribeWorker({}, { tickerRef: ticker.id, workerRef: kit.id }, ctx(holder.id)));
+
+    const [budget] = callsOf('lockWakeBudget');
+    expect(budget, 'a worker ending its own subscription asks for the wake budget').toBeDefined();
+    expect(budget.inTx).toBe(true);
+    expect(budget.args[1]).toBe(app.id);
+    // Before it: the worker locks are held (the per-worker assignment lock sits ahead of the budget) ...
+    expect(budget.held!.advisory.length).toBeGreaterThan(0);
+    // ... the budget is exactly one more advisory lock ...
+    expect(budget.heldAfter!.advisory.filter((l) => !budget.held!.advisory.includes(l))).toHaveLength(1);
+    // ... and the worker's own row is not taken yet.
+    expect(budget.workerRowFree).toBe(true);
+  });
+
+  it('the worker-row probe sees a row another transaction holds FOR SHARE (it is not vacuous)', async () => {
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM workers WHERE id = ${kit.id} FOR SHARE`;
+      expect(await workerRowIsFree(kit.id)).toBe(false);
+    });
+    expect(await workerRowIsFree(kit.id)).toBe(true);
+  });
+
+  const startedTask = async (title: string) => {
+    const task = await db.agentTask.create({
+      data: { appId: app.id, title, ownerUserId: manager.id, assigneeWorkerId: kit.id, status: 'started', assignedAt: new Date(), startedAt: new Date() },
+      select: { id: true },
+    });
+    await db.session.create({ data: { id: generateId(), appId: app.id, workerId: kit.id, agentId, userId: holder.id } });
+    calls = [];
+    return task;
+  };
+  const endsOf = () => callsOf('requestSessionEnd').map((c) => ({ inTx: c.inTx, input: c.args[1] as { appId: string; task: { assigneeWorkerId: string | null }; cause?: string } }));
+
+  it('a rejection asks the session end with the cause rejected, in the write\'s transaction', async () => {
+    const task = await startedTask('Reject me');
+    await asWorker(kit, () => M.rejectAgentTask({}, { taskRef: task.id, reason: { code: 'cannot-do' } }, ctx(holder.id)));
+    const [end] = endsOf();
+    expect(endsOf()).toHaveLength(1);
+    expect(end.inTx).toBe(true);
+    expect(end.input).toMatchObject({ appId: app.id, cause: 'rejected', task: { assigneeWorkerId: kit.id } });
+  });
+
+  it('a hand-back asks the session end with the cause handed-back, in the write\'s transaction', async () => {
+    const task = await startedTask('Hand me back');
+    await asWorker(kit, () => M.handBackAgentTask({}, { taskRef: task.id, reason: { code: 'cannot-do' } }, ctx(holder.id)));
+    const [end] = endsOf();
+    expect(endsOf()).toHaveLength(1);
+    expect(end.inTx).toBe(true);
+    expect(end.input).toMatchObject({ appId: app.id, cause: 'handed-back', task: { assigneeWorkerId: kit.id } });
+  });
+
+  it('a reassignment away asks the session end of the worker that lost the task with the cause reassigned, then withdraws the new assignee\'s', async () => {
+    const task = await startedTask('Move me');
+    await M.reassignAgentTask({}, { taskRef: task.id, assignee: { worker: 'Ada' } }, ctx(manager.id));
+    const [end] = endsOf();
+    expect(endsOf()).toHaveLength(1);
+    expect(end.inTx).toBe(true);
+    expect(end.input).toMatchObject({ appId: app.id, cause: 'reassigned', task: { assigneeWorkerId: kit.id } });
+    const withdrawals = callsOf('withdrawSessionEndRequests');
+    expect(withdrawals.map((w) => w.args[1])).toContain(ada.id);
+    expect(calls.indexOf(callsOf('requestSessionEnd')[0])).toBeLessThan(calls.indexOf(withdrawals[withdrawals.length - 1]));
+  });
+
+  it('the matcher asks the launch after the match commits, on the root client, for the worker it chose', async () => {
+    const t = await M.createAgentTask({}, { input: { appRef: app.id, title: 'Match me', match: true } }, ctx(manager.id));
+    const launches = callsOf('launchForAssignment');
+    expect(launches).toHaveLength(1);
+    expect(launches[0].inTx).toBe(false);
+    expect(launches[0].args[0]).toBe(db);
+    expect(launches[0].args[1]).toMatchObject({ appId: app.id, taskId: t.id, workerId: kit.id });
+    expect(typeof (launches[0].args[1] as { family: string }).family).toBe('string');
   });
 });
