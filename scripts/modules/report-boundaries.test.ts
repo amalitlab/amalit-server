@@ -595,3 +595,18 @@ describe('#6867 module boundary report: tests that import the composition', () =
     expect(Object.keys(fromReport).length).toBeGreaterThan(0);
   }, 120_000);
 });
+
+// #7729: `spawnSync` and `execFileSync` block the event loop, so a case's own limit cannot interrupt a child that hangs: every
+// call here carries its own `timeout` and SIGKILL, and the per-case limit is named as in check-boundaries.test.ts.
+describe('this file bounds its children (#7729)', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  it('every child process carries its own timeout and SIGKILL', () => {
+    const calls = source.split('\n').filter((l) => /\b(spawnSync|execFileSync)\(/.test(l) && !/^import /.test(l));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((l) => !/timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'/.test(l))).toEqual([]);
+  });
+  it('names the per-case limit SPAWNING_CASE_TIMEOUT_MS, as the sibling file does', () => {
+    expect(source).toContain('const SPAWNING_CASE_TIMEOUT_MS =');
+    expect(source).not.toContain(['SPAWNS', 'TIMEOUT', 'MS'].join('_')); // joined, so this line does not match itself
+  });
+});
