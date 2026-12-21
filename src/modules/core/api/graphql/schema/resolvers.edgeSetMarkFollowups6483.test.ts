@@ -184,16 +184,34 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     expect([await mark(low), await mark(high)]).toEqual([2, 2]);
   });
 
+  /**
+   * #6996 items 4 and 5: the overlap is forced, not hoped for. Both markers exist and a third transaction holds them; both
+   * writers then wait at COMMIT (two lock waiters), and are released together. The lock is released in `finally`.
+   */
   it('both commit, each marker counting both', async () => {
-    const wrote = [gate(), gate()];
-    const writer = (first: string, second: string, me: number) => db.$transaction(async (tx) => {
+    await edge(db, source, a);
+    await edge(db, other, a);
+    const held = gate();
+    const release = gate();
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id IN (${source}, ${other}) FOR UPDATE`;
+      held.open();
+      await release.opened;
+    }, { timeout: 30_000 });
+    await held.opened;
+    const writer = (first: string, second: string) => db.$transaction(async (tx) => {
       await edge(tx, first, a);
       await edge(tx, second, b);
-      wrote[me]!.open();
-      await wrote[1 - me]!.opened;
     }, { timeout: 30_000 });
-    await Promise.all([writer(source, other, 0), writer(other, source, 1)]);
-    expect([await mark(source), await mark(other)]).toEqual([2, 2]);
+    const writers = [writer(source, other), writer(other, source)];
+    try {
+      await waitForLockWaiters(db, 2);
+    } finally {
+      release.open();
+    }
+    await holder;
+    expect((await Promise.allSettled(writers)).map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect([await mark(source), await mark(other)]).toEqual([3, 3]);
   });
 });
 
@@ -235,6 +253,38 @@ describe('item 2: the marker stays monotonic per node id across a hard delete an
       await tx.node.delete({ where: { id } });
     });
     expect(await db.nodeEdgeMark.count({ where: { nodeId: id } })).toBe(0);
+  });
+});
+
+describe('#6996 item 7: the marker fold locks a memory total only for a memory whose count the transaction changes', () => {
+  it('a transaction whose node writes in one memory net to zero does not wait for that memory\'s total', async () => {
+    await node('seed', memoryId);
+    const sibSource = await node('sib-source', siblingMemoryId);
+    const sibTarget = await node('sib-target', siblingMemoryId);
+    const held = gate();
+    const release = gate();
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM memory_node_totals WHERE memory_id = ${memoryId} FOR UPDATE`;
+      held.open();
+      await release.opened;
+    }, { timeout: 30_000 });
+    await held.opened;
+    try {
+      await db.$transaction(async (tx) => {
+        // The deferred folds run at COMMIT: a wait for the held total fails fast, by name, instead of hanging.
+        await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
+        // The edge first, so the marker fold's event is queued before the total's and it is the marker fold that judges the
+        // memory: the total's own fold would skip a net-zero change and leave the marker fold nothing to take.
+        await edge(tx, sibSource, sibTarget, siblingMemoryId);
+        const id = generateId();
+        await tx.node.create({ data: { id, memoryId, loc: 'net-zero', name: 'net-zero' } as never });
+        await tx.node.delete({ where: { id } });
+      }, { timeout: 30_000 });
+    } finally {
+      release.open();
+      await holder;
+    }
+    expect(await mark(sibSource)).toBe(1);
   });
 });
 
@@ -352,7 +402,10 @@ describe('item 5: the re-read after the marker is the loaders\' query, batched',
     const input = (loc: string) => ({ memoryRef: memoryId, loc, name: loc, edges: ['z', 'm', 'a'].map((name) => ({ targetRef: a, name })) });
     const withSeq = await run(CREATE('edgeSetSeq'), { input: input('made-1') });
     const without = await run(CREATE(''), { input: input('made-2') });
-    expect(withSeq.createNode.outgoingEdges).toEqual(without.createNode.outgoingEdges);
+    // #6996 item 6: both against the list itself, so two creates that agree on a wrong order fail.
+    const names = ['a', 'm', 'z'].map((name) => ({ name }));
+    expect(withSeq.createNode.outgoingEdges).toEqual(names);
+    expect(without.createNode.outgoingEdges).toEqual(names);
   });
 });
 

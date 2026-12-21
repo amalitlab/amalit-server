@@ -249,14 +249,50 @@ describe('#6049 concurrency', () => {
       await secondCommitted;
       return settleEdgeSetMark(tx, source.id, memoryId, a.id);
     }, { timeout: 30_000 });
-    await firstWrote;
-    const commitsFirst = await db.$transaction(async (tx) => {
-      await save(tx, b.id, 'y');
-      return settleEdgeSetMark(tx, source.id, memoryId, b.id);
-    });
-    release();
+    // #6996 item 4: released in `finally`, so a second transaction that throws fails here at once and does not leave the
+    // first one waiting out its 30 s transaction timeout.
+    let commitsFirst: number | null;
+    try {
+      await firstWrote;
+      commitsFirst = await db.$transaction(async (tx) => {
+        await save(tx, b.id, 'y');
+        return settleEdgeSetMark(tx, source.id, memoryId, b.id);
+      });
+    } finally {
+      release();
+    }
     expect([commitsFirst, await writesFirst]).toEqual([1, 2]);
     expect(await mark(source)).toBe(2);
+  });
+
+  /**
+   * #6996 item 3: the same through the door. Two `createEdge` mutations on one source, both held at their COMMIT (the marker
+   * fold waits for the marker row a third transaction holds), are released together: they get the two next values, and the
+   * node read shows the larger.
+   */
+  it('two createEdge mutations on one source, both held at commit, get the two next values', async () => {
+    await M.createEdge(null, { sourceRef: source.id, targetRef: a.id, name: 'seed' }, ctx());
+    expect(await mark(source)).toBe(1);
+    let held!: () => void, release!: () => void;
+    const holding = new Promise<void>((r) => { held = r; });
+    const released = new Promise<void>((r) => { release = r; });
+    const holder = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM node_edge_marks WHERE node_id = ${source.id} FOR UPDATE`;
+      held();
+      await released;
+    }, { timeout: 30_000 });
+    await holding;
+    const saves = [b, a].map((target, i) => M.createEdge(null, { sourceRef: source.id, targetRef: target.id, name: `race-${i}` }, ctx()));
+    try {
+      await waitForLockWaiters(db, 2);
+    } finally {
+      release();
+    }
+    await holder;
+    const results = await Promise.all(saves);
+    const values = await Promise.all(results.map((e) => R.Edge.sourceEdgeSetSeq(e, {}, ctx())));
+    expect([...values].sort()).toEqual([2, 3]);
+    expect(await mark(source)).toBe(3);
   });
 
   it('an edge write then a row lock, against the row lock then an edge write on the same node, both commit', async () => {
