@@ -92,16 +92,31 @@ describe('readRenamedEnv (#4534)', () => {
     expect(() => encryptToken('x')).toThrow('AMALIT_ENCRYPTION_KEY must be 64 hex characters');
   });
 
-  // A member or bracket read, or (#7581 F2) a destructuring pattern assigned from `env` or `process.env`.
-  const direct = /\benv(?:\??\.|\[\s*['"`])(?:AMALIT|HADRON)_[A-Z0-9_]+|\{[^{}]*\b(?:AMALIT|HADRON)_[A-Z0-9_]+\b[^{}]*\}\s*(?::[^=;{}]+)?=\s*(?:process\.)?env\b/;
+  // A member or bracket read (`env.X`, `deps.env.X`, `opts.env['X']`), or a destructuring pattern assigned from any `env` or
+  // `<object>.env` (#7581 F2, #7692: `deps.env`, `opts.env`), whose braces may nest one level (a default such as `= {}`).
+  const braced = String.raw`(?:[^{}]|\{[^{}]*\})*`;
+  const direct = new RegExp(
+    String.raw`\benv(?:\??\.|\[\s*['"\`])(?:AMALIT|HADRON)_[A-Z0-9_]+|` +
+    String.raw`\{${braced}\b(?:AMALIT|HADRON)_[A-Z0-9_]+\b${braced}\}\s*(?::[^=;{}]+)?=\s*(?:[\w$]+\??\.)*env\b`,
+  );
 
   it.each([
     'const { HADRON_PORT_FILE } = process.env;',
     "const {\n  PORT,\n  AMALIT_LOG_DETAIL: detail = '',\n} = process.env;",
     'const { AMALIT_PORT_FILE }: NodeJS.ProcessEnv = env;',
-  ])('#7581 F2: the guard sees the destructured read %j', (source) => {
+    'const { AMALIT_PORT_FILE } = deps.env;',
+    'const { HADRON_PORT_FILE: file } = opts.env;',
+    "const { AMALIT_PORT_FILE = '', HADRON_PORT_FILE: { x } = {} } = deps.env;",
+    "const { PORT, AMALIT_LOG_DETAIL = { level: 'a' }.level } = process.env;",
+    'const { PORT, AMALIT_X: { y } = {}, Z } = env;',
+    "const v = deps.env['HADRON_PORT_FILE'];",
+  ])('#7581 F2, #7692: the guard sees the destructured or member read %j', (source) => {
     expect(direct.test(source)).toBe(true);
   });
+
+  it.each(['const { PORT } = opts.env;', "const o = { AMALIT_X: { y: 1 } };\nconst { A } = deps.env;"])(
+    '#7692: the guard lets %j pass', (source) => { expect(direct.test(source)).toBe(false); },
+  );
 
   it('#7581 F2: the guard lets an object that only sets the variables pass', () => {
     expect(direct.test("const child = { AMALIT_PORT_FILE: '/p' };\nconst { PORT } = process.env;")).toBe(false);

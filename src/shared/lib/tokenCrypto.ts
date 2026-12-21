@@ -35,6 +35,7 @@ export function encryptToken(plaintext: string): string {
 export function decryptToken(ciphertext: string): string {
   const key = getEncryptionKey();
   const buf = Buffer.from(ciphertext, 'base64');
+  // The length check and the `authTagLength` pin below guard the same fault; see `decryptBytesAad` (#7692).
   if (buf.length < 28) throw new Error('ciphertext shorter than iv(12)+tag(16)');
   const iv = buf.subarray(0, 12);
   const tag = buf.subarray(12, 28);
@@ -68,6 +69,11 @@ export function encryptBytesAad(plaintext: Buffer, aad: string, key: Buffer = ge
  * rejected up front — without the pin Node accepts a short tag subarray, so a
  * truncated ciphertext would surface as a wrong-key failure instead of malformed
  * input (Bob N3, delta review of 77c9fda85b).
+ *
+ * The pin and the length check are two guards for one fault, and no test can see the pin alone (amalit-server#7692):
+ * with the length check standing, the tag slice is always 16 bytes when the decipher is made, so removing the pin
+ * changes nothing observable. The length check is pinned by `resolvers.resendSender4865.test.ts` (a 21-byte value
+ * expects its message). Both lines stay: the pin is what keeps the decipher strict if the length check is ever changed.
  */
 export function decryptBytesAad(ciphertext: string, aad: string, key: Buffer = getEncryptionKey()): Buffer {
   const buf = Buffer.from(ciphertext, 'base64');
