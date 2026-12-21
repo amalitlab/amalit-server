@@ -22,7 +22,10 @@ import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
 import { platformNeeds, type UsageActivityRead, type WorkerTerminalNeed } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
-import { projNeeds, type AlarmDoors, type MatcherTickSteps, type RegisterAnswers, type StallTickSteps, type StoppedAndHeld } from '../../modules/proj/needs.js';
+import {
+  projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
+  type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type StoppedAndHeld, type WakeBudget,
+} from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { authoredNodeFields } from '../../modules/core/lib/nodeTrackedFields.js';
 import { workerReferenceError } from '../../modules/platform/lib/workerReferenceError.js';
@@ -474,6 +477,37 @@ projNeeds.provide('alarmDoors', 'team', async () => {
 projNeeds.provide('registerAnswers', 'team', async () => {
   const answerCore = await import('../../modules/team/lib/actionRegister/answerCore.js');
   return Object.freeze<RegisterAnswers>({ openRegisterAnswers: answerCore.openRegisterAnswers });
+});
+
+// `proj`'s task-door slots (hadron-server#6890), the same way: `team`'s own functions, loaded on the call, so a test
+// that mocks one of `team`'s files (the launch, the session end) gets its mock at the task door too.
+projNeeds.provide('assigneeStops', 'team', async () => {
+  const enforce = await import('../../modules/team/lib/stopSignals/enforce.js');
+  return Object.freeze<AssigneeStops>({ refuseStoppedAssignee: enforce.refuseStoppedAssignee });
+});
+projNeeds.provide('wakeBudget', 'team', async () => {
+  const dueWakes = await import('../../modules/team/lib/tickers/dueWakes.js');
+  return Object.freeze<WakeBudget>({ lockWakeBudget: dueWakes.lockWakeBudget });
+});
+projNeeds.provide('assignmentLaunch', 'team', async () => {
+  const launch = await import('../../modules/team/lib/hostOperations/launch.js');
+  return Object.freeze<AssignmentLaunch>({ launchForAssignment: launch.launchForAssignment });
+});
+projNeeds.provide('sessionEnds', 'team', async () => {
+  const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
+  return Object.freeze<SessionEnds>({ requestSessionEnd: sessionEnd.requestSessionEnd, withdrawSessionEndRequests: sessionEnd.withdrawSessionEndRequests });
+});
+projNeeds.provide('contextResets', 'team', async () => {
+  const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
+  return Object.freeze<ContextResets>({ requestContextResetSafely: contextReset.requestContextResetSafely });
+});
+projNeeds.provide('hostKeyDoors', 'team', async () => {
+  const hostKey = await import('../../modules/team/lib/hostOperations/hostKey.js');
+  return Object.freeze<HostKeyDoors>({ keyHostId: hostKey.keyHostId, runAsSelfRecordedKeyCall: hostKey.runAsSelfRecordedKeyCall });
+});
+projNeeds.provide('eventPayloads', 'team', async () => {
+  const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
+  return Object.freeze<EventPayloads>({ eventPayloadFor: darkWorker.eventPayloadFor });
 });
 
 // `analytics`' slot `requestCountsAsActivity` (`analytics/needs.ts`), under the composition's name. It loads

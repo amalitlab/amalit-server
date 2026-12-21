@@ -231,10 +231,12 @@ describe('where host keys are asked about, and with what', () => {
   const OWNERSHIP = 'modules/platform/lib/sessionOwnership.ts';
   const APP = 'modules/platform/api/graphql/schema/resolvers.mutation.app.ts';
   const CALLS = 'modules/platform/lib/hostKeyNeeds.ts';
+  /** hadron-server#6890: `proj`'s task doors record a host key's read and task write through this slot too. */
+  const TASK_DOORS = 'modules/proj/api/graphql/schema/resolvers.agentTask.ts';
   const text = (name: string) => readFileSync(join(src, ...name.split('/')), 'utf8');
   const count = (source: string, call: string) => source.split(call).length - 1;
 
-  it("the slot is read in platform's calls file and nowhere else; five files import the calls", () => {
+  it("the slot is read in platform's calls file and nowhere else; six files import the calls", () => {
     const readers: string[] = [];
     const importers: string[] = [];
     for (const file of sourceFiles(src)) {
@@ -246,7 +248,10 @@ describe('where host keys are asked about, and with what', () => {
     expect(readers).toEqual([CALLS]);
     // hadron-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
     // hadron-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
-    expect(importers.sort()).toEqual([APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts', 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
+    expect(importers.sort()).toEqual([
+      APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts',
+      'modules/proj/api/graphql/schema/resolvers.prProtocol.ts', TASK_DOORS,
+    ].sort());
   });
 
   it('rule 2 of the session write gate stays where it is, and the three calls keep their arguments', () => {
