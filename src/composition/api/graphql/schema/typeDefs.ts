@@ -12624,6 +12624,11 @@ const restTypeDefs = `#graphql
     Saved chats for the current user in their personal memory for an
     agent. Newest first.
 
+    #3464: a chat is listed under the Agent a turn would answer it with: the chat's recorded Agent (while its
+    home memory has an App), else the memory's shared or personal Agent pointer, else the first live Agent linked to the
+    memory. A chat no Agent would answer is listed under none. Only the choice counts: the App need not still install
+    the Agent, and no licence is read, so history survives a lapse.
+
     Accepts the entity's ID or URN.
     """
     myChats(agentRef: ID!, limit: Int, offset: Int): [Chat!]!
