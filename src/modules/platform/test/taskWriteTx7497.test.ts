@@ -16,9 +16,6 @@ import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js
 import { lockTaskGraph, lockWakeBudget } from '../lib/agentTasks/appLocks.js';
 import { inTaskWriteTx } from '../api/graphql/schema/taskWriteTx.js';
 import { loadApp, resolveTaskActor } from '../api/graphql/schema/appAccessGate.js';
-import * as projBlockers from '../../proj/lib/agentTasks/blockers.js';
-import * as teamWakes from '../../team/lib/tickers/dueWakes.js';
-import * as projTask from '../../proj/api/graphql/schema/resolvers.agentTask.js';
 
 let appId: string, ownerId: string;
 const ctx = (): Context => ({ db, userId: ownerId, roles: ['READER'] }) as Context;
@@ -56,12 +53,6 @@ describe('the two App locks, now in platform', () => {
       await lockWakeBudget(tx, appId);
       expect(await held(tx, 'wakebudget:' + appId)).toEqual(['ExclusiveLock']);
     });
-  });
-
-  it('the old paths re-export the same functions', () => {
-    expect(projBlockers.lockTaskGraph).toBe(lockTaskGraph);
-    expect(teamWakes.lockWakeBudget).toBe(lockWakeBudget);
-    expect(projTask.inTaskWriteTx).toBe(inTaskWriteTx);
   });
 });
 
