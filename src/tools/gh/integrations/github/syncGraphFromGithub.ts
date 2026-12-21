@@ -153,7 +153,7 @@ export interface SkippedInvalidInclude {
 
 /**
  * #5640 scope guard 2 / #5798 item 2: the repo-wins cleanup's hard deletes, under the `hadron.repo_wins_cleanup`
- * marker that tells the root-page capture trigger these are not deletions made in Hadron. SETS the marker, deletes,
+ * marker that tells the root-page capture trigger these are not deletions made in Amalit. SETS the marker, deletes,
  * then CLEARS it again, so the marker covers exactly this delete and nothing later in the sync's transaction (the
  * only node hard delete in that transaction today is this one; its other deletes touch pending edges).
  */
@@ -1628,7 +1628,7 @@ const syncGraphFromGithubAsSystem = async (
         await assertNoBootPromptRows(tx, pruned.map((n) => n.id), 'import');
         if (memoryState.readBranch == null && !memoryState.readBranchCorrected && pruned.length > 0) {
           // #1566: old blank-read syncs could ingest the write branch and
-          // adopt Hadron-created nodes as repo-owned. Boot sync runs before an
+          // adopt Amalit-created nodes as repo-owned. Boot sync runs before an
           // operator can inspect them. On this memory's FIRST corrected sync,
           // an absent repo-owned row needs human review. Roll back the WHOLE
           // transaction (cor:int:010:01); the outer catch records the coded
@@ -1655,7 +1655,7 @@ const syncGraphFromGithubAsSystem = async (
             : 0);
           // #1606 — a pruned (hard-deleted) target takes its comment threads.
           await hardDeleteThreadsOfTargets(tx, pruned.map((n) => n.id));
-          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Hadron, so its
+          // #5640 scope guard 2: the repo-wins cleanup is NOT a deletion made in Amalit, so its
           // hard deletes — a live row whose file the author removed from the repository, and a
           // #5204 tombstone this pass purges (cleanupWhere does not filter on deleted_at) — must
           // not stamp memories.root_page_removed_at. The capture trigger in

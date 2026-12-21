@@ -8,7 +8,7 @@
  * AWS_ACCESS_KEY_ID/SECRET, etc.) — no app-level secret handling.
  *
  * Privacy posture: SageMaker is AWS-tenant compute — the model is hosted in
- * Hadron's AWS account, the request never reaches a hosted-inference vendor
+ * Amalit's AWS account, the request never reaches a hosted-inference vendor
  * (no OpenAI / Voyage / Bedrock), and so FR-026 is preserved. The trust
  * boundary widens to "AWS as infrastructure provider," same shape as running
  * the model on any other Linux host you control.

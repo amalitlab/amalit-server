@@ -401,7 +401,7 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  A company or team that owns one or more Hadron memories.
+  A company or team that owns one or more Amalit memories.
   """
   type Organization {
     id: ID!

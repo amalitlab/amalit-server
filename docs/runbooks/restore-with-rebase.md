@@ -1,12 +1,12 @@
 # Logical restore with the event-key rebase — operator runbook
 
-hadron-server#4111. The only supported way to restore a Hadron database from a logical dump (`pg_dump`). It applies
+hadron-server#4111. The only supported way to restore an Amalit database from a logical dump (`pg_dump`). It applies
 to any restore that copies rows into a cluster other than the one that wrote them. Physical restores, PITR and
 `pg_upgrade` keep transaction ids and do not need it.
 
 This runbook authorizes nothing. Running it against a production cluster, creating its roles or template, and any
 cutover (pointing `DATABASE_URL` at the restored database) each need their own grant. Where production stands is
-deployment state, kept in Hadron (`ops:alpha:db-access`), not here.
+deployment state, kept in Amalit (`ops:alpha:db-access`), not here.
 
 ## Why plain `pg_restore` is not enough
 

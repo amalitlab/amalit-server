@@ -153,7 +153,7 @@ ${HADRON_HEADER_STYLE}
     ${HADRON_HEADER}
     <h1>Authorize {{clientName}}</h1>
     <p id="signed-in-as">Signed in as <strong>{{account}}</strong> <span class="switch-line">Not you? <button type="submit" form="switch-account" class="switch">Switch account</button></span></p>
-    <p>The application <strong>{{clientName}}</strong> is requesting access to your Hadron account.</p>
+    <p>The application <strong>{{clientName}}</strong> is requesting access to your Amalit account.</p>
     <p>Returns to: <code>{{redirectAnchor}}</code></p>
     <ul>
       <li>Scope: <code>{{scope}}</code></li>

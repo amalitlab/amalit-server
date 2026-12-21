@@ -516,7 +516,7 @@ function isYamlMapping(value: object): boolean {
  * (`syncGraphFromGithub`). A partial load updates the row in place, so the row
  * survives. Refusing these shapes here would turn a malformed edit into a
  * deleted node (PR #1432 review, P1). Enforce a mapping root only once sync
- * keeps the row of a file it refuses (Hadron finding
+ * keeps the row of a file it refuses (Amalit finding
  * `hadron-server:findings:git-sync-attestation-must-fail-in-transaction`).
  *
  * @param what Names the input in the error, e.g. `frontmatter in /path/a.md`.

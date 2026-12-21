@@ -77,7 +77,7 @@ beforeEach(async () => {
   await db.oAuthClient.create({
     data: {
       clientId: testClientId,
-      clientName: 'Hadron iOS',
+      clientName: 'Amalit iOS',
       redirectUris: [REGISTERED_REDIRECT],
     },
   });
@@ -207,7 +207,7 @@ describe('GET /oauth/authorize — login_provider=email (unauthenticated)', () =
     expect(html).toContain('name="email"');
     expect(res.headers.get('set-cookie')).toMatch(/_hadron_csrf=/);
     // Client name surfaces in body copy.
-    expect(html).toContain('Hadron iOS');
+    expect(html).toContain('Amalit iOS');
   });
 
   it('hidden return_to carries the FULL original authorize URL', async () => {

@@ -10,7 +10,7 @@
  * The allow-list started as exactly what was on main after S0-S6 (main 6267f067b) and only shrinks: an entry with no
  * reason fails, and an entry whose argument no longer exists fails, so a rename removes its entry. Each reason is one of:
  *   - the entity has no ref resolver (#775's N/A list), so its primary key is the only address;
- *   - an external-system label or a token, not a Hadron entity;
+ *   - an external-system label or a token, not an Amalit entity;
  *   - a compare-and-set or legacy shape that takes only a PK on purpose;
  *   - a DEFERRAL: the entity has a resolver and the argument is a known gap, with its issue number.
  * Input-type fields are #5080's walk (`refArgSchema.test.ts`); `String`-typed ref arguments that exist today are accepted
@@ -30,15 +30,15 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Query.agentTeamHost.hostId': "#5259: a host's token within its App (what a key's host:operate scope names); no resolver",
   'Query.contextReset.resetId': 'a context reset has no URN or resolver',
   'Query.hostOperations.hostId': "a host's token within its App (what a key's host:operate scope names); no resolver",
-  'Query.agentTasks.externalId': 'an external-system label, not a Hadron entity',
-  'Query.agentTasks.externalIds': 'an external-system label, not a Hadron entity',
-  'Query.agentTasksPage.externalId': 'an external-system label, not a Hadron entity',
-  'Query.agentTasksPage.externalIds': 'an external-system label, not a Hadron entity',
+  'Query.agentTasks.externalId': 'an external-system label, not an Amalit entity',
+  'Query.agentTasks.externalIds': 'an external-system label, not an Amalit entity',
+  'Query.agentTasksPage.externalId': 'an external-system label, not an Amalit entity',
+  'Query.agentTasksPage.externalIds': 'an external-system label, not an Amalit entity',
   'Query.signingRequest.id': 'a signing request; no URN or resolver',
   'Query.grantSigningRequest.id': 'a grant signing request; no URN or resolver',
   'Query.grantSigningSelection.id': 'a grant signing selection; no URN or resolver',
-  'Query.sessions.customerId': 'an external-system label, not a Hadron entity',
-  'Query.sessionsPage.customerId': 'an external-system label, not a Hadron entity',
+  'Query.sessions.customerId': 'an external-system label, not an Amalit entity',
+  'Query.sessionsPage.customerId': 'an external-system label, not an Amalit entity',
   'Query.session.id': 'Session: no ref resolver (#775 N/A)',
   'Query.connectionFlow.flowId': "an OAuth connection flow's id; no URN or resolver",
   'Query.secretChangeRequest.id': 'a staged secret change request; no URN or resolver',
@@ -64,7 +64,7 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.disposeAgentTaskFinding.findingId': "a finding's id within the task named by taskRef (F1, F2, ...), not an entity",
   'Mutation.acknowledgeAlarm.eventId': 'an agent-team event (the alarm); no URN or resolver',
   'Mutation.stopImpersonation.id': 'an impersonation session; no URN or resolver',
-  'Mutation.recordNodeContentValidationReport.runId': "the reporter's own idempotency key, not a Hadron entity",
+  'Mutation.recordNodeContentValidationReport.runId': "the reporter's own idempotency key, not an Amalit entity",
   'Mutation.withdrawSigningRequest.id': 'a signing request; no URN or resolver',
   'Mutation.withdrawGrantSigningSelection.id': 'a grant signing selection; no URN or resolver',
   'Mutation.withdrawGrantSigningRequest.id': 'a grant signing request; no URN or resolver',
@@ -128,11 +128,11 @@ export const ALLOWED_ID_ARGS: Record<string, string> = {
   'Mutation.revokeUserApiKey.id': 'a UserApiKey credential id; no ref resolver (#775 N/A)',
   'Mutation.setUserApiKeyHidden.id': 'a UserApiKey credential id; no ref resolver (#775 N/A)',
   'Mutation.deleteUserApiKey.id': 'a UserApiKey credential id; no ref resolver (#775 N/A)',
-  'Mutation.createAppUser.externalId': 'an external-system label, not a Hadron entity',
-  'Mutation.startAgentSession.externalUserId': 'an external-system label, not a Hadron entity',
+  'Mutation.createAppUser.externalId': 'an external-system label, not an Amalit entity',
+  'Mutation.startAgentSession.externalUserId': 'an external-system label, not an Amalit entity',
   'Mutation.endAgentSession.sessionId': 'Session: no ref resolver (#775 N/A)',
   'Mutation.blankGrantUseNote.eventId': 'a grant use event (GrantUse.id): an event has no URN and no ref resolver (#775 N/A); #6518 names the argument',
-  'Mutation.linkMemoryToUser.externalUserId': 'an external-system label, not a Hadron entity',
+  'Mutation.linkMemoryToUser.externalUserId': 'an external-system label, not an Amalit entity',
 };
 
 /** The argument names this guard holds to the convention: a bare `id`, and any `…Id` or `…Ids`. */

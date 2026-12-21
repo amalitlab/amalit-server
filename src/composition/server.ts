@@ -1511,7 +1511,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
    *
    * ## This RESTORES the design rather than reversing it
    *
-   * The 2026-02-21 usage-data design is often quoted as "Hadron doesn't care
+   * The 2026-02-21 usage-data design is often quoted as "Amalit doesn't care
    * who sends it", which reads as deliberately open. That sentence is a lossy
    * summary. The design document it summarizes specifies:
    *

@@ -71,7 +71,7 @@ beforeEach(async () => {
 });
 
 /** One MCP connection (initialize → mcp-session-id); each call may present the worker session by header. */
-async function mcpCall(name: string, args: Record<string, unknown>, hadronSession?: string): Promise<string> {
+async function mcpCall(name: string, args: Record<string, unknown>, amalitSession?: string): Promise<string> {
   const base = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
   const init = await fetch(`${baseUrl}/mcp`, {
     method: 'POST', headers: base,
@@ -80,7 +80,7 @@ async function mcpCall(name: string, args: Record<string, unknown>, hadronSessio
   expect(init.status).toBe(200);
   const sid = init.headers.get('mcp-session-id')!;
   const res = await fetch(`${baseUrl}/mcp`, {
-    method: 'POST', headers: { ...base, 'mcp-session-id': sid, ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}) },
+    method: 'POST', headers: { ...base, 'mcp-session-id': sid, ...(amalitSession ? { 'x-hadron-session': amalitSession } : {}) },
     body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } }),
   });
   expect(res.status).toBe(200);

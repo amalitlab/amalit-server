@@ -19,7 +19,7 @@
 import { z } from 'zod';
 import { toolErrorResult } from '../../core/mcp/toolError.js';
 import { GraphQLError } from 'graphql';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';

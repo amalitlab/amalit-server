@@ -2,7 +2,7 @@
  * #1325 part (c) — the MemoryConfigTemplate API.
  *
  * A template is a named, reusable rulebook with EXACTLY ONE owner — the
- * Hadron server, an organization, a user, or an owner of a kind a module
+ * Amalit server, an organization, a user, or an owner of a kind a module
  * above `core` registers in the slot `ownerKinds` with a `template` part (#6153;
  * in a full server an App) (CHECK
  * `chk_memory_config_template_owner`; the Scope owner-of-one mechanism with a

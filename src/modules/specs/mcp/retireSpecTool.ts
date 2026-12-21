@@ -7,7 +7,7 @@
  * manifest (`src/modules/specs/module.ts`), at the place the tool list has always had it.
  */
 import { z } from 'zod';
-import type { HadronMcpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { AUTHORED_WITH_ARG } from '../../core/mcp/coreToolShapes.js';
@@ -17,7 +17,7 @@ import { retireSpecDoor } from '../api/graphql/schema/resolvers.mutation.retireS
 
 /** What specs' tools need from the composed server: the server, and the context a delegated door runs in for this call. */
 export interface SpecsMcpHost {
-  readonly server: HadronMcpServer;
+  readonly server: AmalitMcpServer;
   readonly doorCtx: () => Context;
 }
 

@@ -479,7 +479,7 @@ describe('#4937 the alarm exists only while the App\'s latest report says extern
     expect(await evaluateLeadCadence(db, later(41))).toHaveLength(1); // 61 minutes after the assignment
   });
 
-  it('no clause reads queued Hadron tasks: a queue of pending tasks neither alarms under a report of none nor under a report of exists with no free worker', async () => {
+  it('no clause reads queued Amalit tasks: a queue of pending tasks neither alarms under a report of none nor under a report of exists with no free worker', async () => {
     await lateAda();
     await db.agentTask.createMany({ data: [1, 2, 3].map((n) => ({ appId: app.id, title: `Q${n}`, ownerUserId: user.id })) });
     await report(false);

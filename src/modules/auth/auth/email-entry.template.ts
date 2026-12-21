@@ -108,14 +108,14 @@ export const EMAIL_ENTRY_TEMPLATE = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Sign in to Hadron</title>
+  <title>Sign in to Amalit</title>
 ${SHARED_STYLE}
 ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
     ${HADRON_HEADER}
-    <h1>Sign in to Hadron</h1>
+    <h1>Sign in to Amalit</h1>
     <p>Enter your email address and we&#39;ll send you a sign-in link, so you can continue authorizing <strong>{{clientName}}</strong>.</p>
     <form method="post" action="/oauth/authorize/email">
       <input type="hidden" name="_csrf"     value="{{csrfToken}}">

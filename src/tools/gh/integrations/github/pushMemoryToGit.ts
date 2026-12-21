@@ -318,7 +318,7 @@ async function pushMemoryToGitUnderLock(
     // it must outlast the tombstone row the check above reads. `memories.root_page_removed_at`
     // (kept by the triggers in prisma/git-mirror-obligation-invariants.sql) remembers the
     // deletion past the row: set when the node at the slug loc is soft- or hard-deleted in
-    // Hadron, kept when the tombstone is later purged, cleared when a live node lands at the
+    // Amalit, kept when the tombstone is later purged, cleared when a live node lands at the
     // slug loc again. While it is set, step 6 writes no manifest, for the same re-publication
     // reason as the tombstone leg. It is NOT set by the sync's own repo-wins cleanup — that is
     // a repository-side removal (scope guard 2), which behaves exactly as on main. No backfill:
@@ -360,7 +360,7 @@ async function pushMemoryToGitUnderLock(
         };
 
         await execGit([
-          'commit', '-m', `Push ${nodes.length} nodes from Hadron\n\n[hadron-server pushMemoryToGit]`,
+          'commit', '-m', `Push ${nodes.length} nodes from Amalit\n\n[hadron-server pushMemoryToGit]`,
         ], { cwd: localPath, env: gitEnv });
       }
 

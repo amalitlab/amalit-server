@@ -2,7 +2,7 @@
  * #6057 (Holger, 2026-12-07: "sweep summaries stop and the stalled-worker probe are also to be deleted") — the #5915 liveness
  * probe is gone: the App property `stallProbe` does nothing, and no stall puts a line in the team chat. What remains is the
  * stall alarm, which wakes the task's owner and climbs the chain (cor:agt:050:18 to :20), and the clear on the worker's own
- * next Hadron call (cor:agt:060:11).
+ * next Amalit call (cor:agt:060:11).
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
@@ -79,7 +79,7 @@ describe('#6057 a stalled worker is announced nowhere in the team chat', () => {
     expect((wakes.get(A.anne.id) ?? []).filter((w) => w.event === 'ALARM')).toEqual([]);
   });
 
-  it('any Hadron call by the worker still clears its mark, and nobody else\'s (cor:agt:060:11)', async () => {
+  it('any Amalit call by the worker still clears its mark, and nobody else\'s (cor:agt:060:11)', async () => {
     for (const w of [A.anne, A.rook]) {
       await stalledWork(A, w, 200);
       await driven(A, w, ago(200));

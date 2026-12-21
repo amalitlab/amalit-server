@@ -81,7 +81,7 @@ const spanName = (value: unknown): string => (typeof value === 'string' && value
  * The root sampler: a job pass is always kept, a request at the trace-id ratio. Wrapped parent-based in
  * {@link traceSampler}, so it decides roots only.
  */
-export class HadronRootSampler implements Sampler {
+export class AmalitRootSampler implements Sampler {
   private readonly ratio: Sampler;
 
   constructor(ratio: number) {
@@ -94,13 +94,13 @@ export class HadronRootSampler implements Sampler {
   }
 
   toString(): string {
-    return `HadronRootSampler{job=always, request=${this.ratio.toString()}}`;
+    return `AmalitRootSampler{job=always, request=${this.ratio.toString()}}`;
   }
 }
 
-/** The sampler of the provider: parent-based, with {@link HadronRootSampler} at the root. */
+/** The sampler of the provider: parent-based, with {@link AmalitRootSampler} at the root. */
 export function traceSampler(ratio: number): Sampler {
-  return new ParentBasedSampler({ root: new HadronRootSampler(ratio) });
+  return new ParentBasedSampler({ root: new AmalitRootSampler(ratio) });
 }
 
 export interface Telemetry {

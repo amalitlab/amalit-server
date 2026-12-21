@@ -63,7 +63,7 @@ const appUser = (forApp: string, externalId: string, extra: { deletedAt?: Date }
 
 /**
  * Every kind of miss for `key`'s App (acceptance 1): never used, a deleted end user of this App, an end user of another App
- * (by its external id AND its internal id), a live end user of this App by its INTERNAL id (not an external id), and a Hadron
+ * (by its external id AND its internal id), a live end user of this App by its INTERNAL id (not an external id), and an Amalit
  * account by id, handle and email. Returns the supplied values.
  */
 async function missTable() {

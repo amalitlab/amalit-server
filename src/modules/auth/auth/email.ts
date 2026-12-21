@@ -65,9 +65,9 @@ export async function sendAccountDeletionNotice(to: string): Promise<void> {
   await sendAcked({
     from: mailSender(),
     to,
-    subject: 'Your Hadron account was deleted',
-    html: '<p>A Hadron administrator deleted your account, and your data was erased.</p>' +
-      '<p>If you believe this was a mistake, contact Hadron support.</p>',
+    subject: 'Your Amalit account was deleted',
+    html: '<p>An Amalit administrator deleted your account, and your data was erased.</p>' +
+      '<p>If you believe this was a mistake, contact Amalit support.</p>',
   });
 }
 
@@ -400,10 +400,10 @@ export async function sendMagicLink(
     result = await getResend().emails.send({
       from: fromAddress,
       to: email,
-      subject: 'Sign in to Hadron',
+      subject: 'Sign in to Amalit',
       html: `
-      <p>Click the link below to sign in to Hadron:</p>
-      <p><a href="${verifyUrl}">Sign in to Hadron</a></p>
+      <p>Click the link below to sign in to Amalit:</p>
+      <p><a href="${verifyUrl}">Sign in to Amalit</a></p>
       <p>This link expires in ${TOKEN_EXPIRY_MINUTES} minutes.</p>
       <p>If you didn't request this, you can safely ignore this email.</p>
     `,
@@ -451,9 +451,9 @@ export async function sendCeremonySignInLink(to: string, verifyUrl: string): Pro
   await sendAcked({
     from: mailSender(),
     to,
-    subject: 'Confirm it is you, to manage your Hadron passkeys',
+    subject: 'Confirm it is you, to manage your Amalit passkeys',
     html: `
-      <p>Someone asked to confirm this address to manage passkeys on Hadron.</p>
+      <p>Someone asked to confirm this address to manage passkeys on Amalit.</p>
       <p><a href="${verifyUrl}">Confirm it is you</a></p>
       <p>Open it in the same browser you started from. This link expires in ${TOKEN_EXPIRY_MINUTES} minutes and does not sign you in.</p>
       <p>If you didn't request this, you can safely ignore this email.</p>
@@ -478,10 +478,10 @@ export interface PasskeyNoticeContent {
 export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; html: string } {
   const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const when = (d: Date) => `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
-  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your Hadron account on ${when(n.registeredAt)}.</p>`;
+  const what = `<p>A passkey named <strong>${esc(n.label)}</strong> was added to your Amalit account on ${when(n.registeredAt)}.</p>`;
   if (n.kind === 'first' && n.cancelUrl) {
     return {
-      subject: 'A passkey was added to your Hadron account',
+      subject: 'A passkey was added to your Amalit account',
       html: `${what}
 <p>Anything it signs stays pending until ${n.windowEndsAt ? when(n.windowEndsAt) : 'its cooling-off window ends'}.</p>
 <p><strong>If this wasn't you</strong>, remove it now. No sign-in is needed, and it also signs out any sessions it started:</p>
@@ -490,7 +490,7 @@ export function passkeyNoticeEmail(n: PasskeyNoticeContent): { subject: string; 
     };
   }
   return {
-    subject: 'A passkey was added to your Hadron account',
+    subject: 'A passkey was added to your Amalit account',
     html: `${what}
 <p>It was vouched for by a passkey you already hold. If this wasn't you, revoke it from your account's passkey page.</p>`,
   };

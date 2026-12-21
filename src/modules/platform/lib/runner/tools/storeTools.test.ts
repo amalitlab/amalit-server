@@ -25,7 +25,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { PLATFORM_DEFAULT_MAX_BYTES } from '../../../../core/lib/asset/limits.js';
 import { putObject, deleteObject } from '../../../../core/integrations/objectstore/index.js';
 import { runContext } from '../../../jobs/appRunDeps.js';
-import { hadronStoreFile, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitStoreFile, resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
@@ -102,7 +102,7 @@ describe('hadron_store_file', () => {
     const urn = `${ORG_URN}::filestore::files:q3-report`;
     const content = '# Q3 report\n\nRevenue up.';
 
-    const out = (await hadronStoreFile.execute(toolCtx(run), {
+    const out = (await amalitStoreFile.execute(toolCtx(run), {
       urn, filename: 'q3-report.md', content, description: 'Quarterly summary',
     })) as { stored: boolean; nodeUrn: string; asset: Record<string, unknown> };
 
@@ -146,7 +146,7 @@ describe('hadron_store_file', () => {
     await db.orgMember.create({ data: { organizationId: orgId, userId: user.id, role: 'CONTRIBUTOR' } });
     await db.appMember.create({ data: { appId, userId: user.id, role: 'member' } });
     const run = await mintRun(user.id);
-    const out = (await hadronStoreFile.execute(toolCtx(run), {
+    const out = (await amalitStoreFile.execute(toolCtx(run), {
       urn: `${ORG_URN}::filestore::files:note`, filename: 'note.txt', content: 'hi',
     })) as { asset: { id: string } };
     const asset = await db.asset.findUniqueOrThrow({ where: { id: out.asset.id } });
@@ -157,12 +157,12 @@ describe('hadron_store_file', () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
     await expect(
-      hadronStoreFile.execute(ctx, {
+      amalitStoreFile.execute(ctx, {
         urn: `${ORG_URN}::filestore::files:x`, filename: 'report.pdf', content: 'x',
       }),
     ).rejects.toThrow(/cannot infer a MIME type/);
     await expect(
-      hadronStoreFile.execute(ctx, {
+      amalitStoreFile.execute(ctx, {
         urn: `${ORG_URN}::filestore::files:x`, filename: 'x.bin', content: 'x', mimeType: 'application/pdf',
       }),
     ).rejects.toThrow(/not storable in v1/);
@@ -172,7 +172,7 @@ describe('hadron_store_file', () => {
   it('enforces the platform asset size limit BEFORE any side effect', async () => {
     const run = await mintRun();
     await expect(
-      hadronStoreFile.execute(toolCtx(run), {
+      amalitStoreFile.execute(toolCtx(run), {
         urn: `${ORG_URN}::filestore::files:big`,
         filename: 'big.txt',
         content: 'x'.repeat(PLATFORM_DEFAULT_MAX_BYTES + 1),
@@ -194,7 +194,7 @@ describe('hadron_store_file', () => {
     });
     const run = await mintRun(); // no on-behalf-of user
     await expect(
-      hadronStoreFile.execute(toolCtx(run), {
+      amalitStoreFile.execute(toolCtx(run), {
         urn: `${ORG_URN}::diary::files:x`, filename: 'x.txt', content: 'x',
       }),
     ).rejects.toThrow(/not writable/);
@@ -205,7 +205,7 @@ describe('hadron_store_file', () => {
     await db.memory.update({ where: { id: memoryId }, data: { acceptsUploads: false } });
     const run = await mintRun(writerId);
     await expect(
-      hadronStoreFile.execute(toolCtx(run), {
+      amalitStoreFile.execute(toolCtx(run), {
         urn: `${ORG_URN}::filestore::files:x`, filename: 'x.txt', content: 'x',
       }),
     ).rejects.toThrow(/upload/i);
@@ -222,7 +222,7 @@ describe('hadron_store_file', () => {
     });
     const run = await mintRun();
     await expect(
-      hadronStoreFile.execute(toolCtx(run), {
+      amalitStoreFile.execute(toolCtx(run), {
         urn: `${ORG_URN}::vault::files:x`, filename: 'x.txt', content: 'x',
       }),
     ).rejects.toThrow(/encrypted/);
@@ -236,7 +236,7 @@ describe('hadron_store_file', () => {
       data: { id: generateId(), memoryId, loc: 'files:taken', name: 'occupied', tags: [] },
     });
     await expect(
-      hadronStoreFile.execute(toolCtx(run), { urn, filename: 'x.md', content: 'x' }),
+      amalitStoreFile.execute(toolCtx(run), { urn, filename: 'x.md', content: 'x' }),
     ).rejects.toThrow(/already exists/);
     expect(putObject).toHaveBeenCalledOnce(); // conflict surfaces at node write…
     expect(deleteObject).toHaveBeenCalledOnce(); // …and the bytes are cleaned up

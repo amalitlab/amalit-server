@@ -6,7 +6,7 @@
  * What the tools share with the rest of `createMcpServerInstance` (the connection's auth and database, the chat
  * context) arrives through `deps` rather than being copied.
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { generateId } from '../../shared/lib/id.js';

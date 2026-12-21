@@ -15,7 +15,7 @@ import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { runAuthContext } from '../../../auth/lib/auth/runPrincipal.js';
-import { hadronReadNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitReadNode } from '../../lib/runner/tools/nodeTools.js';
 import { canReadMemory, canWriteToMemory, filterReadableMemoryIds, getMemoryAccess } from '../../../core/mcp/access-control.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
 import { serveAgentBootPrompt } from '../servedBootPrompt.js';
@@ -187,7 +187,7 @@ describe('#3519 the no-App holding is read by its user over MCP', () => {
       const auth = { db, ...f.runPrincipal } as AuthContext;
       expect(await canReadMemory(db, auth, f.hOut.id)).toBe(false);
       let err: unknown = null;
-      try { await hadronReadNode.execute(f.runTool, { urn: urn(f.hOut) }); } catch (e) { err = e; }
+      try { await amalitReadNode.execute(f.runTool, { urn: urn(f.hOut) }); } catch (e) { err = e; }
       expect(err).not.toBeNull();
     });
     it('11 a pure App key and a session-bound App key', async () => {

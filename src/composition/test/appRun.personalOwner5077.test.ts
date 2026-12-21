@@ -29,15 +29,15 @@ import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { foreignIncludeReader } from '../../modules/core/lib/includes/foreignIncludeReader.js';
 import { prepareSecretUse } from '../../modules/platform/lib/secrets/readClientReveal.js';
 import { admitAndExecuteTool } from '../../modules/platform/lib/runner/toolAdmission.js';
-import { hadronReadNode, hadronCreateNode, hadronUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
-import { hadronStoreFile } from '../../modules/platform/lib/runner/tools/storeTools.js';
-import { hadronFindNodes } from '../../modules/platform/lib/runner/tools/memorySearchTools.js';
-import { hadronRecordContentValidation } from '../../modules/platform/lib/runner/tools/contentValidationTools.js';
-import { hadronSendSms } from '../../modules/platform/lib/runner/tools/smsTools.js';
-import { hadronSendEmail } from '../../modules/platform/lib/runner/tools/emailTools.js';
+import { amalitReadNode, amalitCreateNode, amalitUpdateNode } from '../../modules/platform/lib/runner/tools/nodeTools.js';
+import { amalitStoreFile } from '../../modules/platform/lib/runner/tools/storeTools.js';
+import { amalitFindNodes } from '../../modules/platform/lib/runner/tools/memorySearchTools.js';
+import { amalitRecordContentValidation } from '../../modules/platform/lib/runner/tools/contentValidationTools.js';
+import { amalitSendSms } from '../../modules/platform/lib/runner/tools/smsTools.js';
+import { amalitSendEmail } from '../../modules/platform/lib/runner/tools/emailTools.js';
 import { webPollStart, webPollCancel, webPollList } from '../../modules/platform/lib/runner/tools/webPollTools.js';
 import { githubIssueSnapshot } from '../lib/runner/tools/githubTools.js';
-import { hadronTeamSnapshot } from '../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
+import { amalitTeamSnapshot } from '../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
 import { billableAccountOfRun } from '../../modules/billing/lib/metering/billableAccount.js';
 import { hasAppRelationship } from '../../modules/platform/lib/auth/appRelationship.js';
 import { composeAppRunUrn } from '../../modules/platform/lib/entityRef/appRunRef.js';
@@ -180,12 +180,12 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       if (await runReadsNode(db, runContext(db, run), run, b.memory.id, 'entry')) return 'read';
       throw new Error('refused');
     }],
-    ['hadron_read_node', async (_a, b, run) => { const out = await call(hadronReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_create_node', async (_a, b, run) => { const out = await call(hadronCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_update_node', async (_a, b, run) => { const out = await call(hadronUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_store_file', async (_a, b, run) => { const out = await call(hadronStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['hadron_read_node', async (_a, b, run) => { const out = await call(amalitReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['hadron_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['hadron_update_node', async (_a, b, run) => { const out = await call(amalitUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['hadron_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
     ['hadron_find_nodes (named memory)', async (_a, b, run) => {
-      const out = await call(hadronFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${b.memory.urn}` });
+      const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${b.memory.urn}` });
       // The tool answers `hits`; an empty list is the fence's answer for a memory outside the run's owner.
       if (out?.error || out?.isError || !(out.hits?.length > 0)) throw new Error('refused');
       return out;
@@ -198,7 +198,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       const node = await db.node.findFirstOrThrow({ where: { memoryId: b.memory.id, loc: 'entry' } });
       // Only the memory guard's answer counts as its refusal: past it, the resolver refuses this fixture for another reason
       // (no validation task configured), which the control below shows for A's own node.
-      const err = await call(hadronRecordContentValidation, run, { nodeRef: node.id, nodeRevision: 1, validationTaskRef: node.id, validationTaskRevision: 1, outcome: 'PASS' })
+      const err = await call(amalitRecordContentValidation, run, { nodeRef: node.id, nodeRevision: 1, validationTaskRef: node.id, validationTaskRevision: 1, outcome: 'PASS' })
         .then(() => null, (e: unknown) => e as Error);
       if (err && /Node not found/.test(err.message)) throw err;
       return err?.message ?? 'recorded';
@@ -253,9 +253,9 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
     await expect(loadFlowNode(db, a.entryUrn, { userId: a.user.id }, runContext(db, run))).resolves.toBeTruthy();
     expect(await runReadsNode(db, runContext(db, run), run, a.memory.id, 'entry')).toBe(true);
     expect(await foreignIncludeReader(db, runContext(db, run))(a.memory.id)).toBe(true);
-    expect((await call(hadronFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${a.memory.urn}` })).hits).toHaveLength(1);
+    expect((await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${a.memory.urn}` })).hits).toHaveLength(1);
     const own = await db.node.findFirstOrThrow({ where: { memoryId: a.memory.id, loc: 'entry' } });
-    await expect(call(hadronRecordContentValidation, run, { nodeRef: own.id, nodeRevision: 1, validationTaskRef: own.id, validationTaskRevision: 1, outcome: 'PASS' }))
+    await expect(call(amalitRecordContentValidation, run, { nodeRef: own.id, nodeRevision: 1, validationTaskRef: own.id, validationTaskRevision: 1, outcome: 'PASS' }))
       .rejects.toThrow(/No validation task is configured/);
   });
 });
@@ -370,8 +370,8 @@ describe('#5077 acceptance 8: organization-only tools', () => {
   });
 
   const handlers: Array<[RunToolDef, Record<string, unknown>]> = [
-    [hadronSendSms, { to: '+15551234567', body: 'hi' }],
-    [hadronSendEmail, { to: 'a@example.test', subject: 's', text: 't' }],
+    [amalitSendSms, { to: '+15551234567', body: 'hi' }],
+    [amalitSendEmail, { to: 'a@example.test', subject: 's', text: 't' }],
     [webPollStart, { url: 'https://example.test', conditions: [] }],
     [webPollCancel, { jobId: 'j' }],
     [webPollList, {}],
@@ -400,7 +400,7 @@ describe('#5077 acceptance 8: organization-only tools', () => {
   it('pin (Q6): hadron_team_snapshot refuses a person\'s run (runMayReadTeam is unchanged and fails closed)', async () => {
     const a = await person('pa5077');
     const run = await runningRun(a);
-    const out = await call(hadronTeamSnapshot, run, { since: '2026-11-01T00:00:00Z' }).catch((e: unknown) => ({ thrown: e }));
+    const out = await call(amalitTeamSnapshot, run, { since: '2026-11-01T00:00:00Z' }).catch((e: unknown) => ({ thrown: e }));
     expect(JSON.stringify(out)).not.toContain('"roster":[{');
     expect('thrown' in (out as object) || (out as Record<string, unknown>).error !== undefined || (out as Record<string, unknown>).isError === true).toBe(true);
   });

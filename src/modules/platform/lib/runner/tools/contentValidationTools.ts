@@ -16,7 +16,7 @@ import { recordContentValidationReport } from '../../../../core/api/graphql/sche
 import type { RunToolDef } from './types.js';
 import { isOwnedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 
-export const hadronRecordContentValidation: RunToolDef = {
+export const amalitRecordContentValidation: RunToolDef = {
   name: 'hadron_record_content_validation',
   description:
     'Record the result of running a node\'s validation task on one revision of the node. Advisory: it never edits the node. ' +
@@ -69,4 +69,4 @@ export const hadronRecordContentValidation: RunToolDef = {
   },
 };
 
-export const CONTENT_VALIDATION_TOOLS: readonly RunToolDef[] = [hadronRecordContentValidation];
+export const CONTENT_VALIDATION_TOOLS: readonly RunToolDef[] = [amalitRecordContentValidation];

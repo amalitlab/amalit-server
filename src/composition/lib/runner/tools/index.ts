@@ -26,27 +26,27 @@ import { GRANT_TOOLS } from '../../../../modules/platform/lib/runner/tools/grant
 import { signingSurfacePolicy } from '../../../../modules/auth/lib/signing/surface.js';
 
 export { AuthorFailError };
-export { hadronReadNode, hadronCreateNode, hadronUpdateNode } from '../../../../modules/platform/lib/runner/tools/nodeTools.js';
-export { hadronSpawn, hadronChildRuns } from '../../../../modules/platform/lib/runner/tools/spawnTools.js';
-export { hadronStoreFile } from '../../../../modules/platform/lib/runner/tools/storeTools.js';
+export { amalitReadNode, amalitCreateNode, amalitUpdateNode } from '../../../../modules/platform/lib/runner/tools/nodeTools.js';
+export { amalitSpawn, amalitChildRuns } from '../../../../modules/platform/lib/runner/tools/spawnTools.js';
+export { amalitStoreFile } from '../../../../modules/platform/lib/runner/tools/storeTools.js';
 export { webFetch, webRequest } from '../../../../modules/platform/lib/runner/tools/webTools.js';
 export { webPollStart, webPollCancel, webPollList } from '../../../../modules/platform/lib/runner/tools/webPollTools.js';
 export { webSearchTool } from '../../../../modules/platform/lib/runner/tools/searchTools.js';
-export { hadronFindNodes } from '../../../../modules/platform/lib/runner/tools/memorySearchTools.js';
-export { hadronSendSms } from '../../../../modules/platform/lib/runner/tools/smsTools.js';
-export { hadronSendEmail } from '../../../../modules/platform/lib/runner/tools/emailTools.js';
-export { hadronReadSecret } from '../../../../modules/platform/lib/runner/tools/secretTools.js';
+export { amalitFindNodes } from '../../../../modules/platform/lib/runner/tools/memorySearchTools.js';
+export { amalitSendSms } from '../../../../modules/platform/lib/runner/tools/smsTools.js';
+export { amalitSendEmail } from '../../../../modules/platform/lib/runner/tools/emailTools.js';
+export { amalitReadSecret } from '../../../../modules/platform/lib/runner/tools/secretTools.js';
 export { driveSearch, driveGetFile, driveExportFile } from '../../../../modules/platform/lib/runner/tools/driveTools.js';
-export { hadronTaskCreate } from '../../../../modules/proj/lib/runner/tools/taskTools.js';
+export { amalitTaskCreate } from '../../../../modules/proj/lib/runner/tools/taskTools.js';
 export { teamChatRead } from '../../../../modules/platform/lib/runner/tools/teamChatTools.js';
-export { hadronTeamSnapshot } from '../../../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
+export { amalitTeamSnapshot } from '../../../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
 export { githubIssueSnapshot } from './githubTools.js';
-export { hadronRecordContentValidation } from '../../../../modules/platform/lib/runner/tools/contentValidationTools.js';
-export { hadronListGrants, hadronCreateGrant, hadronWithdrawGrant } from '../../../../modules/platform/lib/runner/tools/grantTools.js';
+export { amalitRecordContentValidation } from '../../../../modules/platform/lib/runner/tools/contentValidationTools.js';
+export { amalitListGrants, amalitCreateGrant, amalitWithdrawGrant } from '../../../../modules/platform/lib/runner/tools/grantTools.js';
 export type { RunToolDef, RunToolContext };
 
 /** The author's printf — lands on the hop's trail element (D-TL-2). */
-export const hadronLog: RunToolDef = {
+export const amalitLog: RunToolDef = {
   name: 'hadron_log',
   description:
     'Record a short progress or diagnostic message on this run\'s audit trail. ' +
@@ -65,7 +65,7 @@ export const hadronLog: RunToolDef = {
 };
 
 /** The deliberate abort — terminates the run FAILED(AUTHOR_FAIL) (D-TL-6). */
-export const hadronFail: RunToolDef = {
+export const amalitFail: RunToolDef = {
   name: 'hadron_fail',
   description:
     'Terminate this run as FAILED with your reason. Call this when the task cannot or ' +
@@ -85,7 +85,7 @@ export const hadronFail: RunToolDef = {
 };
 
 /** Injected on every tools-hop (D14's always-on set; final membership here). */
-export const ALWAYS_ON_TOOLS: readonly RunToolDef[] = [hadronLog, hadronFail];
+export const ALWAYS_ON_TOOLS: readonly RunToolDef[] = [amalitLog, amalitFail];
 
 /** Run tools that exist only while signing is on (`signingSurfacePolicy().signing`, read per call). */
 const SIGNING_GATED_TOOLS: ReadonlySet<string> = new Set(['hadron_create_grant', 'hadron_withdraw_grant']);

@@ -75,10 +75,10 @@ function principalAuth(ctx: RunToolContext): AuthContext {
   };
 }
 
-export const hadronReadNode: RunToolDef = {
+export const amalitReadNode: RunToolDef = {
   name: 'hadron_read_node',
   description:
-    'Read a Hadron node by fully-qualified URN (hrn:node:<root>:<memory>:<loc>). Returns its name, ' +
+    'Read an Amalit node by fully-qualified URN (hrn:node:<root>:<memory>:<loc>). Returns its name, ' +
     'content, and data. Same-organization nodes only.',
   inputSchema: {
     type: 'object',
@@ -135,10 +135,10 @@ function runToolAuthoring(ctx: RunToolContext, args: Record<string, unknown>) {
   );
 }
 
-export const hadronCreateNode: RunToolDef = {
+export const amalitCreateNode: RunToolDef = {
   name: 'hadron_create_node',
   description:
-    'Create a new Hadron node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
+    'Create a new Amalit node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
     'Fails if a node already exists there — use hadron_update_node to change one. ' +
     'Set seq when appending ordered items of an ordinary node type. The default nodeType is record, and a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
     'When the memory\'s owner has reached its node limit, nothing is written and the result is created: false with an error whose code is OWNER_LIMIT_REACHED.',
@@ -183,10 +183,10 @@ export const hadronCreateNode: RunToolDef = {
   },
 };
 
-export const hadronUpdateNode: RunToolDef = {
+export const amalitUpdateNode: RunToolDef = {
   name: 'hadron_update_node',
   description:
-    'Update an existing Hadron node by fully-qualified URN. Only the fields you pass ' +
+    'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
     'change; `data` merges shallowly into the existing data (your keys win, others stay).',
   inputSchema: {
     type: 'object',
@@ -234,4 +234,4 @@ export const hadronUpdateNode: RunToolDef = {
   },
 };
 
-export const NODE_TOOLS: readonly RunToolDef[] = [hadronReadNode, hadronCreateNode, hadronUpdateNode];
+export const NODE_TOOLS: readonly RunToolDef[] = [amalitReadNode, amalitCreateNode, amalitUpdateNode];

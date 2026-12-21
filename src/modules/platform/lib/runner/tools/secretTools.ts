@@ -10,10 +10,10 @@ import { isModelReadableKind, SECRET_SCOPE_ORDER, type SecretOwnerType } from '.
 import { resolveRunSecret } from '../secrets.js';
 import type { RunToolDef } from './types.js';
 
-export const hadronReadSecret: RunToolDef = {
+export const amalitReadSecret: RunToolDef = {
   name: 'hadron_read_secret',
   description:
-    'Read a named secret from the Hadron secret store. The name resolves most-specific-first ' +
+    'Read a named secret from the Amalit secret store. The name resolves most-specific-first ' +
     '(user, org) at scopes this run is entitled to; pass scope to pin one. ' +
     'The decrypted value is returned into your context — do not call this in a flow that also ' +
     'fetches untrusted external content; credentialed fetch tools take a secret name and ' +
@@ -76,4 +76,4 @@ export const hadronReadSecret: RunToolDef = {
   },
 };
 
-export const SECRET_TOOLS: readonly RunToolDef[] = [hadronReadSecret];
+export const SECRET_TOOLS: readonly RunToolDef[] = [amalitReadSecret];

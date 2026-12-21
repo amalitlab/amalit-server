@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Restore a snapshot of the PRODUCTION Hadron DB into a SEPARATE local DB.
+# Restore a snapshot of the PRODUCTION Amalit DB into a SEPARATE local DB.
 #
 # The "safe" path for pulling prod data down for local work:
 #   • restores into a throwaway DB (default: hadron_prod_snapshot) and REFUSES

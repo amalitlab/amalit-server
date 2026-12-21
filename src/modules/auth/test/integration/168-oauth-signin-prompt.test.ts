@@ -187,7 +187,7 @@ describe('#2625 local synthetic provider callback returns to consent', () => {
     const consentHtml = await consent.text();
     expect(consentHtml).toContain('Authorize Claude Desktop');
     expect(consentHtml).toContain('value="approve"');
-    expect(consentHtml).not.toContain('Sign in to Hadron');
+    expect(consentHtml).not.toContain('Sign in to Amalit');
     const hidden = hiddenInputs(consentHtml);
     const original = new URLSearchParams(q);
     for (const key of ['client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'resource']) expect(hidden[key], key).toBe(original.get(key));
@@ -333,7 +333,7 @@ describe('exclusions keep the immediate GitHub redirect', () => {
       socket.on('end', () => resolve(data));
       socket.on('error', reject);
     });
-    expect(raw).not.toMatch(/Sign in to Hadron/i);
+    expect(raw).not.toMatch(/Sign in to Amalit/i);
     expect(raw.split('\r\n')[0]).toMatch(/ 302 /);
   });
 });
@@ -347,7 +347,7 @@ describe('unchanged paths', () => {
   it('invalid client_id keeps the 400 with no prompt', async () => {
     const res = await get(query({ client_id: `dcr_${'z'.repeat(32)}` }));
     expect(res.status).toBe(400);
-    expect(await res.text()).not.toMatch(/Sign in to Hadron/i);
+    expect(await res.text()).not.toMatch(/Sign in to Amalit/i);
   });
   it('unregistered redirect_uri keeps the 400 with no prompt', async () => {
     const res = await get(query({ redirect_uri: 'https://evil.example/cb' }));
@@ -364,7 +364,7 @@ describe('unchanged paths', () => {
     const res = await get(query(), `hadron_token=${jwt}`);
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).not.toMatch(/Sign in to Hadron/i);
+    expect(html).not.toMatch(/Sign in to Amalit/i);
     expect(html).toMatch(/Approve/i);
   });
 });

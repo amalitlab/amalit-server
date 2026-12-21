@@ -69,9 +69,9 @@ async function connection() {
   expect(init.status).toBe(200);
   const sid = init.headers.get('mcp-session-id')!;
   let id = 10;
-  return async (name: string, args: Record<string, unknown>, hadronSession?: string): Promise<string> => {
+  return async (name: string, args: Record<string, unknown>, amalitSession?: string): Promise<string> => {
     const res = await fetch(`${baseUrl}/mcp`, {
-      method: 'POST', headers: { ...h, 'mcp-session-id': sid, ...(hadronSession ? { 'x-hadron-session': hadronSession } : {}) },
+      method: 'POST', headers: { ...h, 'mcp-session-id': sid, ...(amalitSession ? { 'x-hadron-session': amalitSession } : {}) },
       body: JSON.stringify({ jsonrpc: '2.0', id: id++, method: 'tools/call', params: { name, arguments: args } }),
     });
     expect(res.status).toBe(200);

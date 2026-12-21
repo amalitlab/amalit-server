@@ -481,7 +481,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
   });
 
   it('CONTROL: the hadron_update_node run tool — its own gate refuses encrypted memories before the core; on a plain memory null clears and omission preserves through the real tool', async () => {
-    const { hadronUpdateNode } = await import('../../lib/runner/tools/nodeTools.js');
+    const { amalitUpdateNode } = await import('../../lib/runner/tools/nodeTools.js');
     const org = await db.organization.create({ data: { name: 'Run', urn: `n3727-run-${generateId()}.example` } });
     const admin = (await db.user.create({ data: { handle: `n3727-run-${generateId()}`, roles: ['ADMIN'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'ADMIN' } });
@@ -509,7 +509,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
     sessionKeyCache.set('n3727-run', runMemory, key);
     await seed(true);
     const encryptedRow = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
-    const toolRefusal = await hadronUpdateNode.execute(run, { urn, abstract: null }).then(
+    const toolRefusal = await amalitUpdateNode.execute(run, { urn, abstract: null }).then(
       () => 'NONE',
       (error: Error) => error.message,
     );
@@ -521,10 +521,10 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
     await db.node.delete({ where: { id: nodeId } });
     await db.memory.update({ where: { id: runMemory }, data: { isEncrypted: false } });
     await seed(false);
-    await hadronUpdateNode.execute(run, { urn, abstract: null });
+    await amalitUpdateNode.execute(run, { urn, abstract: null });
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).abstract).toBeNull();
-    await hadronUpdateNode.execute(run, { urn, abstract: 're-set', content: 'second body' });
-    await hadronUpdateNode.execute(run, { urn, name: 'Renamed by tool' });
+    await amalitUpdateNode.execute(run, { urn, abstract: 're-set', content: 'second body' });
+    await amalitUpdateNode.execute(run, { urn, name: 'Renamed by tool' });
     const plainFinal = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
     expect(plainFinal.abstract).toBe('re-set');
     expect(plainFinal.content).toBe('second body');

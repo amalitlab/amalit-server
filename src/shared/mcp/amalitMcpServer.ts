@@ -1,8 +1,8 @@
 /**
- * The MCP server type every Hadron tool file registers against (#2605, SDK 2.x step 1).
+ * The MCP server type every Amalit tool file registers against (#2605, SDK 2.x step 1).
  *
  * SDK 2.x removed `McpServer.tool(name, description, shape, handler)`; its replacement is
- * `registerTool(name, { description, inputSchema }, handler)`. Hadron keeps the positional `server.tool(` call
+ * `registerTool(name, { description, inputSchema }, handler)`. Amalit keeps the positional `server.tool(` call
  * shape on purpose:
  *
  * - every registration already passes through one gate in `createMcpServerInstance` (the error boundary, the
@@ -10,7 +10,7 @@
  * - `server.tool(` is a cross-repo text contract: hadron-cli's `scripts/gen-tools-manifest.sh` scrapes it (see
  *   `src/shared/mcp/disabledTools.ts`).
  *
- * So `tool` here is Hadron's own method, installed by that gate, and the only place that names the SDK's
+ * So `tool` here is Amalit's own method, installed by that gate, and the only place that names the SDK's
  * registration call is {@link registerLegacyTool}.
  */
 import type { CallToolResult, McpServer, ServerContext } from '@modelcontextprotocol/server';
@@ -22,7 +22,7 @@ export type ToolParamShape = Record<string, z.ZodType>;
 /** What a tool handler may return. */
 export type ToolHandlerResult = CallToolResult | Promise<CallToolResult>;
 
-/** `server.tool(name, description, shape, handler)`: the one registration form Hadron tools use. */
+/** `server.tool(name, description, shape, handler)`: the one registration form Amalit tools use. */
 export type LegacyToolRegistrar = <Shape extends ToolParamShape>(
   name: string,
   description: string,
@@ -30,8 +30,8 @@ export type LegacyToolRegistrar = <Shape extends ToolParamShape>(
   handler: (args: z.infer<z.ZodObject<Shape>>, ctx: ServerContext) => ToolHandlerResult,
 ) => void;
 
-/** The SDK server plus Hadron's positional `tool` method. */
-export type HadronMcpServer = McpServer & { tool: LegacyToolRegistrar };
+/** The SDK server plus Amalit's positional `tool` method. */
+export type AmalitMcpServer = McpServer & { tool: LegacyToolRegistrar };
 
 /**
  * One `z.object` per parameter shape for the life of the process. The shapes are module-scope objects shared by
@@ -85,8 +85,8 @@ export function registerLegacyTool(server: McpServer, args: readonly unknown[]):
  * Give an SDK server the positional `tool` method with no gate in front of it. `createMcpServerInstance` installs
  * its own gated method instead; this is for a tool file registered on a bare server (tests that exercise one file).
  */
-export function withPositionalTool(server: McpServer): HadronMcpServer {
-  const hadron = server as HadronMcpServer;
+export function withPositionalTool(server: McpServer): AmalitMcpServer {
+  const hadron = server as AmalitMcpServer;
   hadron.tool = ((...args: unknown[]) => registerLegacyTool(server, args)) as LegacyToolRegistrar;
   return hadron;
 }

@@ -14,7 +14,7 @@ import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { AmbiguousLegacyUrnError } from '../../../../../shared/lib/entityRef/errors.js';
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import * as memoryRef from '../../../../core/lib/entityRef/memoryRef.js';
-import { hadronFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
+import { amalitFindNodes, truncateCodePoints, NAME_MAX_LENGTH, DESCRIPTION_MAX_LENGTH, SNIPPET_MAX_LENGTH } from './memorySearchTools.js';
 import type { RunToolContext } from './types.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -33,7 +33,7 @@ async function context(): Promise<RunToolContext> {
     triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:s4680.example:attached:flow', status: 'RUNNING' } });
   return { db, run, principal: runContext(db, run), log: vi.fn() };
 }
-const call = (c: RunToolContext, args: Record<string, unknown>) => hadronFindNodes.execute(c, args) as Promise<Out>;
+const call = (c: RunToolContext, args: Record<string, unknown>) => amalitFindNodes.execute(c, args) as Promise<Out>;
 const node = (loc: string, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId: mem.id, loc, name: `doc ${loc}`, content: 'body', ...extra } });
 /** A node the adapter must drop (another organization's memory): its presence on a page leaves the page short of the limit. */
@@ -283,7 +283,7 @@ describe('#4680 F3 run-search query bound (cor:agt:010:05)', () => {
   const refusal = 'hadron_find_nodes: query must be at most 200 Unicode code points.';
 
   it('advertises the 200-code-point bound in the input schema', () => {
-    const schema = hadronFindNodes.inputSchema as { properties: { query: Record<string, unknown> } };
+    const schema = amalitFindNodes.inputSchema as { properties: { query: Record<string, unknown> } };
     expect(schema.properties.query).toMatchObject({ type: 'string', minLength: 1, maxLength: 200 });
   });
 

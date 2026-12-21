@@ -29,17 +29,17 @@ export const SIGNIN_PROMPT_TEMPLATE = `<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Sign in to Hadron</title>
+  <title>Sign in to Amalit</title>
 ${SHARED_STYLE}
 ${HADRON_HEADER_STYLE}
 </head>
 <body>
   <main>
     ${HADRON_HEADER}
-    <h1>Sign in to Hadron</h1>
-    <p><strong>{{clientName}}</strong> is asking to connect to your Hadron account.</p>
+    <h1>Sign in to Amalit</h1>
+    <p><strong>{{clientName}}</strong> is asking to connect to your Amalit account.</p>
     <p class="muted">Returns to: <code>{{redirectAnchor}}</code></p>
-    <p>You need to sign in to Hadron first. After you sign in, you&#39;ll come back to review and approve the connection.</p>
+    <p>You need to sign in to Amalit first. After you sign in, you&#39;ll come back to review and approve the connection.</p>
     <a class="button" href="{{signInUrl}}">Continue with {{signInLabel}}</a>
     {{providerLinks}}
     {{emailFallback}}

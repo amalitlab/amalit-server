@@ -17,7 +17,7 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
-import { hadronRecordContentValidation, resolveRunTools } from '../../../composition/lib/runner/tools/index.js';
+import { amalitRecordContentValidation, resolveRunTools } from '../../../composition/lib/runner/tools/index.js';
 import type { RunToolContext } from '../lib/runner/tools/types.js';
 import type { AppRun } from '../../../generated/prisma/index.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
@@ -70,7 +70,7 @@ async function mintRun(entryNodeId: string | null): Promise<AppRun> {
 }
 const toolCtx = (run: AppRun): RunToolContext => ({ log: vi.fn(), db, run, principal: runContext(db, run) });
 const runTool = (run: AppRun, a: Record<string, unknown>) =>
-  runAsActor({ workerId: null, agentId: null, userId: null }, () => hadronRecordContentValidation.execute(toolCtx(run), a));
+  runAsActor({ workerId: null, agentId: null, userId: null }, () => amalitRecordContentValidation.execute(toolCtx(run), a));
 
 beforeEach(async () => {
   await cleanDb(db);

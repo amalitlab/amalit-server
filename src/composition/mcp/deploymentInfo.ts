@@ -11,7 +11,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  */
 
 /**
- * Hadron MCP server version — single source of truth for the MCP-
+ * Amalit MCP server version — single source of truth for the MCP-
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface

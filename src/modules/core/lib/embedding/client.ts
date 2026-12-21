@@ -14,7 +14,7 @@
  *   - **AWS SageMaker Real-Time Inference** ({@link SageMakerEmbeddingClient}
  *     in `./client-sagemaker.ts`) — hosts a model on a SageMaker
  *     endpoint via the HuggingFace TEI container. AWS-tenant
- *     compute, so no plaintext leaves Hadron infrastructure (privacy
+ *     compute, so no plaintext leaves Amalit infrastructure (privacy
  *     posture, FR-026).
  *
  * The nomic family (nomic-embed-text, modernbert-embed-base) requires task-instruction prefixes — `search_document:` for indexed

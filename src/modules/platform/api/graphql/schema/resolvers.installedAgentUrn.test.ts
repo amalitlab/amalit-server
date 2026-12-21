@@ -46,9 +46,9 @@ beforeEach(async () => {
 
 describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
   it('returns the installed agent’s author-rooted v2 URN (App identity absent)', async () => {
-    const hadronOrg = await makeOrg('hadronmemory.com');
+    const amalitOrg = await makeOrg('hadronmemory.com');
     const micromentorOrg = await makeOrg('micromentor.org');
-    const agent = await makeAgent(hadronOrg.id, hadronOrg.urn, 'coding-agent');
+    const agent = await makeAgent(amalitOrg.id, amalitOrg.urn, 'coding-agent');
     const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', agent.id);
 
     // Rooted at the AUTHOR (hadronmemory.com), NOT the installing org.
@@ -56,14 +56,14 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
   });
 
   it('two same-slug agents from different authors stay distinct at the author root', async () => {
-    const hadronOrg = await makeOrg('hadronmemory.com');
+    const amalitOrg = await makeOrg('hadronmemory.com');
     const competitorOrg = await makeOrg('competitor.com');
     const micromentorOrg = await makeOrg('micromentor.org');
-    const hadronAgent = await makeAgent(hadronOrg.id, hadronOrg.urn, 'coding-agent');
+    const amalitAgent = await makeAgent(amalitOrg.id, amalitOrg.urn, 'coding-agent');
     const competitorAgent = await makeAgent(competitorOrg.id, competitorOrg.urn, 'coding-agent');
 
-    const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', hadronAgent.id);
-    const withHadron = await installedAgentUrn(app);
+    const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', amalitAgent.id);
+    const withAmalit = await installedAgentUrn(app);
 
     // Re-point the App at competitor.com's same-slug agent (same App, same slug).
     await db.appAgent.deleteMany({ where: { appId: app.id } });
@@ -71,16 +71,16 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
     const updatedApp = await db.app.findUniqueOrThrow({ where: { id: app.id } });
     const withCompetitor = await installedAgentUrn(updatedApp);
 
-    expect(withHadron).toBe('hrn:agent:hadronmemory.com:coding-agent');
+    expect(withAmalit).toBe('hrn:agent:hadronmemory.com:coding-agent');
     expect(withCompetitor).toBe('hrn:agent:competitor.com:coding-agent');
     // Distinct ONLY at the author root atom.
-    expect(withHadron).not.toBe(withCompetitor);
+    expect(withAmalit).not.toBe(withCompetitor);
   });
 
   it('install-by-self is the same author-rooted URN (no App segment to collapse)', async () => {
-    const hadronOrg = await makeOrg('hadronmemory.com');
-    const agent = await makeAgent(hadronOrg.id, hadronOrg.urn, 'coding-agent');
-    const app = await makeApp(hadronOrg.id, hadronOrg.urn, 'coding-app', agent.id);
+    const amalitOrg = await makeOrg('hadronmemory.com');
+    const agent = await makeAgent(amalitOrg.id, amalitOrg.urn, 'coding-agent');
+    const app = await makeApp(amalitOrg.id, amalitOrg.urn, 'coding-app', agent.id);
 
     expect(await installedAgentUrn(app)).toBe('hrn:agent:hadronmemory.com:coding-agent');
   });
@@ -107,9 +107,9 @@ describe('App.installedAgentUrn — author-rooted (v2, D10)', () => {
   });
 
   it('uses the eager-loaded agent.urn when present', async () => {
-    const hadronOrg = await makeOrg('hadronmemory.com');
+    const amalitOrg = await makeOrg('hadronmemory.com');
     const micromentorOrg = await makeOrg('micromentor.org');
-    const agent = await makeAgent(hadronOrg.id, hadronOrg.urn, 'coding-agent');
+    const agent = await makeAgent(amalitOrg.id, amalitOrg.urn, 'coding-agent');
     const app = await makeApp(micromentorOrg.id, micromentorOrg.urn, 'coding-app', agent.id);
 
     const appWithAgent = { ...app, agent };

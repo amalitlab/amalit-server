@@ -498,14 +498,14 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
   it('a tick nudge names the exact commands, in order, on one line (pinned text): the coordinator-tick runs the base tick', async () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK])];
     await go();
-    expect(f.sent).toEqual([`Hadron ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
+    expect(f.sent).toEqual([`Amalit ticker wake (coordinator-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`]);
     expect(f.sent[0]).not.toContain('\n');
   });
 
   it('#2138: a team-tick nudge keeps today\'s text; a wake carrying both tickers is the coordinator\'s (pinned texts)', () => {
-    expect(nudgeText(['team-tick'], [])).toBe(`Hadron ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
+    expect(nudgeText(['team-tick'], [])).toBe(`Amalit ticker wake (team-tick): ${CHECK}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`);
     expect(nudgeText(['coordinator-tick', 'team-tick'], [])).toBe(
-      `Hadron ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
+      `Amalit ticker wake (coordinator-tick, team-tick): ${BASE}; then continue your in-progress work; end your turn only if you have none. No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['team-tick', 'coordinator-tick'], [])).toContain(BASE);
     for (const t of [nudgeText(['team-tick'], []), nudgeText(['coordinator-tick'], [])]) expect(t).not.toContain('\n');
@@ -520,10 +520,10 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
 
   it('a task nudge names the same reads and mark, then the task, on one line (pinned text)', () => {
     expect(nudgeText(['team-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker team-tick): ${CHECK}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
     expect(nudgeText(['coordinator-tick'], ['t1'])).toBe(
-      `Hadron task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
+      `Amalit task assigned (t1; ticker coordinator-tick): ${BASE}; then start the task (\`amalit team task get t1\`). No unfiltered chat catch-up.`,
     );
     expect(nudgeText([], ['t1', 't2'])).toContain('(`amalit team task list`)');
     for (const t of [nudgeText(['a'], []), nudgeText([], ['t1']), nudgeText(['a'], ['t1', 't2'])]) expect(t).not.toContain('\n');
@@ -542,7 +542,7 @@ describe('#2138 §5.2: the nudge text, task assignments and live-check', () => {
     f.wakes = [wake('w-ada', 'Ada', [task('t42', event)], p)];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]).toContain('Hadron task assigned (t42)');
+    expect(f.sent[0]).toContain('Amalit task assigned (t42)');
     expect(f.sent[0]).toContain('amalit team task get t42');
     expect(f.sent[0]).toContain('amalit team chat mark-read --through');
     expect(f.sent[0]).toContain('No unfiltered chat catch-up');
@@ -2482,7 +2482,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('t1', 'ALARM', 'a1', 1)], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`amalit team task get t1\`), `
+      `Amalit task wake (stall alarm stall.not-started on task t1): ${CHECK}; then act on task t1 (\`amalit team task get t1\`), `
       + 'then acknowledge its alarm with `amalit team alarm ack a1` (this message is not an acknowledgement). No unfiltered chat catch-up.',
     ]);
     expect(f.alarmQueries).toEqual(['hrn:app:test:team t1']);
@@ -2495,7 +2495,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     f.wakes = [wake('w-ada', 'Ada', [task('c1', 'CHILD_FINISHED')], p)];
     await go();
     expect(f.sent).toEqual([
-      `Hadron task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`amalit team task get c1\`). No unfiltered chat catch-up.`,
+      `Amalit task wake (child task c1 finished): ${CHECK}; then review the finished child task (\`amalit team task get c1\`). No unfiltered chat catch-up.`,
     ]);
     expect(f.alarmQueries).toEqual([]);
     expect(f.acked).toEqual([p]);
@@ -2508,7 +2508,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
     await go();
     expect(f.sent).toHaveLength(1);
     const t = f.sent[0];
-    expect(t).toMatch(/^Hadron task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
+    expect(t).toMatch(/^Amalit task wake \(assigned t1; stall alarm stall.owner-unreactive on task t2; child task c3 finished; ticker coordinator-tick\): /);
     for (const c of ['`amalit team task get t1`', '`amalit team alarm ack a2`', '`amalit team task get c3`', 'amalit team chat mark-read --through H']) expect(t).toContain(c);
     expect(t).not.toContain('\n');
     expect(f.acked).toEqual([p]);
@@ -2516,7 +2516,7 @@ describe('#1704: stall ALARM and CHILD_FINISHED task wakes are delivered and nam
 
   it('nudgeText keeps the assignment-only text unchanged', () => {
     expect(nudgeText(['coordinator-tick'], [{ id: 't1', event: 'ASSIGNED' }])).toBe(nudgeText(['coordinator-tick'], ['t1']));
-    expect(nudgeText([], ['t1'])).toMatch(/^Hadron task assigned \(t1\): /);
+    expect(nudgeText([], ['t1'])).toMatch(/^Amalit task assigned \(t1\): /);
   });
 
   it.each([
@@ -3259,7 +3259,7 @@ describe('#2754 — the server tick line', () => {
     it(`3. types the line byte for byte: ${form.slice(0, 40)}`, async () => {
       f.wakes = [wake('w-ada', 'Ada', [TEAM], proof(['V:1']), [], undefined, form)];
       await go();
-      expect(f.sent[0].startsWith(form + ' Hadron ticker wake (team-tick)')).toBe(true);
+      expect(f.sent[0].startsWith(form + ' Amalit ticker wake (team-tick)')).toBe(true);
       expect(f.sent[0]).not.toContain('\n');
     });
   }
@@ -3387,7 +3387,7 @@ describe('#2754 — the server tick line', () => {
     f.wakes = [wake('w-ada', 'Ada', [TICK, TICK2], proof(['T:1', 'U:1'], 'c'), [], undefined, whole)];
     await go();
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0].startsWith(whole + ' Hadron ticker wake (eden-queue-tick)')).toBe(true);
+    expect(f.sent[0].startsWith(whole + ' Amalit ticker wake (eden-queue-tick)')).toBe(true);
   });
 
   it('puts the tick line before the open-task line\'s host text: line, nudge, then the open-task count', async () => {

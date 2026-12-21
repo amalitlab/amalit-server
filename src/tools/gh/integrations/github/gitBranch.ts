@@ -14,7 +14,7 @@ async function refExists(cwd: string, ref: string): Promise<boolean> {
 /**
  * Pick the start point for a brand-new write branch. Order of preference:
  *   1. the memory's configured read branch (`origin/<readBranch>`) — a write
- *      branch holds Hadron's outgoing changes to be reviewed against the read
+ *      branch holds Amalit's outgoing changes to be reviewed against the read
  *      branch, so that's the correct base;
  *   2. the remote's default branch (`origin/HEAD`);
  *   3. the conventional `origin/main` / `origin/master`.

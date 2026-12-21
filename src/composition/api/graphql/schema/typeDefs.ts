@@ -4609,7 +4609,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  A Hadron memory (git repo + branch settings).
+  An Amalit memory (git repo + branch settings).
   """
   type Memory {
     "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
@@ -6813,8 +6813,8 @@ const restTypeDefs = `#graphql
   }
 
   """
-  One Slack workspace install of the Hadron Slack app (spec 043).
-  Org-owned, workspace granularity: defaultAppId names the Hadron App that
+  One Slack workspace install of the Amalit Slack app (spec 043).
+  Org-owned, workspace granularity: defaultAppId names the Amalit App that
   serves /hadron commands from this workspace. The bot + app tokens live
   ENCRYPTED IN THE TOOL (hadrontool-slack) — they are write-only inputs on
   createSlackConnection and no field here ever returns them.
@@ -6848,7 +6848,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  One Telegram bot registered for a Hadron App (#597). APP-owned: one active
+  One Telegram bot registered for an Amalit App (#597). APP-owned: one active
   connection per App, so the bot a person messages names the App. The bot
   token lives ENCRYPTED IN THE TOOL (hadrontool-telegram): it is a write-only
   input on createTelegramConnection and no field here ever returns it.
@@ -7141,7 +7141,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  The personal-data paths and tools an App's managers watch. Hadron ships no default: an App without a list has revision 0
+  The personal-data paths and tools an App's managers watch. Amalit ships no default: an App without a list has revision 0
   and no entries, and its hooks record nothing.
   """
   type AppPiiAccessList {
@@ -7360,7 +7360,7 @@ const restTypeDefs = `#graphql
   type ResendSender {
     id: ID!
     organizationId: String!
-    "Fixed sender identity, e.g. Hadron Agent <agent@example.com>; Resend enforces verification."
+    "Fixed sender identity, e.g. Amalit Agent <agent@example.com>; Resend enforces verification."
     from: String!
     "Whether an encrypted API key is stored; the key is never returned."
     hasApiKey: Boolean!
@@ -9710,7 +9710,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Result of resolving a Hadron URN to the ids a client needs to navigate to
+  Result of resolving an Amalit URN to the ids a client needs to navigate to
   the resource's canonical page. Powers the portal's /app/u/<urn> redirect
   route (hadron-portal#262).
 
@@ -10822,7 +10822,7 @@ const restTypeDefs = `#graphql
     """
     saturationAlarmWakeRoles(appRef: ID!): SaturationAlarmWakeRoles!
     """
-    #4937 — the App's latest report of whether work exists outside Hadron (hrn:node:hadronmemory.com:specs:cor:agt:050:31), for whoever may
+    #4937 — the App's latest report of whether work exists outside Amalit (hrn:node:hadronmemory.com:specs:cor:agt:050:31), for whoever may
     read its roster, with the roster's refusal byte for byte. exist is null until the App's first report.
     """
     externalTasksReport(appRef: ID!): ExternalTasksReport!
@@ -10933,7 +10933,7 @@ const restTypeDefs = `#graphql
     "Declarative team JSON Schema (2020-12). apiVersion is the full identifier hadron.dev/team/v1alpha1; HTTP discovery uses /schemas/team/v1alpha1.json. CLIENT_INPUT additionally permits file parts for clients to inline; the server accepts SERVER only."
     teamSpecSchema(apiVersion: String!, form: TeamSpecForm = SERVER): String!
     """
-    Resolve a fully-qualified, \`hrn:<type>:\`-prefixed Hadron URN (legacy \`urn:\` scheme also accepted) to the ids
+    Resolve a fully-qualified, \`hrn:<type>:\`-prefixed Amalit URN (legacy \`urn:\` scheme also accepted) to the ids
     needed to reach its canonical page. Missing or inaccessible targets normally return null.
     Ambiguous legacy node references can instead refuse with extensions.code AmbiguousLegacyUrnError.
 
@@ -14085,7 +14085,7 @@ const restTypeDefs = `#graphql
     """
     setSaturationAlarmWakeRoles(appRef: ID!, roles: [String!]!, instruction: ActInstructionInput): SaturationAlarmWakeRoles!
     """
-    #4937 — report whether work exists OUTSIDE Hadron for the App (GitHub issues and the like; hrn:node:hadronmemory.com:specs:cor:agt:050:31).
+    #4937 — report whether work exists OUTSIDE Amalit for the App (GitHub issues and the like; hrn:node:hadronmemory.com:specs:cor:agt:050:31).
     Until an App's first report the lead cadence alarm does not exist for it; once the latest report says true it does. Whoever manages
     the App only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a participant who does not manage it gets APP_MANAGER_REQUIRED, a caller
     who cannot see the App gets the missing App's answer. There is no staleness rule: the latest report counts however old it is. A report
@@ -18070,7 +18070,7 @@ const restTypeDefs = `#graphql
     An externalUserId this App has no end user for, while its createUserPermission
     is not IMPLICIT, is refused USER_NOT_FOUND (#6607): one code and one message
     per policy for every kind of miss (never used, deleted, another App's, a
-    Hadron account's id, handle or email), never quoting the value sent. Under
+    Amalit account's id, handle or email), never quoting the value sent. Under
     EXPLICIT the message advises createAppUser first or allowing implicit
     creation; under DENY it says this App does not create users. The App Key,
     Agent and operation-key checks answer first, and a refused call writes nothing
@@ -21412,7 +21412,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #4937 — whether work exists outside Hadron for an App, as its manager last reported it (hrn:node:hadronmemory.com:specs:cor:agt:050:31).
+  #4937 — whether work exists outside Amalit for an App, as its manager last reported it (hrn:node:hadronmemory.com:specs:cor:agt:050:31).
   """
   type ExternalTasksReport {
     appId: ID!
