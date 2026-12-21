@@ -20,6 +20,7 @@ describe('hadron-internal#147 merge-train repository names', () => {
   it('a PR URL is read under the given owner first, then its other names; any other owner has one name', () => {
     expect(pullRequestUrls('amalitlab/hadron-server', 7)).toEqual([
       'https://github.com/amalitlab/hadron-server/pull/7',
+      'https://github.com/amalitlab/amalit-server/pull/7', // the repository's own rename (#4534)
       'https://github.com/hadron-memory/hadron-server/pull/7',
     ]);
     expect(pullRequestUrls('hadron-memory/hadron-cli', 9)).toEqual([
