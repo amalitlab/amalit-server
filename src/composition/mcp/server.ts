@@ -241,7 +241,7 @@ import {
 export { EDGE_DESCRIPTION_DOC };
 
 /**
- * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Hadron-Session,
+ * #6070: `hadron_start_session`'s refusal when its `app` argument and the session the request names (X-Amalit-Session,
  * sessionless) are in different Apps (cor:acl:020:01: two references that disagree are refused with both named).
  */
 export const SESSION_APP_CONFLICT = 'session_app_conflict';
@@ -873,7 +873,7 @@ export function createMcpServerInstance(
   opts: McpServerInstanceOptions = {},
 ): McpServer {
   /**
-   * #1012 — this client instance's stable id (`X-Hadron-Client-Id`), or null
+   * #1012 — this client instance's stable id (`X-Amalit-Client-Id`), or null
    * when the client did not send one. Null means "do not persist": that client
    * keeps the pre-#1012 in-memory-only behaviour, so opting out costs nothing.
    */
@@ -886,7 +886,7 @@ export function createMcpServerInstance(
   const namedSessionId = opts.namedSessionId;
   const namedSessionRefused = opts.namedSessionRefused === true;
   const requestOnlyNote = sessionless && clientKey === null && !namedSessionId
-    ? ' This selection applies to this request only: the connection holds no state between requests, and this caller has no stored selection (an OAuth login, or the X-Hadron-Client-Id header, gives one).'
+    ? ' This selection applies to this request only: the connection holds no state between requests, and this caller has no stored selection (an OAuth login, or the X-Amalit-Client-Id header, gives one).'
     : '';
 
   /**
@@ -972,7 +972,7 @@ export function createMcpServerInstance(
   // connection breaks that silently: every chat session's writes went to
   // whichever worker bound last. So every tool that can write takes an
   // optional `session` — the caller saying who it is, validated by the same
-  // shared gate as the X-Hadron-Session header — and, on a connection bound
+  // shared gate as the X-Amalit-Session header — and, on a connection bound
   // to more than one actor, a writing call that does not say is REFUSED
   // instead of guessed at.
   //
@@ -1336,7 +1336,7 @@ export function createMcpServerInstance(
   // `memory` hint. Spec-022 URN-input tools still MUST NOT fall back to it —
   // they require a fully-qualified URN.
   // #1012: seeded from this client's durable selection when it sent an
-  // X-Hadron-Client-Id and the memory still passes the read gate. Undefined
+  // X-Amalit-Client-Id and the memory still passes the read gate. Undefined
   // otherwise, which is the pre-#1012 behaviour.
   let activeMemoryUrn: string | undefined = opts.restoredMemoryUrn;
 
@@ -1639,7 +1639,7 @@ export function createMcpServerInstance(
    * (`reapSessions.ts`). On the MCP desktop track a user-credential caller
    * usually has NO transport binding — the worker session is created by
    * `hadron_start_session` mid-conversation, long after the HTTP connection was
-   * established, so it can never appear in an `X-Hadron-Session` header. With
+   * established, so it can never appear in an `X-Amalit-Session` header. With
    * `auth.sessionId` null, every usage event is unattributed and nothing bumps
    * `updatedAt`.
    *
@@ -1733,7 +1733,7 @@ export function createMcpServerInstance(
    * #2493 (cor:dmo:050:11): the explicit `session` argument of a recovery read, as the session the caller is acting as.
    * A reconnecting principal carries no `auth.sessionId`, yet its open session finishes under the agent and role it was
    * bound with, so the argument selects that placement. It is never trusted as a bare id: it must pass
-   * `validateSessionBinding` (the one check behind X-Hadron-Session and the connection binding) and, as a user, the
+   * `validateSessionBinding` (the one check behind X-Amalit-Session and the connection binding) and, as a user, the
    * caller must still be entitled to drive it, as the heartbeat above requires. Anything else is no session.
    */
   async function explicitActingSessionId(sessionRef?: string | null): Promise<string | undefined> {
@@ -3782,7 +3782,7 @@ export function createMcpServerInstance(
       //
       // #930 (PR-933 Codex P1): the shared recorder attributes the event to the
       // bound session. `auth.sessionId` is a validated Session.id — an App-key
-      // caller's X-Hadron-Session, checked in resolveAppKey for existence, App
+      // caller's X-Amalit-Session, checked in resolveAppKey for existence, App
       // ownership, not-ended and not-past-expiry — so this is a real FK, not the
       // MCP transport session id. It was hardcoded null in all five MCP usage
       // writers, which meant MCP work produced no session heartbeat at all: the
@@ -3793,7 +3793,7 @@ export function createMcpServerInstance(
       // user principal binds a session attributed to them. The real gap was
       // narrower and outlived it: a desktop caller's session is created
       // mid-conversation by `hadron_start_session`, so it can never reach an
-      // `X-Hadron-Session` header on a connection that already exists, leaving
+      // `X-Amalit-Session` header on a connection that already exists, leaving
       // `auth.sessionId` null and every event here unattributed. #1081 gives
       // that caller an explicit heartbeat instead (`heartbeatSession`).
       //
@@ -3963,9 +3963,17 @@ export function createMcpServerInstance(
       if (!node && movedId) {
         const target = await db.node.findFirst({
           where: { id: movedId, deletedAt: null },
-          select: { memoryId: true },
+          select: { memoryId: true, loc: true },
         });
-        if (!target || !(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) return missing();
+        if (!target) return missing();
+        if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
+          // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT memory
+          // this caller reads only through a `branch` grant is served when its current loc is inside the branch, whatever the old
+          // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
+          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
+          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
+          return serveNodeReadProjection({ id: movedId, memoryId: target.memoryId, loc: target.loc }, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
+        }
         node = await db.node.findFirst({
           where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
           include: nodeReadInclude,
@@ -4991,7 +4999,7 @@ export function createMcpServerInstance(
    * #6233 (cor:sec:040:04): who holds an unlocked memory's key. Sessionful serving holds it under the transport
    * (`mcp:<transport id>`, dropped on transport close) until T7 (#5472) removes that path. Sessionless serving has no
    * transport to hold it, so it holds it under the session the request NAMED (the `session` argument or the
-   * X-Hadron-Session header, validated by the request layer's shared gate before the tool runs) by its record id, which
+   * X-Amalit-Session header, validated by the request layer's shared gate before the tool runs) by its record id, which
    * every session-end path already evicts by. With no session named there is nothing that can end the holding, so the
    * answer is a typed refusal, never a key held for no one.
    */
@@ -5003,7 +5011,7 @@ export function createMcpServerInstance(
         refusal: refusalResult(
           `[session_required] ${toolName}: on this server a memory key is held under a named session, and this call names ` +
             'none. Pass session: "<your session id or handle>" (hadron_whoami lists them; hadron_start_session opens one), or ' +
-            'the X-Hadron-Session header. Nothing was unlocked or locked.',
+            'the X-Amalit-Session header. Nothing was unlocked or locked.',
         ),
       };
     }
@@ -5014,7 +5022,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Hadron-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
+    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
     SHAPE_HADRON_UNLOCK_MEMORY,
     async ({ memoryUrn, passphrase, dataKey }) => {
       // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
@@ -5069,7 +5077,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_lock_memory',
-    'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Hadron-Session header). Other sessions holding the key are unaffected.',
+    'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Amalit-Session header). Other sessions holding the key are unaffected.',
     SHAPE_HADRON_LOCK_MEMORY,
     async ({ memoryUrn }) => {
       const holding = keyHolderOf('hadron_lock_memory');
@@ -7769,7 +7777,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_start_session',
-    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Hadron-Session header.',
+    'Start a plain session: a record of this stint that later tool calls can name for attribution. Your CHAT SESSION (the Claude Desktop window, the Claude Code session, the IDE chat) is not this session; ending the chat does not end it, so end it with hadron_end_session. Starting a session PINS its App as the active App for this session, so no hadron_set_active_app is needed afterwards. Pass `app` (an App id or qualified URN) to name the App in this call (#6070): it outranks a selection, which on a sessionless connection lasts only for the request that made it. A WORKER SESSION (a named teammate casting) is NOT started here: MCP does not bind workers (#3082, cor:agt:020:03). Passing workerRef or launchGrant is refused with MCP_WORKER_BINDING_UNSUPPORTED before anything is read or written; start the worker with the CLI (`amalit team session start --as <name> --tool <tool>`). A worker session the CLI started may still attribute your core tool calls here: pass its id as `session` on a write, or send it in the X-Amalit-Session header.',
     SHAPE_HADRON_START_SESSION,
     async ({ description, app: givenApp, type, repo, branch, prNumber, customerId, language, llmModel, family, parentSessionId, prevSessionId, workerRef: givenWorkerRef, reportsTo, force, launchGrant }) => {
       // #3082 (V7 R2, cor:agt:020:03): MCP does not bind workers. This is the FIRST statement: judged before the App
@@ -7846,7 +7854,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       };
       try {
         // #6070 (cor:acl:020:01: two references that disagree are refused with both named, never silently picked): a
-        // session this sessionless request NAMES (X-Hadron-Session) is a reference that carries its App. An `app`
+        // session this sessionless request NAMES (X-Amalit-Session) is a reference that carries its App. An `app`
         // naming another App is refused before anything is written. Judged AFTER the argument's own gate, so an App the
         // caller cannot reach answers the one unknown-App refusal and is never named back.
         if (appArg && namedSessionId) {
@@ -7892,7 +7900,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
         const receipt = await bindReceipt(session, mcpCtx);
         // #5857: the friendly handle the server minted, so a chat on a sessionless connection can name this session
-        // (`session`, or the X-Hadron-Session header) without carrying the id.
+        // (`session`, or the X-Amalit-Session header) without carrying the id.
         const handleLine = (session as { handle?: string | null }).handle
           ? `\nHandle: ${(session as { handle?: string | null }).handle} (the id or this handle names the session in \`session\`)`
           : '';
@@ -8154,7 +8162,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   server.tool(
     'hadron_whoami',
-    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: a plain session says "working as: nobody". MCP does not start worker sessions (#3082); a bound row was started by the CLI, and its id passed as `session` on a core write (or sent in the X-Hadron-Session header) attributes that write to the worker. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: hadron_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
+    'Answer "what am I driving right now?" — your own OPEN sessions. Optional app and workerRef filters narrow the complete authorized set before paging; omit both for the existing view. Every successful answer opens with an `active memory:` line naming the memory selected on this connection, or `none` when none is set or it is no longer readable (#2515); a `signed in as:` line follows it naming you: your @handle and the orgs you belong to, or, for an App-key caller, its own App (#4290); the active-memory line describes the connection, not any session row, and is not a guarantee of where a write lands. Each session shows its App, when it started, and the worker it is bound to IF it is bound (#1016). Not every row is a worker session: a plain session says "working as: nobody". MCP does not start worker sessions (#3082); a bound row was started by the CLI, and its id passed as `session` on a core write (or sent in the X-Amalit-Session header) attributes that write to the worker. For a BOUND row, its session id is the only handle that makes the work attributable, and nothing on the wire carries it, so a host that loses it to a context compaction loses attribution with it: come here for the id. Do NOT read a successful call as evidence your binding is alive: hadron_end_session is idempotent, so neither a live nor a dead binding makes this call fail. Call this whenever you are unsure which session you are driving, or after any context loss. With includeEnded this list also returns bound rows marked [ENDED]. Read-only, and scoped to sessions you started.',
     SHAPE_HADRON_WHOAMI,
     async ({ limit, includeEnded, app, workerRef }) => {
       // Scoped by IDENTITY, deliberately narrower than the GraphQL `sessions`
@@ -8409,7 +8417,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // above it, and promises a call that cannot succeed.
           'Pass a row that is BOUND and still OPEN as `session` on a core write to attribute it to that worker; ' +
           'an unbound row attributes nothing and an [ENDED] one is refused when passed as the `session` argument ' +
-          '(an ended id in the X-Hadron-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
+          '(an ended id in the X-Amalit-Session header is not refused: the write succeeds and is attributed to nobody). Any session id works for ' +
           'hadron_end_session. Re-fetch a worker\'s boot briefing with `amalit team worker get <name>`. ' +
           'A bound row is a worker session. One created by hadron_start_session has no hard expiry and ' +
           'stays open until hadron_end_session, no matter what happened to the chat session that started ' +
@@ -8903,7 +8911,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
 
   /**
    * #1697 — the worker session this request already speaks for, if any: the
-   * validated X-Hadron-Session header, else the connection's one live binding
+   * validated X-Amalit-Session header, else the connection's one live binding
    * (DAC, #1610). Null when neither names a Worker. An ambiguous connection
    * never reaches here unnamed: the #1701 gate refuses it first.
    */

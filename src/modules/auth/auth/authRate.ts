@@ -7,6 +7,7 @@ import { transportRateIdentity } from '../lib/rateLimit/identity.js';
 import { respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { AUTH_COOKIE_NAME } from './cookieName.js';
 import { ceremonyShell } from '../api/ceremonyShell.js';
+import { readRenamedParsedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
 /** #419: authentication evidence is never a claimed body/query user, OAuth client id or one-use code.
  * JWT-authenticated routes use exactly their handler’s credential source (cookie OR bearer);
@@ -40,7 +41,7 @@ const refusalPage = (seconds: number) => ceremonyShell({
 });
 async function authRateIdentity(req: Request, db: PrismaClient, source: CredentialSource) {
   const bearer = req.headers.authorization;
-  const token = source === 'cookie' ? req.cookies?.[AUTH_COOKIE_NAME]
+  const token = source === 'cookie' ? readRenamedParsedCookie(req, AUTH_COOKIE_NAME)
     : source === 'bearer' && bearer?.startsWith('Bearer ') ? bearer.slice(7) : undefined;
   let userId: string | undefined;
   if (typeof token === 'string' && token) {

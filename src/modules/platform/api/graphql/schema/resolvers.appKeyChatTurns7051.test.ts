@@ -435,9 +435,9 @@ describe('#7426 pins the #7206 seats deferred', () => {
     // Positive control, asserted on what the turn returns: the same node shape in the shared memory is served to her own turn.
     await put(sharedHome, filed);
     expect((await send(asUser(ann), hers)).systemMessage).toContain('industry=PERSONAL-MEMORY-7426;');
-    // N2 (#7503): the same control for the key's own turn. The key has no speaker (multiHumanDataView), so it reads only a field listed
-    // in `memoryWideKeys`, never `users.<ann>`; with such a value in the shared memory its turn serves it, so the `industry=;` below
-    // is the move and not a turn that never reads the memory.
+    // N2 (#7503): the same control for the key's own turn. The key has no speaker (multiHumanDataView), so it reads only memory-wide
+    // fields (listed in `memoryWideKeys` or declared memory-wide), never `users.<ann>`; with such a value in the shared memory its turn
+    // serves it, so the `industry=;` below is the move and not a turn that never reads the memory.
     await put(sharedHome, { industry: 'SHARED-CONTROL-7503', memoryWideKeys: ['industry'] });
     expect((await send(key, sharedChat)).systemMessage).toContain('KEY TURN STAGE industry=SHARED-CONTROL-7503;');
     await put(sharedHome, filed);
@@ -461,10 +461,9 @@ describe('#7426 pins the #7206 seats deferred', () => {
       await db.node.update({ where: { id: legacy.id }, data: { data: data as never } });
       const before = await writes();
       for (const call of [() => send(key, sharedChat), () => respond(key, sharedChat)]) expect((await refusal(call())).code).toBe('CHAT_NOT_FOUND');
-      // N1 (#7503): a person's turn on the chat WITHOUT a stamp is refused too (the turn's own scope check), so there "refused for
-      // everyone" holds. A person's turn on a chat stamped `null` is served today (validateChatScopeInvariants lets `null` through);
-      // the key's admission refuses both, and that is all this test pins (the null case: https://github.com/amalitlab/hadron-server/issues/7532).
-      if (!('scope' in data)) expect((await refusal(send(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
+      // N1 (#7503), closed by #7532: a person's turn on the chat WITHOUT a stamp, and on one stamped `null`, is refused too
+      // (the turn's own scope check, same code and message), so "refused for everyone" holds for both.
+      expect((await refusal(send(asUser(ann), sharedChat))).code).toBe('CHAT_MEMORY_OUT_OF_SCOPE');
       expect(await writes()).toEqual(before);
     }
   });

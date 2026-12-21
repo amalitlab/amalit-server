@@ -2322,7 +2322,7 @@ export const memoryMutations = {
 
     // Spec 041 (D-2026-07-06-B): convert a plaintext PRIVATE memory to
     // encrypted. The secret is exactly one of a dataKey / passphrase entry
-    // beside the operation (x-hadron-memory-keys, #1796). The passphrase path
+    // beside the operation (x-amalit-memory-keys, #1796). The passphrase path
     // stores KDF salt+params, and BOTH paths store a keyVerifier so later
     // unlocks detect a wrong key without touching node rows. The server never
     // persists the key itself.
@@ -2336,8 +2336,8 @@ export const memoryMutations = {
       const { id: resolvedMemoryId } = await resolveMemoryRef(ctx.db, memoryRef);
       const memory = await ctx.db.memory.findUniqueOrThrow({ where: { id: resolvedMemoryId } });
       // #1796 (cor:sec:040:04): the secret travels beside the operation. A first encryption's entry
-      // comes from x-hadron-memory-keys, unverified because no verifier exists yet. A completion's key
-      // is either that header's verified staged key or the owning App's x-hadron-operation-key. The
+      // comes from x-amalit-memory-keys, unverified because no verifier exists yet. A completion's key
+      // is either that header's verified staged key or the owning App's x-amalit-operation-key. The
       // operation takes no secret argument (step 2 of #1796 deleted them). Claiming the operation key waits for the encrypted
       // branch: it is single-use, and nothing else here needs it.
       const headerEntry = takeRequestFirstEncryption(resolvedMemoryId);
@@ -2416,7 +2416,7 @@ export const memoryMutations = {
         }
       } else if (passphrase) {
         if (dataKey) {
-          throw new GraphQLError('Send exactly one of dataKey or passphrase in the x-hadron-memory-keys entry.', {
+          throw new GraphQLError('Send exactly one of dataKey or passphrase in the x-amalit-memory-keys entry.', {
             extensions: { code: 'BAD_USER_INPUT' },
           });
         }
@@ -2434,7 +2434,7 @@ export const memoryMutations = {
           });
         }
       } else {
-        throw new GraphQLError('Send a dataKey or passphrase entry for this memory in x-hadron-memory-keys.', {
+        throw new GraphQLError('Send a dataKey or passphrase entry for this memory in x-amalit-memory-keys.', {
           extensions: { code: 'BAD_USER_INPUT' },
         });
       }
