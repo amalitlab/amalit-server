@@ -243,6 +243,7 @@ describe('#6498 reject-invalid-tasks: P2 rows', () => {
 
   it('a bracketed note line before the payload does not break parsing', () => {
     expect(reject.json('note [ok]\n[{"a":1}]')).toEqual([{ a: 1 }]);
+    expect(reject.json('[1] a note\n[{"a":1}]')).toEqual([{ a: 1 }]);
   });
 
   it('parseArgs refuses a flag in place of the operator', () => {

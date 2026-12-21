@@ -112,7 +112,7 @@ describe('#4534: the operator scripts read a merge task titled with either name'
       if (a.startsWith('team task get')) return JSON.stringify({ id: 'm', handle: 'AT0.1.9.1', status: 'STARTED', description: 'Closes no issue.' });
       return '[]';
     };
-    const fs = { exists: (p: string) => p.endsWith('train.json'), read: (p: string) => JSON.stringify(p.endsWith('train.json') ? { train: 't', prs: [7], status: 'testing' } : { suite: 'PASS', batchHead: HEAD, baseMain: 'e'.repeat(40), wallSeconds: 60 }), write: () => { throw new Error('a dry run writes nothing'); } };
+    const fs = { exists: (p: string) => p.endsWith('train.json'), read: (p: string) => JSON.stringify(p.endsWith('train.json') ? { train: 't', prs: [7], base: 'eeeeeeeeee', status: 'testing' } : { suite: 'PASS', repo: 'amalitlab/hadron-server', prs: [{ number: 7, head: HEAD }], batchHead: HEAD, baseMain: 'e'.repeat(40), wallSeconds: 60 }), write: () => { throw new Error('a dry run writes nothing'); } };
     const code = closeOutTrain(run, { operator: 'Maren', train: 't', suitePath: 's', prs: [7], repo, home: '/x', fs, sleep: () => {}, log: (l: string) => lines.push(l), err: (l: string) => lines.push(l) });
     return { code, out: lines.join('\n') };
   };

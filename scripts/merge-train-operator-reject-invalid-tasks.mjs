@@ -33,12 +33,14 @@ export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'ut
  */
 export const json = (s) => {
   const text = String(s);
-  let v;
-  try { v = JSON.parse(text); } catch {
-    const m = /^[[{]/m.exec(text);
-    if (!m) throw new Error('no JSON in the answer');
-    v = JSON.parse(text.slice(m.index));
+  let v; let found = false;
+  try { v = JSON.parse(text); found = true; } catch {
+    // each line that starts with `[` or `{`, first to last: a bracketed note line fails to parse and the next is tried
+    for (const m of text.matchAll(/^[[{]/gm)) {
+      try { v = JSON.parse(text.slice(m.index)); found = true; break; } catch { /* try the next line */ }
+    }
   }
+  if (!found) throw new Error('no JSON in the answer');
   if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
   return v;
 };

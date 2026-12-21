@@ -55,6 +55,10 @@ interface World {
   batchOnMain?: boolean;
   /** `git fetch` fails */
   fetchFails?: boolean;
+  /** `git worktree list` fails */
+  listFails?: boolean;
+  /** the merge task of PR 6002 reads this outcome when the finish step re-reads it at the moment of acting */
+  outcomeAtAct?: string;
 }
 
 const H1 = 'a'.repeat(40); const H2 = 'b'.repeat(40);
@@ -62,7 +66,7 @@ const M1 = 'c'.repeat(40); const M2 = 'd'.repeat(40);
 
 function world(over: Partial<World> = {}): World {
   return {
-    suite: { suite: 'PASS', batchHead: BATCH, baseMain: BASE, wallSeconds: 1500, flaky: ['x'] },
+    suite: { suite: 'PASS', repo: REPO, batchHead: BATCH, baseMain: BASE, wallSeconds: 1500, flaky: ['x'], prs: [{ number: 6001, head: 'a'.repeat(40) }, { number: 6002, head: 'b'.repeat(40) }], dropped: [] },
     prs: [
       { n: 6001, merged: true, head: H1, merge: M1, onMain: true },
       { n: 6002, merged: true, head: H2, merge: M2, onMain: true },
@@ -100,6 +104,7 @@ function fake(w: World, files: Record<string, string> = {}) {
     const a = args.join(' ');
     if (cmd === 'git' && a === 'fetch -q origin main') { if (w.fetchFails) throw new Error('network'); return ''; }
     if (cmd === 'git' && a === 'worktree list --porcelain') {
+      if (w.listFails) throw new Error('git: cannot list');
       return ['/home/x/main', ...(w.worktrees ?? [TRAIN_WORKTREE])].map((d) => `worktree ${d}\nHEAD ${'e'.repeat(40)}\nbranch refs/heads/x\n`).join('\n');
     }
     if (cmd === 'git' && args[0] === '-C' && args[2] === 'status') return w.dirty ?? '';
@@ -152,7 +157,8 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (!t) throw new Error('not found');
       const late = calls.filter((c) => c[0] === 'amalit' && c[3] === 'get' && c[4] === args[3]).length > 1;
       const status = late ? (w.statusAtAct?.[t.handle] ?? t.status) : t.status;
-      return JSON.stringify({ id: t.id, handle: t.handle, status, description: t.description, result: status === 'FINISHED' ? { outcome: t.outcome ?? 'delivered' } : null });
+      const outcome = late && w.outcomeAtAct !== undefined && t.handle === 'AT0.2.4.1' ? w.outcomeAtAct : t.outcome ?? 'delivered';
+      return JSON.stringify({ id: t.id, handle: t.handle, status, description: t.description, result: status === 'FINISHED' ? { outcome } : null });
     }
     if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'pr' && args[2] === 'readiness') {
       return JSON.stringify({ ready: true, slots: [{ slot: 'local', verdict: 'APPROVE' }, { slot: 'qa', state: 'PASS' }] });
@@ -244,9 +250,9 @@ describe('#6052 close-out: facts', () => {
     expect(go(w, false).code).toBe(4);
   });
 
-  it('warns about a closed issue that is still open, and carries on', () => {
+  it('warns about a closed issue that is still open, and carries on (exit 6, #6498)', () => {
     const r = go(world({ issueStates: { 5002: 'OPEN' } }), false);
-    expect(r.code).toBe(0);
+    expect(r.code).toBe(6); // #6498: an unresolved item is not a clean close-out
     expect(r.lines).toContain('WARNING #5002 (closed by #6001) reads OPEN, not CLOSED: close it by hand with evidence');
   });
 });
@@ -569,5 +575,90 @@ describe('#6498 close-out: P2 rows', () => {
     expect(closeOut.json('note [ok]\n[{"a":1}]')).toEqual([{ a: 1 }]);
     expect(() => closeOut.json('null')).toThrow(/unbound session/);
     expect(() => closeOut.json('nothing here')).toThrow(/no JSON/);
+  });
+});
+
+describe('#6498 close-out: delta rows (Betty F1-F3, Louis 1-6, 8)', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+
+  it('a suite file of another repository is refused', () => {
+    const w = world(); w.suite.repo = 'amalitlab/amalit-cli';
+    const r = go(w, true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('the suite file is for amalitlab/amalit-cli');
+    noWrites(r);
+  });
+
+  it('the suite file under a former name of the repository is accepted', () => {
+    const w = world(); w.suite.repo = 'hadron-memory/hadron-server';
+    expect(go(w, false).code).toBe(0);
+  });
+
+  it('a suite whose base is not the record\'s base (an older PASS suite) is refused', () => {
+    const w = world(); w.suite.baseMain = '9'.repeat(40);
+    const r = go(w, true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is not the train record\'s base');
+    noWrites(r);
+  });
+
+  it('a record with no base is refused', () => {
+    const r = go(world(), true, {}, { [TRAIN_STATE]: JSON.stringify({ ...RECORD, base: undefined }) });
+    expect(r.code).toBe(5);
+    noWrites(r);
+  });
+
+  for (const field of ['repo', 'prs'] as const) {
+    it(`a suite without ${field} is malformed, not skipped`, () => {
+      const w = world(); delete w.suite[field];
+      const r = go(w, true);
+      expect(r.code).toBe(5);
+      expect(r.errs[0]).toContain('suite file is malformed');
+      noWrites(r);
+    });
+  }
+
+  it('a PR of the record that is in neither --prs nor --dropped is refused', () => {
+    const r = go(world(), true, { prs: [6001] });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('#6002 in the train record but neither in --prs nor in --dropped');
+    noWrites(r);
+    expect(go(world(), false, { prs: [6001], dropped: [['6002', 'conflict']] }).code).toBe(0);
+  });
+
+  it('an unreadable worktree listing refuses before any write', () => {
+    const r = go(world({ listFails: true }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('git worktree list failed');
+    noWrites(r);
+  });
+
+  it('the finish re-read of a task FINISHED with another outcome throws and records nothing', () => {
+    const w = world({ statusAtAct: { 'AT0.2.4.1': 'FINISHED' }, outcomeAtAct: 'refused' });
+    const r = go(w, true);
+    expect(String(r.thrown)).toContain('is FINISHED with outcome refused, not delivered');
+    expect(JSON.parse(r.store[STATE]).done['finish-6002']).toBeUndefined();
+  });
+
+  it('items left UNRESOLVED exit 6 and train.json is not marked done', () => {
+    const r = go(world({ issueStates: { 5002: 'OPEN' } }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).toContain('train.json is NOT marked done');
+    expect(JSON.parse(r.store[TRAIN_STATE]).status).toBe('testing');
+    expect(JSON.parse(r.store[STATE]).done.state).toBeUndefined();
+  });
+
+  it('train.json is re-read before the worktree is removed: a train that became active meanwhile keeps its worktree', () => {
+    const f = fake(world());
+    const other = JSON.stringify({ ...RECORD, train: 'train-20261206-2' });
+    const run = (cmd: string, args: string[]) => { if (cmd === 'amalit' && args[2] === 'create') f.store[TRAIN_STATE] = other; return f.run(cmd, args); };
+    let thrown: unknown;
+    try { closeOut.closeOutTrain(run, { operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], worktree: TRAIN_WORKTREE, apply: true, home: HOME, fs: f.fs, sleep: () => {}, log: () => {}, err: () => {}, cwd: '/home/x/bound' }); } catch (e) { thrown = e; }
+    expect(String(thrown)).toContain('worktree not removed');
+    expect(f.calls.some((c) => c[1] === 'worktree' && c[2] === 'remove')).toBe(false);
+  });
+
+  it('json: several bracketed note lines before the payload', () => {
+    expect(closeOut.json('[1] a note\n[2] another\n{"a":1}')).toEqual({ a: 1 });
   });
 });
