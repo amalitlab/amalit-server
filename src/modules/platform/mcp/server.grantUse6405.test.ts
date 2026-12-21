@@ -67,6 +67,19 @@ describe('hadron_record_grant_use (#6405)', () => {
     expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: g, values: TERMS, detail: 'again' })))).toBe('GRANT_SPENT');
   });
 
+  it('#6406: a described grant is recorded with its signed words as the value and the act in the detail, and the tool says so', async () => {
+    const tool = mcp(w.userId);
+    expect(tool.toolDescription(TOOL)).toMatch(/For act\.described, pass the signed words exactly as the grant shows them/);
+    const act = 'Read the Sentry logs of the project hadron-server.\nOnly errors.';
+    const g = await insertGrantUnguarded(w, {
+      user_id: null, worker_id: w.workerId, action: 'act.described', action_values: { act }, max_uses: 1, activated_at: raw(`${DB_NOW} - interval '1 minute'`),
+    });
+    const detail = 'reading the unhandled errors since 16:20';
+    expect(code(text(await mcp(w.userId).callTool(TOOL, { session, grant: g, values: { act: detail }, detail })))).toBe('GRANT_NOT_COVERING');
+    const r = await mcp(w.userId).callTool(TOOL, { session, grant: g, values: { act }, detail });
+    expect(JSON.parse(text(r))).toMatchObject({ grantId: g, uses: 1, usesRemaining: 0 });
+  });
+
   it('a person with no worker session, and an unknown grant, get the one concealing answer; a value outside the terms is not covering', async () => {
     const g = await grant();
     const person = await mcp(w.userId).callTool(TOOL, { grant: g, values: TERMS, detail: 'x' });
