@@ -74,12 +74,21 @@ describe('#7560 the other branches of the eviction at the bound', () => {
     const inv = runCli(`const o = { ${wide(128)}, z: { a: tx } };`);
     expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'z.a' })]);
   });
-  it('with two markers held, a real path takes the place of the longest marker (`n.y!` before `m!`)', () => {
-    // `m: other.y` holds `m!` (1 segment), `n: other` holds `n.y!` (2 segments); 126 real paths and the two markers fill the bound.
-    const inv = runCli(`const other = { y: 1 }; const o = { ${wide(126)}, m: other.y, n: other, r: tx }; await o.r.user.create({ data: {} });`);
-    expect(inv.roots[0].writes).toEqual(['User']);
-    expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'n.y!' })]);
-  });
+  // `m: other.y` holds `m!` (1 segment). `n: nest` holds `n.a.b.y!` (4 segments) and each of its prefixes, `n.a.b!`, `n.a!` and `n!`, so five markers
+  // are held. 123 real paths and those five fill the bound, and the real path `r` is the one that arrives at it. The longest marker, `n.a.b.y!`, is
+  // the one given up, whichever of `m` and `n` was found first: replacing `longestOf(markers)` with the first marker held turns the first order red,
+  // with the last turns both red. (With fewer real paths a marker reaches the bound itself, or a prefix has already displaced the longer marker, so
+  // `r` would meet two markers of one length: the tie rule, not the length rule.)
+  for (const [order, held] of [
+    ['the short marker found first', 'm: other.y, n: nest'],
+    ['the long marker found first', 'n: nest, m: other.y'],
+  ] as const) {
+    it(`with two markers of different lengths held, a real path takes the place of the longest marker (${order})`, () => {
+      const inv = runCli(`const other = { y: 1 }; const nest = { a: { b: other } }; const o = { ${wide(123)}, ${held}, r: tx }; await o.r.user.create({ data: {} });`);
+      expect(inv.roots[0].writes).toEqual(['User']);
+      expect(inv.truncatedPaths).toEqual([expect.objectContaining({ path: 'n.a.b.y!' })]);
+    });
+  }
   it('a marker is not admitted when a marker as long is held, and no real path is given up for it', () => {
     // 127 real paths and two markers of the same length: one marker goes (the entry names it; which of the two is the tie rule's), never a real one.
     const inv = runCli(`const other = { y: 1 }; const o = { ${wide(127)}, n: other, m: other };`);
