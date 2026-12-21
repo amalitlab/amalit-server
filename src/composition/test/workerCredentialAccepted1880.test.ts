@@ -10,6 +10,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { createSigningRequestInTransaction } from '../../modules/core/lib/signing/requests.js';
 import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
@@ -324,20 +325,21 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
   });
 
   it('withdraws its own worker\'s signing request, never another worker\'s or the person\'s', async () => {
+    // By the resolver: the signing fields are served only where PASSKEY_SIGNING_ENABLED is on, and the table lists this one.
     const task = await runnable();
-    const request = async (token: string) => {
-      const r = await gql(token, 'mutation($n: ID!) { requestNodeSignature(nodeRef: $n) { id } }', { n: task.id });
-      return r.json.data.requestNodeSignature.id as string;
-    };
-    const WITHDRAW = 'mutation($id: ID!) { withdrawSigningRequest(id: $id) { id } }';
+    const { memoryId } = await db.node.findUniqueOrThrow({ where: { id: task.id } });
+    const request = async (by: { workerId: string; sessionId: string } | null) => (await db.$transaction((tx) => createSigningRequestInTransaction(tx, task.id, {
+      memoryId, requester: { userId: holder, appId: null, workerId: by?.workerId ?? null, sessionId: by?.sessionId ?? null }, mayWrite: async () => true,
+    }))).id;
     const state = async (id: string) => (await db.signingRequest.findUniqueOrThrow({ where: { id } })).state;
-    for (const other of [await request(b.raw), await request(key)]) {
-      expect(codeOf(await gql(a.raw, WITHDRAW, { id: other }))).toBe('SIGNING_REQUEST_NOT_REQUESTER');
+    for (const other of [await request(b), await request(null)]) {
+      await expect(M.withdrawSigningRequest({}, { id: other }, own())).rejects.toMatchObject({ extensions: { code: 'SIGNING_REQUEST_NOT_REQUESTER' } });
       expect(await state(other)).toBe('open');
-      expect((await gql(key, WITHDRAW, { id: other })).json.errors).toBeUndefined(); // the person's own token, as before
+      await M.withdrawSigningRequest({}, { id: other }, person()); // the person's own token, as before
+      expect(await state(other)).toBe('withdrawn');
     }
-    const mine = await request(a.raw);
-    expect((await gql(a.raw, WITHDRAW, { id: mine })).json.errors).toBeUndefined();
+    const mine = await request(a);
+    await M.withdrawSigningRequest({}, { id: mine }, own());
     expect(await state(mine)).toBe('withdrawn');
   });
 
@@ -360,7 +362,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
 
   it('lists its holder\'s sessions of the App, not every person\'s', async () => {
     const stranger = (await db.user.create({ data: { handle: `str-${generateId().slice(-6)}`, roles: [] } })).id;
-    const theirs = await db.session.create({ data: { appId, userId: stranger, type: 'worker' } });
+    const theirs = await db.session.create({ data: { appId, userId: stranger, type: 'DEVELOPER' } });
     const ids = (await gql(a.raw, '{ sessions { id } }')).json.data.sessions.map((x: { id: string }) => x.id);
     expect(ids).toContain(a.sessionId);
     expect(ids).not.toContain(theirs.id);
