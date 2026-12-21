@@ -22,7 +22,7 @@ test('after tsx is registered the preload samples the MCP registry, not "not sam
     const samples = join(dir, 'samples.jsonl');
     const r = spawnSync(process.execPath, ['--import', 'tsx', '--import', join(here, 'preload.mjs'), entry], {
       cwd: repo, encoding: 'utf8', timeout: 60_000,
-      env: { ...process.env, DIAG_SAMPLES_PATH: samples, DIAG_SAMPLE_MS: '200', HADRON_DIAG_KEY: 'synthetic-not-a-key' },
+      env: { ...process.env, DIAG_SAMPLES_PATH: samples, DIAG_SAMPLE_MS: '200', AMALIT_DIAG_KEY: 'synthetic-not-a-key' },
     });
     expect(r.status, r.stderr).toBe(0);
     const rows = readFileSync(samples, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((o) => o.kind === 'sample');

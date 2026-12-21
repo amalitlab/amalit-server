@@ -193,7 +193,8 @@ what is in it; `--force` deletes it with no further check.
   3. **Check `origin`, then fetch `main` now.** The scripts refuse an `origin` that does not name the batch repository
      (hadron-server#6208), but that check runs only inside them, not in your shell. So first run
      `git remote get-url origin` and compare it with the `repo` field of the receipt (or the marker); stop if it names
-     another repository, such as a fork. Then `git fetch origin +refs/heads/main:refs/remotes/origin/main`, the same
+     another repository, such as a fork (`amalitlab/hadron-server` and `amalitlab/amalit-server` are one repository, see
+     "The repository rename"). Then `git fetch origin +refs/heads/main:refs/remotes/origin/main`, the same
      ref update `build` makes (it adds `--no-tags --quiet`). Do this just before step 4, and again just before any
      rebuild: "did not land" holds only as of the last fetch.
   4. **Ask git.** `git merge-base --is-ancestor <head> origin/main`, and read its exit code.
@@ -288,6 +289,21 @@ In full, `build` and `test` refuse a `TMPDIR` (`checkTmpdir`) that:
 
 The platform matrix and the filesystem property were decided in hadron-server#6043 (documentation only; the
 investigation, with the macOS and FreeBSD limits, is on that issue).
+
+## The repository rename
+
+`amalitlab/hadron-server` became `amalitlab/amalit-server` on 2026-12-21 (#4534). The scripts read both names, because what
+was recorded before the rename keeps the old one. `scripts/merge-train-repo.mjs` holds the names.
+
+- **Read under every name:** task references and sources, `pr.frozen` payloads, the `PR:` line of a preflight receipt,
+  and the titles of merge tasks (`Merge amalit-server#<n>`).
+- **`origin`** may carry either name under the same owner. `hadron-memory/hadron-server` is refused: anyone can register
+  a former organization's name.
+- **The default of `--repo`** is `amalitlab/amalit-server` (#7594). The old name still works, through GitHub's redirect. Use
+  one `--repo` for all commands of one batch: `record` refuses a result whose `repo` differs from it. So a batch built
+  under the old default is recorded with `--repo amalitlab/hadron-server`.
+- **Do not create a new repository under the old name.** It would end GitHub's redirect, and `origin` and `--repo` could
+  then name two different repositories.
 
 ## Where things are pinned
 

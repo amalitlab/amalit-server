@@ -15,6 +15,8 @@ import { buildTransactionInventory, renderMarkdown } from './report-transactions
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
 const SCRIPT = join(HERE, 'report-transactions.mjs');
+/** For a case that starts several node processes: more than the default 5 s on a busy runner (#7565). */
+const SPAWNS_TIMEOUT_MS = 30_000;
 
 const SCHEMA = ['User users', 'Node nodes', 'App apps', 'AgentTask agent_tasks', 'UsageEvent usage_events', 'Orphan orphans']
   .map((m) => `model ${m.split(' ')[0]} {\n  id String @id\n  @@map("${m.split(' ')[1]}")\n}\n`)
@@ -352,7 +354,7 @@ describe('#6153 transaction inventory', () => {
       const bad = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
       expect([bad.status, bad.stdout, bad.stderr.trim()]).toEqual([2, '', 'report-transactions: cannot read scripts/modules/table-owners.tsv: ENOENT']);
     });
-  });
+  }, SPAWNS_TIMEOUT_MS);
 
   describe('on this repository', () => {
     const inv = buildTransactionInventory(REPO_ROOT) as Inventory;

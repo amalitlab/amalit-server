@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 // @ts-expect-error plain .mjs module
 import * as train from './merge-train.mjs';
 
-const REPO = 'amalitlab/hadron-server';
+const REPO = 'amalitlab/amalit-server';
 const HEAD = '6'.repeat(40);
 const OTHER_HEAD = '7'.repeat(40);
 const SCRIPT = pathToFileURL(join(__dirname, 'merge-train.mjs')).href;
@@ -269,7 +269,7 @@ describe('#6180 record lock: ownership and release (in process)', () => {
   });
 
   it('keys the lock by repository without case and by batch head', () => {
-    expect(train.recordLockName('AmalitLab/Hadron-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
+    expect(train.recordLockName('AmalitLab/Amalit-Server', HEAD)).toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName(REPO, OTHER_HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
     expect(train.recordLockName('hadron-memory/other', HEAD)).not.toBe(train.recordLockName(REPO, HEAD));
   });
