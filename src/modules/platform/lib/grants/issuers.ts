@@ -31,13 +31,17 @@ async function requireAppManager(ctx: Context, appRef: string, values?: unknown)
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
+  // One id or a list (creation admits both shapes for a node-ref; the use admits one): each named node is judged.
   const sourceNode = valueOf(values, 'sourceNode');
-  if (typeof sourceNode !== 'string') return;
+  const ids = (Array.isArray(sourceNode) ? sourceNode : [sourceNode]).filter((x): x is string => typeof x === 'string');
+  if (ids.length === 0) return;
   // Deleted or not: a restored node would carry the grant with it.
-  const node = await ctx.db.node.findUnique({
-    where: { id: sourceNode }, select: { memory: { select: { ...MANAGED_MEMORY_SELECT, isInstallMemory: true } } },
+  const nodes = await ctx.db.node.findMany({
+    where: { id: { in: ids } }, select: { memory: { select: { ...MANAGED_MEMORY_SELECT, isInstallMemory: true } } },
   });
-  if (node?.memory.class === 'system' && !node.memory.isInstallMemory && !(await managesGrantMemory(ctx, node.memory))) throw authorizationDenied();
+  for (const { memory } of nodes) {
+    if (memory.class === 'system' && !memory.isInstallMemory && !(await managesGrantMemory(ctx, memory))) throw authorizationDenied();
+  }
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */
