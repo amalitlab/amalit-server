@@ -500,3 +500,38 @@ test('#7554 gap 2: a colon inside a tag is not the key of a sequence item with a
   refuses('    list:\n      - k: !local:tag |\n          text\n        <<: *off', /merge key/);
   accepts('    list:\n      - k: !local:tag |\n          <<: *off\n        z: 1');
 });
+
+// #7592: the unspaced forms #7554 left open. After a quoted key's colon with no space, a tag or an anchor before the quote
+// still reads the string (so its `#` hides nothing), and an alias is an alias (`{"a":*off}`), as with the space.
+test('#7592: an unspaced alias after a quoted key is refused, as the spaced one is', () => {
+  refuses('    inline: {"a":*off}', /alias/);
+  refuses("    inline: {'a':*off}", /alias/);
+  refuses('    inline: {"a":!!str *off}', /alias/);
+  refuses('    inline: {"a": *off}', /alias/);
+  accepts('    inline: {"a":"b"}');
+});
+
+test('#7592: a tag or an anchor after a quoted key\'s unspaced colon still reads the string, so its # hides nothing', () => {
+  refuses('    inline: {"a":!!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a":&z "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a":&z !!str "x # y", <<: *off}', /merge key/);
+  refuses("    inline: {'a':!!str 'x # y', <<: *off}", /merge key/);
+  refuses('    inline: {"a":!<tag:a,b> "x # y", <<: *off}', /merge key/);
+  // The spaced forms stay refused, and the same shapes with no merge key or alias pass.
+  refuses('    inline: {"a": !!str "x # y", <<: *off}', /merge key/);
+  refuses('    inline: {"a": &z "x # y", <<: *off}', /merge key/);
+  accepts('    inline: {"a":!!str "x # y"}');
+  accepts('    inline: {"a":&z "x # y", "b":&y 2}');
+});
+
+test('#7592: outside a flow collection an unspaced colon still opens nothing, tagged or not', () => {
+  accepts('    a: x\n      "q:!!str\n    b: y"');
+  accepts('    a: x\n      "q:&z\n    b: y"');
+});
+
+test('#7592: the current compose.yaml passes the guard, on LF and on CRLF', () => {
+  for (const text of [source, source.replace(/\r?\n/g, '\r\n')]) {
+    assert.doesNotThrow(() => checkDependency(text));
+    assert.doesNotThrow(() => checkReadinessProbe(text));
+  }
+});
