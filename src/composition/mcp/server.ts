@@ -72,7 +72,9 @@ import {
 } from '../../modules/core/lib/nodeRevisionSnapshot.js';
 import { assertAuthoring, assertRenameAuthoring, attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
 import { assertTaskUsed, collectNodeWriteWarnings, recordTaskUsed, withTaskUsed, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
-import { mcpReadsTask } from '../../modules/proj/mcp/taskReadGate.js';
+import { mcpReadsTask } from '../../modules/core/mcp/taskReadGate.js';
+import { mcpDoorCtx, mcpObjectCtx, mcpRecoveryCtx, mcpScopeCtx } from '../../modules/core/mcp/callContext.js';
+import { scopeErrorResult } from '../../modules/core/mcp/scopeErrorResult.js';
 import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../modules/core/lib/nodeAuthorship.js';
 import {
   parseUrnInput,
@@ -100,23 +102,15 @@ import {
 } from '../../shared/lib/urnEmit.js';
 import { ANY_SCHEME, urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
-import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { registerAssetTools } from './assetTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
-import { registerSigningTools } from './signingTools.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
 import { registerChannelTools } from './channelTools.js';
-import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
-import { registerScopeTools } from './scopeTools.js';
-import { registerMatchPathsTools } from './matchPathsTools.js';
-import { registerObjectTools } from './objectTools.js';
-import { registerEdgeTools } from './edgeTools.js';
 import { registerRunTools } from './runTools.js';
-import { registerValidateTools } from './validateTools.js';
+import { registerSyncGraphTool } from './syncGraphTool.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
@@ -314,11 +308,8 @@ import { readAgentBindBriefing } from '../../modules/platform/lib/bootPrompt/age
 import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef.js';
 import {
   AgentNotFoundError,
-  AppNotFoundError,
-  OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
-import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
@@ -2642,14 +2633,15 @@ export function createMcpServerInstance(
     return o ? `**${safeEmitEntityUrnV2('org', o.urn)}** (${o.name})` : orgId;
   }
 
-  // ── #1609 — comment nodes (cor:dmo:110): thin over the GraphQL comment resolvers ──
-  registerCommentTools(server, { db, auth });
+  // core's tools register through its manifest, each group where the pinned tool list has it (#7499).
+  const coreTools = moduleManifests.core.mcpTools;
+  const coreMcpHost = { server, auth };
+  coreTools.comments(coreMcpHost);
   registerQuestionTools(server, { db, auth }); // #4430: Questions S6
-  registerAssetTools(server, { db, auth });
+  coreTools.assetPublicLink(coreMcpHost);
   registerAutomationTeamSnapshotGrantTools(server, { db, auth });
 
-  // ── #1632 — signing requests (cor:dmo:130): request and read, never sign ──
-  registerSigningTools(server, { db, auth });
+  coreTools.signing(coreMcpHost);
 
   // ── #1705 — agent tasks (cor:agt:050): thin over the GraphQL agent-task resolvers ──
   registerAgentTaskTools(server, { db, auth });
@@ -2665,25 +2657,7 @@ export function createMcpServerInstance(
   // #1892 — an Agent's task and process lists (cor:dmo:050:15, :16).
   registerAgentDefinitionTools(server, { db, auth });
 
-  // ── Spec 049 Phase 2 — scopes: list / create / update / delete / explain ──────
-  //
-  // Thin over the SAME resolvers GraphQL serves (`resolvers.scope.ts` →
-  // `lib/scopes.ts`): the desktop track needs CRUD on MCP (#1150), and two
-  // entry points over one computation is how the two surfaces stay in parity.
-
-  /** GraphQL Context for the scope tools — appId + sessionId are load-bearing (#206). */
-  const scopeCtx = (): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through recoveryCtx()
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
+  const scopeCtx = (): Context => mcpScopeCtx(auth);
 
   /**
    * #3659: Node.validationTasks reads as the recorder does, so it needs what the recorder's context
@@ -2692,32 +2666,11 @@ export function createMcpServerInstance(
   const validationReadCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
     ...mcpRequestSessionContext(auth), impersonation: auth.impersonation ?? undefined });
 
-  // #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate.
-  const recoveryCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
-    impersonation: auth.impersonation ?? undefined });
-  registerRecoveryTools(server, { recoveryCtx }); // #46 seam B
+  const recoveryCtx = (): Context => mcpRecoveryCtx(auth);
+  coreTools.recovery(coreMcpHost);
 
-  /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorResult = (e: unknown) => {
-    if (e instanceof ScopeGraphQLError) {
-      return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-    }
-    // A ref that names nothing is the caller's input, not a server fault
-    // (Copilot on PR #1160): keep it inside the `[code]` envelope.
-    if (
-      e instanceof AppNotFoundError ||
-      e instanceof AgentNotFoundError ||
-      e instanceof OrganizationNotFoundError ||
-      e instanceof MemoryNotFoundError
-    ) {
-      return refusalResult('[not_found] No match for the given ref.');
-    }
-    if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${refusalText(e)}`);
-    throw e;
-  };
-
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
-  registerMatchPathsTools(server, { db, auth, matchPathsCtx: scopeCtx }); // #589
+  coreTools.scopes(coreMcpHost);
+  coreTools.matchPaths(coreMcpHost);
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
@@ -6415,24 +6368,7 @@ export function createMcpServerInstance(
   // A second verb for the same act buys nothing a reader can act on.
 
   /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
-  const doorCtx = (canReplay?: Context['governedCanReplay']): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329
-    // #1301: a refusal from the delegated door addresses an MCP caller, and
-    // names an MCP door only if this call could be replayed through it.
-    transport: 'mcp',
-    ...(canReplay ? { governedCanReplay: canReplay } : {}),
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    // #1868: the presented hdr_user_ key, for any gate on the door's path that
-    // re-checks it (consistency with the other delegating contexts).
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
+  const doorCtx = (canReplay?: Context['governedCanReplay']): Context => mcpDoorCtx(auth, canReplay);
 
   /** One handler shape for all four tools — the kind and the mode are the only variables. */
   async function callGovernedDoor(
@@ -6584,10 +6520,10 @@ export function createMcpServerInstance(
 
   // ── the modules' MCP tools (#6896) ────────────────────────────────────
   //
-  // Each module that states `mcpTools` in its manifest registers its tools here, where specs' `hadron_retire_spec`
-  // (#3429) has always been registered: the tool-surface golden compares names in order.
-  const moduleMcpHost = { server, doorCtx };
-  for (const m of Object.values(moduleManifests)) if ('mcpTools' in m) m.mcpTools(moduleMcpHost);
+  // A module whose tools stand together states one function, called here, where specs' `hadron_retire_spec` (#3429) has
+  // always been registered: the tool-surface golden compares names in order. A module whose tools do not stand together
+  // states named groups instead (core, #7499), each called where it stands.
+  moduleManifests.specs.mcpTools({ server, doorCtx });
 
   // ── hadron_update_node_data ───────────────────────────────────────────
   //
@@ -6643,30 +6579,8 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── Object store (#745): hadron_create_object / _get_object / _update_object
-  //    / _delete_object / _find_objects ─────────────────────────────────────
-  //
-  // The legible sugar surface over structured storage — an object IS a node.
-  // Each tool delegates to a GraphQL object resolver (createObject / object /
-  // updateObject / deleteObject / findObjects), which is itself a thin
-  // projection over the node write/read paths, so auth, encryption, schema
-  // conformance, revisions and the atomic merge have ONE implementation.
-  // Objects are flat JSON records { id, type, ...fields }.
-
-  const objectCtx = (): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
-
-  registerObjectTools(server, { objectCtx });
+  const objectCtx = (): Context => mcpObjectCtx(auth);
+  coreTools.objects(coreMcpHost);
 
   // ── hadron_replace_text ──────────────────────────────────────────────
   //
@@ -6816,7 +6730,7 @@ export function createMcpServerInstance(
     },
   );
 
-  registerEdgeTools(server, { auth, objectCtx });
+  coreTools.edges(coreMcpHost);
 
   // ── hadron_delete_node ────────────────────────────────────────────────────────
   //
@@ -10121,7 +10035,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
     },
   );
 
-  registerValidateTools(server, { auth, scopeCtx });
+  coreTools.validation(coreMcpHost);
+  registerSyncGraphTool(server, { auth, scopeCtx });
 
   return server;
 }

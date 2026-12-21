@@ -88,3 +88,49 @@ export function dedupeTasksById(rows) {
   }
   return [...byId.values()];
 }
+
+/** The end (exclusive) of the bracketed value that starts at `from`, brackets inside strings not counted; -1 if none. */
+function endOfValue(text, from) {
+  let depth = 0; let inString = false;
+  for (let i = from; i < text.length; i += 1) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i += 1; else if (c === '"') inString = false; continue; }
+    if (c === '"') inString = true;
+    else if (c === '[' || c === '{') depth += 1;
+    else if ((c === ']' || c === '}') && (depth -= 1) === 0) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * The JSON in a command's output or a suite log (the operator scripts): the whole text, else the FIRST complete value
+ * that starts a line with `[` or `{` and ends its line. So a note line before the payload may hold a bracket (#6498),
+ * and a structured log line after it is not taken for it (#7672). `fits` says what shape the caller expects, so a log line
+ * before the payload is skipped too. A literal `null`, no JSON, or none that fits throws a named error.
+ */
+export function jsonIn(s, fits = () => true) {
+  const text = String(s);
+  let v; let found = false;
+  try { v = JSON.parse(text); found = v === null || fits(v); } catch {
+    for (const m of text.matchAll(/^[[{]/gm)) {
+      const end = endOfValue(text, m.index);
+      if (end < 0 || !/^[ \t\r]*(?:\n|$)/.test(text.slice(end))) continue; // a note such as "[1] a note"
+      try { v = JSON.parse(text.slice(m.index, end)); } catch { continue; }
+      if (fits(v)) { found = true; break; }
+    }
+  }
+  if (!found) throw new Error('no JSON in the answer');
+  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
+  return v;
+}
+
+/** The shapes the operator scripts ask `jsonIn` for: a task list, one task, a readiness answer. */
+export const isTaskList = (x) => Array.isArray(x) || Array.isArray(x?.tasks) || Array.isArray(x?.items);
+export const isTask = (x) => typeof x?.handle === 'string' && typeof x?.status === 'string';
+export const isReadiness = (x) => x !== null && typeof x === 'object' && 'ready' in x;
+
+/** Where the operator scripts' state files live: $TRAIN_HOME, default /var/tmp/mt. */
+export const trainHome = (env) => env.TRAIN_HOME ?? '/var/tmp/mt';
+
+/** A name usable as a file-name component and an argument: no path separator, no leading dash. */
+export const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

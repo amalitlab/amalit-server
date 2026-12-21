@@ -14,6 +14,7 @@ import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../composition/api/graphql/schema/typeDefs.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { lockAuthorityAnchors } from '../../auth/lib/auth/authorityAnchors.js';
 
 type Row = { id: string; urn: string };
 let acme: Row, foreign: Row;
@@ -356,6 +357,24 @@ describe('#7430: judged again inside the bind\'s own transaction', () => {
     await expect(bind(input())).rejects.toThrow('AGENT_NOT_FOUND');
     expect(await db.session.count()).toBe(0);
     expect(await db.worker.count({ where: { heldByUserId: { not: null } } })).toBe(0);
+  });
+
+  it('waits for a door that is ending the caller\'s standing, and then refuses', async () => {
+    let settled = false;
+    let outcome: Promise<unknown> = Promise.resolve();
+    await db.$transaction(async (tx) => {
+      await lockAuthorityAnchors(tx, [{ kind: 'user', id: member }], 'exclusive');
+      await tx.orgMember.deleteMany({ where: { userId: member } });
+      outcome = resolvers.Mutation.startSession({}, { input: { id: generateId(), appRef: team.id, agentRef: guide.id }, agentBindGate: true } as never,
+        { ...authOf(member), db } as unknown as Context).then(() => 'bound', (e: Error) => e.message).finally(() => { settled = true; });
+      // Until the database shows the bind blocked on this transaction, or the bind is over: never a fixed time.
+      await expect.poll(async () => settled || (await db.$queryRaw<Array<{ n: bigint }>>`
+        SELECT count(*) AS n FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+        WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted`)[0].n > 0n, { timeout: 4000 }).toBe(true);
+      expect(settled).toBe(false);
+    });
+    expect(await outcome).toContain('AGENT_NOT_FOUND');
+    expect(await db.session.count()).toBe(0);
   });
 });
 
