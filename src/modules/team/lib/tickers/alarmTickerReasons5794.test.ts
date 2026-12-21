@@ -5,7 +5,9 @@
  * caller who may read the App's events (cor:agt:050:21). Subscribing adds no read and no acknowledgement authority.
  */
 
+import { writeSync } from 'node:fs';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
@@ -362,8 +364,47 @@ describe('the scan window cannot be kept full by alarms that are never delivered
   });
 });
 
+/**
+ * #7826: run `body`, and while it is still running after 2 s, print every 2 s what this worker's database is doing. The
+ * session is its own, not the Prisma pool's, which may be what waits. "Asked after" well past its mark means this
+ * process was blocked, not the database. A failed print never fails the test. It writes to stderr itself: vitest drops the
+ * console output of a test that passes, and a tolerated pause is one that passes.
+ */
+async function reportingAStall(body: () => Promise<void>): Promise<void> {
+  const started = performance.now();
+  const prints: Promise<void>[] = [];
+  const report = async (mark: number) => {
+    const asked = Math.round(performance.now() - started);
+    const client = new Client({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 2000, query_timeout: 2000 });
+    client.on('error', () => undefined);
+    try {
+      await client.connect();
+      const { rows } = await client.query(`
+        SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocked_by,
+               round(extract(epoch FROM clock_timestamp() - state_change) * 1000) AS ms_in_state, left(query, 200) AS query
+          FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() ORDER BY pid`);
+      writeSync(2, `#7826 stall: due at ${mark} ms, asked after ${asked} ms\n${rows.map((row) => JSON.stringify(row)).join('\n')}\n`);
+    } catch (error) {
+      writeSync(2, `#7826 stall: due at ${mark} ms, asked after ${asked} ms, no answer from the database: ${String(error)}\n`);
+    } finally {
+      await client.end().catch(() => undefined);
+    }
+  };
+  let mark = 0;
+  const timer = setInterval(() => { mark += 2000; prints.push(report(mark)); }, 2000);
+  try {
+    await body();
+  } finally {
+    clearInterval(timer);
+    await Promise.all(prints);
+  }
+}
+
 describe('once per raised alarm per worker, under the usual controls', () => {
-  it('after the wake is acknowledged the same alarm does not hold again, at any later tick; the next alarm does', async () => {
+  // #7826: this test paused once for over 4 s in CI and hit the 5 s default. The cause is not known: it takes under 1 s
+  // there, and nothing in it checks speed (each due time is passed in). The budget tolerates one such pause; the report
+  // is there to name the cause if it comes back.
+  it('after the wake is acknowledged the same alarm does not hold again, at any later tick; the next alarm does', { timeout: 20_000 }, () => reportingAStall(async () => {
     await subscribed(['alarm:alarm.post-limit']);
     const first = await postLimitAlarm();
     const page = await dueFor();
@@ -373,7 +414,7 @@ describe('once per raised alarm per worker, under the usual controls', () => {
     expect((await dueFor(later)).wakes).toEqual([]);
     const second = await postLimitAlarm({ createdAt: new Date(later.getTime() - 1000) });
     expect(alarmReasonsOf(await dueFor(new Date(later.getTime() + 3 * MIN)), liam.id).map((r) => r.eventId)).toEqual([second.id]);
-  });
+  }));
 
   it('delivery never acknowledges the alarm, and a subscription gives no right to (the alarm stays open)', async () => {
     await subscribed(['alarm:alarm.post-limit']);
