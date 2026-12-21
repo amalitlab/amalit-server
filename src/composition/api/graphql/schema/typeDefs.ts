@@ -3626,9 +3626,12 @@ const restTypeDefs = `#graphql
     sweepMode: SweepMode
     """
     #6618 (hrn:node:hadronmemory.com:specs:cor:agt:050:34): the App's own dark-team window in seconds, the stored value
-    updateApp(teamDarkWindowSeconds:) sets: from 600 to 86400, 1800 when never set. Separate from the per-worker
-    dark-alarm window. Withheld from a plain member of the App (null, not "unset"; hrn:node:hadronmemory.com:specs:cor:dmo:050:02),
-    who reads the same window as TeamHealth.windowSeconds. Every other reader of the App, and the App's own key, read the value.
+    updateApp(teamDarkWindowSeconds:) sets; that mutation owns the bounds and the default. Separate from the per-worker
+    dark-alarm window. null means withheld, not "unset": a plain member gets null, that is, a user who reads a user-owned
+    App without owning it or holding an owner role in it, and a user who reads an organization's App without reading the
+    organization (an outside plain member) or managing the App (the rule is MEMBER_WITHHELD_APP_COLUMNS,
+    hrn:node:hadronmemory.com:specs:cor:dmo:050:02). A plain member reads the same window as TeamHealth.windowSeconds.
+    Every other reader of the App, and the App's own key, read the stored value.
     """
     teamDarkWindowSeconds: Int
     """
