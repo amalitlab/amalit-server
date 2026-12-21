@@ -21,6 +21,10 @@ import { randomBytes } from 'node:crypto';
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const OTLP_KEY = 'mk7099otlpkey';
+const originalNodeEnv = process.env.NODE_ENV;
+// Vitest already runs with NODE_ENV=test, which beforeAll sets, so a missing restore would leave the value unchanged and
+// unseen. A marker in its place gives the restore something to put back.
+process.env.NODE_ENV = 'mk7490marker';
 const savedNodeEnv = process.env.NODE_ENV;
 const savedConsoleLog = console.log;
 const envelopes: string[] = [];
@@ -88,6 +92,8 @@ afterAll(async () => {
   await closeServer?.(collector);
   await sentry.close(0);
   for (const k of ['SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_TRACES_SAMPLER_ARG']) delete process.env[k];
+  if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = originalNodeEnv;
 });
 
 // --- a minimal OTLP protobuf reader: ExportTraceServiceRequest → spans (name, scope, trace id, parent, attributes, status).
@@ -157,8 +163,7 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
   afterAll(() => {
     vi.restoreAllMocks(); // the console.log spy
     vi.doUnmock('@sentry/node');
-    if (savedNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = savedNodeEnv;
+    process.env.NODE_ENV = savedNodeEnv;
   });
 
   it('still reports a request\'s error with its own scope, and no span crosses between the two', async () => {
