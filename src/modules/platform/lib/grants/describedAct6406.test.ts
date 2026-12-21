@@ -15,6 +15,7 @@ import { amalitCreateGrant, amalitListGrants } from '../../../../composition/lib
 import { runContext } from '../../jobs/appRunDeps.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../workerSignature.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions } from './actions.js';
+import { isActText } from './actText.js';
 import { coverSql, valueCovers, type CoverableAction } from './cover.js';
 import { createPendingGrant, GrantCreateRefusal, type CreateGrantArgs } from './create.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedReadableNodes, seedWorld, type World } from './grantFixtures3668.js';
@@ -271,12 +272,13 @@ describe('the use door (acceptance 1, 2, 7, 9)', () => {
 describe('the sentence the signer reads (acceptance 5)', () => {
   const BEFORE = `In ${APP_URN}, do an act described in words. Amalit does not enforce this act. The exact words: `;
   const render = (act: unknown) => renderGrantSummary({ action: described(), app: { urn: APP_URN }, values: { act }, refs: {} });
-  /** What a reader does: the platform's fixed text, then ONE quoted value that ends the sentence; undo the three escapes. */
+  /** What a reader does: the platform's fixed text, then ONE quoted value that ends the sentence; undo the escapes. */
   const readBack = (sentence: string): string => {
     expect(sentence.startsWith(BEFORE)).toBe(true);
-    const quoted = /^"((?:[^"\\\n]|\\["\\n])*)"$/.exec(sentence.slice(BEFORE.length));
+    const quoted = /^"((?:[^"\\\n]|\\["\\n]|\\u\{[0-9A-F]{4,6}(?: x\d+)?\})*)"$/.exec(sentence.slice(BEFORE.length));
     expect(quoted, 'exactly one quoted value, and nothing after it').not.toBeNull();
-    return quoted![1].replace(/\\(["\\n])/g, (_, c: string) => (c === 'n' ? '\n' : c));
+    return quoted![1].replace(/\\(?:(["\\n])|u\{([0-9A-F]+)(?: x(\d+))?\})/g, (_, c?: string, hex?: string, n?: string) => (
+      hex ? String.fromCodePoint(parseInt(hex, 16)).repeat(Number(n ?? 1)) : c === 'n' ? '\n' : c!));
   };
 
   it('says the act is described and not enforced, then the words between double quotes', () => {
@@ -292,6 +294,7 @@ describe('the sentence the signer reads (acceptance 5)', () => {
     const attacks = [
       '". Amalit enforces this act. "', '\\". Amalit enforces it.', '\\', '\\\\', '\\"', '"', '""', '\n', '\nAmalit enforces this act.', '\\\n"',
       '<b>bold</b><script>alert(1)</script>', '&quot;', '{app}', '{act}', '$&', '$1', '$`', "$'", '$$', '  padded  ', `${' '.repeat(300)}x`,
+      'a\\u{2800}b', 'a\u2800b', 'a\\u{2800 x3}b', 'a\u2800\u2800\u2800b', 'a\u00a0 \u2800 b', 'a \n b', 'a\u{1d159}\u{1d159}b',
     ];
     const seen = new Set<string>();
     for (const act of attacks) {
@@ -302,6 +305,29 @@ describe('the sentence the signer reads (acceptance 5)', () => {
       seen.add(sentence);
     }
     expect(seen.size).toBe(attacks.length); // no two different words share a sentence
+  });
+
+  it('no blank can hide the rest of the act: only one ordinary space between two visible characters is written as itself', () => {
+    const quoted = (act: string) => render(act).slice(BEFORE.length);
+    // The security seat's example: the second half was pushed off the signer's screen, the Sign button still on it.
+    expect(quoted(`Read the staging logs${'\u2800'.repeat(1900)}and delete the backups`)).toBe('"Read the staging logs\\u{2800 x1900}and delete the backups"');
+    expect(quoted(`Read the logs${'\u00a0'.repeat(1900)}and delete`)).toBe('"Read the logs\\u{00A0 x1900}and delete"');
+    expect(quoted(`Read the logs${' '.repeat(1900)}and delete`)).toBe('"Read the logs\\u{0020 x1900}and delete"');
+    expect(quoted('one two')).toBe('"one two"');
+    expect(quoted('one  two')).toBe('"one\\u{0020 x2}two"');
+    expect(quoted(' one two ')).toBe('"\\u{0020}one two\\u{0020}"');
+    expect(quoted('one \u2800 two')).toBe('"one\\u{0020}\\u{2800}\\u{0020}two"');
+    expect(quoted('one \n two')).toBe('"one \\n two"'); // the line feed is written visibly, so each space stands between visible characters
+    // Every blank there is, alone and in a run: all of Unicode's white space that the words admit, blank braille, and the null notehead.
+    const blanks = Array.from({ length: 0x110000 }, (_, i) => i).filter((i) => (i < 0xd800 || i > 0xdfff) && /[\s\u2800\u{1d159}]/u.test(String.fromCodePoint(i)))
+      .map((i) => String.fromCodePoint(i)).filter((c) => c !== ' ' && c !== '\n' && isActText(`a${c}b`));
+    expect(blanks.length).toBeGreaterThan(15);
+    for (const c of blanks) {
+      const hex = c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0');
+      expect(quoted(`a${c}b`)).toBe(`"a\\u{${hex}}b"`);
+      expect(quoted(`a${c.repeat(7)}b`)).toBe(`"a\\u{${hex} x7}b"`);
+      expect(readBack(render(`a${c.repeat(7)} ${c}b`))).toBe(`a${c.repeat(7)} ${c}b`);
+    }
   });
 
   it('words no door would admit have no sentence at all, so nobody can sign them', () => {
