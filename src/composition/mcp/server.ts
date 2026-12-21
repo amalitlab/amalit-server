@@ -2876,7 +2876,11 @@ export function createMcpServerInstance(
         sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
-          await lockAncestorsForCreate(tx, memoryId, loc);
+          // #1777 D1777-fence: declare the complete address set (the ancestors and the section's own loc) first, as
+          // hadron_create_node does, then take the memory row FOR SHARE before any node row (A -> P -> M -> N).
+          await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(l => ({ memoryId, loc: l })));
+          await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
+          await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
           // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
           // an authoring write of name/description/content/tags, so it takes
           // the same revision protocol as hadron_update_node — row lock,
@@ -5572,10 +5576,11 @@ export function createMcpServerInstance(
           });
           if (authoritative && !authoritative.deletedAt) throw LIVE_LOC_CONFLICT;
 
+          // #1777 D1777-fence: the memory row (FOR SHARE, with the live write-access recheck) before the tombstone's node row.
+          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
           }
-          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
           const pre = await snapshotOverwrittenNode(tx);
           // #2987 — re-judged on the locked tombstone, before anything is written.
@@ -6090,18 +6095,23 @@ export function createMcpServerInstance(
         // authoritative one (Copilot on PR #1165).
         try {
           await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
-            // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST locks in deleteEdge's order: the
-            // install authority, or for an Agent's own system memory the Agent-definition authority (lockInstallAuthorityFirst takes
-            // it itself, so #2206's 'authority before any memory lock' holds), then the memory row FOR SHARE, before any node or
-            // loc lock. The call just below re-enters the Agent-definition authority already held in this transaction.
+            // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST lock: the install authority
+            // (or, for an Agent's own system memory, the Agent-definition authority, which lockInstallAuthorityFirst takes
+            // itself, so #2206's 'authority before any memory lock' holds).
             if (removeTargets !== null) {
               await lockInstallAuthoritiesFirst(tx, objectCtx(), [existing.memoryId]);
-              await tx.$queryRaw`SELECT id FROM memories WHERE id = ${existing.memoryId} FOR SHARE`;
             }
             // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
             await lockAgentDefinitionAuthority(tx, auth.userId ?? null, existing.memoryId);
+            // #1777 D1777-fence: the per-memory structure lock (C) comes before the memory row, also when removeEdges
+            // holds the row FOR SHARE: a subtree move holds C and then waits for the row FOR NO KEY UPDATE, so the old
+            // order (row, then C) was a cycle.
             if (resolvedEdges !== null || resolvedAdds !== null) {
               await lockOutgoingEdgeMemories(tx, existing.memoryId, [...(resolvedEdges ?? []), ...(resolvedAdds ?? [])]);
+            }
+            // removeEdges: the memory row FOR SHARE before any node or loc lock, deleteEdge's order.
+            if (removeTargets !== null) {
+              await tx.$queryRaw`SELECT id FROM memories WHERE id = ${existing.memoryId} FOR SHARE`;
             }
             await lockLocForWrite(tx, memory.id, loc);
             // #1072/#1185/#1323 — read and snapshot only after the address
@@ -6114,8 +6124,9 @@ export function createMcpServerInstance(
             // this a non-participating writer could commit between this read
             // and the update, and the refreshed fingerprint would then hide it.
             // Same order as the GraphQL update path.
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
+            // #1777 D1777-fence: the memory row (FOR SHARE, then the live write-access recheck) before the node row.
             const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
+            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -7301,10 +7312,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
                 // Re-validate BEFORE reconciling (@copilot, PR #1339): the row
                 // must still be the live node at the authorized (memory, loc),
                 // or this would reconcile — and then rename — a row that moved.
-                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-                // This direct same-slot rename bypasses moveNodeSubtree but still
-                // snapshots history. Hold the source encryption flag before it.
+                // #1777 D1777-fence: this direct same-slot rename bypasses moveNodeSubtree but still snapshots
+                // history. Hold the source encryption flag (the memory row) before the node row.
                 await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${fromMemory.id} FOR SHARE`;
+                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
                 await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
                 const still = await tx.node.findUnique({
                   where: { id: existing.id },

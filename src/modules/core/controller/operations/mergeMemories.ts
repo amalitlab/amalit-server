@@ -579,13 +579,13 @@ async function runMerge(
               ];
             }),
           );
-          // Lock node rows before Memory rows, matching moveNodeSubtree's
-          // order. The resolver's one-time flag check can go stale between
-          // batches, so pin both flags before reconciliation mints history.
+          // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and every other writer (the
+          // channel lock and the address set are already held). The resolver's one-time flag check can go stale
+          // between batches, so pin both flags before reconciliation mints history.
+          await lockMergeMemoryRows(tx);
           for (const id of [...ids].sort()) {
             await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
           }
-          await lockMergeMemoryRows(tx);
           rows = await tx.node.findMany({
             where: { id: { in: ids }, memoryId: sourceMemoryId, deletedAt: null },
           });
@@ -759,12 +759,12 @@ async function runMerge(
         ...srcRows.map((row) => [row.id, sourceMemoryId] as const),
         ...tgtRows.map((row) => [row.id, targetMemoryId] as const),
       ]);
-      // Lock all node rows first, as on other move paths; then recheck both
-      // flags before the first drift reconciliation snapshot.
+      // #1777 D1777-fence: Memory rows first (both flags pinned before the first drift reconciliation snapshot),
+      // then the node rows in id order, as on every other writer.
+      await lockMergeMemoryRows(tx);
       for (const id of foldIds) {
         await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
       }
-      await lockMergeMemoryRows(tx);
       // #1468 — the folded source rows are deleted below: authoritative here.
 
       // #2043 — boot-prompt guard on the node-locked source+target rows BEFORE reconciliation
