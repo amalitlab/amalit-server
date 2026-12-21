@@ -3,6 +3,8 @@
  * test setup (`registerHooks.ts`) and the setup pin (`projNeedsSetup6153.test.ts`) share, hadron-server#7386. Each file
  * is imported inside the function, so loading this one loads none of `team` and a test that mocks one of `team`'s files
  * gets its mock. The composition (`../hooks.ts`) spells the members itself, from static imports; the pin compares the two.
+ * The pin's first test therefore compares the setup with this loader, which the setup itself uses: it cannot catch a
+ * wrong member here. Only the pin's comparison with the composition's own spelling, and with `team`'s files, guards that.
  *
  * `exemptPending` is a copy, as in the composition: `proj` is not handed `team`'s own set to change.
  */
