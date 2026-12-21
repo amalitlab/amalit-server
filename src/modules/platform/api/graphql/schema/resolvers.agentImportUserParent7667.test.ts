@@ -39,7 +39,7 @@ let orgParent: string;
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 
 async function userAgent(ownerUserId: string, slug: string): Promise<string> {
-  return (await db.agent.create({ data: { id: generateId(), ownerUserId, name: slug, urn: `hrn:agent:imp7667:${slug}-${generateId().slice(-6)}`, visibility: 'PRIVATE' } })).id;
+  return (await db.agent.create({ data: { id: generateId(), ownerUserId, name: slug, urn: `hrn:agent:imp7667:${slug}-${generateId().slice(-6)}`, visibility: 'PERSONAL' } })).id;
 }
 const rows = async () => ({ imports: await db.agentImport.count(), grants: await db.agentOrgGrant.count() });
 
@@ -51,7 +51,7 @@ beforeEach(async () => {
   orgId = (await db.organization.create({ data: { name: 'O', urn: `imp7667-${n}.example` } })).id;
   userParent = await userAgent(owner, 'parent');
   userChild = await userAgent(owner, 'child');
-  orgParent = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'op', urn: `imp7667-${n}.example:op`, visibility: 'PRIVATE' } })).id;
+  orgParent = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'op', urn: `imp7667-${n}.example:op`, visibility: 'ORGANIZATION' } })).id;
 });
 
 describe('#7667 a user-owned parent gets a typed refusal', () => {
@@ -90,7 +90,7 @@ describe('#7667 the gates before it are unchanged', () => {
   });
 
   it('an organization-owned parent never answers the new code', async () => {
-    const orgChild = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'oc', urn: `imp7667-${generateId().slice(-6)}.example:oc`, visibility: 'PRIVATE' } })).id;
+    const orgChild = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'oc', urn: `imp7667-${generateId().slice(-6)}.example:oc`, visibility: 'ORGANIZATION' } })).id;
     const admin = (await db.user.create({ data: { id: generateId(), name: 'adm', handle: `adm7667-${generateId().slice(-6)}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: orgId, userId: admin, role: 'ADMIN' } });
     const { error } = await ask(ctx(admin), PUBLISH, { p: orgParent, r: orgChild });
