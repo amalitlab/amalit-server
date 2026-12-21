@@ -15,14 +15,23 @@
 // keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
 // library exports is either wrapped or listed in `WRITES_NO_SCHEME`; the door test fails on one that is neither.
 import * as lib from '@amalit/urn-lib-js';
-import { EMITTED_SCHEME, inEmittedScheme } from './urnScheme.js';
+import { EMITTED_SCHEME, hasCurrentScheme, inEmittedScheme } from './urnScheme.js';
 
 export * from '@amalit/urn-lib-js';
 
-/** `text` with each scheme the library wrote changed to the one the server writes, except inside `echoed`. */
-function inEmittedText(text: string, echoed: unknown): string {
+/** The wrappers defined here, for the door test. */
+export const WRAPPED = new Set<unknown>();
+
+/**
+ * `text` with each scheme the library wrote changed to the one the server writes, except inside a value the caller sent
+ * (`echoed`), which the message quotes as it was given.
+ */
+function inEmittedText(text: string, echoed: readonly unknown[]): string {
+  const kept = [...new Set(echoed.filter((v): v is string => typeof v === 'string' && v !== ''))].sort((a, b) => b.length - a.length);
   const rewrite = (part: string) => part.split(`${lib.CANONICAL_SCHEME}:`).join(`${EMITTED_SCHEME}:`);
-  return typeof echoed === 'string' && echoed !== '' ? text.split(echoed).map(rewrite).join(echoed) : rewrite(text);
+  const pieces = (part: string, i: number): string =>
+    i === kept.length ? rewrite(part) : part.split(kept[i]!).map((p) => pieces(p, i + 1)).join(kept[i]!);
+  return pieces(text, 0);
 }
 
 /**
@@ -30,20 +39,16 @@ function inEmittedText(text: string, echoed: unknown): string {
  * the library made (the URN a composer built and then refused) is rewritten too.
  */
 function rewrittenError(err: unknown, args: readonly unknown[]): unknown {
-  const fromCaller = (value: unknown) => (args.includes(value) ? value : null);
-  if (err instanceof lib.UrnParseError) {
-    err.message = inEmittedText(err.message, fromCaller(err.input));
-    if (fromCaller(err.input) === null) (err as { input: string }).input = inEmittedScheme(err.input);
-  } else if (err instanceof lib.UrnNotQualifiedError) {
-    err.message = inEmittedText(err.message, fromCaller(err.offendingValue));
-    if (fromCaller(err.offendingValue) === null) {
-      (err as { offendingValue: string }).offendingValue = inEmittedScheme(err.offendingValue);
-    }
+  if (!(err instanceof Error)) return err;
+  err.message = inEmittedText(err.message, args);
+  if (err instanceof lib.UrnParseError && !args.includes(err.input)) (err as { input: string }).input = inEmittedScheme(err.input);
+  if (err instanceof lib.UrnNotQualifiedError && !args.includes(err.offendingValue)) {
+    (err as { offendingValue: string }).offendingValue = inEmittedScheme(err.offendingValue);
   }
   return err;
 }
 
-/** `fn`, its result passed through `out` and its library error's text rewritten. */
+/** `fn`, its result passed through `out` and its error's text rewritten. */
 function wrapped<A extends unknown[], R>(fn: (...args: A) => R, out?: (result: R, ...args: A) => R) {
   const wrapper = (...args: A): R => {
     let result: R;
@@ -58,16 +63,37 @@ function wrapped<A extends unknown[], R>(fn: (...args: A) => R, out?: (result: R
   return wrapper;
 }
 
-/** The wrappers defined here, for the door test. */
-export const WRAPPED = new Set<unknown>();
+/**
+ * The library's error classes, for the errors the server raises itself: the message names the scheme the server writes.
+ * `instanceof` still matches an error the library threw, so a catch written for either catches both.
+ */
+export class UrnParseError extends lib.UrnParseError {
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return value instanceof lib.UrnParseError;
+  }
+  constructor(...args: ConstructorParameters<typeof lib.UrnParseError>) {
+    super(...args);
+    this.message = inEmittedText(this.message, [args[0]]);
+  }
+}
+export class UrnNotQualifiedError extends lib.UrnNotQualifiedError {
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return value instanceof lib.UrnNotQualifiedError;
+  }
+  constructor(...args: ConstructorParameters<typeof lib.UrnNotQualifiedError>) {
+    super(...args);
+    this.message = inEmittedText(this.message, [args[0]]);
+  }
+}
+WRAPPED.add(UrnParseError).add(UrnNotQualifiedError);
 
 /**
- * Library functions that neither return a scheme nor throw a library error whose text names one. Bare values and slugs
- * are among them: `inEmittedScheme` must never see a bare `<root>:<slug>`, whose root may be any handle.
+ * Library functions that neither return a scheme nor throw an error whose text names one. Bare values and slugs are
+ * among them: `inEmittedScheme` must never see a bare `<root>:<slug>`, whose root may be any handle.
  */
 export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
   'hasSchemePrefix', 'normalizeUrnForLookup', 'legacyMemoryUrnToCanonical', 'agentSlugFromUrn', 'deriveSlugFromName',
-  'isValidSlug', 'UrnParseError', 'UrnNotQualifiedError',
+  'isValidSlug',
 ]);
 
 /** A URN read under any scheme, under the scheme the library compares with. Never for output. */
@@ -99,7 +125,12 @@ export const normalizeScheme = wrapped(lib.normalizeScheme, inEmittedScheme);
 
 // Parsers: the URN fields of what they return, and their errors. A `scheme` field stays the library's: it names the
 // grammar, and nothing in the server reads it.
-export const parseUrn = wrapped(lib.parseUrn, (p) => ({ ...p, parserCanonical: inEmittedScheme(p.parserCanonical) }));
+// The library counts `hrn:` as a legacy scheme it rewrote; here, as before, only `urn:` is.
+export const parseUrn = wrapped(lib.parseUrn, (p, input) => ({
+  ...p,
+  parserCanonical: inEmittedScheme(p.parserCanonical),
+  parserRewrites: hasCurrentScheme(input) ? p.parserRewrites.filter((r) => r !== 'legacy-urn-scheme') : p.parserRewrites,
+}));
 export const parseDisplayUrn = wrapped(lib.parseDisplayUrn, (p) => ({ ...p, fullUrn: inEmittedScheme(p.fullUrn) }));
 export const parseFor = wrapped(lib.parseFor, (p) => ({ ...p, canonical: inEmittedScheme(p.canonical) }));
 export const parseUrnV2 = wrapped(lib.parseUrnV2);
@@ -114,7 +145,7 @@ export const validateUserSlug = wrapped(lib.validateUserSlug);
 export const validateOrgSlug = wrapped(lib.validateOrgSlug);
 export const validateUserHandle = wrapped(lib.validateUserHandle);
 /** The refusal it returns names the type by the scheme the server writes. */
-export const validateUrnType = wrapped(lib.validateUrnType, (message) => (message === null ? null : inEmittedText(message, null)));
+export const validateUrnType = wrapped(lib.validateUrnType, (message) => (message === null ? null : inEmittedText(message, [])));
 
 // Whether a URN is canonical: the library says yes only to `ama:`; here the scheme the server writes counts as well.
 export const isFlatV2 = wrapped(lib.isFlatV2, (yes, input) => yes || lib.isFlatV2(inLibraryScheme(input)));
