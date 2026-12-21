@@ -1,4 +1,4 @@
-/** hadron-server#7097 — how an MCP request line is named, and the outcome of a tool call. */
+/** amalit-server#7097 — how an MCP request line is named, and the outcome of a tool call. */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Request } from 'express';
 import { redirectLogOutput } from '../../shared/lib/log/index.js';

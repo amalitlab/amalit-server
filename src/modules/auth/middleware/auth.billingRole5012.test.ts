@@ -1,5 +1,5 @@
 /**
- * hadron-server#5012 (Billing A5), pin R3: the auth middleware carries a stored
+ * amalit-server#5012 (Billing A5), pin R3: the auth middleware carries a stored
  * BILLING role into the request context on every path that reads `User.roles`
  * (an `hdr_user_` key, a sign-in JWT, and `getCurrentUserRoles`, the per-request
  * refresh of a long-lived MCP transport), and its allowed set is the generated
@@ -42,7 +42,7 @@ describe('R3: the middleware carries BILLING', () => {
     const token = await new SignJWT({ sub: billingUser, githubUsername: 'r3-bill', githubId: 50_129, roles: [] })
       .setProtectedHeader({ alg: 'HS256' })
       .setIssuedAt()
-      .setIssuer('hadron-server')
+      .setIssuer('amalit-server')
       .setAudience('hadron')
       .setExpirationTime('1h')
       .sign(new TextEncoder().encode(process.env.JWT_SECRET!));

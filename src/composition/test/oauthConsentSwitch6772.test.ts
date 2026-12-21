@@ -1,5 +1,5 @@
 /**
- * hadron-server#6772 — "Not you? Switch account" on the OAuth consent page (the contract in the issue body, sections
+ * amalit-server#6772 — "Not you? Switch account" on the OAuth consent page (the contract in the issue body, sections
  * 1 to 6; gate AT0.14857). Pins 1 to 9 of section 6, over real HTTP against the assembled server.
  *
  * - The consent page carries a small second form that POSTs to `/oauth/authorize/switch`, CSRF-protected like the

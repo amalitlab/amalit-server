@@ -3,7 +3,7 @@
  * credential.
  *
  * The answer is a fact of the whole server (`../../../mcp/deploymentInfo.ts` holds the server version), so the field's
- * resolver lives in the composition. Until #6153 slice 15 (hadron-server#6879) it sat among `platform`'s App queries,
+ * resolver lives in the composition. Until #6153 slice 15 (amalit-server#6879) it sat among `platform`'s App queries,
  * which made `platform` import the composition. The field keeps its type and its place in the SDL.
  */
 import { buildCommit, getDeploymentInfo, mayReadBuildCommit } from '../../../mcp/deploymentInfo.js';

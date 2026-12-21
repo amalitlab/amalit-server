@@ -15,7 +15,7 @@ import { typeDefs } from './schema/typeDefs.js';
 import { readGraphqlAdmissionConfig, GRAPHQL_ADMISSION_DEFAULTS, type GraphqlAdmissionConfig } from './admission.js';
 import {
   DEFAULT_OMITTED_PAGE_SIZE, OMITTED_PAGE_SIZE, QUERY_TOO_COMPLEX, QueryTooComplexError, complexityAdmissionPlugin,
-  hadronListEstimator, selectedOperationDepth,
+  amalitListEstimator, selectedOperationDepth,
 } from './admissionComplexity.js';
 
 const REVIEWED_PAGED_FIELDS = [
@@ -281,7 +281,7 @@ describe('depth (hand-written), enforce', () => {
 
 describe('cost (graphql-query-complexity), enforce', () => {
   const schema = buildSchema(typeDefs);
-  const est = hadronListEstimator({ maxCost: 25_000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 25_000, listFactor: 10 });
   const cost = (query: string, variables: Record<string, unknown> = {}, e = est) =>
     getComplexity({ schema, query: parse(query), variables, estimators: [e, simpleEstimator({ defaultComplexity: 1 })] });
 

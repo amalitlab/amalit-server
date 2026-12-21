@@ -1,5 +1,5 @@
 /**
- * hadron-server#5020 (Billing A13): the guard over every caller of `recordLlmUsage`. A unit of AI spend names exactly one
+ * amalit-server#5020 (Billing A13): the guard over every caller of `recordLlmUsage`. A unit of AI spend names exactly one
  * billable account, the owner of the work (hrn:node:hadronmemory.com:specs:cor:dmo:170:05, S4: the guard lists every
  * caller so none records an unbillable unit). Each caller is listed with how it names the account; a call site in the
  * source that is not listed fails the test, and so does a listed one that is gone or whose count changed.

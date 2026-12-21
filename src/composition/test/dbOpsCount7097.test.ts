@@ -1,5 +1,5 @@
 /**
- * hadron-server#7097 — the database client counts every Prisma operation run inside a work scope, interactive
+ * amalit-server#7097 — the database client counts every Prisma operation run inside a work scope, interactive
  * transactions included (the plan marked that unverified), and nothing outside one.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

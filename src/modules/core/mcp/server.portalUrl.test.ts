@@ -219,7 +219,7 @@ describe('hadron_get_node — corrupt stored loc', () => {
     // #696: `#data` addresses the node's data. Before the urn-lib-js 0.0.15
     // bump the fragment stayed glued to the loc and the read simply missed;
     // now it decomposes, so a silent parent projection would answer a question
-    // the caller did not ask (hadron-server#994's harm, on a read surface).
+    // the caller did not ask (amalit-server#994's harm, on a read surface).
     await rawNode('frag-subject', 'frag-node');
     const text = await getNode(`hrn:node:${ORG}:${MEM}:frag-subject#data`);
     expect(text).toContain('frag-node');

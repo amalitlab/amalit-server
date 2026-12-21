@@ -1,6 +1,6 @@
 /**
  * Home Assistant instance write surface (hadrontool-home-assistant
- * registry, hadron-server#640). Registration is org-ADMIN gated; the row
+ * registry, amalit-server#640). Registration is org-ADMIN gated; the row
  * grants nothing by itself — every run-time call still walks the policy
  * chain as `tool.ha__<slug>__<op>` plus the action budget. The long-lived
  * access token is encrypted at rest with tokenCrypto and WRITE-ONLY on

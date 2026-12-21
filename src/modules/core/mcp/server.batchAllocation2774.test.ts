@@ -171,7 +171,7 @@ describe('#2774 golden projection (requires the en_US.UTF-8 database collation, 
     // #3659: every node now prints a Validation tasks line, where the #2967 values were c74221db… and
     // 2ba30066…. Removing those lines from the new output reproduces those hashes exactly.
     // #6252 removes each Minted line; CI diagnostics confirmed all other field hashes unchanged.
-    // hadron-server#6049: the read now carries its `Edge set: N` marker line (an intentional contract change); with that
+    // amalit-server#6049: the read now carries its `Edge set: N` marker line (an intentional contract change); with that
     // line removed the output hashes to the previous baselines (cc1f4791…, 7099c697…).
     const baseline = { abstract: '2c4f6c196f756cc4649b791b03d589f9f028147d2fbbfca17c1561df5b13ce50', all: 'edbcd43e9367301814f047f9aa7006023d7e0cd433e4f5cd2fad73a466279582' };
     expect(result.hash, projectionHashDiagnostic(result.text, projectionBaseline.scopes[scope].fields)).toBe(baseline[scope]);

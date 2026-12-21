@@ -1,5 +1,5 @@
 /**
- * hadron-server#5023 (Billing A3), gate point 3 (gate ruling 5, cor:acl:050:05): a configuration test on the platform's own key
+ * amalit-server#5023 (Billing A3), gate point 3 (gate ruling 5, cor:acl:050:05): a configuration test on the platform's own key
  * with an active organization at zero credit is NOT refused: after A13 that test has no billable account, and work with no
  * billable account is never gated. The helper is still reached once, with no owner, so the check stays uniform.
  */

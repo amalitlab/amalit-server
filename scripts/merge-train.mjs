@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * hadron-server#5901 — the local merge train, scripted. Slice 1 (#5903): the skeleton and `list`. Slice 2 (#5904): `build`.
+ * amalit-server#5901 — the local merge train, scripted. Slice 1 (#5903): the skeleton and `list`. Slice 2 (#5904): `build`.
  *
  * The merge-train operator (role `merge-train-operator`) merges ready PRs into `main` in local batches. This script does
  * the mechanical steps and leaves the operator only the judgement calls: which PRs go in, and whether to push. Slice 4 (#5906) adds guarded `push`; slice 5 (#5907) adds `record`.
@@ -40,7 +40,7 @@
  * - PR comments (preflight receipts): `gh api repos/<repo>/issues/<n>/comments --paginate`.
  * - Tasks carrying the PR: `amalit team task list --ref <PR URL> --ref-kind pull-request` and
  *   `amalit team task list --source <PR URL>` (each `--limit 200 --json`), joined by id. Both are read because a task
- *   created with only `--source` has no pull-request reference (the completion task on hadron-server#5773, AT0.11999.14).
+ *   created with only `--source` has no pull-request reference (the completion task on amalit-server#5773, AT0.11999.14).
  * - The build task: the root among those tasks (its parent is not one of them) with a `pr.frozen` event for this PR
  *   (`amalit team events --task <id> --type pr.frozen --newest --limit 1 --json`; payload `{head, pullRequest}`). The
  *   newest one is the frozen head. A replaced build task is left out (#7048, `buildTaskCandidacy`): a root whose task
@@ -54,7 +54,7 @@
  *   **`pr.ready` is the BUILD ASSIGNEE's ready call** (`recordReadyCall`, src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts,
  *   which only the build task's assignee may call, at the frozen head, once readiness is READY). A coordinator's ready
  *   call is a different act and is not read as one (#5903, Xenophon's CHECKED condition; confirmed on AT0.12170.1,
- *   hadron-server#5860, whose `pr.ready` actor is the build assignee).
+ *   amalit-server#5860, whose `pr.ready` actor is the build assignee).
  * - The completion tasks: the OPEN (PENDING or STARTED) children of the build task that are not seats (a seat carries
  *   `properties["review.slot"]`), from `amalit team task list --parent <build> --limit 200 --json`. No title is read.
  * - The merge task (#5901: "created by the completion manager and assigned to a merge-train-operator"): an OPEN task

@@ -309,7 +309,7 @@ describe('syncGraphFromGithub', () => {
     expect(calls).toContainEqual(['merge', '--ff-only', 'origin/release/v2']);
   });
 
-  it('reads the default branch after a Hadron mirror checks out the write branch', async () => {
+  it('reads the default branch after an Amalit mirror checks out the write branch', async () => {
     mkdirSync(join(mockSources, 'test-org', 'test/repo', '.git'), { recursive: true });
     await db.memory.update({
       where: { id: dbGraphId },
@@ -361,16 +361,16 @@ describe('syncGraphFromGithub', () => {
     await db.memory.update({ where: { id: dbGraphId }, data: { readBranch: 'hadron-qa' } });
     const repoPath = join(mockSources, 'test-org', 'test/repo');
     mkdirSync(join(repoPath, '.git'), { recursive: true });
-    const hadronId = generateId();
+    const amalitId = generateId();
     await db.node.create({
-      data: { id: hadronId, memoryId: dbGraphId, loc: 'hadron-note', name: 'Hadron note' },
+      data: { id: amalitId, memoryId: dbGraphId, loc: 'hadron-note', name: 'Amalit note' },
     });
     const writeOnlyPath = join(repoPath, 'hadron-note');
-    writeNodeFiles(writeOnlyPath, { id: hadronId, name: 'Hadron note' }, 'from Hadron');
+    writeNodeFiles(writeOnlyPath, { id: amalitId, name: 'Amalit note' }, 'from Amalit');
     // Reproduce the persisted state of an earlier wrong-branch sync: the
-    // Hadron-created node was imported from the write branch as repo-owned.
+    // Amalit-created node was imported from the write branch as repo-owned.
     expect((await syncGraphFromGithub(makeGraph({ readBranch: 'hadron-qa' }))).error).toBeUndefined();
-    expect((await db.node.findUniqueOrThrow({ where: { id: hadronId } })).ownerRepo).toBe('test/repo');
+    expect((await db.node.findUniqueOrThrow({ where: { id: amalitId } })).ownerRepo).toBe('test/repo');
 
     rmSync(writeOnlyPath, { recursive: true, force: true });
     writeNodeFiles(join(repoPath, 'main-change'), { name: 'Main change' }, 'from main');
@@ -378,7 +378,7 @@ describe('syncGraphFromGithub', () => {
     const first = await syncGraphFromGithub(makeGraph({ readBranch: null }));
     expect(first.error).toContain('GIT_SYNC_REVIEW_REQUIRED');
     expect(first.error).toContain('hadron-note');
-    expect(await db.node.findUnique({ where: { id: hadronId } })).toMatchObject({ deletedAt: null, ownerRepo: 'test/repo' });
+    expect(await db.node.findUnique({ where: { id: amalitId } })).toMatchObject({ deletedAt: null, ownerRepo: 'test/repo' });
     // The warning aborts the whole sync under cor:int:010:01; no partial
     // upsert may commit beside a held deletion.
     expect(await db.node.findFirst({ where: { memoryId: dbGraphId, loc: 'main-change' } })).toBeNull();
@@ -388,13 +388,13 @@ describe('syncGraphFromGithub', () => {
 
     // A later boot/webhook still cannot prune it without human review.
     expect((await syncGraphFromGithub(makeGraph({ readBranch: null }))).error).toContain('GIT_SYNC_REVIEW_REQUIRED');
-    expect(await db.node.findUnique({ where: { id: hadronId } })).not.toBeNull();
+    expect(await db.node.findUnique({ where: { id: amalitId } })).not.toBeNull();
     expect(await db.node.findFirst({ where: { memoryId: dbGraphId, loc: 'main-change' } })).toBeNull();
 
     // Explicit Read branch is the post-review path for normal repo-wins cleanup.
     await db.memory.update({ where: { id: dbGraphId }, data: { readBranch: 'main' } });
     expect((await syncGraphFromGithub(makeGraph({ readBranch: 'main' }))).error).toBeUndefined();
-    expect(await db.node.findUnique({ where: { id: hadronId } })).toBeNull();
+    expect(await db.node.findUnique({ where: { id: amalitId } })).toBeNull();
     expect(await db.node.findFirst({ where: { memoryId: dbGraphId, loc: 'main-change' } })).not.toBeNull();
     expect((await db.memory.findUniqueOrThrow({ where: { id: dbGraphId } })).readBranchCorrected).toBe(true);
   });

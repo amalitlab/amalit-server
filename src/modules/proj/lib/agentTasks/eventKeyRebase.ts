@@ -7,7 +7,7 @@
  * only `tx_id < pg_snapshot_xmin`) hides those rows until the new cluster catches up. Rows whose key is at or above the
  * new cluster's `xmax` ("H" rows) can never have been written here; rows below it ("L") can.
  *
- * The rebase (contract section A of hadron-server#4111) maps every nonzero key onto `3..K+2` so that, in every App, the
+ * The rebase (contract section A of amalit-server#4111) maps every nonzero key onto `3..K+2` so that, in every App, the
  * serving key `S = (tx_id, created_at, id)` orders the rows exactly as before, and every key sorts below every xid the
  * cluster will ever hand out from now on. Cursors already given out (an event id) resume at exactly the rows after them:
  * none skipped, none replayed. The read path is not touched.

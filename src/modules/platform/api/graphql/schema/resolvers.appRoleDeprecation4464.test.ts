@@ -1,5 +1,5 @@
 /**
- * hadron-server#4464 — App role deprecation, stage 1 (red-first pins).
+ * amalit-server#4464 — App role deprecation, stage 1 (red-first pins).
  *
  * The App's own `role` is removed in stages (Holger's 2026-11-18 ruling,
  * cli#2515 option 2). Stage 1 is server-side only:

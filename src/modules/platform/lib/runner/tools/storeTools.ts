@@ -93,7 +93,7 @@ function resolveMimeType(filename: string, explicit: unknown): string {
   return inferred;
 }
 
-export const hadronStoreFile: RunToolDef = {
+export const amalitStoreFile: RunToolDef = {
   name: 'hadron_store_file',
   description:
     'Store text content as a file in platform object storage and create a reference ' +
@@ -283,4 +283,4 @@ export const hadronStoreFile: RunToolDef = {
   },
 };
 
-export const STORE_TOOLS: readonly RunToolDef[] = [hadronStoreFile];
+export const STORE_TOOLS: readonly RunToolDef[] = [amalitStoreFile];

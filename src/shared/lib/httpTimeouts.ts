@@ -10,7 +10,7 @@
  * below this value too.)
  *
  * Defaults: `keepAliveTimeout` 120 s, `headersTimeout` 125 s. 120 s clears Traefik's 90 s default (Hugo's and Yuri's
- * read of alpha, hadron-server#851: Traefik 3.6.10 there has no timeouts configured, so the defaults apply, backend idle-connection
+ * read of alpha, amalit-server#851: Traefik 3.6.10 there has no timeouts configured, so the defaults apply, backend idle-connection
  * reuse 90 s) with margin; `headersTimeout` must stay above
  * `keepAliveTimeout` (Node's own guidance: otherwise a connection can be cut between requests).
  *

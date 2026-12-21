@@ -45,7 +45,7 @@ ssh root@alpha
 cd /path/to/hadron-server  # not actually on-host; see "From a laptop" below
 ```
 
-Since hadron-server source is not deployed on alpha (Komodo builds
+Since amalit-server source is not deployed on alpha (Komodo builds
 images), the resolve must be run from a developer machine with
 access to prod's Postgres. The trust boundary is the SSH session.
 
@@ -83,7 +83,7 @@ echo "$CHECKSUM"
 
 # 2. On alpha, run the transaction: delete the 39 stale rows and
 #    insert the single baseline row with the correct checksum.
-ssh root@alpha "sudo -u postgres psql -d hadron -c \"
+ssh root@alpha "sudo -u postgres psql -d amalit -c \"
   BEGIN;
   DELETE FROM _prisma_migrations;
   INSERT INTO _prisma_migrations (id, checksum, finished_at, migration_name, applied_steps_count)
@@ -92,7 +92,7 @@ ssh root@alpha "sudo -u postgres psql -d hadron -c \"
 \""
 
 # 3. Verify — _prisma_migrations should have exactly one row.
-ssh root@alpha "sudo -u postgres psql -d hadron -c \"SELECT migration_name, applied_steps_count, finished_at, checksum FROM _prisma_migrations;\""
+ssh root@alpha "sudo -u postgres psql -d amalit -c \"SELECT migration_name, applied_steps_count, finished_at, checksum FROM _prisma_migrations;\""
 ```
 
 After step 3, `prisma migrate deploy` runs from a server container
@@ -118,7 +118,7 @@ alpha covers the `pg_dump` flow.
 
 ```bash
 ssh root@alpha 'TS=$(date -u +%Y-%m-%d-%H%M); \
-  sudo -u postgres pg_dump -Fc -d hadron > /root/backup/hadron-alpha-pre-baseline-${TS}.dump'
+  sudo -u postgres pg_dump -Fc -d amalit > /root/backup/hadron-alpha-pre-baseline-${TS}.dump'
 ```
 
 The backup taken just before the May 2026 baseline reset:

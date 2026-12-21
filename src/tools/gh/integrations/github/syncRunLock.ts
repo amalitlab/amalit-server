@@ -1,7 +1,7 @@
 /**
  * #3571 (ruling 0223, cor:int:010:01): the sync-run lock that tells a running sync from an abandoned SYNCING status.
  *
- * Every git-sync attempt holds `hashtext('hadron:git-sync:' || memoryId)` SHARED, as a session advisory lock on its
+ * Every git-sync attempt holds `hashtext('amalit:git-sync:' || memoryId)` SHARED, as a session advisory lock on its
  * own dedicated connection, from before it stamps SYNCING until after its final OK/ERROR write. Those three writes in
  * syncGraphFromGithub are the only writers of `memories.sync_status`, so every writer that can leave a row SYNCING
  * holds the lock while it does. Shared, so concurrent syncs of one memory do not start waiting on each other.

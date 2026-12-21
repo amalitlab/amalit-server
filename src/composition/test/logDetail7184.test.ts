@@ -1,5 +1,5 @@
 /**
- * hadron-server#7184 — `HADRON_LOG_DETAIL` end to end: with the `db.op` lines on and a logger that throws, the database
+ * amalit-server#7184 — `HADRON_LOG_DETAIL` end to end: with the `db.op` lines on and a logger that throws, the database
  * client still returns every operation's rows (security P3-1, mutant J4: the catch in `writeDbOpLine` removed); and a
  * malformed value refuses boot without echoing it (Blind F8).
  */

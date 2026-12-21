@@ -198,7 +198,7 @@ $clean_db$`;
  *    see a statement the previous test queued and its client has not sent yet.
  *    Bounded and non-fatal: a backend still busy after the bound is left alone,
  *    with its statement logged.
- * 2. Running the transaction again after a deadlock (hadron-server#2727). When
+ * 2. Running the transaction again after a deadlock (amalit-server#2727). When
  *    Postgres makes THIS transaction the victim of the cycle, it is rolled back
  *    and holds nothing, so the other statement gets its locks and finishes; the
  *    wait for quiet then sees it, and the same transaction runs again. Only 40P01
@@ -218,7 +218,7 @@ $clean_db$`;
 export const QUIESCENCE_BOUND_MS = 5_000;
 
 /**
- * hadron-server#2727: how many times cleanDb's TRUNCATE transaction runs at most when Postgres reports a deadlock.
+ * amalit-server#2727: how many times cleanDb's TRUNCATE transaction runs at most when Postgres reports a deadlock.
  * Postgres finds a cycle after `deadlock_timeout` (1 s by default), so the two attempts that may fail add about 2 s
  * to the one quiescence deadline: about 7 s at worst, under the 10 s hook budget.
  */

@@ -44,7 +44,7 @@ const registerWithWorktree = () =>
   M.registerHost({}, {
     input: {
       appRef: f.app.id, label: 'Orca', pollIntervalSeconds: 600, capabilities: ['worker.reset-context'],
-      workers: [{ worker: f.kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }],
+      workers: [{ worker: f.kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }],
     },
   }, f.keyCtx());
 const starts = () => db.hostOperation.findMany({ where: { type: 'worker.start' } });
@@ -216,7 +216,7 @@ describe('the next assignment starts a fresh run (cor:agt:070:08)', () => {
     const [op, ...more] = await starts();
     expect(more).toEqual([]);
     expect(op).toMatchObject({ hostId: 'orca1', workerId: f.kit.id, issuedBy: 'platform', issuedByUserId: null, holdUserId: f.holder.id });
-    expect(op!.args).toEqual({ workerId: f.kit.id, worktree: 'hadron-server/kit', family: 'claude', taskId: next.id });
+    expect(op!.args).toEqual({ workerId: f.kit.id, worktree: 'amalit-server/kit', family: 'claude', taskId: next.id });
   });
 
   it('a queued task matched to Kit after its session ended starts it too, naming that task', async () => {
@@ -226,7 +226,7 @@ describe('the next assignment starts a fresh run (cor:agt:070:08)', () => {
     await db.agentTask.update({ where: { id: next.id }, data: { status: 'pending' } });
     await taskMatcherTick(db, new Date());
     expect((await db.agentTask.findUniqueOrThrow({ where: { id: next.id } })).assigneeWorkerId).toBe(f.kit.id);
-    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'hadron-server/kit', family: 'claude', taskId: next.id }]);
+    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'amalit-server/kit', family: 'claude', taskId: next.id }]);
   });
 
   it('an unheld worker is not started', async () => {
@@ -246,7 +246,7 @@ describe('the next assignment starts a fresh run (cor:agt:070:08)', () => {
     // Lifted: the task assigned during the pause starts Kit, once, naming that task.
     await M.setTeamPause({}, { appRef: f.app.id, paused: false }, ctx(f.manager.id));
     expect((await starts()).map((o) => [o.issuedBy, o.args])).toEqual([
-      ['platform', { workerId: f.kit.id, worktree: 'hadron-server/kit', family: 'claude', taskId: next.id }],
+      ['platform', { workerId: f.kit.id, worktree: 'amalit-server/kit', family: 'claude', taskId: next.id }],
     ]);
     // A second pause and lift issues nothing more: that start is still in flight.
     await M.setTeamPause({}, { appRef: f.app.id, paused: true }, ctx(f.manager.id));
@@ -284,7 +284,7 @@ describe('the next assignment starts a fresh run (cor:agt:070:08)', () => {
       M.registerHost({}, {
         input: {
           appRef: f.app.id, label: 'Orca', pollIntervalSeconds: 600, capabilities: ['worker.reset-context'],
-          workers: [{ worker: f.kit.id, family: 'codex', worktrees: ['hadron-server/kit'] }],
+          workers: [{ worker: f.kit.id, family: 'codex', worktrees: ['amalit-server/kit'] }],
         },
       }, f.keyCtx());
     await M.setTeamPause({}, { appRef: f.app.id, paused: true }, ctx(f.manager.id));
@@ -306,7 +306,7 @@ describe('the next assignment starts a fresh run (cor:agt:070:08)', () => {
     await M.reassignAgentTask({}, { taskRef: matched.id, assignee: { worker: f.kit.id } }, ctx(f.manager.id));
     expect(await starts()).toEqual([]);
     await M.setTeamPause({}, { appRef: f.app.id, paused: false }, ctx(f.manager.id));
-    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'hadron-server/kit', family: 'codex', taskId: matched.id }]);
+    expect((await starts()).map((o) => o.args)).toEqual([{ workerId: f.kit.id, worktree: 'amalit-server/kit', family: 'codex', taskId: matched.id }]);
   });
 
   it('D3: a process that died mid-task is never restarted by a second worker.start: the session is open, so no assignment or matcher pass issues one', async () => {

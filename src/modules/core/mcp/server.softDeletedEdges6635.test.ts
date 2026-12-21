@@ -1,5 +1,5 @@
 /**
- * hadron-server#6635 (cor:dmo:010:04): the MCP node reads print, and a move counts, no edge whose own row is soft-deleted.
+ * amalit-server#6635 (cor:dmo:010:04): the MCP node reads print, and a move counts, no edge whose own row is soft-deleted.
  */
 import { beforeEach, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';

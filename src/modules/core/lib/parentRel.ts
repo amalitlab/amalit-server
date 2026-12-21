@@ -6,7 +6,7 @@
 // path segments).
 //
 // Aligned with the URN-composition contract documented in the latest
-// comment on issue #99 / Hadron `dev:conventions:urn-format`:
+// comment on issue #99 / Amalit `dev:conventions:urn-format`:
 //   - canonical and bare forms accepted
 //   - wrong-type prefixes rejected (silent coercion is a security risk)
 //   - empty-after-trim rejected when the param is present (callers must

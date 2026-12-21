@@ -40,7 +40,7 @@ export const isFixturePath = (rel: string): boolean =>
 
 function nameOf(node: ts.Node): string | null {
   if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.name) return node.name.getText();
-  // `export const hadronCreateNode: RunToolDef = { execute: async … }`: the object names its methods.
+  // `export const amalitCreateNode: RunToolDef = { execute: async … }`: the object names its methods.
   if (ts.isObjectLiteralExpression(node) && ts.isVariableDeclaration(node.parent)) return node.parent.name.getText();
   if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
     if (ts.isFunctionExpression(node) && node.name) return node.name.getText();
@@ -57,7 +57,7 @@ function nameOf(node: ts.Node): string | null {
   return null;
 }
 
-/** The two nearest named enclosing functions, outer first (`hadronCreateNode.execute`), so a generic name is qualified. */
+/** The two nearest named enclosing functions, outer first (`amalitCreateNode.execute`), so a generic name is qualified. */
 function enclosingFn(node: ts.Node): string {
   const names: string[] = [];
   for (let n: ts.Node | undefined = node.parent; n && names.length < 2; n = n.parent) {

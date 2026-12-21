@@ -1,5 +1,5 @@
 /**
- * hadron-server#5023 (Billing A3): `importNode(taskRef:)` mints its run inside the import's own transaction. A launch refused
+ * amalit-server#5023 (Billing A3): `importNode(taskRef:)` mints its run inside the import's own transaction. A launch refused
  * for want of credit refuses the import and writes no node (the composed transaction rolls back, as it does for QUOTA_EXCEEDED),
  * and the gate writes nothing inside that transaction (gate ruling 8a).
  */

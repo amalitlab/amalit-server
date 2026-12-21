@@ -1,5 +1,5 @@
 /**
- * hadron-server#5675 item 3 (ruling (a), Bruce, issue comment 7292851754; spec FIT, Vera, comment 7292940893): a unit of usage,
+ * amalit-server#5675 item 3 (ruling (a), Bruce, issue comment 7292851754; spec FIT, Vera, comment 7292940893): a unit of usage,
  * its debit and its run's cost increment commit together, so a cost correction (#5024,
  * hrn:node:hadronmemory.com:specs:cor:dmo:170:06) sees the unit and its debit, or neither.
  *

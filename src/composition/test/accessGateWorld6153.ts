@@ -175,7 +175,7 @@ export async function seedWorld(): Promise<void> {
   await memory('pv:free:o1', { class: 'private', userId: users['o1-contrib'], ...O1 });
   await memory('pv:in-app1', { class: 'private', userId: users['o1-contrib'], appId: app1.appId, userMemoryOfAgentId: agentA.id, ...O1 });
   await db.memoryShare.create({ data: { memoryId: memories['p:in-app1']!.id, granteeId: users['o1-reader'], grantorId: users['o1-contrib'], role: 'writer' } });
-  // A `reader` share beside the `writer` one (hadron-server#6153 follow-up, gate-pin mutant gp-08): the same grantee
+  // A `reader` share beside the `writer` one (amalit-server#6153 follow-up, gate-pin mutant gp-08): the same grantee
   // reads this memory and may not write it, so the table tells the share's two roles apart (granteeShareAccess'
   // `requireWrite` check). A memory of its own, so no cell of the memories above changes.
   await memory('p:free:o1:reader-share', { class: 'personal', userId: users['o1-contrib'], ...O1 });
@@ -214,7 +214,7 @@ export async function seedWorld(): Promise<void> {
   await grant(users['o2-contrib']!, { memory: memories['k:o2:branch']!.id, branch: 'b' });
   await grant(users['o1-owner']!, { memory: o1.id });
 
-  // ── The callers with no user (hadron-server#6153 S5, the pins before their rules move into the register) ──
+  // ── The callers with no user (amalit-server#6153 S5, the pins before their rules move into the register) ──
   // memory.write grants held by app1 (#5404), which only a write naming its DESTINATION asks (the columns mWd, mWo, gWd): one
   // under the loc prefix `w` on app1's team space (signed by o1-owner, who manages it), and one whole-memory on o1-contrib's
   // private memory made in app1 (signed by its owner, who lifts #1719 R5a for it). No column above names a destination.
@@ -231,7 +231,7 @@ export async function seedWorld(): Promise<void> {
     data: { id: generateId(), appId: app1.appId, agentId: agentA.id, userId: users['o1-reader'], memoryId: memories['app:session:app1:other']!.id },
   });
 
-  // ── The App fold's installs (hadron-server#6153 S4, the pins before the fold moves to `platform`) ──
+  // ── The App fold's installs (amalit-server#6153 S4, the pins before the fold moves to `platform`) ──
   // New Agents, Apps and people only, each with its own system memory, so no cell of a memory or caller above changes:
   // - app-x (O1) installs three Agents in this order: agent-x of O2 (a cross-organization install, licensed by an
   //   AgentOrgGrant of O1), agent-z of O1 (a second installed Agent, same organization), agent-y of O2 (a third, cross-
@@ -272,7 +272,7 @@ export async function seedWorld(): Promise<void> {
   for (const name of ['po-member-in', 'po-member-out']) {
     await db.appMember.create({ data: { appId: poApp.appId, userId: users[name]!, role: 'member' } });
   }
-  // hadron-server#6153 S5: po-owner's own personal memories, which the key of po-app (a person's App) reads by the personal
+  // amalit-server#6153 S5: po-owner's own personal memories, which the key of po-app (a person's App) reads by the personal
   // App key rule (#5424, personalAppKeyReadIds): a free-standing one and one made in po-app under its Agent (both read), and
   // one under agent-z, an Agent po-app does not install (not read).
   const PO = { ownerUserId: users['po-owner'], urnRoot: 'gp-po' };
@@ -280,7 +280,7 @@ export async function seedWorld(): Promise<void> {
   await memory('p:po:in-po-app', { class: 'personal', userId: users['po-owner'], appId: poApp.appId, userMemoryOfAgentId: agentPo.id, ...PO });
   await memory('p:po:agent-z', { class: 'personal', userId: users['po-owner'], userMemoryOfAgentId: agentZ.id, ...PO });
 
-  // ── A `system` row of a soft-deleted Agent (hadron-server#6153 S6, the pins before the system record's rule moves into
+  // ── A `system` row of a soft-deleted Agent (amalit-server#6153 S6, the pins before the system record's rule moves into
   // the register) ──
   // agent-del (O1) is deleted and nothing installs it; its own system memory is live. The record gate of a `system` row
   // asks who opens it (`systemMemoryReadGrants`): a deleted Agent's definition is opened by nobody, the platform

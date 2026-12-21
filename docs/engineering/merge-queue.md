@@ -1,4 +1,4 @@
-# Merge queue (hadron-server, #4819)
+# Merge queue (amalit-server, #4819)
 
 Moved out of `AGENTS.md`; the short form stays there.
 

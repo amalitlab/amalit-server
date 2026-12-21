@@ -1,5 +1,5 @@
 /**
- * hadron-server#7048: a superseded or cancelled build task no longer holds its pull request as BUILD_TASK_AMBIGUOUS.
+ * amalit-server#7048: a superseded or cancelled build task no longer holds its pull request as BUILD_TASK_AMBIGUOUS.
  *
  * Seen on #6860 (AT0.14739 FINISHED `superseded` beside its replacement AT0.14836.1) and #6665 (the CANCELLED AT0.13353.3
  * beside AT0.13353.4). A finished or cancelled task refuses edits (TASK_ENDED), so the old task's pull-request reference

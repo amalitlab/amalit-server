@@ -1,6 +1,6 @@
 /**
  * Client for the malware-scan capability tool (hadrontool-scan). Mirrors
- * smsClient.ts / webSearchClient.ts: hadron-server stays the front door —
+ * smsClient.ts / webSearchClient.ts: amalit-server stays the front door —
  * authorization and the upload-verification pipeline have already run
  * before anything here is called — and this module only ships an
  * already-authorized scan request to the internal tool, which streams the

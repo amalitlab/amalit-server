@@ -1,5 +1,5 @@
 /**
- * hadron-server#5903 (slice 1 of #5901): `merge-train list`, the merge task and its priority, the train plan.
+ * amalit-server#5903 (slice 1 of #5901): `merge-train list`, the merge task and its priority, the train plan.
  *
  * Holger's rulings of 2026-12-02 (#5901 comment 7341481885) removed the merge-time markers: a task asks for a result,
  * not how to merge it. What `list` reads instead: the PR, the build task's frozen head, its seats and the build
@@ -7,8 +7,8 @@
  * its `properties.priority`, and for a migration PR Hugo's preflight receipt at the head.
  *
  * Every test drives the script through its injectable runner with fake `gh` and `amalit` output shaped like the live
- * output it was confirmed against on 2026-12-02 (hadron-server#5860 and its build task AT0.12170.1; task JSON from
- * AT46.1.8; Hugo's receipt on hadron-server#5833). Each HELD reason has a named test below; removing its check turns that
+ * output it was confirmed against on 2026-12-02 (amalit-server#5860 and its build task AT0.12170.1; task JSON from
+ * AT46.1.8; Hugo's receipt on amalit-server#5833). Each HELD reason has a named test below; removing its check turns that
  * test red (the mutant list is in the PR).
  */
 import { createHash } from 'node:crypto';
@@ -73,9 +73,9 @@ interface World {
 }
 
 function buildTask(over: Partial<Task> = {}): Task {
-  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build hadron-server#5999', assignee: { name: 'Braxton' }, via: 'ref', createdAt: '2026-12-02T08:00:00.000Z', properties: {}, ...over };
+  return { id: BUILD, handle: 'AT0.1', parentTaskId: '01a2327670000000000000000000parent', status: 'STARTED', title: 'Build amalit-server#5999', assignee: { name: 'Braxton' }, via: 'ref', createdAt: '2026-12-02T08:00:00.000Z', properties: {}, ...over };
 }
-/** Live shape (AT0.11999.14, hadron-server#5773): the PR is the completion task's source, with no pull-request reference. */
+/** Live shape (AT0.11999.14, amalit-server#5773): the PR is the completion task's source, with no pull-request reference. */
 function completionTask(over: Partial<Task> = {}): Task {
   return { id: COMPLETION, handle: 'AT0.1.9', parentTaskId: BUILD, status: 'STARTED', title: 'Deliver #5999', assignee: { id: 'w-zora', name: 'Zora' }, via: 'source', createdAt: '2026-12-02T09:00:00.000Z', properties: {}, ...over };
 }
@@ -125,7 +125,7 @@ function runnerFor(w: World) {
       if (content && w.bigFile) return ok(JSON.stringify({ encoding: 'none', content: '' }));
       if (content && content[2] === w.pr.head && w.sql[content[1]] !== undefined) return ok(JSON.stringify({ encoding: 'base64', content: Buffer.from(w.sql[content[1]]).toString('base64').replace(/(.{60})/g, '$1\n') }));
       const compare = /^repos\/[^/]+\/[^/]+\/compare\/main\.\.\.([0-9a-f]{40})$/.exec(path);
-      // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on hadron-server#5833)
+      // as gh prints it: a --jq that yields a bare string prints it raw, unquoted (live on amalit-server#5833)
       if (compare && w.onMain[compare[1]] !== undefined) {
         if (!args[3].startsWith('{status')) return ok(w.onMain[compare[1]]);
         const date = w.mainDates && compare[1] in w.mainDates ? w.mainDates[compare[1]] : '2026-11-01T00:00:00Z';
@@ -163,8 +163,8 @@ function listOne(w: World, operator: string | null = 'Xan') {
 }
 const codes = (row: { reasons: { code: string }[] }) => row.reasons.map((r) => r.code);
 
-/** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on hadron-server#5833. */
-const receipt = (sha: string, { verdict = 'PASS', pr = `hadron-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}`, main = MAIN_SHA as string | null } = {}) => [
+/** Hugo's receipt, in the runbook's format (ops:alpha:prod-preflight-receipts §5), as posted on amalit-server#5833. */
+const receipt = (sha: string, { verdict = 'PASS', pr = `amalit-server#${N}`, hashes = `${DIR} sha256 ${SQL_HASH}`, main = MAIN_SHA as string | null } = {}) => [
   `**PROD PREFLIGHT RECEIPT — ${verdict}**`,
   `PR: ${pr} at ${sha}`,
   ...(main === null ? [] : [`Main: ${main}`]),
@@ -297,7 +297,7 @@ describe('#5903 merge-train list: each HELD reason', () => {
   });
 
   it("NO_READY_CALL: pr.ready is the BUILD ASSIGNEE's recordReadyCall; one at another head does not count", () => {
-    // Confirmed live on AT0.12170.1 (hadron-server#5860, 2026-12-02): the event type is `pr.ready`, its payload is
+    // Confirmed live on AT0.12170.1 (amalit-server#5860, 2026-12-02): the event type is `pr.ready`, its payload is
     // {head}, and its actor is the build task's assignee, because only that assignee may call recordReadyCall
     // (src/modules/proj/api/graphql/schema/resolvers.prProtocol.ts). A coordinator's ready call is a different act and is NOT read here.
     const w = eligibleWorld(); w.readyHeads = [OLD];
@@ -612,7 +612,7 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
 
   it('only this PR\'s member receipts are looked up, and one that cannot be looked up holds only itself', () => {
     const OTHER = 'ffffeeeeddddccccbbbbaaaa9999888877776666';
-    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'hadron-server#1', main: OTHER }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { main: OTHER }), assoc: 'NONE' })]) {
+    for (const c of [hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { pr: 'amalit-server#1', main: OTHER }) }), hugo({ id: RECEIPT_ID + 1, body: receipt(OTHER, { main: OTHER }), assoc: 'NONE' })]) {
       const { row, calls } = listOne(migrationWorld(hugo(), c));
       expect(codes(row)).toEqual([]);
       expect(calls.some((x) => x.join(' ').includes(OTHER))).toBe(false);
@@ -624,13 +624,13 @@ describe('#5903 a migration PR\'s preflight receipt is bound to its migrations, 
 
   it('PREFLIGHT_NO_RECEIPT (receipt for another PR): another PR, another repo, a FAIL, a non-member\'s, a quote, an abbreviated SHA', () => {
     for (const c of [
-      hugo({ body: receipt(RECEIPT_SHA, { pr: 'hadron-server#1' }) }),
+      hugo({ body: receipt(RECEIPT_SHA, { pr: 'amalit-server#1' }) }),
       hugo({ body: receipt(RECEIPT_SHA, { pr: `hadron-cli#${N}` }) }),
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'FAIL' }) }),
       hugo({ assoc: 'NONE' }),
-      hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: hadron-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
+      hugo({ body: `Quoting it:\n> PROD PREFLIGHT RECEIPT — PASS\n> PR: amalit-server#${N} at ${RECEIPT_SHA}\n> ${DIR} sha256 ${SQL_HASH}` }),
       hugo({ body: receipt(RECEIPT_SHA.slice(0, 8)) }),
-      hugo({ body: `Preflight request at ${HEAD}\nPR: hadron-server#${N} at ${HEAD}` }),
+      hugo({ body: `Preflight request at ${HEAD}\nPR: amalit-server#${N} at ${HEAD}` }),
       // the header is exactly PASS (security P3-1)
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS / FAIL' }) }),
       hugo({ body: receipt(RECEIPT_SHA, { verdict: 'PASS-WITH-WARNINGS' }) }),

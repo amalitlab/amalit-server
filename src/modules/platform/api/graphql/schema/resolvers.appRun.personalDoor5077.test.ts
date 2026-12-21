@@ -1,5 +1,5 @@
 /**
- * hadron-server#5077 (Billing F3a, second PR F3a-2): the manual-run door, reading and cancelling a run of an App a person
+ * amalit-server#5077 (Billing F3a, second PR F3a-2): the manual-run door, reading and cancelling a run of an App a person
  * owns, the SDL and MCP. F3a-1 (#5420) built the data, the owner value on the run path and an interim fail-closed refusal
  * of every read and cancel of a person's run; this file pins the ruled "Who" table that replaces it (cor:dmo:050:12):
  *

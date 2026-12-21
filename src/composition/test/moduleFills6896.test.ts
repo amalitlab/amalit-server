@@ -1,5 +1,5 @@
 /**
- * hadron-server#6896 (slice 32; Q1 as Braxton answered it, issue comment 7889626765): `core` fills its own slots from
+ * amalit-server#6896 (slice 32; Q1 as Braxton answered it, issue comment 7889626765): `core` fills its own slots from
  * its `fill.ts`, which its manifest re-exports and `hooks.ts` lists in `moduleFills`.
  *
  * - The list and the manifests stay in step: every manifest with a `fill` is in `moduleFills` under its name, with

@@ -66,7 +66,7 @@ export function mountCeremonyClientPages(app: Express, opts: { windowHours: numb
       : `<p>Confirm who you are in this browser. The confirmation lasts 10 minutes.</p>\n${signInForms(next)}`;
     send(res, 'Add a passkey', `<main data-page="register" data-next="${next}" data-rp-id="${passkeyRpId()}">
 <h1>Add a passkey</h1>
-<p>A passkey lets you sign Hadron changes with your fingerprint, face or device PIN. Your first passkey goes through a
+<p>A passkey lets you sign Amalit changes with your fingerprint, face or device PIN. Your first passkey goes through a
 <strong>cooling-off window of ${opts.windowHours} hours</strong>: anything it signs stays pending until the window ends, and we email you a link to remove it if you didn't add it.</p>
 <h2>Your first passkey</h2>
 <h3>1. Confirm who you are</h3>
@@ -117,7 +117,7 @@ cooling-off window, whose pending signatures then never count. <strong>Removing 
 <p><button id="revoke-passkey">Use another of my passkeys</button></p>
 <p>Or confirm with the identity provider linked to your account:</p>
 ${viaProvider}
-<p class="hint">Lost every passkey and have no linked GitHub, Google or Apple account? Contact Hadron support.</p>
+<p class="hint">Lost every passkey and have no linked GitHub, Google or Apple account? Contact Amalit support.</p>
 <p id="status-revoke" role="status" aria-live="polite"></p>
 <h2>2. Choose the passkey to remove</h2>
 <div id="passkey-list" tabindex="-1" aria-live="polite"></div>
@@ -174,7 +174,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       var box = $('account-check'); var a = $('account');
       // #3700 R3: the check sits directly under the button that opened it.
       if (opener && opener.parentNode && opener.nextSibling !== box) opener.parentNode.insertBefore(box, opener.nextSibling);
-      a.textContent = 'You are adding a passkey to the Hadron account @' + handle + '. Continue only if that is your account.';
+      a.textContent = 'You are adding a passkey to the Amalit account @' + handle + '. Continue only if that is your account.';
       box.hidden = false; a.focus();
       $('confirm-account').onclick = function () { box.hidden = true; resolve(); };
       $('stop-account').onclick = function () {
@@ -351,7 +351,7 @@ const CEREMONY_SCRIPT = String.raw`'use strict';
       // Uma P2-4: the case this preview exists to catch.
       n.onclick = function () {
         b.hidden = true; n.hidden = true;
-        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact Hadron support if you need help.');
+        say('status-window', 'Nothing was changed. Remove that passkey now: use the "Remove this passkey" link in the email we sent when it was added (no sign-in needed), or sign in and remove it from the passkeys in your account. Contact Amalit support if you need help.');
       };
       b.onclick = function () {
         b.hidden = true; $('not-mine-window').hidden = true;

@@ -1,5 +1,5 @@
 /**
- * hadron-server#3951 — retrieval inside the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
+ * amalit-server#3951 — retrieval inside the server-owned chat turn (hrn:node:hadronmemory.com:specs:cor:cht:020:01,
  * "Retrieval from memories"; the item's retrieval mark, hrn:node:hadronmemory.com:specs:cor:dmo:050:09).
  *
  * Every model call goes to a fake provider (the #1418 `chatTurnDeps` seam): no real provider, no production data.

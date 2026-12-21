@@ -2,7 +2,7 @@
  * #1329 — Xan's ruling 6661007376: on MCP, READABLE only where MCP loads the task.
  * Every principal shape against every memory shape, after Rico's residual matrix
  * (17 of 126 cells told READABLE while `hadron_get_node` refused). GraphQL keeps
- * its gate, so those cells are the declared surface difference (hadron-server#3519); #5669
+ * its gate, so those cells are the declared surface difference (amalit-server#3519); #5669
  * aligned four direct-owner reads, leaving the 13 named in the last assertion.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

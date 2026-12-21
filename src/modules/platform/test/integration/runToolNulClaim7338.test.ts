@@ -7,7 +7,7 @@ import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
-import { hadronCreateNode, hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitCreateNode, amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 import type { RunToolContext } from '../../lib/runner/tools/types.js';
 
 const NUL_TASK = 'author\u0000task';
@@ -44,29 +44,29 @@ const node = (loc: string) => db.node.findUnique({ where: { loc_memoryId: { loc,
 describe('#7338 a NUL byte in a run tool claim', () => {
   // A claim on an ungoverned node is otherwise ignored, so before #7338 these two writes went through.
   it('create refuses it and writes no node', async () => {
-    await expect(hadronCreateNode.execute(run, { urn: urn('new'), name: 'new', authoredWith: { task: NUL_TASK, revision: 1 } }))
+    await expect(amalitCreateNode.execute(run, { urn: urn('new'), name: 'new', authoredWith: { task: NUL_TASK, revision: 1 } }))
       .rejects.toMatchObject(REFUSAL);
     expect(await node('new')).toBeNull();
   });
 
   it('update refuses it and changes nothing', async () => {
-    await expect(hadronUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: NUL_TASK, revision: 1 } }))
+    await expect(amalitUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: NUL_TASK, revision: 1 } }))
       .rejects.toMatchObject(REFUSAL);
     expect(await node('free')).toMatchObject({ content: 'body' });
   });
 
   it('refuses it on a governed node, and with no revision, as malformed input rather than an attestation answer', async () => {
-    await expect(hadronUpdateNode.execute(run, { urn: urn('governed'), content: 'changed', authoredWith: { task: NUL_TASK, revision: 1 } }))
+    await expect(amalitUpdateNode.execute(run, { urn: urn('governed'), content: 'changed', authoredWith: { task: NUL_TASK, revision: 1 } }))
       .rejects.toMatchObject(REFUSAL);
-    await expect(hadronUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: NUL_TASK } }))
+    await expect(amalitUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: NUL_TASK } }))
       .rejects.toMatchObject(REFUSAL);
     expect(await node('governed')).toMatchObject({ content: 'body' });
     expect(await node('free')).toMatchObject({ content: 'body' });
   });
 
   it('adds no other claim rule: a run tool write still records no task-used claim', async () => {
-    await hadronUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: 'none', revision: 1 } });
-    await hadronUpdateNode.execute(run, { urn: urn('governed'), content: 'changed', authoredWith: { task: taskId, revision: 1 } });
+    await amalitUpdateNode.execute(run, { urn: urn('free'), content: 'changed', authoredWith: { task: 'none', revision: 1 } });
+    await amalitUpdateNode.execute(run, { urn: urn('governed'), content: 'changed', authoredWith: { task: taskId, revision: 1 } });
     expect(await node('free')).toMatchObject({ content: 'changed', updatedUsing: null, updatedUsingReason: null });
     expect(await node('governed')).toMatchObject({ content: 'changed', authoredByTask: taskId, updatedUsing: null });
   });

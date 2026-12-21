@@ -1,7 +1,7 @@
 # Exemptions for the no-agent-specific-code CI grep gate
 # (Constitution Invariant #14, added in 008-agent-installation).
 #
-# Each line is a path relative to the hadron-server repo root. The CI
+# Each line is a path relative to the amalit-server repo root. The CI
 # job grep-excludes these paths when searching for hardcoded agent
 # names. Add a path here only when the file *deliberately* names an
 # agent (test fixtures, migration scripts that document historical

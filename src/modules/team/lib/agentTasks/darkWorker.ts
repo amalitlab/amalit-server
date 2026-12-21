@@ -27,7 +27,7 @@
  * so a worker in one long turn ages its wake past the window while working; "doesn't respond" reads as "shows no
  * activity". The OVERDUE trigger is not touched. ACCEPTED LIMIT: a worker that stays continuously active while its
  * deliverer never types its wake is not alarmed by this trigger; that is a stuck delivery (cor:agt:050:26, not built,
- * hadron-server#2021), which this alarm does not claim to cover.
+ * amalit-server#2021), which this alarm does not claim to cover.
  */
 
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';

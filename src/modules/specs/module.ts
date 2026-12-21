@@ -1,5 +1,5 @@
 /**
- * specs' manifest (hadron-server#6896, slice 32 of #6864; decisions D7 and D10): what specs contributes to a server.
+ * specs' manifest (amalit-server#6896, slice 32 of #6864; decisions D7 and D10): what specs contributes to a server.
  * D10 makes specs the pilot from above, so the composition reaches it only through this file, read from its list of
  * modules (src/composition/modules.ts); `src/composition/test/specsThroughManifest6896.test.ts` holds that.
  *

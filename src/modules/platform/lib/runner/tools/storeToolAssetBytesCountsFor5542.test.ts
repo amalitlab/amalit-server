@@ -26,7 +26,7 @@ import { runContext } from '../../../jobs/appRunDeps.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../../auth/lib/ownerLimits/defaults.js';
 import { OWNER_LIMIT_KEYS } from '../../../../auth/lib/ownerLimits/keys.js';
 import type { OwnerRef } from '../../../../auth/lib/owner.js';
-import { hadronStoreFile } from '../../../../../composition/lib/runner/tools/index.js';
+import { amalitStoreFile } from '../../../../../composition/lib/runner/tools/index.js';
 import type { AppRun } from '../../../../../generated/prisma/index.js';
 import type { RunToolContext } from './types.js';
 import { testRunAgentId } from '../../../test/runAgent.js';
@@ -59,7 +59,7 @@ async function mintRun(): Promise<AppRun> {
 }
 const toolCtx = (run: AppRun): RunToolContext => ({ log: vi.fn(), db, run, principal: runContext(db, run) });
 const store = async (memoryUrn: string, loc: string, bytes: number) =>
-  hadronStoreFile.execute(toolCtx(await mintRun()), { urn: `${memoryUrn}:files:${loc}`, filename: `${loc}.txt`, content: 'x'.repeat(bytes) }) as Promise<Record<string, any>>;
+  amalitStoreFile.execute(toolCtx(await mintRun()), { urn: `${memoryUrn}:files:${loc}`, filename: `${loc}.txt`, content: 'x'.repeat(bytes) }) as Promise<Record<string, any>>;
 
 beforeEach(async () => {
   vi.clearAllMocks();

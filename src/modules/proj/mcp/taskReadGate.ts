@@ -3,7 +3,7 @@
  * that `hadron_get_node` loads the task, so MCP asks the gate that tool applies,
  * on the write's own transaction. GraphQL's gate is not this one: for user-backed
  * principals (holdings, shared personal memories, App-scoped own memories) the two
- * disagree (hadron-server#3519), and that memory is then concealed here, as a task
+ * disagree (amalit-server#3519), and that memory is then concealed here, as a task
  * that does not exist would be. A database fault propagates: it never reads as
  * unreadable. Xan's ruling on #1329, 6661007376.
  */

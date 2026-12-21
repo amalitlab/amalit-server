@@ -1,7 +1,7 @@
 import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.js';
 
 /**
- * Server-identity / deployment-info surface — answers "which hadron-server
+ * Server-identity / deployment-info surface — answers "which amalit-server
  * am I talking to?".
  *
  * Extracted into its own dependency-free module so both the MCP server
@@ -11,7 +11,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  */
 
 /**
- * Hadron MCP server version — single source of truth for the MCP-
+ * Amalit MCP server version — single source of truth for the MCP-
  * protocol-level server identity. Used both as the `version` field in
  * the McpServer constructor (the MCP initialize response's server
  * identity) and in the deployment-info diagnostics surface
@@ -27,7 +27,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
  * repo's release identity (deploy / npm-publish cadence), and the two
  * may legitimately diverge. The MCP-protocol-level identity is its
  * own contract: callers care about "what tools and shapes does this
- * server expose?", not "what release of the hadron-server repo am I
+ * server expose?", not "what release of the amalit-server repo am I
  * talking to?"
  */
 // 0.8.0: headless multi-node runs surface complete — AppRun.data/hops/spawn
@@ -727,14 +727,14 @@ export const MCP_SURFACE_CAPABILITIES = [
 ] as const;
 
 /**
- * Diagnostics surface — answers "which hadron-server am I talking to?"
+ * Diagnostics surface — answers "which amalit-server am I talking to?"
  * from the agent side. Agents can call hadron_server_info (this exact object,
  * formatted) to see the bound deployment URL + version;
  * hadron_set_active_memory's success message also includes it inline.
  *
  * Motivated by #187 / #190 (dual-MCP-namespace divergence): when
  * `mcp__hadron__*` and `mcp__claude_ai_Hadron__*` are bound to different
- * hadron-server instances backed by different databases, agents had no
+ * amalit-server instances backed by different databases, agents had no
  * server-side way to notice they'd reached the wrong one. Exposing the
  * BASE_URL lets a transcript reader (or the agent itself, on the next
  * call) see the mismatch directly.

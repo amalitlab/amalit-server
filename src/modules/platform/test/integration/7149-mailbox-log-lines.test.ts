@@ -1,5 +1,5 @@
 /**
- * hadron-server#7149 — the mailbox log lines name the connection, the provider and the event, never the mailbox
+ * amalit-server#7149 — the mailbox log lines name the connection, the provider and the event, never the mailbox
  * address or an e-mail's subject. Three lines, each written through the pino logger (src/shared/lib/log/):
  *
  *   - email-events: `email_event.dispatched`, written for each event a provider tool posts (emailEvents.ts);

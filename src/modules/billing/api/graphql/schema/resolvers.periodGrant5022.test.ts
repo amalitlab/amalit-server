@@ -1,5 +1,5 @@
 /**
- * hadron-server#5022 (Billing A9): `creditBalance` ensures the month's default grant for the owner it was asked about
+ * amalit-server#5022 (Billing A9): `creditBalance` ensures the month's default grant for the owner it was asked about
  * (hrn:node:hadronmemory.com:specs:cor:dmo:170:12), after its gate, never for an impersonated session (S4), and a failure to
  * write it never fails the read (cor:dmo:170:09).
  *

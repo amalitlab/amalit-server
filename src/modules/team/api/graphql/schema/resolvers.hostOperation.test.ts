@@ -77,7 +77,7 @@ const create = (c: Context, extra: Record<string, unknown> = {}) =>
   M.issueHostOperation({}, {
     input: {
       appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worktree.create',
-      args: { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit/1709-x', label: 'kit-1709' },
+      args: { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit/1709-x', label: 'kit-1709' },
       ...extra,
     },
   }, c);
@@ -144,8 +144,8 @@ describe('the host:operate scope is granted for one host (cor:agt:070:04)', () =
 
 describe('registerHost: the host identity comes from the key (cor:agt:070:01, :04)', () => {
   it('registers the key\'s host with its workers, families and worktrees, and records the use', async () => {
-    const r = await register(orca1, [{ worker: 'Kit', family: 'Claude', worktrees: ['hadron-server/kit', 'hadron-cli/kit'] }]);
-    expect(r).toMatchObject({ hostId: 'orca1', label: 'Orca', live: true, workers: [{ workerId: kit.id, family: 'claude', worktrees: ['hadron-server/kit', 'hadron-cli/kit'] }] });
+    const r = await register(orca1, [{ worker: 'Kit', family: 'Claude', worktrees: ['amalit-server/kit', 'hadron-cli/kit'] }]);
+    expect(r).toMatchObject({ hostId: 'orca1', label: 'Orca', live: true, workers: [{ workerId: kit.id, family: 'claude', worktrees: ['amalit-server/kit', 'hadron-cli/kit'] }] });
     const uses = await db.hostKeyUse.findMany({ where: { appKeyId: orca1.id } });
     expect(uses.map((u) => [u.action, u.hostId, u.count])).toEqual([['register', 'orca1', 1]]);
     expect(await db.agentTeamEvent.count({ where: { type: 'host.registered', appId: app.id } })).toBe(1);
@@ -187,7 +187,7 @@ describe('registerHost: the host identity comes from the key (cor:agt:070:01, :0
 
 describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (cor:agt:070:05)', () => {
   beforeEach(async () => {
-    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }]);
+    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }]);
   });
 
   it.each(['__proto__', 'toString'])('#5752 refuses the own inherited-name argument %s before access and writes nothing', async (key) => {
@@ -239,7 +239,7 @@ describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (co
   it('S2 (070:05): Kit\'s holder, the worker Kit reports to and whoever manages the App create a worktree', async () => {
     const byHolder = await create(ctx(holder.id));
     expect(byHolder).toMatchObject({ status: 'issued', issuedBy: 'user', issuedByUserId: holder.id, hostId: 'orca1', workerId: kit.id });
-    expect(byHolder.args).toEqual({ workerId: kit.id, repo: 'hadron-server', baseBranch: 'main', branchName: 'kit/1709-x', label: 'kit-1709' });
+    expect(byHolder.args).toEqual({ workerId: kit.id, repo: 'amalit-server', baseBranch: 'main', branchName: 'kit/1709-x', label: 'kit-1709' });
     const byAda = await asWorker(ada, () => create(ctx(adaHolder.id)));
     expect(byAda).toMatchObject({ issuedBy: 'worker', issuedByWorkerId: ada.id });
     expect((await create(ctx(manager.id))).issuedBy).toBe('user');
@@ -257,13 +257,13 @@ describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (co
   });
 
   it('S4: the worker Kit reports to may not start Kit (only whoever manages the App); worker.deliver is not issuable here (worker.end: sessionEnd.test.ts)', async () => {
-    const start = { type: 'worker.start', args: { worktree: 'hadron-server/kit', family: 'claude' } };
+    const start = { type: 'worker.start', args: { worktree: 'amalit-server/kit', family: 'claude' } };
     expect(await code(asWorker(ada, () => create(ctx(adaHolder.id), start)))).toBe('HOST_OPERATION_NOT_PERMITTED');
     expect(await code(create(ctx(holder.id), start))).toBe('HOST_OPERATION_NOT_PERMITTED');
     expect(await code(create(ctx(manager.id), { type: 'worker.deliver', args: { sessionId: 's1', eventId: 'e1' } }))).toBe('HOST_OPERATION_NOT_ISSUABLE');
     expect(await db.hostOperation.count()).toBe(0);
     // Whoever manages the App starts it (slice 2: launch.test.ts carries the rest).
-    expect(await create(ctx(manager.id), start)).toMatchObject({ type: 'worker.start', issuedBy: 'user', args: { workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude' } });
+    expect(await create(ctx(manager.id), start)).toMatchObject({ type: 'worker.start', issuedBy: 'user', args: { workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude' } });
   });
 
   it('#12143: the issueHostOperation SDL says worker.end is issuable by whoever manages the App; only worker.deliver is not', () => {
@@ -275,9 +275,9 @@ describe('issueHostOperation: the closed set (cor:agt:070:03) and who issues (co
   });
 
   it('S1 (070:05): the holder removes a worktree the host registers for Kit; one it does not register is refused', async () => {
-    const op = await create(ctx(holder.id), { type: 'worktree.remove', args: { worktree: 'hadron-server/kit' } });
-    expect(op).toMatchObject({ type: 'worktree.remove', args: { workerId: kit.id, worktree: 'hadron-server/kit' } });
-    expect(await code(create(ctx(holder.id), { type: 'worktree.remove', args: { worktree: 'hadron-server/other' } }))).toBe('BAD_HOST_OPERATION_ARGS');
+    const op = await create(ctx(holder.id), { type: 'worktree.remove', args: { worktree: 'amalit-server/kit' } });
+    expect(op).toMatchObject({ type: 'worktree.remove', args: { workerId: kit.id, worktree: 'amalit-server/kit' } });
+    expect(await code(create(ctx(holder.id), { type: 'worktree.remove', args: { worktree: 'amalit-server/other' } }))).toBe('BAD_HOST_OPERATION_ARGS');
   });
 
   it('an unregistered host, a retired worker and another App\'s worker are refused', async () => {
@@ -292,7 +292,7 @@ describe('collect and report: a key reaches only its own host (cor:agt:070:04)',
   let op1: { id: string };
   let op2: { id: string };
   beforeEach(async () => {
-    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }]);
+    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }]);
     await register(orca2, [{ worker: kit.id, family: 'claude' }]);
     op1 = await create(ctx(manager.id));
     op2 = await create(ctx(manager.id), { hostId: 'orca2' });
@@ -310,20 +310,20 @@ describe('collect and report: a key reaches only its own host (cor:agt:070:04)',
 
   it('S2: orca2\'s key reporting orca1\'s operation is "not found", and nothing changes', async () => {
     await collect(orca1);
-    expect(await code(report(orca2, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-1709' }))).toBe('HOST_OPERATION_NOT_FOUND');
+    expect(await code(report(orca2, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-1709' }))).toBe('HOST_OPERATION_NOT_FOUND');
     expect(await code(M.reportHostOperation({}, { input: { appRef: app.id, id: op1.id, outcome: 'FAILED', failureReason: 'x' } }, keyCtx(foreignKey, otherApp.id))))
       .toBe('APP_NOT_FOUND');
     expect((await db.hostOperation.findUniqueOrThrow({ where: { id: op1.id } })).status).toBe('collected');
   });
 
   it('a success records its typed result and writes host.operation.succeeded; the same report again changes nothing', async () => {
-    expect(await code(report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-1709' }))).toBe('HOST_OPERATION_NOT_COLLECTED');
+    expect(await code(report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-1709' }))).toBe('HOST_OPERATION_NOT_COLLECTED');
     await collect(orca1);
     expect(await code(report(orca1, { id: op1.id, outcome: 'SUCCEEDED' }))).toBe('BAD_USER_INPUT');
-    const done = await report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-1709' });
-    expect(done).toMatchObject({ status: 'succeeded', result: { worktree: 'hadron-server/kit-1709' }, failureReason: null });
+    const done = await report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-1709' });
+    expect(done).toMatchObject({ status: 'succeeded', result: { worktree: 'amalit-server/kit-1709' }, failureReason: null });
     expect(done.finishedAt).toBeInstanceOf(Date);
-    const again = await report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-1709' });
+    const again = await report(orca1, { id: op1.id, outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-1709' });
     expect(again.finishedAt).toEqual(done.finishedAt);
     expect(await code(report(orca1, { id: op1.id, outcome: 'FAILED', failureReason: 'late' }))).toBe('HOST_OPERATION_ALREADY_REPORTED');
     const events = await db.agentTeamEvent.findMany({ where: { type: { startsWith: 'host.operation.' } } });
@@ -483,7 +483,7 @@ describe('the host arm of cor:agt:060:08: out of tokens or host down, its own ma
 
 describe('reads', () => {
   beforeEach(async () => {
-    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }]);
+    await register(orca1, [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }]);
     await create(ctx(manager.id));
   });
 

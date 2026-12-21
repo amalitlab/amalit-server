@@ -9,7 +9,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createDbAppWithKey } from '../appWithKey.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { attestedAuthoring, AuthoringAttestationError, judgeAuthoring } from '../../../core/lib/authoringAttestation.js';
-import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
@@ -51,7 +51,7 @@ describe('#1329 the run surface', () => {
   it('names the read a run tool has, and no CLI command', async () => {
     await rule('guide', taskId);
     await M.createNode({}, { input: { memoryRef: memoryId, loc: 'a', name: 'a', content: 'x', role: 'guide', authoredWith: { task: taskId, revision: 2 } } }, ctx());
-    const e = await refusal(hadronUpdateNode.execute({ principal: ctx(), db, run: { id: 'run', organizationId } } as never, {
+    const e = await refusal(amalitUpdateNode.execute({ principal: ctx(), db, run: { id: 'run', organizationId } } as never, {
       urn: 'hrn:node:refuse-org:mem:a', content: 'y',
     }));
     expect(e.message).toContain('hadron_read_node');

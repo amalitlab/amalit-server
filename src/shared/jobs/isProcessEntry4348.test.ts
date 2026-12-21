@@ -105,7 +105,7 @@ describe('a hand-run job has its entry under scripts/jobs, and its own file refu
   it('the old command says where the entry went and exits 2, and runs nothing', () => {
     const r = spawnSync(join(root, 'node_modules/.bin/tsx'), [relative(root, jobFile('sweepMergeConsents'))], { cwd: root, env: process.env, encoding: 'utf8', timeout: 50_000 });
     expect(r.status, r.stderr).toBe(2);
-    expect(r.stderr.trim()).toBe('This file is not run directly any more (hadron-server#6153). Run it as: pnpm tsx scripts/jobs/sweepMergeConsents.ts [the same arguments]');
+    expect(r.stderr.trim()).toBe('This file is not run directly any more (amalit-server#6153). Run it as: pnpm tsx scripts/jobs/sweepMergeConsents.ts [the same arguments]');
     expect(r.stdout).toBe('');
   }, 60_000);
 });

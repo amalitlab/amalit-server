@@ -1,5 +1,5 @@
 /**
- * hadron-server#5025 (Billing A8; cor:dmo:050:10 as amended, Holger's ruling 2: every consumer of the walk): with charging
+ * amalit-server#5025 (Billing A8; cor:dmo:050:10 as amended, Holger's ruling 2: every consumer of the walk): with charging
  * and the credit gate both on (`creditGateActive()`), the platform level is open to a person's context in the decrypting
  * query (`resolveAIConfig`), the masked picker (`resolveAiServiceConfigs`) and the chat tool-choice read
  * (`effectiveChatToolChoice`), at parity with an organization. The platform key's plaintext still never reaches a person:

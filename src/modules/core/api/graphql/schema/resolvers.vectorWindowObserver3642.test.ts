@@ -6,7 +6,7 @@
  * comments below on widening describe the BEFORE state this file first recorded (origin/main e42bb1897).
  *
  * INVESTIGATION ONLY: this file observes and pins behavior. It authorizes no optimization, budget or early
- * termination (gate: hadron-server#3642 comment 6702033100). The numbers describe the loop AS OF origin/main e42bb1897;
+ * termination (gate: amalit-server#3642 comment 6702033100). The numbers describe the loop AS OF origin/main e42bb1897;
  * PR #4665 (#2772/#438) rewrites this loop and the provider, so a re-run after it merges gives the before/after.
  * The fixtures are parameterised only by data, so they re-run unchanged.
  *

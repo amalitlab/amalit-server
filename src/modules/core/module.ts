@@ -1,5 +1,5 @@
 /**
- * core's manifest (hadron-server#6896, slice 32 of #6864; decision D7): what core contributes to a server beyond its
+ * core's manifest (amalit-server#6896, slice 32 of #6864; decision D7): what core contributes to a server beyond its
  * schema, which the composition still composes by name. The composition reads it from its list of modules
  * (src/composition/modules.ts); `src/composition/test/coreThroughManifest6896.test.ts` holds that it reaches core's
  * jobs, routes and fills only through here.

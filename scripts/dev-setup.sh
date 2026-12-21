@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sync a local Hadron DB to the current schema WITHOUT wiping data.
+# Sync a local Amalit DB to the current schema WITHOUT wiping data.
 #
 # This is the dev-DB analogue of the `db:test-setup` script: it applies the
 # schema with `prisma db push`, then runs post-push.sql to (re)create the
@@ -17,7 +17,7 @@
 #
 # Usage:
 #   scripts/dev-setup.sh              # uses $DATABASE_URL (or .env) — the canonical dev DB
-#   scripts/dev-setup.sh hadron       # short form: passes a DB name
+#   scripts/dev-setup.sh amalit       # short form: passes a DB name
 #   DATABASE_URL=... scripts/dev-setup.sh
 
 set -euo pipefail

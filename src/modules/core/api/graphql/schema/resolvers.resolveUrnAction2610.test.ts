@@ -1,5 +1,5 @@
 /**
- * Pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
+ * Pins for amalit-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
  * URN kind on Query.resolveUrn (the CHECKED contract: Vera's Proposed cor:urn:010:01
  * amendment, issue comment 6447611964; Patrick's live-code attach; Xenophon's gate
  * receipt 2026-10-27). Written red-first against the contract while the lib built;

@@ -1,5 +1,5 @@
 /**
- * What `platform` needs from the server as a whole (#6153, slice 15 of the remainder epic, hadron-server#6879).
+ * What `platform` needs from the server as a whole (#6153, slice 15 of the remainder epic, amalit-server#6879).
  *
  * `platform` owns App runs and imports no module above it, and nothing of `src/composition`. A run's step names the
  * tools it may call, and which tools exist is a fact of the whole server: `platform` has its own, `proj` adds the
@@ -37,19 +37,19 @@
  * without a wait. The answer is the one `resolveRunTools` gives: `tools` holds the always-on tools and each known
  * name's definition once, in the order asked; `unknown` holds the names the server does not have, in the order asked.
  *
- * **`usageActivity` (hadron-server#6873, part B).** The dashboard's `USAGE_ACTIVITY` widget shows what the
+ * **`usageActivity` (amalit-server#6873, part B).** The dashboard's `USAGE_ACTIVITY` widget shows what the
  * `usageActivity` query answers, and it calls the query itself, not the service beneath it, so that it inherits the
  * query's window defaults and its memory read gate (cor:acl:090:01): a widget configured with a memory the caller
  * cannot read shows empty buckets, as the query would. The query is `analytics`', beside `platform`, so `platform`
  * asks for it here. **The filler must run the query for the caller:** it is handed the caller's own request context
  * and passes it on unchanged, so the gate judges the caller and never `platform`. It adds no check and removes none.
  * The slot is required for the reason above: an empty one would otherwise read as "no usage", silently, on every
- * dashboard (decided when the slot was proposed, hadron-server#6873, 2026-12-17).
+ * dashboard (decided when the slot was proposed, amalit-server#6873, 2026-12-17).
  *
- * **The six slots of `team` (hadron-server#6883, slice 19).** `platform` owns sessions and workers; `team`, above
+ * **The six slots of `team` (amalit-server#6883, slice 19).** `platform` owns sessions and workers; `team`, above
  * it, owns stop signals, context resets, launch grants, tickers, team roles and the terminal report. A session start
  * and a worker write must still fence, check and update those in their own transaction (decided for now: counted
- * in-transaction slots, an outbox later; question QOR of hadron-server#6864). So each slot answers with a record of
+ * in-transaction slots, an outbox later; question QOR of amalit-server#6864). So each slot answers with a record of
  * `team`'s own functions, and `platform` calls them where it called them before, with the same arguments
  * (`lib/workerWriteNeeds.ts` holds the calls, each under the name of the function that answers it).
  *
@@ -86,7 +86,7 @@
  * | `roleRepoAffinity` | `loadAppRepoAffinity` | none (reads) |
  * | `workerTerminal` | `workerTerminalView` | none (no database) |
  *
- * **Five more slots of `team` (hadron-server#6884, slice 20, part A).** The same construction and the same rules as
+ * **Five more slots of `team` (amalit-server#6884, slice 20, part A).** The same construction and the same rules as
  * the six above: each answers with a promise of a record of `team`'s own functions, and `platform` calls them where
  * it called them before, with the same arguments (`lib/needsCalls.ts`). Four of these functions judge or lock for
  * the CALLER, so what they are handed matters: the caller's own request context and, where the caller has one, its
@@ -103,7 +103,7 @@
  * | | `resolveActionAnswer` | reads the action register as the caller (cor:agt:110:03), in a bounded read of its own, after the caller's commit | none |
  * | `pendingChecks` | `loadPendingReasons` | reads | none |
  *
- * **Two slots of `proj` (hadron-server#6882, slice 18).** `proj`, above `platform`, owns the task tables. Two things
+ * **Two slots of `proj` (amalit-server#6882, slice 18).** `proj`, above `platform`, owns the task tables. Two things
  * `platform` shows or does touch them, so each is asked here; the other helpers of `proj` that `platform` used were
  * `platform`'s by their idea and moved down (the run settings, the activity marks, the post-limit alarm with its alarm
  * chain, the availability predicate, the task URN's composer, the host-token format).
@@ -118,7 +118,7 @@
  * would get no `AT0` until its first task; without `modelGroups` a worker would show no groups, silently. Both are
  * `proj`'s own functions, handed over as they are (`src/composition/hooks.ts`); no member opens a transaction.
  *
- * **`hostKeys` (hadron-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
+ * **`hostKeys` (amalit-server#6884, slice 20, part B).** Which App keys are host keys, and the record of what a host
  * key did, are `team`'s (cor:agt:070:04, cor:agt:070:07). Two places of `platform` need them: the session write gate
  * (`lib/sessionOwnership.ts`: a key that holds or ever held `host:operate` writes no session, and its refused write
  * is recorded), and `updateApp` (an App key's call is refused and recorded). `platform` asks through
@@ -142,7 +142,7 @@
  * `scripts/modules/check-slot-readers.mjs` names such a script before it is run.
  *
  * The ruling for every slot here is the blanket one for slots that carry existing behaviour unchanged (question QOS of
- * the remainder epic hadron-server#6864, answered by Holger on 2026-12-16).
+ * the remainder epic amalit-server#6864, answered by Holger on 2026-12-16).
  */
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { RunToolDef } from './lib/runner/tools/types.js';
@@ -317,8 +317,8 @@ export interface PendingChecksNeed {
 
 /**
  * What a host key did, as the callers of this slot record it: a refused session write, a refused App write, and a read
- * (hadron-server#6888: `proj`'s `teamHealth` door for the App's own key records through this slot), and a refused task
- * write (hadron-server#6891: `proj`'s defect-link door, which never admits a key). `team` knows more.
+ * (amalit-server#6888: `proj`'s `teamHealth` door for the App's own key records through this slot), and a refused task
+ * write (amalit-server#6891: `proj`'s defect-link door, which never admits a key). `team` knows more.
  */
 export type PlatformHostKeyAction = 'session' | 'app_write' | 'read' | 'task_write';
 

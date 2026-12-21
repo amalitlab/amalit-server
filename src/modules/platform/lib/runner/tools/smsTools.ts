@@ -69,7 +69,7 @@ async function refundSmsQuota(db: PrismaClient, scopeKind: QuotaScopeKind, scope
   });
 }
 
-export const hadronSendSms: RunToolDef = {
+export const amalitSendSms: RunToolDef = {
   name: 'hadron_send_sms',
   description:
     'Send ONE SMS text message to a phone number. Intended for internal/staff ' +
@@ -169,4 +169,4 @@ export const hadronSendSms: RunToolDef = {
   },
 };
 
-export const SMS_TOOLS: readonly RunToolDef[] = [hadronSendSms];
+export const SMS_TOOLS: readonly RunToolDef[] = [amalitSendSms];

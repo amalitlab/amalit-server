@@ -25,7 +25,7 @@
  *   gM    GQL   requireMemoryManageAccess(ctx, row, 'ADMIN')         M / refusal code
  *   eA    GQL   Query.effectiveAccess(user: self, resource: memory) letters r w m d (or -) / refusal code; `.` for a
  *               caller with no user (the audit needs a subject)
- *   Added by hadron-server#6153 S5, before the rules of the callers with no user moved into the register (the columns
+ *   Added by amalit-server#6153 S5, before the rules of the callers with no user moved into the register (the columns
  *   above are unchanged, byte for byte):
  *   mWd   MCP   canWriteToMemory(db, auth, id, EXPLICIT_REF + destination `w:in`)    Y / -  (a userless run's write grant:
  *               app1 holds `memory.write` on app:team:app1 under the prefix `w`, and on pv:in-app1 whole)
@@ -35,11 +35,11 @@
  *               grant's branch `b` on k:o2:branch; `--` also when there is no branch-only reach)
  *   gB    GQL   nodeBranchScopes(ctx).get(id) admits `b:in`, `c:out`                 two letters, as mB
  *   gML   GQL   Query.memories(filter: every class, limit 200) lists id              Y / - / refusal code (one page)
- *   Added by hadron-server#6153 S6, before the rule for a `system` row's record moved into the register (the columns above
+ *   Added by amalit-server#6153 S6, before the rule for a `system` row's record moved into the register (the columns above
  *   are unchanged, byte for byte):
  *   gRecL GQL   filterReadableMemoryRecords(ctx, every memory's record row) keeps id  Y / -  (the record gate asked through a
  *               list: one per-list batch, built from one context, shared by every row, the system record's memo included)
- *   Added by hadron-server#7109 slice 1, the set-limited question (the columns above are unchanged, byte for byte):
+ *   Added by amalit-server#7109 slice 1, the set-limited question (the columns above are unchanged, byte for byte):
  *   gS    GQL   accessibleMemoryIdsAmong(ctx, ids) has id           Y / - / ? (asked with every memory of the world and
  *               with the one id; `?` when the two disagree). It equals gL on every row, not gN: a pure App key or userless
  *               run stays refused PUBLIC knowledge it did not name through `publicTargetIds`. It therefore carries KNOWN-6
@@ -50,7 +50,7 @@
  * GraphQL and MCP disagree. This file pins them; it does not decide them (cross-check exceptions KNOWN-2..4 and 6 below; KNOWN-1 was
  * closed by #6352 and KNOWN-5 by #6354;
  * KNOWN-7 is a manage cell, which no cross-check covers):
- *   KNOWN-1  CLOSED by hadron-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
+ *   KNOWN-1  CLOSED by amalit-server#6352 (cor:acl:010:01: a share applies on every transport). o1-reader × p:in-app1 (a
  *            `writer` MemoryShare) and × p:free:o1:reader-share (a `reader` one) were read and written by GraphQL and
  *            refused by MCP; MCP's row and write gates now ask the same predicate (granteeShareAccess) for a person acting
  *            as themselves, so the cells mR, mRx, mF, mL (both) and mW, mWd, mWo (the writer share) changed to Y on

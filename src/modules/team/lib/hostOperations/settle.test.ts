@@ -49,10 +49,10 @@ async function mkKey(label: string) {
   return db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
 const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
-const START = { worktree: 'hadron-server/kit', family: 'claude' };
+const START = { worktree: 'amalit-server/kit', family: 'claude' };
 const issue = (type: string, args: Record<string, unknown>) =>
   M.issueHostOperation({}, { input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type, args } }, ctx(manager.id));
-const issueCreate = () => issue('worktree.create', { repo: 'hadron-server', baseBranch: 'main', branchName: 'kit-9', label: 'kit-9' });
+const issueCreate = () => issue('worktree.create', { repo: 'amalit-server', baseBranch: 'main', branchName: 'kit-9', label: 'kit-9' });
 const collect = (): Promise<Array<{ id: string; launchGrant: string | null }>> =>
   M.collectHostOperations({}, { appRef: app.id }, keyCtx(orca1));
 const report = (id: string, input: Record<string, unknown>) =>
@@ -91,7 +91,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   await M.registerHost({}, {
-    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
+    input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
   }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });
@@ -106,7 +106,7 @@ describe('a collected operation with no report fails after the App\'s timeout (0
     expect(await sweepUnreportedHostOperations(db, new Date(at + minutes(60)))).toBe(1);
     expect(await opOf(op.id)).toMatchObject({ status: 'failed', failureReason: 'No report within 60 minutes of collection.', result: null });
     expect(await db.agentTeamEvent.count({ where: { type: 'host.operation.failed' } })).toBe(1);
-    expect(await code(report(op.id, { outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-9' }))).toBe('HOST_OPERATION_ALREADY_REPORTED');
+    expect(await code(report(op.id, { outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-9' }))).toBe('HOST_OPERATION_ALREADY_REPORTED');
     // Settled is settled: a second pass finds nothing.
     expect(await sweepUnreportedHostOperations(db, new Date(at + minutes(120)))).toBe(0);
   });
@@ -243,7 +243,7 @@ describe('every host-key call is recorded, reads and refusals included (070:07, 
 
   it('a refused report is recorded with the operation it named, apart from the refused call', async () => {
     const op = await issueCreate();
-    expect(await code(report(op.id, { outcome: 'SUCCEEDED', worktree: 'hadron-server/kit-9' }))).toBe('HOST_OPERATION_NOT_COLLECTED');
+    expect(await code(report(op.id, { outcome: 'SUCCEEDED', worktree: 'amalit-server/kit-9' }))).toBe('HOST_OPERATION_NOT_COLLECTED');
     const [use] = await db.hostKeyUse.findMany({ where: { action: 'report' } });
     expect(use).toMatchObject({ operationId: op.id, refusedCode: 'HOST_OPERATION_NOT_COLLECTED', hostId: 'orca1' });
   });

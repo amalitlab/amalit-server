@@ -1,5 +1,5 @@
 /**
- * The schema base (hadron-server#6153, slice Y): the scalars every part of the schema text uses. They belong to
+ * The schema base (amalit-server#6153, slice Y): the scalars every part of the schema text uses. They belong to
  * no module, so they live here beside the DateTime scalar's implementation (dateTimeScalar.ts). The composition
  * puts this text in front of the whole schema (/graphql) and in front of each module's part where a module is
  * served at its own endpoint.
@@ -12,7 +12,7 @@ export const baseTypeDefs = `#graphql
   """
   A timestamp string, e.g. '2026-07-30T12:34:56.789Z'.
 
-  Guaranteed parseable by Date.parse / new Date(). Values Hadron mints are
+  Guaranteed parseable by Date.parse / new Date(). Values Amalit mints are
   ISO 8601 UTC; a value passed through from an external provider (calendar,
   mail, drive) keeps that provider's representation, which may carry a
   non-UTC offset — so compare instants, don't compare these as strings.

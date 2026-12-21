@@ -96,26 +96,26 @@ const initializeBody = {
   jsonrpc: '2.0', id: 1, method: 'initialize',
   params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'w3401', version: '1.0.0' } },
 };
-async function post(body: unknown, opts: { mcpSession?: string; hadronSession?: string }) {
+async function post(body: unknown, opts: { mcpSession?: string; amalitSession?: string }) {
   const headers: Record<string, string> = {
     accept: 'application/json, text/event-stream', 'content-type': 'application/json', authorization: `Bearer ${key}`,
   };
   if (opts.mcpSession) headers['mcp-session-id'] = opts.mcpSession;
-  if (opts.hadronSession) headers['x-hadron-session'] = opts.hadronSession;
+  if (opts.amalitSession) headers['x-hadron-session'] = opts.amalitSession;
   return fetch(`${baseUrl}/mcp`, { method: 'POST', headers, body: JSON.stringify(body) });
 }
-/** Open a transport bound (at initialize) to `hadronSession`. */
-async function open(hadronSession: string): Promise<string> {
-  const res = await post(initializeBody, { hadronSession });
+/** Open a transport bound (at initialize) to `amalitSession`. */
+async function open(amalitSession: string): Promise<string> {
+  const res = await post(initializeBody, { amalitSession });
   expect(res.status).toBe(200);
   const id = res.headers.get('mcp-session-id')!;
   await res.text();
-  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { mcpSession: id, hadronSession });
+  await post({ jsonrpc: '2.0', method: 'notifications/initialized' }, { mcpSession: id, amalitSession });
   return id;
 }
 let rpc = 10;
-async function call(mcpSession: string, name: string, args: Record<string, unknown>, hadronSession?: string) {
-  const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name, arguments: args } }, { mcpSession, hadronSession });
+async function call(mcpSession: string, name: string, args: Record<string, unknown>, amalitSession?: string) {
+  const res = await post({ jsonrpc: '2.0', id: rpc++, method: 'tools/call', params: { name, arguments: args } }, { mcpSession, amalitSession });
   expect(res.status).toBe(200);
   const raw = await res.text();
   const data = raw.split('\n').find((l) => l.startsWith('data:'))?.slice(5) ?? raw;

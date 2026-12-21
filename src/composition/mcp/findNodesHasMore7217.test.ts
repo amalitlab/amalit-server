@@ -1,5 +1,5 @@
 /**
- * hadron-server#7217 (cor:api:120:04, cor:api:090:04): `hadron_find_nodes` passes `FindNodesResult.hasMore` on and
+ * amalit-server#7217 (cor:api:120:04, cor:api:090:04): `hadron_find_nodes` passes `FindNodesResult.hasMore` on and
  * takes an `offset`, so an agent can tell a full last page from a page with more behind it and fetch the next one.
  *
  * - `hasMore: true` prints `[has_more]` with the offset to send next; `false` prints no paging note; `null` (vector,

@@ -1,5 +1,5 @@
 /**
- * hadron-server#4528 — `AppKey.urn` and the `appkey` arm of `resolveUrn`
+ * amalit-server#4528 — `AppKey.urn` and the `appkey` arm of `resolveUrn`
  * (hrn:node:hadronmemory.com:specs:cor:urn:010:01, App key row, Decided: Holger's answer A, 2026-11-26).
  *
  * The shape is `hrn:appkey:<root>:<app-slug>:<key-id>`: the App's current root and slug, the key's id as the leaf

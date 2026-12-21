@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SDL export manifest guard (#4916).
 //
-// hadron-cli's `Schema drift` job exports this server's SDL from a SPARSE checkout of hadron-server. The files that
+// hadron-cli's `Schema drift` job exports this server's SDL from a SPARSE checkout of amalit-server. The files that
 // checkout must contain are exactly the import closure of `scripts/export-graphql-sdl.mjs`, and until #4916 the CLI
 // kept that list by hand. When #4881 made `typeDefs.ts` import a new module, nothing here noticed, and the CLI's job
 // broke later with a module-not-found error on an unrelated run.

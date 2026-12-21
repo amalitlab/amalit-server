@@ -3,7 +3,7 @@
  *
  * cor:agt:050:10, the short-lived paragraph (Proposed; Holger's G7 ruling): "While any task assigned to it has not
  * finished or been cancelled, [...] nothing asks it to end its session, the platform issues no end-session for it".
- * Vera's spec check (hadron-server#7057, comment 7789527476) settles the choice: the request is WITHDRAWN, the
+ * Vera's spec check (amalit-server#7057, comment 7789527476) settles the choice: the request is WITHDRAWN, the
  * assignment is not refused. When its last task later ends it is asked again, with its own full grace.
  *
  * Observed 2026-12-16 (worker Tove): the request was created at 22:49:25 (due 22:59:25), a task was assigned at

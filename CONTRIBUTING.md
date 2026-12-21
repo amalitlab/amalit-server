@@ -1,4 +1,4 @@
-# Contributing to hadron-server
+# Contributing to amalit-server
 
 Thank you for taking the time to look at this project. This page says how to propose a change
 and what a maintainer will look at when reviewing it.

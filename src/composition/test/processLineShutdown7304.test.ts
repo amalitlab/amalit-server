@@ -1,5 +1,5 @@
 /**
- * hadron-server#7304 — the server's own wiring of the `process.minute` line: a booted server starts it, and a SIGTERM
+ * amalit-server#7304 — the server's own wiring of the `process.minute` line: a booted server starts it, and a SIGTERM
  * writes the time since the last line before the line ends. The real entry point runs as a child process, because the
  * start (`server.ts`) and the stop (`index.ts`) are both left out under `NODE_ENV=test` or live in the entry point.
  * The child lives far less than a minute, so the one line it writes is the one the shutdown flushed.
@@ -43,7 +43,7 @@ describe('#7304 the server starts the process line and flushes it at shutdown', 
         const timer = setTimeout(() => { child.kill('SIGKILL'); fail(new Error(`no exit: ${out.slice(-800)}`)); }, 60_000);
         const onData = (d: unknown) => {
           out += String(d);
-          if (!signalled && out.includes('hadron-server listening on')) { signalled = true; child.kill('SIGTERM'); }
+          if (!signalled && out.includes('amalit-server listening on')) { signalled = true; child.kill('SIGTERM'); }
         };
         child.stdout.on('data', onData);
         child.stderr.on('data', onData);

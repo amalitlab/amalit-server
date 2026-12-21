@@ -86,7 +86,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager.id));
   // A 10-minute check-in, so the registration is still live when the 10-minute grace runs out (it lapses after 30).
-  await M.registerHost({}, { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] } }, keyCtx(orca1));
+  await M.registerHost({}, { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] } }, keyCtx(orca1));
   session = await bind(kit, holder.id);
 });
 

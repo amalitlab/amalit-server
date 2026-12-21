@@ -24,7 +24,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { typeDefs } from './schema/typeDefs.js';
 import { pageArgs } from '../../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { hadronListEstimator } from './admissionComplexity.js';
+import { amalitListEstimator } from './admissionComplexity.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../test/startServerFixture.js';
 
 let appId: string;
@@ -107,7 +107,7 @@ describe('controls: nothing else is loosened', () => {
 
 describe('drift guard: admission sizes appNodesPage by the resolver\'s pageArgs', () => {
   const schema = buildSchema(typeDefs);
-  const est = hadronListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
   const cost = (limit: string) => getComplexity({
     schema, query: parse(`{ appNodesPage(appRef: "a"${limit}) { items { id } } }`), variables: {},
     estimators: [est, simpleEstimator({ defaultComplexity: 1 })],

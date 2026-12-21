@@ -97,7 +97,7 @@ const CONCEALED_FIELDS: Record<string, (args?: any) => unknown> = {
   },
   outgoingEdges: () => [],
   incomingEdges: () => [],
-  edgeSetSeq: () => null, // hadron-server#6049: an install view lists no edges
+  edgeSetSeq: () => null, // amalit-server#6049: an install view lists no edges
   commentSummary: () => ({ openThreads: 0, resolvedThreads: 0, comments: 0, viewerOpenThreadId: null, oldestOpenThreadAt: null }),
   approvalStatus: () => ({ state: 'NOT_APPLICABLE', approval: null }),
   signatureStatus: () => ({ state: null, signatures: [], integrityProblems: 0 }),

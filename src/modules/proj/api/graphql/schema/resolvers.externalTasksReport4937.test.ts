@@ -1,5 +1,5 @@
 /**
- * #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31) — an App's report of whether work exists OUTSIDE Hadron: its set door
+ * #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31) — an App's report of whether work exists OUTSIDE Amalit: its set door
  * (`reportExternalTasks`, whoever manages the App, cor:dmo:050:12) and its read door (`externalTasksReport`, the roster
  * audience, cor:agt:050:21, :23). What the report does to the cadence alarm is pinned in `leadCadence2763.test.ts`.
  */

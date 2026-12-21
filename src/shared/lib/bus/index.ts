@@ -26,7 +26,7 @@ export { NotImplementedError } from './types.js';
 let clientPromise: Promise<BusClient | null> | null = null;
 
 /**
- * hadron-server#7149: what a log line may say about `NATS_URL`: the host and port of each server, comma-joined, and
+ * amalit-server#7149: what a log line may say about `NATS_URL`: the host and port of each server, comma-joined, and
  * nothing else. A NATS URL may carry a user, a password or a token (`nats://user:pass@host`, `nats://token@host`) and
  * a query, so the URL itself never reaches a line, and neither does any part of it whose place is in doubt: a server
  * is written as `unparseable`, never as itself, when

@@ -119,7 +119,7 @@ export interface Config {
   app: string;
   /** The team Channel's id: attention counts and the register check are scoped to it. */
   channel: string;
-  hadronCli: string;
+  amalitCli: string;
   orcaCli: string;
   stateDir: string;
   roster: RosterEntry[];
@@ -239,7 +239,7 @@ export function loadConfig(path: string): Config {
   return {
     app: raw.app,
     channel: raw.channel,
-    hadronCli: (raw.hadronCli as string) ?? 'amalit',
+    amalitCli: (raw.amalitCli as string) ?? 'amalit',
     orcaCli: (raw.orcaCli as string) ?? '/Applications/Orca.app/Contents/Resources/bin/orca',
     stateDir: expandHome(raw.stateDir),
     roster,

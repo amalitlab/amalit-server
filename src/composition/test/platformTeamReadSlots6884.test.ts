@@ -1,5 +1,5 @@
 /**
- * hadron-server#6884, part A (#6153, slice 20): `platform`'s App key scopes, team-chat post, task-match instruction
+ * amalit-server#6884, part A (#6153, slice 20): `platform`'s App key scopes, team-chat post, task-match instruction
  * and worker check status reach `team` through five more slots of `platform` (`platform/needs.ts`, "Five more slots
  * of `team`"), and the host id's format moved down to `platform`.
  *
@@ -42,7 +42,7 @@ const TEAMS_OWN: Record<ReadSlot, Record<string, unknown>> = {
 const asked = (slot: ReadSlot): Promise<Record<string, unknown>> =>
   (platformNeeds.use(slot) as unknown as () => Promise<Record<string, unknown>>)();
 
-describe("platform's five more slots of team (hadron-server#6884)", () => {
+describe("platform's five more slots of team (amalit-server#6884)", () => {
   it("the composition fills each under team's name with team's own functions, nothing added and nothing left out", async () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -180,7 +180,7 @@ describe('where the five slots are asked, and with what', () => {
       if (/from ['"][^'"]*\/needsCalls\.js['"]|import\(['"][^'"]*\/needsCalls\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual({ [CALLS]: SLOTS });
-    // hadron-server#6891 (slice 27): `proj`'s PR protocol asks for an action answer through the calls (`resolveActionAnswer`).
+    // amalit-server#6891 (slice 27): `proj`'s PR protocol asks for an action answer through the calls (`resolveActionAnswer`).
     expect(importers.sort()).toEqual([CHAT, SCOPE, INSTRUCTIONS, CHECK, 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
   });
 

@@ -1,5 +1,5 @@
 /**
- * auth's manifest (hadron-server#6153, slice Y; decision D7): what auth contributes to a server. The composition
+ * auth's manifest (amalit-server#6153, slice Y; decision D7): what auth contributes to a server. The composition
  * reads it from its list of modules (src/composition/modules.ts).
  */
 import { defineModule } from '../../shared/lib/moduleManifest.js';

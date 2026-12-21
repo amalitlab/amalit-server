@@ -1,5 +1,5 @@
 /**
- * hadron-server#6884, part B (#6153, slice 20): `platform`'s session write gate and `updateApp` ask about host keys
+ * amalit-server#6884, part B (#6153, slice 20): `platform`'s session write gate and `updateApp` ask about host keys
  * through `platform`'s slot `hostKeys` (`platform/needs.ts`, "`hostKeys`"), and `platform` no longer imports
  * `team`'s `hostKey.ts`.
  *
@@ -31,7 +31,7 @@ import * as hostKey from '../../modules/team/lib/hostOperations/hostKey.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../modules/auth/middleware/auth.js';
 import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } from '../../shared/lib/needs.js';
 
-describe("platform's slot hostKeys (hadron-server#6884)", () => {
+describe("platform's slot hostKeys (amalit-server#6884)", () => {
   it("the composition fills it under team's name with team's own three functions, frozen", async () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -244,8 +244,8 @@ describe('where host keys are asked about, and with what', () => {
       if (/from ['"][^'"]*\/hostKeyNeeds\.js['"]|import\(['"][^'"]*\/hostKeyNeeds\.js['"]\)/.test(body)) importers.push(name);
     }
     expect(readers).toEqual([CALLS]);
-    // hadron-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
-    // hadron-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
+    // amalit-server#6888 (slice 24): `proj`'s alarm doors record the App's own key's `teamHealth` read through the calls.
+    // amalit-server#6891 (slice 27): so do the roster family's refused key read and the PR protocol's refused key write.
     expect(importers.sort()).toEqual([APP, OWNERSHIP, 'modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.ts', 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts', 'modules/proj/api/graphql/schema/resolvers.prProtocol.ts'].sort());
   });
 

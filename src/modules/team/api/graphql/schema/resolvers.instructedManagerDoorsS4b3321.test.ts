@@ -61,7 +61,7 @@ const issue = (type: string, worker: string, args: Record<string, string>, instr
 const doors: Record<string, Door> = {
   'issueHostOperation worker.start': {
     act: 'host-operation.worker.start',
-    call: (i, c) => issue('worker.start', f.idle.id, { worktree: 'hadron-server/idle', family: 'claude' }, i, c),
+    call: (i, c) => issue('worker.start', f.idle.id, { worktree: 'amalit-server/idle', family: 'claude' }, i, c),
     took: async () => (await opCount('worker.start', f.idle.id)) === 1,
     subject: () => ({ workerId: f.idle.id }),
   },
@@ -73,13 +73,13 @@ const doors: Record<string, Door> = {
   },
   'issueHostOperation worktree.create': {
     act: 'host-operation.worktree.create',
-    call: (i, c) => issue('worktree.create', f.target.id, { repo: 'hadron-server', baseBranch: 'main', branchName: 'target/1-x', label: 'target-1' }, i, c),
+    call: (i, c) => issue('worktree.create', f.target.id, { repo: 'amalit-server', baseBranch: 'main', branchName: 'target/1-x', label: 'target-1' }, i, c),
     took: async () => (await opCount('worktree.create', f.target.id)) === 1,
     subject: () => ({ workerId: f.target.id }),
   },
   'issueHostOperation worktree.remove': {
     act: 'host-operation.worktree.remove',
-    call: (i, c) => issue('worktree.remove', f.target.id, { worktree: 'hadron-server/target' }, i, c),
+    call: (i, c) => issue('worktree.remove', f.target.id, { worktree: 'amalit-server/target' }, i, c),
     took: async () => (await opCount('worktree.remove', f.target.id)) === 1,
     subject: () => ({ workerId: f.target.id }),
   },
@@ -199,8 +199,8 @@ beforeEach(async () => {
   await joinHostForKey(db, key.id, 'orca1');
   await M.grantAppKeyScope({}, { id: key.id, scope: 'host:operate', hostId: 'orca1' }, asOwner);
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [
-    { worker: target.id, family: 'claude', worktrees: ['hadron-server/target'] },
-    { worker: idle.id, family: 'claude', worktrees: ['hadron-server/idle'] },
+    { worker: target.id, family: 'claude', worktrees: ['amalit-server/target'] },
+    { worker: idle.id, family: 'claude', worktrees: ['amalit-server/idle'] },
     { worker: worker.id, family: 'claude', worktrees: [] },
     { worker: isolated.id, family: 'claude', worktrees: [] },
   ] } }, { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
@@ -326,9 +326,9 @@ describe('#4224 the leave-alone marker names the holder whose right was used', (
 
 describe('#3321 the record comes after every refusal (acceptance 6)', () => {
   const refusedAfterGate: Record<string, () => Promise<unknown>> = {
-    'worker.start on a worker that is not startable': () => issue('worker.start', f.target.id, { worktree: 'hadron-server/target', family: 'claude' }, live, bound()),
+    'worker.start on a worker that is not startable': () => issue('worker.start', f.target.id, { worktree: 'amalit-server/target', family: 'claude' }, live, bound()),
     'worker.end of a session it does not have': () => issue('worker.end', f.target.id, { sessionId: generateId() }, live, bound()),
-    'worktree.remove of a worktree not registered': () => issue('worktree.remove', f.target.id, { worktree: 'hadron-server/none' }, live, bound()),
+    'worktree.remove of a worktree not registered': () => issue('worktree.remove', f.target.id, { worktree: 'amalit-server/none' }, live, bound()),
     'setTeamStopSignal on a missing worker': () => M.setTeamStopSignal({}, { input: { appRef: f.app.id, level: 'PAUSE', scope: 'WORKER', worker: generateId() }, instruction: live }, bound()),
     'updateTicker to a name in use': async () => {
       await M.createTicker({}, { appRef: f.app.id, input: { name: 'Taken', cadenceSeconds: 900 } }, asBoss());
@@ -571,7 +571,7 @@ describe('#3321 refusal before oracle (acceptance 8)', () => {
     applyAgentTickerTemplates: (ref, i) => M.applyAgentTickerTemplates({}, { workerRef: ref, instruction: i }, bound()),
     setTeamStopSignal: (ref, i) => M.setTeamStopSignal({}, { input: { appRef: f.app.id, level: 'PAUSE', scope: 'WORKER', worker: ref }, instruction: i }, bound()),
     subscribeWorker: (ref, i) => M.subscribeWorker({}, { tickerRef: f.ticker.id, workerRef: ref, instruction: i }, bound()),
-    issueHostOperation: (ref, i) => issue('worktree.create', ref, { repo: 'hadron-server', baseBranch: 'main', branchName: 'x/1-x', label: 'x-1' }, i, bound()),
+    issueHostOperation: (ref, i) => issue('worktree.create', ref, { repo: 'amalit-server', baseBranch: 'main', branchName: 'x/1-x', label: 'x-1' }, i, bound()),
   };
   for (const [name, call] of Object.entries(workerCases)) {
     it(`${name}: a worker in another App and a missing worker answer alike, whatever the instruction`, async () => {

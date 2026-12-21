@@ -214,7 +214,7 @@ export function getServerOrigin(req: Request): string | null {
  *
  * Note: this builder bakes in the assumption that the Authorization
  * Server and the Resource Server are co-located on the same origin.
- * Today they are (Hadron runs both on the same listener). RFC 9728
+ * Today they are (Amalit runs both on the same listener). RFC 9728
  * explicitly allows a split deployment (`authorization_servers` can
  * be any URL); if that's ever needed, accept an explicit AS origin
  * rather than reusing the resource origin.
@@ -625,7 +625,7 @@ if (!CONSENT_TEMPLATE.includes(CONSENT_RETURNS_TO_LINE)) throw new Error('consen
 const LOOPBACK_CONSENT_TEMPLATE = CONSENT_TEMPLATE.replace(
   CONSENT_RETURNS_TO_LINE,
   `${CONSENT_RETURNS_TO_LINE}
-    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Hadron CLI, run <code>amalit auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
+    <p class="hint" id="loopback-guidance">This address is on the computer the application runs on. If the next page says the site can’t be reached, the application is on another computer: copy the full address from this browser’s address bar and paste it into the application if it asks for one. For the Amalit CLI, run <code>amalit auth login --no-browser</code> there instead; it shows a code to type in.</p>`,
 );
 
 /**
@@ -667,13 +667,13 @@ export function renderConsent(params: ConsentParams): string {
     grantProof: params.grantProof,
     grantHeading: accountGrant
       ? 'This token has the same account access you do.'
-      : 'This token is limited to Hadron\'s MCP interface.',
+      : 'This token is limited to Amalit\'s MCP interface.',
     grantBody: accountGrant
-      ? 'It can read and change everything in your Hadron account through every interface, and it can create further API keys of its own.'
-      : 'Hadron will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
+      ? 'It can read and change everything in your Amalit account through every interface, and it can create further API keys of its own.'
+      : 'Amalit will refuse this token at GraphQL and other account interfaces. It cannot create further API keys.',
     grantSub: accountGrant
       ? 'Approve only applications you trust with your whole account. Revoking this token also revokes keys created with it and their descendants. Historical keys with no recorded parent are not included.'
-      : 'Approve only if you want this application to use Hadron\'s MCP tools on your behalf.',
+      : 'Approve only if you want this application to use Amalit\'s MCP tools on your behalf.',
   });
 }
 

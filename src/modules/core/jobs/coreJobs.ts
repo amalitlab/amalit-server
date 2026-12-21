@@ -1,5 +1,5 @@
 /**
- * `core`'s background jobs (hadron-server#6896), in the order the server starts them: the manifest's `jobs`
+ * `core`'s background jobs (amalit-server#6896), in the order the server starts them: the manifest's `jobs`
  * (`module.ts`). Each is off in tests and behind its own switch, as it was in `src/composition/server.ts`; the
  * composition starts the list in one loop and starts nothing whose {@link ModuleJob.disabledReason} is not `null`.
  */

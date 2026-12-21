@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 
 /**
  * Client for the email provider capability tools (#396; spec 002). Mirrors
- * pdfClient.ts: hadron-server stays the front door — authorization has
+ * pdfClient.ts: amalit-server stays the front door — authorization has
  * already run before anything here is called — and this module only ships
  * already-authorized requests to the internal, per-provider tool.
  *

@@ -4671,7 +4671,7 @@ export const nodeMutations = {
     },
 
     /**
-     * hadron-server#6049 (gate amendment, chat #174715): `deleteEdge`'s door, answering the source node's edge-set marker as
+     * amalit-server#6049 (gate amendment, chat #174715): `deleteEdge`'s door, answering the source node's edge-set marker as
      * the delete's own transaction left it. Same authorization, same refusals (byte-identical for a missing or unreadable
      * edge), no marker on a refusal. `deleteEdge` itself is unchanged.
      */

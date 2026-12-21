@@ -1,5 +1,5 @@
 /**
- * hadron-server#7015: a node reached as an edge's end (`Edge.target`, `Edge.source`) answers its own `outgoingEdges` and
+ * amalit-server#7015: a node reached as an edge's end (`Edge.target`, `Edge.source`) answers its own `outgoingEdges` and
  * `incomingEdges`. Before the fix the end node was loaded without those relations, `batchReadEdges` returned the
  * missing relation as is, and the non-null list failed the whole query ("Cannot return null for non-nullable field").
  *

@@ -1,5 +1,5 @@
 /**
- * hadron-server#5020 (Billing A13): `aiSpend(userRef:)`, a person's AI spend read by the billable account, never by the
+ * amalit-server#5020 (Billing A13): `aiSpend(userRef:)`, a person's AI spend read by the billable account, never by the
  * user the work was done for (hrn:node:hadronmemory.com:specs:cor:dmo:170:05). The gate is A6's `requirePersonRecordRead`.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

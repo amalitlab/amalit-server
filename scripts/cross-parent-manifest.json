@@ -1220,7 +1220,7 @@
     },
     "DriveFileExport.file": {
       "class": "parent-implies-child",
-      "audience": "comes only from Query.driveFileExport, which runs runOwnedEmailOperation (the connection's owner); DriveFile is provider metadata, not a Hadron-gated entity",
+      "audience": "comes only from Query.driveFileExport, which runs runOwnedEmailOperation (the connection's owner); DriveFile is provider metadata, not an Amalit-gated entity",
       "resolver": "src/modules/platform/api/graphql/schema/resolvers.query.session.ts::driveFileExport",
       "target": "DriveFile"
     },

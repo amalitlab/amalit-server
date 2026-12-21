@@ -47,7 +47,7 @@ async function registerOrca2() {
   await joinHostForKey(db, k.id, 'orca2');
   await M.grantAppKeyScope({}, { id: k.id, scope: 'host:operate', hostId: 'orca2' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit2'] },
+    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit2'] },
   ] } }, keyCtx(k));
 }
 
@@ -62,7 +62,7 @@ async function failedStart(minutesAgo: number) {
   await db.hostOperation.create({
     data: {
       id: generateId(), appId: app.id, hostId: 'orca1', type: 'worker.start', workerId: kit.id,
-      args: { workerId: kit.id, worktree: 'hadron-server/kit', family: 'claude' },
+      args: { workerId: kit.id, worktree: 'amalit-server/kit', family: 'claude' },
       status: 'failed', issuedBy: 'platform', issuedAt: at, collectedAt: at, finishedAt: at, failureReason: 'launcher exited 1',
       holdUserId: bo.id,
     },
@@ -90,7 +90,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
   ] } }, keyCtx(orca1));
   await declareAllStopLanes(db, app.id);
   await sweep('APPLY');
@@ -377,7 +377,7 @@ describe('#4933: a worker registered on two hosts, one of which runs its agent',
 describe('#6367: a worker PLACED on two hosts under SERVER, one of which runs its agent', () => {
   async function placeOnBoth() {
     await registerOrca2();
-    for (const [hostId, workdir] of [['orca1', 'hadron-server/kit'], ['orca2', 'hadron-server/kit2']] as const) {
+    for (const [hostId, workdir] of [['orca1', 'amalit-server/kit'], ['orca2', 'amalit-server/kit2']] as const) {
       await M.assignHostWorker({}, { input: { appRef: app.id, hostId, worker: kit.id, workdir, family: 'claude' } }, ctx(admin.id));
     }
     await M.setHostSetupSource({}, { appRef: app.id, source: 'SERVER' }, ctx(admin.id));

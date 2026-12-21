@@ -17,7 +17,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { darkAlarmChain as viaDarkWorker } from '../../lib/agentTasks/darkWorker.js';
 import { isSerializationFailure as viaStall } from '../../../proj/lib/agentTasks/stall.js';
 
-/** The oracle's paths and the source lines it overlays are relative to postLimit.ts's folder (moved to platform in hadron-server#6882, from proj). */
+/** The oracle's paths and the source lines it overlays are relative to postLimit.ts's folder (moved to platform in amalit-server#6882, from proj). */
 const AGENT_TASKS = new URL('../../../platform/lib/agentTasks/', import.meta.url);
 const here = (name: string) => fileURLToPath(new URL(name, AGENT_TASKS));
 const SRC = fileURLToPath(new URL('../../../../', import.meta.url));

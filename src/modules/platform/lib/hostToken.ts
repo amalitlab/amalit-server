@@ -1,6 +1,6 @@
 /**
  * A host-operation name argument (a repository, a branch, a model): letters, digits and `. _ / @ + -`, starting with a
- * letter or digit, no `..`, no `//` and no trailing `/`. The format is `platform`'s since hadron-server#6882: the run
+ * letter or digit, no `..`, no `//` and no trailing `/`. The format is `platform`'s since amalit-server#6882: the run
  * settings a launcher reports (`lib/agentTasks/runSettings.ts`) are judged by it, and `team`'s host operations use it
  * for every name argument (`team/lib/hostOperations/types.ts` re-exports both).
  */

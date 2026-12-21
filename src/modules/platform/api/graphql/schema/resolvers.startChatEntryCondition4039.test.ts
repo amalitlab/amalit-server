@@ -180,7 +180,7 @@ for (const path of ['live', 'snapshot'] as const) describe(`#4039 unnamed start 
     expect((await refusal(alice.id)).code).toBe('AGENT_HAS_NO_CONVERSATIONS');
   });
 
-  // Built behaviour (ruling 0127, hadron-server#3408), not a spec citation: cor:cht:020:02 says only that the start is refused, and
+  // Built behaviour (ruling 0127, amalit-server#3408), not a spec citation: cor:cht:020:02 says only that the start is refused, and
   // says nothing about what a refusal leaves behind. "No footprint" is pinned here as a regression guard on the code as built.
   it('S4 (Q12), no match: every ordered condition fails, no setup, no fallback: AGENT_HAS_NO_CONVERSATIONS and no database footprint', async () => {
     const never = { '==': [1, 2] };

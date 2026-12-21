@@ -5,7 +5,7 @@ import type { HomeAssistantInstance } from '../../../generated/prisma/index.js';
 /**
  * Shared grammar + token crypto + the CLOSED op catalog for the Home
  * Assistant instance registry (hadrontool-home-assistant tool,
- * hadron-server#640). One module so the GraphQL surface and the run
+ * amalit-server#640). One module so the GraphQL surface and the run
  * kernel can never disagree about what `ha__<slug>__<op>` means — the
  * mcpServers.ts pattern.
  *

@@ -1,5 +1,5 @@
 /**
- * hadron-server#246 — lenient `tags` coercion for node-write MCP tools.
+ * amalit-server#246 — lenient `tags` coercion for node-write MCP tools.
  *
  * The MCP SDK validates tool args through the registered zod input schema
  * before the handler runs (the createTestableMcpServer harness bypasses

@@ -47,14 +47,14 @@ afterAll(async () => { await closeServerIfStarted(server); });
 // ─── The wire ────────────────────────────────────────────────────────────
 
 /**
- * `hadronSession` is the worker session the key acts in (the `x-hadron-session` header); `mcpSessionId` is the MCP
+ * `amalitSession` is the worker session the key acts in (the `x-hadron-session` header); `mcpSessionId` is the MCP
  * transport's own session id, set on the first MCP call. They are unrelated.
  */
-interface Caller { bearer: string; hadronSession?: string; mcpSessionId?: string }
+interface Caller { bearer: string; amalitSession?: string; mcpSessionId?: string }
 
 const headersOf = (c: Caller) => ({
   'content-type': 'application/json', authorization: `Bearer ${c.bearer}`,
-  ...(c.hadronSession ? { 'x-hadron-session': c.hadronSession } : {}),
+  ...(c.amalitSession ? { 'x-hadron-session': c.amalitSession } : {}),
 });
 
 async function gql(c: Caller, query: string, variables: Record<string, unknown>): Promise<string> {
@@ -494,7 +494,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
 // ─── #5614: the entity-named doors, in a session, against the App's team space ─────────────────────────────
 
 /**
- * cor:acl:010:04 (Vera's FIT on hadron-server#5614): inside a session an App key reaches only the session's own memory,
+ * cor:acl:010:04 (Vera's FIT on amalit-server#5614): inside a session an App key reaches only the session's own memory,
  * so a Channel, chat or question log hosted in the App's TEAM SPACE answers as an unknown one, byte-identically to one
  * that does not exist (cor:api:140:03), and never as FORBIDDEN. The expectation comes from the rule, not from what the
  * door answers today. Two controls keep a row from passing by accident: the person's own credential reads the team-space
@@ -540,7 +540,7 @@ describe.each(['organization', 'user'] as const)('#5614: in a session, an App ke
     w = await makeWorld(kind);
     t = await seed(w, 'personal', SHAPES[0]);
     const sid = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id } })).id;
-    session = { ...w.key, hadronSession: sid };
+    session = { ...w.key, amalitSession: sid };
     const mark = `team${generateId().toLowerCase().slice(-10)}`;
     // The App's team space: an app-class memory of the App, no Agent, no worker (teamSpaceAudienceFilter).
     const space = await db.memory.create({ data: { id: generateId(), class: 'app', appId: w.appId, ...w.tenant, name: `${mark}M`, urn: `${w.root}:ts${generateId().toLowerCase().slice(-8)}` } as never });
@@ -645,7 +645,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 2: an App key of a 
           t = await seed(w, cls, SHAPES[0]);
           await db.memoryShare.create({ data: { memoryId: t.id, granteeId: w.leo, grantorId: w.mia, role: 'reader', createdBy: w.mia } });
           const sid = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id } })).id;
-          caller = bound ? { ...w.key, hadronSession: sid } : { ...w.key };
+          caller = bound ? { ...w.key, amalitSession: sid } : { ...w.key };
         }, 60_000);
 
         it.each(SHARE_DOORS)('%s: typed, the same for a memory that does not exist, and writes nothing', async (_name, query, vars) => {
@@ -754,7 +754,7 @@ const cites = (file: string, name: string) => {
 const EXTERNAL_CONNECTION = (what: string) => `reads ${what} of an external account through an ExchangeConnection (\`connectionRef\`, or \`connectionId\` on the mail doors), not memory-hosted content; the interactive owner reads it, and an App only through a ConnectionGrant that covers the read (requireEmailConnection)`;
 const NOT_READ_DOORS: Record<string, string> = {
   installMemory: 'an install memory is system-class, never a person\'s personal or private memory',
-  // #5614 (Vera's FIT on hadron-server#5614): the connectionRef doors read an EXTERNAL mailbox, calendar or drive through an
+  // #5614 (Vera's FIT on amalit-server#5614): the connectionRef doors read an EXTERNAL mailbox, calendar or drive through an
   // ExchangeConnection, never memory-hosted content; their gate is the owner, or an App holding a covering ConnectionGrant (requireEmailConnection).
   // The corpus has no rule for that read gate beyond the connect rule cor:dmo:080:04 (recorded as a gap, not a requirement here).
   calendarEvent: EXTERNAL_CONNECTION('a calendar event'),
@@ -906,7 +906,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
 
       it(`${surface}, ${cls}: read, until the subscription ends, on the same connection`, async () => {
         const { w, t, session, read } = await setup();
-        const c: Caller = { ...w.key, hadronSession: (await session()).id };
+        const c: Caller = { ...w.key, amalitSession: (await session()).id };
         expect(await read(c)).toContain(`${t.mark}C`);
         await db.agentSubscription.update({ where: { userId_agentId: { userId: w.mia, agentId: w.agentId } }, data: { revokedAt: new Date() } });
         const refused = await read(c);
@@ -916,7 +916,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
       it(`${surface}, ${cls}: not in a session for another subscribed person`, async () => {
         const { w, t, session, read } = await setup();
         await createDbAgentSubscription(db, w.leo, w.agentId);
-        const c: Caller = { ...w.key, hadronSession: (await session({ userId: w.leo })).id };
+        const c: Caller = { ...w.key, amalitSession: (await session({ userId: w.leo })).id };
         expect(await read(c)).not.toContain(`${t.mark}C`);
       }, ITEM_3_TEST_MS);
 
@@ -928,13 +928,13 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
             : (await db.agent.create({ data: { id: generateId(), ...w.tenant, name: 'B', urn: `${w.root}:b` } as never })).id;
           await db.memory.update({ where: { id: t.id }, data: { [column]: other } });
           if (column === 'userMemoryOfAgentId') await createDbAgentSubscription(db, w.mia, other);
-          expect(await read({ ...w.key, hadronSession: (await session()).id }), column).not.toContain(`${t.mark}C`);
+          expect(await read({ ...w.key, amalitSession: (await session()).id }), column).not.toContain(`${t.mark}C`);
         }
       }, ITEM_3_TEST_MS);
 
       it(`${surface}, ${cls}: not the person's other memories, which the session does not name`, async () => {
         const { w, t, session, read } = await setup();
-        const c: Caller = { ...w.key, hadronSession: (await session()).id };
+        const c: Caller = { ...w.key, amalitSession: (await session()).id };
         expect(await read(c)).toContain(`${t.mark}C`);
         for (const shape of SHAPES) {
           const other = await seed(w, cls, shape);
@@ -948,7 +948,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
       it(`${surface}, ${cls}: not once the session has ended`, async () => {
         const { w, t, session, read } = await setup();
         const s = await session();
-        const c: Caller = { ...w.key, hadronSession: s.id };
+        const c: Caller = { ...w.key, amalitSession: s.id };
         expect(await read(c)).toContain(`${t.mark}C`);
         await db.session.update({ where: { id: s.id }, data: { endedAt: new Date() } });
         expect(await read(c)).not.toContain(`${t.mark}C`);

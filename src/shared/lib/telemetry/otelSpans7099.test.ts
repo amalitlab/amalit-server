@@ -1,5 +1,5 @@
 /**
- * hadron-server#7099 (slice 3a) — the spans made from the request and job lines, their sampling, the settings that turn
+ * amalit-server#7099 (slice 3a) — the spans made from the request and job lines, their sampling, the settings that turn
  * them on, and the seam that keeps a failing exporter from changing anything. The provider is private and registers
  * nothing global; spans are read from an in-memory exporter.
  */
@@ -97,7 +97,7 @@ describe('#7099 request spans', () => {
     expect(span.status).toEqual({ code: SpanStatusCode.OK });
     expect(span.events).toEqual([]);
     expect(span.links).toEqual([]);
-    expect(span.instrumentationScope.name).toBe('hadron-server');
+    expect(span.instrumentationScope.name).toBe('amalit-server');
     expect(Object.keys(attrs(span)).every((k) => ALLOWED_KEYS.includes(k))).toBe(true);
     const [line] = requestLineFields(scope, done, 'x');
     expect(attrs(span)).toEqual({

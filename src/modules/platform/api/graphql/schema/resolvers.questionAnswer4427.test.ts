@@ -100,8 +100,8 @@ describe('answerQuestion: a decider answers, again, and takes it back', () => {
   it('free text alone, or beside an option, is an answer; the client states where it was given', async () => {
     const log = await createLog();
     const a = await freeText(log.row.id);
-    await answer(a.row.id, { text: 'Call it Hadron.', via: 'CLI' }, a.row.revSeq);
-    expect((await dataOf(a.row.id)).answers[0]).toMatchObject({ key: null, text: 'Call it Hadron.', via: 'cli' });
+    await answer(a.row.id, { text: 'Call it Amalit.', via: 'CLI' }, a.row.revSeq);
+    expect((await dataOf(a.row.id)).answers[0]).toMatchObject({ key: null, text: 'Call it Amalit.', via: 'cli' });
     const b = await ask(log.row.id);
     await answer(b.row.id, { optionKey: 'no', text: 'Not before Friday.', via: 'MCP' }, b.row.revSeq);
     expect((await dataOf(b.row.id)).answers[0]).toMatchObject({ key: 'no', text: 'Not before Friday.', via: 'mcp' });

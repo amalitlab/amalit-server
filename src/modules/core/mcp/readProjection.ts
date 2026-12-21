@@ -1,5 +1,5 @@
 /**
- * The node read projection and its rendering for the MCP read tools (hadron-server#46, seam A).
+ * The node read projection and its rendering for the MCP read tools (amalit-server#46, seam A).
  *
  * Moved out of src/mcp/server.ts unchanged: the projection row and its loader (`loadCurrentReadProjection`), the batch
  * prefetches the renderer reads (validation reports, task refs, human names, event-code URNs), the signature and actor
@@ -42,7 +42,7 @@ import { memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult } from './urnResolution
  *
  * #696: the fragment addresses a resource OF the node, and neither read tool
  * projects one separately — so returning the parent's projection unannotated
- * answers a question the caller did not ask (hadron-server#994's harm on a read
+ * answers a question the caller did not ask (amalit-server#994's harm on a read
  * surface). ONE spelling, shared by hadron_get_node and hadron_get_nodes,
  * because cor:api:040:01 makes their per-node output the same thing and two
  * copies of a notice drift (PR #1088 review, Codex P2 — the batch dropped it).
@@ -107,7 +107,7 @@ export type ReadProjectionNode = {
   memory: { isEncrypted: boolean };
   outgoingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; target: { id: string; loc: string; memoryId: string; name: string } }>;
   incomingEdges: Array<{ name: string | null; loc: string; memoryId: string; governedKind?: unknown; source: { id: string; loc: string; memoryId: string; name: string } }>;
-  /** hadron-server#6049: the edge-set marker, read in the row's own snapshot before its edges ({@link loadCurrentReadProjection}). */
+  /** amalit-server#6049: the edge-set marker, read in the row's own snapshot before its edges ({@link loadCurrentReadProjection}). */
   edgeSetSeq?: number;
 };
 
@@ -142,7 +142,7 @@ export async function loadCurrentReadProjection(
     if (byBranch) return (await mcpBranchPrefixesFor(tx as unknown as typeof db, txAuth, readViaMemoryId)) !== undefined;
     return canReadMemory(tx as unknown as typeof db, txAuth, readViaMemoryId, EXPLICIT_REF);
   }, async (tx) => {
-    // hadron-server#6049 (BLIND F1 at b04267ed): the edge-set marker is read in this snapshot and BEFORE the node and its
+    // amalit-server#6049 (BLIND F1 at b04267ed): the edge-set marker is read in this snapshot and BEFORE the node and its
     // edges, so it can lag the edges served but never count a save they do not show.
     const edgeSetSeq = (await readEdgeSetMarks(tx, [nodeId])).get(nodeId) ?? 0;
     const row = await loadProjectionRow(tx);
@@ -415,7 +415,7 @@ export async function resolveShownEdges<N extends {
 }
 
 /**
- * hadron-server#2854 (cor:api:040:02): how many links the batch read would SHOW for this node: none for a branch-only
+ * amalit-server#2854 (cor:api:040:02): how many links the batch read would SHOW for this node: none for a branch-only
  * read (it serves no edges), otherwise the size of `resolveShownEdges`, the very set the renderer prints. A link to or
  * from a memory the caller cannot read adds nothing, so the cap refusal never reveals one (cor:api:140:03). Run on the
  * metadata pass, before any body is read.
@@ -702,7 +702,7 @@ export async function renderNodeReadProjection(
     }
   }
 
-  // hadron-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
+  // amalit-server#6049: the edge-set freshness marker, the value an MCP edge tool's `Source edge set:` receipt is compared
   // with. Omitted before any recorded edge write, and on an inherited read (the base node's marker does not describe the
   // edges such a read lists).
   // The row carries it (read before its edges); a row loaded any other way shows none rather than one read after its edges.

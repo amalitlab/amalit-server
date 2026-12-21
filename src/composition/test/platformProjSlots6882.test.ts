@@ -1,5 +1,5 @@
 /**
- * hadron-server#6882 (slice 18 of #6153): `platform`'s slots `projectZero` and `modelGroups`, filled by `proj`.
+ * amalit-server#6882 (slice 18 of #6153): `platform`'s slots `projectZero` and `modelGroups`, filled by `proj`.
  *
  * Both setups fill them under `proj`'s name with `proj`'s own functions (the test setup, `registerHooks.ts`, and the
  * server, `hooks.ts`); `platform`'s two calls hand their arguments on as the same objects and return what the slot

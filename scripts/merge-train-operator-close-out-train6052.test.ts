@@ -1,5 +1,5 @@
 /**
- * hadron-server#6052 (the gate's second script): `merge-train-operator-close-out-train.mjs`, moved into `scripts/` so it
+ * amalit-server#6052 (the gate's second script): `merge-train-operator-close-out-train.mjs`, moved into `scripts/` so it
  * has a source commit.
  *
  * The mechanical close-out of a pushed train (run-a-merge-train steps 9 to 12): verify every PR merged and is on main,
@@ -57,13 +57,13 @@ function world(over: Partial<World> = {}): World {
     ],
     tasks: {
       6001: [
-        { handle: 'AT0.1.9.1', id: 'id-6001', title: 'Merge hadron-server#6001', assignee: 'maren', createdAt: '2026-12-06T10:00:00Z', status: 'STARTED', description: 'Closes #5001, #5002 and #5003.\nKnown limits: QA ran no live stack.' },
+        { handle: 'AT0.1.9.1', id: 'id-6001', title: 'Merge amalit-server#6001', assignee: 'maren', createdAt: '2026-12-06T10:00:00Z', status: 'STARTED', description: 'Closes #5001, #5002 and #5003.\nKnown limits: QA ran no live stack.' },
         // an older merge task for the same PR, and one of another operator: neither is chosen
-        { handle: 'AT0.1.8.1', id: 'id-old', title: 'Merge hadron-server#6001', assignee: 'Maren', createdAt: '2026-12-05T10:00:00Z', status: 'FINISHED', description: 'Closes #9999.' },
-        { handle: 'AT0.1.9.2', id: 'id-other', title: 'Merge hadron-server#6001', assignee: 'Otto', createdAt: '2026-12-06T11:00:00Z', status: 'PENDING', description: 'Closes #9998.' },
+        { handle: 'AT0.1.8.1', id: 'id-old', title: 'Merge amalit-server#6001', assignee: 'Maren', createdAt: '2026-12-05T10:00:00Z', status: 'FINISHED', description: 'Closes #9999.' },
+        { handle: 'AT0.1.9.2', id: 'id-other', title: 'Merge amalit-server#6001', assignee: 'Otto', createdAt: '2026-12-06T11:00:00Z', status: 'PENDING', description: 'Closes #9998.' },
       ],
       6002: [
-        { handle: 'AT0.2.4.1', id: 'id-6002', title: 'Merge hadron-server#6002', assignee: 'Maren', createdAt: '2026-12-06T10:00:00Z', status: 'PENDING', description: 'Closes no issue; Refs #5100.' },
+        { handle: 'AT0.2.4.1', id: 'id-6002', title: 'Merge amalit-server#6002', assignee: 'Maren', createdAt: '2026-12-06T10:00:00Z', status: 'PENDING', description: 'Closes no issue; Refs #5100.' },
       ],
     },
     builds: { 6001: ['AT0.1', 'AT0.12'], 6002: ['AT0.2'] },
@@ -112,7 +112,7 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (w.refOwner && !args[4].startsWith(`https://github.com/${w.refOwner}/`)) return `note line\n[]`;
       const rows = [
         ...(w.tasks[n] ?? []).map((t) => ({ id: t.id, handle: t.handle, title: t.title, assignee: { name: t.assignee }, createdAt: t.createdAt, status: t.status })),
-        ...(w.builds[n] ?? []).map((handle) => ({ id: `id-${handle}`, handle, title: `Build hadron-server#${n}`, assignee: { name: 'Byron' } })),
+        ...(w.builds[n] ?? []).map((handle) => ({ id: `id-${handle}`, handle, title: `Build amalit-server#${n}`, assignee: { name: 'Byron' } })),
       ];
       return `note line\n${JSON.stringify(rows)}`;
     }
@@ -208,7 +208,7 @@ describe('#6052 close-out: facts', () => {
 
   it('a merge task titled Land is found like one titled Merge (the saved copy of 2026-12-10)', () => {
     const w = world();
-    w.tasks[6002][0].title = 'Land hadron-server#6002';
+    w.tasks[6002][0].title = 'Land amalit-server#6002';
     const r = go(w, false);
     expect(r.code).toBe(0);
     expect(r.lines).toContain(`#6002: merged=true ancestor=y merge=${M2.slice(0, 10)} task=AT0.2.4.1 closes=[]`);
@@ -216,9 +216,9 @@ describe('#6052 close-out: facts', () => {
 
   it('a task titled Landing, or naming another PR, is not a merge task', () => {
     const w = world();
-    w.tasks[6002][0].title = 'Landing hadron-server#6002';
+    w.tasks[6002][0].title = 'Landing amalit-server#6002';
     expect(go(w, false).code).toBe(4);
-    w.tasks[6002][0].title = 'Land hadron-server#60021';
+    w.tasks[6002][0].title = 'Land amalit-server#60021';
     expect(go(w, false).code).toBe(4);
   });
 
@@ -277,12 +277,12 @@ describe('#6052 close-out: --apply', () => {
     expect(body).toContain('— Maren, merge-train-operator');
     const ev = r.writes().find((c) => c[0] === 'gh' && c[1] === 'issue' && c[3] === '5001')!;
     const evBody = ev[ev.indexOf('--body') + 1];
-    expect(evBody).toContain(`Closed by hadron-server#6001, landed on main in merge ${M1.slice(0, 10)}`);
+    expect(evBody).toContain(`Closed by amalit-server#6001, landed on main in merge ${M1.slice(0, 10)}`);
     expect(evBody).toContain('Seats at the landed head: local APPROVE, qa PASS.');
     expect(evBody).toContain('Known limits: QA ran no live stack.');
     const fin = r.writes().find((c) => c[3] === 'finish' && c[4] === 'id-6001')!;
     expect(fin.slice(5)).toEqual([
-      '--outcome', 'delivered', '--summary', `hadron-server#6001 landed on main, merge ${M1.slice(0, 10)} (${TRAIN})`,
+      '--outcome', 'delivered', '--summary', `amalit-server#6001 landed on main, merge ${M1.slice(0, 10)} (${TRAIN})`,
       '--evidence', `https://github.com/${REPO}/commit/${M1}`,
       '--worked-from', 'hrn:node:hadronmemory.com:merge-train-operator-system:tasks:run-a-merge-train',
     ]);

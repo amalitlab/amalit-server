@@ -1,5 +1,5 @@
 /**
- * hadron-server#603 (cor:api:120:02 Sorting), first slice: `teamWorkItems(sort:)`. Pins, for BOTH read paths (the ownerless
+ * amalit-server#603 (cor:api:120:02 Sorting), first slice: `teamWorkItems(sort:)`. Pins, for BOTH read paths (the ownerless
  * github ref reads raw SQL; every other filter reads the sorted raw SQL that replaces Prisma's findMany under a sort):
  *  1. one key; direction; two keys; the id breaks a tie; a missing value is last in BOTH directions;
  *  2. `sort` absent, null or [] keeps newest first;

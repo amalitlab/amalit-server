@@ -1,5 +1,5 @@
 /**
- * hadron-server#5012 (Billing A5), pins R8 and R9: the service-user mode of
+ * amalit-server#5012 (Billing A5), pins R8 and R9: the service-user mode of
  * `admin:mint-token` (`--create-service-user <handle>`).
  *
  * Gate rulings: 10.3 the service user has `identityProvider` null and `name`

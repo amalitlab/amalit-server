@@ -15,10 +15,10 @@ datasource db {
   extensions = [vector]
 }
 
-// ─── Hadron entity model ──────────────────────────────────────────────
+// ─── Amalit entity model ──────────────────────────────────────────────
 //
 // This schema is the **canonical** source of entity definitions for the
-// Hadron platform. The legacy Entities.md (in the sister `hadron-concept`
+// Amalit platform. The legacy Entities.md (in the sister `hadron-concept`
 // repo, at hadron-specs/General/Entities.md) was folded into this file on
 // 2026-05-11 and deleted; do not recreate it.
 //
@@ -430,7 +430,7 @@ model User {
   // for "find the existing User this chatbot already provisioned for
   // external-7." Dropping it would force every chatbot call to create
   // a new User row (no idempotency) or require the chatbot to track
-  // the hadron user-id itself on every call. That requires a separate
+  // the amalit user-id itself on every call. That requires a separate
   // design discussion — restored `externalId` for now; deferred the
   // drop. See spec.md §"Assumptions" for the deferral note.
   /// App-scoped external user id. Composite-unique with `externalAppId`.
@@ -859,7 +859,7 @@ model OrgMember {
 }
 
 /// A knowledge graph: a named container of Nodes and the Edges between them, with its own URN, owner, access
-/// rules and settings. Everything an agent or a person stores in Hadron is stored in a memory.
+/// rules and settings. Everything an agent or a person stores in Amalit is stored in a memory.
 ///
 /// Ownership: exactly one of `organizationId` and `ownerUserId` is set (`chk_memory_owner_xor`), so a memory
 /// belongs to an organization or directly to a user.
@@ -1058,7 +1058,7 @@ model Memory {
   /// Versioned last completed sync outcome; null after a clean sync (or before any sync).
   lastSyncReport       String?           @map("last_sync_report")
   /// #5640 (hrn:node:hadronmemory.com:specs:cor:int:010:01, Decided answer A) — when this memory's root page (the node at the
-  /// slug loc) was deleted in Hadron: the repository must keep no front page until a live node
+  /// slug loc) was deleted in Amalit: the repository must keep no front page until a live node
   /// exists at the slug loc again, with NO time limit, so the state must outlast the soft-deleted
   /// tombstone that #5204's push check reads. Kept by the triggers in
   /// prisma/git-mirror-obligation-invariants.sql (set on the slug-loc node's soft or hard delete,
@@ -1192,7 +1192,7 @@ model Memory {
   /// #1325 — this memory's rulebook, at most one row. ABSENT reads as the
   /// empty config: it is materialized on the first rule write, never at memory
   /// creation (there is no shared creation helper to hang that on —
-  /// hadron-server findings:memory-creation-has-no-shared-helper).
+  /// amalit-server findings:memory-creation-has-no-shared-helper).
   config              MemoryConfig?
   defaultSkips        MemoryConfigDefaultSkip[]
   gitMirrorObligations GitMirrorObligation[]
@@ -2869,7 +2869,7 @@ model MemorySubscription {
   @@map("memory_subscriptions")
 }
 
-/// One running Hadron server instance, hosted or self-hosted. The row gives the server an identity that
+/// One running Amalit server instance, hosted or self-hosted. The row gives the server an identity that
 /// server-owned things can belong to and be addressed by.
 ///
 /// Relationships: owns the server-level AiServiceConfigs (the last step of the configuration lookup), the
@@ -3699,7 +3699,7 @@ model PrincipalGrant {
   @@map("principal_grants")
 }
 
-/// One installation of the Hadron Slack app in a Slack workspace, owned by an Organization. It tells the server
+/// One installation of the Amalit Slack app in a Slack workspace, owned by an Organization. It tells the server
 /// which organization and which App a message or command from that workspace belongs to.
 ///
 /// Relationships: belongs to an Organization and is deleted with it. `defaultApp` is the App that serves
@@ -3717,7 +3717,7 @@ model PrincipalGrant {
 model SlackConnection {
   id               String    @id @default(cuid())
   organizationId   String    @map("organization_id")
-  /// The Hadron App that serves commands from this workspace.
+  /// The Amalit App that serves commands from this workspace.
   defaultAppId     String    @map("default_app_id")
   /// The slackClient dispatch key ('slack' today).
   provider         String    @default("slack")
@@ -3783,7 +3783,7 @@ model SlackEventReceipt {
   @@map("slack_event_receipts")
 }
 
-/// One Telegram bot registered for a Hadron App (#597, Telegram phase 2). The bot token is held ENCRYPTED IN THE
+/// One Telegram bot registered for an Amalit App (#597, Telegram phase 2). The bot token is held ENCRYPTED IN THE
 /// TELEGRAM TOOL (hadrontool-telegram), never in core: createTelegramConnection forwards it once and this row keeps
 /// only the identity the tool derived.
 ///
@@ -3951,7 +3951,7 @@ model WebFetchEventReceipt {
 /// Behaviour:
 /// - The row grants nothing by itself. Every call goes through the action-policy chain as
 ///   `tool.mcp__<slug>__<tool>` and uses the run's action budget.
-/// - The server is reached through a stateless capability tool that knows nothing about Hadron
+/// - The server is reached through a stateless capability tool that knows nothing about Amalit
 ///   (hrn:node:hadronmemory.com:specs:cor:int:030:01). This row holds what that tool is given per call: the URL
 ///   and the static request headers.
 /// - `headersEncrypted` is write-only: readers see only whether headers are set.
@@ -4121,7 +4121,7 @@ model ResendSender {
   id              String   @id @default(cuid())
   organizationId  String   @unique(map: "resend_senders_organization_id_uniq") @map("organization_id")
   /// Fixed sender identity accepted by Resend, e.g.
-  /// `Hadron Agent <agent@example.com>`. Not secret.
+  /// `Amalit Agent <agent@example.com>`. Not secret.
   fromAddress     String   @map("from_address")
   /// AES-256-GCM-encrypted Resend sending-access API key
   /// (src/lib/tokenCrypto.ts). WRITE-ONLY on the API surface.
@@ -4468,7 +4468,7 @@ model App {
   @@index([urn])
   @@index([ownerUserId])
   @@index([legacyUrn])
-  /// #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): the App's latest report of whether work exists OUTSIDE Hadron
+  /// #4937 (hrn:node:hadronmemory.com:specs:cor:agt:050:31): the App's latest report of whether work exists OUTSIDE Amalit
   /// (GitHub issues and the like), made by an App manager through `reportExternalTasks`. NULL = never reported, and the
   /// lead cadence alarm does not exist for such an App. The platform never learns what the external tasks are, and there
   /// is no staleness rule: the latest report counts however old it is.
@@ -6079,7 +6079,7 @@ model SecretEvent {
   @@map("secret_events")
 }
 
-/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Hadron
+/// The list of personal-data paths and tools an App's managers wrote: what the agent harness hooks watch for. Amalit
 /// ships no default; an App with no row has no list and its hooks record nothing.
 ///
 /// Relationships: one row per App (the App's id is the primary key), deleted with the App.
@@ -6833,9 +6833,9 @@ model UsageCostCorrection {
 ///   (hrn:node:hadronmemory.com:specs:cor:dmo:170:08).
 /// - At most one entry per (`sourceType`, `sourceId`), so a payment notification that arrives twice produces one
 ///   entry; the same pair with another organization, amount or kind is refused. A grant or an adjustment must name
-///   its source (hadron-server#5007); entries with no source (a debit written without one, or a grant written
+///   its source (amalit-server#5007); entries with no source (a debit written without one, or a grant written
 ///   before #5007) are not limited.
-/// - `expiresAt` on a grant is enforced (hadron-server#5011): spend draws on the soonest-expiring grant first and on
+/// - `expiresAt` on a grant is enforced (amalit-server#5011): spend draws on the soonest-expiring grant first and on
 ///   credit that never expires last (hrn:node:hadronmemory.com:specs:cor:dmo:170:11), and once a grant has expired
 ///   what is left of it is settled by one `adjustment` entry of minus that amount with the pair (`grant-expiry`,
 ///   <grant id>), written by the server once per grant, also when nothing was left
@@ -6847,13 +6847,13 @@ model CreditLedgerEntry {
   /// The owning organization; null for a person's entry. At most one of this and `ownerUserId` is set
   /// (`chk_credit_ledger_one_owner`, prisma/credit-ledger-invariants.sql); the writers set exactly one. It may become null.
   organizationId   String?   @map("organization_id")
-  /// The owning person; null for an organization's entry (hadron-server#5014).
+  /// The owning person; null for an organization's entry (amalit-server#5014).
   ownerUserId      String?   @map("owner_user_id")
   /// 'grant' | 'debit' | 'adjustment' (validated in src/lib/metering).
   kind             String
   /// Signed micro-cents (1e-8 USD). Grants positive, debits negative.
   amountMicroCents BigInt    @map("amount_micro_cents")
-  /// When a grant expires; enforced by the settlement of hadron-server#5011. Null on debits, adjustments and credit
+  /// When a grant expires; enforced by the settlement of amalit-server#5011. Null on debits, adjustments and credit
   /// that never expires.
   expiresAt        DateTime? @map("expires_at")
   /// Provenance: e.g. ('usage-event', <UsageEvent.id>), ('admin', <userId>),
@@ -6963,7 +6963,7 @@ model MemoryNodePending {
 /// - Kept by triggers on `edges` (prisma/node-edge-mark-invariants.sql), so ONE mechanism covers every edge writer: the
 ///   edge doors, inline edges on node writes, the MCP edge tools, graph and Git sync, derived INCLUDE edges, a restore,
 ///   a node delete or move, a merge.
-/// - Counts only the node's OUTGOING edges held in the source node's own memory (the hadron-server#6049 gate): an incoming
+/// - Counts only the node's OUTGOING edges held in the source node's own memory (the amalit-server#6049 gate): an incoming
 ///   edge can be written from a memory the node's reader cannot read, and counting it would disclose that write
 ///   (hrn:node:hadronmemory.com:specs:cor:api:140:03).
 /// - Forward only: one step per committed transaction that wrote the node's outgoing edges. It is not a revision (an
@@ -9234,7 +9234,7 @@ model HostWorkerAssignment {
 }
 
 /// One login of a model subscription account of a team App: the expiry its host reported, the account's owner and the
-/// warnings the platform has posted for it (hadron-server#6309, the draft rule hrn:node:hadronmemory.com:specs:cor:agt:140:06, Proposed). Kept in its own
+/// warnings the platform has posted for it (amalit-server#6309, the draft rule hrn:node:hadronmemory.com:specs:cor:agt:140:06, Proposed). Kept in its own
 /// record, not on an `account-usage` snapshot: each snapshot is a separate observation (hrn:node:hadronmemory.com:specs:cor:agt:140:01) and any writer of
 /// the usage memory could rewrite a value kept there.
 ///

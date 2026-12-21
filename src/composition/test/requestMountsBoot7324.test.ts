@@ -1,4 +1,4 @@
-/** hadron-server#7324 — the refusal of a GraphQL mount at the root, pinned at server creation and not only at the matcher. */
+/** amalit-server#7324 — the refusal of a GraphQL mount at the root, pinned at server creation and not only at the matcher. */
 import { describe, expect, it, vi } from 'vitest';
 import { createServerOnCleanDb } from './startServerFixture.js';
 

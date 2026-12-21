@@ -12,7 +12,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { getComplexity, simpleEstimator } from 'graphql-query-complexity';
 import { buildSchema, parse } from 'graphql';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { hadronListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
+import { amalitListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { listPage } from '../../../../../shared/lib/listPage.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
@@ -215,7 +215,7 @@ describe('key list cursors (#3232)', () => {
 
   describe('the cost of a cursor (#3232 blind F1)', () => {
     const schema = buildSchema(typeDefs);
-    const cost = (q: string) => getComplexity({ schema, query: parse(q), variables: {}, estimators: [hadronListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
+    const cost = (q: string) => getComplexity({ schema, query: parse(q), variables: {}, estimators: [amalitListEstimator({ maxCost: 200000, listFactor: 10 }), simpleEstimator({ defaultComplexity: 1 })] });
     it('a page with `after` costs exactly the page without it, and the size still caps at 200', () => {
       expect(cost('{ appKeysPage(appRef: "a", limit: 50, after: "x") { items { id } total nextCursor } }'))
         .toBe(cost('{ appKeysPage(appRef: "a", limit: 50) { items { id } total nextCursor } }'));

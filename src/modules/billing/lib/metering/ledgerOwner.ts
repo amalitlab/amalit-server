@@ -1,5 +1,5 @@
 /**
- * hadron-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Edge case "An entry is never written for a deleted owner",
+ * amalit-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, Edge case "An entry is never written for a deleted owner",
  * Decided, Holger 2026-11-27): an append to the credit ledger that finds its owner deleted when it commits is refused and writes
  * nothing, so no entry ever names a deleted owner and none is written without one.
  *

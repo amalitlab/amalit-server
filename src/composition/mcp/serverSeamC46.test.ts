@@ -1,5 +1,5 @@
 /**
- * hadron-server#46 seam C: the MCP transport and session registry moved out of src/mcp/server.ts into
+ * amalit-server#46 seam C: the MCP transport and session registry moved out of src/mcp/server.ts into
  * transportRegistry.ts, unchanged.
  *
  * Pinned here:
@@ -66,7 +66,7 @@ const MOVED = [
   'sessionlessMcpExpressAdapter',
 ];
 
-describe('hadron-server#46 seam C', () => {
+describe('amalit-server#46 seam C', () => {
   it('transportRegistry.ts: no import chain reaches server.ts; every relative import resolves; no import() is computed', () => {
     const { chain, unresolved, computed } = chainTo(resolve(HERE, 'transportRegistry.ts'));
     expect(unresolved, 'relative imports the walk could not resolve (an unresolved edge could hide a chain)').toEqual([]);

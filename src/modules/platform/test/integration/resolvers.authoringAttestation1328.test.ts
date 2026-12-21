@@ -17,7 +17,7 @@ import { lockMemoryConfigExclusive } from '../../../core/lib/governedRole.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
-import { hadronUpdateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitUpdateNode } from '../../lib/runner/tools/nodeTools.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<Record<string, unknown>>>;
 
@@ -293,8 +293,8 @@ describe('#1328 runner tools', () => {
     const org = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
     const run = { principal: portal(), db, run: { id: 'run', organizationId: org.organizationId } } as never;
     const args = { urn: 'hrn:node:attest-org:mem:a', content: 'by run' };
-    await expectRefused(hadronUpdateNode.execute(run, args), 'AUTHORING_ATTESTATION_MISSING');
-    await hadronUpdateNode.execute(run, { ...args, authoredWith: claim() });
+    await expectRefused(amalitUpdateNode.execute(run, args), 'AUTHORING_ATTESTATION_MISSING');
+    await amalitUpdateNode.execute(run, { ...args, authoredWith: claim() });
     expect(await stored('a')).toMatchObject({ content: 'by run', authoredByTask: taskId });
   });
 });

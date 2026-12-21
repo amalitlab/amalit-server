@@ -1,8 +1,8 @@
 /**
- * hadron-server#6887 (slice 23 of #6864): the test setup and the composition fill `proj`'s slots `matcherTickSteps`
+ * amalit-server#6887 (slice 23 of #6864): the test setup and the composition fill `proj`'s slots `matcherTickSteps`
  * and `stallTickSteps` under `team`'s name, each with `team`'s own functions as they are (`test/registerHooks.ts`,
- * `../hooks.ts`). hadron-server#6889 (slice 25) added the third slot, `stoppedAndHeld`, and hadron-server#6888 (slice
- * 24) the fourth, `alarmDoors`, and hadron-server#6891 (slice 27) the fifth, `registerAnswers`, all held here the same way.
+ * `../hooks.ts`). amalit-server#6889 (slice 25) added the third slot, `stoppedAndHeld`, and amalit-server#6888 (slice
+ * 24) the fourth, `alarmDoors`, and amalit-server#6891 (slice 27) the fifth, `registerAnswers`, all held here the same way.
  *
  * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
  * loads the composition's hooks file in a fresh module graph and reads what it provided.

@@ -1,5 +1,5 @@
 /**
- * Every file that holds a part of the GraphQL schema text (hadron-server#6153, decision D7: the schema stays schema
+ * Every file that holds a part of the GraphQL schema text (amalit-server#6153, decision D7: the schema stays schema
  * text, each module holding its part). composition's file holds what is not yet cut by module; a module that has been
  * cut out holds its own; shared's holds the schema base (the scalars). The schema checks read this list, so a part is
  * never checked by one of them and missed by another; scripts/sdl-part-files.test.ts fails when a `typeDefs.ts` under

@@ -1,5 +1,5 @@
 /**
- * The URN a task is served under, moved down from `proj/lib/agentTasks/handle.ts` (hadron-server#6882, slice 18 of
+ * The URN a task is served under, moved down from `proj/lib/agentTasks/handle.ts` (amalit-server#6882, slice 18 of
  * #6153), which re-exports it: global search (`platform`) and `AgentTask.urn` (`proj`) apply the one rule, and it
  * needs only the URN composer of `shared`.
  */

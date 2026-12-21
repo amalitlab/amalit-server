@@ -178,11 +178,11 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
     OLD.authored_by_revision IS DISTINCT FROM NEW.authored_by_revision))
   EXECUTE FUNCTION hadron_git_mirror_capture_node_write();
 
--- #5640 (cor:int:010:01, Decided answer A): a root page deleted in Hadron leaves the repository with no
+-- #5640 (cor:int:010:01, Decided answer A): a root page deleted in Amalit leaves the repository with no
 -- front page until a live node exists at the slug loc again — with NO time limit, so the state must
 -- outlast the soft-deleted tombstone that #5204's push check reads. One nullable
 -- memories.root_page_removed_at remembers the deletion: set when the node at the memory's slug loc is
--- soft-deleted or hard-deleted in Hadron, kept when the tombstone is later purged (the purged row's own
+-- soft-deleted or hard-deleted in Amalit, kept when the tombstone is later purged (the purged row's own
 -- capture finds the flag already set and writes nothing), and cleared when a live node lands at the
 -- slug loc again (a tombstone restore, a new node, or a repo-wins import — the restore legs of the
 -- coordinator's conditions 1 and 4). Step 6 of pushMemoryToGit skips the manifest while it is set; the
@@ -203,7 +203,7 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
 -- repo-wins cleanup must behave as on main, so the sync's cleanup marks its transaction with the
 -- `hadron.repo_wins_cleanup` custom GUC (SET LOCAL, dies with the transaction) and the capture function
 -- ignores deletes made under it — while the clear function does NOT: a live node landing at the slug
--- loc through a repo-wins import still clears the flag. A flag set by a deletion in Hadron therefore
+-- loc through a repo-wins import still clears the flag. A flag set by a deletion in Amalit therefore
 -- survives the cleanup purging that tombstone (condition 1, both legs).
 --
 -- Condition 2: the capture updates at most the one memory row, only for a slug-loc match, and only
@@ -261,7 +261,7 @@ DECLARE
   v_urn text;
   v_slug text;
 BEGIN
-  -- Scope guard 2: the sync's own repo-wins cleanup never records a Hadron deletion.
+  -- Scope guard 2: the sync's own repo-wins cleanup never records an Amalit deletion.
   IF coalesce(current_setting('hadron.repo_wins_cleanup', true), '') <> '' THEN
     RETURN NULL;
   END IF;

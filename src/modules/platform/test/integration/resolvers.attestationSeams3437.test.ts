@@ -38,8 +38,8 @@ import { parseDataKey, isCiphertext } from '../../../../shared/lib/crypto.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { decryptNodeFieldsWithKey } from '../../../core/lib/nodeCrypto.js';
 import { computeRevisionStateHash, ensureCurrentNodeRevisionInTransaction } from '../../../core/lib/nodeRevisionSnapshot.js';
-import { hadronCreateNode } from '../../lib/runner/tools/nodeTools.js';
-import { hadronStoreFile } from '../../../../composition/lib/runner/tools/index.js';
+import { amalitCreateNode } from '../../lib/runner/tools/nodeTools.js';
+import { amalitStoreFile } from '../../../../composition/lib/runner/tools/index.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
@@ -243,9 +243,9 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
       await tombstone(first.id);
       const run = await runCtx();
       const args = { urn: `hrn:node:${ORG}:mem:a`, name: 'A', content: 'by run' };
-      await expectRefused(hadronCreateNode.execute(run as never, args), 'AUTHORING_ATTESTATION_MISSING');
+      await expectRefused(amalitCreateNode.execute(run as never, args), 'AUTHORING_ATTESTATION_MISSING');
       expect((await stored('a')).deletedAt).not.toBeNull();
-      await hadronCreateNode.execute(run as never, { ...args, authoredWith: claim() });
+      await amalitCreateNode.execute(run as never, { ...args, authoredWith: claim() });
       expect(await stored('a')).toMatchObject({ content: 'by run', deletedAt: null, authoredByTask: taskId });
     });
   });
@@ -256,7 +256,7 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
       await tombstone(first.id);
       const run = await runCtx();
       const args = { urn: `hrn:node:${ORG}:mem:files:report`, filename: 'report.md', content: 'text' };
-      await expect(hadronStoreFile.execute(run as never, args)).rejects.toMatchObject({
+      await expect(amalitStoreFile.execute(run as never, args)).rejects.toMatchObject({
         extensions: { code: 'AUTHORING_ATTESTATION_MISSING', role: 'guide', taskAccess: 'READABLE' },
       });
       expect((await stored('files:report')).deletedAt).not.toBeNull();

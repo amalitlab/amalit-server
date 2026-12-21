@@ -5,7 +5,7 @@
  *   DATABASE_URL=<url> pnpm tsx scripts/db/backfill-deleted-memory-assets-5136.ts            # dry run: counts and bytes per owner, writes nothing
  *   DATABASE_URL=<url> pnpm tsx scripts/db/backfill-deleted-memory-assets-5136.ts --apply    # soft-delete, in bounded batches
  *
- * The gate's three decisions (hadron-server#5136, CHECKED):
+ * The gate's three decisions (amalit-server#5136, CHECKED):
  *   - INSTANT: the run instant, one value taken when `--apply` starts and stamped on every file, so each file gets the full recovery window.
  *     (Not the memory's own `deletedAt`: the next janitor pass would destroy the bytes at once, and the window is this backfill's only undo.)
  *   - SCOPE: exactly the live files (`deleted_at IS NULL`) of soft-deleted memories (`memories.deleted_at IS NOT NULL`). Never a live

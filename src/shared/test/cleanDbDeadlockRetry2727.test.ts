@@ -1,5 +1,5 @@
 /**
- * hadron-server#2727: cleanDb's TRUNCATE transaction (truncateAfterQuiescence) runs again when Postgres makes it the
+ * amalit-server#2727: cleanDb's TRUNCATE transaction (truncateAfterQuiescence) runs again when Postgres makes it the
  * victim of a deadlock, and only then.
  *
  * The sighting (hosted CI, 2026-12-17, src/composition/test/authUserMergePreviewNeeds838.test.ts): a test left a read
@@ -52,7 +52,7 @@ afterEach(async () => {
   await db.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS ${ATTEMPTS}`);
 });
 
-describe('hadron-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', () => {
+describe('amalit-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', () => {
   it('a real lock cycle with a leftover reader: the cleanup is rolled back, the reader finishes, and the same transaction then runs', async () => {
     // Which of the two Postgres fails is decided by whose deadlock check runs first: the one that began to wait
     // first, here the cleanup, as long as the reader asks for its second lock within `deadlock_timeout` (1 s). If a
@@ -84,7 +84,7 @@ describe('hadron-server#2727: a deadlock in cleanDb\'s TRUNCATE transaction', ()
       const second = await reader.query(`LOCK TABLE auth_codes IN ACCESS SHARE MODE /* ${TAG} second */`).then(() => 'granted' as const, (e: { code?: string }) => e.code);
       // The reader keeps its transaction open until the cleanup has logged "still busy" a second time: the wait for
       // quiet after the deadlock. A COMMIT at the deadlock warning would race that re-check, which logs only while the
-      // reader is still open (hadron-server#7400). The deadlock warning comes before it, so it too is taken while the
+      // reader is still open (amalit-server#7400). The deadlock warning comes before it, so it too is taken while the
       // reader's statement is still the last thing its backend ran.
       if (second === 'granted') {
         await vi.waitFor(() => expect(busyWarnings(), 'the cleanup waited for quiet again after the deadlock').toHaveLength(2), { timeout: 10_000, interval: 10 });

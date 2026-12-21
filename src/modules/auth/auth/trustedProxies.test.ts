@@ -1,5 +1,5 @@
 /**
- * hadron-server#7195 — TRUSTED_PROXIES: the operator's own proxies, trusted in addition to Cloudflare's ranges.
+ * amalit-server#7195 — TRUSTED_PROXIES: the operator's own proxies, trusted in addition to Cloudflare's ranges.
  *
  * The requests below reach a real Express app over HTTP from 127.0.0.1, so the TCP peer is always loopback: loopback
  * plays the operator's proxy (Caddy on the same host). Listed, it is believed; unlisted, its X-Forwarded-For is

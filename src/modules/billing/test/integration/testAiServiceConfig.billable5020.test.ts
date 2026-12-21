@@ -1,5 +1,5 @@
 /**
- * hadron-server#5020 (Billing A13): who a configuration test bills (hrn:node:hadronmemory.com:specs:cor:dmo:170:05). The
+ * amalit-server#5020 (Billing A13): who a configuration test bills (hrn:node:hadronmemory.com:specs:cor:dmo:170:05). The
  * billable account is the owner of the work, never the caller's active organization. A local capture server stands in for
  * the provider; no real provider, no real key.
  */

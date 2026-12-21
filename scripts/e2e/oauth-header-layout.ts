@@ -24,7 +24,7 @@ async function render(root: string, kind: string) {
     // Static synthetic stand-ins; this is not a production-renderer parity test.
     const text = String(html).replace(/{{clientName}}/g, 'Example MCP client')
       .replace(/{{grantHeading}}/g, 'MCP access only')
-      .replace(/{{grantBody}}/g, 'This connection is limited to Hadron’s MCP interface.')
+      .replace(/{{grantBody}}/g, 'This connection is limited to Amalit’s MCP interface.')
       .replace(/{{grantSub}}/g, 'Review this request before approving.')
       .replace(/{{providerLinks}}/g, '').replace(/{{redirectAnchor}}/g, 'client.example')
       .replace(/{{resource}}/g, 'https://hadron.example/mcp').replace(/{{scope}}/g, 'mcp')

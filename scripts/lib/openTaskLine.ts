@@ -41,7 +41,7 @@ export type OpenTaskUnknown = 'refused' | 'malformed' | 'timeout' | 'page_cap';
  * worker or App reads nothing and reports nothing); it is handed nothing the read returned.
  */
 export function countOpenTasks(
-  run: OpenTaskRun, hadronCli: string, app: string, workerId: string,
+  run: OpenTaskRun, amalitCli: string, app: string, workerId: string,
   budgetMs: number = OPEN_TASKS_BUDGET_MS, now: () => number = Date.now, until?: number,
   onUnknown?: (reason: OpenTaskUnknown) => void,
 ): number | null {
@@ -60,7 +60,7 @@ export function countOpenTasks(
     let rows: unknown;
     let res: { code: number; stdout: string };
     try {
-      res = run([hadronCli, 'api', OPEN_TASKS_QUERY, '-F', `a=${app}`, '-F', `w=${workerId}`, '-F', `o=${page * OPEN_TASKS_PAGE}`], left);
+      res = run([amalitCli, 'api', OPEN_TASKS_QUERY, '-F', `a=${app}`, '-F', `w=${workerId}`, '-F', `o=${page * OPEN_TASKS_PAGE}`], left);
     } catch { return unknown('refused'); }
     // Checked AFTER the call too: a page that answered late is unknown, even a short final one.
     if (now() > deadline) return unknown('timeout');
@@ -83,11 +83,11 @@ export function countOpenTasks(
 
 /** The sentence appended to a wake, with its leading space; '' for zero or unknown. */
 export function openTaskLine(
-  run: OpenTaskRun, hadronCli: string, app: string, workerId: string,
+  run: OpenTaskRun, amalitCli: string, app: string, workerId: string,
   budgetMs: number = OPEN_TASKS_BUDGET_MS, now: () => number = Date.now, until?: number,
   onUnknown?: (reason: OpenTaskUnknown) => void,
 ): string {
-  const n = countOpenTasks(run, hadronCli, app, workerId, budgetMs, now, until, onUnknown);
+  const n = countOpenTasks(run, amalitCli, app, workerId, budgetMs, now, until, onUnknown);
   if (!n) return '';
   return ` You have ${n} open task${n === 1 ? '' : 's'} (as read when this was sent); run \`amalit team task mine\`.`;
 }

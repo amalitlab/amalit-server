@@ -52,5 +52,5 @@ export const composeTaskHandle = (parentHandle: string | null, n: bigint | numbe
 /** Segments in a stored handle: 1 for a project. */
 export const handleDepth = (handle: string): number => handle.split('.').length;
 
-// The task's URN is composed by `platform` (global search serves it too); handle.ts keeps the handle's own grammar (hadron-server#6882).
+// The task's URN is composed by `platform` (global search serves it too); handle.ts keeps the handle's own grammar (amalit-server#6882).
 export { agentTaskUrn, AGENT_TASK_URN_PREFIX, servedAgentTaskUrn } from '../../../platform/lib/agentTasks/taskUrn.js';

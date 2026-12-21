@@ -1,5 +1,5 @@
 /**
- * hadron-server#6413 (cor:dmo:060:15, cor:acl:010:02, cor:acl:020:01; settled reading
+ * amalit-server#6413 (cor:dmo:060:15, cor:acl:010:02, cor:acl:020:01; settled reading
  * https://github.com/amalitlab/hadron-server/issues/6413#issuecomment-7685837766):
  * the owner calling as themselves (a sign-in or a user key; no bound session, impersonation, run or App key)
  * switches the public link of an asset in their own `personal` or `private` memory made in App A ON and OFF

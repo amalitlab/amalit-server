@@ -12,7 +12,7 @@
  *
  * The pure transforms (flat projection, loc/name derivation, match→where and
  * sort→sortProperty desugaring with schema-inferred casts) live in
- * src/modules/core/lib/objectStore.ts. Design: `hadron-server::design:object-store-api`.
+ * src/modules/core/lib/objectStore.ts. Design: `amalit-server::design:object-store-api`.
  */
 import { GraphQLError } from 'graphql';
 import { generateId } from '../../../../../shared/lib/id.js';

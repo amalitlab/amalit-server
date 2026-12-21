@@ -81,9 +81,9 @@ async function laterPageFailureIsRecoverable(ctx: RunToolContext, error: unknown
   } catch { return false; }
 }
 
-export const hadronFindNodes: RunToolDef = {
+export const amalitFindNodes: RunToolDef = {
   name: 'hadron_find_nodes', policyAction: 'tool.hadron_find_nodes', cost: 0,
-  description: 'Search Hadron memory by keyword and return ranked node references with bounded snippets. ' +
+  description: 'Search Amalit memory by keyword and return ranked node references with bounded snippets. ' +
     'Searches only memories readable by this run in its own organization; encrypted memories are excluded. ' +
     'Optionally narrow to memoryUrn. Integer limits are clamped to 1–20 (default 10). Read a chosen hit with hadron_read_node. ' +
     'Two classes of content: knowledge (the default) and instructions for an LLM (nodes of type system). Ask for instructions with nodeType "system", isRunnable true or an instruction role (task, process, prompt, chatbot). ' +
@@ -210,4 +210,4 @@ export const hadronFindNodes: RunToolDef = {
     return searchResult(ctx, hits, 'SCAN_CAP'); // a full scan window ended before the requested output filled
   },
 };
-export const MEMORY_SEARCH_TOOLS: readonly RunToolDef[] = [hadronFindNodes];
+export const MEMORY_SEARCH_TOOLS: readonly RunToolDef[] = [amalitFindNodes];

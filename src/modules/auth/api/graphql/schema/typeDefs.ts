@@ -1,5 +1,5 @@
 /**
- * auth's part of the schema text (hadron-server#6153, slice Y; decisions D7 and D15 of the backend-module-surface
+ * auth's part of the schema text (amalit-server#6153, slice Y; decisions D7 and D15 of the backend-module-surface
  * discussion): its types, and the queries and mutations it answers. Served at /auth/v1/graphql, and as one part
  * of /graphql.
  *
@@ -57,7 +57,7 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  One owner limit of an organization or a person (hadron-server issue 5009): what may be held and how much of it is held now.
+  One owner limit of an organization or a person (amalit-server issue 5009): what may be held and how much of it is held now.
   """
   type OwnerLimitUsage {
     "Which measure this is."
@@ -401,7 +401,7 @@ export const authTypeDefs = `#graphql
   }
 
   """
-  A company or team that owns one or more Hadron memories.
+  A company or team that owns one or more Amalit memories.
   """
   type Organization {
     id: ID!
@@ -737,7 +737,7 @@ export const authTypeDefs = `#graphql
     principalGrant(ref: ID!): PrincipalGrant
     "Action grants. Default: the caller's own (self-audit is never gated). An org admin passing orgRef sees that org's grants, optionally narrowed by userRef."
     principalGrants(orgRef: String, userRef: String, limit: Int, offset: Int): PrincipalGrantsPage!
-    "The owner limits of an organization or a person, one row per measure (hadron-server issue 5009). Give exactly one ref. An organization's: its ADMIN or OWNER. A person's: that person in their own session. A platform admin reads any, and so does the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114, hrn:node:hadronmemory.com:specs:cor:acl:150:06)."
+    "The owner limits of an organization or a person, one row per measure (amalit-server issue 5009). Give exactly one ref. An organization's: its ADMIN or OWNER. A person's: that person in their own session. A platform admin reads any, and so does the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; amalit-server issue 5114, hrn:node:hadronmemory.com:specs:cor:acl:150:06)."
     ownerLimits(orgRef: String, userRef: ID): [OwnerLimitUsage!]!
   }
 
@@ -773,9 +773,9 @@ export const authTypeDefs = `#graphql
     createPrincipalGrant(orgRef: String!, userRef: String!, actions: [String!]!, expiresAt: String): PrincipalGrant!
     "Revoke an action grant (org-ADMIN, interactive-only; soft delete)."
     revokePrincipalGrant(ref: ID!): Boolean!
-    "Set an owner's limits (hadron-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114). Returns the owner's limits after the change."
+    "Set an owner's limits (amalit-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; amalit-server issue 5114). Returns the owner's limits after the change."
     setOwnerLimits(input: SetOwnerLimitsInput!): [OwnerLimitUsage!]!
-    "Delete an owner's limits, so the deployment default applies again (hadron-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; hadron-server issue 5114). Returns the owner's limits after the change."
+    "Delete an owner's limits, so the deployment default applies again (amalit-server issue 5009). PLATFORM ADMIN, or the BILLING platform role in its own session (never an impersonated session, an App key or a run acting for its user; amalit-server issue 5114). Returns the owner's limits after the change."
     clearOwnerLimits(input: ClearOwnerLimitsInput!): [OwnerLimitUsage!]!
     # User management
     """

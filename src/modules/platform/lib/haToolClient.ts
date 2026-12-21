@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 
 /**
  * Client for the Home Assistant capability tool
- * (hadrontool-home-assistant). Mirrors mcpToolClient.ts: hadron-server
+ * (hadrontool-home-assistant). Mirrors mcpToolClient.ts: amalit-server
  * stays the front door — the policy chain and org gates have all run
  * before anything here is called — and this module only ships
  * already-authorized requests to the internal tool, which speaks the HA

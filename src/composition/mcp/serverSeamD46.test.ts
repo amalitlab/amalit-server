@@ -1,5 +1,5 @@
 /**
- * hadron-server#46 seam D: the MCP input shapes (SHAPE_HADRON_*) and their shared constants moved out of
+ * amalit-server#46 seam D: the MCP input shapes (SHAPE_HADRON_*) and their shared constants moved out of
  * src/composition/mcp/toolShapes.ts to sit beside their tools, one file per owning module, unchanged.
  *
  * Pinned here:
@@ -102,7 +102,7 @@ const MOVED: Record<string, string[]> = {
   ],
 };
 
-describe('hadron-server#46 seam D', () => {
+describe('amalit-server#46 seam D', () => {
   it.each(Object.keys(MOVED))('%s: no import chain reaches server.ts; every relative import resolves; no import() is computed', (f) => {
     const { chain, unresolved, computed } = chainTo(resolve(HERE, f));
     expect(unresolved, 'relative imports the walk could not resolve (an unresolved edge could hide a chain)').toEqual([]);

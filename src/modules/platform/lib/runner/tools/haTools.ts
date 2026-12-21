@@ -137,7 +137,7 @@ export async function materializeHaRunTools(
           return {
             result:
               text.length > MAX_RESULT_LENGTH
-                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by hadron-server]`
+                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by amalit-server]`
                 : text,
           };
         } catch (err) {

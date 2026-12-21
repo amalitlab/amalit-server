@@ -10,7 +10,7 @@ import { parseOwnerlessWorkRef, parseWorkRef, normalizeWorkRef, WorkRefInvalidEr
 
 describe('parseOwnerlessWorkRef (#1554 read filter)', () => {
   it('retains the artifact kind while normalizing only the repo suffix', () => {
-    expect(parseOwnerlessWorkRef('Hadron-CLI#793')).toEqual({ ref: 'hadron-cli#793', kinds: ['pr', 'issue'] });
+    expect(parseOwnerlessWorkRef('Amalit-CLI#793')).toEqual({ ref: 'hadron-cli#793', kinds: ['pr', 'issue'] });
     expect(parseOwnerlessWorkRef('CLI')).toEqual({ ref: 'cli', kinds: ['repo'] });
     expect(parseOwnerlessWorkRef('CLI:Feat-X')).toEqual({ ref: 'cli:Feat-X', kinds: ['branch'] });
   });

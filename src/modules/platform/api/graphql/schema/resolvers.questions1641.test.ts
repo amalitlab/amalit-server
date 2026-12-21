@@ -340,7 +340,7 @@ describe('askQuestion (§4, §5, §7; #4426)', () => {
     const log = await createLog();
     await createDbWorkerAttribution(db, writer.id, 'worker-ada');
     const d = await runAsActor({ workerId: 'worker-ada', agentId: null }, () => ask(log.row.id, simple({
-      priority: 'URGENT', background: 'Background.', blocks: [{ ref: 'hadron-server#1641' }],
+      priority: 'URGENT', background: 'Background.', blocks: [{ ref: 'amalit-server#1641' }],
     })));
     expect(D.code(d, {}, as())).toBe('QA');
     expect(D.state(d, {}, as())).toBe('OPEN');
@@ -381,7 +381,7 @@ describe('askQuestion (§4, §5, §7; #4426)', () => {
       recommendation: { key: 'a', reason: 'cheapest' },
       background: 'Why we ask.', whyNow: 'Release Friday.',
       neededBy: new Date('2026-12-01T00:00:00.000Z'), defaultAction: 'ship A',
-      blocks: [{ ref: 'hadron-server#1' }], sources: [{ ref: 'team:1' }],
+      blocks: [{ ref: 'amalit-server#1' }], sources: [{ ref: 'team:1' }],
       specsTouched: [{ spec: 'cor:dmo:140:03' }], specsMustChange: [{ spec: 'cor:dmo:140:07' }],
     }));
     const row = await rowOf(d.row.id);

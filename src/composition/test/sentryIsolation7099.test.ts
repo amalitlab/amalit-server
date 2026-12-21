@@ -1,5 +1,5 @@
 /**
- * hadron-server#7099 (slice 3a) — the Sentry isolation test: with OpenTelemetry on, Sentry is never weakened.
+ * amalit-server#7099 (slice 3a) — the Sentry isolation test: with OpenTelemetry on, Sentry is never weakened.
  *
  * The process boots as production does: instrument.ts starts our telemetry (its real OTLP proto exporter, pointed at a
  * loopback collector, with the backend key in OTEL_EXPORTER_OTLP_HEADERS) and then initialises Sentry with its own
@@ -7,7 +7,7 @@
  *
  * (a) an unexpected GraphQL fault is still captured and sent, with its request-scoped data intact: two concurrent
  *     requests each set a tag and a breadcrumb on their isolation scope, and each event carries its own only;
- * (b) the collector receives only our spans (scope `hadron-server`, the request lines' names), none of Sentry's or a
+ * (b) the collector receives only our spans (scope `amalit-server`, the request lines' names), none of Sentry's or a
  *     library's;
  * (c) Sentry's envelopes hold no span or transaction at all (its tracing is null) and none of our trace ids.
  */
@@ -196,14 +196,14 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     const probed = scoped.filter((e) => e.tags?.probe_request);
     expect(probed.map((e) => e.tags!.probe_request).sort()).toEqual([a.rid, b.rid].sort());
     for (const event of probed) {
-      expect(event.tags!.service).toBe('hadron-server');
+      expect(event.tags!.service).toBe('amalit-server');
       const crumbs = (event.breadcrumbs ?? []).filter((c) => c.category === 'probe').map((c) => c.message);
       expect(crumbs).toEqual([event.tags!.probe_request]);
     }
     const sentEvents = items.filter(([h]) => h.type === 'event').map(([, e]) => e as { tags?: Record<string, string>; request?: unknown; exception?: unknown });
     expect(sentEvents).toHaveLength(2);
     for (const event of sentEvents) {
-      expect(event.tags).toEqual({ service: 'hadron-server' });
+      expect(event.tags).toEqual({ service: 'amalit-server' });
       expect(event.request).toEqual({ method: 'POST' });
       expect(event.exception).toEqual({ values: [{ type: 'Error' }] });
     }
@@ -213,9 +213,9 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     const ours = exports.flatMap((e) => spansOf(e.body));
     expect(ours.map((s) => s.name)).toEqual(['query me', 'query me']);
     for (const s of ours) {
-      expect(s.scope).toBe('hadron-server');
+      expect(s.scope).toBe('amalit-server');
       expect(s.parent).toBe('');
-      expect(s.resource['service.name']).toBe('hadron-server');
+      expect(s.resource['service.name']).toBe('amalit-server');
       expect(s.statusCode).toBe(2); // ERROR
       expect(Object.keys(s.attributes).every((k) => k.startsWith('hadron.'))).toBe(true);
     }

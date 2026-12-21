@@ -1,5 +1,5 @@
 /**
- * hadron-server#7195 — the operator's own proxies, trusted in addition to Cloudflare's ranges.
+ * amalit-server#7195 — the operator's own proxies, trusted in addition to Cloudflare's ranges.
  *
  * In production the server believes `X-Forwarded-For` / `X-Forwarded-Proto` only from Cloudflare's published ranges
  * (cloudflare-ips.ts). A server behind its own reverse proxy (Caddy or nginx on the same host, every self-hosted

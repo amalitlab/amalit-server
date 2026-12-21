@@ -1,5 +1,5 @@
 {
-  "$comment": "hadron-cli#622 slice 2: the cross-host acceptance matrix for the #621 writer and server#1254. Expected outcomes are written from the contracts cited on each case, never generated from an implementation. crosshost_acceptance_test.go runs BOTH host columns of every live section against internal/skilldoc (#665), and hadron-server runs both against its host registry from a sha256-pinned vendored copy (src/lib/skilldoc/crosshost.acceptance.test.ts). `writer` cases (version 2) are executed by the named Go test against the real `amalit skill export` command, which asserts the CLIENT half (what is sent, what is done with the contract's plan, what is reported); the planner half is the server's resolver suite. A runner that does not execute `writer` must still decode it. `pending` cases have no executing test yet and are skipped by name, never passed.",
+  "$comment": "hadron-cli#622 slice 2: the cross-host acceptance matrix for the #621 writer and server#1254. Expected outcomes are written from the contracts cited on each case, never generated from an implementation. crosshost_acceptance_test.go runs BOTH host columns of every live section against internal/skilldoc (#665), and amalit-server runs both against its host registry from a sha256-pinned vendored copy (src/lib/skilldoc/crosshost.acceptance.test.ts). `writer` cases (version 2) are executed by the named Go test against the real `amalit skill export` command, which asserts the CLIENT half (what is sent, what is done with the contract's plan, what is reported); the planner half is the server's resolver suite. A runner that does not execute `writer` must still decode it. `pending` cases have no executing test yet and are skipped by name, never passed.",
   "version": 2,
   "hosts": [
     "claudeSkill",
@@ -661,7 +661,7 @@
       "contracts": [
         "cor:agt:030:06"
       ],
-      "note": "Moved from hadron-server's two `declared` parity vectors, which pinned this ORDER under the old malformed verdict.",
+      "note": "Moved from amalit-server's two `declared` parity vectors, which pinned this ORDER under the old malformed verdict.",
       "properties": {
         "exports": {
           "zulu": true,
@@ -1517,7 +1517,7 @@
       "contracts": [
         "cor:agt:030:02"
       ],
-      "given": "the codexSkill host only: a Hadron-generated SKILL.md for D01's node sits in the DEPRECATED ~/.codex/skills, which Codex 0.153 still reads",
+      "given": "the codexSkill host only: an Amalit-generated SKILL.md for D01's node sits in the DEPRECATED ~/.codex/skills, which Codex 0.153 still reads",
       "expect": "for codexSkill the export WRITES only ~/.agents/skills, never ~/.codex/skills (cor:agt:030:02: one destination per host). (Reporting that copy, and whether an export may remove or migrate it, are plan-only: Q4 and Q7.)",
       "test": "internal/cmd TestSkillExportAcceptance/P20"
     },
@@ -1536,13 +1536,13 @@
     {
       "id": "P02",
       "layer": "resolver",
-      "pendingOn": "hadron-cli#621 (the CLI calling skillPlan per host; the server side is covered by hadron-server#1283 resolver tests)",
+      "pendingOn": "hadron-cli#621 (the CLI calling skillPlan per host; the server side is covered by amalit-server#1283 resolver tests)",
       "contracts": [
         "cor:agt:030:00",
         "cor:agt:030:02"
       ],
       "given": "skillPlan(host: codex), a key no host owns",
-      "expect": "Two different things, kept apart. PLANNING: skillPlan(host: codex) is refused with a typed error naming the supported hosts (hadron-server#1283) — an implementation choice, NOT a contract (Holger via Vera, team chat #1184). EXPORT RUN: a requested host the exporting tool does not support is an ITEM failure named in the end-of-run report, and every other item still runs (cor:agt:030:00). Never judged as Claude, never an empty plan read as success."
+      "expect": "Two different things, kept apart. PLANNING: skillPlan(host: codex) is refused with a typed error naming the supported hosts (amalit-server#1283) — an implementation choice, NOT a contract (Holger via Vera, team chat #1184). EXPORT RUN: a requested host the exporting tool does not support is an ITEM failure named in the end-of-run report, and every other item still runs (cor:agt:030:00). Never judged as Claude, never an empty plan read as success."
     }
   ]
 }

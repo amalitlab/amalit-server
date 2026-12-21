@@ -64,7 +64,7 @@ export function buildSnapshot(list, describe, today) {
   ].join('\n');
 }
 
-function hadronJson(...args) {
+function amalitJson(...args) {
   try {
     return JSON.parse(execFileSync('amalit', ['spec', ...args, '-m', SPECS_MEMORY, '--json'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
   } catch (e) {
@@ -90,7 +90,7 @@ function main() {
   }
   let text;
   try {
-    text = buildSnapshot(hadronJson('list'), hadronJson('describe'), new Date().toISOString().slice(0, 10));
+    text = buildSnapshot(amalitJson('list'), amalitJson('describe'), new Date().toISOString().slice(0, 10));
   } catch (e) {
     console.error(`✗ ${String(e?.message ?? e).split('\n')[0]}`);
     process.exit(1);

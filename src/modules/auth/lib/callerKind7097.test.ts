@@ -1,4 +1,4 @@
-/** hadron-server#7097 — the caller kind of a request line: a kind of credential, never an identifier. */
+/** amalit-server#7097 — the caller kind of a request line: a kind of credential, never an identifier. */
 import { describe, expect, it } from 'vitest';
 import { callerKind } from './callerKind.js';
 

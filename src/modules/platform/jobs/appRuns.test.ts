@@ -642,7 +642,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
   ])('#2412: on the real ai SDK a %s terminal fails the run as %s and the model is asked once', async (kind, code) => {
     const { MockLanguageModelV4 } = await import('ai/test');
     const { generateWithTools } = await import('../lib/llm/index.js');
-    const { hadronFail } = await import('../../../composition/lib/runner/tools/index.js');
+    const { amalitFail } = await import('../../../composition/lib/runner/tools/index.js');
     const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } };
     const tool = kind === 'hadron_fail' ? 'hadron_fail' : 't';
     const steps = [
@@ -656,7 +656,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const d = deps({
       loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
       resolveConfig: vi.fn(async () => ({ ownerType: 'HADRON_SERVER', config: { provider: 'anthropic', model: 'test' } }) as never),
-      llmTools: async (r, resolved, req, _names, opts) => generateWithTools(resolved, req, [hadronFail, t as never], {
+      llmTools: async (r, resolved, req, _names, opts) => generateWithTools(resolved, req, [amalitFail, t as never], {
         onToolCall: kind === 'denied' ? async () => false : opts.onToolCall,
         toolCtx: { log: opts.log, db, run: r, principal: {} as never },
       }),
@@ -761,10 +761,10 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     });
 
     it('a tool terminal after a completed step counts that step too and still maps to AUTHOR_FAIL', async () => {
-      const { hadronFail } = await import('../../../composition/lib/runner/tools/index.js');
+      const { amalitFail } = await import('../../../composition/lib/runner/tools/index.js');
       await script(call('t', '1', 10, 2), call('hadron_fail', '2', 20, 3), text(1, 1));
       const run = await mint();
-      await executeAppRun(db, run.id, await realDeps([readOnly(), hadronFail]));
+      await executeAppRun(db, run.id, await realDeps([readOnly(), amalitFail]));
       const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
       expect((after.failure as { code?: string }).code).toBe('AUTHOR_FAIL');
       expect(after.tokensSpent).toBe(35);

@@ -1,5 +1,5 @@
 /**
- * hadron-server#5540 item 3 (Gravitus blind P3-4 on #5521): does the OAuth consent cookie path admit a SOFT-DELETED
+ * amalit-server#5540 item 3 (Gravitus blind P3-4 on #5521): does the OAuth consent cookie path admit a SOFT-DELETED
  * user? `getSessionFromCookie` (src/auth/oauth.ts) verified the `hadron_token` JWT and its sign-in root, and never read
  * the user row; `deleteUser` does not end sign-ins, so a deleted user's cookie stayed valid there. Every other JWT
  * site re-reads `deletedAt` (`resolveJwt` in src/middleware/auth.ts since #662, `GET /auth/me`, `authRateIdentity`).

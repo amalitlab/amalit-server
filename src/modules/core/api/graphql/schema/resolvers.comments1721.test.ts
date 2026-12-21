@@ -205,7 +205,7 @@ describe('#1721 change 4 — who manages a memory for deleting others\' comments
   });
 });
 
-// Holger's rulings on Q1–Q3 (hadron-server#1721, 2026-10-10): one deleteComment
+// Holger's rulings on Q1–Q3 (amalit-server#1721, 2026-10-10): one deleteComment
 // for the author or a manager, hideComment and retractComment removed, the
 // hidden state dropped, and an accurate deletion cause.
 describe('#1721 rulings Q2/Q3 — one deleteComment, no hide or retract, an accurate cause', () => {

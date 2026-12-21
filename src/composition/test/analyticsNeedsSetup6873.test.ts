@@ -1,5 +1,5 @@
 /**
- * hadron-server#6873: the test setup fills `analytics`' slot `requestCountsAsActivity` as the composition does
+ * amalit-server#6873: the test setup fills `analytics`' slot `requestCountsAsActivity` as the composition does
  * (`src/composition/test/registerHooks.ts`).
  *
  * This file loads nothing of the composition's hooks, so what it reads is what the setup provided: a test that never

@@ -1,10 +1,10 @@
 /**
- * hadron-server#6879 (#6153, slice 15): `platform`'s first register, and `serverInfo` in the composition.
+ * amalit-server#6879 (#6153, slice 15): `platform`'s first register, and `serverInfo` in the composition.
  *
  * `platform` asks the server which run tools it has through the slot `runTools` (`platform/needs.ts`) and no longer
  * imports the composition's tool list; the composition fills the slot (`src/composition/hooks.ts`). The filler is read
  * from an emptied register that only the composition then fills, because in a test the live register was filled first
- * by the setup file (finding `hadron-server:findings:test-setup-fixes-the-order-of-several-fillers`).
+ * by the setup file (finding `amalit-server:findings:test-setup-fixes-the-order-of-several-fillers`).
  */
 import { describe, expect, it } from 'vitest';
 import { providePlatformNeeds } from '../hooks.js';
@@ -17,7 +17,7 @@ import {
   assertRequiredNeedsFilled, NeedsNotComposedError, NeedsUnfilledError, uncomposeNeedsForTests, unfilledRequiredNeeds,
 } from '../../shared/lib/needs.js';
 
-describe("platform's register (hadron-server#6879)", () => {
+describe("platform's register (amalit-server#6879)", () => {
   it('the composition fills runTools under its own name, and leaves no slot of the register empty', () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -76,7 +76,7 @@ describe("platform's register (hadron-server#6879)", () => {
   });
 });
 
-describe('Query.serverInfo lives in the composition (hadron-server#6879)', () => {
+describe('Query.serverInfo lives in the composition (amalit-server#6879)', () => {
   it("the composed map serves the composition's resolver, and platform's App queries no longer hold the field", () => {
     expect(resolvers.Query.serverInfo).toBe(serverInfoQueries.serverInfo);
     expect(Object.keys(appQueries)).not.toContain('serverInfo');

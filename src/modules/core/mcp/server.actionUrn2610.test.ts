@@ -1,5 +1,5 @@
 /**
- * MCP-side pins for hadron-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
+ * MCP-side pins for amalit-server#2610 — the `hrn:eventcode:<root>:<agent-slug>:<code>`
  * URN on the READ surface (cor:urn:010:01, Proposed). The GraphQL arm and
  * Node.actionUrn are pinned in resolvers.resolveUrnAction2610.test.ts; this file
  * pins their MCP twins so the two surfaces cannot drift apart:

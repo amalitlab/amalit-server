@@ -1,5 +1,5 @@
 /**
- * hadron-server#2212 slice A3 remainder (hrn:node:hadronmemory.com:specs:cor:api:120:04, cor:agt:050:21):
+ * amalit-server#2212 slice A3 remainder (hrn:node:hadronmemory.com:specs:cor:api:120:04, cor:agt:050:21):
  * agentTasksPage, the `<field>Page` sibling of agentTasks. Red-first pins:
  *  1. 25 tasks paged at 7 cover every task once, in the old order; each filter's total is the filtered count.
  *  2. A non-participant gets the old field's refusal (APP_NOT_FOUND), exactly like an absent App.
@@ -17,7 +17,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 import { pageArgs } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
-import { hadronListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
+import { amalitListEstimator } from '../../../../../composition/api/graphql/admissionComplexity.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { ensureProjectZero } from '../../../lib/agentTasks/projectZero.js';
 
@@ -179,7 +179,7 @@ describe('#2212 A3 agentTasksPage', () => {
 
 describe('admission drift guard: agentTasksPage is charged for the page pageArgs reads (Beckett P3)', () => {
   const schema = buildSchema(typeDefs);
-  const est = hadronListEstimator({ maxCost: 200000, listFactor: 10 });
+  const est = amalitListEstimator({ maxCost: 200000, listFactor: 10 });
   const cost = (extra: string) => getComplexity({
     schema, query: parse(`{ agentTasksPage(appRef: "a"${extra}) { items { id } } }`), variables: {},
     estimators: [est, simpleEstimator({ defaultComplexity: 1 })],

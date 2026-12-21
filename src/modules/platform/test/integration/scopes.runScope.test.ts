@@ -18,7 +18,7 @@ import { serveAgentBootPrompt } from '../servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { mintAppRun, handleSpawnCompletion } from '../../jobs/appRuns.js';
 import { runContext } from '../../jobs/appRunDeps.js';
-import { hadronSpawn } from '../../../../composition/lib/runner/tools/index.js';
+import { amalitSpawn } from '../../../../composition/lib/runner/tools/index.js';
 import { resolveRunScope, resolveScopeForTrigger } from '../../../core/lib/scopes.js';
 
 const M = resolvers.Mutation as any;
@@ -144,7 +144,7 @@ describe('hadron_spawn is scope-bearing (plan §3.3)', () => {
       triggerKind: 'SCHEDULE', triggerId: scheduleId, entryNodeUrn: entry, scopeId: lens.id, publish: false,
     });
     const toolCtx = (run: typeof parent) => ({ log: () => {}, db, run, principal: runContext(db, run) });
-    await hadronSpawn.execute(toolCtx(parent), {
+    await amalitSpawn.execute(toolCtx(parent), {
       items: ['x', 'y'], process_item: entry, callback: entry, item_callback: entry, scope_ref: 'other',
     });
     const kids = (await db.appRun.findMany({ where: { parentRunId: parent.id } })).filter((r) => !(r.eventData as any)?.__spawnCallback);
@@ -164,7 +164,7 @@ describe('hadron_spawn is scope-bearing (plan §3.3)', () => {
       owner: { organizationId: orgA.id }, appId: app.id, agentId: agent.id, userId: admin.id,
       triggerKind: 'SCHEDULE', triggerId: scheduleId, entryNodeUrn: entry, scopeId: lens.id, publish: false,
     });
-    await hadronSpawn.execute(toolCtx(parent2), { items: ['x'], process_item: entry, callback: entry });
+    await amalitSpawn.execute(toolCtx(parent2), { items: ['x'], process_item: entry, callback: entry });
     const [kid] = (await db.appRun.findMany({ where: { parentRunId: parent2.id } })).filter((r) => !(r.eventData as any)?.__spawnCallback);
     expect((kid.scopeSnapshot as any).scopeId).toBe(lens.id);
     await db.appRun.update({ where: { id: kid.id }, data: { status: 'COMPLETED' } });
@@ -176,7 +176,7 @@ describe('hadron_spawn is scope-bearing (plan §3.3)', () => {
     const parent3 = await mintAppRun(db, {
       owner: { organizationId: orgA.id }, appId: app.id, agentId: agent.id, userId: admin.id, triggerKind: 'MANUAL', entryNodeUrn: entry, publish: false,
     });
-    await expect(hadronSpawn.execute(toolCtx(parent3), { items: ['x'], process_item: entry, scope_ref: 'nope' })).rejects.toThrow(/No readable scope/);
+    await expect(amalitSpawn.execute(toolCtx(parent3), { items: ['x'], process_item: entry, scope_ref: 'nope' })).rejects.toThrow(/No readable scope/);
     expect(await db.appRun.count({ where: { parentRunId: parent3.id } })).toBe(0);
   });
 });

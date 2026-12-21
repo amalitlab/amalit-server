@@ -32,11 +32,11 @@ BEGIN
            substr(pg_get_indexdef(i.indexrelid), strpos(pg_get_indexdef(i.indexrelid), ' ON '))
       INTO idx_table, idx_unique, idx_usable, idx_tail FROM pg_index i WHERE i.indexrelid = idx;
     IF idx_table IS DISTINCT FROM rel THEN
-      RAISE EXCEPTION 'index memories_user_id_idx is on %, not memories; refusing to replace it (hadron-server#4335)', idx_table;
+      RAISE EXCEPTION 'index memories_user_id_idx is on %, not memories; refusing to replace it (amalit-server#4335)', idx_table;
     ELSIF idx_unique = false AND idx_tail = partial_tail AND idx_usable THEN
       RETURN;
     ELSIF NOT (idx_unique = false AND (idx_tail = partial_tail OR idx_tail = full_tail)) THEN
-      RAISE EXCEPTION 'index memories_user_id_idx is neither the migration''s partial form nor push''s full form (unique: %, definition:%); refusing to replace it (hadron-server#4335)', idx_unique, idx_tail;
+      RAISE EXCEPTION 'index memories_user_id_idx is neither the migration''s partial form nor push''s full form (unique: %, definition:%); refusing to replace it (amalit-server#4335)', idx_unique, idx_tail;
     END IF;
     EXECUTE $ddl$DROP INDEX memories_user_id_idx$ddl$;
   END IF;
@@ -59,11 +59,11 @@ BEGIN
            substr(pg_get_indexdef(i.indexrelid), strpos(pg_get_indexdef(i.indexrelid), ' ON '))
       INTO idx_table, idx_unique, idx_usable, idx_tail FROM pg_index i WHERE i.indexrelid = idx;
     IF idx_table IS DISTINCT FROM rel THEN
-      RAISE EXCEPTION 'index users_external_app_id_external_id_key is on %, not users; refusing to replace it (hadron-server#4335)', idx_table;
+      RAISE EXCEPTION 'index users_external_app_id_external_id_key is on %, not users; refusing to replace it (amalit-server#4335)', idx_table;
     ELSIF idx_unique = true AND idx_tail = partial_tail AND idx_usable THEN
       RETURN;
     ELSIF NOT (idx_unique = true AND (idx_tail = partial_tail OR idx_tail = full_tail)) THEN
-      RAISE EXCEPTION 'index users_external_app_id_external_id_key is neither the migration''s partial form nor push''s full form (unique: %, definition:%); refusing to replace it (hadron-server#4335)', idx_unique, idx_tail;
+      RAISE EXCEPTION 'index users_external_app_id_external_id_key is neither the migration''s partial form nor push''s full form (unique: %, definition:%); refusing to replace it (amalit-server#4335)', idx_unique, idx_tail;
     END IF;
     EXECUTE $ddl$DROP INDEX users_external_app_id_external_id_key$ddl$;
   END IF;

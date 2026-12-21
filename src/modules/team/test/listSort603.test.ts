@@ -1,5 +1,5 @@
 /**
- * hadron-server#603 (cor:api:120:02 Sorting), first slice: `sort:` on agentTasks, agentTasksPage, sessions, usageEvents,
+ * amalit-server#603 (cor:api:120:02 Sorting), first slice: `sort:` on agentTasks, agentTasksPage, sessions, usageEvents,
  * assets and memoryAssets (the team work items have their own file, resolvers.teamWorkSort603.test.ts). Per list, red first:
  * one key, both directions, two keys, the id tiebreak, a missing value last in both directions, `sort` absent / null / []
  * keeping today's order, the whole list sorted before it is paged, the same field twice refused, the schema's fixed set, and

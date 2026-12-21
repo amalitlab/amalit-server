@@ -1,5 +1,5 @@
 /**
- * hadron-server#6049 (gate: CHECKED T2 + security, amended for removeEdge): a node's edge-set freshness marker. Every write to a
+ * amalit-server#6049 (gate: CHECKED T2 + security, amended for removeEdge): a node's edge-set freshness marker. Every write to a
  * node's OUTGOING edges held in its own memory advances it; the edge save returns it (createEdge / updateEdge as
  * `Edge.sourceEdgeSetSeq`, `removeEdge` as `EdgeRemoval.sourceEdgeSetSeq`), and the node read returns it (`Node.edgeSetSeq`).
  * It is not a revision (rulings 0149 / 0198, cor:dmo:060:04), an incoming edge never moves it (cor:api:140:03), and the value

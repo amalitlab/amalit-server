@@ -1,5 +1,5 @@
 /**
- * hadron-server#6888 (slice 24 of #6864): the doors of `resolvers.agentTaskAlarms.ts` reach `team` through `proj`'s
+ * amalit-server#6888 (slice 24 of #6864): the doors of `resolvers.agentTaskAlarms.ts` reach `team` through `proj`'s
  * slot `alarmDoors` (`src/modules/proj/needs.ts`) and import none of `team`'s files.
  *
  * Each test wraps the record the setup filled the slot with (`team`'s own functions) in a recorder, under `team`'s

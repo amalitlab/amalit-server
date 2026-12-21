@@ -1,5 +1,5 @@
 /**
- * hadron-server#46 seam A: the read/URN/edge helpers moved out of src/mcp/server.ts into purpose-named modules
+ * amalit-server#46 seam A: the read/URN/edge helpers moved out of src/mcp/server.ts into purpose-named modules
  * (urnResolution.ts, edgeWriters.ts, readProjection.ts), unchanged.
  *
  * Pinned here:
@@ -41,7 +41,7 @@ const MOVED: Record<string, string[]> = {
   'readProjection.ts': ['loadCurrentReadProjection', 'renderNodeReadProjection', 'renderBranchOnlyProjection', 'concealUnreadableEdgeEnds', 'noteFragment'],
 };
 
-describe('hadron-server#46 seam A', () => {
+describe('amalit-server#46 seam A', () => {
   describe('source-dependency rule: no seam-A module depends on server.ts, type-only imports included', () => {
     it.each(SEAM_A)('%s: no import chain reaches server.ts; every relative import resolves; no import() is computed', (f) => {
       const { chain, unresolved, computed } = chainTo(resolve(HERE, f));

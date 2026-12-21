@@ -180,7 +180,7 @@ describe('#2884 App-scoped knowledge and group memories are not in the org catal
   // The org-wide export, built the way the org Task Nodes download builds it: a scope over the org's own memories
   // (`Organization.memories`), then skillPlan EXPORT. There is no server-side export of the predefined `global` view
   // (`skillPlan.scopeRef` takes a persisted Scope id, and `global` is a reserved name). The system-memory half of the
-  // portal's set is left out here: it pulls in an App's install memory, hadron-server#3069.
+  // portal's set is left out here: it pulls in an App's install memory, amalit-server#3069.
   it.each(['owner', 'operator'])('%s: the org-wide skill export over Organization.memories lists only the org task', async who => {
     const ctx = context(who);
     const org = await Q.organization({}, { ref: orgId }, ctx);

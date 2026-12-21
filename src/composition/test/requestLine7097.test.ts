@@ -1,5 +1,5 @@
 /**
- * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, on the real server over HTTP.
+ * amalit-server#7097 — one log line per GraphQL request and per MCP tool call, on the real server over HTTP.
  *
  * Lines are read from the logger itself (redirectLogOutput), and matched to a request by the `X-Request-Id` the server
  * minted for it. Each pin plants what must never reach a line, proves it reached the server, and then looks for it in
@@ -140,7 +140,7 @@ describe('#7097 GraphQL: one line per request', () => {
     const [line] = await linesOf(r.requestId, 1);
     expect(Object.keys(line).sort()).toEqual([...FIELDS].sort());
     expect(line).toMatchObject({
-      level: 'info', service: 'hadron-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
+      level: 'info', service: 'amalit-server', event: 'request', surface: 'graphql', name: 'query me,__type,__typename',
       op_type: 'query', caller: 'user_key', session: 'none', outcome: 'ok', status: 200, requestId: r.requestId,
     });
     // The context builder's own credential reads count.

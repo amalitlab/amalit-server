@@ -1,5 +1,5 @@
 /**
- * hadron-server#6483 item 4 (#6470 SEC10 P3-1; cor:acl:140:02, the branch clause) — a pure App key on a memory it reads only
+ * amalit-server#6483 item 4 (#6470 SEC10 P3-1; cor:acl:140:02, the branch clause) — a pure App key on a memory it reads only
  * through a `branch` grant gets nothing from `Node.edgeSetSeq` that it would not get for an unreadable memory.
  */
 import { beforeEach, describe, expect, it } from 'vitest';

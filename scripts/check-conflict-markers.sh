@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# CI gate: no tracked file carries a committed conflict-marker line (hadron-server#5655; the
+# CI gate: no tracked file carries a committed conflict-marker line (amalit-server#5655; the
 # same gate as hadron-cli#3446, whose approved shape this copies). In the CLI a merge resolved by
 # hand once left one in help text, and build, test, lint and the help-inventory check all passed
 # (cli#3257). Nothing in this repository's CI greps for one either.
@@ -47,6 +47,6 @@ esac
 # The text is file content a pull request controls: dropping CR keeps each finding on
 # its own line, which starts with the path.
 printf '%s\n' "$hits" | tr -d '\r' >&2
-echo "check-conflict-markers: committed conflict-marker line(s) above (hadron-server#5655). Resolve the merge." >&2
+echo "check-conflict-markers: committed conflict-marker line(s) above (amalit-server#5655). Resolve the merge." >&2
 echo "A line of exactly seven '=' that is not a marker (a setext underline, a rule) needs another form: '# Title', or another length." >&2
 exit 1

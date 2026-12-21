@@ -1,5 +1,5 @@
 /**
- * hadron-server#5014 (Billing A6), database and library level: an entry names exactly one owner; the append-only trigger
+ * amalit-server#5014 (Billing A6), database and library level: an entry names exactly one owner; the append-only trigger
  * lets `owner_user_id` move only along a recorded merge; a person's entries outlive the person
  * (hrn:node:hadronmemory.com:specs:cor:dmo:170:01, :03, :08).
  *

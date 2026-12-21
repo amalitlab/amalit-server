@@ -25,7 +25,7 @@ DECLARE
   top bigint;
 BEGIN
   IF rel IS NULL THEN
-    RAISE EXCEPTION 'stamp_signing_keys does not exist in schema %; refusing to convert it (hadron-server#4337, #4714)', current_schema()
+    RAISE EXCEPTION 'stamp_signing_keys does not exist in schema %; refusing to convert it (amalit-server#4337, #4714)', current_schema()
       USING ERRCODE = 'HDPRF';
   END IF;
   SELECT a.attidentity::text, pg_get_expr(d.adbin, d.adrelid) INTO ident, col_default
@@ -34,13 +34,13 @@ BEGIN
   IF ident = 'd' THEN
     RETURN;
   ELSIF ident = 'a' THEN
-    RAISE EXCEPTION 'stamp_signing_keys.id is GENERATED ALWAYS, not BY DEFAULT AS IDENTITY; refusing to change it (hadron-server#4337)';
+    RAISE EXCEPTION 'stamp_signing_keys.id is GENERATED ALWAYS, not BY DEFAULT AS IDENTITY; refusing to change it (amalit-server#4337)';
   ELSIF col_default IS DISTINCT FROM 'nextval(''stamp_signing_keys_id_seq''::regclass)' THEN
-    RAISE EXCEPTION 'stamp_signing_keys.id has default %, not push''s sequence; refusing to change it (hadron-server#4337)', coalesce(col_default, '(none)');
+    RAISE EXCEPTION 'stamp_signing_keys.id has default %, not push''s sequence; refusing to change it (amalit-server#4337)', coalesce(col_default, '(none)');
   ELSIF pg_get_serial_sequence(quote_ident(current_schema()) || '.stamp_signing_keys', 'id') IS DISTINCT FROM
         quote_ident(current_schema()) || '.stamp_signing_keys_id_seq' THEN
     -- The default names the right sequence, but only a sequence OWNED BY this column is push's to drop (#4691 BLIND F1).
-    RAISE EXCEPTION 'stamp_signing_keys_id_seq is not owned by stamp_signing_keys.id; refusing to drop it (hadron-server#4337)';
+    RAISE EXCEPTION 'stamp_signing_keys_id_seq is not owned by stamp_signing_keys.id; refusing to drop it (amalit-server#4337)';
   END IF;
   -- By OID, not by name (#4691 BLIND delta F1): the sequence the default depends on must be the one the column owns.
   -- With that and the text check above, the DROP below names the owned sequence by its own OID (rendered as a regclass), so a
@@ -55,7 +55,7 @@ BEGIN
     WHERE ad.adrelid = rel AND ad.adnum = (SELECT attnum FROM pg_attribute WHERE attrelid = rel AND attname = 'id');
   owned_seq := pg_get_serial_sequence(quote_ident(current_schema()) || '.stamp_signing_keys', 'id')::regclass;
   IF default_seq IS DISTINCT FROM owned_seq THEN
-    RAISE EXCEPTION 'stamp_signing_keys.id''s default uses a sequence other than the one the column owns; refusing to drop it (hadron-server#4337)';
+    RAISE EXCEPTION 'stamp_signing_keys.id''s default uses a sequence other than the one the column owns; refusing to drop it (amalit-server#4337)';
   END IF;
   -- Nothing else may depend on the old sequence (another table's default, a view's expression): DROP SEQUENCE would refuse
   -- with Postgres's untagged "other objects depend on it" (#4714 F2). Judged by OID, before anything changes; the id
@@ -67,7 +67,7 @@ BEGIN
         SELECT ad.oid FROM pg_attrdef ad
         WHERE ad.adrelid = rel AND ad.adnum = (SELECT attnum FROM pg_attribute WHERE attrelid = rel AND attname = 'id')))
   ) THEN
-    RAISE EXCEPTION 'stamp_signing_keys_id_seq has dependents other than stamp_signing_keys.id''s default; refusing to drop it (hadron-server#4337, #4714)'
+    RAISE EXCEPTION 'stamp_signing_keys_id_seq has dependents other than stamp_signing_keys.id''s default; refusing to drop it (amalit-server#4337, #4714)'
       USING ERRCODE = 'HDPRF';
   END IF;
   EXECUTE $ddl$ALTER TABLE stamp_signing_keys ALTER COLUMN id DROP DEFAULT$ddl$;

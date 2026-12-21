@@ -1,5 +1,5 @@
 /**
- * hadron-server#7216 — a request's count includes the work it starts without awaiting, however late that work finishes.
+ * amalit-server#7216 — a request's count includes the work it starts without awaiting, however late that work finishes.
  *
  * An operation counts in the request's work scope when it FINISHES (`recordDbOperation` in the `finally` of the client's
  * `$allOperations`). Four writes on the measured requests are started and not awaited: the credential path's `lastUsedAt`

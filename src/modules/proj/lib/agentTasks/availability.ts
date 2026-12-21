@@ -36,7 +36,7 @@ export const AVAILABILITY_REASONS: readonly AvailabilityReason[] = ['stalled', '
 /** A model family is a lowercase token (cor:agt:060:04), as chk_model_family_availability_shape pins it. */
 export { FAMILY_PATTERN } from '../../../platform/lib/family.js';
 
-// The predicate and its record type are `platform`'s (hadron-server#6882); re-exported for `proj` and `team`.
+// The predicate and its record type are `platform`'s (amalit-server#6882); re-exported for `proj` and `team`.
 export { recordInEffect, type AvailabilityRecord } from '../../../platform/lib/agentTasks/availabilityRecord.js';
 import { recordInEffect, type AvailabilityRecord } from '../../../platform/lib/agentTasks/availabilityRecord.js';
 

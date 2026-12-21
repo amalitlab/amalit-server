@@ -181,6 +181,6 @@ describe('materializeHaRunTools', () => {
 
     const big = (await def.execute(fakeCtx([]), {})) as { result: string };
     expect(big.result.length).toBeLessThan(61_000);
-    expect(big.result.endsWith('…[truncated by hadron-server]')).toBe(true);
+    expect(big.result.endsWith('…[truncated by amalit-server]')).toBe(true);
   });
 });

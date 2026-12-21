@@ -2,7 +2,7 @@
  * Ticker-only wake delivery for an Orca host (Hugo, 2026-10-18; corrected after
  * the #2070 gate, 2026-10-19).
  *
- * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from hadron dueWakes
+ * Delivers wakes that carry a TICK or a task event (an assignment, a stall alarm, a finished child), from amalit dueWakes
  * to the worker's terminal, then acks the wake by proof. Mentions are not
  * relayed: chat posts reach terminals through hadron-chat-send. Interim until
  * hadron-cli#907 (C1); shares no token, ledger or lock with the attention router.
@@ -208,7 +208,7 @@ export const APP_ORG_ADMINS = `query($a:ID!){app(ref:$a){organization{members{ro
 // so the wake is not retyped and not acked (deliveryEvidence; "needs a person" after NEEDS_PERSON_AFTER_MS), and a failed
 // ALARM_EVENT page is "held (the alarm cannot be read)" for that pass and retried on the next (findAlarm never reads a
 // partial history as absent). So skew delays alarm wakes; it never repeats a wake or acks the wrong alarm. Update any host
-// running this script to main at the server deploy (hadron-server#4782 ship order, precedent 0274).
+// running this script to main at the server deploy (amalit-server#4782 ship order, precedent 0274).
 export const TASK_STATE = `query($t:ID!){agentTask(ref:$t){id status assignee{kind id}}}`;
 /** #2138 (Hugo #26221): every live ticker of the App and its live subscribers, the first page of each. */
 export const SUBSCRIBERS = `query($a:String!){tickers(appRef:$a){id subscribers(first:200){items{worker{id name}} hasNextPage endCursor}}}`;
@@ -466,7 +466,7 @@ export async function resolveEscalationTarget(cfg: Config, run: AsyncRunner, wor
   for (let read = 0; current !== null && read < ESCALATION_LINE_MAX_READS; read++) {
     let row: any;
     try {
-      row = (await gqlAsync(run, [cfg.hadronCli, 'api', WORKER_HEAD, '-F', `w=${current}`, '-F', `a=${cfg.app}`]))?.worker;
+      row = (await gqlAsync(run, [cfg.amalitCli, 'api', WORKER_HEAD, '-F', `w=${current}`, '-F', `a=${cfg.app}`]))?.worker;
     } catch {
       return viaConfig('reporting line unreadable');
     }
@@ -495,7 +495,7 @@ export async function resolveEscalationTarget(cfg: Config, run: AsyncRunner, wor
 async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string): Promise<EscalationDestination> {
   let row: any;
   try {
-    row = await gqlAsync(run, [cfg.hadronCli, 'api', APP_MEMBERS, '-F', `a=${cfg.app}`]);
+    row = await gqlAsync(run, [cfg.amalitCli, 'api', APP_MEMBERS, '-F', `a=${cfg.app}`]);
   } catch {
     return { none: `${lineReason}, app managers unreadable` };
   }
@@ -527,7 +527,7 @@ async function viaAppManagers(cfg: Config, run: AsyncRunner, lineReason: string)
   }
   if (typeof app?.organizationId === 'string' && app.organizationId !== '') {
     try {
-      const orgRow = await gqlAsync(run, [cfg.hadronCli, 'api', APP_ORG_ADMINS, '-F', `a=${cfg.app}`]);
+      const orgRow = await gqlAsync(run, [cfg.amalitCli, 'api', APP_ORG_ADMINS, '-F', `a=${cfg.app}`]);
       const orgMembers = orgRow?.app?.organization?.members;
       if (Array.isArray(orgMembers)) {
         for (const m of [...orgMembers].sort(byUserId)) {
@@ -584,8 +584,8 @@ export function escalationBody(target: { name: string; mention: string; via: 'he
  * directory alone decides the author, and no identity flag is ever passed: no `--as-me` (Bruce's ruling: never a
  * fallback credential), no `--session`, no legacy identity flags.
  */
-export function escalationArgv(hadronCli: string, app: string, body: string): string[] {
-  return [hadronCli, '--app', app, 'team', 'chat', 'post', '--json', '--body', body];
+export function escalationArgv(amalitCli: string, app: string, body: string): string[] {
+  return [amalitCli, '--app', app, 'team', 'chat', 'post', '--json', '--body', body];
 }
 
 /** #5579: runs the post command in the posting directory (the binding there is the author). */
@@ -611,7 +611,7 @@ export async function postNeedsPersonEscalation(
     if ('none' in destination) { log(`needs-person escalation not posted (no destination: ${destination.none})`); return; }
     let res: RunResult;
     try {
-      res = await runPost(escalationArgv(cfg.hadronCli, cfg.app, escalationBody(destination.target, worker, entry)), postingDir);
+      res = await runPost(escalationArgv(cfg.amalitCli, cfg.app, escalationBody(destination.target, worker, entry)), postingDir);
     } catch {
       log('needs-person escalation not posted (post failed: spawn)'); // the runner contract says results, not throws
       return;
@@ -835,7 +835,7 @@ function priorReceiverGone(p: Ambiguous, inventory: ReturnType<typeof terminalIn
  * (#2070 LOCAL P2-2). A code is kept only if it looks like one.
  */
 const PUBLIC_CODES: ReadonlySet<string> = new Set([
-  // hadron server (GraphQL extensions.code): Apollo built-ins and the wake refusals this loop can meet
+  // amalit server (GraphQL extensions.code): Apollo built-ins and the wake refusals this loop can meet
   'BAD_USER_INPUT', 'UNAUTHENTICATED', 'FORBIDDEN', 'NOT_FOUND', 'APP_NOT_FOUND', 'APP_UNINSTALLED', 'GRAPHQL_VALIDATION_FAILED',
   'GRAPHQL_PARSE_FAILED', 'INTERNAL_SERVER_ERROR', 'PERSISTED_QUERY_NOT_FOUND', 'WAKE_PROOF_INVALID',
   'WAKE_PROOF_REQUESTER_MISMATCH', 'WAKE_PROOF_STALE',
@@ -962,7 +962,7 @@ function fetchDue(cfg: Config, run: Runner): { wakes: any[]; more: boolean } {
   let page: string | null = null;
   let more = false;
   for (let n = 0; n < MAX_PAGES; n++) {
-    const argv = [cfg.hadronCli, 'api', QUERY, '-F', `a=${cfg.app}`];
+    const argv = [cfg.amalitCli, 'api', QUERY, '-F', `a=${cfg.app}`];
     if (page) argv.push('-F', `p=${page}`);
     const d = gql(run, argv).dueWakes;
     if (!d) throw new SafeError('dueWakes returned no result');
@@ -1011,7 +1011,7 @@ function ackCovered(cfg: Config, run: Runner, workerId: string, proof: string, c
  * has never checked. Throws a SafeError when the read fails or the value is not a time.
  */
 function lastChecked(cfg: Config, run: Runner, workerId: string): string | null {
-  const v = gql(run, [cfg.hadronCli, 'api', WORKER_CHECK, '-F', `w=${workerId}`, '-F', `a=${cfg.app}`])?.worker?.checkStatus?.lastCheckedAt;
+  const v = gql(run, [cfg.amalitCli, 'api', WORKER_CHECK, '-F', `w=${workerId}`, '-F', `a=${cfg.app}`])?.worker?.checkStatus?.lastCheckedAt;
   if (v === null) return null;
   if (typeof v !== 'string' || !Number.isFinite(Date.parse(v))) throw new SafeError('check status carries no time');
   return v;
@@ -1033,7 +1033,7 @@ function deliveryEvidence(cfg: Config, run: Runner, workerId: string, prior: Amb
   if (!prior.tasks && prior.coverage.some((c) => c.startsWith('task:'))) return 'a covered task was not recorded with the send';
   for (const taskId of Object.values(prior.tasks ?? {})) {
     let t: any;
-    try { t = gql(run, [cfg.hadronCli, 'api', TASK_STATE, '-F', `t=${taskId}`])?.agentTask; } catch (e) { return `a covered task is unreadable (${describeError(e)})`; }
+    try { t = gql(run, [cfg.amalitCli, 'api', TASK_STATE, '-F', `t=${taskId}`])?.agentTask; } catch (e) { return `a covered task is unreadable (${describeError(e)})`; }
     if (!t || !TASK_SEEN.has(t.status) || t.assignee?.kind !== 'WORKER' || t.assignee?.id !== workerId) return 'a covered task is not started by this worker';
   }
   return null;
@@ -1048,7 +1048,7 @@ function deliveryEvidence(cfg: Config, run: Runner, workerId: string, prior: Amb
 function findAlarm(cfg: Config, run: Runner, taskId: string, eventId: string): any {
   let after: string | undefined;
   for (let n = 0; n < ALARM_MAX_PAGES; n++) {
-    const argv = [cfg.hadronCli, 'api', ALARM_EVENT, '-F', `a=${cfg.app}`, '-F', `t=${taskId}`];
+    const argv = [cfg.amalitCli, 'api', ALARM_EVENT, '-F', `a=${cfg.app}`, '-F', `t=${taskId}`];
     if (after) argv.push('-F', `p=${after}`);
     const list = gql(run, argv)?.agentTeamEvents;
     if (!Array.isArray(list)) throw new SafeError('alarm history returned no result');
@@ -1065,7 +1065,7 @@ function findAlarm(cfg: Config, run: Runner, taskId: string, eventId: string): a
 /** Ack one proof; ok only on a real acknowledgement result. */
 function ack(cfg: Config, run: Runner, proof: string): { ok: boolean; text: string } {
   try {
-    const d = gql(run, [cfg.hadronCli, 'api', ACK, '-F', `p=${JSON.stringify([proof])}`]);
+    const d = gql(run, [cfg.amalitCli, 'api', ACK, '-F', `p=${JSON.stringify([proof])}`]);
     const r = d?.acknowledgeWakes;
     if (!r || typeof r.acknowledged !== 'number') return { ok: false, text: 'no acknowledgement result' };
     return { ok: true, text: JSON.stringify(r) };
@@ -1143,14 +1143,14 @@ function fetchSubscribers(cfg: Config, run: Runner): Map<string, string> {
     if (!page || !Array.isArray(page.items)) throw new SafeError('subscribers returned no result');
     for (const s of page.items) if (typeof s?.worker?.id === 'string') out.set(s.worker.id, String(s.worker.name ?? s.worker.id));
   };
-  const tickers = gql(run, [cfg.hadronCli, 'api', SUBSCRIBERS, '-F', `a=${cfg.app}`])?.tickers;
+  const tickers = gql(run, [cfg.amalitCli, 'api', SUBSCRIBERS, '-F', `a=${cfg.app}`])?.tickers;
   if (!Array.isArray(tickers)) throw new SafeError('tickers returned no result');
   for (const t of tickers) {
     let page = t?.subscribers;
     take(page);
     for (let n = 1; page.hasNextPage; n++) {
       if (n >= MAX_PAGES) throw new SafeError(`a ticker has more than ${MAX_PAGES} pages of subscribers`);
-      page = gql(run, [cfg.hadronCli, 'api', SUBSCRIBERS_PAGE, '-F', `t=${t.id}`, '-F', `p=${page.endCursor}`])?.ticker?.subscribers;
+      page = gql(run, [cfg.amalitCli, 'api', SUBSCRIBERS_PAGE, '-F', `t=${t.id}`, '-F', `p=${page.endCursor}`])?.ticker?.subscribers;
       take(page);
     }
   }
@@ -1190,7 +1190,7 @@ export function hostRoster(cfg: Config, terminals: Array<{ worktreePath?: string
     if (bound.length === 0) return { why: 'no binding' };
     let s: any;
     try {
-      const list = gql(run, [cfg.hadronCli, 'api', CURRENT_SESSION, '-F', `w=${workerId}`])?.sessions;
+      const list = gql(run, [cfg.amalitCli, 'api', CURRENT_SESSION, '-F', `w=${workerId}`])?.sessions;
       if (!Array.isArray(list)) throw new SafeError('sessions returned no result');
       s = list[0];
     } catch (e) { return { why: `stale binding (session unreadable: ${describeError(e)})` }; }
@@ -1474,7 +1474,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
 
         // The count is a network read, so it comes BEFORE the final gates: nothing slow sits between the last idle and
         // composer proof and the send (#2613 LOCAL P2-1). Unknown or zero is no line.
-        const openLine = dry ? '' : openTaskLine(run, cfg.hadronCli, cfg.app, id, undefined, clock, deadline, (why) => log(`${ts} ${name}: open-task count unknown (${why}); the wake goes without the line`));
+        const openLine = dry ? '' : openTaskLine(run, cfg.amalitCli, cfg.app, id, undefined, clock, deadline, (why) => log(`${ts} ${name}: open-task count unknown (${why}); the wake goes without the line`));
         const unsafe = safeToType();
         if (unsafe) { log(`${ts} ${name}: held (${unsafe})`, 'not-safe-to-type'); return; }
         // #2754: the server's tick line leads, unchanged (hrn:node:hadronmemory.com:specs:cor:agt:080:23, :26); one that
@@ -1654,7 +1654,7 @@ export async function pass(cfg: Config, run: Runner, opts: Opts = {}, log: Log =
       } else {
         entry.postState = 'attempted'; delete entry.lookupInProgress; persist();
         if (monotonic() < expiry) {
-          const argv = escalationArgv(cfg.hadronCli, cfg.app, escalationBody(target.target, { id: entry.workerId, name: entry.workerName! }, entry));
+          const argv = escalationArgv(cfg.amalitCli, cfg.app, escalationBody(target.target, { id: entry.workerId, name: entry.workerName! }, entry));
           let post: RunResult;
           try {
             post = opts.runPost
@@ -1698,14 +1698,14 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
     : tagged;
   const rule = 'No unfiltered chat catch-up.';
   // #2138 (Diego #28498): a tick lands mid-build too, so it never tells the worker to stop; it resumes what was running.
-  if (!tasks.length) return `Hadron ticker wake (${tickers.join(', ')}): ${check}; then continue your in-progress work; end your turn only if you have none. ${rule}${openTasks}`;
+  if (!tasks.length) return `Amalit ticker wake (${tickers.join(', ')}): ${check}; then continue your in-progress work; end your turn only if you have none. ${rule}${openTasks}`;
   const all = tasks.map((t): NudgeTask => (typeof t === 'string' ? { id: t, event: 'ASSIGNED' } : t));
   const assigned = [...new Set(all.filter((t) => t.event === 'ASSIGNED').map((t) => t.id))];
   const alarms = all.filter((t) => t.event === 'ALARM');
   const children = all.filter((t) => t.event === 'CHILD_FINISHED');
   const ticker = tickers.length ? `; ticker ${tickers.join(', ')}` : '';
   const which = assigned.length === 1 ? `amalit team task get ${assigned[0]}` : 'amalit team task list';
-  if (!alarms.length && !children.length) return `Hadron task assigned (${assigned.join(', ')}${ticker}): ${check}; then start the task (\`${which}\`). ${rule}${openTasks}`;
+  if (!alarms.length && !children.length) return `Amalit task assigned (${assigned.join(', ')}${ticker}): ${check}; then start the task (\`${which}\`). ${rule}${openTasks}`;
   // #1704: an alarm names its task and rule and how to acknowledge it, since delivery is never an acknowledgement
   // (cor:agt:050:20); a finished child names the child.
   const items = [
@@ -1718,7 +1718,7 @@ export function nudgeText(tickers: string[], tasks: Array<string | NudgeTask>, o
     ...alarms.map((a) => `act on task ${a.id} (\`amalit team task get ${a.id}\`), then acknowledge its alarm with \`amalit team alarm ack ${a.eventId}\` (this message is not an acknowledgement)`),
     ...children.map((c) => `review the finished child task (\`amalit team task get ${c.id}\`)`),
   ];
-  return `Hadron task wake (${items.join('; ')}${ticker}): ${check}; then ${actions.join('; ')}. ${rule}${openTasks}`;
+  return `Amalit task wake (${items.join('; ')}${ticker}): ${check}; then ${actions.join('; ')}. ${rule}${openTasks}`;
 }
 
 /**

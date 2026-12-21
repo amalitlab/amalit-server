@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 /**
  * Lenient `tags` input for the node-write MCP tools — hadron_create_node,
- * hadron_update_node, hadron_create_parent_node (hadron-server#246).
+ * hadron_update_node, hadron_create_parent_node (amalit-server#246).
  *
  * LLM/MCP callers (and humans hand-writing tool args) very commonly pass a
  * comma-separated *string* for this array-of-strings field, e.g.

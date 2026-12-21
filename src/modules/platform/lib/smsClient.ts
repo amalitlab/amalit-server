@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 
 /**
  * Client for the SMS capability tool (hadrontool-twilio). Mirrors
- * mcpToolClient.ts / slackClient.ts: hadron-server stays the front door —
+ * mcpToolClient.ts / slackClient.ts: amalit-server stays the front door —
  * the policy chain, the sms.send quota counters, and the comm.outbound
  * ticket ledger have all run before anything here is called — and this
  * module only ships already-authorized send requests to the internal tool,

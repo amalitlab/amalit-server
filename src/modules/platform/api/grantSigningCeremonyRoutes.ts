@@ -113,7 +113,7 @@ function render(out){
  row(dl,'Uses',v.maxUses===null?'No limit':String(v.maxUses));
  what.appendChild(dl);view.appendChild(what);
  const why=el('section');why.appendChild(el('h2','The requester\\'s reason'));
- why.appendChild(el('p','In their own words. Hadron did not write or check this text.'));
+ why.appendChild(el('p','In their own words. Amalit did not write or check this text.'));
  why.appendChild(el('blockquote',v.requesterReason));
  why.appendChild(el('p',v.reasonAuthor.agent?'Written by the author of the agent '+(v.reasonAuthor.agent.name||'(deleted)')+', which asked for this grant when it was installed in this App.':v.reasonAuthor.run?'Written by an automated run of this App, which asked for this grant.':'Written by '+(v.reasonAuthor.name||'a deleted user')+(v.reasonAuthor.via?' via '+v.reasonAuthor.via:'')+', who asked for this grant.'));view.appendChild(why);
  const meta=el('section');meta.appendChild(el('h2','This request'));

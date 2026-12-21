@@ -20,7 +20,7 @@
  * (mentions name Workers, never Agents — plan §4.4, proposed).
  *
  * The attendee's OWN posts are never new to it, on any row (Holger,
- * 2026-09-26, hadron-server#1388; cor:dmo:090:07): the attention form of
+ * 2026-09-26, amalit-server#1388; cor:dmo:090:07): the attention form of
  * "never send a message back to its author". Deciding that reads routing
  * metadata (`data.authorWorkerId`), never content. On an ENCRYPTED Channel the
  * author is sealed inside the envelope, so the row says it was not filtered

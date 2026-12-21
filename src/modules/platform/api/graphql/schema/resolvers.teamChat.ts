@@ -208,7 +208,7 @@ async function requireTeamChatAccess(
  * How the platform's own posts render (#1791). A name no handle can take (handles carry no spaces or parentheses), so
  * it cannot be mistaken for a person; the structured flag `authorSystem` is what clients key on.
  */
-export const SYSTEM_AUTHOR_NAME = 'Hadron (platform)';
+export const SYSTEM_AUTHOR_NAME = 'Amalit (platform)';
 
 type ChatRootRow = { id: string; memoryId: string; loc: string };
 type ChannelIncarnation = { id: string; value: number };

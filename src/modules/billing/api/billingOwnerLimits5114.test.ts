@@ -1,5 +1,5 @@
 /**
- * hadron-server#5114 (Billing A7e): the BILLING platform role on `ownerLimits`, `setOwnerLimits` and `clearOwnerLimits`.
+ * amalit-server#5114 (Billing A7e): the BILLING platform role on `ownerLimits`, `setOwnerLimits` and `clearOwnerLimits`.
  *
  * hrn:node:hadronmemory.com:specs:cor:acl:150:06 (Proposed; citation confirmed by Holger on #5009): an owner's limits are
  * read "by a platform admin or the billing role ... for any owner", and "set and cleared only by a platform admin or the

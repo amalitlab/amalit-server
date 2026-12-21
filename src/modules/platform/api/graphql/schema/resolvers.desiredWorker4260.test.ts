@@ -113,8 +113,8 @@ beforeEach(async () => {
   await M.grantAppKeyScope({}, { id: revokedScopeKey.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.revokeAppKeyScope({}, { id: revokedScopeKey.id, scope: 'host:operate' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: ada.id, family: 'claude', worktrees: ['hadron-server/ada'] },
-    { worker: kit.id, family: 'codex', worktrees: ['hadron-server/kit', 'hadron-cli/kit'] },
+    { worker: ada.id, family: 'claude', worktrees: ['amalit-server/ada'] },
+    { worker: kit.id, family: 'codex', worktrees: ['amalit-server/kit', 'hadron-cli/kit'] },
   ] } }, keyCtx(orca1));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [{ worker: zoe.id, family: 'claude' }] } }, keyCtx(orca2));
   await declareAllStopLanes(db, app.id);
@@ -135,7 +135,7 @@ describe('#4260 targeted desired-worker read: the selected row', () => {
     expect(selAda.workers[0]).toEqual(rowOf(wide, ada));
     expect(selAda.workers[0].openSessionId).toBe(s.id);
     expect(selAda.workers[0].family).toBe('claude');
-    expect(selAda.workers[0].worktrees).toEqual(['hadron-server/ada']);
+    expect(selAda.workers[0].worktrees).toEqual(['amalit-server/ada']);
     // The no-open-session row parity: Kit has none.
     const selKit = await state('orca1', kit.id);
     expect(selKit.workers).toHaveLength(1);
@@ -161,8 +161,8 @@ describe('#4260 targeted desired-worker read: the selected row', () => {
       select: { id: true },
     });
     await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-      { worker: ada.id, family: 'claude', worktrees: ['hadron-server/ada'] },
-      { worker: echo.id, family: 'codex', worktrees: ['hadron-server/echo'] },
+      { worker: ada.id, family: 'claude', worktrees: ['amalit-server/ada'] },
+      { worker: echo.id, family: 'codex', worktrees: ['amalit-server/echo'] },
     ] } }, keyCtx(orca1));
     const wide = await state();
     const sel = await state('orca1', ada.id);

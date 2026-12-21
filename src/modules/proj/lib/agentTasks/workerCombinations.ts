@@ -1,6 +1,6 @@
 /**
  * Worker combinations: the App's workers grouped by family, tier and role, and which of them are eligible
- * (hadron-server#6891, slice 27 of the #6153 remainder epic #6864).
+ * (amalit-server#6891, slice 27 of the #6153 remainder epic #6864).
  *
  * The saturation evaluator (`saturation.ts`, cor:agt:060:14) and `team`'s utilization read (cor:agt:060:13) share ONE
  * eligibility predicate. It is a rule about `proj`'s own worker states (`loadWorkerWorkStates`), so it lives here and

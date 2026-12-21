@@ -143,7 +143,7 @@ const PINNED_HITS: Record<string, string[]> = {
 
 describe('#876 — identity-keyed resolver modules must consider impersonation', () => {
   // One entry per FILE, never per file name: two schema folders may hold a file of the same name (the composition's
-  // and auth's `resolvers.types.ts` and `resolvers.ts`, hadron-server#6153), and a list keyed by name would sweep
+  // and auth's `resolvers.types.ts` and `resolvers.ts`, amalit-server#6153), and a list keyed by name would sweep
   // one of them and skip the other without a word.
   const swept: Array<{ file: string; path: string }> = [];
   for (const dir of absDirsOf('api/graphql/schema')) {

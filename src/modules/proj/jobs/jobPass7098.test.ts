@@ -1,5 +1,5 @@
 /**
- * hadron-server#7098 — the stall evaluator and the matcher under `runJobPass`: one `job.pass` line naming every step with
+ * amalit-server#7098 — the stall evaluator and the matcher under `runJobPass`: one `job.pass` line naming every step with
  * its time and database work, so the log alone names the slowest step; and the same alarms, wakes and ends with the
  * lines (and the `db.op` detail) on and off. No SQL text and no argument reaches a line.
  */

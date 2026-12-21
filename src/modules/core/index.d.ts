@@ -1,5 +1,5 @@
 /**
- * The node and the edge as the node operations and the file mirror pass them around (hadron-server#6153: moved here
+ * The node and the edge as the node operations and the file mirror pass them around (amalit-server#6153: moved here
  * from the composition's index.d.ts, which re-exports them; a node is core's idea).
  */
 export interface Node {

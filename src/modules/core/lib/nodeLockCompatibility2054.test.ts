@@ -1,5 +1,5 @@
 /**
- * QA scratch (Cooper, hadron-server#2055 / #2054): real-caller, two-transaction
+ * QA scratch (Cooper, amalit-server#2055 / #2054): real-caller, two-transaction
  * deadlock probe. Committed red-first regression based on Cooper's #2054 QA receipt; timings controlled, callers unchanged. Callers are the production closures
  * (MCP tools via createTestableMcpServer, GraphQL moveNode resolver) on the
  * per-worker disposable test DB; only the observation hook (pause after a named

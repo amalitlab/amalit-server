@@ -1,6 +1,6 @@
 /**
  * The rule every writer of a usage row shares for the App key it stamps (#6153, slice 09 of the remainder epic,
- * hadron-server#6873).
+ * amalit-server#6873).
  *
  * `analytics` records a use of nodes (`analytics/lib/usageRecorder.ts`, which fills `core`'s slot `nodesUsed`), and
  * `platform` and the composition write a few usage rows of their own (the `recordUsage` mutation, a run's step). The

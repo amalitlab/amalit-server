@@ -118,7 +118,7 @@ describe('#3692 item 4: reserved names directly under the root (depth 1)', () =>
       if (route === 'write') writeNodeFile(repo, nodeAt(loc), undefined, false);
       else { put(join(repo, `${loc}.md`), `---\nid: node-3692\nname: n\n---\n\nbody\n`); removeNodeFile(repo, loc, 'node-3692'); }
     };
-    it.each([['git', '.git'], ['github', '.github'], ['hadron', '.hadron'], ['node', '.node'], ['Hadron', '.Hadron'], ['GitHub', '.GitHub']])(
+    it.each([['git', '.git'], ['github', '.github'], ['hadron', '.hadron'], ['node', '.node'], ['Amalit', '.Amalit'], ['GitHub', '.GitHub']])(
       `${route}: loc %s leaves <root>/%s/edges.yaml untouched`, (loc, dir) => {
         const repo = checkout();
         const edges = join(repo, dir, 'edges.yaml');

@@ -46,7 +46,7 @@ export function ownerColumns(owner: OwnerRef): { organizationId: string | null; 
 
 /**
  * #5014: is a stored row owned by `owner`? Branches on the OWNER'S class first, then compares that one column, so two NULL
- * columns (an organization's entry and a person's entry both have one) are never "the same owner" (Hadron finding
+ * columns (an organization's entry and a person's entry both have one) are never "the same owner" (Amalit finding
  * hrn:node:hadronmemory.com:hadron-server:findings:org-xor-owner-null-comparison-bypass): comparing both columns with `===` would call a person's entry the same as another
  * person's whenever both organization columns are null.
  */

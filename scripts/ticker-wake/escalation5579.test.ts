@@ -34,7 +34,7 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'ticker-wake-esc-')); });
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); });
 
 const cfg = (over: Partial<Config> = {}): Config => ({
-  app: 'hrn:app:test:team', channel: 'chan', hadronCli: 'amalit', orcaCli: 'orca', stateDir: dir,
+  app: 'hrn:app:test:team', channel: 'chan', amalitCli: 'amalit', orcaCli: 'orca', stateDir: dir,
   roster: [], busyWaitMs: 10, submitWaitS: 1, coordinatorWatchMinutes: 20,
   ...over,
 } as Config);

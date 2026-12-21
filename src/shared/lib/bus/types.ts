@@ -14,7 +14,7 @@
  * Tenancy is application-level in V1: org/app identifiers travel in the
  * payload and subject convention, not in broker ACLs.
  *
- * Subjects are versioned and dot-delimited, owned by hadron-server
+ * Subjects are versioned and dot-delimited, owned by amalit-server
  * (D-2026-06-17-003). Two kinds, distinguished by the top-level token:
  *
  *   JOBS   `<module>.<verb>.v1`      e.g. `embed.wake.v1`, `run.requested.v1`

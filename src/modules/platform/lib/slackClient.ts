@@ -4,7 +4,7 @@ import { toolRegistrationKey } from './toolRegistrationKey.js';
 
 /**
  * Client for the Slack capability tool (spec 043; hadrontool-slack). Mirrors
- * emailClient.ts / the telegram plan: hadron-server stays the front door —
+ * emailClient.ts / the telegram plan: amalit-server stays the front door —
  * authorization has already run before anything here is called — and this
  * module only ships already-authorized requests to the internal tool.
  *

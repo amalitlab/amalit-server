@@ -1,7 +1,7 @@
 /**
  * #3865 — the roster row carries the worker's availability record (reason, who set it,
  * when), so "stale or deliberate" is answerable from the roster (cor:agt:060:02).
- * V67 regression: a STALLED mark clears with the worker's next Hadron call through its
+ * V67 regression: a STALLED mark clears with the worker's next Amalit call through its
  * session (cor:agt:060:11, cor:agt:050:12); a turn that makes no call clears nothing.
  */
 
@@ -114,7 +114,7 @@ describe('#3865 a USER setter is withheld by the same switch as heldBy', () => {
 });
 
 describe('#3865 V67 regression pin (built behaviour, cor:agt:060:11 + cor:agt:050:12)', () => {
-  it('a STALLED worker that makes a Hadron call through its session reads available; one that made none stays unavailable', async () => {
+  it('a STALLED worker that makes an Amalit call through its session reads available; one that made none stays unavailable', async () => {
     await record('Rook', { reason: 'stalled', setAt: ago(60) });
     await record('Kit', { reason: 'stalled', setAt: ago(60) });
     for (const name of ['Rook', 'Kit']) {

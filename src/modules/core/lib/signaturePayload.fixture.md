@@ -50,7 +50,7 @@ no keyed or encrypted-memory variant. Approval, minting and signing are refused
 on a node in an encrypted memory, always (`cor:dmo:120:00`, Scope; Holger,
 2026-10-13, team chat #9837), so no fingerprint or payload is ever computed for
 encrypted-memory plaintext, and these vectors must not be used to compute one.
-(The approval refusal is not built yet: hadron-server#1637.)
+(The approval refusal is not built yet: amalit-server#1637.)
 This retires the earlier keyed-v2 plan (the DM=D ruling) that this section used
 to describe; `cor:dmo:120:00` and `cor:dmo:130:04` record the replacement. Any
 future payload change gets its own prefix and fixture and never changes these v1

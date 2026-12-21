@@ -1,5 +1,5 @@
 /**
- * hadron-server#6153, slice Y: a module's own schema (decisions D7, D15 and D15a of the backend-module-surface
+ * amalit-server#6153, slice Y: a module's own schema (decisions D7, D15 and D15a of the backend-module-surface
  * discussion). auth is the first module with a manifest, so these pins read auth's.
  *
  * What must hold for a module's endpoint to be safe beside /graphql:

@@ -1,5 +1,5 @@
 /**
- * URN and node-reference resolution for the MCP tools (hadron-server#46, seam A).
+ * URN and node-reference resolution for the MCP tools (amalit-server#46, seam A).
  *
  * Moved out of src/mcp/server.ts unchanged: the node-ref resolver that conceals alias ambiguity, the URN emitters
  * (`nodeUrn`, `edgeUrn`, `safeEmitEntityUrnV2`) and the memory/loc resolvers the tool handlers call

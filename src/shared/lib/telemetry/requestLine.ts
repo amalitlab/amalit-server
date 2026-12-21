@@ -1,5 +1,5 @@
 /**
- * hadron-server#7097 — one log line per GraphQL request and per MCP tool call, written when the response closes, with
+ * amalit-server#7097 — one log line per GraphQL request and per MCP tool call, written when the response closes, with
  * a warning above `HADRON_SLOW_REQUEST_MS`.
  *
  * The fields are a closed list (the issue's "Fields, exhaustive"): surface, name, operation type, caller kind, session,

@@ -22,11 +22,11 @@ afterEach(() => {
 describe('the import user agent (#7110)', () => {
   it('links the configured portal', async () => {
     vi.stubEnv('FRONTEND_URL', 'https://portal.example.test/');
-    expect(await sentUserAgent()).toBe('hadron-server-import/1.0 (+https://portal.example.test)');
+    expect(await sentUserAgent()).toBe('amalit-server-import/1.0 (+https://portal.example.test)');
   });
 
   it('names no address when no portal is configured', async () => {
     vi.stubEnv('FRONTEND_URL', '');
-    expect(await sentUserAgent()).toBe('hadron-server-import/1.0');
+    expect(await sentUserAgent()).toBe('amalit-server-import/1.0');
   });
 });

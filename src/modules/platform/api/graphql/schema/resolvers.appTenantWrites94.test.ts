@@ -372,7 +372,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/lib/runner/tools/storeTools.ts': 1,
   'src/modules/core/lib/signing/requestCeremony.ts': 1,
   'src/modules/core/mcp/access-control.ts': 1,
-  // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
+  // amalit-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
   // #6352: hadron_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
   // gate is the one that carries the bound); #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate)

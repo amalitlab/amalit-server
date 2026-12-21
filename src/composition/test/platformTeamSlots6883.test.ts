@@ -1,5 +1,5 @@
 /**
- * hadron-server#6883, part B (#6153, slice 19): a session start and a worker write reach `team`'s stop signals,
+ * amalit-server#6883, part B (#6153, slice 19): a session start and a worker write reach `team`'s stop signals,
  * context resets, launch grants, tickers, role repositories and terminal view through six slots of `platform`
  * (`platform/needs.ts`, "The six slots of `team`"), and `platform`'s two resolver files no longer import `team`.
  *
@@ -71,7 +71,7 @@ const TEAMS_OWN: Record<Exclude<TeamSlot, 'workerTerminal'>, Record<string, unkn
 const asked = (slot: TeamSlot): Promise<Record<string, unknown>> =>
   (platformNeeds.use(slot) as unknown as () => Promise<Record<string, unknown>>)();
 
-describe("platform's six slots of team (hadron-server#6883)", () => {
+describe("platform's six slots of team (amalit-server#6883)", () => {
   it("the composition fills each under team's name with team's own functions, nothing added and nothing left out", async () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -83,7 +83,7 @@ describe("platform's six slots of team (hadron-server#6883)", () => {
         const record = await asked(slot as TeamSlot);
         expect(Object.keys(record).sort(), slot).toEqual(Object.keys(own).sort());
         for (const [member, fn] of Object.entries(own)) expect(record[member], `${slot}.${member}`).toBe(fn);
-        // Every caller is handed the same record, so none may change it (hadron-server#7130, blind review F10).
+        // Every caller is handed the same record, so none may change it (amalit-server#7130, blind review F10).
         expect(Object.isFrozen(record), `${slot} is frozen`).toBe(true);
       }
       expect(Object.isFrozen(await platformNeeds.use('workerTerminal')())).toBe(true);
@@ -212,7 +212,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () => {
-  it('no decision or refusal answers with a promise that a caller could forget to await (hadron-server#7130, blind review F1)', () => {
+  it('no decision or refusal answers with a promise that a caller could forget to await (amalit-server#7130, blind review F1)', () => {
     const session = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.mutation.session.ts'), 'utf8');
     const worker = readFileSync(join(import.meta.dirname, '..', '..', 'modules', 'platform', 'api', 'graphql', 'schema', 'resolvers.worker.ts'), 'utf8');
     // `!promise` is always false: an awaited `sameHold` whose `await` went missing would admit every changed hold.
@@ -247,7 +247,7 @@ describe('where the slots are asked (cor:agt:070:04 for the launch grant)', () =
       // The four refusal classes and the two views of a reasons list, read where they are used.
       [WORKER]: ['generatedTickers'],
     });
-    // hadron-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
+    // amalit-server#6891 (slice 27): `proj`'s roster shows a worker's terminal through the calls (`workerTerminalView`).
     expect(importers.sort()).toEqual([SESSION, WORKER, 'modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts'].sort());
   });
 

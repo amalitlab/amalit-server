@@ -1,6 +1,6 @@
 /**
  * Does a worker's or a family's availability record make it unavailable now (cor:agt:060:02, :07, cor:agt:050:27)?
- * Moved down from `proj/lib/agentTasks/availability.ts` (hadron-server#6882, slice 18 of #6153), which re-exports it:
+ * Moved down from `proj/lib/agentTasks/availability.ts` (amalit-server#6882, slice 18 of #6153), which re-exports it:
  * `platform`'s worker view reads the one predicate, and it reads no table.
  */
 /** The fields of an availability record the predicate reads. */

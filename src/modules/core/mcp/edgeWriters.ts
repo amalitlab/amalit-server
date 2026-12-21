@@ -1,5 +1,5 @@
 /**
- * Edge writers for the MCP tools (hadron-server#46, seam A).
+ * Edge writers for the MCP tools (amalit-server#46, seam A).
  *
  * Moved out of src/mcp/server.ts unchanged: edge-reference resolution (`resolveEdgeRefs`), the single-edge writer
  * (`addEdge`) and the outgoing-edge replacement (`replaceOutgoingEdges`), the in-transaction lockers and writers they

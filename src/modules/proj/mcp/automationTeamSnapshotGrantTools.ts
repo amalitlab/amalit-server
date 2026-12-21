@@ -1,6 +1,6 @@
 /** #3350: MCP parity delegates every authority decision and audit to the GraphQL doors. */
 import { z } from 'zod';
-import type { HadronMcpServer as McpServer } from '../../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { GraphQLError } from 'graphql';
 import { runTeamSnapshotMutations, runTeamSnapshotQueries } from '../api/graphql/schema/resolvers.runTeamSnapshot.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';

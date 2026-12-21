@@ -1,7 +1,7 @@
 import type { Role } from '../../../generated/prisma/index.js';
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
 
-export interface HadronJwtPayload extends JWTPayload {
+export interface AmalitJwtPayload extends JWTPayload {
   /// Only verified first-party login callbacks set this; token issuance alone is not re-authentication.
   login?: { at: number; method: 'github' | 'google' | 'apple' | 'email' };
   sub: string;            // User.id (cuid)
@@ -24,7 +24,7 @@ export interface HadronJwtPayload extends JWTPayload {
   };
 }
 
-const JWT_ISSUER = 'hadron-server';
+const JWT_ISSUER = 'amalit-server';
 const JWT_AUDIENCE = 'hadron';
 const JWT_EXPIRY = process.env.JWT_EXPIRY || '7d';
 /// #421: signJwt only emits HS256; jose would accept any HS* on this key
@@ -38,12 +38,12 @@ function getSecret(): Uint8Array {
 }
 
 /**
- * Sign a Hadron JWT. `opts.expiresIn` (jose duration string or epoch seconds)
+ * Sign an Amalit JWT. `opts.expiresIn` (jose duration string or epoch seconds)
  * overrides the default `JWT_EXPIRY` — used by impersonation tokens, whose
  * lifetime is the (much shorter) session TTL rather than the login expiry.
  */
 export async function signJwt(
-  payload: Omit<HadronJwtPayload, 'iss' | 'aud' | 'iat' | 'exp'>,
+  payload: Omit<AmalitJwtPayload, 'iss' | 'aud' | 'iat' | 'exp'>,
   opts?: { expiresIn?: string | number },
 ): Promise<string> {
   return new SignJWT(payload as unknown as Record<string, unknown>)
@@ -55,11 +55,11 @@ export async function signJwt(
     .sign(getSecret());
 }
 
-export async function verifyJwt(token: string): Promise<HadronJwtPayload> {
+export async function verifyJwt(token: string): Promise<AmalitJwtPayload> {
   const { payload } = await jwtVerify(token, getSecret(), {
     issuer: JWT_ISSUER,
     audience: JWT_AUDIENCE,
     algorithms: JWT_ALGORITHMS,
   });
-  return payload as unknown as HadronJwtPayload;
+  return payload as unknown as AmalitJwtPayload;
 }

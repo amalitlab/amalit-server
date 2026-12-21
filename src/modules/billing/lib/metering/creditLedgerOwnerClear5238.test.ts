@@ -1,5 +1,5 @@
 /**
- * hadron-server#5238 (follow-up of #5014): a credit ledger entry's owner link may be cleared only because its owner is gone
+ * amalit-server#5238 (follow-up of #5014): a credit ledger entry's owner link may be cleared only because its owner is gone
  * (hrn:node:hadronmemory.com:specs:cor:dmo:170:08: "When the billable account is deleted, its entries are kept, with the link
  * to the deleted owner removed"; Edge Cases: an erased person's entries are "kept without the person"). Clearing a LIVE owner's
  * link edits the entry and silently drops it from every balance, so the append-only trigger refuses it with its one error.

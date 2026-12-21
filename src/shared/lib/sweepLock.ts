@@ -25,7 +25,7 @@
 import { createHash } from 'crypto';
 import { Client } from 'pg';
 
-/** Namespace disjoint from 'hadron:git-mirror:'. `name` must be a source constant, never tenant input. */
+/** Namespace disjoint from 'amalit:git-mirror:'. `name` must be a source constant, never tenant input. */
 export function sweepLockKey(name: string): string {
   return createHash('sha256')
     .update(`hadron:sweep:${name}`)

@@ -1,5 +1,5 @@
 /**
- * hadron-server#6651: `merge-train build` names every hold code when it drops a PR as NOT_READY, and reads again only a
+ * amalit-server#6651: `merge-train build` names every hold code when it drops a PR as NOT_READY, and reads again only a
  * PR whose sole hold is MERGEABILITY_UNKNOWN.
  *
  * Seen 2026-12-15, train 54: `dropped: #6471 NOT_READY: PR is not eligible at build time`, and 23 minutes later

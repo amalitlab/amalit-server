@@ -1,5 +1,5 @@
 /**
- * hadron-server#6891 (slice 27 of #6864): a task warning's register answer is asked of `team` through `proj`'s slot
+ * amalit-server#6891 (slice 27 of #6864): a task warning's register answer is asked of `team` through `proj`'s slot
  * `registerAnswers` (`src/modules/proj/needs.ts`), and `resolvers.taskWarnings.ts` imports none of `team`'s files.
  *
  * Each test fills the slot with a recorder, under `team`'s name as the composition does, and puts the setup's filler

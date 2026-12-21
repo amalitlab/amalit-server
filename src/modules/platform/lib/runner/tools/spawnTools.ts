@@ -27,7 +27,7 @@ const MAX_SPAWN_DEPTH = (() => {
   return Number.isFinite(raw) && raw > 0 ? raw : 2; // D-SP-7
 })();
 
-export const hadronSpawn: RunToolDef = {
+export const amalitSpawn: RunToolDef = {
   name: 'hadron_spawn',
   description:
     'Fan out: start one independent child run per item, each executing the process_item ' +
@@ -189,7 +189,7 @@ export const hadronSpawn: RunToolDef = {
   },
 };
 
-export const hadronChildRuns: RunToolDef = {
+export const amalitChildRuns: RunToolDef = {
   name: 'hadron_child_runs',
   description:
     'List the child runs of a fan-out with their outcomes — status, extracted data, ' +
@@ -238,4 +238,4 @@ export const hadronChildRuns: RunToolDef = {
   },
 };
 
-export const SPAWN_TOOLS: readonly RunToolDef[] = [hadronSpawn, hadronChildRuns];
+export const SPAWN_TOOLS: readonly RunToolDef[] = [amalitSpawn, amalitChildRuns];

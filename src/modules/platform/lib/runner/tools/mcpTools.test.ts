@@ -193,7 +193,7 @@ describe('materializeMcpRunTools', () => {
     });
     const big = (await def.execute(fakeCtx([]), {})) as { result: string };
     expect(big.result.length).toBeLessThan(101_000);
-    expect(big.result.endsWith('[truncated by hadron-server]')).toBe(true);
+    expect(big.result.endsWith('[truncated by amalit-server]')).toBe(true);
   });
 
   it('fetches multi-server tool lists in parallel (no sequential timeout stacking)', async () => {

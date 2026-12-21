@@ -1,5 +1,5 @@
 /**
- * hadron-server#7099 (slice 3a) — the OpenTelemetry spans of the request and job lines, on a private tracer provider.
+ * amalit-server#7099 (slice 3a) — the OpenTelemetry spans of the request and job lines, on a private tracer provider.
  *
  * Loaded only by src/composition/instrument.ts, with a dynamic import, when telemetry is on (otelSettings.ts). Nothing
  * here is global: no global tracer provider, context manager or propagator is registered, and the provider is never
@@ -39,7 +39,7 @@ import { setSpanSink, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
 /** The instrumentation scope of every span made here. */
-export const TRACER_NAME = 'hadron-server';
+export const TRACER_NAME = 'amalit-server';
 
 /** The request line fields a request span carries, each as `hadron.<field>`. Nothing else is copied. */
 export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'session', 'outcome', 'status', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;
@@ -81,7 +81,7 @@ const spanName = (value: unknown): string => (typeof value === 'string' && value
  * The root sampler: a job pass is always kept, a request at the trace-id ratio. Wrapped parent-based in
  * {@link traceSampler}, so it decides roots only.
  */
-export class HadronRootSampler implements Sampler {
+export class AmalitRootSampler implements Sampler {
   private readonly ratio: Sampler;
 
   constructor(ratio: number) {
@@ -94,13 +94,13 @@ export class HadronRootSampler implements Sampler {
   }
 
   toString(): string {
-    return `HadronRootSampler{job=always, request=${this.ratio.toString()}}`;
+    return `AmalitRootSampler{job=always, request=${this.ratio.toString()}}`;
   }
 }
 
-/** The sampler of the provider: parent-based, with {@link HadronRootSampler} at the root. */
+/** The sampler of the provider: parent-based, with {@link AmalitRootSampler} at the root. */
 export function traceSampler(ratio: number): Sampler {
-  return new ParentBasedSampler({ root: new HadronRootSampler(ratio) });
+  return new ParentBasedSampler({ root: new AmalitRootSampler(ratio) });
 }
 
 export interface Telemetry {
@@ -122,7 +122,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const exporter = options.exporter ?? new OTLPTraceExporter();
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
   const provider = new BasicTracerProvider({
-    resource: resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
+    resource: resourceFromAttributes({ 'service.name': 'amalit-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
     sampler: traceSampler(options.ratio),
     spanProcessors: [processor],
   });

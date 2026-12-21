@@ -102,8 +102,8 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
-    { worker: sam.id, family: 'claude', worktrees: ['hadron-server/sam'] },
+    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
+    { worker: sam.id, family: 'claude', worktrees: ['amalit-server/sam'] },
   ] } }, keyCtx(orca1));
   await serveEveryAgent(db); // #2712: binds are served the Agent's boot prompt
 });
@@ -293,7 +293,7 @@ describe('a start: the task\'s own setting first, then the worker\'s record', ()
   it('the database admits tier on worker.start only as high, mid or low', async () => {
     // A start records the hold it was issued under (#1883, prisma/host-launch-invariants.sql).
     const base = { appId: app.id, hostId: 'orca1', type: 'worker.start', workerId: sam.id, issuedBy: 'platform', holdUserId: bo.id };
-    const args = { workerId: sam.id, worktree: 'hadron-server/sam', family: 'claude' };
+    const args = { workerId: sam.id, worktree: 'amalit-server/sam', family: 'claude' };
     await expect(db.hostOperation.create({ data: { ...base, id: generateId(), args: { ...args, tier: 'high' } } })).resolves.toBeTruthy();
     for (const tier of ['HIGH', 'ultra', '']) {
       await expect(db.hostOperation.create({ data: { ...base, id: generateId(), args: { ...args, tier } } })).rejects.toThrow(/chk_host_operations_shape|23514|check constraint/);
@@ -303,8 +303,8 @@ describe('a start: the task\'s own setting first, then the worker\'s record', ()
 
 describe('a desired-running start reads the record, and the assignment profile only seeds an EMPTY record', () => {
   beforeEach(async () => {
-    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'hadron-server/kit', family: 'claude', model: 'claude-opus-5-5', effort: 'high', accountProfile: 'worker' } }, ctx(admin.id));
-    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Sam', workdir: 'hadron-server/sam', family: 'claude' } }, ctx(admin.id));
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Kit', workdir: 'amalit-server/kit', family: 'claude', model: 'claude-opus-5-5', effort: 'high', accountProfile: 'worker' } }, ctx(admin.id));
+    await M.assignHostWorker({}, { input: { appRef: app.id, hostId: 'orca1', worker: 'Sam', workdir: 'amalit-server/sam', family: 'claude' } }, ctx(admin.id));
     await M.setHostSetupSource({}, { appRef: app.id, source: 'server' }, ctx(admin.id));
     await M.setAppSweepMode({}, { appRef: app.id, mode: 'APPLY' }, ctx(admin.id));
   });

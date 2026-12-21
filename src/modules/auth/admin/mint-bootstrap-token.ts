@@ -6,7 +6,7 @@
  * own consent screen + GitHub/email/Microsoft login, so a self-hoster with a
  * browser and a configured IdP can already obtain a `hdr_user_*` token without
  * the portal. This path covers the case that none of those help: a fresh,
- * portal-less, possibly air-gapped `hadron-server` where an operator with host
+ * portal-less, possibly air-gapped `amalit-server` where an operator with host
  * + DB access needs to mint the very first user credential directly — no
  * browser, no external IdP. After that first token, `amalit auth token create`
  * (hadron-cli#68) covers everything else.

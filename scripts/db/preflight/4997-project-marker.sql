@@ -1,4 +1,4 @@
--- hadron-server#4997 (PR #5053): read-only production preflight for migration 20261124150000_agent_task_is_project.
+-- amalit-server#4997 (PR #5053): read-only production preflight for migration 20261124150000_agent_task_is_project.
 -- Counts per App only. s1_projects = rows the backfill marks (its predicate, verbatim). at0_conflicts, unnumbered_roots
 -- and zero_not_at0 must be 0; at0_roots is 1 per App with tasks.
 SELECT app_id,

@@ -1,6 +1,6 @@
 # Written spec citations in hadronmemory.com:specs: what scripts/check-sdl-spec-citations.mjs checks SDL citations against (#4508).
-# Source: hadron spec list + describe, run 2026-11-29; newest node updatedAt 2026-11-29T03:58:58.541Z; 691 citations; 0 placeholder(s) excluded.
-# GENERATED. Do not edit by hand: node scripts/refresh-sdl-spec-citation-snapshot.mjs (needs the hadron CLI and a token).
+# Source: amalit spec list + describe, run 2026-11-29; newest node updatedAt 2026-11-29T03:58:58.541Z; 691 citations; 0 placeholder(s) excluded.
+# GENERATED. Do not edit by hand: node scripts/refresh-sdl-spec-citation-snapshot.mjs (needs the amalit CLI and a token).
 cor:acl:000
 cor:acl:010
 cor:acl:010:01

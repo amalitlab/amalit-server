@@ -1,5 +1,5 @@
 /**
- * hadron-server#6772 — the pages of the consent screen's "Switch account" control.
+ * amalit-server#6772 — the pages of the consent screen's "Switch account" control.
  *
  * - `SWITCH_CHOICE_TEMPLATE`: the answer to `POST /oauth/authorize/switch`, after the browser's `hadron_token` is
  *   cleared. It offers every configured provider and email, even when the request named a provider or is for `/mcp`,
@@ -38,8 +38,8 @@ ${HADRON_HEADER_STYLE}
   <main>
     ${HADRON_HEADER}
     <h1>Choose an account</h1>
-    <p>You are signed out of Hadron in this browser.</p>
-    <p><strong>{{clientName}}</strong> is asking to connect to your Hadron account.</p>
+    <p>You are signed out of Amalit in this browser.</p>
+    <p><strong>{{clientName}}</strong> is asking to connect to your Amalit account.</p>
     <p class="muted">Returns to: <code>{{redirectAnchor}}</code></p>
     <p>Sign in with the account you want to connect. You will see the approval page again before anything is shared.</p>
     <div class="choices" id="switch-choices">

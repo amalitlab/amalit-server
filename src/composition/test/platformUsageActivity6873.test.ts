@@ -1,5 +1,5 @@
 /**
- * hadron-server#6873, part B (#6153, slice 09): the dashboard's usage widget reaches `analytics`' query through
+ * amalit-server#6873, part B (#6153, slice 09): the dashboard's usage widget reaches `analytics`' query through
  * `platform`'s slot `usageActivity` (`platform/needs.ts`), and `platform` no longer imports `analytics`.
  *
  * The access side (cor:acl:090:01) is what these tests hold. The query's memory read gate judges whoever's context
@@ -21,7 +21,7 @@ import { assertRequiredNeedsFilled, NeedsUnfilledError, unfilledRequiredNeeds } 
 const Q = resolvers.Query as any;
 const M = resolvers.Mutation as any;
 
-describe("platform's slot usageActivity (hadron-server#6873)", () => {
+describe("platform's slot usageActivity (amalit-server#6873)", () => {
   it("the composition fills it under analytics' name, with analytics' own guard", () => {
     const restore = platformNeeds.clearForTests();
     try {
@@ -71,7 +71,7 @@ describe("platform's slot usageActivity (hadron-server#6873)", () => {
   });
 });
 
-describe('the dashboard widget USAGE_ACTIVITY asks through the slot (hadron-server#6873)', () => {
+describe('the dashboard widget USAGE_ACTIVITY asks through the slot (amalit-server#6873)', () => {
   let user: { id: string };
   const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'] });
   const widget = (config: unknown) => ({ type: 'USAGE_ACTIVITY', span: 4, rowSpan: 1, config });

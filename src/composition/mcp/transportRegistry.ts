@@ -1,5 +1,5 @@
 /**
- * hadron-server#46 seam C: the MCP transport and session registry, moved out of src/mcp/server.ts unchanged.
+ * amalit-server#46 seam C: the MCP transport and session registry, moved out of src/mcp/server.ts unchanged.
  *
  * Holds the per-process state of sessionful `/mcp` serving (the #2261 transport map, its reservations and sweep loop,
  * the per-connection App, worker-session and actor maps), session authentication, `handleMcpRequest` /
@@ -399,7 +399,7 @@ export const activeAppByMcpSession = new Map<
 >();
 
 /**
- * DAC (Holger, 2026-10-05; #1610 follow-on): the Hadron sessions
+ * DAC (Holger, 2026-10-05; #1610 follow-on): the Amalit sessions
  * `hadron_start_session` bound on this MCP connection, oldest first. Later
  * requests on the connection write as the bound Worker / Agent, re-validated
  * every time through the same ownership check as the X-Hadron-Session header,
@@ -422,7 +422,7 @@ const workerSessionsByMcpSession = new Map<string, string[]>();
  * EVER been bound, overlapping or not (PR #1702 reviews, Codex P1 twice).
  * Sticky until the transport goes away.
  *
- * Ending a Hadron session does not end the chat session that drove it, so
+ * Ending an Amalit session does not end the chat session that drove it, so
  * the live-binding list proves nothing about who is still calling. Chat A
  * binds Iris and ends it, chat B binds Dara, and A's next unnamed write looks
  * EXACTLY like one chat session that switched from Iris to Dara: the server
@@ -454,11 +454,11 @@ const actorsSeenByMcpSession = new Map<string, Set<string>>();
  */
 export function rememberConnectionBinding(
   mcpSessionId: string,
-  hadronSessionId: string,
+  amalitSessionId: string,
   actor: { workerId: string | null; agentId: string | null },
 ): void {
-  const list = (workerSessionsByMcpSession.get(mcpSessionId) ?? []).filter((id) => id !== hadronSessionId);
-  list.push(hadronSessionId);
+  const list = (workerSessionsByMcpSession.get(mcpSessionId) ?? []).filter((id) => id !== amalitSessionId);
+  list.push(amalitSessionId);
   workerSessionsByMcpSession.set(mcpSessionId, list);
   const seen = actorsSeenByMcpSession.get(mcpSessionId) ?? new Set<string>();
   seen.add(actorKey(actor));
@@ -1131,7 +1131,7 @@ interface SessionlessPrincipal {
 }
 
 /** The key under the SDK's pass-through `authInfo.extra` that carries the {@link SessionlessPrincipal}. */
-const SESSIONLESS_PRINCIPAL_KEY = 'hadronPrincipal';
+const SESSIONLESS_PRINCIPAL_KEY = 'amalitPrincipal';
 
 const sessionlessMcpHandler = createMcpHandler(
   ({ authInfo }) => {

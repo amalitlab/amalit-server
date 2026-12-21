@@ -3,7 +3,7 @@
  * loaded page. The duration is a STORED GENERATED column (`app_runs.duration_ms`, BIGINT milliseconds), so the same
  * `findMany` / `count` pair serves page and total and the column is indexable.
  *
- * Semantics pinned here (gate: hadron-server#855):
+ * Semantics pinned here (gate: amalit-server#855):
  *   - NULL (a run with no startedAt or no finishedAt: PENDING, RUNNING, failed before it finished) sorts LAST in BOTH
  *     directions, like the nullable timestamps;
  *   - equal durations order by id (the same tiebreak every sort carries), in the direction of the sort;

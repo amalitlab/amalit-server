@@ -1,5 +1,5 @@
 /**
- * hadron-server#3669 — `hrn:action` becomes `hrn:eventcode` (ruling 0240 point 12; old links name nothing,
+ * amalit-server#3669 — `hrn:action` becomes `hrn:eventcode` (ruling 0240 point 12; old links name nothing,
  * ruling 0251; hrn:node:hadronmemory.com:specs:cor:urn:010:01, hrn:node:hadronmemory.com:specs:cor:agt:110).
  *
  * The CHECKED gate (Xanthos, 2026-11-26) decided the names: `resolveUrn` answers `kind: "eventcode"`;

@@ -1,5 +1,5 @@
 /**
- * hadron-server#5675 item 1: the cost-correction writer asserts its own invariant. A unit with a live debit is charged, so its
+ * amalit-server#5675 item 1: the cost-correction writer asserts its own invariant. A unit with a live debit is charged, so its
  * corrected charge is never null; the adjustment's skip (`correctedCharge != null`) leans on that. Should a future change make
  * the corrected charge null for a charged unit, the correction must refuse loudly and write nothing, not skip the adjustment
  * silently (hrn:node:hadronmemory.com:specs:cor:dmo:170:06: "Where the unit was charged, a ledger adjustment carries the
@@ -84,7 +84,7 @@ describe('#5675 item 1: a charged unit whose corrected charge is null is refused
 });
 
 /**
- * hadron-server#5723 pin 2 (deferred from #5702, BLIND F1, Jane): the refusal on a LATER unit rolls back what the same call
+ * amalit-server#5723 pin 2 (deferred from #5702, BLIND F1, Jane): the refusal on a LATER unit rolls back what the same call
  * already wrote for earlier units. Holds because the whole loop runs in one `db.$transaction`; a change that commits each unit
  * on its own leaves the first unit's correction and adjustment behind, and turns this red.
  */

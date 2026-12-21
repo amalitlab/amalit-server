@@ -83,9 +83,9 @@ compose() {
 check_published() {
   local base="http://127.0.0.1:$E2E_PORT" body status
   # #3021: readiness, not liveness. /ready answers 200 {"ok":true} (the same body as /health, so it still identifies
-  # the Hadron stack) only once the first startup has succeeded; --fail refuses its 503s (starting, startup_failed, ...).
+  # the Amalit stack) only once the first startup has succeeded; --fail refuses its 503s (starting, startup_failed, ...).
   body=$(curl --fail --silent --show-error --connect-timeout 2 --max-time 10 "$base/ready")
-  [[ "$body" == '{"ok":true}' ]] || { echo 'Published readiness response is not a ready Hadron stack' >&2; return 1; }
+  [[ "$body" == '{"ok":true}' ]] || { echo 'Published readiness response is not a ready Amalit stack' >&2; return 1; }
   status=$(curl --silent --show-error --connect-timeout 2 --max-time 10 -o /dev/null -w '%{http_code}' "$base/auth/dev/login?email=shared@e2e.test")
   [[ "$status" == 302 ]] || { echo "Published login handoff failed ($status)" >&2; return 1; }
   echo 'Published readiness and dev-login handoff PASS'
@@ -111,7 +111,7 @@ case "$action" in
       # shell whose stdin is an open pipe hung here forever; `incus exec` would
       # forward (and consume) the caller's stdin. None of these calls needs it.
       incus launch qa-docker "$project" -c security.nesting=true -c "user.hadron-e2e=$project" </dev/null
-      # DNS guard (#12129/#12157; boot race, hadron-server#2051): see dns-guard.sh.
+      # DNS guard (#12129/#12157; boot race, amalit-server#2051): see dns-guard.sh.
       e2e_dns_guard "$project" || exit 1
       archive=$(mktemp)
       trap 'rm -- "$archive"' EXIT

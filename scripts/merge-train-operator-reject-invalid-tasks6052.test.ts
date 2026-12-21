@@ -1,8 +1,8 @@
 /**
- * hadron-server#6052: `merge-train-operator-reject-invalid-tasks.mjs`, moved into `scripts/` so it has a source commit.
+ * amalit-server#6052: `merge-train-operator-reject-invalid-tasks.mjs`, moved into `scripts/` so it has a source commit.
  *
  * The merge-train operator runs it at the start of every base tick (run-a-merge-train step 0). For each of its own
- * PENDING `Merge hadron-server#<n>` tasks it reads the PR, finds the build task (the task carrying the PR whose handle is
+ * PENDING `Merge amalit-server#<n>` tasks it reads the PR, finds the build task (the task carrying the PR whose handle is
  * an ancestor of the merge task's), and asks `pr readiness <build> --head <PR head>`. Only `ready: false` rejects: a PR
  * comment, then `task start` and `task hand-back --code refused` (an assignee cannot cancel, and a hand-back is refused
  * on a pending task, cor:agt:050:29). Everything else is left alone. Dry run unless `--apply`.
@@ -32,7 +32,7 @@ interface World {
 
 function world(over: Partial<World> = {}): World {
   return {
-    mine: [{ handle: 'AT0.7.3.1', title: 'Merge hadron-server#5999 at 7e25dab0', status: 'PENDING' }],
+    mine: [{ handle: 'AT0.7.3.1', title: 'Merge amalit-server#5999 at 7e25dab0', status: 'PENDING' }],
     prs: { 5999: { state: 'open', head: HEAD } },
     carriers: { 5999: ['AT0.7', 'AT0.7.3', 'AT0.7.3.1', 'AT0.7.1'] },
     readiness: { 'AT0.7': { ready: false, slots: [{ slot: 'blind', verdict: 'APPROVE', head: HEAD, counts: true }, { slot: 'local', state: 'PENDING', head: null }] } },
@@ -149,10 +149,10 @@ describe('#7273 reject-invalid-tasks: the old owner', () => {
 });
 
 describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
-  it('reads only PENDING tasks titled "Merge hadron-server#<n>"', () => {
+  it('reads only PENDING tasks titled "Merge amalit-server#<n>"', () => {
     const mine: Task[] = [
-      { handle: 'AT0.1.1', title: 'Merge hadron-server#5999', status: 'STARTED' },
-      { handle: 'AT0.2.1', title: 'Build hadron-server#5999', status: 'PENDING' },
+      { handle: 'AT0.1.1', title: 'Merge amalit-server#5999', status: 'STARTED' },
+      { handle: 'AT0.2.1', title: 'Build amalit-server#5999', status: 'PENDING' },
       { handle: 'AT0.3.1', title: 'Merge hadron-portal#12', status: 'PENDING' },
     ];
     const { calls, lines, result } = go(world({ mine }), true);
@@ -184,8 +184,8 @@ describe('#6052 reject-invalid-tasks: which tasks and which build task', () => {
   it('two tasks: one rejected, one left, each judged on its own PR', () => {
     const w = world({
       mine: [
-        { handle: 'AT0.7.3.1', title: 'Merge hadron-server#5999', status: 'PENDING' },
-        { handle: 'AT0.9.2.1', title: 'Merge hadron-server#6001', status: 'PENDING' },
+        { handle: 'AT0.7.3.1', title: 'Merge amalit-server#5999', status: 'PENDING' },
+        { handle: 'AT0.9.2.1', title: 'Merge amalit-server#6001', status: 'PENDING' },
       ],
       prs: { 5999: { state: 'open', head: HEAD }, 6001: { state: 'open', head: 'b'.repeat(40) } },
       carriers: { 5999: ['AT0.7'], 6001: ['AT0.9'] },

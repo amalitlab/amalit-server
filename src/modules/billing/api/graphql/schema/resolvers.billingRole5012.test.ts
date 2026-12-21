@@ -1,5 +1,5 @@
 /**
- * hadron-server#5012 (Billing A5): the BILLING platform role.
+ * amalit-server#5012 (Billing A5): the BILLING platform role.
  *
  * A user whose only platform role is BILLING may write credit grants and
  * adjustments (`grantCredits`, `adjustCredits`) and nothing else; BILLING is

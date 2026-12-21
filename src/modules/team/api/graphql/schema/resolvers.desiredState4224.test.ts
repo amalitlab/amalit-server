@@ -135,8 +135,8 @@ beforeEach(async () => {
   await M.grantAppKeyScope({}, { id: revokedScopeKey.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.revokeAppKeyScope({}, { id: revokedScopeKey.id, scope: 'host:operate' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: ada.id, family: 'claude', worktrees: ['hadron-server/ada'] },
-    { worker: kit.id, family: 'codex', worktrees: ['hadron-server/kit', 'hadron-cli/kit'] },
+    { worker: ada.id, family: 'claude', worktrees: ['amalit-server/ada'] },
+    { worker: kit.id, family: 'codex', worktrees: ['amalit-server/kit', 'hadron-cli/kit'] },
   ] } }, keyCtx(orca1));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 2', pollIntervalSeconds: 600, workers: [{ worker: zoe.id, family: 'claude' }] } }, keyCtx(orca2));
   await declareAllStopLanes(db, app.id);
@@ -165,7 +165,7 @@ describe('#4224 hostDesiredState — long-lived', () => {
     const r = await rowOf(ada);
     expect(r).toEqual({
       workerId: ada.id, name: 'Ada', lifecycle: 'LONG_LIVED', desired: 'RUNNING', reason: 'LONG_LIVED',
-      wouldBe: null, wouldBeReason: null, openSessionId: null, family: 'claude', worktrees: ['hadron-server/ada'],
+      wouldBe: null, wouldBeReason: null, openSessionId: null, family: 'claude', worktrees: ['amalit-server/ada'],
       dormant: false, wakePausedUntil: null, // #6262
     });
     const s = await state();
@@ -274,7 +274,7 @@ describe('#4224 open session and setup fields', () => {
     const r = await rowOf(kit);
     expect(r.openSessionId).toBe(s.id);
     expect(r.family).toBe('codex');
-    expect(r.worktrees).toEqual(['hadron-server/kit', 'hadron-cli/kit']);
+    expect(r.worktrees).toEqual(['amalit-server/kit', 'hadron-cli/kit']);
     await db.session.update({ where: { id: s.id }, data: { endedAt: new Date() } });
     expect((await rowOf(kit)).openSessionId).toBeNull();
   });
@@ -294,14 +294,14 @@ describe('#4248: which workers a host runs follows hostSetupSource', () => {
   beforeEach(async () => {
     // orca1 registers Ada and Kit. The platform assigns Kit (another family and workdir than registered) and Zoe,
     // whom orca1's registration does not list, to orca1; Ada is registered there but not assigned.
-    await assign('Kit', 'orca1', 'hadron-server/kit', 'claude');
+    await assign('Kit', 'orca1', 'amalit-server/kit', 'claude');
     await assign('Zoe', 'orca1', 'hadron-cli/zoe', 'codex');
   });
 
   it('SERVER: the host\'s assignments, with their family and workdir; an assigned worker the registration does not list is in, a registered one not assigned is out', async () => {
     await source('SERVER');
     expect(await names(), 'desired state under SERVER must list the assignments, not the registration').toEqual(['Kit', 'Zoe']);
-    expect(await rowOf(kit)).toMatchObject({ family: 'claude', worktrees: ['hadron-server/kit'] });
+    expect(await rowOf(kit)).toMatchObject({ family: 'claude', worktrees: ['amalit-server/kit'] });
     expect(await rowOf(zoe)).toMatchObject({ family: 'codex', worktrees: ['hadron-cli/zoe'] });
   });
 
@@ -314,7 +314,7 @@ describe('#4248: which workers a host runs follows hostSetupSource', () => {
   it('SERVER: a host with assignments and no registration has them; a host with neither is not found', async () => {
     // #5259: a host joined to the App (its record), that never registered.
     await ensureAgentTeamHost(db, app.id, 'orca3');
-    await assign('Ada', 'orca3', 'hadron-server/ada', 'claude');
+    await assign('Ada', 'orca3', 'amalit-server/ada', 'claude');
     await source('SERVER');
     expect(await names('orca3')).toEqual(['Ada']);
     expect(await code(state(ctx(admin.id), 'orca9'))).toBe('HOST_NOT_FOUND');
@@ -332,7 +332,7 @@ describe('#4248: which workers a host runs follows hostSetupSource', () => {
 
   it('HOST (the default): the registration, unchanged, whatever is assigned', async () => {
     expect(await names()).toEqual(['Ada', 'Kit']);
-    expect(await rowOf(kit)).toMatchObject({ family: 'codex', worktrees: ['hadron-server/kit', 'hadron-cli/kit'] });
+    expect(await rowOf(kit)).toMatchObject({ family: 'codex', worktrees: ['amalit-server/kit', 'hadron-cli/kit'] });
     await source('SERVER');
     await source('HOST');
     expect(await names()).toEqual(['Ada', 'Kit']);

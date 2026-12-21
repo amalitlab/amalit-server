@@ -9,7 +9,7 @@ does not repeat it.
 Two kinds of statement appear below. "Refuses" means the script checks it and stops. "The operator" means nothing
 checks it: it is the operator's job, and a script will not notice if it is skipped. Nothing in this file adds a check.
 
-Everything here was read from the source and the live `--help` at `main` `e25f9e2f39` (hadron-server#6044). If the
+Everything here was read from the source and the live `--help` at `main` `e25f9e2f39` (amalit-server#6044). If the
 code and this file disagree, the code is right and this file needs fixing.
 
 ## The commands
@@ -33,10 +33,10 @@ which have no shebang and are not meant to be started on their own.
 | `build` | Fetches `origin/main` (or uses `--base`), makes a new worktree under `$TMPDIR`, merges each PR head with `git merge --no-ff`, drops a PR for one of the `DROP` reasons (a conflict, a moved or unreadable head, not ready, already in the batch), writes the build receipt. A NOT_READY drop names every HELD code and its detail; a PR held only for `MERGEABILITY_UNKNOWN` is read again up to 3 times, 5 s apart, before it is dropped, and drops as HEAD_MOVED if its head moved meanwhile (#6651). | Push. `build --push` is refused. |
 | `test` | Installs, generates, typechecks and runs the full suite (slow tests included) in the batch worktree, reruns failing files once, bisects a real failure on rebuilt subsets, writes the test result. | Push, or signal any process it did not start. |
 | `push` | Default `--no-push`: reads and checks the build receipt and its mode flags, then the green result, then the head and clean tree; then runs the pre-push pass twice (readiness at the tested heads, the migration receipts, fresh `main` equal to the base, ancestry, the head and clean tree again, the window). So the head and clean tree are checked three times, the receipt and result once. It publishes nothing. It does not run the GitHub verification that follows a push, so a passing dry run does not show that the push or its verification will succeed. `--push`: pushes the tested head to `main` without force, then verifies it on GitHub and writes the push receipt. `--verify-only`: verifies a batch already on `main` and writes its receipt, with no push. | Force-push, hold a credential, or change the ruleset. |
-| `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (hadron-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
+| `record` | After a verified push: one comment on each merged PR, one chat line for the batch, and the `task finish` commands printed for the operator to run. A rerun posts no duplicate, and a second `record` of the same batch on the same host refuses while one runs (amalit-server#6180; see "The record lock" below). It needs each PR's merge task still open, so it cannot be rerun once the printed `task finish` commands have run. | Finish the merge tasks itself. |
 
 `push --push` uses the operator's own git credential and the `main` ruleset's bypass. Pushing to `main` needs the
-operator's row in the authorizations register (hadron-server#5906, "Depends on grant"). The script does not check
+operator's row in the authorizations register (amalit-server#5906, "Depends on grant"). The script does not check
 the register.
 
 ## The receipts: how one step hands to the next
@@ -75,7 +75,7 @@ What the checks prove, and what they do not:
   operator controls the receipts, the checkout and `origin`, which must name the batch repository (`--help`,
   "Operator preconditions"). A preflight receipt's `Main:` line is taken at its word (`--help`, "Residual").
 
-### The record lock (hadron-server#6180)
+### The record lock (amalit-server#6180)
 
 `record` reads the PR comments and the team chat to see what is already published, then posts what is missing. Two
 runs for the same batch at once could both see nothing and both post. So `record` takes a lock for the batch (the
@@ -103,7 +103,7 @@ Only the local receipt files and the shape of `--signature` are checked before i
 - **The operator.** A lock left behind (the process was killed, or the removal failed) blocks only that batch. Check
   that no `record` for that batch is running on the host (the lock file names the pid), then remove the file and
   run `record` again.
-- **Residual (ruled on hadron-server#6739, option a).** Between the release's identity check and its delete there is a
+- **Residual (ruled on amalit-server#6739, option a).** Between the release's identity check and its delete there is a
   window of two system calls. If, inside it, someone deleted the lock of the running `record` and a second `record`
   created a new one, the release would delete that new lock and a third `record` could then enter. It needs a held
   lock removed by hand while its run is still going, which the operator step above forbids. Closing the window needs an
@@ -122,7 +122,7 @@ none of them proves").
 
 | | `historical` | `diagnostic` |
 |---|---|---|
-| What it is | A replay of an old batch on an old base, to check the script against a known result (the gate's dry run of train 3 batch 6, hadron-server#5904). | A subset of a failing batch, rebuilt on the batch's own base while `test` bisects. |
+| What it is | A replay of an old batch on an old base, to check the script against a known result (the gate's dry run of train 3 batch 6, amalit-server#5904). | A subset of a failing batch, rebuilt on the batch's own base while `test` bisects. |
 | Who sets it | `build --historical --base <commit> --no-push`. | `test`'s rebuilder (`makeDiagnosticRebuilder`), the one caller in the scripts that passes `diagnostic: true` to the exported `build`. The command-line parser has no option for it. |
 | What changes in `build` | Takes the explicit `--base` instead of fresh `origin/main`; skips the readiness check; needs no `--operator`. | Takes the original base; drops nothing it was asked to merge, or `test` treats the rebuild as an error. |
 | What changes in `test` | The before/after check is the head and a clean tree only, not readiness; needs no `--operator`. | Its results only steer the bisect. Only the original batch's result is written to `merge-train-test.json`. |
@@ -133,12 +133,12 @@ So `test` is the only command that accepts a historical or diagnostic build. `pu
 `record` reads the result and refuses it. The pins: `scripts/merge-train5906.test.ts` (push: a historical build
 receipt, and the result's flags), `scripts/merge-train5907.test.ts` (record: the result's flags) and
 `scripts/merge-train6044.test.ts` (push: a historical or diagnostic build receipt with an otherwise green result,
-refused in each mode before any other command runs; the gap hadron-server#6042, Bradley's audit, F2, named).
+refused in each mode before any other command runs; the gap amalit-server#6042, Bradley's audit, F2, named).
 
 ### Why `--historical` requires `--no-push`
 
 `build` never pushes, with or without the flag. `--no-push` on a historical build is a required acknowledgement typed
-on the command line: the operator states that this batch is a dry run (hadron-server#5950: "An explicit
+on the command line: the operator states that this batch is a dry run (amalit-server#5950: "An explicit
 `--historical --base <sha> --no-push` mode supports the gate's historical replay and records `historical: true`; this
 slice never pushes. The #5906 push guard must reject historical or missing-mode state."). The flag itself enforces
 nothing. What keeps a historical batch off `main` is `push` refusing `historical: true`, in the receipt and in the
@@ -152,7 +152,7 @@ it did not create. It registers the worktree in the repository you ran it from. 
 | What | Made by | Removed by |
 |---|---|---|
 | The batch worktree, `$TMPDIR/mt-XXXXXX` | `build` | **The operator**, after `record` has finished, or when the batch is abandoned (main moved, rebuild). No script removes it. |
-| A worktree whose `git worktree add` failed | `build` | `build` removes it only when git does not list it as a worktree and it is empty. Otherwise it keeps it and its error names the path and the command to remove it (hadron-server#5958). |
+| A worktree whose `git worktree add` failed | `build` | `build` removes it only when git does not list it as a worktree and it is empty. Otherwise it keeps it and its error names the path and the command to remove it (amalit-server#5958). |
 | A batch worktree left by a later `build` failure | `build` | The operator. A failed git step names the worktree path. A failure outside git (writing the receipt, an unexpected error) may not: `git worktree list` in the checkout you ran `build` from shows it. |
 | Bisect worktrees (`diagnostic: true`) | `test` | `test`, when it ends, for each rebuild that finished. If a removal fails it prints `could not remove owned diagnostic worktree <path>`; the operator removes that one. A rebuild that itself fails partway (a hook stopping its merge) is not tracked and stays, with no line printed: `git worktree list` shows it, and the operator removes it. |
 | The report directory, `$TMPDIR/mtr-XXXXXX` | `test` | `test`, when it ends. |
@@ -169,7 +169,7 @@ what is in it; `--force` deletes it with no further check.
   no command rebuilds it once the PRs are merged.
 - **Do not run `test` again on a batch whose push was attempted.** `test` refuses the retest, with "a push of this batch
   was attempted or finished", and leaves the green result untouched, so `record` and `push --verify-only` can still read
-  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks at two files in the batch's git
+  it (amalit-server#6206). Under the `test` lock and before it writes anything, it looks at two files in the batch's git
   directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and the
   push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one
   makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
@@ -191,7 +191,7 @@ what is in it; `--force` deletes it with no further check.
      each run, so it is the built head unless someone committed or reset in it. When you have both the marker's
      `batchHead` and the worktree's `HEAD` and they differ, the question is not answered: find out why before going on.
   3. **Check `origin`, then fetch `main` now.** The scripts refuse an `origin` that does not name the batch repository
-     (hadron-server#6208), but that check runs only inside them, not in your shell. So first run
+     (amalit-server#6208), but that check runs only inside them, not in your shell. So first run
      `git remote get-url origin` and compare it with the `repo` field of the receipt (or the marker); stop if it names
      another repository, such as a fork. Then `git fetch origin +refs/heads/main:refs/remotes/origin/main`, the same
      ref update `build` makes (it adds `--no-tags --quiet`). Do this just before step 4, and again just before any
@@ -215,7 +215,7 @@ run is a second question: with no `core.hooksPath` they come from the shared `<r
 `core.hooksPath` names the same directory for every worktree; a relative one resolves against the directory git runs
 the hook from. For `post-checkout` during `build`'s `git worktree add` that is the checkout you ran `build` from
 (observed with git 2.47.3); for the merge hooks it is the batch worktree, so there it can name a different directory
-(the merged tree's copy) or none. hadron-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
+(the merged tree's copy) or none. amalit-server installs no hooks (no husky, lefthook or `core.hooksPath` setting, at
 `e25f9e2f39`): any hook comes from the operator's own setup.
 
 Observed with git 2.47.3 in a scratch repository, one configuration per row, and read against the script's code paths. Other git versions and hook setups were not tried:
@@ -286,7 +286,7 @@ In full, `build` and `test` refuse a `TMPDIR` (`checkTmpdir`) that:
   its terminating NUL). The 68 leaves room for `/pgc-<name>-XXXXXX/.s.PGSQL.<port>`;
 - is on tmpfs or ramfs. **This is checked on Linux only.** On any other platform the filesystem is not checked.
 
-The platform matrix and the filesystem property were decided in hadron-server#6043 (documentation only; the
+The platform matrix and the filesystem property were decided in amalit-server#6043 (documentation only; the
 investigation, with the macOS and FreeBSD limits, is on that issue).
 
 ## Where things are pinned

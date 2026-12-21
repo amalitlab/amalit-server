@@ -1,5 +1,5 @@
 /**
- * hadron-server#2854 (cor:api:040:02, :01) — MCP hadron_get_nodes shares nodeBatch's link cap.
+ * amalit-server#2854 (cor:api:040:02, :01) — MCP hadron_get_nodes shares nodeBatch's link cap.
  *
  * The links one batch result shows share ONE cap, BATCH_READ_MAX_EDGES, on both transports. Over it the MCP tool
  * refuses (isError, no node returned) before any body is hydrated; at it, the answer is unchanged. Links the caller

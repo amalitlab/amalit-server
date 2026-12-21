@@ -1,5 +1,5 @@
 /**
- * `core` fills its own slots in the registers below it (hadron-server#6896; D7: the providing module fills them itself).
+ * `core` fills its own slots in the registers below it (amalit-server#6896; D7: the providing module fills them itself).
  *
  * | Register | Slot | `core`'s filler |
  * |---|---|---|

@@ -74,7 +74,7 @@ beforeEach(async () => {
   await joinHostForKey(db, orca1.id, 'orca1');
   await M.grantAppKeyScope({}, { id: orca1.id, scope: 'host:operate', hostId: 'orca1' }, ctx(admin.id));
   await M.registerHost({}, { input: { appRef: app.id, label: 'Orca 1', pollIntervalSeconds: 600, workers: [
-    { worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] },
+    { worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] },
   ] } }, keyCtx(orca1));
   await declareAllStopLanes(db, app.id);
   await M.setAppSweepMode({}, { appRef: app.id, mode: 'APPLY' }, ctx(admin.id));

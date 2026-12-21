@@ -1,5 +1,5 @@
 /**
- * hadron-server#5585 (follow-ups to #5559's seats): the OAuth consent liveness read and mint.
+ * amalit-server#5585 (follow-ups to #5559's seats): the OAuth consent liveness read and mint.
  *
  *  - Item 1: a database fault on the liveness read is NOT "not signed in". No anonymous 401 or sign-in bounce, no code.
  *  - Item 2 (cor:aut:020:03, "pending auth codes are destroyed"): a `deleteUser` that commits between the consent

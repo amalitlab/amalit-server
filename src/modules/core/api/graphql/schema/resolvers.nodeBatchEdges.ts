@@ -92,7 +92,7 @@ export function markAdmittedMemories(nodes: object[], memoryIds: ReadonlySet<str
 }
 
 /**
- * hadron-server#2946 (cor:dmo:060:03): an edge listed on an `appNodes` row carries the memories that row's read admitted, so its far end
+ * amalit-server#2946 (cor:dmo:060:03): an edge listed on an `appNodes` row carries the memories that row's read admitted, so its far end
  * resolves where the App scope admitted that memory. The set stays with the edge object: it is never written to the request's read cache,
  * and `edge`, `edges` and `node` list no marked edge.
  */
@@ -126,7 +126,7 @@ type UnloadedBatch = { ids: Set<string>; result?: Promise<Map<string, UnloadedEd
 const unloadedBatches = new WeakMap<Context, Partial<Record<'out' | 'in', UnloadedBatch>>>();
 
 /**
- * hadron-server#7015 — the edge rows of a node that was loaded WITHOUT the relation (the node at an edge's end, `Edge.target` /
+ * amalit-server#7015 — the edge rows of a node that was loaded WITHOUT the relation (the node at an edge's end, `Edge.target` /
  * `Edge.source`), as the direct `node` read loads them: every edge of the node, ordered for display. The far end carries only its
  * `memoryId`, which the list predicate needs; it has no `deletedAt`, so `Edge.target` / `Edge.source` still load and gate the full end
  * node. The ends a request asks for in one tick share one query per direction (an `appNodes` list reaches many).
@@ -174,7 +174,7 @@ export async function batchReadEdges(
   parent: Parent,
   ctx: Context,
   direction: 'out' | 'in',
-  /** hadron-server#6049: rows read after the caller's own marker read, in place of the rows the parent was loaded with. */
+  /** amalit-server#6049: rows read after the caller's own marker read, in place of the rows the parent was loaded with. */
   freshRows?: unknown[],
 ): Promise<unknown> {
   const field = direction === 'out' ? 'outgoingEdges' : 'incomingEdges';

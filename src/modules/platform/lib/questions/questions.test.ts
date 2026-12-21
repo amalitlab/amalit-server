@@ -49,7 +49,7 @@ function question(overrides: Partial<QuestionData> = {}): QuestionData {
     title: 'Ship it?', background: 'Background', whyNow: 'Friday', priority: 'normal', tier: 'answered',
     authorizes: false, grant: null, deciders: ['holger', 'ada'], assignee: null, askedBy: actor,
     askedAt: '2026-10-06T20:00:00.000Z', neededBy: null, defaultAction: null, taskId: null,
-    blocks: [{ ref: 'hadron-server#1641' }], sources: [{ ref: 'team:7326' }],
+    blocks: [{ ref: 'amalit-server#1641' }], sources: [{ ref: 'team:7326' }],
     specsTouched: [{ spec: 'cor:dmo:140' }], specsMustChange: [{ spec: 'cor:dmo:140:07' }],
     options: OPTIONS,
     recommendation: { key: 'yes', by: actor, reason: 'ready' }, noRecommendation: null,

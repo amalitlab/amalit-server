@@ -7,7 +7,7 @@
  * horizon, which is on WRITE time (`createdAt`), as in `loadAccountUsageHistory`.
  *
  * Distinct identities are found in SQL and the bound is applied to IDENTITIES, never to rows: a row cap would let one busy
- * account crowd a quiet one out (hadron-server:findings:row-cap-before-distinct-identity-misses-ambiguity). The SQL preconditions
+ * account crowd a quiet one out (amalit-server:findings:row-cap-before-distinct-identity-misses-ambiguity). The SQL preconditions
  * only narrow; validity and "newest" come from `loadAccountUsageHistory` and `newestSnapshot`, the projection's own definitions,
  * so SQL and JS disagreeing can only DROP an entry, never list one the projection would refuse.
  *

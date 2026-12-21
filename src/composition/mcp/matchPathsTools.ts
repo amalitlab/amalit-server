@@ -2,7 +2,7 @@
  * #589 — `hadron_match_paths`: thin over `Query.matchPaths`, which owns the gate, the dialect and the limits
  * (hrn:node:hadronmemory.com:specs:cor:api:020:01).
  */
-import type { HadronMcpServer as McpServer } from '../../shared/mcp/hadronMcpServer.js';
+import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';

@@ -1,5 +1,5 @@
 /**
- * hadron-server#6679 — pins and measurements the LOCAL review of #6670 asked for on the batch edge read
+ * amalit-server#6679 — pins and measurements the LOCAL review of #6670 asked for on the batch edge read
  * (`batchReadEdges`, resolvers.nodeBatchEdges.ts). Tests and measurement only; no behaviour changes.
  *
  *  1. Statement count with edges to many DISTINCT far memories (cor:dmo:060:03: each far memory is still judged by the reader's reach).

@@ -1,5 +1,5 @@
 /**
- * hadron-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, "entries from before are cleaned by migration"): migration
+ * amalit-server#5352 (hrn:node:hadronmemory.com:specs:cor:dmo:170:08, "entries from before are cleaned by migration"): migration
  * 20261127120000 removes the owner link from every entry still naming a deleted organization or an erased person, in ONE
  * trigger-permitted UPDATE, leaves a live owner's and a merged-away person's entries as they are, changes no other column, and
  * is a no-op on a re-run. Red on main: the migration does not exist.

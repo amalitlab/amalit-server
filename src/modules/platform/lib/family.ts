@@ -75,7 +75,7 @@ const CURRENT_ID = new RegExp(`^${CLAUDE_ID_PREFIX}(opus|sonnet|haiku|fable)-\\d
 const LEGACY_ID = new RegExp(`^${CLAUDE_ID_PREFIX}\\d+(?:-\\d+)?-(opus|sonnet|haiku)(?:-|$)`);
 /**
  * #5175 — other vendors' deliberate id shapes, placed by each vendor's own line-up as the CHECKED records it
- * (hadron-server#5175 comment 7170251620; Holger 2026-11-25, "Vendor positioning"): Anthropic's fable line `high`; the
+ * (amalit-server#5175 comment 7170251620; Holger 2026-11-25, "Vendor positioning"): Anthropic's fable line `high`; the
  * glm and gpt STANDARD lines `mid` (glm-5.3 is GLM's standard line, so `mid`; the gpt luna/codex lines likewise); a
  * vendor's small or fast variants (`air`, `flash`, `mini`, `nano`) `low`; deepseek's `pro` line `high` per its vendor's
  * positioning. EVERY placement is PROPOSED and Holger may overrule one; this PR is the proposal and its pins change if

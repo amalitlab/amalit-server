@@ -1,5 +1,5 @@
 /**
- * hadron-server#4528, blind review F1 on PR #5652: `AppKey.urn` composes from the App's STORED bare urn the same way
+ * amalit-server#4528, blind review F1 on PR #5652: `AppKey.urn` composes from the App's STORED bare urn the same way
  * `App.urn` emits it (`emitEntityUrnV2('app', …)`, urnEmit's `bareAtoms`: a legacy `@` sigil stripped, a canonical
  * `::` collapsed), so a key's URN names the App exactly as the App's own URN does. A stored form `App.urn` can emit
  * must never fault the non-null `AppKey.urn` (and with it the whole key list).

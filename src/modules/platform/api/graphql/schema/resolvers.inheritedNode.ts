@@ -75,7 +75,7 @@ const INHERITED_PROJECTION: Record<string, (value: () => Promise<any>, parent: a
   deletedAt: none,
   memory: none,
   outgoingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'out'),
-  // hadron-server#6049: the base node's marker does not describe the edges an inherited read lists.
+  // amalit-server#6049: the base node's marker does not describe the edges an inherited read lists.
   edgeSetSeq: none,
   incomingEdges: (_value, parent, ctx) => inheritedEdges(parent, ctx, 'in'),
   moveLinkWarnings: none,

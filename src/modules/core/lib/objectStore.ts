@@ -12,7 +12,7 @@
  *    shorthand → a `sortProperty`, inferring each field's cast from the memory
  *    schema so `match: { fundingUsd: 1e7 }` compares numerically.
  *
- * Design decision + rationale: `hadron-server::design:object-store-api`.
+ * Design decision + rationale: `amalit-server::design:object-store-api`.
  */
 import { GraphQLError } from 'graphql';
 import { compileNodeWhere, type NodeWhere, type NodePropertySort, type PredicateCast, type SortDirection } from './retrieval/nodeWhere.js';

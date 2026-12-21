@@ -1,5 +1,5 @@
 /**
- * hadron-server#6879: the test setup fills `platform`'s slot `runTools` as the composition does
+ * amalit-server#6879: the test setup fills `platform`'s slot `runTools` as the composition does
  * (`src/composition/test/registerHooks.ts`).
  *
  * This file loads nothing of the composition's hooks, so what it reads is what the setup provided: a test that starts a
@@ -15,7 +15,7 @@ describe("the test setup fills platform's slot runTools", () => {
     expect(platformNeeds.unfilled()).toEqual([]);
   });
 
-  it("and platform's slot usageActivity under analytics' name, with analytics' bucket-size guard (hadron-server#6873)", () => {
+  it("and platform's slot usageActivity under analytics' name, with analytics' bucket-size guard (amalit-server#6873)", () => {
     expect(platformNeeds.providers().usageActivity).toEqual(['analytics']);
     const { isBucketSize } = platformNeeds.use('usageActivity')();
     expect(['DAY', 'WEEK', 'MONTH'].map((v) => isBucketSize(v))).toEqual([true, true, true]);
@@ -40,7 +40,7 @@ describe("the test setup fills platform's slot runTools", () => {
     }
   });
 
-  it("and platform's six slots of team under team's name, with team's own functions (hadron-server#6883)", async () => {
+  it("and platform's six slots of team under team's name, with team's own functions (amalit-server#6883)", async () => {
     const state = await import('../../modules/team/lib/stopSignals/state.js');
     const lifecycle = await import('../../modules/team/lib/stopSignals/lifecycle.js');
     const resets = await import('../../modules/team/lib/contextReset/contextReset.js');
@@ -79,7 +79,7 @@ describe("the test setup fills platform's slot runTools", () => {
     expect(workerTerminalView(null)).toBeNull();
   });
 
-  it("and platform's five more slots of team, the same way (hadron-server#6884)", async () => {
+  it("and platform's five more slots of team, the same way (amalit-server#6884)", async () => {
     const teamHosts = await import('../../modules/team/lib/hostOperations/teamHosts.js');
     const hostOperation = await import('../../modules/team/api/graphql/schema/resolvers.hostOperation.js');
     const postStamp = await import('../../modules/team/lib/tickers/postStamp.js');
@@ -104,7 +104,7 @@ describe("the test setup fills platform's slot runTools", () => {
     same(await platformNeeds.use('pendingChecks')(), { loadPendingReasons: checkPending.loadPendingReasons });
   });
 
-  it("and platform's slot hostKeys under team's name, with team's own three functions (hadron-server#6884)", async () => {
+  it("and platform's slot hostKeys under team's name, with team's own three functions (amalit-server#6884)", async () => {
     const hostKey = await import('../../modules/team/lib/hostOperations/hostKey.js');
     expect(platformNeeds.providers().hostKeys).toEqual(['team']);
     const record = await platformNeeds.use('hostKeys')();

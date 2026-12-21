@@ -258,7 +258,7 @@ ALTER TABLE node_signatures ADD CONSTRAINT chk_node_signature_stamp CHECK (
 
 -- The retained versioned registry of stamp HMAC keys. Random purpose-scoped 32-byte
 -- keys (never derived from HADRON_ENCRYPTION_KEY), stored wrapped with AAD
--- 'hadron:stamp-key:v1:<id>' (a ciphertext planted from any other tokenCrypto use
+-- 'amalit:stamp-key:v1:<id>' (a ciphertext planted from any other tokenCrypto use
 -- fails its GCM tag and the row is unusable — Rico #92969 §1). Rotating the root
 -- re-wraps rows, never invalidates them; verification keys are retained forever.
 -- Minting uses the newest unretired key; nothing in PR1 retires (no ops surface).

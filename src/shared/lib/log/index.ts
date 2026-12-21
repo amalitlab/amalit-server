@@ -1,5 +1,5 @@
 /**
- * hadron-server#7097 / #7104 — the server's one logger: pino, writing one JSON line per event to stdout, in-process
+ * amalit-server#7097 / #7104 — the server's one logger: pino, writing one JSON line per event to stdout, in-process
  * (no worker-thread transport, no pretty printer). The project lead chose pino on #7104 (Holger, 2026-12-17).
  *
  * Every line carries `time` (ISO), `level` (as a label), `service` and `release`, and the `event` the caller names. A
@@ -76,7 +76,7 @@ const destination: DestinationStream = { write: (line: string) => { (redirected 
 export const log: Logger = pino(
   {
     level: configuredLevel.level,
-    base: { service: 'hadron-server', release: process.env.SENTRY_RELEASE || 'unknown' },
+    base: { service: 'amalit-server', release: process.env.SENTRY_RELEASE || 'unknown' },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
     redact: { paths: redactPaths(), censor: '[redacted]' },

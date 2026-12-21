@@ -100,7 +100,7 @@ const AMBIENT_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['openai', 'an
  * default host, and only where that host issued the credential.
  *
  * Org, App and Agent configs always need their own key (Holger,
- * 2026-09-26, hadron-server#1390): the platform credential is platform
+ * 2026-09-26, amalit-server#1390): the platform credential is platform
  * spend, and until billing can meter and charge it, a tenant config must
  * not reach it.
  */

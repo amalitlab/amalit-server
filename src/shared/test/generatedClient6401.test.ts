@@ -1,5 +1,5 @@
 /**
- * hadron-server#6401 — a checkout with no generated Prisma client gets ONE refusal from globalSetup that names the
+ * amalit-server#6401 — a checkout with no generated Prisma client gets ONE refusal from globalSetup that names the
  * command, not an import failure in every test file.
  *
  * The missing client is simulated at `existsSync`: deleting the real one would break every file running beside this

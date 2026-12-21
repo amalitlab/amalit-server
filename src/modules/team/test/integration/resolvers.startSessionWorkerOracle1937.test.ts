@@ -229,10 +229,10 @@ describe('#1945: the one exception, the worker the caller\'s own launch grant na
     await joinHostForKey(db, hostKey.id, 'orca1');
     await M.grantAppKeyScope({}, { id: hostKey.id, scope: 'host:operate', hostId: 'orca1' }, ctx(manager));
     await M.registerHost({}, {
-      input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['hadron-server/kit'] }] },
+      input: { appRef: app.id, label: 'Orca', pollIntervalSeconds: 600, workers: [{ worker: kit.id, family: 'claude', worktrees: ['amalit-server/kit'] }] },
     }, hostCtx());
     await M.issueHostOperation({}, {
-      input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worker.start', args: { worktree: 'hadron-server/kit', family: 'claude' } },
+      input: { appRef: app.id, hostId: 'orca1', worker: kit.id, type: 'worker.start', args: { worktree: 'amalit-server/kit', family: 'claude' } },
     }, ctx(manager));
   });
 

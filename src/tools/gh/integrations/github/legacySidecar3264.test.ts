@@ -99,7 +99,7 @@ describe('#3264 the helper removes exactly edges.yaml, then an empty directory',
     });
 
     for (const [atom, dir] of [['git', '.git'], ['node', '.node'], ['hadron', '.hadron'], ['github', '.github'],
-      ['GIT', '.GIT'], ['Hadron', '.Hadron']] as const) {
+      ['GIT', '.GIT'], ['Amalit', '.Amalit']] as const) {
       it(`${route}: a/${dir} holding only edges.yaml is untouched (reserved, any depth and case)`, () => {
         const repo = checkout();
         put(join(repo, 'a', dir, 'edges.yaml'), '- {id: X, rel: keep}\n');

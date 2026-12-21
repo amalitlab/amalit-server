@@ -1,5 +1,5 @@
 /**
- * hadron-server#6208 (hardening from #6041): `build` and `push` refuse unless the checkout's fetch URL and push URL
+ * amalit-server#6208 (hardening from #6041): `build` and `push` refuse unless the checkout's fetch URL and push URL
  * (`git remote get-url --all origin`, with and without `--push`) all name the batch repository.
  *
  * Refusals run REAL git against checkouts whose `origin` is set to the URL under test; nothing is fetched, because a
@@ -232,7 +232,7 @@ describe('#6208 build: origin must name the batch repository', () => {
 
   it('compares --repo without case too', () => {
     const run = () => ({ code: 0, stdout: 'https://github.com/amalitlab/hadron-server.git\n', stderr: '' });
-    expect(() => train.assertOriginIsRepo(run, '.', 'AmalitLab/Hadron-Server')).not.toThrow();
+    expect(() => train.assertOriginIsRepo(run, '.', 'AmalitLab/Amalit-Server')).not.toThrow();
   });
 
   it('refuses a failed get-url even when it printed the right URL', () => {

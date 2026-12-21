@@ -2,7 +2,7 @@
  * Spec 025-oauth-for-mcp FR-006 / research §R-4: Cloudflare-only
  * trust-proxy support.
  *
- * Production deployments host `hadron-server` behind Cloudflare. Express's
+ * Production deployments host `amalit-server` behind Cloudflare. Express's
  * `app.set('trust proxy', …)` must be configured with Cloudflare's
  * published IP ranges so:
  *   - `req.protocol` correctly resolves to `'https'` via

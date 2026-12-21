@@ -1,5 +1,5 @@
 /**
- * hadron-server#5014 (Billing A6), local review P2 at 601ab494: an entry written for a person after an account merge committed
+ * amalit-server#5014 (Billing A6), local review P2 at 601ab494: an entry written for a person after an account merge committed
  * (or a settlement computed for the merged-away person that inserts after it) is stranded on the merged-away account. The
  * survivor's read and the hourly job re-point it along the merge the append-only trigger already allows
  * (src/lib/metering/repointMergedOwners.ts). The interleavings are built by writing the stranded row directly AFTER a real merge,

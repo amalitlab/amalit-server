@@ -1,6 +1,6 @@
 # Disposable E2E stack (#1604)
 
-From the **hadron-server checkout whose head you want to test**:
+From the **amalit-server checkout whose head you want to test**:
 
 ```sh
 scripts/e2e/stack.sh up charles 18400 18500
@@ -80,7 +80,7 @@ No CI wiring or production snapshots are used.
 
 The private `provider-mock` service implements the tool-side connection exchange for Gmail,
 Google Calendar, Google Drive and Microsoft Exchange. It stores only synthetic, in-memory
-state; it never reads the stack database or calls Hadron, and it makes no authorization
+state; it never reads the stack database or calls Amalit, and it makes no authorization
 choices. Each code is bound to the provider that issued it, and a successful exchange
 consumes it. Unknown or explicitly failing codes are refused. A failing code stays in the mock's in-memory map until
 the mock restarts. No real provider tokens are returned or stored.
@@ -99,7 +99,7 @@ Run the full link → mock code → callback → connection-row walk from the ap
 incus exec hadron-e2e-NAME -- docker exec -i hadron-e2e-NAME-app-1 node --input-type=module < scripts/e2e/provider-walk.mjs
 ```
 
-The walk opens the real Hadron consent link and obtains the state from the real provider
+The walk opens the real Amalit consent link and obtains the state from the real provider
 redirect, but does **not** visit the external provider. It asks the internal mock's
 `POST /__test/issue` for a synthetic code and sends it to the real callback. To exercise a
 provider failure, request a code with `{ "provider": "gmail", "fail": true }` instead.

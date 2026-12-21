@@ -1,6 +1,6 @@
 name: DB Ops Budget
 
-# hadron-server#7101 (control 5 of #7091, under #7095): the database operations of the most common requests may only fall.
+# amalit-server#7101 (control 5 of #7091, under #7095): the database operations of the most common requests may only fall.
 # src/composition/test/dbOpsBudget7101.dbops.test.ts asks each request of scripts/dbops/dbops-baseline.tsv in a seeded world
 # (dbOpsBudget7101.fixture.ts) and compares its `dbOps` count (#7097) with the stored number; the per-worker rows are asked
 # again at twice the workers. A rise fails; a rise that is right is a hand edit of the baseline with its reason in the pull

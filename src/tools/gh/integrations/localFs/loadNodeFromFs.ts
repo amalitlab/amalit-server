@@ -51,7 +51,7 @@ interface NodeYaml {
   abstract?: string;
   /**
    * Spec 032 — fingerprint of `content` at the time `abstract` was
-   * authored. Present in YAML round-trip from a hadron-server export;
+   * authored. Present in YAML round-trip from a amalit-server export;
    * may be absent in YAML authored by hand (importer recomputes from
    * `content` in that case). Defensive: non-string values fall through
    * to recompute.
@@ -150,7 +150,7 @@ function placeholderFromMeta(meta: NodeYaml, source: string): { isPlaceholder: t
  *
  * Deliberate choice — non-string falls through SILENTLY rather than
  * emitting the mismatch-warning. Rationale: a non-string value cannot
- * have come from a hadron-server export (we only ever write string or
+ * have come from a amalit-server export (we only ever write string or
  * omit), so the failure mode is "human or third-party YAML producer
  * mis-typed the key" — which is structurally indistinguishable from
  * "key missing" rather than from "tampering with a real hash." Treating
@@ -516,8 +516,8 @@ function isYamlMapping(value: object): boolean {
  * (`syncGraphFromGithub`). A partial load updates the row in place, so the row
  * survives. Refusing these shapes here would turn a malformed edit into a
  * deleted node (PR #1432 review, P1). Enforce a mapping root only once sync
- * keeps the row of a file it refuses (Hadron finding
- * `hadron-server:findings:git-sync-attestation-must-fail-in-transaction`).
+ * keeps the row of a file it refuses (Amalit finding
+ * `amalit-server:findings:git-sync-attestation-must-fail-in-transaction`).
  *
  * @param what Names the input in the error, e.g. `frontmatter in /path/a.md`.
  * @throws {Error} `Malformed <what>: …` when the YAML is invalid, empty, or a

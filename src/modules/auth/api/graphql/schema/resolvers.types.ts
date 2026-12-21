@@ -1,5 +1,5 @@
 /**
- * auth's type resolvers (hadron-server#6153, slice Y): the fields of auth's own types that need more than the default
+ * auth's type resolvers (amalit-server#6153, slice Y): the fields of auth's own types that need more than the default
  * read. Cut out of composition's resolvers.types.ts with no statement changed; the request context is auth's own
  * type (AuthRequest), which core's Context extends.
  *
@@ -89,7 +89,7 @@ export const authTypeResolvers = {
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.email ?? null) : null,
     // #837: provider subject ids, behind the SAME #384 gate as name/email.
     // They are opaque identifiers rather than addresses, but they are still
-    // account-linkage data — ungated they let any caller correlate a Hadron
+    // account-linkage data — ungated they let any caller correlate an Amalit
     // account with a Google/Apple identity across services. The stated use
     // case (pre-merge duplicate triage) is a platform admin or the user
     // themselves, both of which this gate admits, so nothing is lost.

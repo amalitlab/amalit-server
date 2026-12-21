@@ -22,7 +22,7 @@ tsx scripts/ticker-wake/ticker-wake.ts loop [--interval <seconds>=120] [--budget
 ```
 
 Config: the router's `~/.config/hadron-orca-attention-router/config.json`
-(app, `hadronCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
+(app, `amalitCli`, `orcaCli`, `stateDir`, and an optional roster). State lives
 in `<stateDir>/ticker-wake/` (`lock`, `receipts.json`, `needs-person.json`, `needs-person-evicted.log`, `holds.log`).
 
 **Receivers (#2138, Hugo #26221).** The roster is not hand-kept. A hand-kept
@@ -132,7 +132,7 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   events delivered unseen). A MENTION-only wake is ignored and never acked:
   there is no mention-ack path.
 - **Timing (R63).** The server owns it: each wake carries `anchorAt`,
-  `deliverAfter` and `busyDeadline` (Liam's seam, hadron-server#2017 (S1)
+  `deliverAfter` and `busyDeadline` (Liam's seam, amalit-server#2017 (S1)
   branch). Nothing is typed before `deliverAfter`; a busy terminal is held until
   `busyDeadline`, after which busy alone stops vetoing. Nothing is recomputed or
   remembered locally, so a re-offer, join or restart cannot restart it, and a

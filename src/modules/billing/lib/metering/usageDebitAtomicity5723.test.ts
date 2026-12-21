@@ -1,5 +1,5 @@
 /**
- * hadron-server#5723 pin 1 (deferred from #5702 / #5675, SEC10 F1, Rook): the debit commits and rolls back WITH its unit in
+ * amalit-server#5723 pin 1 (deferred from #5702 / #5675, SEC10 F1, Rook): the debit commits and rolls back WITH its unit in
  * `recordLlmUsage` (hrn:node:hadronmemory.com:specs:cor:dmo:170:06, Spend is priced when it is recorded), and a failed debit still
  * does not fail the call (hrn:node:hadronmemory.com:specs:cor:dmo:170:09, Metering never blocks the work it measures).
  *

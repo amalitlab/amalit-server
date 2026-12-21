@@ -1,5 +1,5 @@
 /**
- * hadron-server#7099 (slice 3a) — the root spans of real requests, on the real server over HTTP, read from an in-memory
+ * amalit-server#7099 (slice 3a) — the root spans of real requests, on the real server over HTTP, read from an in-memory
  * exporter on the private provider at ratio 1.
  *
  * - A GraphQL operation is one root span named and attributed as its line; an MCP request with two tool calls is two;

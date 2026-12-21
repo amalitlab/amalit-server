@@ -1,5 +1,5 @@
 /**
- * hadron-server#7098 — one `job.pass` log line per pass of a background job, with its steps, so the log alone names the
+ * amalit-server#7098 — one `job.pass` log line per pass of a background job, with its steps, so the log alone names the
  * slowest step of a pass and its database work; and the `HADRON_LOG_DETAIL` switch, which adds one `db.op` line per
  * database operation.
  *

@@ -1,5 +1,5 @@
 /**
- * hadron-server#2946 (cor:dmo:060:03, QOD B): an edge listed on an `appNodes` / `appNodesPage` row resolves its far end where
+ * amalit-server#2946 (cor:dmo:060:03, QOD B): an edge listed on an `appNodes` / `appNodesPage` row resolves its far end where
  * that row's App scope admitted the far memory. `edge`, `edges` and `node` name no App and keep leaving such an edge out.
  * Real GraphQL execution, two Apps and two organizations.
  */

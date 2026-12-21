@@ -14,7 +14,7 @@
 // or a wrongly closed one, reading the QA outcome, and anything the merge task does not state.
 // Writes wait for a stable API first (a push deploys; 503s for about a minute) and verify state before any retry.
 //
-// hadron-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
+// amalit-server#6052: authored by Maren (merge-train-operator) on 2026-12-03 at Holger's request and saved in
 // tasks:set-up-the-merge-train with no source commit; moved here so it has one. The `git`, `gh` and `amalit` calls go
 // through an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), and
 // the file system and the sleep are injected too, so scripts/merge-train-operator-close-out-train6052.test.ts drives it
@@ -99,7 +99,7 @@ export function closeOutTrain(run, {
     const anc = p.head && tryRun('git', ['merge-base', '--is-ancestor', p.head, 'origin/main']) !== null;
     // Found by PR reference, so a task already finished by an earlier (partial) run is found too.
     const cand = tasksByPr(n);
-    const task = cand.filter((t) => new RegExp(`^(?:Merge|Land) hadron-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
+    const task = cand.filter((t) => new RegExp(`^(?:Merge|Land) amalit-server#${n}\\b`).test(t.title) && (t.assignee?.name ?? '').toLowerCase() === operator.toLowerCase()).sort((x, y) => String(y.createdAt).localeCompare(String(x.createdAt)))[0];
     const full = task ? json(run('amalit', ['team', 'task', 'get', task.handle, '--json'])) : null;
     const desc = full?.description ?? '';
     // Only issue numbers that FOLLOW the word Closes directly ("Closes #5114", "Closes: #1, #2"); "Closes no issue; Refs #5" is none.
@@ -136,14 +136,14 @@ export function closeOutTrain(run, {
       () => bodies(i.n).includes(`batch head ${head}`));
     for (const c of i.closes) {
       act(`evidence-${c}`, `evidence comment on issue #${c} (closed by #${i.n})`,
-        () => run('gh', ['issue', 'comment', String(c), '-R', repo, '--body', `Closed by hadron-server#${i.n}, landed on main in merge ${i.ms.slice(0, 10)} (${train}, batch head ${short}, full suite PASS). Seats at the landed head: ${seatsOf(i)}. Known limits: ${i.limits}\n\n${sig}`]),
+        () => run('gh', ['issue', 'comment', String(c), '-R', repo, '--body', `Closed by amalit-server#${i.n}, landed on main in merge ${i.ms.slice(0, 10)} (${train}, batch head ${short}, full suite PASS). Seats at the landed head: ${seatsOf(i)}. Known limits: ${i.limits}\n\n${sig}`]),
         () => bodies(c).includes(`merge ${i.ms.slice(0, 10)}`));
     }
     act(`finish-${i.n}`, `finish ${i.handle} delivered`, () => {
       const cur = json(run('amalit', ['team', 'task', 'get', i.handle, '--json']));
       if (cur.status === 'FINISHED') return; // re-read at the moment of acting (a retry after a 503 may find it applied)
       if (cur.status === 'PENDING') run('amalit', ['team', 'task', 'start', cur.id]);
-      run('amalit', ['team', 'task', 'finish', cur.id, '--outcome', 'delivered', '--summary', `hadron-server#${i.n} landed on main, merge ${i.ms.slice(0, 10)} (${train})`, '--evidence', `https://github.com/${repo}/commit/${i.ms}`, '--worked-from', RUNTASK]);
+      run('amalit', ['team', 'task', 'finish', cur.id, '--outcome', 'delivered', '--summary', `amalit-server#${i.n} landed on main, merge ${i.ms.slice(0, 10)} (${train})`, '--evidence', `https://github.com/${repo}/commit/${i.ms}`, '--worked-from', RUNTASK]);
     }, () => i.task.status === 'FINISHED');
   }
 
@@ -151,7 +151,7 @@ export function closeOutTrain(run, {
   const qaTitle = `Check main at ${short} after merge train ${train}`;
   const qaExists = () => { const all = tryRun('amalit', ['team', 'task', 'list', '--creator', `worker:${operator}`, '--roots-only', '--limit', '200', '--json']); const rows = all ? json(all) : []; return rowsOf(rows).some((t) => t.title === qaTitle && t.status !== 'CANCELLED'); };
   act('qa-task', 'create the QA task', () => {
-    run('amalit', ['team', 'task', 'create', qaTitle, '--require-role', 'qa-engineer', '--description', `Pushed head ${head} (base ${base.slice(0, 10)}). PRs: ${prs.map((x) => 'hadron-server#' + x).join(' ')}; ${dropped.length ? 'dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(', ') : 'nothing dropped'}. Procedure: hrn:node:hadronmemory.com:merge-train-operator-system:tasks:check-main-after-a-train. Pushed under the register row 'Merge-train operators (standing, by role)' in hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:authorizations. Suite PASS, ${suite.wallSeconds | 0} s${flaky ? `, ${flaky} flaky passed on rerun` : ''}. Part 3 (production smoke) stays partial until Hugo names the grant placeholders.`]);
+    run('amalit', ['team', 'task', 'create', qaTitle, '--require-role', 'qa-engineer', '--description', `Pushed head ${head} (base ${base.slice(0, 10)}). PRs: ${prs.map((x) => 'amalit-server#' + x).join(' ')}; ${dropped.length ? 'dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(', ') : 'nothing dropped'}. Procedure: hrn:node:hadronmemory.com:merge-train-operator-system:tasks:check-main-after-a-train. Pushed under the register row 'Merge-train operators (standing, by role)' in hrn:node:hadronmemory.com:hadron-dev-team-shared:coordination:authorizations. Suite PASS, ${suite.wallSeconds | 0} s${flaky ? `, ${flaky} flaky passed on rerun` : ''}. Part 3 (production smoke) stays partial until Hugo names the grant placeholders.`]);
   }, qaExists);
   act('chat-line', 'post the train chat line', () => {
     run('amalit', ['team', 'chat', 'post', `${train}: ${prs.map((x) => '#' + x).join(' ')} pushed at ${short}, suite green, ${minutes} min${dropped.length ? '; dropped ' + dropped.map((d) => `#${d[0]} (${d[1]})`).join(' ') : '; none dropped'}.`]);

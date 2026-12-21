@@ -348,7 +348,7 @@ const restTypeDefs = `#graphql
     passages: [Passage!]!
     total: Int
     """
-    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; hadron-server#7093), so a client
+    Whether rows match past this page (hrn:node:hadronmemory.com:specs:cor:api:120:04; amalit-server#7093), so a client
     need not ask for a row past the page to find out. true or false for a list (no query), plain or with where,
     childrenOf or sortProperty, and for a keyword or regex search without minScore. null where the search does not say:
     a vector or hybrid search, and any search with minScore, whose rows past the page are not judged against the floor.
@@ -543,9 +543,9 @@ const restTypeDefs = `#graphql
     INHERITED_BASE
     "The App's own team space, listed for App participants only."
     TEAM_SPACE
-    "A free-standing app memory of this App, the kind createAppMemory makes: app-class, no Agent links it, not the team space. Listed for App participants only, never for an org reader who is not one (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hadron-server#2861)."
+    "A free-standing app memory of this App, the kind createAppMemory makes: app-class, no Agent links it, not the team space. Listed for App participants only, never for an org reader who is not one (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, amalit-server#2861)."
     APP_MEMORY
-    "A memory attached to this App (attachMemoryToApp), listed only for a caller who can read that memory in their own right: anyone else gets no row, no count and none of its nodes. A memory that is in scope for two reasons stays one row with both sources, and one attached by two people has one ATTACHED source. An attachment that does not count now (attacher lost read, App uninstalled) is not listed, and neither is a personal or private memory attached to an organization's App (Proposed, not decided, in hrn:node:hadronmemory.com:specs:cor:dmo:050:17). A person's own knowledge memory they attached is listed. It gives no access (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hrn:node:hadronmemory.com:specs:cor:dmo:060:22, hadron-server#6563)."
+    "A memory attached to this App (attachMemoryToApp), listed only for a caller who can read that memory in their own right: anyone else gets no row, no count and none of its nodes. A memory that is in scope for two reasons stays one row with both sources, and one attached by two people has one ATTACHED source. An attachment that does not count now (attacher lost read, App uninstalled) is not listed, and neither is a personal or private memory attached to an organization's App (Proposed, not decided, in hrn:node:hadronmemory.com:specs:cor:dmo:050:17). A person's own knowledge memory they attached is listed. It gives no access (hrn:node:hadronmemory.com:specs:cor:dmo:050:17, hrn:node:hadronmemory.com:specs:cor:dmo:060:22, amalit-server#6563)."
     ATTACHED
   }
 
@@ -1635,7 +1635,7 @@ const restTypeDefs = `#graphql
     "#1323 — current live revision. Creation is revision 1; each committed authoring change advances it. NodeRevision.revNo N is the retained snapshot of this node when revision N was current, before the edit that advanced it."
     revision: Int!
     """
-    hadron-server#6049 — this node's edge-set freshness marker: every committed transaction that writes its outgoing edges
+    amalit-server#6049 — this node's edge-set freshness marker: every committed transaction that writes its outgoing edges
     held in its own memory advances it by one, however many edges it wrote (an edge save, inline edges on a node write,
     derived include edges, a sync, a restore, a delete or move that removes or rehomes one). A node hard-deleted and
     re-created under the same id continues the count. Compare it with the marker an edge save returned (Edge.sourceEdgeSetSeq,
@@ -1954,11 +1954,11 @@ const restTypeDefs = `#graphql
     createdByUser: NodeRevisionEditor
     "#1151 - the User behind the last update of this edge; null under the same conditions as createdByUser."
     updatedByUser: NodeRevisionEditor
-    "hadron-server#6049 - on the Edge createEdge or updateEdge returns, the source node's edge-set marker (Node.edgeSetSeq) as that save's own transaction left it. Null on every other Edge read, and when the edge is held in a memory other than its source node's, which the marker does not count."
+    "amalit-server#6049 - on the Edge createEdge or updateEdge returns, the source node's edge-set marker (Node.edgeSetSeq) as that save's own transaction left it. Null on every other Edge read, and when the edge is held in a memory other than its source node's, which the marker does not count."
     sourceEdgeSetSeq: Int
   }
 
-  "hadron-server#6049 - what removeEdge answers: the edge is deleted, and the source node's edge-set marker as the delete's own transaction left it."
+  "amalit-server#6049 - what removeEdge answers: the edge is deleted, and the source node's edge-set marker as the delete's own transaction left it."
   type EdgeRemoval {
     "Always true: a refusal is an error, exactly as deleteEdge refuses."
     deleted: Boolean!
@@ -3017,7 +3017,7 @@ const restTypeDefs = `#graphql
     via: QuestionAnswerVia
   }
 
-  "#1641 — a reference: exactly one of an external ref (hadron-server#1640, team:6783), a node id or URN, or a spec citation."
+  "#1641 — a reference: exactly one of an external ref (amalit-server#1640, team:6783), a node id or URN, or a spec citation."
   type QuestionRef {
     ref: String
     node: String
@@ -3572,7 +3572,7 @@ const restTypeDefs = `#graphql
     the User.agentSubscriptions resolver-side gate from 005).
     """
     appMemberships: [AppMember!]!
-    # hadron-server#6153: these are the fields of User that point to a module above auth. The type itself is in auth's part
+    # amalit-server#6153: these are the fields of User that point to a module above auth. The type itself is in auth's part
     # (auth/api/graphql/schema/typeDefs.ts); they are added here, so auth's own endpoint does not have them.
   }
 
@@ -4388,7 +4388,7 @@ const restTypeDefs = `#graphql
     group
     """
     Single-owner, owner-only memory — no MemoryShare path (not
-    shareable), no ADMIN/OWNER bypass. Spec 034 (hadron-server #242)
+    shareable), no ADMIN/OWNER bypass. Spec 034 (amalit-server #242)
     made it user-creatable via createMemory: free-standing (no
     app/agent) or app-scoped. May opt into encrypt-at-rest
     (the private CLASS marks it; visibility is NULL), but the encryption
@@ -4562,7 +4562,7 @@ const restTypeDefs = `#graphql
     Resolvable to ADMIN/OWNER of the org only.
     """
     agentOrgGrants: [AgentOrgGrant!]!
-    # hadron-server#6153: these are the fields of Organization that point to a module above auth. The type itself is in auth's part
+    # amalit-server#6153: these are the fields of Organization that point to a module above auth. The type itself is in auth's part
     # (auth/api/graphql/schema/typeDefs.ts); they are added here, so auth's own endpoint does not have them.
   }
 
@@ -4609,7 +4609,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  A Hadron memory (git repo + branch settings).
+  An Amalit memory (git repo + branch settings).
   """
   type Memory {
     "#5688: Whether the deleteMemory authorization admits this caller, including the system-memory refusal. Live Channels and question records can still prevent deletion. Null if the Memory is unreadable or evaluation fails."
@@ -6813,8 +6813,8 @@ const restTypeDefs = `#graphql
   }
 
   """
-  One Slack workspace install of the Hadron Slack app (spec 043).
-  Org-owned, workspace granularity: defaultAppId names the Hadron App that
+  One Slack workspace install of the Amalit Slack app (spec 043).
+  Org-owned, workspace granularity: defaultAppId names the Amalit App that
   serves /hadron commands from this workspace. The bot + app tokens live
   ENCRYPTED IN THE TOOL (hadrontool-slack) — they are write-only inputs on
   createSlackConnection and no field here ever returns them.
@@ -6848,7 +6848,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  One Telegram bot registered for a Hadron App (#597). APP-owned: one active
+  One Telegram bot registered for an Amalit App (#597). APP-owned: one active
   connection per App, so the bot a person messages names the App. The bot
   token lives ENCRYPTED IN THE TOOL (hadrontool-telegram): it is a write-only
   input on createTelegramConnection and no field here ever returns it.
@@ -7141,7 +7141,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  The personal-data paths and tools an App's managers watch. Hadron ships no default: an App without a list has revision 0
+  The personal-data paths and tools an App's managers watch. Amalit ships no default: an App without a list has revision 0
   and no entries, and its hooks record nothing.
   """
   type AppPiiAccessList {
@@ -7325,7 +7325,7 @@ const restTypeDefs = `#graphql
 
   """
   One registered Home Assistant instance (hadrontool-home-assistant
-  registry, hadron-server#640). Org-owned. The long-lived access token
+  registry, amalit-server#640). Org-owned. The long-lived access token
   is encrypted at rest and WRITE-ONLY: no field here ever returns it.
   The row grants nothing by itself; every run-time call walks the policy
   chain as 'tool.ha__<slug>__<op>' plus the run's action budget.
@@ -7360,7 +7360,7 @@ const restTypeDefs = `#graphql
   type ResendSender {
     id: ID!
     organizationId: String!
-    "Fixed sender identity, e.g. Hadron Agent <agent@example.com>; Resend enforces verification."
+    "Fixed sender identity, e.g. Amalit Agent <agent@example.com>; Resend enforces verification."
     from: String!
     "Whether an encrypted API key is stored; the key is never returned."
     hasApiKey: Boolean!
@@ -8879,7 +8879,7 @@ const restTypeDefs = `#graphql
     type: String!
     "True when a wildcard value is refused for this parameter."
     refusesWildcard: Boolean!
-    "hadron-server#5412 (hrn:node:hadronmemory.com:specs:cor:acl:140:09): true when a grant may leave this parameter's key out of its values. A missing key is the parameter's absence (it restricts nothing); a present key always holds a value, never null or an empty string."
+    "amalit-server#5412 (hrn:node:hadronmemory.com:specs:cor:acl:140:09): true when a grant may leave this parameter's key out of its values. A missing key is the parameter's absence (it restricts nothing); a present key always holds a value, never null or an empty string."
     optional: Boolean!
   }
 
@@ -8908,7 +8908,7 @@ const restTypeDefs = `#graphql
     tool: String
     "The parameters a grant of this action supplies: every one not marked optional, and an optional one only when it restricts the grant."
     parameters: [GrantActionParameter!]!
-    "The enforcement level the action DECLARES: what the platform promises, not an active guarantee. It says nothing about whether a gate enforces it today (schedule.create and webhook.create are not enforced until hadron-server#3483; the boot-prompt actions are checked where the grant is spent)."
+    "The enforcement level the action DECLARES: what the platform promises, not an active guarantee. It says nothing about whether a gate enforces it today (schedule.create and webhook.create are not enforced until amalit-server#3483; the boot-prompt actions are checked where the grant is spent)."
     enforcement: String!
     "A closed key naming who may issue a grant of this action."
     issuerRule: String!
@@ -9710,7 +9710,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Result of resolving a Hadron URN to the ids a client needs to navigate to
+  Result of resolving an Amalit URN to the ids a client needs to navigate to
   the resource's canonical page. Powers the portal's /app/u/<urn> redirect
   route (hadron-portal#262).
 
@@ -10822,7 +10822,7 @@ const restTypeDefs = `#graphql
     """
     saturationAlarmWakeRoles(appRef: ID!): SaturationAlarmWakeRoles!
     """
-    #4937 — the App's latest report of whether work exists outside Hadron (hrn:node:hadronmemory.com:specs:cor:agt:050:31), for whoever may
+    #4937 — the App's latest report of whether work exists outside Amalit (hrn:node:hadronmemory.com:specs:cor:agt:050:31), for whoever may
     read its roster, with the roster's refusal byte for byte. exist is null until the App's first report.
     """
     externalTasksReport(appRef: ID!): ExternalTasksReport!
@@ -10933,7 +10933,7 @@ const restTypeDefs = `#graphql
     "Declarative team JSON Schema (2020-12). apiVersion is the full identifier hadron.dev/team/v1alpha1; HTTP discovery uses /schemas/team/v1alpha1.json. CLIENT_INPUT additionally permits file parts for clients to inline; the server accepts SERVER only."
     teamSpecSchema(apiVersion: String!, form: TeamSpecForm = SERVER): String!
     """
-    Resolve a fully-qualified, \`hrn:<type>:\`-prefixed Hadron URN (legacy \`urn:\` scheme also accepted) to the ids
+    Resolve a fully-qualified, \`hrn:<type>:\`-prefixed Amalit URN (legacy \`urn:\` scheme also accepted) to the ids
     needed to reach its canonical page. Missing or inaccessible targets normally return null.
     Ambiguous legacy node references can instead refuse with extensions.code AmbiguousLegacyUrnError.
 
@@ -13007,7 +13007,7 @@ const restTypeDefs = `#graphql
     assetDownloadUrl(assetId: ID!, ttlSeconds: Int = 300): AssetDownloadUrl!
 
     """
-    Identity of the hadron-server this GraphQL endpoint is bound to: the
+    Identity of the amalit-server this GraphQL endpoint is bound to: the
     server-identity version and the deployment's canonical base URL. The
     GraphQL counterpart to the hadron_server_info MCP tool — both read the
     same getDeploymentInfo() helper, so MCP and GraphQL callers get one
@@ -13289,7 +13289,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  Identity of the running hadron-server (see Query.serverInfo).
+  Identity of the running amalit-server (see Query.serverInfo).
   """
   type ServerInfo {
     "Present and true only when this deployment offers node signing. Discovery never grants access to sign."
@@ -14085,7 +14085,7 @@ const restTypeDefs = `#graphql
     """
     setSaturationAlarmWakeRoles(appRef: ID!, roles: [String!]!, instruction: ActInstructionInput): SaturationAlarmWakeRoles!
     """
-    #4937 — report whether work exists OUTSIDE Hadron for the App (GitHub issues and the like; hrn:node:hadronmemory.com:specs:cor:agt:050:31).
+    #4937 — report whether work exists OUTSIDE Amalit for the App (GitHub issues and the like; hrn:node:hadronmemory.com:specs:cor:agt:050:31).
     Until an App's first report the lead cadence alarm does not exist for it; once the latest report says true it does. Whoever manages
     the App only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a participant who does not manage it gets APP_MANAGER_REQUIRED, a caller
     who cannot see the App gets the missing App's answer. There is no staleness rule: the latest report counts however old it is. A report
@@ -14232,7 +14232,7 @@ const restTypeDefs = `#graphql
     successor and every state conflict answer NODE_WRITE_CONFLICT with no edge identity. A composed abstract over the
     2000-character cap is NodeAbstractTooLongError. The door adds no authority. A raw createEdge or updateEdge of a
     superseded-by* edge outside the door is not a lifecycle verb, and a snapshot restore that commits after a
-    retirement can un-retire the spec (hadron-server#3587).
+    retirement can un-retire the spec (amalit-server#3587).
     """
     retireSpec(input: RetireSpecInput!): RetireSpecResult!
     """
@@ -14612,7 +14612,7 @@ const restTypeDefs = `#graphql
     "#5001 (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — withdraw an open grant signing selection; its open items end with it. Only the requester account, among those who may read every grant in it. Refusals: FORBIDDEN while impersonating, SIGNING_REQUEST_NOT_FOUND (unknown and unreadable alike), SIGNING_REQUEST_NOT_REQUESTER, SIGNING_REQUEST_ENDED (extensions.state)."
     withdrawGrantSigningSelection(id: ID!): GrantSigningSelection!
     """
-    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (hadron_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
+    #3690 PR 2 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — ask for a grant. A bound worker session may call it, in its own App, for itself or its role agent (installed and licensed in the App). #3711: a PERSON who manages the App may call it too, naming the App in input.appRef, for any holder CreateGrantInput.holderKind allows (a worker of the App, an agent installed and licensed in it, the App itself for memory.read, memory.write and secret.use, or a person for secret.reveal); the row records that person, never a worker. Either way the row is born pending and allows nothing until it is signed (#3649). Returns the grant as grant(ref:) reads it (a manager reads it as appGrants does). Refusals, each before any write and none naming a submitted value: GRANT_REQUESTER_NOT_WORKER, GRANT_NOT_MANAGER (a person arm caller who does not manage the App, and an unknown App: the same answer), GRANT_HOLDER_NOT_ALLOWED (a holder kind or action CreateGrantInput.holderKind does not allow; a worker that is retired or not of this App; an agent that is deleted or not installed and licensed in this App; an App other than this one, or a deleted one, or for memory.read and memory.write an uninstalled one; a deleted person; or a worker session naming a worker or agent other than itself or its role agent), GRANT_ACTION_UNKNOWN, GRANT_VALUES_INVALID (a value that does not match the action's declared parameters, or an undeclared key, or a list above 100 entries per parameter, or a node-typed value that does not name a node the requester can read: a missing, deleted, unreadable and malformed id are the same answer, hrn:node:hadronmemory.com:specs:cor:acl:140:07), GRANT_TERMS_INVALID (including a reason above 2,000 Unicode code points; hrn:node:hadronmemory.com:specs:cor:acl:140:01). These write-path limits never prevent rebuilding an existing grant's signature terms. Over MCP only the person arm exists (hadron_create_grant, ruling 0255 item 21). Present only where signing is switched on (PASSKEY_SIGNING_ENABLED). A memory.read grant with a branch (amalit-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.
     """
     createGrant(input: CreateGrantInput!): Grant!
     """
@@ -14829,7 +14829,7 @@ const restTypeDefs = `#graphql
     createEdge(sourceRef: ID!, targetRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
     updateEdge(edgeRef: ID!, name: String, loc: String, description: String, isRunnable: Boolean, condition: JSON, priority: Int, data: JSON, type: String): Edge!
     deleteEdge(edgeRef: ID!): Boolean!
-    "hadron-server#6049 - deleteEdge's door (same authorization, same refusals), answering the source node's edge-set marker as the delete's own transaction left it."
+    "amalit-server#6049 - deleteEdge's door (same authorization, same refusals), answering the source node's edge-set marker as the delete's own transaction left it."
     removeEdge(edgeRef: ID!): EdgeRemoval!
 
     """
@@ -18070,7 +18070,7 @@ const restTypeDefs = `#graphql
     An externalUserId this App has no end user for, while its createUserPermission
     is not IMPLICIT, is refused USER_NOT_FOUND (#6607): one code and one message
     per policy for every kind of miss (never used, deleted, another App's, a
-    Hadron account's id, handle or email), never quoting the value sent. Under
+    Amalit account's id, handle or email), never quoting the value sent. Under
     EXPLICIT the message advises createAppUser first or allowing implicit
     creation; under DENY it says this App does not create users. The App Key,
     Agent and operation-key checks answer first, and a refused call writes nothing
@@ -19524,7 +19524,7 @@ const restTypeDefs = `#graphql
   """
   Why a failed match skipped a candidate (#3816, V21). Closed and additive: values are added, never renamed.
   FAMILY_UNAVAILABLE: none of the worker's families that the task allows is available in the App (all of its families, when the task allows none of them).
-  STOP_SIGNAL names a matcher condition V21 lacked. There is no value for a bound, quiet worker: hadron-server#3815 removes that exclusion.
+  STOP_SIGNAL names a matcher condition V21 lacked. There is no value for a bound, quiet worker: amalit-server#3815 removes that exclusion.
   NO_LONGER_FREE (#3855, V59) is a candidate the snapshot found free that the final assignment check refused; it carries no other value.
   TAKEN_IN_BATCH (#6431) appears only in previewAgentTaskMatch with distinctAssignees: another task of the same call has the worker.
   """
@@ -21412,7 +21412,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #4937 — whether work exists outside Hadron for an App, as its manager last reported it (hrn:node:hadronmemory.com:specs:cor:agt:050:31).
+  #4937 — whether work exists outside Amalit for an App, as its manager last reported it (hrn:node:hadronmemory.com:specs:cor:agt:050:31).
   """
   type ExternalTasksReport {
     appId: ID!

@@ -3,7 +3,7 @@
  *
  * The one judgment every writer of a usage row asks: `analytics`' recorder through its slot
  * `requestCountsAsActivity` (`analytics/needs.ts`, filled with this function by `src/composition/hooks.ts`),
- * `billing`'s LLM usage, and `platform`'s own rows and heartbeat. Until #6153 slice 09 (hadron-server#6873) it sat
+ * `billing`'s LLM usage, and `platform`'s own rows and heartbeat. Until #6153 slice 09 (amalit-server#6873) it sat
  * in `analytics/lib/usageRecorder.ts`, which made `analytics` import `platform`; sessions, their owners and their
  * idle windows are `platform`'s, so the judgment is too. Moved unchanged.
  */

@@ -1,5 +1,5 @@
 /**
- * hadron-server#5020 (Billing A13), guard pins (green on main, kept): a run hop records the organization that owns the App
+ * amalit-server#5020 (Billing A13), guard pins (green on main, kept): a run hop records the organization that owns the App
  * the run is in, and the user the run was done for beside it; an Agent another organization owns never changes who is billed
  * (hrn:node:hadronmemory.com:specs:cor:dmo:170:05, S1 and S3).
  */

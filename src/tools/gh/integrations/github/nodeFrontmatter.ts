@@ -61,8 +61,8 @@ export function nodeFilePath(localPath: string, loc: string, memoryUrn?: string)
   // Compound legacy memories can still export ordinary non-root nodes;
   // only a valid single slug identifies a root README (#1228).
   if (loc === '' || loc === slugRootLoc(memoryUrn)) {
-    const hadronRoot = join(localPath, '.hadron', 'README.md');
-    return checkoutPathExists(localPath, hadronRoot) ? hadronRoot : join(localPath, 'README.md');
+    const amalitRoot = join(localPath, '.hadron', 'README.md');
+    return checkoutPathExists(localPath, amalitRoot) ? amalitRoot : join(localPath, 'README.md');
   }
   return join(localPath, ...locToSegments(loc)) + '.md';
 }
