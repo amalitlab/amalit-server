@@ -4537,8 +4537,9 @@ export const agentTaskFieldResolvers = {
      * never makes one) and a source since removed all read as null, never as an error.
      */
     clonedFrom: async (task: TaskRow, _: unknown, ctx: Context) => {
-      if (!task.clonedFromId) return null;
-      const source = () => withReadableTask(ctx, task.clonedFromId!, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
+      const sourceId = task.clonedFromId;
+      if (!sourceId) return null;
+      const source = () => withReadableTask(ctx, sourceId, async (c, r) => (r.task.appId === task.appId ? r.task : null), true);
       // #5989 (cor:agt:070:07, QCM): a host key's call is one use, and this nested read is part of the operation that selected
       // it, not a call of its own: it joins the operation's per-request settlement (a door of the operation records its row;
       // else the operation's one null-count row is written at its end), whichever of the two resolves first. Outside a GraphQL
