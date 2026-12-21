@@ -311,6 +311,17 @@ describe('#7099 database spans (3b)', () => {
     expect(db.map((s) => [s.name, parentOf(s)])).toEqual([['db Agent.findMany', 'mk-job'], ['db Node.findMany', 'first'], ['db Edge.findMany', 'second']]);
     expect(rest.find((s) => s.name === 'mk-job')!.attributes).toMatchObject({ 'hadron.db_ops': 4, 'hadron.db_spans_dropped': 1 });
   });
+
+  it('over the cap, a trace makes the earliest started of what its scopes hold', async () => {
+    const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const t = performance.now();
+    await runJobPass('mk-job', async () => {
+      op('Agent', 'findMany', 6, false, t + 30);
+      await jobStep('first', async () => { op('Node', 'findMany', 6, false, t + 20); op('Edge', 'findMany', 6, false, t + 10); });
+    });
+    expect(split(exporter.getFinishedSpans()).db.map((s) => s.name)).toEqual(['db Edge.findMany', 'db Node.findMany']);
+  });
 });
 
 describe('#7099 nothing global, and a failing exporter changes nothing', () => {

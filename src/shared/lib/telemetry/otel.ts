@@ -137,8 +137,8 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const dbSpans = options.dbSpans ?? { minMs: DEFAULT_DB_SPAN_MIN_MS, max: DEFAULT_DB_SPANS_MAX };
 
   /**
-   * The database spans of one trace: each scope's kept operations under that scope's span, in start order and at most
-   * `max` in all. Sets the root's count of the operations that got none. Called only for a recorded root.
+   * The database spans of one trace: each scope's kept operations (its first `max` to finish) under that scope's span, in
+   * start order and at most `max` in all. Sets the root's count of the operations that got none. Called only for a recorded root.
    */
   const addDbSpans = (root: Span, dbOps: unknown, sources: ReadonlyArray<{ scope: WorkScope; parent: Span }>): void => {
     const kept = sources.flatMap(({ scope, parent }) => (scope.dbSpans ?? []).map((op) => ({ op, parent })));
