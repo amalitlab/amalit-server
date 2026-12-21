@@ -19,6 +19,7 @@ import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
+import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
@@ -206,12 +207,19 @@ describe('memory row before node rows (#1777 D1777-fence)', () => {
 
 /** A 40P01 as Prisma reports a raw statement's deadlock. */
 const deadlock = () => new Prisma.PrismaClientKnownRequestError('deadlock detected', { code: 'P2010', clientVersion: 'test', meta: { code: '40P01' } });
-/** Fails the next `n` interactive transactions with a deadlock (or all of them when `n` is Infinity), then passes through. */
+/**
+ * Fails the next `n` interactive transactions with a deadlock (or all of them when `n` is Infinity), then passes through. The
+ * body RUNS first and the transaction then aborts, so a failed attempt's effects are real and the rollback is what the pin sees.
+ */
 function victim(n: number) {
   const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
   let left = n;
   vi.spyOn(db, '$transaction').mockImplementation(((...a: unknown[]) => {
-    if (typeof a[0] === 'function' && left > 0) { left--; return Promise.reject(deadlock()); }
+    if (typeof a[0] === 'function' && left > 0) {
+      left--;
+      const body = a[0] as (tx: Prisma.TransactionClient) => Promise<unknown>;
+      return real(async (tx: Prisma.TransactionClient) => { await body(tx); throw deadlock(); }, a[1]);
+    }
     return real(...a);
   }) as never);
   return { failed: () => n - left };
@@ -317,11 +325,97 @@ describe('hadron_update_node with removeEdges: structure lock before the memory 
 
   // Build condition 5: which refusal wins is as before this change. Both an edge refusal (an unknown edge) and an
   // encryption refusal (an encrypted memory, no session key) hold; the answer is the one main gave, recorded here.
-  it('an encrypted memory and an unknown edge: the refusal order is unchanged', async () => {
+  it('an encrypted memory and an unknown edge: the refusal answered before the transaction is unchanged (a preflight pin: no lock order can change it)', async () => {
     const a = await node(mem.id, 'a');
     await db.memory.update({ where: { id: mem.id }, data: { isEncrypted: true } });
     const text = await mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [generateId()], reason: 'fence' });
     expect(text).toBe('Edge not found'); // recorded on main before this change
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
+  });
+});
+
+/** A transaction that locks node rows `FOR UPDATE` and holds them until released. */
+function holdNodeRows(ids: string[]) {
+  let release!: () => void;
+  let held!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const ready = new Promise<void>((r) => { held = r; });
+  const self = { pid: 0 };
+  const done = db.$transaction(async (tx) => {
+    const [{ pid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    self.pid = pid;
+    for (const id of [...ids].sort()) await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
+    held();
+    await gate;
+  }, { timeout: 60_000 });
+  return { ready, release, done, self };
+}
+
+describe('access revoked while a writer waits on its node row still refuses (#1777 D1777-fence, LOCAL F1)', () => {
+  // No platform role: the org membership is the caller's only write authority, so revoking it must refuse.
+  const mcp = () => createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` } as AuthContext);
+  /** Another connection holds the node row, the writer waits on it, the caller's membership is revoked, the row is released. */
+  async function revokedDuringNodeWait(rowIds: string[], start: () => Promise<unknown>) {
+    const h = holdNodeRows(rowIds);
+    await h.ready;
+    const writer = outcome(start());
+    try {
+      expect(await waitingOnHolder(h.self.pid)).toBe(true);
+      await db.orgMember.updateMany({ where: { organizationId: orgId, userId }, data: { deletedAt: new Date() } });
+    } finally {
+      h.release();
+      await h.done;
+    }
+    return writer;
+  }
+
+  it('hadron_update_node', async () => {
+    const a = await node(mem.id, 'a');
+    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'late', reason: 'r' }));
+    void answer; // a tool refusal is a returned text, so the committed state is the proof
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
+  });
+
+  it('hadron_create_node over a tombstone', async () => {
+    const t = await node(mem.id, 'tomb', { deletedAt: new Date() });
+    const answer = await revokedDuringNodeWait([t.id], () => mcp().callToolText('hadron_create_node', { urn: urn('tomb'), name: 'tomb', content: 'late' }));
+    void answer;
+    expect(await db.node.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ deletedAt: expect.any(Date) });
+  });
+
+  it('hadron_move_node (the subtree move)', async () => {
+    const a = await node(mem.id, 'a');
+    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('hadron_move_node', { urn: urn('a'), targetUrn: urn('b') }));
+    void answer;
+    expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).loc).toBe('a');
+  });
+});
+
+describe('hadron_move_node overwrite takes the memory rows before the occupant (#1777 D1777-fence, LOCAL F2)', () => {
+  it.each([['a live occupant', false], ['a tombstoned occupant', true]] as const)('%s', async (_name, tombstoned) => {
+    const mover = await node(mem.id, 'mover');
+    const occupant = await node(mem.id, 'target', tombstoned ? { deletedAt: new Date() } : {});
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [occupant.id, mover.id], () => mcp().callToolText('hadron_move_node', { urn: urn('mover'), targetUrn: urn('target'), overwrite: true }));
+    expect(answer).toBe('ok');
+    expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe('target');
+  });
+});
+
+describe('deadlock-victim answer of a merge with committed batches (#1777 D1777-fence, LOCAL F3)', () => {
+  it('a merge whose later batch is the victim after an earlier batch committed keeps partialMerge', async () => {
+    await node(mem.id, 'x1');
+    await node(mem.id, 'x2');
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    let batches = 0;
+    vi.spyOn(db, '$transaction').mockImplementation(((...a: unknown[]) => {
+      if (typeof a[0] === 'function' && ++batches >= 2) return Promise.reject(deadlock());
+      return real(...a);
+    }) as never);
+    const err = await mergeMemoryGraph(db, {
+      ownerLimitCaller: null, sourceMemoryId: mem.id, targetMemoryId: other.id, fields: new Set(['CONTENT', 'EDGES']),
+      deleteSourceMem: false, editor: { userId }, batchSize: 1, classifyPageSize: 1,
+    }).then(() => null, (e) => e);
+    expect(err?.extensions?.code).toBe('MEMORY_WRITE_CONFLICT');
+    expect(err?.extensions?.partialMerge).toMatchObject({ applied: true });
   });
 });

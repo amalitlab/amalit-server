@@ -396,6 +396,12 @@ export async function moveNodeSubtree(
   for (const id of opts.planOnly ? [] : reconcileIds) {
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
   }
+  // #1777 D1777-fence (LOCAL F1): the node rows can be waited on; authority revoked during that wait still refuses.
+  if (!opts.planOnly) {
+    for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
+      await opts.authorizeLockedMemory?.(memoryId);
+    }
+  }
 
   for (const id of opts.planOnly ? [] : reconcileIds) {
     await ensureCurrentNodeRevisionInTransaction(tx, id, { expectedMemoryId: srcMemoryId });

@@ -5556,7 +5556,7 @@ export function createMcpServerInstance(
         // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
-        // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
+        // the database. Past DEADLOCK_RETRIES the 40P01 answers the typed [memory_write_conflict] (#1777).
         upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
@@ -5591,6 +5591,8 @@ export function createMcpServerInstance(
           const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
+            // #1777 D1777-fence (LOCAL F1): access revoked while this write waited on the tombstone's row still refuses.
+            await assertLockedMemoryWriteAccess(tx, auth, memoryId);
           }
 
           const pre = await snapshotOverwrittenNode(tx);
@@ -6139,6 +6141,9 @@ export function createMcpServerInstance(
             // #1777 D1777-fence: the memory row (FOR SHARE, then the live write-access recheck) before the node row.
             const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
+            // #1777 D1777-fence (LOCAL F1): the node row can be waited on for a while; access revoked during that wait
+            // must still refuse, as before the reorder (the check above ran before the wait).
+            await assertLockedMemoryWriteAccess(tx, auth, memory.id);
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -7245,7 +7250,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
         // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
         // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
-        // surfaces unchanged, as the internal error it was before.
+        // answers the typed [memory_write_conflict] (#1777).
         const completed = await mapMoveExpiry(() => mapDeadlockToMemoryWriteConflictError(fromMemory.id, () => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
           let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
@@ -7383,6 +7388,15 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               if (existingTarget && !existingTarget.deletedAt && !overwrite) {
                 const targetUrn = await nodeUrn(toLoc, toMemory.id);
                 return { refused: 'urn-exists', targetUrn };
+              }
+              // #1777 D1777-fence (LOCAL F2): an overwrite touches the occupant's node row (soft delete, archive) before
+              // moveNodeSubtree would take the memory rows, so take them here first, sorted, at the mode the move uses
+              // (FOR NO KEY UPDATE: no upgrade later), then judge write access on the locked rows.
+              if (existingTarget) {
+                for (const memoryId of [...new Set([fromMemory.id, toMemory.id])].sort()) {
+                  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
+                }
+                await authorizeAttempt();
               }
               // #1331 — overwriting evicts the occupant: its role's writer level applies.
               if (existingTarget && !existingTarget.deletedAt) {

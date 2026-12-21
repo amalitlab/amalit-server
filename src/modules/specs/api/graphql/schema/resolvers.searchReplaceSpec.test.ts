@@ -1,3 +1,4 @@
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -301,6 +302,28 @@ describe('searchReplaceInSpecNodes', () => {
     await applying;
     expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('dog dog scatter');
   }, 20_000);
+
+  // #1777 D1777-fence (LOCAL F3): a deadlock the apply loses answers the retryable MEMORY_WRITE_CONFLICT, nothing written.
+  it('answers MEMORY_WRITE_CONFLICT when the apply transaction is the deadlock victim', async () => {
+    const spec = await node('pas:010:05');
+    const preview = await call(request([spec.id]));
+    const real = db.$transaction.bind(db) as (...a: unknown[]) => Promise<unknown>;
+    vi.spyOn(db, '$transaction').mockImplementation(((...a: unknown[]) => {
+      if (typeof a[0] !== 'function') return real(...a);
+      const body = a[0] as (tx: unknown) => Promise<unknown>;
+      return real(async (tx: unknown) => {
+        await body(tx);
+        throw new Prisma.PrismaClientKnownRequestError('deadlock detected', { code: 'P2010', clientVersion: 'test', meta: { code: '40P01' } });
+      }, a[1]);
+    }) as never);
+    try {
+      await expect(call(request([spec.id], { dryRun: false, expectedPlan: preview.plan })))
+        .rejects.toMatchObject({ extensions: { code: 'MEMORY_WRITE_CONFLICT' } });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    expect((await db.node.findUniqueOrThrow({ where: { id: spec.id } })).content).toBe('cat cat scatter');
+  });
 
   it('accepts a node of a non-draft memory, rejects mixed corpora, and the generic door still skips specs', async () => {
     const spec = await node('pas:010:01');
