@@ -129,7 +129,7 @@ async function mayLeaveOnOwn(ctx: AuthRequestBase, orgId: string): Promise<boole
  * organization, nor change their own role there. Asked before the transaction and again inside it, on the live roles.
  * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer.
  */
-async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequest, orgId: string, userId: string | null | undefined): Promise<void> {
+async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequestBase, orgId: string, userId: string | null | undefined): Promise<void> {
   if (userId && userId === ctx.userId && (await managesOrgOnlyByPlatformRole(ctx, orgId))) throw authorizationDenied();
 }
 
