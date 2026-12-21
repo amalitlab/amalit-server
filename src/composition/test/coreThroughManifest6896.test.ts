@@ -4,6 +4,8 @@
  * (`src/modules/core/module.ts`, read from the list in `modules.ts`), the fills through `core`'s own `fill.ts`, which
  * `hooks.ts` imports because it is the first import of every stand-alone script.
  *
+ * #7499: its MCP tools too, the ones moved into core so far.
+ *
  * It reads every non-test source file under `src/composition` (not `test/`: the test setup fills two of `core`'s slots
  * lazily, so a test's `vi.mock` applies, and is slice 33, #6897) and lists the names it imports from `core` that are
  * now `core`'s to start, mount or fill. A new tie fails here: add the job, mount or fill to `core` and read it from there.
@@ -55,5 +57,22 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     const names = Object.keys(moduleManifests.core.routes);
     expect(names.sort()).toEqual(['publicAssets', 'signingCeremony']);
     for (const name of names) expect(server, name).toMatch(new RegExp(`moduleManifests\\.core\\.routes\\.${name}\\(app\\)`));
+  });
+
+  // #7499: the MCP tools too. A group nobody calls is a missing tool; the tool-surface golden sees only the tools that a
+  // deployment lists, and signing is off in most.
+  it('reaches core\'s MCP tool files only through the manifest, and server.ts calls every group once', async () => {
+    const { moduleManifests } = await import('../modules.js');
+    const toolFiles = readdirSync(join(REPO, 'src/modules/core/mcp')).filter((f) => /Tools\.ts$/.test(f)).map((f) => `src/modules/core/mcp/${f.replace(/ts$/, 'js')}`);
+    expect(toolFiles.length).toBeGreaterThanOrEqual(10);
+    expect(all.flatMap(({ file: from, imports: list }) => list.filter((i) => toolFiles.includes(i.target)).map((i) => `${from}: ${i.target}`))).toEqual([]);
+
+    const server = readFileSync(join(COMPOSITION, 'mcp/server.ts'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    expect(server).toContain('const coreTools = moduleManifests.core.mcpTools;');
+    const called = [...server.matchAll(/\bcoreTools\.(\w+)\(coreMcpHost\);/g)].map((m) => m[1]);
+    expect([...called].sort()).toEqual(Object.keys(moduleManifests.core.mcpTools).sort());
+    // Every module that states MCP tools is called: a third one needs its own line in server.ts.
+    expect(Object.values(moduleManifests).filter((m) => 'mcpTools' in m).map((m) => m.name)).toEqual(['core', 'specs']);
+    expect(server).toContain('moduleManifests.specs.mcpTools(');
   });
 });

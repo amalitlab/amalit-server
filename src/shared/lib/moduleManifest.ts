@@ -13,7 +13,7 @@
  * | `graphql` | The module's part of the public API (decisions D15 and D15a): the version of that part, its part of the schema text, and the resolvers of exactly that part |
  * | `composedResolvers` | Resolver maps the module adds to the composed schema that `/graphql` serves, by type name (#6896). The schema text stays where it is; this carries only resolvers, for a module that has no endpoint of its own. The composition merges them by type name and refuses a type the schema does not declare and a field defined twice (#7519) |
  * | `admission` | The module's entries in the GraphQL cost tables (#6896): a list field's fixed size and a field's fixed cost, keyed `Type.field` |
- * | `mcpTools` | Registers the module's MCP tools on the composed server (#6896). It is handed a host: the server and what a tool needs from the call. The module types the host it needs; the composition's host satisfies it |
+ * | `mcpTools` | Registers the module's MCP tools on the composed server (#6896). It is handed a host: the server and what a tool needs from the call. The module types the host it needs; the composition's host satisfies it. One function, or named groups for a module whose tools do not stand together in the pinned tool list (#7499): the composition then calls each group where it stands, as it does for `routes` |
  * | `jobs` | The module's background jobs, in the order they start (#6896): each names itself, says why it is off (`null` when it runs) and starts. The composition starts them in one loop |
  * | `routes` | The module's HTTP mounts, by name (#6896). Named, not one function: Express runs routes and middleware in the order they were added, so the composition mounts each where it stands among the others |
  * | `fill` | Fills the slots the module provides in the registers of the modules below it (#6896; D7: the providing module fills them itself). It lives in the module's own `fill.ts`, which `module.ts` re-exports: `src/composition/hooks.ts`, the first import of every stand-alone script, imports that file and not the manifest, so a script does not load the module's resolvers |
@@ -69,7 +69,7 @@ export interface ModuleManifest<R extends ModuleResolvers = ModuleResolvers> {
    * Registers the module's MCP tools. `never` here, so that any host a module declares fits the list's type; the
    * composition calls it with its own host, which must satisfy what the module declared (checked where it is called).
    */
-  readonly mcpTools?: (host: never) => void;
+  readonly mcpTools?: ((host: never) => void) | Readonly<Record<string, (host: never) => void>>;
   /** The module's background jobs, in start order. */
   readonly jobs?: readonly ModuleJob[];
   /** The module's HTTP mounts, by name; each is handed the composition's app (`never` here, as for `mcpTools`). */
