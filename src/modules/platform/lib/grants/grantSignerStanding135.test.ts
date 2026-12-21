@@ -1,0 +1,198 @@
+/**
+ * hadron-internal#135 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13, hrn:node:hadronmemory.com:specs:cor:acl:140:08): the
+ * standing the signer of a grant needs when what it names belongs to an Agent's own system memory. Signing asks
+ * `requireActionIssuer`; reading asks both read gates, MCP (`canReadMemory`) and GraphQL (`getAccessibleMemoryIds`).
+ *
+ * Agent R is Acme's and Agent N is Ana's; both are installed in Acme's App. The ACTIVE rows are written around the signing
+ * ceremony (`insertGrantUnguarded`), so the read pins judge the read alone.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { canReadMemory } from '../../../core/mcp/access-control.js';
+import type { AuthContext } from '../../../auth/middleware/auth.js';
+import { deleteUserAccount } from '../../../auth/controller/operations/deleteUser.js';
+import { upsertPlatformActions } from './actions.js';
+import { requireActionIssuer } from './issuers.js';
+import { grantReadReachDetailFor } from './readGrant.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from './grantFixtures3668.js';
+
+const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
+type Person = { id: string; roles: string[] };
+type AgentRow = { id: string; systemMemoryId: string };
+
+let acme: { id: string; urn: string };
+let app: { id: string };
+let keyId: string;
+let ana: Person, pat: Person, olga: Person, admin: Person, owner: Person;
+let agentN: AgentRow, agentR: AgentRow;
+
+const ctxOf = (p: Person) => ({ db, userId: p.id, roles: p.roles }) as unknown as Context;
+async function person(name: string, roles: string[] = []): Promise<Person> {
+  const row = await db.user.create({ data: { id: generateId(), name, handle: `${name}-${generateId().slice(-6).toLowerCase()}`, roles: roles as never } });
+  return { id: row.id, roles };
+}
+const setRole = (p: Person, role: 'READER' | 'ADMIN' | 'OWNER') => db.orgMember.upsert({
+  where: { organizationId_userId: { organizationId: acme.id, userId: p.id } },
+  create: { organizationId: acme.id, userId: p.id, role }, update: { role },
+});
+const sign = (p: Person, action: string, values: unknown) =>
+  requireActionIssuer(ctxOf(p), action, app.id, values).then(() => 'OK', (e: any) => e?.extensions?.code ?? String(e));
+
+const run = () => ({ appId: app.id, roles: [], clientId: 'run:r135' }) as unknown as AuthContext;
+const key = () => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` }) as unknown as AuthContext;
+/** What a userless run and a scoped key read of `memoryId`, on both gates: one answer, or the four that differ. */
+async function reads(memoryId: string): Promise<boolean | boolean[]> {
+  const all: boolean[] = [];
+  for (const auth of [run(), key()]) {
+    all.push(await canReadMemory(db as never, auth, memoryId));
+    all.push((await getAccessibleMemoryIds({ db, ...auth } as unknown as Context, memoryId)).includes(memoryId));
+  }
+  return all.every((x) => x === all[0]) ? all[0]! : all;
+}
+const readGrant = (issuer: Person, values: Record<string, unknown>) => insertGrantUnguarded({ appId: app.id, userId: issuer.id } as World, {
+  user_id: null, grantee_app_id: app.id, issuer_user_id: issuer.id, action: 'memory.read', action_values: values as never,
+  activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: issuer.id,
+});
+const knowledge = () => db.memory.create({ data: {
+  id: generateId(), class: 'knowledge', name: 'k', urn: `${acme.urn}:k-${generateId().slice(-8).toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
+} });
+const node = (memoryId: string, loc: string) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'info', content: 'x' } as never });
+
+beforeEach(async () => {
+  await cleanDb(db);
+  await upsertPlatformActions(db);
+  const tag = generateId().slice(-8).toLowerCase();
+  acme = await db.organization.create({ data: { id: generateId(), name: 'Acme', urn: `acme-${tag}.example` } });
+  [ana, pat, olga, admin, owner] = [
+    await person('ana'), await person('pat', ['ADMIN']), await person('olga', ['OWNER']), await person('admin'), await person('owner'),
+  ];
+  await setRole(admin, 'ADMIN');
+  await setRole(owner, 'OWNER');
+  const r = await M.createAgent!({}, { orgRef: acme.id, name: 'Agent R' }, ctxOf(admin));
+  const n = await M.createAgent!({}, { name: 'Agent N' }, ctxOf(ana));
+  agentR = { id: r.id, systemMemoryId: r.systemMemoryId };
+  agentN = { id: n.id, systemMemoryId: n.systemMemoryId };
+  app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'X', urn: `${acme.urn}:x` } as never });
+  for (const a of [agentR, agentN]) await db.appAgent.create({ data: { appId: app.id, agentId: a.id } as never });
+  await db.appMember.create({ data: { appId: app.id, userId: ana.id, role: 'owner' } });
+  keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k' } })).id;
+  await db.$executeRawUnsafe(`INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, 'grant:read', $3)`, generateId(), keyId, admin.id);
+});
+
+describe('who signs a memory.read grant on an Agent\'s system memory', () => {
+  it('the Agent\'s managers in their own right do; a platform role alone does not, in a list either', async () => {
+    const k = await knowledge();
+    for (const p of [pat, olga]) {
+      for (const a of [agentR, agentN]) {
+        expect(await sign(p, 'memory.read', { memory: a.systemMemoryId })).toBe('FORBIDDEN');
+        expect(await sign(p, 'memory.read', { memory: [k.id, a.systemMemoryId] })).toBe('FORBIDDEN');
+      }
+    }
+    expect(await sign(ana, 'memory.read', { memory: agentN.systemMemoryId })).toBe('OK');
+    for (const p of [admin, owner]) expect(await sign(p, 'memory.read', { memory: agentR.systemMemoryId })).toBe('OK');
+  });
+
+  it('a platform admin who is made an ADMIN of the organization signs as that, for its Agent only', async () => {
+    await setRole(pat, 'ADMIN');
+    expect(await sign(pat, 'memory.read', { memory: agentR.systemMemoryId })).toBe('OK');
+    expect(await sign(pat, 'memory.read', { memory: agentN.systemMemoryId })).toBe('FORBIDDEN');
+  });
+});
+
+describe('who signs a bootprompt.source.edit grant', () => {
+  it('on a source in an Agent\'s own system memory: the Agent\'s managers in their own right, never a platform role alone', async () => {
+    const [ofR, ofN] = [await node(agentR.systemMemoryId, 'boot:source'), await node(agentN.systemMemoryId, 'boot:source')];
+    for (const p of [pat, olga]) {
+      for (const s of [ofR, ofN]) expect(await sign(p, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('FORBIDDEN');
+    }
+    for (const p of [admin, owner]) expect(await sign(p, 'bootprompt.source.edit', { sourceNode: ofR.id })).toBe('OK');
+    expect(await sign(ana, 'bootprompt.source.edit', { sourceNode: ofN.id })).toBe('OK'); // manages N, and the App as its owner member
+    await setRole(pat, 'ADMIN');
+    expect(await sign(pat, 'bootprompt.source.edit', { sourceNode: ofR.id })).toBe('OK');
+  });
+
+  it('a deleted source node is judged like a live one', async () => {
+    const s = await node(agentR.systemMemoryId, 'boot:source');
+    await db.node.update({ where: { id: s.id }, data: { deletedAt: new Date() } });
+    expect(await sign(pat, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('FORBIDDEN');
+    expect(await sign(admin, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('OK');
+  });
+
+  it('on a source in the App\'s install memory nothing changes: whoever manages the App', async () => {
+    const install = await db.memory.create({ data: {
+      id: generateId(), class: 'system', name: 'install', urn: `${acme.urn}:install`, organizationId: acme.id, appId: app.id,
+      installOfAgentId: agentR.id, isInstallMemory: true,
+    } as never });
+    const s = await node(install.id, 'boot:source');
+    for (const p of [pat, admin, ana]) expect(await sign(p, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('OK');
+    expect(await sign(await person('stranger'), 'bootprompt.source.edit', { sourceNode: s.id })).toBe('FORBIDDEN');
+  });
+});
+
+describe('a memory.read grant on an Agent\'s system memory reads while its signer could sign it', () => {
+  const cases = () => [['R, by an ADMIN', admin, agentR], ['R, by an OWNER', owner, agentR], ['N, by its owner', ana, agentN]] as const;
+
+  it('reads while the signer manages the Agent', async () => {
+    for (const [name, signer, agent] of cases()) {
+      await readGrant(signer, { memory: agent.systemMemoryId });
+      expect(await reads(agent.systemMemoryId), name).toBe(true);
+    }
+  });
+
+  it('a signer with the platform role alone: nothing, and nothing after the account is closed or its link is gone', async () => {
+    for (const [name, agent] of [['R', agentR], ['N', agentN]] as const) {
+      const signer = await person('platform', ['ADMIN']);
+      const id = await readGrant(signer, { memory: agent.systemMemoryId });
+      expect(await reads(agent.systemMemoryId), `${name}, live`).toBe(false);
+      await db.user.update({ where: { id: signer.id }, data: { deletedAt: new Date() } });
+      expect(await reads(agent.systemMemoryId), `${name}, closed`).toBe(false);
+      await db.$executeRaw`UPDATE grants SET issuer_user_id = NULL WHERE id = ${id}`;
+      expect(await reads(agent.systemMemoryId), `${name}, no link`).toBe(false);
+    }
+  });
+
+  it('the account deletion itself ends the read; the grant row stays, active and without its link', async () => {
+    const id = await readGrant(admin, { memory: agentR.systemMemoryId });
+    expect(await reads(agentR.systemMemoryId)).toBe(true);
+    await deleteUserAccount(db as never, { targetUserId: admin.id, actorUserId: admin.id } as never);
+    expect(await reads(agentR.systemMemoryId)).toBe(false);
+    expect(await db.grant.findUniqueOrThrow({ where: { id }, select: { issuerUserId: true, revokedAt: true } })).toEqual({ issuerUserId: null, revokedAt: null });
+  });
+
+  it('a signer who is no longer an ADMIN: nothing, and again once they are', async () => {
+    await readGrant(admin, { memory: agentR.systemMemoryId });
+    await setRole(admin, 'READER');
+    expect(await reads(agentR.systemMemoryId)).toBe(false);
+    await setRole(admin, 'ADMIN');
+    expect(await reads(agentR.systemMemoryId)).toBe(true);
+  });
+
+  it('a branch grant is judged alike', async () => {
+    const branches = async () => [...(await grantReadReachDetailFor(db, run())).branches.keys()];
+    await readGrant(admin, { memory: agentR.systemMemoryId, branch: 'docs' });
+    expect(await branches()).toEqual([agentR.systemMemoryId]);
+    await db.user.update({ where: { id: admin.id }, data: { deletedAt: new Date() } });
+    expect(await branches()).toEqual([]);
+  });
+
+  it('another live manager\'s grant on the same memory still reads', async () => {
+    await readGrant(admin, { memory: agentR.systemMemoryId });
+    await readGrant(owner, { memory: agentR.systemMemoryId });
+    await db.user.update({ where: { id: admin.id }, data: { deletedAt: new Date() } });
+    expect(await reads(agentR.systemMemoryId)).toBe(true);
+  });
+
+  it('every other memory keeps the rule of cor:acl:140:08: one grant naming both kinds keeps the knowledge memory', async () => {
+    const k = await knowledge();
+    const id = await readGrant(admin, { memory: [agentR.systemMemoryId, k.id] });
+    expect([await reads(agentR.systemMemoryId), await reads(k.id)]).toEqual([true, true]);
+    await db.user.update({ where: { id: admin.id }, data: { deletedAt: new Date() } });
+    expect([await reads(agentR.systemMemoryId), await reads(k.id)]).toEqual([false, true]);
+    await db.$executeRaw`UPDATE grants SET issuer_user_id = NULL WHERE id = ${id}`;
+    expect([await reads(agentR.systemMemoryId), await reads(k.id)]).toEqual([false, true]);
+  });
+});
