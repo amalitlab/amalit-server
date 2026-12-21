@@ -8,6 +8,7 @@ import { applyTeamReadStatementBudget } from '../../agentTasks/teamReadBudget.js
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
 import type { RunToolDef } from '../../../../platform/lib/runner/tools/types.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 
 /** #5666: the most rows of EACH kind (roster rows, tasks) one page may carry; the `limit` input may lower it, never raise it. */
 const MAX_ROWS_PER_KIND = 100;
@@ -139,7 +140,7 @@ export const amalitTeamSnapshot: RunToolDef = {
           rosterOffset: p.rosterOffset + rosterPage.length,
           taskAfter: tasks.at(-1)?.id ?? p.taskAfter };
         const incompleteReason = hasMore ? 'page_limit' : null;
-        return { app: { id: app.id, urn: `hrn:app:${app.urn}`, name: envelopeName(app.name) }, since: p.since, until: p.until, acquiredAt,
+        return { app: { id: app.id, urn: `${urnPrefix('app')}${app.urn}`, name: envelopeName(app.name) }, since: p.since, until: p.until, acquiredAt,
           roster: rosterPage, tasks, hasMore, cursor: hasMore ? Buffer.from(JSON.stringify(cursor)).toString('base64url') : null,
           complete: incompleteReason === null, incompleteReason };
       };
