@@ -1,5 +1,5 @@
 /**
- * #7824 — GraphQL `createNode` over a tombstone judges write access again after the tombstone's row lock.
+ * #7824 — GraphQL `createNode` over a tombstone, and an upsert over a live node, judge write access again after the row lock.
  *
  * The write waits on the tombstone row (another connection holds it `FOR UPDATE`). The caller's org membership is
  * revoked during that wait; once the row is released the write must be refused and the row left unchanged. Before the
@@ -12,6 +12,8 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
+import { writeNodeCore } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
 
 let orgId: string;
 let userId: string;
@@ -55,13 +57,16 @@ const outcome = (p: Promise<unknown>) => p.then(
   (e) => `ERR:${(e as { extensions?: { code?: string } })?.extensions?.code ?? ''}:${String((e as Error)?.message).slice(0, 160)}`,
 );
 
-async function createOverTombstone(loc: string, revoke: boolean) {
+async function writeOverExisting(loc: string, revoke: boolean, kind: 'tombstone' | 'live') {
   const t = await db.node.create({
-    data: { id: generateId(), memoryId, loc, name: loc, content: 'old', nodeType: 'note', deletedAt: new Date() } as never,
+    data: { id: generateId(), memoryId, loc, name: loc, content: 'old', nodeType: 'note', ...(kind === 'tombstone' ? { deletedAt: new Date() } : {}) } as never,
   });
   const h = holdNodeRows([t.id]);
   await h.ready;
-  const writer = outcome(resolvers.Mutation.createNode({}, { input: { memoryRef: memoryId, loc, name: loc, content: 'late' } as never }, gqlCtx()));
+  // A live node is only reached by an upsert (createNode refuses it), which server-internal callers use directly.
+  const writer = outcome(kind === 'tombstone'
+    ? resolvers.Mutation.createNode({}, { input: { memoryRef: memoryId, loc, name: loc, content: 'late' } as never }, gqlCtx())
+    : writeNodeCore({ memoryId, loc, name: loc, content: 'late' } as never, gqlCtx(), 'upsert', { ownerLimit: 'refuse', sizeCeiling: 'check', authoring: attestedAuthoring(gqlCtx(), undefined) } as never));
   try {
     expect(await waitingOnHolder(h.self.pid)).toBe(true);
     if (revoke) await db.orgMember.updateMany({ where: { organizationId: orgId, userId }, data: { deletedAt: new Date() } });
@@ -84,15 +89,15 @@ beforeEach(async () => {
   })).id;
 });
 
-describe('GraphQL createNode over a tombstone: access revoked during the row wait (#7824)', () => {
-  it('refuses the write and leaves the tombstone unchanged', async () => {
-    const { answer, row } = await createOverTombstone('tomb', true);
+describe('a node write that waits on an existing row: access revoked during the wait (#7824)', () => {
+  it.each(['tombstone', 'live'] as const)('createNode / upsert over a %s: refuses the write and leaves the row unchanged', async (kind) => {
+    const { answer, row } = await writeOverExisting(`r-${kind}`, true, kind);
     expect(answer).toMatch(/^ERR:/);
-    expect(row).toMatchObject({ content: 'old', deletedAt: expect.any(Date) });
+    expect(row).toMatchObject({ content: 'old', deletedAt: kind === 'tombstone' ? expect.any(Date) : null });
   });
 
-  it('control: a writer who keeps access revives the tombstone after the wait', async () => {
-    const { answer, row } = await createOverTombstone('tomb2', false);
+  it.each(['tombstone', 'live'] as const)('control, %s: a writer who keeps access commits after the wait', async (kind) => {
+    const { answer, row } = await writeOverExisting(`k-${kind}`, false, kind);
     expect(answer).toBe('ok');
     expect(row).toMatchObject({ content: 'late', deletedAt: null });
   });
