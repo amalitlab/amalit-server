@@ -63,6 +63,10 @@ beforeEach(async () => {
   const legacyB = await space('legacy-b');
   await db.agentMemoryItem.create({ data: { agentId: B, memoryId: legacyB.id } });
   await add('legacy-b', legacyB, B);
+  // a legacy-linked home whose chat is recorded to ANOTHER Agent: the recorded Agent (B) answers, not the link (A).
+  const legacyRecorded = await space('legacy-recorded');
+  await db.agentMemoryItem.create({ data: { agentId: A, memoryId: legacyRecorded.id } });
+  await add('legacy-recorded', legacyRecorded, B, B);
   // a soft-deleted link does not count: only A's live link decides.
   const legacyDeleted = await space('legacy-deleted');
   await db.agentMemoryItem.create({ data: { agentId: A, memoryId: legacyDeleted.id, deletedAt: new Date() } });
@@ -106,7 +110,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(await listed(A)).toEqual(byAgent(A));
     expect(await listed(B)).toEqual(byAgent(B));
     expect(byAgent(A)).toEqual(['chats:home-without-app', 'chats:legacy-both']);
-    expect(byAgent(B)).toEqual(['chats:legacy-b', 'chats:legacy-deleted', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared']);
+    expect(byAgent(B)).toEqual(['chats:legacy-b', 'chats:legacy-deleted', 'chats:legacy-recorded', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared']);
   });
 
   it('myChatsPage items, total and a count-only page share the same where', async () => {
