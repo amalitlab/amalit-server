@@ -1,0 +1,53 @@
+/**
+ * #3464 slice B (Q1, Holger's ruling A): the reads behind `App.agentInstallation(agentRef:)`.
+ *
+ * A list of Apps asks one field per App, so a read per App would be an N+1 (the repo has no DataLoader, see
+ * `costCorrectionReads.ts`). Every ask of one tick joins one batch keyed on the request's context object: one request never
+ * reads another's, and the batch is dropped when it fires. R5 (Riana, AT0.5009.8): the batch is fed only the (App, Agent) pairs
+ * the resolver has already passed through the audience and the Agent read gate, so it never reads a grant for an App the
+ * gate dropped; it reads no role (that is the resolver's, once per organization per request).
+ */
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { appInstallVerdictsForAgents, type AppInstallUnusableReason } from './appAgent.js';
+
+/** `reason: null` is a usable install; `null` is no entry: not installed here, or deleted. */
+export type AppInstallVerdict = { reason: AppInstallUnusableReason | null } | null;
+
+type Batch = { pairs: Map<string, { appId: string; agentId: string }>; result: Promise<Map<string, AppInstallUnusableReason | null>> };
+const open = new WeakMap<object, Batch>();
+const keyOf = (appId: string, agentId: string) => `${appId}:${agentId}`;
+
+export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string, agentId: string): Promise<AppInstallVerdict> {
+  let batch = open.get(key);
+  if (!batch) {
+    const pairs = new Map<string, { appId: string; agentId: string }>();
+    const created: Batch = {
+      pairs,
+      result: Promise.resolve().then(async () => {
+        open.delete(key);
+        const asked = [...pairs.values()];
+        const verdicts = await appInstallVerdictsForAgents(
+          db, [...new Set(asked.map((p) => p.agentId))], [...new Set(asked.map((p) => p.appId))],
+        );
+        const out = new Map<string, AppInstallUnusableReason | null>();
+        for (const { appId: a, agentId: g } of asked) {
+          const verdict = verdicts.get(g)?.get(a);
+          if (verdict !== undefined) out.set(keyOf(a, g), verdict);
+        }
+        return out;
+      }),
+    };
+    open.set(key, created);
+    batch = created;
+  }
+  batch.pairs.set(keyOf(appId, agentId), { appId, agentId });
+  return batch.result.then((m) => (m.has(keyOf(appId, agentId)) ? { reason: m.get(keyOf(appId, agentId))! } : null));
+}
+
+/** The fine reasons are told only to a caller allowed to act on them; everyone else in the install-list audience reads this one. */
+export const COARSE_REASON = 'LICENSE_UNAVAILABLE' as const;
+
+/** What a caller who may not read the fine reason is told: an App fact stays, every licence cause is one value. */
+export function coarsen(reason: AppInstallUnusableReason): AppInstallUnusableReason | typeof COARSE_REASON {
+  return reason === 'APP_UNINSTALLED' ? reason : COARSE_REASON;
+}

@@ -669,7 +669,14 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `hrn:user:` URN; an email is refused `URN_NOT_QUALIFIED`. `startImpersonation` judges the caller before it looks the
 // target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.114.0';
+// 0.115.0 — ADDITIVE (GraphQL) (#3464 slice B, Holger's ruling A on Q1): `App.agentInstallation(agentRef: ID!): AgentInstallationStatus`,
+// `{ usable, reason }`, with the enum `AgentInstallationUnusableReason` (APP_UNINSTALLED, LICENSE_UNAVAILABLE, OWNER_NOT_ELIGIBLE,
+// LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE). `Agent.apps` and `apps(filter)` are unchanged and keep
+// listing installs that are not usable; this says why a listed install is not. Null for every refusal alike (outside the install-list
+// audience, an unknown or unreadable Agent, an Agent not installed in the App, a deleted organization's App). The fine reasons go to an
+// organization ADMIN, or for a user-owned App its owner or a current owner-role member; every other caller reads LICENSE_UNAVAILABLE.
+// No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.115.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
