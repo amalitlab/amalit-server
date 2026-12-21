@@ -68,6 +68,18 @@ beforeEach(async () => {
   await db.agentMemoryItem.create({ data: { agentId: A, memoryId: legacyDeleted.id, deletedAt: new Date() } });
   await db.agentMemoryItem.create({ data: { agentId: B, memoryId: legacyDeleted.id } });
   await add('legacy-deleted', legacyDeleted, B);
+  // a second App keeps the one-pointer-per-(App, Agent) rule out of the way.
+  const app2 = (await db.app.create({ data: { name: 'App2', urn: `${org.urn}:app2`, organizationId: orgId } })).id;
+  await db.appMember.create({ data: { appId: app2, userId: member, role: 'member' } });
+  // a recorded Agent that is soft-deleted still owns the chat (the turn answers nobody), so the pointer's Agent B does not list it.
+  const gone = await M.createAgent({}, { orgRef: orgId, name: 'Gone', visibility: 'ORGANIZATION' }, ctx(member));
+  await db.agent.update({ where: { id: gone.id }, data: { deletedAt: new Date() } });
+  await add('recorded-deleted', await space('recorded-deleted', { appId: app2, sharedMemoryOfAgentId: B }), null, gone.id);
+  // a named home (the caller's own personal memory, no pointer) is chosen by its legacy link like any other home.
+  const named = await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464c-named-${tag()}`, name: 'n', class: 'private', userId: member } });
+  await db.agentMemoryItem.create({ data: { agentId: B, memoryId: named.id } });
+  await add('named-legacy', named, B);
+  // (A shared pointer and a personal pointer cannot share a home: chk_memory_shared_agent_scope keeps a shared pointer to App-class rows.)
   // no Agent at all: nobody answers it, so no list has it.
   await add('no-agent', await space('no-agent'), null);
   // personal pointer (the caller's own per-Agent memory), with no App.
@@ -91,7 +103,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(await listed(A)).toEqual(byAgent(A));
     expect(await listed(B)).toEqual(byAgent(B));
     expect(byAgent(A)).toEqual(['chats:home-without-app', 'chats:legacy-both']);
-    expect(byAgent(B)).toEqual(['chats:legacy-b', 'chats:legacy-deleted', 'chats:personal', 'chats:recorded', 'chats:shared']);
+    expect(byAgent(B)).toEqual(['chats:legacy-b', 'chats:legacy-deleted', 'chats:named-legacy', 'chats:personal', 'chats:recorded', 'chats:shared']);
   });
 
   it('myChatsPage items, total and a count-only page share the same where', async () => {

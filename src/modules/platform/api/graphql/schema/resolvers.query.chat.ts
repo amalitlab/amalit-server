@@ -165,13 +165,12 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
       chatChosenByAgentWhere(resolvedAgentId, legacyMemoryIds),
       // A separate operand: `excludeTeamChat` carries its own `AND`, which a spread would overwrite.
       excludeTeamChat,
+      excludeChannelRoots,
     ],
     loc: { startsWith: 'chats:' },
     NOT: { loc: { contains: ':messages' } },
     deletedAt: null,
-    // #1196: and every Channel root, whatever its address — the loc rule
-    // above only ever knew about `chats:team`.
-    ...excludeChannelRoots,
+    // #1196: every Channel root, whatever its address, is the last AND operand above (the loc rule only knew `chats:team`).
   };
 }
 
