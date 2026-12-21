@@ -1,7 +1,7 @@
 /**
  * #1880 (S1): the worker session credential. Issued at the hand bind and answered once, stored hashed, revoked with its
  * session, and live only while the hold it was issued under, the holder's standing in the App and the login it
- * descends from stand (QMH); still live after a login only expires. Accepted nowhere: presenting it authenticates nothing.
+ * descends from stand (QMH); still live after a login only expires. Accepted only where the switch is on (S3), so not here.
  * The gate's red-first list: https://github.com/amalitlab/hadron-server/issues/1880#issuecomment-7738506093
  */
 import { readFileSync } from 'fs';
@@ -107,7 +107,7 @@ describe('#1880 S1: issued at the hand bind, returned once, stored hashed', () =
     expect(bindLineageOf({ ...person, userId: undefined })).toBeNull();
   });
 
-  it('is accepted nowhere: presenting it as a bearer authenticates nothing', async () => {
+  it('is accepted nowhere while the switch is off: presenting it as a bearer authenticates nothing', async () => {
     const { raw } = await bind();
     const auth = await resolveAuthContext({ headers: { authorization: `Bearer ${raw}` } } as unknown as Request, db);
     expect(auth.userId).toBeUndefined();
@@ -378,10 +378,13 @@ describe('#1880 S1: the table is written once', () => {
     })).rejects.toThrow(/chk_worker_session_credential_shape/);
   });
 
-  it('ships the migration with the invariants file verbatim', () => {
-    const invariants = readFileSync(new URL('../../../../prisma/worker-session-credential-invariants.sql', import.meta.url), 'utf8');
-    const migration = readFileSync(
-      new URL('../../../../prisma/migrations/20261215150000_worker_session_credentials/migration.sql', import.meta.url), 'utf8');
-    expect(migration).toContain(invariants);
+  it('ships the invariants file verbatim, in the two migrations that carry it', () => {
+    const read = (path: string) => readFileSync(new URL(`../../../../prisma/${path}`, import.meta.url), 'utf8');
+    const [head, rest] = read('worker-session-credential-invariants.sql').split('-- S3 end\n\n');
+    const switchOn = head.split('-- S3 begin\n')[1];
+    expect(switchOn).toContain('chk_worker_session_credential_shape');
+    expect(rest).toContain('worker_session_credential_immutable');
+    expect(read('migrations/20261221100000_worker_session_credential_switch_on/migration.sql')).toContain(switchOn);
+    expect(read('migrations/20261215150000_worker_session_credentials/migration.sql')).toContain(rest);
   });
 });

@@ -1,0 +1,228 @@
+/**
+ * #1880 (S3): a worker session's credential at the token step, over the real HTTP server, on GraphQL and on MCP in both
+ * serving modes. One holder has two workers of the SAME role in one App, so nothing but the credential tells them apart
+ * (QMC), and is a platform ADMIN, so a role that leaks back shows (QMD).
+ */
+import { createServer as createHttpServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
+import { liveCaller } from '../../modules/auth/lib/auth/liveCaller.js';
+import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+import { provideAuthNeeds } from '../hooks.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+
+const M = resolvers.Mutation as any;
+const S = (resolvers as any).Session;
+const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
+const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP_SERVING_MODE };
+
+let server: Server, baseUrl: string;
+let holder: string, key: string, orgId: string, appId: string;
+let a: { sessionId: string; workerId: string; raw: string };
+let b: { sessionId: string; workerId: string; raw: string };
+
+beforeAll(async () => {
+  server = createHttpServer(await createServerOnCleanDb());
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => closeServerIfStarted(server));
+afterEach(() => {
+  for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  provideAuthNeeds();
+});
+
+async function bind(name: string, agentId: string) {
+  const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name, slug: name.toLowerCase(), role: 'engineer' } })).id;
+  const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
+  return { sessionId: session.id as string, workerId, raw: S.credential(session) as string };
+}
+
+beforeEach(async () => {
+  process.env[SWITCH] = 'true';
+  await cleanDb(db);
+  const s = generateId().slice(-8);
+  holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER', 'ADMIN'] } })).id;
+  orgId = (await db.organization.create({ data: { name: 'wca', urn: `wca-${s}.test` } })).id;
+  await db.orgMember.create({ data: { organizationId: orgId, userId: holder, role: 'ADMIN' } });
+  appId = (await db.app.create({ data: { organizationId: orgId, name: 'Team', urn: `wca-${s}.test:team` } })).id;
+  await db.appMember.create({ data: { appId, userId: holder, role: 'owner' } });
+  const agent = await db.agent.create({ data: { organizationId: orgId, name: 'Engineer', urn: `hrn:agent:wca:${s}` } });
+  await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
+  await db.appAgent.create({ data: { appId, agentId: agent.id } });
+  key = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
+  // The switch-on is recorded before either worker binds, as a server's start does.
+  const { recordCredentialSwitchOn } = await import('../../modules/platform/lib/workerSessionCredential.js');
+  await recordCredentialSwitchOn(db);
+  a = await bind('Ann', agent.id);
+  b = await bind('Ben', agent.id);
+});
+
+const http = async (path: string, token: string, body: unknown, headers: Record<string, string> = {}, method = 'POST') => {
+  const res = await fetch(baseUrl + path, {
+    method, body: method === 'GET' ? undefined : JSON.stringify(body),
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}`, ...headers },
+  });
+  const text = await res.text();
+  const data = text.split('\n').filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).filter(Boolean);
+  let json: any = null;
+  try { json = JSON.parse(data.length ? data[data.length - 1] : text); } catch { /* not JSON */ }
+  return { status: res.status, headers: res.headers, json, text };
+};
+const gql = (token: string, query: string, variables: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
+  http('/graphql', token, { query, variables }, headers);
+const codeOf = (r: { json: any }) => r.json?.errors?.[0]?.extensions?.code;
+const STATUS = '{ authenticationStatus }';
+
+/** One tool call in each serving mode, on a connection opened with `token`. */
+async function tool(mode: 'sessionless' | 'sessionful', token: string, name: string, args: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
+  const call = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } };
+  if (mode === 'sessionless') { process.env.MCP_SERVING_MODE = 'sessionless'; return http('/mcp', token, call, headers); }
+  delete process.env.MCP_SERVING_MODE;
+  return http('/mcp', token, call, { ...headers, 'mcp-session-id': await open(token) });
+}
+async function open(token: string): Promise<string> {
+  const r = await http('/mcp', token, { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } });
+  expect(r.status).toBe(200);
+  return r.headers.get('mcp-session-id')!;
+}
+const said = (r: { json: any }): string => r.json?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? '';
+
+describe('#1880 S3: who the credential is', () => {
+  it('is its worker, for its holder, with no platform role and no header', async () => {
+    expect((await gql(a.raw, STATUS)).json.data.authenticationStatus).toBe('AUTHENTICATED');
+    const own = await gql(a.raw, 'mutation($id: ID!) { updateSession(id: $id, branch: "x") { id } }', { id: a.sessionId });
+    expect(own.json.data?.updateSession).toEqual({ id: a.sessionId });
+    // The holder is a platform ADMIN; the worker is not.
+    expect((await http('/reload', a.raw, {})).status).toBe(403);
+  });
+
+  it('gets no platform role back where the user row is read again', async () => {
+    const ctx = { db, userId: holder, roles: [], workerCredential: { id: 'c', sessionId: a.sessionId, workerId: a.workerId } } as unknown as Context;
+    expect((await liveCaller(ctx))!.roles).toEqual([]);
+    let inside: unknown;
+    await withAuthorizedTx(ctx, [{ kind: 'user', id: holder }], async (txCtx) => { inside = txCtx.roles; }, async () => {});
+    expect(inside).toEqual([]);
+  });
+
+  it('is refused, with the same answer as a made-up one, when it is unknown, ended or not accepted here', async () => {
+    const answers = [`hdr_wsc_${'0'.repeat(64)}`, 'hdr_wsc_a.b.c'];
+    await db.session.update({ where: { id: a.sessionId }, data: { endedAt: new Date() } });
+    answers.push(a.raw);
+    for (const raw of answers) expect((await gql(raw, STATUS)).json.data.authenticationStatus, raw.slice(0, 12)).toBe('REFUSED');
+    process.env[SWITCH] = 'TRUE';
+    expect((await gql(b.raw, STATUS)).json.data.authenticationStatus).toBe('REFUSED');
+    process.env[SWITCH] = 'true';
+    expect((await gql(b.raw, STATUS)).json.data.authenticationStatus).toBe('AUTHENTICATED');
+  });
+
+  it('is not called bad when the store cannot answer', async () => {
+    authNeeds.provide('checkWorkerSessionCredential', 'platform', async () => { throw Object.assign(new Error('pool'), { code: 'P2024' }); });
+    const r = await gql(a.raw, STATUS);
+    expect(r.json.data?.authenticationStatus).toBeUndefined();
+    expect(codeOf(r)).toBe('AUTH_STORE_BUSY');
+  });
+});
+
+describe('#1880 S3: never another session (QMC)', () => {
+  it('GraphQL refuses another session in the header and in an argument; naming its own changes nothing', async () => {
+    const other = await gql(a.raw, STATUS, {}, { 'x-hadron-session': b.sessionId });
+    expect([other.status, codeOf(other)]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
+    expect((await gql(a.raw, STATUS, {}, { 'x-hadron-session': a.sessionId })).json.data.authenticationStatus).toBe('AUTHENTICATED');
+
+    const end = 'mutation($id: ID!) { endSession(id: $id) { id } }';
+    for (const [query, variables] of [
+      [end, { id: b.sessionId }],
+      [`mutation { x: endSession(id: "${b.sessionId}") { id } }`, {}],
+      [`mutation { ...F } fragment F on Mutation { updateSession(id: "${b.sessionId}", branch: "x") { id } }`, {}],
+    ] as const) expect(codeOf(await gql(a.raw, query, variables)), query).toBe('WORKER_CREDENTIAL_OTHER_SESSION');
+    expect((await db.session.findUniqueOrThrow({ where: { id: b.sessionId } })).endedAt).toBeNull();
+    // The person's own token still ends either.
+    expect((await gql(key, end, { id: b.sessionId })).json.data.endSession).toEqual({ id: b.sessionId });
+  });
+
+  it('the REST route answers the same refusals', async () => {
+    const other = await http(`/sessions/${a.sessionId}/outcome`, a.raw, { outcome: 1 }, { 'x-hadron-session': b.sessionId });
+    expect([other.status, other.json.code]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
+    expect((await http(`/sessions/${b.sessionId}/outcome`, a.raw, { outcome: 1 })).status).toBe(403);
+    expect((await http(`/sessions/${a.sessionId}/outcome`, a.raw, { outcome: 1 })).status).toBeLessThan(300);
+  });
+
+  for (const mode of ['sessionless', 'sessionful'] as const) {
+    it(`MCP (${mode}) refuses another session in the header and in an argument, and acts as its own worker`, async () => {
+      const whoami = await tool(mode, a.raw, 'hadron_whoami');
+      expect(said(whoami)).toContain('Ann');
+      expect(said(await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': a.sessionId }))).toContain('Ann');
+      expect((await tool(mode, a.raw, 'hadron_whoami', {}, { 'x-hadron-session': b.sessionId })).status).toBe(403);
+      const ended = await tool(mode, a.raw, 'hadron_end_session', { id: b.sessionId });
+      expect(said(ended)).toContain('[worker_credential_other_session]');
+      const named = await tool(mode, a.raw, 'hadron_create_node', { session: b.sessionId });
+      expect(named.status === 403 || /worker_credential_other_session|Input validation/.test(said(named) + named.text)).toBe(true);
+      expect((await db.session.findUniqueOrThrow({ where: { id: b.sessionId } })).endedAt).toBeNull();
+    });
+  }
+
+  it('an MCP connection belongs to the one credential that opened it, in both directions', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const list = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+    const [byA, byPerson] = [await open(a.raw), await open(key)];
+    for (const [id, token] of [[byA, key], [byA, b.raw], [byPerson, a.raw]] as const) {
+      expect((await http('/mcp', token, list, { 'mcp-session-id': id })).status).toBe(404);
+    }
+    expect((await http('/mcp', a.raw, list, { 'mcp-session-id': byA })).status).toBe(200);
+    // An open connection ends with its session.
+    await db.session.update({ where: { id: a.sessionId }, data: { endedAt: new Date() } });
+    expect((await http('/mcp', a.raw, list, { 'mcp-session-id': byA })).status).toBe(401);
+  });
+});
+
+describe('#1880 S3: only what a worker may do (deny by default)', () => {
+  it('GraphQL refuses a person\'s acts whole, before any of the operation runs', async () => {
+    for (const query of [
+      'mutation { createUserApiKey(label: "x") { __typename } }',
+      `mutation { updateSession(id: "${a.sessionId}", branch: "ran") { id } createUserApiKey(label: "x") { __typename } }`,
+      `mutation { startSession(input: { id: "${generateId()}" }) { id } }`,
+      `mutation { createResumeClaim(sessionId: "${a.sessionId}") { __typename } }`,
+      `mutation { endSession(id: "${a.sessionId}", resumeClaim: true) { id } }`,
+      `mutation { createTeamChatMessage(appRef: "${appId}", body: "as the person") { __typename } }`,
+      '{ myUserApiKeys { __typename } }',
+    ]) expect(codeOf(await gql(a.raw, query)), query).toBe('FORBIDDEN');
+    expect(await db.userApiKey.count()).toBe(1);
+    expect(await db.session.findUniqueOrThrow({ where: { id: a.sessionId } })).toMatchObject({ branch: null, endedAt: null });
+  });
+
+  it('MCP refuses an unlisted tool and a post as the person', async () => {
+    for (const mode of ['sessionless', 'sessionful'] as const) {
+      expect(said(await tool(mode, a.raw, 'hadron_set_active_app', { app: appId })), mode).toContain('[worker_credential_surface]');
+      expect(said(await tool(mode, a.raw, 'hadron_team_chat_post', { app: appId, body: 'hi', asMe: true })), mode).toContain('[worker_credential_surface]');
+    }
+  });
+
+  it('an instructed act stays open with its claim, and closed without one and to a session a host launched (ruling 0096)', async () => {
+    const mk = () => db.appKey.create({ data: { appId, keyHash: generateId(), keyPreview: 'abcd' } });
+    const revoke = 'mutation($id: ID!, $i: ActInstructionInput) { revokeAppKey(id: $id, instruction: $i) { __typename } }';
+    const claim = { kind: 'LIVE_CHAT', ref: 'chat-1' };
+    const revoked = async (id: string) => (await db.appKey.findUniqueOrThrow({ where: { id } })).revokedAt !== null;
+    const [one, two] = [await mk(), await mk()];
+    await gql(a.raw, revoke, { id: one.id });
+    expect(await revoked(one.id)).toBe(false);
+    expect((await gql(a.raw, revoke, { id: one.id, i: claim })).json.errors).toBeUndefined();
+    expect(await revoked(one.id)).toBe(true);
+    await db.session.update({ where: { id: a.sessionId }, data: { launchOperationId: generateId() } });
+    await gql(a.raw, revoke, { id: two.id, i: claim });
+    expect(await revoked(two.id)).toBe(false);
+  });
+
+  it('the person\'s own token is judged as before', async () => {
+    expect((await gql(key, 'mutation { createUserApiKey(label: "x") { __typename } }')).json.errors).toBeUndefined();
+    expect((await gql(key, '{ myUserApiKeys { __typename } }', {}, { 'x-hadron-session': a.sessionId })).json.errors).toBeUndefined();
+  });
+});
