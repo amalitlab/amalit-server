@@ -130,6 +130,9 @@ describe('who signs a bootprompt.source.edit grant', () => {
     const s = await node(install.id, 'boot:source');
     for (const p of [pat, admin, ana]) expect(await sign(p, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('OK');
     expect(await sign(await person('stranger'), 'bootprompt.source.edit', { sourceNode: s.id })).toBe('FORBIDDEN');
+    // Nor in a memory of another class: Ana manages the App, not this memory.
+    const other = await node((await knowledge()).id, 'boot:source');
+    expect(await sign(ana, 'bootprompt.source.edit', { sourceNode: other.id })).toBe('OK');
   });
 });
 
