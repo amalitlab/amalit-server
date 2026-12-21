@@ -79,8 +79,9 @@ beforeEach(async () => {
   await db.agentOrgGrant.create({ data: { orgId: importerOnly.id, agentId: other.id, activatedAt: new Date() } }); // the importer's, not the Agent's
   await mkApp('unlicensedDerived', importerOnly.id, other.id);
   await mkApp('uninstalled', home.id, agent.id, { uninstalledAt: new Date() });
-  // A derived install in the Agent's OWN organization (the App holds the importer `other`, also home's): main counts it usable
-  // whatever the organization's grant to itself says, and here that grant is revoked (Gabriel, blind P2 at 3503f3c1).
+  // A derived install in the Agent's OWN organization (the App holds the importer `other`, also home's) under that organization's
+  // own REVOKED grant: main does not count it (loadAppInstallationPage admits a derived install only under an active grant, or none
+  // at all in the Agent's own organization), and neither does the reason (Gabriel's blind P2 at 3503f3c1 asked; answered with this).
   await mkApp('sameOrgDerived', home.id, other.id);
   await mkApp('deletedOrg', gone.id, agent.id);
   await db.agentImport.create({
@@ -93,7 +94,7 @@ describe('the reason, one definition of usable (R3)', () => {
   it.each([
     ['usableRow', null],
     ['usableDerived', null],
-    ['sameOrgDerived', null], // the Agent's own organization needs no grant, even derived and with its own grant revoked (as on main)
+    ['sameOrgDerived', 'LICENSE_REVOKED'], // as on main: a derived install is judged by the grant that exists, even in the Agent's own organization
     ['revokedRow', 'LICENSE_REVOKED'],
     ['unlicensedRow', 'LICENSE_MISSING'],
     ['unlicensedDerived', 'LICENSE_MISSING'], // the importer's active grant licenses nothing for this App
@@ -223,8 +224,9 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     expect(unanswered).toEqual(['deletedOrg']);
     const usable = answers.filter((s) => s !== null && s.usable).length;
     expect(usable).toBe(await Agent.appCount(agent, {}, viewer));
-    // Independent of the field: main's count for this fixture is the row, the licensed derived and the same-organization derived install.
-    expect(usable).toBe(3);
+    // Independent of the field: main's count for this fixture is the row and the licensed derived install; the same-organization
+    // derived install under a revoked grant is not counted there either (usableAppCount3464 pins that on main).
+    expect(usable).toBe(2);
     expect(listed.length).toBeGreaterThan(usable);
     expect(answers.filter((s) => s !== null && !s.usable).every((s) => s.reason !== null)).toBe(true);
   });
