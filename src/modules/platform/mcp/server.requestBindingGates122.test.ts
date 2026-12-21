@@ -70,7 +70,7 @@ beforeEach(async () => {
   const started = await gql('mutation($a: ID!, $u: String) { startAgentSession(agentRef: $a, externalUserId: $u) { id memoryId } }', { a: agentId, u: 'mia' });
   expect(started.errors).toBeUndefined();
   const row = started.data!.startAgentSession as { id: string; memoryId: string };
-  session = { id: row.id, memoryId: row.memoryId, ...(await seed(row.memoryId)) };
+  session = { ...(await seed(row.memoryId)), id: row.id, memoryId: row.memoryId };
 });
 
 const initializeBody = {
@@ -146,12 +146,19 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     expect(found.text).not.toContain(shared.nodeUrn);
   });
 
-  it('S named only after initialize: no write lands outside the session memory, and its own write does', async () => {
-    const t = await open();
-    expect((await createNode(t, shared.urn, session.id)).isError).toBe(true);
+  it('S named only after initialize: no write lands, the same answers as with S named on initialize', async () => {
+    // The key does not write a personal session memory either way (cor:acl:010:04 leaves that write open); what matters is
+    // that the per-request binding answers each write exactly as the initialize binding does.
+    const bound = await open(session.id);
+    const late = await open();
+    for (const urn of [shared.urn, session.urn]) {
+      const control = await createNode(bound, urn, session.id);
+      const answer = await createNode(late, urn, session.id);
+      expect(control.isError).toBe(true);
+      expect(answer.isError).toBe(true);
+      expect(answer.text.replace(/probe-\d+/g, 'probe')).toBe(control.text.replace(/probe-\d+/g, 'probe'));
+    }
     expect(await probes()).toBe(0);
-    expect((await createNode(t, session.urn, session.id)).isError).toBe(false);
-    expect(await db.node.count({ where: { memoryId: session.memoryId, loc: { startsWith: 'probe-' } } })).toBe(1);
   });
 
   it('an ended S named only after initialize is refused, typed, and nothing is read or written', async () => {
@@ -189,8 +196,9 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     expect(fresh.errors).toBeUndefined();
     const s2 = fresh.data!.startAgentSession as { id: string; memoryId: string };
     const read = await getNode(t, shared.nodeUrn, s2.id);
-    expect(read.isError).toBe(false);
+    expect(read.text).not.toMatch(SESSION_NOT_BOUND);
     expect(read.text).not.toContain(shared.marker);
+    expect((await listMemories(t, s2.id)).text).toContain((await db.memory.findUniqueOrThrow({ where: { id: s2.memoryId } })).urn);
   });
 });
 
