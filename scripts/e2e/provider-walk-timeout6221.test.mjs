@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const SECRET = 'hdr_user_SECRET-6221';
 const dir = mkdtempSync(join(tmpdir(), 'walk6221-'));
@@ -28,7 +29,7 @@ const readBody = (req) => new Promise((resolve) => { let b = ''; req.on('data', 
 function walk(env) {
   return new Promise((resolve) => {
     const started = Date.now();
-    const child = spawn(process.execPath, [new URL('./provider-walk.mjs', import.meta.url).pathname], {
+    const child = spawn(process.execPath, [fileURLToPath(new URL('./provider-walk.mjs', import.meta.url))], {
       env: { PATH: process.env.PATH, PROVIDER_WALK_CREDENTIALS: creds, ...env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
@@ -40,34 +41,97 @@ function walk(env) {
   });
 }
 
-test('a stub that accepts a request and never answers fails the walk within the deadline, naming the step and nothing secret', async () => {
-  const sockets = new Set();
-  const { server, base } = await listen(() => { /* accept and never respond */ });
-  server.on('connection', (s) => sockets.add(s));
-  const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: '400' });
-  assert.notEqual(r.code, 0, 'the walk exits unsuccessfully');
-  assert.equal(r.signal, null, 'it exits by itself, not by the test guard');
-  assert.ok(r.ms < 8000, `it exits within a short deadline (took ${r.ms} ms)`);
-  const text = r.out + r.err;
-  assert.match(text, /provider walk step "[a-z-]+" timed out after 400 ms/);
-  assert.doesNotMatch(text, new RegExp(SECRET), 'the bearer token is never printed');
-  assert.doesNotMatch(text, new RegExp(base.replace(/[.]/g, '\\.')), 'no URL (it can carry state and code) is printed');
-  assert.doesNotMatch(text, /127\.0\.0\.1/);
+// Distinctive values, so a message that carried any of them would show.
+const STATE = 'STATE-SECRET-6221';
+const CODE = 'CODE-SECRET-6221';
+const NONCE = 'NONCE-SECRET-6221';
+const FORM_TOKEN = 'FORMTOKEN-SECRET-6221';
+const COOKIE = 'COOKIE-SECRET-6221';
+const SECRETS = [SECRET, STATE, CODE, NONCE, FORM_TOKEN, COOKIE];
+
+/**
+ * A stub that answers every step of the first walk pass (GMAIL, failure pass first) except `stall`, which it handles by `mode`:
+ * 'silent' accepts the request and never answers; 'body' sends the headers and never ends the body.
+ */
+async function stubStalling(stall, mode) {
+  return listen(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const host = `http://${req.headers.host}`;
+    const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+    const hang = () => { if (mode === 'body') { res.writeHead(200); res.flushHeaders(); } /* else: never answer */ };
+    if (url.pathname === '/graphql') {
+      const q = JSON.parse(await readBody(req)).query;
+      if (q.includes('startConnection')) return stall === 'start-connection' ? hang() : json({ data: { startConnection: { flowId: 'flow', authorizeUrl: `${host}/auth/gmail?s=${STATE}` } } });
+      if (q.includes('connectionFlow')) return stall === 'connection-flow' ? hang() : json({ data: { connectionFlow: { status: 'FAILED', connectionId: null, failureCode: 'DENIED' } } });
+      // the list query: 'connections-before' is the first, 'connections-after' the second of a pass
+      listed += 1;
+      const name = listed % 2 === 1 ? 'connections-before' : 'connections-after';
+      return stall === name ? hang() : json({ data: { exchangeConnections: [] } });
+    }
+    if (url.pathname === '/__test/issue') { await readBody(req); return stall === 'mock-issue' ? hang() : json({ code: CODE }); }
+    if (req.method === 'GET' && url.pathname.endsWith('/callback')) return stall === 'callback' ? hang() : res.end('ok');
+    if (req.method === 'GET') {
+      if (stall === 'consent-page') return hang();
+      res.setHeader('set-cookie', `sid=${COOKIE}; Path=/`);
+      return res.end(`<input name="nonce" value="${NONCE}"><input name="token" value="${FORM_TOKEN}">`);
+    }
+    if (req.method === 'POST') {
+      await readBody(req);
+      if (stall === 'consent-post') return hang();
+      res.statusCode = 302; res.setHeader('location', `${host}/cb?state=${STATE}`); return res.end();
+    }
+    res.statusCode = 404; res.end();
+  });
+}
+let listed = 0;
+
+const STEPS = ['connections-before', 'start-connection', 'consent-page', 'consent-post', 'mock-issue', 'callback', 'connection-flow', 'connections-after'];
+for (const mode of ['silent', 'body']) {
+  for (const stall of STEPS) {
+    test(`a stub that ${mode === 'silent' ? 'never answers' : 'sends headers and never ends the body'} at "${stall}" fails the walk within the deadline, naming that step and nothing secret`, async () => {
+      listed = 0;
+      const { base } = await stubStalling(stall, mode);
+      const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: '400' });
+      const text = r.out + r.err;
+      assert.notEqual(r.code, 0, 'the walk exits unsuccessfully');
+      assert.equal(r.signal, null, 'it exits by itself, not by the test guard');
+      assert.ok(r.ms < 8000, `it exits within a short deadline (took ${r.ms} ms)`);
+      assert.match(text, new RegExp(`provider walk step "GMAIL failure ${stall}" timed out after 400 ms`), text);
+      for (const secret of SECRETS) assert.ok(!text.includes(secret), `a secret value is printed: ${secret.slice(0, 6)}`);
+      assert.doesNotMatch(text, new RegExp(base.replace(/[.]/g, '\\.')), 'no URL (it can carry state and code) is printed');
+      assert.doesNotMatch(text, /127\.0\.0\.1/);
+    });
+  }
+}
+
+test('a malformed location from the consent POST fails with a fixed message that does not echo it', async () => {
+  const { base } = await listen(async (req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const host = `http://${req.headers.host}`;
+    const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+    if (url.pathname === '/graphql') {
+      const q = JSON.parse(await readBody(req)).query;
+      return json({ data: q.includes('startConnection') ? { startConnection: { flowId: 'f', authorizeUrl: `${host}/auth/gmail?s=1` } } : { exchangeConnections: [] } });
+    }
+    if (req.method === 'GET') { res.setHeader('set-cookie', 'sid=1; Path=/'); return res.end(`<input name="nonce" value="n"><input name="token" value="t">`); }
+    await readBody(req); res.statusCode = 302; res.setHeader('location', `not a url ${STATE}`); res.end();
+  });
+  const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: '5000' });
+  assert.notEqual(r.code, 0);
+  assert.match(r.out + r.err, /provider walk step "GMAIL failure consent-post" answered a malformed URL/);
+  assert.ok(!(r.out + r.err).includes(STATE));
 });
 
-test('a stub that answers the GraphQL step but never answers the consent page times out at the consent step', async () => {
-  const { base } = await listen(async (req, res) => {
-    if (req.url === '/graphql') {
-      const q = JSON.parse(await readBody(req)).query;
-      res.setHeader('content-type', 'application/json');
-      return res.end(JSON.stringify({ data: q.includes('startConnection') ? { startConnection: { flowId: 'f', authorizeUrl: `${baseOf(req)}/auth/gmail?s=1` } } : { exchangeConnections: [] } }));
-    }
-    /* the consent page never answers */
-  });
-  const baseOf = (req) => `http://${req.headers.host}`;
-  const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: '400' });
-  assert.notEqual(r.code, 0);
-  assert.match(r.out + r.err, /provider walk step "consent-page" timed out after 400 ms/);
+test('a timeout value that is not a whole number of milliseconds stops the walk, and a base that is not this machine is refused', async () => {
+  for (const bad of ['5s', '0', '-1', '1.5', '']) {
+    const r = await walk({ PROVIDER_WALK_BASE: 'http://127.0.0.1:1', PROVIDER_WALK_MOCK: 'http://127.0.0.1:1', PROVIDER_WALK_TIMEOUT_MS: bad });
+    assert.notEqual(r.code, 0, `value "${bad}"`);
+    assert.match(r.err, /PROVIDER_WALK_TIMEOUT_MS must be a whole number of milliseconds/);
+    assert.ok(!r.err.includes(`"${bad}"`) || bad === '');
+  }
+  const elsewhere = await walk({ PROVIDER_WALK_BASE: 'http://example.test:80', PROVIDER_WALK_MOCK: 'http://127.0.0.1:1' });
+  assert.notEqual(elsewhere.code, 0);
+  assert.match(elsewhere.err, /PROVIDER_WALK_BASE must be http:\/\/127\.0\.0\.1/);
 });
 
 test('control: a responsive stub passes all four providers, success and failure', async () => {
