@@ -6,10 +6,11 @@
  *
  *  1. STRUCTURAL (ERROR). A Rule spec needs a non-empty `## Why We Need This Rule` section
  *     (authority: specs-engineer-system:authoring:rule:template). A spec that is retired (tagged `superseded`, or
- *     carrying the retirement banner `retirementBanner` writes) is not law and is skipped.
+ *     carrying the retirement banner `retirementBanner` writes) is not law: this check and check 3 skip it.
  *  2. BODY END (ERROR, #7388; cor:spc:030:02 (a), Decided by Holger 2026-11-25). A spec body may not end inside an
  *     unterminated raw-HTML construct or an open code fence: it would swallow the next part of the assembled document.
- *     Judged by the assembly's own pass (`judgeBodyEnd`), over the same text: the part above the closing `---`.
+ *     Judged by the assembly's own pass (`judgeBodyEnd`), over the same text: the part above the closing `---`. A retired spec is judged too
+ *     (#7719): it is the shape of the text, not its authority, that this check is about.
  *  3. SENTENCE (WARNING). In a spec body above the `---` divider, a sentence that restricts something and gives no
  *     reason in its paragraph or through a link to a ruling or a Why section is reported with the sentence (authority:
  *     the platform owner's rule of 2026-11-24, hrn:node:hadronmemory.com:hadron-dev-team-shared:decisions:
@@ -51,7 +52,9 @@ const SENTENCE_MAX_CHARS = 300;
 const CONSTRUCT_MAX_CHARS = 60;
 /**
  * #7388 — the longest body (the part above the closing `---`) whose end is judged. A longer one gets a WARNING that says it was not checked,
- * never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21).
+ * never a silent pass. The largest spec of the platform corpus is 100,486 characters (2026-12-21). Measured at this length (2026-12-21, one dev
+ * machine, best of five): about 14 ms for the slowest of ten hard shapes (nested fences, open comments and tags, links, character references),
+ * 4 to 11 ms for the others, so one spec at the limit takes under a hundredth of the request budget below.
  */
 export const BODY_END_MAX_CHARS = 128_000;
 /**
@@ -61,7 +64,14 @@ export const BODY_END_MAX_CHARS = 128_000;
  */
 export const BODY_END_REQUEST_BUDGET_MS = 2_000;
 export interface BodyEndBudget { spentMs: number; now: () => number }
-export const newBodyEndBudget = (now: () => number = () => performance.now()): BodyEndBudget => ({ spentMs: 0, now });
+let bodyEndClock: () => number = () => performance.now();
+/** The clock a new budget reads. A test replaces it for its own budgets only, never the process's `performance.now`; call the result to put the old one back. */
+export function useBodyEndClock(now: () => number): () => void {
+  const before = bodyEndClock;
+  bodyEndClock = now;
+  return () => { bodyEndClock = before; };
+}
+export const newBodyEndBudget = (now: () => number = () => bodyEndClock()): BodyEndBudget => ({ spentMs: 0, now });
 const SUPERSEDED_TAG = 'superseded';
 const WHY_HEADING = /^##[ \t]+Why We Need This Rule[ \t]*#*[ \t]*$/i;
 /** A retirement banner sits under the title; a spec that merely quotes one further down is not retired. */
@@ -233,8 +243,9 @@ function bodyEndFinding(s: SpecLintSubject, content: string, budget: BodyEndBudg
   if (body.length > BODY_END_MAX_CHARS) return notChecked(`the body is longer than ${BODY_END_MAX_CHARS} characters.`);
   if (budget.spentMs >= BODY_END_REQUEST_BUDGET_MS) return notChecked('this request had already spent its time on other specs. Read this spec on its own to check it.');
   const startedAt = budget.now();
-  const { unterminated, opensAt } = judgeBodyEnd(content);
-  budget.spentMs += budget.now() - startedAt;
+  let judged: ReturnType<typeof judgeBodyEnd>;
+  try { judged = judgeBodyEnd(content); } finally { budget.spentMs += budget.now() - startedAt; }
+  const { unterminated, opensAt } = judged;
   if (!unterminated) return null;
   let where = '';
   let line: number | null = null;
@@ -242,10 +253,11 @@ function bodyEndFinding(s: SpecLintSubject, content: string, budget: BodyEndBudg
     const shown = opensAt.line.replace(/\r$/, '');
     const construct = shown.slice(opensAt.column);
     where = ` It opens at "${construct.length > CONSTRUCT_MAX_CHARS ? `${construct.slice(0, CONSTRUCT_MAX_CHARS - 1)}…` : construct}".`;
-    // The pass reads the body as the document shows it (its title and extra blank lines gone), so the line is looked up in the judged part, and only named when one line fits.
-    const lines = body.replace(/\r\n?/g, '\n').split('\n');
-    const at = lines.indexOf(shown);
-    if (at !== -1 && lines.lastIndexOf(shown) === at) line = at + 1;
+    // The pass reads the body as the document shows it (its title and extra blank lines gone); it hands back the stored line it came from.
+    // Lines before it are counted the way the other findings count (a CRLF and a bare CR each end a line); the pass itself ends a line at LF only,
+    // so a bare CR inside the opening line is not one here.
+    const above = body.split('\n').slice(0, opensAt.sourceLine).join('\n') + (opensAt.sourceLine > 0 ? '\n' : '');
+    line = (above.match(/\r\n|\r|\n/g)?.length ?? 0) + 1;
   }
   return {
     citation: s.loc, rule: 'BODY_END_UNTERMINATED', severity: 'ERROR', sentence: null, line,
@@ -259,7 +271,10 @@ export function lintSpec(s: SpecLintSubject, budget: BodyEndBudget = newBodyEndB
   // A node with no text is an unwritten spec (a placeholder), not a malformed one: nothing to lint.
   if (s.content === null || s.content.trim() === '') return [];
   const lines = s.content.replace(/\r\n?/g, '\n').split('\n');
-  if (isRetired(s, lines)) return [];
+  // A retired spec is not law, so its Why section and its restricting sentences are not judged; the shape of its text still is, because the
+  // assembled document shows a retired Feature's body first and an open end there swallows the next part (#7719, cor:spc:030:02).
+  const bodyEnd = bodyEndFinding(s, s.content, budget);
+  if (isRetired(s, lines)) return bodyEnd ? [bodyEnd] : [];
   const fenced = fencedLines(lines);
   const findings: SpecLintFinding[] = [];
 
@@ -279,7 +294,6 @@ export function lintSpec(s: SpecLintSubject, budget: BodyEndBudget = newBodyEndB
     }
   }
 
-  const bodyEnd = bodyEndFinding(s, s.content, budget);
   if (bodyEnd) findings.push(bodyEnd);
 
   const divider = dividerLine(lines, fenced);

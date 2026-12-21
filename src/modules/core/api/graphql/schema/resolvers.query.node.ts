@@ -69,6 +69,7 @@ import {
   UrnNotQualifiedError,
   UrnParseError,
 } from '../../../../../shared/lib/urn.js';
+import { ANY_SCHEME } from '../../../../../shared/lib/urnScheme.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedCodes, SCOPE_NARROWED } from '../../../lib/scopes.js';
@@ -575,7 +576,7 @@ export const nodeQueries = {
       // only recognizes the fixed v1 type list, so the v2-only apprun/noderev
       // types (#696) would fall through to 'unknown'. Fall back to parseUrnInput
       // for unprefixed / loc: inputs.
-      const schemeType = baseUrn.match(/^(?:hrn|urn):([a-z][a-z0-9-]*):/i)?.[1]?.toLowerCase();
+      const schemeType = baseUrn.match(new RegExp(`^${ANY_SCHEME}:([a-z][a-z0-9-]*):`, 'i'))?.[1]?.toLowerCase();
       const type = schemeType ?? (parseUrnInput(baseUrn).type as string);
       if (fragment && type !== 'node' && !urnKindFor(type)?.acceptsDataFragment) return null;
       switch (type) {

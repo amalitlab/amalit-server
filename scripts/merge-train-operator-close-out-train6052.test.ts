@@ -57,6 +57,14 @@ interface World {
   fetchFails?: boolean;
   /** `git worktree list` fails */
   listFails?: boolean;
+  /** #7672: `git status` of the train worktree fails */
+  statusFails?: boolean;
+  /** #7672: `gh issue view` fails for these issues */
+  issueUnreadable?: number[];
+  /** #7672: symbolic links the fake file system resolves (link -> target) */
+  links?: Record<string, string>;
+  /** #7672: every path under this one cannot be resolved (EACCES) */
+  realpathFails?: string;
   /** the merge task of PR 6002 reads this outcome when the finish step re-reads it at the moment of acting */
   outcomeAtAct?: string;
 }
@@ -107,7 +115,7 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (w.listFails) throw new Error('git: cannot list');
       return ['/home/x/main', ...(w.worktrees ?? [TRAIN_WORKTREE])].map((d) => `worktree ${d}\nHEAD ${'e'.repeat(40)}\nbranch refs/heads/x\n`).join('\n');
     }
-    if (cmd === 'git' && args[0] === '-C' && args[2] === 'status') return w.dirty ?? '';
+    if (cmd === 'git' && args[0] === '-C' && args[2] === 'status') { if (w.statusFails) throw new Error('git: cannot read status'); return w.dirty ?? ''; }
     if (cmd === 'git' && a.startsWith('worktree remove')) {
       if (w.removeFails) throw new Error(w.removeFails);
       w.worktrees = (w.worktrees ?? [TRAIN_WORKTREE]).filter((d) => d !== args[2]);
@@ -131,6 +139,7 @@ function fake(w: World, files: Record<string, string> = {}) {
     if (cmd === 'gh' && args[0] === 'api' && /issues\/\d+\/comments$/.test(args[1])) {
       return (w.comments[Number(/issues\/(\d+)/.exec(args[1])?.[1])] ?? []).join('\n');
     }
+    if (cmd === 'gh' && args[0] === 'issue' && args[1] === 'view' && w.issueUnreadable?.includes(Number(args[2]))) throw new Error('502');
     if (cmd === 'gh' && args[0] === 'issue' && args[1] === 'view') return `${w.issueStates?.[Number(args[2])] ?? 'CLOSED'}\n`;
     if (cmd === 'gh' && (a.startsWith('pr comment') || a.startsWith('issue comment'))) return 'https://github.com/x#issuecomment-1\n';
     if (cmd === 'amalit' && a === 'team task mine --json') return JSON.stringify([]);
@@ -171,6 +180,17 @@ function fake(w: World, files: Record<string, string> = {}) {
     exists: (p: string) => p in store,
     read: (p: string) => { if (!(p in store)) throw new Error(`ENOENT ${p}`); return store[p]; },
     write: (p: string, s: string) => { fsWrites.push(p); store[p] = s; },
+    // As the real one does: walks the path, so `..` after a link leaves the link's target; throws for a missing path.
+    realpath: (p: string) => {
+      if (w.realpathFails && p.startsWith(w.realpathFails)) throw Object.assign(new Error(`EACCES ${p}`), { code: 'EACCES' });
+      let real = '';
+      for (const part of p.split('/').filter((x) => x && x !== '.')) {
+        real = part === '..' ? real.slice(0, real.lastIndexOf('/')) : `${real}/${part}`;
+        real = w.links?.[real] ?? real;
+      }
+      if (real === TRAIN_WORKTREE && w.worktrees && !w.worktrees.includes(TRAIN_WORKTREE)) throw Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' });
+      return real || '/';
+    },
   };
   const writes = () => calls.filter((c) => WRITE_PREFIXES.some((p) => c.join(' ').startsWith(p)));
   return { run, calls, fs, store, fsWrites, writes };
@@ -391,10 +411,10 @@ describe('#6052 close-out: resumable', () => {
 describe('#6052 close-out: the command line', () => {
   it('parseArgs reads every flag; --apply is off unless given', () => {
     expect(closeOut.parseArgs(['--operator', 'Maren', '--train', TRAIN, '--suite', 's.json', '--prs', '6001,6002', '--dropped', '5932:conflict,5933:red', '--worktree', '/w', '--apply'])).toEqual({
-      operator: 'Maren', train: TRAIN, suitePath: 's.json', prs: [6001, 6002], dropped: [['5932', 'conflict'], ['5933', 'red']], worktree: '/w', apply: true,
+      operator: 'Maren', train: TRAIN, suitePath: 's.json', prs: [6001, 6002], dropped: [['5932', 'conflict'], ['5933', 'red']], worktree: '/w', apply: true, accept: [],
     });
     expect(closeOut.parseArgs(['--operator', 'Maren', '--train', TRAIN, '--suite', 's.json', '--prs', '6001'])).toEqual({
-      operator: 'Maren', train: TRAIN, suitePath: 's.json', prs: [6001], dropped: [], worktree: undefined, apply: false,
+      operator: 'Maren', train: TRAIN, suitePath: 's.json', prs: [6001], dropped: [], worktree: undefined, apply: false, accept: [],
     });
   });
 
@@ -660,5 +680,208 @@ describe('#6498 close-out: delta rows (Betty F1-F3, Louis 1-6, 8)', () => {
 
   it('json: several bracketed note lines before the payload', () => {
     expect(closeOut.json('[1] a note\n[2] another\n{"a":1}')).toEqual({ a: 1 });
+  });
+});
+
+describe('#7672 close-out: paths are compared by real path', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+  const removed = (r: ReturnType<typeof go>) => r.calls.filter((c) => c[1] === 'worktree' && c[2] === 'remove').map((c) => c[3]);
+
+  it('a cwd that reaches the train worktree through a symlink is the directory you run from', () => {
+    const r = go(world({ links: { '/home/x/link': TRAIN_WORKTREE } }), true, { worktree: TRAIN_WORKTREE, cwd: '/home/x/link/scripts' });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is the directory you run from');
+    noWrites(r);
+  });
+
+  it('a --worktree with .. segments naming the cwd is the directory you run from', () => {
+    const r = go(world(), true, { worktree: '/var/tmp/mt/other/../wt', cwd: TRAIN_WORKTREE });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is the directory you run from');
+    noWrites(r);
+  });
+
+  it('a symlinked, relative or dotted --worktree that is the record\'s is accepted, and the real path is removed', () => {
+    for (const [worktree, cwd] of [['/home/x/link', '/home/x/bound'], ['../wt', '/var/tmp/mt/bound'], ['/var/tmp/mt/./x/../wt/', '/home/x/bound']]) {
+      const r = go(world({ links: { '/home/x/link': TRAIN_WORKTREE } }), true, { worktree, cwd });
+      expect(r.errs, worktree).toEqual([]);
+      expect(r.code, worktree).toBe(0);
+      expect(removed(r), worktree).toEqual([TRAIN_WORKTREE]);
+    }
+  });
+
+  it('a symlink that points somewhere else is not the record\'s worktree', () => {
+    const r = go(world({ links: { '/home/x/link': '/home/x/other' } }), true, { worktree: '/home/x/link' });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is not the train record\'s worktree');
+    noWrites(r);
+  });
+
+  it('.. after a symlink leaves the directory the link leads to, as the file system does', () => {
+    const r = go(world({ links: { '/home/x/link': '/var/tmp/mt/deep' } }), true, { worktree: '/home/x/link/../wt' });
+    expect(r.errs).toEqual([]);
+    expect(removed(r)).toEqual([TRAIN_WORKTREE]);
+  });
+
+  it('a path that exists but cannot be resolved is a refusal, never a comparison of names', () => {
+    for (const [realpathFails, cwd] of [['/home/x/closed', '/home/x/closed/dir'], [TRAIN_WORKTREE, '/home/x/bound']]) {
+      const r = go(world({ realpathFails }), true, { worktree: TRAIN_WORKTREE, cwd });
+      expect(r.code, realpathFails).toBe(5);
+      expect(r.errs[0]).toContain('EACCES');
+      noWrites(r);
+    }
+  });
+
+  it('another registered worktree that cannot be resolved does not stop the close-out', () => {
+    const other = '/home/x/closed';
+    const r = go(world({ realpathFails: other, worktrees: [other, TRAIN_WORKTREE] }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.errs).toEqual([]);
+    expect(removed(r)).toEqual([TRAIN_WORKTREE]);
+  });
+
+  it('a sibling whose name only starts like the worktree is not inside it', () => {
+    expect(go(world(), true, { worktree: TRAIN_WORKTREE, cwd: `${TRAIN_WORKTREE}-2` }).code).toBe(0);
+  });
+
+  it('a worktree already gone, named through a symlinked parent, is still a recorded skip', () => {
+    const r = go(world({ worktrees: [], links: { '/home/x/mt': '/var/tmp/mt' } }), true, { worktree: '/home/x/mt/wt' });
+    expect(r.code).toBe(0);
+    expect(r.lines).toContain('skip    worktree (already there)');
+  });
+});
+
+describe('#7672 close-out: reading JSON', () => {
+  it('a structured log line after the payload is not taken for the payload', () => {
+    expect(closeOut.json('{\n  "a": 1\n}\n{"level":"info","msg":"done"}')).toEqual({ a: 1 });
+    expect(closeOut.json('note\n[{"a":"]}\\""}]\n{"level":"info"}\n')).toEqual([{ a: ']}"' }]);
+    expect(closeOut.json('[1] a note\n{"a":1}\n[2] the end')).toEqual({ a: 1 });
+  });
+
+  for (const [name, text] of [['null', 'null'], ['no JSON', 'the suite crashed'], ['nothing', ''], ['a list', '[]'], ['only a log line', '{"level":"info"}']]) {
+    it(`a suite file holding ${name} is a named refusal about the file, not about a session`, () => {
+      const r = go(world(), true, {}, { [SUITE_PATH]: text });
+      expect(r.thrown).toBeUndefined();
+      expect(r.code).toBe(5);
+      expect(r.errs[0]).toContain(`the suite file ${SUITE_PATH} holds no suite result`);
+      expect(r.errs[0]).not.toContain('session');
+      expect(r.calls).toEqual([]);
+    });
+  }
+});
+
+describe('#7672 close-out: --dropped and --accept', () => {
+  const base = ['--operator', 'Maren', '--train', TRAIN, '--suite', 's', '--prs', '6001'];
+
+  it('a dropped reason keeps everything after its first colon', () => {
+    expect(closeOut.parseArgs([...base, '--dropped', '5932:red: tsc:12,5933:conflict'])?.dropped).toEqual([['5932', 'red: tsc:12'], ['5933', 'conflict']]);
+  });
+
+  it('parseArgs reads --accept, and refuses an item that is not evidence-<n> or finish-<n>', () => {
+    expect(closeOut.parseArgs([...base, '--accept', 'evidence-5002,finish-6002'])?.accept).toEqual(['evidence-5002', 'finish-6002']);
+    for (const bad of ['state', 'evidence-', 'finish-6002x', 'worktree']) expect(closeOut.parseArgs([...base, '--accept', bad]), bad).toBeNull();
+  });
+
+  it('an issue two PRs close is left UNRESOLVED once', () => {
+    const w = world({ issueStates: { 5002: 'OPEN' } });
+    for (const n of [6001, 6002]) w.tasks[n][0].description = 'Closes #5002. Known limits: none';
+    const r = go(w, true);
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).toMatch(/^1 item\(s\) UNRESOLVED/);
+    expect(r.errs.at(-1)).toContain('--accept evidence-5002 ');
+  });
+
+  const stuck = () => {
+    const w = world({ issueStates: { 5002: 'OPEN' } });
+    w.tasks[6002][0].status = 'FINISHED'; w.tasks[6002][0].outcome = 'refused';
+    return w;
+  };
+
+  it('exit 6 names the flag that accepts each item', () => {
+    const r = go(stuck(), true);
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).toContain('--accept evidence-5002,finish-6002');
+  });
+
+  it('accepted items close the train out: nothing is claimed about them, and the acceptance is on record', () => {
+    const r = go(stuck(), true, { accept: ['evidence-5002', 'finish-6002'] });
+    expect(r.code).toBe(0);
+    expect(r.lines.filter((l) => l.startsWith('ACCEPTED')).map((l) => l.split(':')[0])).toEqual(['ACCEPTED evidence-5002', 'ACCEPTED finish-6002']);
+    expect(r.writes().map(short)).not.toContain('gh issue comment 5002 -R');
+    expect(r.writes().some((c) => c.includes('id-6002'))).toBe(false);
+    const state = JSON.parse(r.store[STATE]);
+    expect(state.accepted).toEqual(['evidence-5002', 'finish-6002']);
+    expect(state.done['evidence-5002']).toBeUndefined();
+    expect(state.done['finish-6002']).toBeUndefined();
+    expect(JSON.parse(r.store[TRAIN_STATE]).status).toBe('done');
+  });
+
+  it('an acceptance is remembered by the next run, and covers only the item it names', () => {
+    const r = go(stuck(), true, { accept: ['evidence-5002'] });
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).toContain('--accept finish-6002');
+    const again = go(stuck(), true, { accept: ['finish-6002'] }, { [STATE]: r.store[STATE] });
+    expect(again.code).toBe(0);
+  });
+
+  it('an acceptance is saved even when no other step is left to do in that run', () => {
+    const first = go(stuck(), true); // every other step done and recorded
+    const second = go(stuck(), true, { accept: ['evidence-5002'] }, { [STATE]: first.store[STATE] });
+    expect(second.code).toBe(6);
+    expect(JSON.parse(second.store[STATE]).accepted).toEqual(['evidence-5002']);
+  });
+
+  it('accepting an item that is not unresolved changes nothing: its step still runs', () => {
+    const r = go(world(), true, { accept: ['evidence-5001', 'finish-6001'] });
+    expect(r.code).toBe(0);
+    expect(r.writes().map(short)).toEqual(expect.arrayContaining(['gh issue comment 5001 -R', 'amalit team task finish id-6001']));
+    expect(JSON.parse(r.store[STATE]).accepted ?? []).toEqual([]);
+  });
+
+  it('an item that could not be read cannot be accepted, and the message does not offer it', () => {
+    const r = go(world({ issueUnreadable: [5002] }), true, { accept: ['evidence-5002'] });
+    expect(r.code).toBe(6);
+    expect(r.errs.at(-1)).not.toContain('--accept');
+    expect(JSON.parse(r.store[STATE]).accepted).toBeUndefined();
+  });
+
+  it('a dry run records no acceptance', () => {
+    const r = go(stuck(), false, { accept: ['evidence-5002', 'finish-6002'] });
+    expect(r.code).toBe(0);
+    expect(r.fsWrites).toEqual([]);
+  });
+});
+
+describe('#7672 close-out: refusals that had no pin', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+
+  it('a suite file that names another train is refused; one that names this train passes', () => {
+    const w = world(); w.suite.train = 'train-20261206-2';
+    const r = go(w, true);
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('the suite file is for train train-20261206-2');
+    noWrites(r);
+    const same = world(); same.suite.train = TRAIN;
+    expect(go(same, false).code).toBe(0);
+  });
+
+  it('a corrupt train.json is refused as unreadable', () => {
+    const r = go(world(), true, {}, { [TRAIN_STATE]: '{"train": ' });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain('is missing or unreadable');
+    noWrites(r);
+  });
+
+  it('a failing git status refuses: an unread worktree is not a clean one', () => {
+    const r = go(world({ statusFails: true }), true, { worktree: TRAIN_WORKTREE });
+    expect(r.code).toBe(5);
+    expect(r.errs[0]).toContain(`cannot read the state of ${TRAIN_WORKTREE}`);
+    noWrites(r);
+  });
+
+  it('an unreadable issue state is unresolved, never taken as closed', () => {
+    const r = go(world({ issueUnreadable: [5002] }), true);
+    expect(r.code).toBe(6);
+    expect(r.lines).toContain('UNRESOLVED evidence-5002: issue #5002 reads unreadable, not CLOSED; no closure claimed (close it by hand with evidence)');
+    expect(r.writes().map(short)).not.toContain('gh issue comment 5002 -R');
   });
 });

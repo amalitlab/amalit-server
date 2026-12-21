@@ -45,6 +45,10 @@ beforeEach(async () => {
   await createDbAppAgent(db, app.id, agent.id);
 });
 
+// #3464 slice B: `App.agentInstallation` is the install fact, read by the install-list audience only (the audience of `App.agents`),
+// so a plain member is withheld it: it belongs with the withheld fields, not the projection. The fixture names a real, readable Agent,
+// so the null a member reads is the audience's and not a miss.
+const argFixtures = (extra: Record<string, string> = {}) => ({ ...REQUIRED_ARG_FIXTURES, agentInstallation: `(agentRef: "${agentId}")`, ...extra });
 const apollo = new ApolloServer<Context>({ typeDefs, resolvers });
 async function run(query: string, ctx: Context, variables: Record<string, unknown> = {}) {
   const res = await apollo.executeOperation({ query, variables }, { contextValue: ctx });
@@ -53,7 +57,7 @@ async function run(query: string, ctx: Context, variables: Record<string, unknow
 }
 
 const INCLUDED = 'id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision viewerManages viewerAppUserMemoryClasses selfJoin { state }';
-const WITHHELD_NULLABLE_TODAY = ['members', 'memberCount', 'aiProvider', 'aiModel', 'hasAiApiKey', 'chatbotAiConfigId', 'agentId', 'agent', 'installedAgentUrn', 'appAgents', 'agents', 'policy', 'expiresAt', 'defaultChannel', 'sharedMemory', 'teamPausedAt'];
+const WITHHELD_NULLABLE_TODAY = ['members', 'memberCount', 'aiProvider', 'aiModel', 'hasAiApiKey', 'chatbotAiConfigId', 'agentId', 'agent', 'installedAgentUrn', 'appAgents', 'agents', 'policy', 'expiresAt', 'defaultChannel', 'sharedMemory', 'teamPausedAt', 'agentInstallation'];
 // Non-null in the SDL before #5636: a plain member needs `null`, so they became nullable.
 const WITHHELD_WAS_NON_NULL = ['availableMemberRoles', 'agentTools', 'createUserPermission', 'identifyUserMethod', 'sessionTimeoutSeconds', 'sessionDormancyDays', 'agentSessionsExpire', 'anonymousTtlDays', 'trainingMode', 'surfaces', 'sweepMode'];
 
@@ -105,7 +109,7 @@ describe('#5636 the member projection', () => {
     expect(a.urn).toContain('mrapp');
   });
   it('withholds the already-nullable fields as null (never [] / 0 / false)', async () => {
-    const sel = WITHHELD_NULLABLE_TODAY.map((f) => (['agent', 'defaultChannel', 'sharedMemory'].includes(f) ? `${f} { id }` : ['members', 'appAgents', 'agents'].includes(f) ? `${f} { __typename }` : f)).join(' ');
+    const sel = WITHHELD_NULLABLE_TODAY.map((f) => (f === 'agentInstallation' ? `${f}(agentRef: "${agentId}") { usable }` : ['agent', 'defaultChannel', 'sharedMemory'].includes(f) ? `${f} { id }` : ['members', 'appAgents', 'agents'].includes(f) ? `${f} { __typename }` : f)).join(' ');
     const r = await run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, as(cook.id), { r: app.id });
     expect(r.errors?.map((e) => e.message)).toBeUndefined();
     for (const f of WITHHELD_NULLABLE_TODAY) expect((r.data as any).app[f], f).toBeNull();
@@ -195,14 +199,13 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
     'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
     'ownerUserId', // #956 (QJJ = B): a plain member can read the App, so it gains the owner's user id (an opaque id, behind the App's own read gate)
     'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
-    'role', // deprecated constant READER for every caller (#4464): it reveals nothing
   ]);
   it('lists the App type from the SDL and reads each field as a plain member', async () => {
     const { checked, leaks, unproven, missingFixture } = await appFieldInventory(
       typeDefs as string,
       (sel) => run(`query($r: ID!) { app(ref: $r) { ${sel} } }`, as(cook.id), { r: app.id }),
       PROJECTION,
-      REQUIRED_ARG_FIXTURES,
+      argFixtures(),
     );
     expect(missingFixture).toEqual([]);
     expect(unproven).toEqual([]); // positive control: every probe really answered
@@ -223,16 +226,16 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
       return res.body.singleResult as ProbeResult;
     };
     it('a probe that answers no app at all is reported unproven, not withheld', async () => {
-      const r = await appFieldInventory(planted, async () => ({ data: { app: null } }), new Set(), { plantedGuarded: '(code: "x")' });
+      const r = await appFieldInventory(planted, async () => ({ data: { app: null } }), new Set(), argFixtures({ plantedGuarded: '(code: "x")' }));
       expect(r.leaks).toEqual([]);
       expect(r.unproven.length).toBe(r.checked);
     });
     it('a required-argument field with no fixture fails the walk (it is never skipped silently)', async () => {
-      const r = await appFieldInventory(planted, probePlanted, new Set(), {});
+      const r = await appFieldInventory(planted, probePlanted, new Set(), argFixtures());
       expect(r.missingFixture).toEqual(['plantedGuarded']);
     });
     it('a required-argument field with a fixture is read, and its exposed value is flagged', async () => {
-      const r = await appFieldInventory(planted, probePlanted, new Set(), { plantedGuarded: '(code: "x")' });
+      const r = await appFieldInventory(planted, probePlanted, new Set(), argFixtures({ plantedGuarded: '(code: "x")' }));
       expect(r.missingFixture).toEqual([]);
       expect(r.leaks).toContain('plantedGuarded');
       expect(r.leaks).toContain('plantedOpen');
@@ -258,7 +261,7 @@ describe('#5636 exhaustive: every App field is in the pinned projection or withh
     });
     it('a required argument with a default is omittable and needs no fixture', async () => {
       const sdl = `${typeDefs as string}\nextend type App { plantedDefaulted(n: Int! = 3): String }`;
-      const r = await appFieldInventory(sdl, async () => ({ data: { app: { plantedDefaulted: null } } }), new Set(), {});
+      const r = await appFieldInventory(sdl, async () => ({ data: { app: { plantedDefaulted: null } } }), new Set(), argFixtures());
       expect(r.missingFixture).toEqual([]);
     });
     it('does not accept an unrelated error as withholding', () => {
@@ -299,7 +302,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/modules/platform/lib/userMergeCollisions.ts canReadApp(', // #838 mergeUsersPreview: names an App collision only when the caller reads its roster (appViewIsMemberOnly excluded)
       // nested App objects: each returns the App, whose own fields are then projected per field
       '2 src/composition/api/graphql/schema/resolvers.types.ts canReadApp(', // App.selfJoin and App.canDelete independently recheck App read access
-      '8 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + App.ownerUserId (#956: the App's own read gate), AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
+      '9 src/composition/api/graphql/schema/resolvers.types.ts loadReadableNestedApp(', // the definition + App.agentInstallation (#3464: the install-list audience, keepInstallListAudience, decides next: withheld from a plain member) + App.ownerUserId (#956: the App's own read gate), AppGrant.app, App.attachedMemories (then withheld from a member), App.members and memberCount (roster guard decides first), AppMember.app, one more nested app
       '2 src/composition/api/graphql/schema/resolvers.types.ts requireAppRead(', // the nested loader + the run's app
     ].sort());
   });

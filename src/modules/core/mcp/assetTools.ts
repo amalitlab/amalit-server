@@ -6,15 +6,16 @@
  * locks and the audit row are decided once, so the two surfaces cannot drift.
  */
 import { z } from 'zod';
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { setAssetPublicLink } from '../../modules/core/lib/asset/publicLink.js';
-import { AssetUploadError } from '../../modules/core/controller/operations/beginAssetUpload.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import type { PrismaClient } from '../../generated/prisma/index.js';
-import { isTrustedRefusal } from '../../modules/core/api/graphql/formatError.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { coreTypeResolvers } from '../api/graphql/schema/resolvers.types.js';
+import { setAssetPublicLink } from '../lib/asset/publicLink.js';
+import { AssetUploadError } from '../controller/operations/beginAssetUpload.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { GraphQLError } from 'graphql';
-import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../modules/auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 
 export const SHAPE_HADRON_SET_ASSET_PUBLIC_LINK = {
   asset: z.string().min(1).describe('The asset id.'),
@@ -59,7 +60,7 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
       const ctx = ctxOf();
       try {
         const updated = await setAssetPublicLink(ctx, asset, enabled, instruction);
-        const fields = (resolvers as unknown as { Asset: AssetFields }).Asset;
+        const fields = (coreTypeResolvers as unknown as { Asset: AssetFields }).Asset;
         const url = await fields.publicUrl(updated, {}, ctx);
         return textResult([
           `Asset ${updated.id}: public link ${updated.publicLinkEnabled ? 'ON' : 'OFF'}.`,
