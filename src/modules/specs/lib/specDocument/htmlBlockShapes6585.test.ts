@@ -125,6 +125,11 @@ describe('#6940 shapes next to the #6585 shape', () => {
     expect(out).toBe(output ?? body);
     expect(losers(out)).toEqual(lostAfter);
   });
+  // #7593: a second pass leaves the closed output as it is.
+  it('the output for a two-space item fence is stable on a second pass', () => {
+    const out = neutraliseBodyEnd('- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~');
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
 });
 
 // #7453: the strict walk's own answer. a run claims that a top-level fence it opened is open at the end, so the raw body must lose the anchor

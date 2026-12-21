@@ -323,8 +323,14 @@ describe('#6204 hash line between list and fence', () => {
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // Each holds one guard of the hash-line escape: a real heading, and a line above the hash line that is no list item.
-  it.each(['- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~', '- z\n  ```\n  c\n- a\n```\n#x\n  ~~~'])('leaves %j byte for byte', body => {
+  it.each(['- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~'])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+  // #7593: the item's fence on a continuation line ends with the item, so the bare run after it opens a fence the closer then ends; it lost the anchor in all three readers before.
+  it('closes the fence the bare run opens after an item\'s two-space fence', () => {
+    const body = '- z\n  ```\n  c\n- a\n```\n#x\n  ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\``);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
   // What the reader shows, not only what the pass wrote: the content stays a code block and no fence line or entity shows as text.
   it.each(['- a\n## heading\n  ~~~\nlet x = 1', '- a\n###### h\n  ```\nlet x = 1', '100. a\n#x\n  ~~~\nlet x = 1', '1. a\n#x\n  ~~~\nlet x = 1'])(
