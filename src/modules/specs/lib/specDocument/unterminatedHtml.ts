@@ -57,6 +57,7 @@
  * candidates can revisit text. A body needing the fallback is not an ordinary authoring case.
  */
 import { stepFence, type OpenFence } from './fences.js';
+import { countRead } from './lookups.js';
 
 /** Elements whose content is text up to their own end tag. */
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
@@ -1124,7 +1125,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     (j < rawUntil ? rawLimit(j) : opensBlock && startsLine(j) ? headLimit(j, true) : inlineBound(j));
   const blockLimit = (j: number): number => (j < rawUntil ? rawLimit(j) : startsLine(j) ? headLimit(j, false) : inlineBound(j));
   const lineEndAt = (j: number): number => {
-    const nl = text.indexOf('\n', j);
+    const nl = countRead(n, j, text.indexOf('\n', j));
     return nl === -1 ? n : nl;
   };
   // A backtick run of length N that found no closer in its paragraph: no later run of N in the same paragraph has one either.
@@ -1487,7 +1488,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     if (model === 'marked' && declarationWithoutBlankAt(text, i) && !(startsLine(i) && prevBefore !== 'other' && prevBefore !== 'marker' && (!prevDefinition || markedDefinitionAbove(lineFrom)))) { i += 2; continue; }
     if (text.startsWith('<!', i)) {
       if (markedRestText(i)) { i += 2; continue; }
-      const close = text.indexOf('>', i + 2);
+      const close = countRead(n, i + 2, text.indexOf('>', i + 2));
       if (close === -1 || close + 1 > blockLimit(i)) return i;
       if (markedPiOpen && close === i + 2) return i;
       // #5384 — a bare `<![` (no `CDATA[`) starts nothing in Markdown: no HTML block (type 5 needs `<![CDATA[`) and no inline HTML, so the
@@ -1539,7 +1540,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     if (isEnd && !isLetter(text[i + 2]) && text[i + 2] !== '>') {
       if (markedRestText(i)) { i += 2; continue; }
       // `</` and anything but a letter or `>` is a bogus comment, which runs to the next `>`.
-      const close = text.indexOf('>', i + 2);
+      const close = countRead(n, i + 2, text.indexOf('>', i + 2));
       if (close === -1 || close + 1 > tagLimit(i, false)) return i;
       if (i >= rawUntil) {
         const hidden = bogusHiddenTag(text, i, close, hiddenCtx);
@@ -1564,7 +1565,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     const opensBlock = BLOCK6_NAMES.has(name) || (!isEnd && TYPE1_NAMES.has(name));
     // A name that holds `=`, `<` or a quote is read as a name by a browser and fails in htmlparser2: ambiguous, so unterminated.
     if (/[=<"'`]/.test(name)) return i;
-    const tagEnd = tagEndOf(text, i, nameStart);
+    const tagEnd = countRead(n, i, tagEndOf(text, i, nameStart));
     if (tagEnd === -1 || tagEnd > tagLimit(i, opensBlock)) return i;
     // An end tag takes attributes in a browser (a quote hides a `>`) but htmlparser2 ends it at the first `>`; where the two ends differ the
     // readers resume in different places, so the tag is left unterminated rather than guessed.
@@ -1641,7 +1642,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         const literal = new RegExp(`</${name}>`, 'gi');
         literal.lastIndex = tagEnd;
         // The block is cut where its containers end, so an end tag beyond them is none of its own.
-        if (!literal.test(text) || literal.lastIndex > containerEnd(i, false)) return i;
+        if (countRead(n, tagEnd, literal.test(text) ? literal.lastIndex : -1) === -1 || literal.lastIndex > containerEnd(i, false)) return i;
         raw(lineEndAt(literal.lastIndex));
         const closer = new RegExp(`</${name}(?=[\\s/>])`, 'gi');
         closer.lastIndex = tagEnd;
@@ -1665,7 +1666,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const closer = /<\/(?:pre|script|style|textarea)>/gi;
       closer.lastIndex = i;
       const end = containerEnd(i, false);
-      if (closer.test(text) && closer.lastIndex <= end) raw(lineEndAt(closer.lastIndex));
+      if (countRead(n, i, closer.test(text) ? closer.lastIndex : -1) !== -1 && closer.lastIndex <= end) raw(lineEndAt(closer.lastIndex));
       // #5332 — in a quote the block ends with the quote, which ends before the next part's anchor: it absorbs nothing, and what it holds is
       // read as a browser reads it. Not in a list item: marked ends a list's HTML block elsewhere.
       // Only where the quote ends at a blank line or the end of the text with no bare CR inside: markdown-it carries a quote on through a
