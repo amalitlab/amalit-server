@@ -3883,7 +3883,7 @@ const restTypeDefs = `#graphql
   }
 
   """
-  #3464 — why an install is not usable, first that holds: APP_UNINSTALLED, OWNER_NOT_ELIGIBLE (cor:dmo:050:22: a personal
+  #3464 — why an install is not usable, first that holds: APP_UNINSTALLED, OWNER_NOT_ELIGIBLE (hrn:node:hadronmemory.com:specs:cor:dmo:050:22: a personal
   App whose owner is no longer eligible for an organization Agent, by its visibility or the owner's membership),
   LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE. LICENSE_UNAVAILABLE stands for every licence
   cause, and for OWNER_NOT_ELIGIBLE, to a caller who may not read the fine reasons. A deleted organization's App has no value.
