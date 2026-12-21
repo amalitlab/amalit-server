@@ -11,9 +11,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { readEdgeSetMarks } from '../../lib/edgeSetMark.js';
-import { isRoutingEdgeName, routingNameIndex } from '../../lib/edgeType.js';
-import { routingNameOf } from '../../../platform/lib/runner/selectNextEdge.js';
+import { readEdgeSetMarks } from '../../../core/lib/edgeSetMark.js';
+import { isRoutingEdgeName, routingNameIndex } from '../../../core/lib/edgeType.js';
+import { routingNameOf } from '../../lib/runner/selectNextEdge.js';
 
 const read = (p: string) => readFileSync(new URL(`../../../../../prisma/${p}`, import.meta.url), 'utf8');
 const MIGRATION = read('migrations/20261221130000_edge_type_backfill/migration.sql');
@@ -125,6 +125,12 @@ describe('#721 slice 2 backfill: priority takes the name index only where it was
     expect((await Promise.all(edges.map((e) => row(e.id)))).map((e) => [e.name, e.priority])).toEqual(cases.map(([name, , want]) => [name, want]));
   });
 
+  it('an unnamed edge takes the index of its loc-derived routing name, as the runner orders it today', async () => {
+    const e = await seed({ name: null, loc: 's901:next.4.x:t901' });
+    await migrate();
+    expect(await row(e.id)).toMatchObject({ type: 'next', priority: 4 });
+  });
+
   it('an index past the Int range or with a huge digit run is left at 0 rather than overflowing the column', async () => {
     const big = await seed({ name: 'next.2147483648' });
     const ok = await seed({ name: 'next.2147483647' });
@@ -165,8 +171,9 @@ describe('#721 slice 2 backfill: parity with the runtime definition (one definit
     await migrate();
     for (const s of seeded) {
       const after = await row(s.id);
-      const routes = isRoutingEdgeName(routingNameOf({ name: s.name, loc: s.loc }, s.srcLoc));
-      const idx = s.name ? routingNameIndex(s.name) : null;
+      const routing = routingNameOf({ name: s.name, loc: s.loc }, s.srcLoc);
+      const routes = isRoutingEdgeName(routing);
+      const idx = routingNameIndex(routing);
       expect([s.name, after.type]).toEqual([s.name, routes ? 'next' : 'relation']);
       expect([s.name, after.priority]).toEqual([s.name, routes && idx != null ? idx : 0]);
     }

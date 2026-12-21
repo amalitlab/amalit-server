@@ -19,7 +19,7 @@ import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
 import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
-import { DEFAULT_EDGE_TYPE, readEdgeType } from '../lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../lib/edgeType.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { mirrorEdgeSourceAfterCommit } from '../lib/events/mirrorEdgeSource.js';
@@ -48,6 +48,8 @@ export type ResolvedEdge = {
   isRunnable: boolean | null;
   /** #721: the edge's type (trimmed), or undefined for the default `relation`. */
   type?: string;
+  /** #721 slice 2: the priority the write-time shim took from a bare `next.<index>` name; undefined = the column default. */
+  priority?: number;
 };
 
 /**
@@ -125,6 +127,8 @@ export async function resolveEdgeRefs(
       if (!tgt || !(await canReadMemory(db, auth, tgt.memoryId, EXPLICIT_REF))) {
         return { error: 'Edge target not found' };
       }
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` and the index.
+      const norm = normalizeRoutingEdgeWrite({ name: edge.name, type });
       resolved.push({
         targetNodeId,
         targetLoc: tgt.loc,
@@ -133,7 +137,8 @@ export async function resolveEdgeRefs(
         loc, // #4738/#4813: '' is no authored loc, it derives
         description: edge.description ?? null,
         isRunnable: edge.isRunnable ?? null,
-        ...(type !== undefined ? { type } : {}),
+        type: norm.type ?? type,
+        priority: norm.priority,
       });
     } catch (err) {
       if (err instanceof NodeNotFoundError) {
@@ -300,6 +305,10 @@ export async function addEdge(args: {
     if (e instanceof GraphQLError) return { error: `[bad_user_input] ${e.message}` };
     throw e;
   }
+  // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` and the index as priority.
+  const norm = normalizeRoutingEdgeWrite({ name, type: edgeType });
+  edgeType = norm.type ?? edgeType;
+  const edgePriority = norm.priority ?? 0;
   const edgeLoc =
     authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
   // An absent or empty loc derives from the endpoints. As with GraphQL's
@@ -370,6 +379,7 @@ export async function addEdge(args: {
         locAuthored: isAuthoredLoc(authoredLoc),
         name,
         ...(edgeType !== undefined ? { type: edgeType } : {}),
+        ...(edgePriority !== 0 ? { priority: edgePriority } : {}),
         description,
         isRunnable,
         createdBy: auth.clientId ?? null,
@@ -387,7 +397,7 @@ export async function addEdge(args: {
           occupant.targetId !== locked.target.id || occupant.name !== name ||
           occupant.type !== (edgeType ?? DEFAULT_EDGE_TYPE) ||
           occupant.description !== description || occupant.isRunnable !== isRunnable ||
-          occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
+          occupant.condition !== null || occupant.priority !== edgePriority || occupant.data !== null) {
         return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; choose another loc.`;
       }
     }
@@ -588,6 +598,7 @@ export async function replaceOutgoingEdgesInTransaction(
         locAuthored: isAuthoredLoc(e.loc), // #2947
         name: e.name,
         ...(e.type !== undefined ? { type: e.type } : {}),
+        ...(e.priority !== undefined ? { priority: e.priority } : {}), // #721 slice 2: from the write-time shim
         description: e.description,
         isRunnable: e.isRunnable,
         createdBy: args.createdBy,
@@ -648,6 +659,7 @@ export async function addOutgoingEdgesInTransaction(
         locAuthored: isAuthoredLoc(e.loc), // #2947
         name: e.name,
         ...(e.type !== undefined ? { type: e.type } : {}),
+        ...(e.priority !== undefined ? { priority: e.priority } : {}), // #721 slice 2: from the write-time shim
         description: e.description,
         isRunnable: e.isRunnable,
         createdBy: args.createdBy,
@@ -664,7 +676,7 @@ export async function addOutgoingEdgesInTransaction(
     const occupant = await tx.edge.findUnique({ where: { loc_memoryId: { loc, memoryId: args.sourceMemoryId } } });
     if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
         occupant.name !== e.name || occupant.type !== (e.type ?? DEFAULT_EDGE_TYPE) || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
-        occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
+        occupant.condition !== null || occupant.priority !== (e.priority ?? 0) || occupant.data !== null) {
       throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
     }
     unchanged += 1;

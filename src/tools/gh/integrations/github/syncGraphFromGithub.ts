@@ -41,7 +41,7 @@ import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { pathUnderGraphsRoot } from '../localFs/pathUnderGraphsRoot.js';
 import { InvalidNodeNameError, loadGraphFromFs, type UnreadableFile } from '../localFs/loadGraphFromFs.js';
 import { deriveEdgeLoc, isAuthoredLoc, rekeyDerivedEdgeLoc } from '../../../../modules/core/lib/edgeLoc.js';
-import { DEFAULT_EDGE_TYPE } from '../../../../modules/core/lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite } from '../../../../modules/core/lib/edgeType.js';
 import { derivedEdgeLocForUpsert } from '../../../../modules/core/lib/edgeLocLookup.js';
 import { validateEdgeCondition } from '../../../../modules/core/lib/edge-conditions/validator.js';
 import { entryConditionOf, validateEntryCondition } from '../../../../modules/core/lib/edge-conditions/entryCondition.js';
@@ -1711,6 +1711,11 @@ const syncGraphFromGithubAsSystem = async (
       }
 
       for (const edge of edges) {
+        // #721 slice 2, the temporary write-time shim: a `rel:` that is a bare routing name with no `type:` gives `next`, and
+        // the index as priority where the file gave none; an explicit `type:` wins.
+        const norm = normalizeRoutingEdgeWrite({ name: edge.name, type: edge.type, priority: edge.priority });
+        const fileType = norm.type ?? edge.type;
+        const filePriority = norm.priority ?? edge.priority;
         if (edge.sourceFile && readmeCollisions.has(edge.sourceFile)) continue;
         if (refusedRoleLocs.has(edge.sourceLoc) || deferredLocs.has(edge.sourceLoc) || refusedMoveLocs.has(edge.sourceLoc)) continue;
         if (!fileIdToRowId.has(edge.targetId) && unappliedFileIds.has(edge.targetId)) continue;
@@ -1753,10 +1758,10 @@ const syncGraphFromGithubAsSystem = async (
             sourceLoc: edge.sourceLoc,
             targetLoc: targetExists.loc,
             name: edge.name,
-            type: edge.type,
+            type: fileType,
           });
           const edgeCondition = edge.condition ?? null;
-          const edgePriority = edge.priority ?? 0;
+          const edgePriority = filePriority ?? 0;
           const conditionValidation = validateEdgeCondition(edgeCondition);
           if (!conditionValidation.ok) {
             throw new GitSyncRefusalError(`Git sync edge loc "${edgeLoc}" has an invalid condition: ${conditionValidation.error.message}`);
@@ -1771,7 +1776,7 @@ const syncGraphFromGithubAsSystem = async (
               loc: edgeLoc,
               locAuthored: false, // #2947: derived from the endpoints and name
               name: edge.name,
-              ...(edge.type !== undefined ? { type: edge.type } : {}), // #721: `type:` beside `rel:`; absent = `relation`
+              ...(fileType !== undefined ? { type: fileType } : {}), // #721: `type:` beside `rel:`; absent = `relation`
               description: edge.description ?? null,
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
               isRunnable: edge.isRunnable ?? null,
@@ -1806,12 +1811,12 @@ const syncGraphFromGithubAsSystem = async (
             create: {
               id: generateId(), sourceId: edgeSourceId, targetId: edgeTargetId,
               name: edge.name, description: edge.description ?? null,
-              ...(edge.type !== undefined ? { type: edge.type } : {}),
+              ...(fileType !== undefined ? { type: fileType } : {}),
               ...(edge.data != null ? { data: edge.data as Prisma.InputJsonValue } : {}),
             },
             update: {
               name: edge.name,
-              type: edge.type ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
+              type: fileType ?? DEFAULT_EDGE_TYPE, // #721 (BLIND P2): a re-parked edge whose file dropped `type:` goes back to `relation`
               description: edge.description ?? null,
               data: edge.data != null ? edge.data as Prisma.InputJsonValue : Prisma.DbNull,
             },
