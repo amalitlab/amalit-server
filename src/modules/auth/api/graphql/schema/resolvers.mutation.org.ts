@@ -42,7 +42,7 @@ import {
   type Role,
 } from '../../../../../generated/prisma/index.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
-import { isPlatformAdmin, requireRole } from '../../../lib/auth/platformRole.js';
+import { isPlatformAdmin, requireRole, withoutPlatformRole } from '../../../lib/auth/platformRole.js';
 import { orgRoleAtLeast } from '../../../lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { managesOrgOnlyByPlatformRole } from '../../../lib/auth/platformRoleAloneOnOrg.js';
@@ -946,7 +946,11 @@ export const orgMutations = {
         async (tx, txCtx) => {
         // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
         // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
-        if (role === 'OWNER' || existingRole === 'OWNER') await requireOrgRole(txCtx, resolvedOrgId, 'OWNER');
+        // #7261 (cor:acl:010:01, QLY A): a caller changing their OWN role is judged as the person they are, not through the
+        // platform role, so an organization ADMIN who is also a platform admin cannot raise themselves to OWNER.
+        if (role === 'OWNER' || existingRole === 'OWNER') {
+          await requireOrgRole(resolvedUserId === ctx.userId ? withoutPlatformRole(txCtx) : txCtx, resolvedOrgId, 'OWNER');
+        }
         // #5012: BILLING is a platform role, never a member's (judged after the gate, before any write).
         refuseBillingMemberRole(role);
         // The typed miss comes only after the in-transaction authorize that

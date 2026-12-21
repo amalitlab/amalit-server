@@ -151,6 +151,19 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
     expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'CONTRIBUTOR' }, ctx(orgAdminId))).role).toBe('CONTRIBUTOR');
   });
 
+  it('a real org ADMIN who is also a platform admin cannot raise themselves to OWNER through the platform role (security P2-1)', async () => {
+    const plain = await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'OWNER' }, ctx(orgAdminId)));
+    const both = await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgAdminId, role: 'OWNER' }, ctx(platformOrgAdminId, ['ADMIN'])));
+    expect(both).toMatchObject({ code: 'FORBIDDEN' });
+    expect(both).toEqual(plain);
+    expect(await roleOf(platformOrgAdminId)).toBe('ADMIN');
+  });
+
+  it('a platform admin who is a real org ADMIN still raises ANOTHER member to OWNER, and a real OWNER still steps down', async () => {
+    expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'OWNER' }, ctx(platformOrgAdminId, ['ADMIN']))).role).toBe('OWNER');
+    expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgOwnerId, role: 'ADMIN' }, ctx(platformOrgOwnerId, ['OWNER']))).role).toBe('ADMIN');
+  });
+
   it('control: leaving is unchanged, a platform admin who is a READER member may remove their own membership', async () => {
     await M.removeOrgMember(null, { orgRef: orgId, userRef: platformReaderId }, ctx(platformReaderId, ['ADMIN']));
     expect(await roleOf(platformReaderId)).toBeNull();
