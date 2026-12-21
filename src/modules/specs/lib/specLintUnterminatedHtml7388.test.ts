@@ -35,6 +35,8 @@ const OPEN: [string, string][] = [
   ['an open comment', 'Text.\n\n<!-- later'],
   ['a raw-text element with no end tag', 'Text.\n\n<script>\nlet a = 1;'],
   ['an open code fence', 'Text.\n\n```js\ncode'],
+  ['an open fence under a rule of spaced dashes (#7716)', 'T.\n\n- - -\n\n  ```'],
+  ['an open fence under a rule of spaced stars (#7716)', 'T.\n\n* * *\n\n  ```'],
 ];
 /** The body of #7593: its fence stays open and the pass has no closing lines for it, so the document shows it as authored. */
 const NO_CLOSER = '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~';
@@ -45,6 +47,7 @@ const CLOSED: [string, string][] = [
   ['a closed fence', 'Text.\n\n```js\ncode\n```'],
   ['an open tag shown as code', 'Text with `<pre x=` in it.\n\n```html\n<pre x=\n```'],
   ['a comparison in prose', 'It holds while a < b.'],
+  ['a fence held by a nested list item (#7716)', 'T.\n\n- -\n\n  ```'],
 ];
 
 describe('#7388 a body that ends inside an unterminated construct is reported', () => {
