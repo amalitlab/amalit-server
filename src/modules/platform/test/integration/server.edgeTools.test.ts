@@ -713,8 +713,8 @@ describe('amalit_update_edge — the single-edge intent (#835)', () => {
   // PR #861 review (Codex P2 / Copilot): the description used to advertise
   // "retarget", which the schema cannot express and the resolver cannot do.
   it('does not advertise retargeting, which it cannot do', () => {
-    // #46 seam B: the edge tools live in edgeTools.ts.
-    const src = readFileSync(new URL('../../../../composition/mcp/edgeTools.ts', import.meta.url), 'utf8');
+    // #46 seam B, #7499: the edge tools live in core's edgeTools.ts.
+    const src = readFileSync(new URL('../../../core/mcp/edgeTools.ts', import.meta.url), 'utf8');
     expect(src.indexOf("'amalit_update_edge'")).toBeGreaterThan(-1);
     const desc = src.slice(src.indexOf("'amalit_update_edge'"), src.indexOf("'amalit_delete_edge'"));
     expect(desc).not.toMatch(/relabel or retarget/);

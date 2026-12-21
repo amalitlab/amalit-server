@@ -11,7 +11,7 @@ import { signJwt } from '../../../auth/auth/jwt.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../api/graphql/formatError.js';
 import { UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
-import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
+import { commentQueries } from '../../api/graphql/schema/resolvers.comments.js';
 
 vi.mock('../../api/graphql/formatError.js', async (original) => {
   const actual = await original<typeof import('../../api/graphql/formatError.js')>();
@@ -82,14 +82,14 @@ describe('#2087 development diagnostic boundaries',()=>{
     ['amalit_get_comment','comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'}],
   ])('MCP %s also strips diagnostics without changing public fields',async(name,resolver,args)=>{
     const id=await mcpOpen();
-    const spy=vi.spyOn(resolvers.Query as any,resolver).mockRejectedValueOnce(new GraphQLError('refused',{extensions:{code:'FORBIDDEN',appRef:absent,...diagnostics}}));
+    const spy=vi.spyOn(commentQueries as any,resolver).mockRejectedValueOnce(new GraphQLError('refused',{extensions:{code:'FORBIDDEN',appRef:absent,...diagnostics}}));
     const result=await tool(id,name,args);
     spy.mockRestore(); expect(result.content[0].text).toContain('[forbidden] refused');
     expect(result.content[0].text).toContain(`appRef: ${absent}`); noDiagnostics(result);
   });
   it('MCP typed-error mapping strips supplied diagnostic extensions, preserving public extras',async()=>{
     const id=await mcpOpen();
-    const spy=vi.spyOn(resolvers.Query as any,'comment').mockRejectedValueOnce(new GraphQLError('App not found.',{extensions:{code:'APP_NOT_FOUND',appRef:absent,...diagnostics}}));
+    const spy=vi.spyOn(commentQueries as any,'comment').mockRejectedValueOnce(new GraphQLError('App not found.',{extensions:{code:'APP_NOT_FOUND',appRef:absent,...diagnostics}}));
     // #3082: amalit_delivery_settings_get is off over MCP; amalit_get_comment exercises the same typed-error mapping.
     const result=await tool(id,'amalit_get_comment',{commentRef:'hrn:node:diagnostics2087.example:kb:comment'});
     spy.mockRestore(); expect(result.isError).toBe(true); expect(result.content[0].text).toContain(`appRef: ${absent}`); noDiagnostics(result);

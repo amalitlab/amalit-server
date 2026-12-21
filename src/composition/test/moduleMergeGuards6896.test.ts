@@ -29,7 +29,7 @@ describe('#6896 a module merges its resolver maps with no field twice', () => {
   });
 
   it('specs\' manifest loads, so no field repeats among its Query or Mutation maps (the merge would throw)', () => {
-    const { Query, Mutation } = moduleManifests.specs.schema;
+    const { Query, Mutation } = moduleManifests.specs.composedResolvers;
     expect(Object.keys(Query).length).toBeGreaterThan(0);
     expect(Object.keys(Mutation).length).toBeGreaterThan(0);
   });

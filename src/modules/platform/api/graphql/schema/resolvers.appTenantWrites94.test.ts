@@ -378,7 +378,7 @@ const GATE_CALLS: Record<string, number> = {
   // gate is the one that carries the bound); #6715: amalit_list_memories asks filterWritableMemoryIds (the batch write gate)
   // for the access labels of read-only rows. Both, so server.ts has 11.
   'src/composition/mcp/server.ts': 11,
-  'src/composition/mcp/validateTools.ts': 1, // #46 seam B: amalit_sync_graph's canWriteToMemory moved with the tool
+  'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: amalit_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 // #6715: filterWritableMemoryIds is the batch form of canWriteToMemory (the same row gate), so its callers are listed too.

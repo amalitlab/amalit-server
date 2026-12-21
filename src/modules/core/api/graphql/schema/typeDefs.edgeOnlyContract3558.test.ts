@@ -6,12 +6,12 @@
  * #4751: both surfaces say a stale token "is refused" (the corpus's own voice, cor:dmo:060:04), each with its own error
  * spelling (NODE_WRITE_CONFLICT on GraphQL, [node_write_conflict] in MCP text). The exact-string assertions own the wording.
  */
-import { buildSchema, GraphQLEnumType, GraphQLInputObjectType } from 'graphql';
+import { GraphQLEnumType, GraphQLInputObjectType } from 'graphql';
 import { describe, expect, it } from 'vitest';
 import { SHAPE_HADRON_UPDATE_NODE } from '../../../mcp/coreToolShapes.js';
-import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { buildCoreSchema } from '../../../test/coreSchema.js';
 
-const schema = buildSchema(typeDefs);
+const schema = buildCoreSchema();
 const updateInput = schema.getType('UpdateNodeInput') as GraphQLInputObjectType;
 const approved = (schema.getType('NodeApprovalState') as GraphQLEnumType).getValue('APPROVED')!;
 const flat = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();

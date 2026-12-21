@@ -9,6 +9,7 @@ import { NodeAbstractTooLongError } from '../../../../shared/lib/entityRef/error
 import { computeContentHash } from '../../../../modules/core/lib/contentHash.js';
 import { GraphQLError } from 'graphql';
 import { validateLocOrThrow } from '../../../../modules/core/lib/validateLocOrThrow.js';
+import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
 
 /**
  * A mirror file whose path cannot be a loc (#1224).
@@ -635,7 +636,7 @@ export const INVALID_ROOT_MEMORY_TEXT = {
  * Compound legacy identities refuse rather than guess a single slug (#1228).
  */
 export function rootLocForMemory(memoryUrn: string | undefined): string {
-  const bare = memoryUrn?.replace(/^(?:hrn|urn):(?:mem|memory):/, '').replace(/::/g, ':');
+  const bare = memoryUrn?.replace(new RegExp(`^${ANY_SCHEME}:(?:mem|memory):`), '').replace(/::/g, ':');
   const atoms = bare?.split(':');
   if (!atoms || atoms.length !== 2 || !atoms[0] || !atoms[1]) {
     throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.singleAtomSlug);

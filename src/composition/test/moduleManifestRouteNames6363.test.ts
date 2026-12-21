@@ -40,7 +40,7 @@ interface ScannedRoute { file: string; path: string; root: string; exact: boolea
  * argument followed by a comma that is not in NOT_A_PATH), in these files. Forms read: `.get|post|put|delete|patch|all|use(` with a quoted path, a template path, or a
  * bare UPPER_CASE constant as the first argument. Constants: `const X = '/…'`, `const X = Y;` and `import { Y as X }` (also in
  * a multi-name import), resolved per file; a name declared with two different values is left unresolved. Not read:
- * a bare constant cast to a type with a `)` inside it (`as Fn<() => void>`; a cast with generics, an array or `as unknown as T` is read), a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
+ * a bare constant cast to a type whose `<…>` groups nest deeper than four levels or are not closed (a cast with generics, with commas or a `)` inside them, an array or `as unknown as T` is read; a comma inside `<…>` does not end the argument, #7691), a path built from a lower-case variable, `.route({ url })`, array paths, `register(…, { prefix })` and mounted sub-routers (none with a parameter exist today).
  */
 export function scanParameterRoutes(input: ReadonlyArray<{ file: string; text: string }>): ScannedRoute[] {
   return scanRoutes(input).filter((r) => !r.exact);
@@ -62,7 +62,12 @@ export function scanRoutes(input: ReadonlyArray<{ file: string; text: string }>)
       constants.set(m[1], m[3]);
     }
   }
-  const route = /\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"`])((?:\/|\$\{)[^'"`]*)\1|([A-Z][A-Z0-9_]*)(?=(?:\s+as\s+[^,)]*)?\s*,))/g;
+  // A cast's type may hold commas inside `<…>` (`as Foo<A, B>`), which are not the comma that ends the argument (#7691): the type is
+  // any run of characters but `,` `)` `<`, or a `<…>` group (nested to four levels). Without that, `cache.get(P as Foo<A, B>)` reads as a route.
+  let generic = '<[^<>]*>';
+  for (let i = 0; i < 3; i++) generic = `<(?:[^<>]|${generic})*>`;
+  const castType = `(?:[^,)<]|${generic})*`;
+  const route = new RegExp(String.raw`\.(?:get|post|put|delete|patch|all|use)\(\s*(?:(['"\`])((?:\/|\$\{)[^'"\`]*)\1|([A-Z][A-Z0-9_]*)(?=(?:\s+as\s+${castType})?\s*,))`, 'g');
   const found: ScannedRoute[] = [];
   for (const { file, text } of files) {
     const local = new Map([...constants].filter(([name]) => !ambiguous.has(name)));
@@ -193,6 +198,15 @@ describe('defineModule and route-like names (#6363)', () => {
       expect(roots(`${p}app.get(NEW_PATH as string[], h);`)).toEqual(['newroot']);
       expect(roots(`${p}app.get(NEW_PATH as unknown as string, h);`)).toEqual(['newroot']);
       expect(roots('app.get(OTHER as unknown as string, h);')).toEqual(['${OTHER}']);
+    });
+
+    it('a comma inside a cast type is not the comma that ends the argument (#7691)', () => {
+      const p = "const NEW_PATH = '/newroot/:id'; ";
+      expect(roots(`${p}const v = cache.get(NEW_PATH as Foo<A, B>)\nfoo(a, b);`)).toEqual([]);
+      expect(roots(`${p}const v = cache.get(NEW_PATH as Map<string, Array<A, B>>)\nfoo(a, b);`)).toEqual([]);
+      expect(roots(`${p}app.get(NEW_PATH as Map<string, Array<A, B>>, h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as Foo<A, B> as unknown as string, h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as Fn<() => void>, h);`)).toEqual(['newroot']);
     });
 
     it('a cast with no comma after it is not a route: the read stops at the closing parenthesis and does not run on into the next line (#7623)', () => {

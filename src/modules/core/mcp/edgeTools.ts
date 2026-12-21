@@ -3,25 +3,25 @@
  * behavior. Thin over `addEdge` and the GraphQL edge resolvers, so the write gate, loc and condition validation and
  * revision behavior are the resolver's.
  *
- * `objectCtx` stays defined in `createMcpServerInstance`: the node tools and the object tools share it, so it arrives
- * through `deps` rather than being copied.
+ * `objectCtx` (`callContext.ts`) arrives through `deps`: the node tools and the object tools share it.
  */
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
-import { addEdge, describeEdgeUpdate, mcpReverseEdgeWarnings, type EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
-import { attachedEdgeSetMark, sourceEdgeSetLine } from '../../modules/core/lib/edgeSetMark.js';
-import { roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
-import { edgeUrn } from '../../modules/core/mcp/urnResolution.js';
-import { renderReverseEdgeAdvice, takeReverseEdgeWarnings } from '../../modules/core/lib/reverseEdgeWarning.js';
-import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { nodeMutations } from '../api/graphql/schema/resolvers.mutation.node.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusalResult, toolErrorResult } from './toolError.js';
+import { addEdge, describeEdgeUpdate, mcpReverseEdgeWarnings, type EdgeUpdateReadback } from './edgeWriters.js';
+import { attachedEdgeSetMark, sourceEdgeSetLine } from '../lib/edgeSetMark.js';
+import { roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
+import { edgeUrn } from './urnResolution.js';
+import { renderReverseEdgeAdvice, takeReverseEdgeWarnings } from '../lib/reverseEdgeWarning.js';
+import { unstorableTextText } from '../../../shared/lib/unstorableTextInput.js';
 import {
   SHAPE_HADRON_CREATE_EDGE,
   SHAPE_HADRON_UPDATE_EDGE,
   SHAPE_HADRON_DELETE_EDGE,
-} from '../../modules/core/mcp/coreToolShapes.js';
+} from './coreToolShapes.js';
 
 export function registerEdgeTools(
   server: McpServer,
@@ -74,7 +74,7 @@ export function registerEdgeTools(
     SHAPE_HADRON_UPDATE_EDGE,
     async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data, type }) => {
       try {
-        const edge = await resolvers.Mutation.updateEdge(
+        const edge = await nodeMutations.updateEdge(
           {},
           // Spread through as-is: `undefined` means "leave alone" and an
           // explicit `null` means "clear", which is exactly the contract
@@ -112,7 +112,7 @@ export function registerEdgeTools(
     async ({ edgeRef }) => {
       try {
         // #6049 (gate amendment): deleteEdge's door through removeEdge, which also answers the source's marker.
-        const removed = await resolvers.Mutation.removeEdge({}, { edgeRef }, objectCtx());
+        const removed = await nodeMutations.removeEdge({}, { edgeRef }, objectCtx());
         return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
         return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'amalit_delete_edge');

@@ -3,22 +3,22 @@
  * of behavior. Each delegates to a GraphQL object resolver, so auth, encryption, schema conformance, revisions and the
  * atomic merge have one implementation.
  *
- * `objectCtx` stays defined in `createMcpServerInstance`: the node tools and the edge tools share it, so it arrives
- * through `deps` rather than being copied.
+ * `objectCtx` (`callContext.ts`) arrives through `deps`: the node tools and the edge tools share it.
  */
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult, toolErrorResult } from '../../modules/core/mcp/toolError.js';
-import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
-import { encryptedNoticeOf } from '../../modules/core/lib/retrieval/encryptedDataNotice.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
+import { objectMutations, objectQueries } from '../api/graphql/schema/resolvers.object.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusalResult, toolErrorResult } from './toolError.js';
+import type { NodeWhere } from '../lib/retrieval/nodeWhere.js';
+import { encryptedNoticeOf } from '../lib/retrieval/encryptedDataNotice.js';
 import {
   SHAPE_HADRON_CREATE_OBJECT,
   SHAPE_HADRON_GET_OBJECT,
   SHAPE_HADRON_UPDATE_OBJECT,
   SHAPE_HADRON_DELETE_OBJECT,
   SHAPE_HADRON_FIND_OBJECTS,
-} from '../../modules/core/mcp/coreToolShapes.js';
+} from './coreToolShapes.js';
 
 export function registerObjectTools(server: McpServer, deps: { objectCtx: () => Context }): void {
   const { objectCtx } = deps;
@@ -29,7 +29,7 @@ export function registerObjectTools(server: McpServer, deps: { objectCtx: () => 
     SHAPE_HADRON_CREATE_OBJECT,
     async ({ memoryUrn, type, fields, key, name }) => {
       try {
-        const obj = await resolvers.Mutation.createObject(
+        const obj = await objectMutations.createObject(
           {},
           { memoryRef: memoryUrn, type, fields: fields ?? {}, key, name },
           objectCtx(),
@@ -47,7 +47,7 @@ export function registerObjectTools(server: McpServer, deps: { objectCtx: () => 
     SHAPE_HADRON_GET_OBJECT,
     async ({ ref }) => {
       try {
-        const obj = await resolvers.Query.object({}, { ref }, objectCtx());
+        const obj = await objectQueries.object({}, { ref }, objectCtx());
         return obj ? textResult(JSON.stringify(obj, null, 2)) : refusalResult('Object not found.');
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'read failed'}`, 'amalit_get_object:resolver');
@@ -61,7 +61,7 @@ export function registerObjectTools(server: McpServer, deps: { objectCtx: () => 
     SHAPE_HADRON_UPDATE_OBJECT,
     async ({ ref, fields, reason }) => {
       try {
-        const obj = await resolvers.Mutation.updateObject({}, { ref, fields: fields ?? {}, reason }, objectCtx());
+        const obj = await objectMutations.updateObject({}, { ref, fields: fields ?? {}, reason }, objectCtx());
         return textResult(JSON.stringify(obj, null, 2));
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'amalit_update_object:resolver');
@@ -75,7 +75,7 @@ export function registerObjectTools(server: McpServer, deps: { objectCtx: () => 
     SHAPE_HADRON_DELETE_OBJECT,
     async ({ ref, hard }) => {
       try {
-        await resolvers.Mutation.deleteObject({}, { ref, hard }, objectCtx());
+        await objectMutations.deleteObject({}, { ref, hard }, objectCtx());
         return textResult(`Object deleted${hard ? ' (hard)' : ''}: ${ref}`);
       } catch (e) {
         return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : 'delete failed'}`, 'amalit_delete_object:resolver');
@@ -89,7 +89,7 @@ export function registerObjectTools(server: McpServer, deps: { objectCtx: () => 
     SHAPE_HADRON_FIND_OBJECTS,
     async ({ memoryUrn, type, match, where, sort, limit, offset }) => {
       try {
-        const result = await resolvers.Query.findObjects(
+        const result = await objectQueries.findObjects(
           {},
           { memoryRef: memoryUrn, type, match: match ?? undefined, where: (where ?? undefined) as NodeWhere | undefined, sort: sort ?? undefined, limit, offset },
           objectCtx(),

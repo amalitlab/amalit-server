@@ -680,11 +680,18 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // included, or a platform role is not enough. Every other Agent answers one AGENT_NOT_FOUND text, like one that does not exist. An unservable boot prompt
 // refuses the bind (BOOT_PROMPT_*). MCP_WORKER_BINDING_UNSUPPORTED now answers a `launchGrant` only. An MCP bind issues no worker session credential.
 // `hadron_whoami` names the Agent of an agent-only row. The disabled team tools stay disabled. No SDL change, no migration.
-// 0.118.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
+// 0.118.0 — ADDITIVE (GraphQL) (#3464 slice B, Holger's ruling A on Q1): `App.agentInstallation(agentRef: ID!): AgentInstallationStatus`,
+// `{ usable, reason }`, with the enum `AgentInstallationUnusableReason` (APP_UNINSTALLED, LICENSE_UNAVAILABLE, OWNER_NOT_ELIGIBLE,
+// LICENSE_MISSING, LICENSE_REVOKED, LICENSE_EXPIRED, LICENSE_NOT_YET_ACTIVE). `Agent.apps` and `apps(filter)` are unchanged and keep
+// listing installs that are not usable; this says why a listed install is not. Null for every refusal alike (outside the install-list
+// audience, an unknown or unreadable Agent, an Agent not installed in the App, a deleted organization's App). The fine reasons go to an
+// organization ADMIN, or for a user-owned App its owner or a current owner-role member; every other caller reads LICENSE_UNAVAILABLE.
+// No migration, no MCP change.
+// 0.119.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
 // (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
 // before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
 // later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
-export const HADRON_SERVER_VERSION = '0.118.0';
+export const HADRON_SERVER_VERSION = '0.119.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

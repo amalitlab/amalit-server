@@ -3,24 +3,24 @@
  * `server.ts` with no change of behavior. Thin over the SAME resolvers GraphQL serves (`resolvers.scope.ts` →
  * `lib/scopes.ts`), so the two surfaces stay in parity (#1150).
  *
- * `scopeCtx` and `scopeErrorResult` stay defined in `createMcpServerInstance`: other tools (channels, register,
- * recovery, nodes) share them, so they arrive through `deps` rather than being copied.
+ * `scopeCtx` and `scopeErrorResult` arrive through `deps`: tools of the modules above (channels, register) share them.
  */
-import type { AmalitMcpServer as McpServer } from '../../shared/mcp/amalitMcpServer.js';
-import type { PrismaClient } from '../../generated/prisma/index.js';
-import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { getAccessibleMemoryIds as gqlAccessibleMemoryIds } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { textResult } from '../../shared/mcp/textResult.js';
-import { refusalResult } from '../../modules/core/mcp/toolError.js';
-import { safeEmitEntityUrnV2 } from '../../modules/core/mcp/urnResolution.js';
+import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
+import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { scopeFieldResolvers, scopeMutations, scopeQueries } from '../api/graphql/schema/resolvers.scope.js';
+import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, type Context } from '../api/graphql/schema/resolvers.helpers.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { textResult } from '../../../shared/mcp/textResult.js';
+import { refusalResult } from './toolError.js';
+import { ownerKindByColumn } from '../lib/ownerKinds.js';
+import { safeEmitEntityUrnV2 } from './urnResolution.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
-} from '../../modules/core/mcp/coreToolShapes.js';
+} from './coreToolShapes.js';
 
 export function registerScopeTools(
   server: McpServer,
@@ -36,10 +36,21 @@ export function registerScopeTools(
   type ScopeRow = { id: string; name: string; description: string | null; organizationId: string | null; agentId: string | null; appId: string | null };
 
   /**
+   * The URNs of the distinct owners a page names, a removed owner's included, through the kind the module above registered
+   * (#7499: `core` does not read the App and Agent tables). One read per distinct owner.
+   */
+  async function ownerUrns(column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
+    const kind = ownerKindByColumn(column);
+    const ids = [...new Set(refs.filter((x): x is string => !!x))];
+    const urns = await Promise.all(ids.map((id) => kind?.urnOf({ db, id, includeRemoved: true }) ?? null));
+    return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
+  }
+
+  /**
    * A PAGE of scopes rendered for the caller — owner, id, readable memories in
-   * order, hidden count — in a fixed number of queries whatever the page size:
-   * one for the join rows (live memories only), one for their memories, one per
-   * owner kind, and the accessible set computed ONCE (Copilot on PR #1160: the
+   * order, hidden count — in few queries whatever the page size:
+   * one for the join rows (live memories only), one for their memories, one for the
+   * organizations and one per distinct App or Agent that owns one, and the accessible set computed ONCE (Copilot on PR #1160: the
    * per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
    */
   async function renderScopes(ctx: Context, scopes: ScopeRow[]): Promise<string[]> {
@@ -57,11 +68,11 @@ export function registerScopeTools(
       // gap, `feedback:memory-access-gate-parity`).
       gqlAccessibleMemoryIds(ctx),
       db.organization.findMany({ where: { id: { in: scopes.map((s) => s.organizationId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      db.agent.findMany({ where: { id: { in: scopes.map((s) => s.agentId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      db.app.findMany({ where: { id: { in: scopes.map((s) => s.appId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
+      ownerUrns('agentId', scopes.map((s) => s.agentId)),
+      ownerUrns('appId', scopes.map((s) => s.appId)),
     ]);
     const readable = new Set(accessible);
-    const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: new Map(agents.map((a) => [a.id, a.urn])), app: new Map(apps.map((a) => [a.id, a.urn])) };
+    const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: agents, app: apps };
     return scopes.map((s) => {
       const kind = s.appId ? 'app' : s.agentId ? 'agent' : 'org';
       // cor:acl:120:03: chk_scope_owner requires exactly one owner.
@@ -90,7 +101,7 @@ export function registerScopeTools(
       try {
         const ctx = scopeCtx();
         const appRef = app ?? (ownerRef ? undefined : auth.appId);
-        const page = await resolvers.Query.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit, offset }, ctx);
+        const page = await scopeQueries.scopes({}, { filter: { appRef, ownerType, ownerRef, name }, limit, offset }, ctx);
         if (page.items.length === 0) {
           return textResult(
             page.total === 0
@@ -118,7 +129,7 @@ export function registerScopeTools(
         if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
           return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with amalit_set_active_app first.');
         }
-        const scope = await resolvers.Mutation.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
+        const scope = await scopeMutations.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
         try {
           return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with amalit_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
         } catch {
@@ -138,7 +149,7 @@ export function registerScopeTools(
       if (!auth.userId) return refusalResult('Not authenticated.');
       try {
         const ctx = scopeCtx();
-        const updated = await resolvers.Mutation.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
+        const updated = await scopeMutations.updateScope({}, { ref: scope, input: { name, description, memoryRefs: memoryUrns } }, ctx);
         try {
           return textResult(`Updated.\n\n${await renderScope(ctx, updated)}`);
         } catch {
@@ -157,7 +168,7 @@ export function registerScopeTools(
     async ({ scope }) => {
       if (!auth.userId) return refusalResult('Not authenticated.');
       try {
-        await resolvers.Mutation.deleteScope({}, { ref: scope }, scopeCtx());
+        await scopeMutations.deleteScope({}, { ref: scope }, scopeCtx());
         return textResult(`Scope ${scope} deleted.`);
       } catch (e) {
         return scopeErrorResult(e);
@@ -173,14 +184,14 @@ export function registerScopeTools(
       if (!auth.userId && !auth.appId) return refusalResult('Not authenticated.');
       try {
         const ctx = scopeCtx();
-        const ex = await resolvers.Query.scopeExplain({}, { scopeRef: scope, name, appRef: app ?? auth.appId, loc }, ctx);
+        const ex = await scopeQueries.scopeExplain({}, { scopeRef: scope, name, appRef: app ?? auth.appId, loc }, ctx);
         if (!ex) return textResult(`No readable scope matches${name ? ` "${name}" in this App's context` : ''}.`);
         const lines = [
           `**${ex.scope.name}** resolved via ${ex.resolvedVia.toLowerCase()} owner · id ${ex.scope.id}`,
           ...ex.memories.map((m, i) => `  ${i + 1}. ${safeEmitEntityUrnV2('memory', m.urn)}`),
         ];
         if (ex.droppedCount > 0) lines.push(`  (${ex.droppedCount} ${ex.droppedCount === 1 ? 'memory' : 'memories'} dropped — not readable by you)`);
-        if (ex.shadowed.length) lines.push(`shadowed: ${ex.shadowed.map((s) => `${s.id} (${resolvers.Scope.ownerType(s).toLowerCase()})`).join(', ')}`);
+        if (ex.shadowed.length) lines.push(`shadowed: ${ex.shadowed.map((s) => `${s.id} (${scopeFieldResolvers.Scope.ownerType(s).toLowerCase()})`).join(', ')}`);
         if (loc) lines.push(ex.winner ? `winner for "${loc}": ${safeEmitEntityUrnV2('memory', ex.winner.urn)}` : `winner for "${loc}": none — no readable memory in this scope holds that address`);
         return textResult(lines.join('\n'));
       } catch (e) {

@@ -145,6 +145,6 @@ describe('#1868: no MCP GraphQL context drops the presented key (source audit)',
       });
     }
     expect(missing).toEqual([]);
-    expect([...found]).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'composition/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
+    expect([...found]).toEqual(expect.arrayContaining(['composition/mcp/server.ts', 'modules/core/mcp/commentTools.ts', 'modules/proj/mcp/agentTaskTools.ts']));
   });
 });
