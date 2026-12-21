@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { MembershipReads } from '../../modules/auth/lib/auth/liveMemberships.js';
+import { readsInOwnRight } from '../../modules/core/lib/auth/ownRead.js';
+import { canReadMemory } from '../../modules/core/mcp/access-control.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -196,5 +199,34 @@ describe('the other doors that carry content between memories', () => {
     expect(await state()).toEqual(before);
     await call(user.rita!);
     expect(await db.node.findUniqueOrThrow({ where: { id: shared.sec } })).toMatchObject({ memoryId: target.memory, loc: 'arrived' });
+  });
+});
+
+describe('readsInOwnRight, the rule itself', () => {
+  it('leaves a caller without the platform role to the gates of the door', async () => {
+    const plain = { ...as(user.pat!), roles: [] };
+    expect(await canReadMemory(db, plain, team.memory)).toBe(false);
+    expect(await readsInOwnRight(db, plain, team.memory)).toBe(true);
+    expect(await readsInOwnRight(db, as(user.pat!), team.memory)).toBe(false);
+  });
+
+  it('leaves a personal memory to the gates of the door, also when its owner has another App selected', async () => {
+    const agent = await db.agent.create({ data: { id: generateId(), name: 'Own', urn: 'acme157:own-agent', organizationId: acme } });
+    const own = await mkMemory('own', acme, { class: 'personal', userId: user.pat!, userMemoryOfAgentId: agent.id });
+    const inAnotherApp = { ...as(user.pat!), appId: generateId() } as Context;
+    // The shared read gate judges the selected App as well, which the doors do not ask of the owner.
+    expect(await canReadMemory(db, { ...inAnotherApp, roles: [] }, own.memory)).toBe(false);
+    expect(await readsInOwnRight(db, inAnotherApp, own.memory)).toBe(true);
+  });
+
+  it('neither uses nor fills a memo of the request', async () => {
+    const membershipReadsCache: MembershipReads = new Map();
+    const ctx = { ...as(user.rita!), membershipReadsCache };
+    // The same read on the request's own context fills it, so an empty memo below means it was not asked.
+    await canReadMemory(db, { ...ctx, roles: [] }, shared.memory);
+    expect(membershipReadsCache.size).toBeGreaterThan(0);
+    membershipReadsCache.clear();
+    expect(await readsInOwnRight(db, ctx, shared.memory)).toBe(true);
+    expect(membershipReadsCache.size).toBe(0);
   });
 });
