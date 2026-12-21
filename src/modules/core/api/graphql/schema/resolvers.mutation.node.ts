@@ -5,8 +5,8 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinkKeys, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
-import { edgeQueries } from './resolvers.query.edge.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries, edgeMemoriesReadable } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
@@ -370,7 +370,8 @@ export async function classifyFailedUpdate(
  */
 export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
-    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)),
+    (tx, memories) => edgeMemoriesReadable(withoutRequestCaches(ctx, tx), memories));
 }
 
 async function writeNodeCoreRaw(
@@ -1263,10 +1264,11 @@ async function writeNodeCoreRaw(
         // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
         if (includeWarningLifetime.graphql) {
-          const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
-          inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
+          const before = await liveOutgoingLinks(tx, writtenNode.id);
+          inlineNewLinks = resolvedEdges.map((edge, i) => ({
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
-          }]);
+            heldIn: before.get(linkKey(edge.targetNodeId, edge.name)),
+          }));
         }
         // Derived INCLUDE edges (#2040) belong to the content writer, not the
         // client's edge list: they survive an inline-edge replacement.

@@ -104,7 +104,7 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
     it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more (#7563)`, async () => {
       fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), known);
       const request = ctx() as TaskWarningsContext;
-      // Two writes of one request, each with an ungated code the other did not ask: two bounded reads.
+      // Two writes of one request, each with a code the other did not ask (neither is a fact code, so neither needs the App gate read, only the register read): two bounded reads.
       await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.create.no-source'] }));
       await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.finish.open-children'] }));
       expect(opened).toHaveLength(2);
