@@ -17925,6 +17925,11 @@ const restTypeDefs = `#graphql
     licence refusal is MissingGrantError, and only a PUBLIC Agent of
     another org with no grant is answered with "Subscribe to it first".
 
+    A parent Agent with no organization (a user-owned Agent) cannot import
+    (#7667; built as, not ruled: the licence model is organization-to-organization):
+    refused with AGENT_IMPORT_USER_PARENT_UNSUPPORTED, after the read and
+    definition gates, and nothing is written. It is not FORBIDDEN: nobody may.
+
     Accepts the entity's ID or URN for both Agent ids.
     """
     publishAgentImport(
@@ -17934,7 +17939,7 @@ const restTypeDefs = `#graphql
       required: Boolean = true
     ): AgentImport!
 
-    "Publish an import and report visible install grant requests (#5525)."
+    "Publish an import and report visible install grant requests (#5525). Refuses exactly as publishAgentImport does, including AGENT_IMPORT_USER_PARENT_UNSUPPORTED for a user-owned parent (#7667)."
     publishAgentImportWithGrantReport(parentAgentRef: ID!, importedAgentRef: ID!, position: Int!, required: Boolean = true): PublishAgentImportWithGrantReportPayload!
 
     """
