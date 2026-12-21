@@ -34,6 +34,7 @@ import { validateNodeAgainstSchema, NodeSchemaViolation } from '../../lib/valida
 import { normalizeObjectType } from '../../lib/enforceNodeSchema.js';
 import type { MemorySchema } from '../../lib/memorySchema.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
+import { isDeadlockVictim } from '../../lib/memoryLockConflict.js';
 import { placeholderFillPatch } from '../../lib/placeholder.js';
 import { isPrismaClientError, REDACTED_DB_ERROR_MESSAGE } from '../../../../shared/lib/prismaErrors.js';
 import { deletePendingEdgesTargetingNodes, reconcilePendingEdgeCounts } from '../../lib/pendingEdgePromotion.js';
@@ -263,7 +264,14 @@ export async function mergeMemoryGraph(
   const progress: MergeMemoryResult = { relocatedCount: 0, foldedCount: 0, edgesMovedCount: 0, edgesDroppedCount: 0 };
   try {
     return await runMerge(db, args, progress);
-  } catch (error) {
+  } catch (rawError) {
+    // #1777 D1777-fence: a deadlock victim answers the retryable MEMORY_WRITE_CONFLICT (memoryId names the source, the
+    // first operand), keeping `partialMerge` when batches had already committed.
+    const error = isDeadlockVictim(rawError)
+      ? new GraphQLError('Memory write conflicted with a concurrent operation; retry.', {
+        extensions: { code: 'MEMORY_WRITE_CONFLICT', memoryId: args.sourceMemoryId },
+      })
+      : rawError;
     const committed = progress.relocatedCount + progress.foldedCount + progress.edgesMovedCount + progress.edgesDroppedCount;
     if (committed === 0) throw error;
     const remainingSourceNodes = await db.node

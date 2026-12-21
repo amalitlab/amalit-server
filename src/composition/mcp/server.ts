@@ -296,6 +296,7 @@ import {
 } from '../../modules/core/lib/nodeCrypto.js';
 import { resolveSuppliedKey, MemoryUnlockError } from '../../modules/core/lib/memoryUnlock.js';
 import { retryOnDeadlock } from '../../shared/lib/serializableRetry.js';
+import { MemoryWriteConflictError, mapDeadlockToMemoryWriteConflictError } from '../../modules/core/lib/memoryLockConflict.js';
 import { resolveChannelRefId } from '../../modules/platform/lib/entityRef/channelRef.js';
 import { sortSiblings } from '../../modules/core/lib/siblingOrder.js';
 import {
@@ -2760,7 +2761,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_create_parent_node',
-    'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
+    'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_CREATE_PARENT_NODE,
     async ({ urn: rawUrn, name: rawName, description, tags, authoredWith }) => {
       // Spec 022: qualification at the API boundary.
@@ -2873,7 +2874,7 @@ export function createMcpServerInstance(
       let sectionContentSaved = false;
       let sectionPinStoredContent: string | null = null;
       try {
-        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
+        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
           // #1777 D1777-fence: declare the complete address set (the ancestors and the section's own loc) first, as
@@ -2987,8 +2988,9 @@ export function createMcpServerInstance(
           sectionContentSaved = true;
           sectionPinStoredContent = storedForIncludes;
           return row.id;
-        }));
+        })));
       } catch (e) {
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message);
         if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
         if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
         if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
@@ -5119,7 +5121,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_create_node',
-    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use hadron_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
+    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use hadron_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_CREATE_NODE,
     async ({ urn: rawUrn, authoredWith, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, install }) => {
       // #2044: an App's install memory is written through the GraphQL operation (one write path
@@ -5546,7 +5548,7 @@ export function createMcpServerInstance(
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
-        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
+        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -5690,8 +5692,9 @@ export function createMcpServerInstance(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        })));
+        }))));
       } catch (e) {
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
         // or the caller sees a raw internal error instead of the named refusal.
@@ -5768,7 +5771,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_update_node',
-    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from hadron_get_node to refuse atomically if the node changed since you read it.',
+    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from hadron_get_node to refuse atomically if the node changed since you read it. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_UPDATE_NODE,
     async (mcpArgs) => {
       const { urn: rawUrn, authoredWith, expectedRevision, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges: rawAddEdges, removeEdges: rawRemoveEdges, reason, install } = mcpArgs;
@@ -6094,7 +6097,7 @@ export function createMcpServerInstance(
         // under it — the check above is the fast refusal, this the
         // authoritative one (Copilot on PR #1165).
         try {
-          await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
+          await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memory.id, () => db.$transaction(async (tx) => {
             // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST lock: the install authority
             // (or, for an Agent's own system memory, the Agent-definition authority, which lockInstallAuthorityFirst takes
             // itself, so #2206's 'authority before any memory lock' holds).
@@ -6301,8 +6304,9 @@ export function createMcpServerInstance(
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
             existing.content = embeddedPlaintext.content;
             existing.abstract = embeddedPlaintext.abstract;
-          }));
+          })));
         } catch (e) {
+          if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
           // #2622: same as hadron_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
           if (isChatSeqUniqueViolation(e)) {
@@ -7135,7 +7139,7 @@ The node's \`name\` (its human-authored display title) is PRESERVED — a move c
 
 Atomicity: collision-evict → per-node NodeRevision snapshot → subtree move all run inside a single db.$transaction so a partial failure cannot leave the URN slot empty.
 
-On success returns the moved node's record: new URN, name, type, tags, edge counts, and immediate-child count (empty sections omitted). A cross-memory move also reports raw relative content links that now miss or point to a different node; content is not rewritten.`,
+On success returns the moved node's record: new URN, name, type, tags, edge counts, and immediate-child count (empty sections omitted). A cross-memory move also reports raw relative content links that now miss or point to a different node; content is not rewritten. A deadlock the move loses is re-run for you; if every attempt loses, the call refuses with the retryable [memory_write_conflict] (re-run the same call).`,
     SHAPE_HADRON_MOVE_NODE,
     async ({ urn: rawFrom, targetUrn: rawTo, overwrite, renameToLeaf, authoredWith }) => {
       // Spec 022: qualification at the API boundary for both source and target.
@@ -7233,7 +7237,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
         // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
         // surfaces unchanged, as the internal error it was before.
-        const completed = await mapMoveExpiry(() => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
+        const completed = await mapMoveExpiry(() => mapDeadlockToMemoryWriteConflictError(fromMemory.id, () => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
           let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
           let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
@@ -7471,12 +7475,13 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // here (mirrors extractParentNodeGraph / cloneMemory).
           { timeout });
           return { result: attemptResult, relocated, linkWarnings, edgeUrnChanges };
-        })));
+        }))));
         result = completed.result;
         relocated = completed.relocated;
         linkWarnings = completed.linkWarnings;
         edgeUrnChanges = completed.edgeUrnChanges;
       } catch (e) {
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
         // #3786 (Charles QA F1, from #3776's stamped QA matrix): the move is
         // the third inline writer that can drive the #992 per-chat seq
         // constraint — a rebase of a seq-bearing chat-message into a taken

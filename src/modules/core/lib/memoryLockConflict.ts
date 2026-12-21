@@ -35,3 +35,23 @@ export async function mapDeadlockToWriteConflict<T>(memoryId: string, run: () =>
     throw e;
   }
 }
+
+/**
+ * #1777 D1777-fence: the MCP twin of {@link mapDeadlockToWriteConflict}. A tool handler turns this into the typed,
+ * retryable `[memory_write_conflict]` refusal; `memoryId` names the first operand only and a P2034 is not proof of a
+ * deadlock (#1776). Not used inside a delegated `opts.transaction`, whose outer owner maps.
+ */
+export class MemoryWriteConflictError extends Error {
+  constructor(readonly memoryId: string) {
+    super('[memory_write_conflict] Memory write conflicted with a concurrent operation; retry.');
+  }
+}
+
+export async function mapDeadlockToMemoryWriteConflictError<T>(memoryId: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (e) {
+    if (isDeadlockVictim(e)) throw new MemoryWriteConflictError(memoryId);
+    throw e;
+  }
+}

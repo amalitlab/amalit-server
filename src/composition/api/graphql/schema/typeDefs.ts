@@ -14494,7 +14494,7 @@ const restTypeDefs = `#graphql
     """
     searchReplaceInNodes(input: SearchReplaceInNodesInput!): SearchReplaceResult!
 
-    "Governed bulk replacement inside one spec corpus, with exact preview binding."
+    "Governed bulk replacement inside one spec corpus, with exact preview binding. A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT (re-run the same call)."
     searchReplaceInSpecNodes(input: SpecSearchReplaceInput!): SearchReplaceResult!
 
     """
@@ -14791,6 +14791,8 @@ const restTypeDefs = `#graphql
     carries partialMerge too, with remainingSourceNodes 0 and sourceIntact
     false when deleteSourceMem had removed the source. A refusal with no
     partialMerge applied nothing.
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (with partialMerge when batches had committed); re-run the same call.
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
@@ -15523,6 +15525,8 @@ const restTypeDefs = `#graphql
     because both the slug and node locs change, other URN references among the
     moved nodes WILL break; and
     unresolved PendingEdges within the subtree are dropped.
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (re-run the same call).
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 
