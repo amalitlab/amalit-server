@@ -436,6 +436,16 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     expect(o.entries()).toEqual(['id-AT0.7.3.1']);
   });
 
+  it('handed back, but the PR closed before it was told: nothing is posted, the entry is forgotten', () => {
+    const w = world(); const o = operator(w);
+    o.runOnce({ fail: on(TELL, 'before') });
+    w.prs[5999] = { state: 'closed', head: HEAD };
+    const second = o.runOnce();
+    expect(second.writes).toEqual([]);
+    expect(second.thrown).toBeUndefined();
+    expect(o.entries()).toEqual([]);
+  });
+
   it('READY again: not handed back, left STARTED, the entry forgotten', () => {
     const o = operator(started({ readiness: { 'AT0.7': { ready: true, slots: [] } } }), journal());
     const r = o.runOnce();
@@ -500,6 +510,14 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
       expect(r.writes).toEqual([]);
       expect(r.thrown?.exitCode).toBe(6);
       expect(r.thrown?.message).toContain('#5999 AT0.7.3.1: the PR is on the active train');
+      expect(o.entries()).toEqual(['id-AT0.7.3.1']);
+    });
+
+    it('an entry kept for a task still PENDING: the ordinary pass of the same run does not reject it', () => {
+      const o = operator(world(), { ...journal(), ...train({}) });
+      const r = o.runOnce();
+      expect(r.writes).toEqual([]);
+      expect(r.thrown?.message).toMatch(/^1 reject\(s\) unfinished.*on the active train/);
       expect(o.entries()).toEqual(['id-AT0.7.3.1']);
     });
 
