@@ -190,15 +190,24 @@ async function bindSession(
 }
 
 /**
- * #7757: the session a name binds, by id or by handle, through {@link resolveNamedSessionOutcome} (the one resolver: id
- * first, and an own ended id is never retried as a handle). A name that binds nothing gives null and says nothing about
- * why (cor:api:140:02); the typed superseded refusal of the caller's OWN superseded session is raised, as
- * {@link validateSessionBinding} raises it.
+ * #7757: the session a header names, by id or by handle, in the order of {@link resolveNamedSessionOutcome} (id first; an
+ * ended id is never retried as a handle; a handle only among the caller's own open sessions). A name that binds nothing gives
+ * null and says nothing about why (cor:api:140:02); the typed superseded refusal is raised as {@link validateSessionBinding}
+ * raises it, so the header keeps its #3818 answer.
  */
 export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
-  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
-  raiseNamedSessionOutcome(outcome);
-  return outcome.binding;
+  // The id first, exactly as the header always bound it: a session of the caller's that ended is refused typed when it was
+  // superseded (#3818 V24, judged as {@link validateSessionBinding} judges it), and an ENDED id is never retried as a handle.
+  const { binding, ended } = await loadSessionBinding(db, ctx, name);
+  if (ended) await refuseSupersededSession({ ...ctx, db }, name);
+  if (binding) return binding;
+  if (ended || !ctx.userId) return null;
+  // Then the handle, among the caller's own OPEN sessions (a pure App key has no user, so none resolves for it).
+  const row = await db.session.findFirst({
+    where: { userId: ctx.userId, handle: normalizeSessionHandle(name), endedAt: null, deletedAt: null },
+    select: { id: true },
+  });
+  return row ? validateSessionBinding(db, ctx, row.id) : null;
 }
 
 /**
