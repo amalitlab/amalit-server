@@ -4,10 +4,10 @@ Product source `1d26e0a9ca4910e64efaeaa0457c54fa947b4455`; diagnostic revision `
 
 ## Reproduction
 
-The 216-measurement campaign is skipped by default, including in serial mode. Only `HADRON_3638_RUN=1` opts in; the lightweight observer and fixture-guard unit tests remain in the normal suite. Use a NEW artifact path (an existing path is refused to prevent stale-success evidence):
+The 216-measurement campaign is skipped by default, including in serial mode. Only `AMALIT_3638_RUN=1` opts in; the lightweight observer and fixture-guard unit tests remain in the normal suite. Use a NEW artifact path (an existing path is refused to prevent stale-success evidence):
 
 ```sh
-HADRON_3638_RUN=1 HADRON_3638_ARTIFACT=/private/scratch/new-licence-count.json HADRON_TEST_MAX_WORKERS=2 NODE_OPTIONS=--max-old-space-size=4096 node_modules/.bin/vitest run src/shared/test/diagnostics/queryCount3638.test.ts src/modules/platform/api/graphql/schema/resolvers.licenceQueryCosts3638.test.ts
+AMALIT_3638_RUN=1 AMALIT_3638_ARTIFACT=/private/scratch/new-licence-count.json AMALIT_TEST_MAX_WORKERS=2 NODE_OPTIONS=--max-old-space-size=4096 node_modules/.bin/vitest run src/shared/test/diagnostics/queryCount3638.test.ts src/modules/platform/api/graphql/schema/resolvers.licenceQueryCosts3638.test.ts
 ```
 
 The parallel harness creates its schema-specific run-owned worker clone. Before cleanup/seeding the diagnostic requires parallel mode, the scope/PID/pool-derived worker DB name, exact configured URL pathname, and current_database() equality on BOTH fixture and measured clients. No shared dev/production/serial/base DB may be used. The dedicated measured client disconnects in afterAll; clone cleanup belongs to the test harness.

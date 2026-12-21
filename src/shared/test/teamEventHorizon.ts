@@ -208,9 +208,9 @@ async function describeFailingSession(db: Pick<PrismaClient, '$queryRaw'>): Prom
   try {
     const [row] = await db.$queryRaw<Array<Record<string, unknown>>>`
       SELECT current_database() AS database, pg_backend_pid() AS pid, current_setting('application_name') AS application_name`;
-    return JSON.stringify({ run: process.env.HADRON_TEST_RUN_ID ?? null, ...row });
+    return JSON.stringify({ run: process.env.AMALIT_TEST_RUN_ID ?? null, ...row });
   } catch (error) {
-    return JSON.stringify({ run: process.env.HADRON_TEST_RUN_ID ?? null, lookup: `failed: ${error instanceof Error ? error.message : String(error)}` });
+    return JSON.stringify({ run: process.env.AMALIT_TEST_RUN_ID ?? null, lookup: `failed: ${error instanceof Error ? error.message : String(error)}` });
   }
 }
 export async function settleTeamEventHorizon(

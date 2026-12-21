@@ -22,6 +22,7 @@
  * without the chatbot side writes: the node alone, no parent added and nothing refused (Holger, 2026-12-14, turn 207:
  * "yes").
  */
+import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { readFileSync } from 'node:fs';
@@ -216,7 +217,7 @@ describe('#6153 the container parents of a conversation, stage or prompt node: w
   // About sixty writes, each with its own organization: far more than vitest's 5 s on a slow runner.
   it('createNode, cloneNode and updateNode write every case as recorded', async () => {
     const seen = await askAll();
-    if (process.env.HADRON_6153_RECORD === '1' && !process.env.CI) {
+    if (readRenamedEnv('6153_RECORD') === '1' && !process.env.CI) {
       const { writeFileSync } = await import('node:fs');
       writeFileSync(fileURLToPath(GOLDEN), `${JSON.stringify(seen, null, 2)}\n`);
     }

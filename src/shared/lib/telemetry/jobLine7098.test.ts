@@ -1,6 +1,6 @@
 /**
  * hadron-server#7098 — the `job.pass` line and its steps, `jobStep` as a pass-through outside a pass, the
- * `HADRON_LOG_DETAIL` switch, and the `process.minute` line. #7184: the pins the #7098 seats asked for.
+ * `AMALIT_LOG_DETAIL` switch, and the `process.minute` line. #7184: the pins the #7098 seats asked for.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { performance } from 'node:perf_hooks';
@@ -173,41 +173,41 @@ describe('#7098 the job.pass line', () => {
   });
 });
 
-describe('#7098 HADRON_LOG_DETAIL', () => {
+describe('#7098 AMALIT_LOG_DETAIL', () => {
   it('is off unset, empty or off; statements, case ignored; anything else refuses without echoing it', () => {
     expect(readLogDetail({})).toBe('off');
-    expect(readLogDetail({ HADRON_LOG_DETAIL: ' ' })).toBe('off');
-    expect(readLogDetail({ HADRON_LOG_DETAIL: 'OFF' })).toBe('off');
-    expect(readLogDetail({ HADRON_LOG_DETAIL: 'Statements' })).toBe('statements');
+    expect(readLogDetail({ AMALIT_LOG_DETAIL: ' ' })).toBe('off');
+    expect(readLogDetail({ AMALIT_LOG_DETAIL: 'OFF' })).toBe('off');
+    expect(readLogDetail({ AMALIT_LOG_DETAIL: 'Statements' })).toBe('statements');
     for (const bad of ['sql', 'statement', 'on', 'true', 'detail99x']) {
-      expect(() => readLogDetail({ HADRON_LOG_DETAIL: bad }), bad).toThrow(/HADRON_LOG_DETAIL/);
+      expect(() => readLogDetail({ AMALIT_LOG_DETAIL: bad }), bad).toThrow(/AMALIT_LOG_DETAIL/);
     }
-    expect(() => readLogDetail({ HADRON_LOG_DETAIL: 'detail99x' })).toThrow(expect.objectContaining({ message: expect.not.stringContaining('detail99x') }));
+    expect(() => readLogDetail({ AMALIT_LOG_DETAIL: 'detail99x' })).toThrow(expect.objectContaining({ message: expect.not.stringContaining('detail99x') }));
   });
 
-  it('is off when HADRON_LOG_DETAIL is unset (#7184, Blind F2)', () => {
-    vi.stubEnv('HADRON_LOG_DETAIL', undefined);
+  it('is off when AMALIT_LOG_DETAIL is unset (#7184, Blind F2)', () => {
+    vi.stubEnv('AMALIT_LOG_DETAIL', undefined);
     undo.push(() => vi.unstubAllEnvs());
     undo.push(setLogDetailForTest(null));
     expect(statementLinesOn()).toBe(false);
   });
 
   it('a process that never booted reads a malformed value once, then logs no detail without reading it again (#7184, Local F2)', () => {
-    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    vi.stubEnv('AMALIT_LOG_DETAIL', 'detail99x');
     undo.push(() => vi.unstubAllEnvs());
     undo.push(setLogDetailForTest(null));
     expect(statementLinesOn()).toBe(false);
     // Had the failure not been kept, this read would parse the environment again and turn the lines on.
-    vi.stubEnv('HADRON_LOG_DETAIL', 'statements');
+    vi.stubEnv('AMALIT_LOG_DETAIL', 'statements');
     expect(statementLinesOn()).toBe(false);
     // The boot read still refuses: keeping the failure for the client does not turn a malformed value into "off".
-    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
-    expect(() => readLogDetail()).toThrow(/HADRON_LOG_DETAIL/);
+    vi.stubEnv('AMALIT_LOG_DETAIL', 'detail99x');
+    expect(() => readLogDetail()).toThrow(/AMALIT_LOG_DETAIL/);
   });
 
   it('a process that never booted says once that its value is malformed, without echoing it (#7304)', () => {
     const lines = capture();
-    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    vi.stubEnv('AMALIT_LOG_DETAIL', 'detail99x');
     undo.push(() => vi.unstubAllEnvs());
     undo.push(setLogDetailForTest(null));
     expect(statementLinesOn()).toBe(false);
@@ -217,7 +217,7 @@ describe('#7098 HADRON_LOG_DETAIL', () => {
   });
 
   it('a logger that throws on that warning does not fail the caller (#7304)', () => {
-    vi.stubEnv('HADRON_LOG_DETAIL', 'detail99x');
+    vi.stubEnv('AMALIT_LOG_DETAIL', 'detail99x');
     undo.push(() => vi.unstubAllEnvs());
     undo.push(setLogDetailForTest(null));
     const sink = throwingSink();

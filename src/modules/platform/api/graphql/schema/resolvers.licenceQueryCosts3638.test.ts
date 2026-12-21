@@ -1,4 +1,5 @@
 /** Measurement-only: counts observations, never an approved ceiling or product optimization. */
+import { readRenamedEnv } from '../../../../../shared/lib/renamedEnv.js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { writeFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -23,7 +24,8 @@ vi.mock('../../../../../shared/integrations/db/client.js', async (importOriginal
     const { guardFixtureClient3638 } = await import('../../../../../shared/test/diagnostics/fixtureGuard3638.js');
     return { ...actual, db: guardFixtureClient3638(actual.db, () => span.active) };
 });
-describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagnostic', () => {
+const ARTIFACT_PATH = readRenamedEnv('3638_ARTIFACT');
+describe.skipIf(readRenamedEnv('3638_RUN') !== '1')('opt-in licence query diagnostic', () => {
     const logged = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL, log: [{ emit: 'event', level: 'query' }] });
     const counter = new QueryCount3638();
     let barrierSeen = false;
@@ -65,8 +67,8 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
         }
     }
     function writeArtifact(status: string) {
-        if (artifactOwned && process.env.HADRON_3638_ARTIFACT)
-            writeFileSync(process.env.HADRON_3638_ARTIFACT, JSON.stringify({
+        if (artifactOwned && ARTIFACT_PATH)
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({
                 ...provenance, postgresVersion, prismaVersion: Prisma.prismaVersion.client, nodeVersion: process.version,
                 complete: observations.length === expectedObservationCount, status, expectedObservationCount,
                 matrix: { states, counts, repeats, paths: pathNames },
@@ -89,8 +91,8 @@ describe.skipIf(process.env.HADRON_3638_RUN !== '1')('opt-in licence query diagn
         for (const file of support)
             hash.update(readFileSync(new URL(file, import.meta.url)));
         provenance = { ...gitMetadata(), harnessSha256: hash.digest('hex'), harnessHashScope: ['campaign', ...support] };
-        if (process.env.HADRON_3638_ARTIFACT) {
-            writeFileSync(process.env.HADRON_3638_ARTIFACT, JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
+        if (ARTIFACT_PATH) {
+            writeFileSync(ARTIFACT_PATH, JSON.stringify({ complete: false, status: 'environment verified; campaign not complete' }), { flag: 'wx' });
             artifactOwned = true;
         }
         postgresVersion = (await logged.$queryRaw<{

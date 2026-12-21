@@ -15,13 +15,13 @@ import { GraphQLError } from 'graphql';
  * entry in PROVIDER_TOOLS, no caller changes (spec 002 US4).
  *
  * Configured by env (per provider):
- *   MS_EXCHANGE_TOOL_URL    e.g. http://hadrontool-ms-exchange:8080 (required)
+ *   MS_EXCHANGE_TOOL_URL    e.g. http://amatool-ms-exchange:8080 (required)
  *   MS_EXCHANGE_TOOL_TOKEN  shared bearer token (optional; sent when set)
- *   GMAIL_TOOL_URL          e.g. http://hadrontool-gmail:8080 (required)
+ *   GMAIL_TOOL_URL          e.g. http://amatool-gmail:8080 (required)
  *   GMAIL_TOOL_TOKEN        shared bearer token (optional; sent when set)
- *   GOOGLE_CAL_TOOL_URL     e.g. http://hadrontool-google-cal:8080 (required)
+ *   GOOGLE_CAL_TOOL_URL     e.g. http://amatool-google-cal:8080 (required)
  *   GOOGLE_CAL_TOOL_TOKEN   shared bearer token (optional; sent when set)
- *   GOOGLE_DRIVE_TOOL_URL   e.g. http://hadrontool-google-drive:8080 (required)
+ *   GOOGLE_DRIVE_TOOL_URL   e.g. http://amatool-google-drive:8080 (required)
  *   GOOGLE_DRIVE_TOOL_TOKEN shared bearer token (optional; sent when set)
  *
  * Error surface: EMAIL_TOOL_NOT_CONFIGURED / EMAIL_TOOL_UNREACHABLE /
