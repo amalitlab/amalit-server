@@ -9,7 +9,7 @@ import { GraphQLError } from 'graphql';
  * server per request (stateless; no sessions survive a call).
  *
  * Configured by env:
- *   MCP_TOOL_URL    e.g. http://hadrontool-mcp:8080 (required)
+ *   MCP_TOOL_URL    e.g. http://amatool-mcp:8080 (required)
  *   MCP_TOOL_TOKEN  shared bearer token (optional; sent when set)
  *
  * Error surface: MCP_TOOL_NOT_CONFIGURED / MCP_TOOL_UNREACHABLE /

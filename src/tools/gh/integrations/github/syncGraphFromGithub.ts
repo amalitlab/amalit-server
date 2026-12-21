@@ -1,3 +1,4 @@
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { confinedCheckoutPath, checkoutPathExists, ensureCheckoutDirectory } from '../localFs/confinedCheckoutPath.js';
 import type { SyncNotAttemptedReason } from './syncNotAttempted.js';
 import { acquireSyncRunLock } from './syncRunLock.js';
@@ -72,8 +73,8 @@ import {
 } from '../../../../modules/core/lib/nodeRevisionSnapshot.js';
 
 function decryptToken(ciphertext: string): string {
-  const key = process.env.HADRON_ENCRYPTION_KEY;
-  if (!key) throw new Error('HADRON_ENCRYPTION_KEY env var is required');
+  const key = readRenamedEnv('ENCRYPTION_KEY');
+  if (!key) throw new Error('AMALIT_ENCRYPTION_KEY env var is required');
   const keyBuf = Buffer.from(key, 'hex');
   const buf = Buffer.from(ciphertext, 'base64');
   const iv = buf.subarray(0, 12);

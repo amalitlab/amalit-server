@@ -1,5 +1,5 @@
 /**
- * #2715 Slice 1 — DIAGNOSTIC probe, not a regression test. Skipped unless HADRON_DIAG_2715=1.
+ * #2715 Slice 1 — DIAGNOSTIC probe, not a regression test. Skipped unless AMALIT_DIAG_2715=1.
  *
  * Runs `nodeBatch(memory, locPrefix)` through the real GraphQL executor (fields resolve concurrently, as in
  * production) against a private per-worker test database, selecting `id` alone and `id revision`, at N nodes.
@@ -7,12 +7,13 @@
  * MEASURED here by counting distinct backends under a 2P burst. Every `$transaction` start is instrumented: the wait
  * between the call and the callback starting (Prisma's maxWait window), its duration, and its error code.
  *
- * Bounded variant (HADRON_DIAG_2715_BOUND=K): the same request with at most K transactions in flight, queued
+ * Bounded variant (AMALIT_DIAG_2715_BOUND=K): the same request with at most K transactions in flight, queued
  * app-side — a diagnostic of whether bounding the fan-out removes the start-wait failures. Product code unchanged.
  *
- * Run: HADRON_DIAG_2715=1 DB_POOL_CONNECTION_LIMIT=<P> [HADRON_DIAG_2715_N=130,170,200] [HADRON_DIAG_2715_BOUND=K]
+ * Run: AMALIT_DIAG_2715=1 DB_POOL_CONNECTION_LIMIT=<P> [AMALIT_DIAG_2715_N=130,170,200] [AMALIT_DIAG_2715_BOUND=K]
  *        pnpm -s vitest run src/test/diagnostics/nodeBatchRevisionPool2715.diag.test.ts
  */
+import { readRenamedEnv } from '../../../../shared/lib/renamedEnv.js';
 import { appendFileSync } from 'node:fs';
 import { describe, it } from 'vitest';
 import { buildSchema, defaultFieldResolver, graphql } from 'graphql';
@@ -21,12 +22,12 @@ import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 
-const ENABLED = process.env.HADRON_DIAG_2715 === '1';
-const NS = (process.env.HADRON_DIAG_2715_N ?? '130,170,200').split(',').map(Number);
-const BOUND = process.env.HADRON_DIAG_2715_BOUND ? Number(process.env.HADRON_DIAG_2715_BOUND) : null;
-const REPEATS = Number(process.env.HADRON_DIAG_2715_REPEATS ?? '3');
+const ENABLED = readRenamedEnv('DIAG_2715') === '1';
+const NS = (readRenamedEnv('DIAG_2715_N') ?? '130,170,200').split(',').map(Number);
+const BOUND = readRenamedEnv('DIAG_2715_BOUND') ? Number(readRenamedEnv('DIAG_2715_BOUND')) : null;
+const REPEATS = Number(readRenamedEnv('DIAG_2715_REPEATS') ?? '3');
 /** Identical nodeBatch requests issued at once, sharing the one pool (a burst). */
-const CONCURRENT = Number(process.env.HADRON_DIAG_2715_CONCURRENT ?? '1');
+const CONCURRENT = Number(readRenamedEnv('DIAG_2715_CONCURRENT') ?? '1');
 
 type TxRecord = { waitMs: number; durMs: number; error: string | null; maxWait: number | undefined };
 
@@ -75,14 +76,14 @@ const r1 = (x: number) => Math.round(x * 10) / 10;
 describe.runIf(ENABLED)('#2715 nodeBatch revision pool diagnostic', () => {
   it('measures transaction starts, waits and field errors', { timeout: 900_000 }, async () => {
     // Measured pool: distinct backends serving a 2P burst of 300ms sleeps.
-    const declared = Number(process.env.HADRON_DIAG_2715_P ?? NaN);
+    const declared = Number(readRenamedEnv('DIAG_2715_P') ?? NaN);
     const burst = Number.isFinite(declared) ? declared * 2 : 40;
     const pids = await Promise.all(Array.from({ length: burst }, () =>
       db.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid, pg_sleep(0.3)::text AS s`.then((r) => r[0]!.pid)));
     const measuredP = new Set(pids).size;
 
     const out: string[] = [];
-    out.push(`P(URL connection_limit)=${process.env.HADRON_DIAG_2715_P ?? "(unset)"} measuredP=${measuredP} bound=${BOUND ?? 'none'} concurrent=${CONCURRENT} repeats=${REPEATS}`);
+    out.push(`P(URL connection_limit)=${readRenamedEnv('DIAG_2715_P') ?? "(unset)"} measuredP=${measuredP} bound=${BOUND ?? 'none'} concurrent=${CONCURRENT} repeats=${REPEATS}`);
     for (const n of NS) {
       await cleanDb(db);
       const { org, graph } = await createDbOrgAndGraph(db, { orgName: 'diag2715', graphName: 'diagmem' });
@@ -121,6 +122,6 @@ describe.runIf(ENABLED)('#2715 nodeBatch revision pool diagnostic', () => {
       out.push(`  reconcileWritesDuringMeasuredRuns=${(await db.nodeRevision.count({ where: { node: { memoryId: graph.id } } })) - revBefore}`);
     }
     // The test config mutes console output; the report goes to a file the runner names.
-    appendFileSync(process.env.HADRON_DIAG_2715_OUT ?? '/dev/stderr', `\n#2715 DIAG\n${out.join('\n')}\n`);
+    appendFileSync(readRenamedEnv('DIAG_2715_OUT') ?? '/dev/stderr', `\n#2715 DIAG\n${out.join('\n')}\n`);
   });
 });

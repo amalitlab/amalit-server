@@ -155,7 +155,7 @@ export const mocksOf = (text) => tiesOf(text).mocks;
 const READS = new Set(READ_METHODS);
 const WRITES = new Set(WRITE_METHODS);
 const RAW_SQL = new Set(['$queryRaw', '$queryRawUnsafe', '$queryRawTyped', '$executeRaw', '$executeRawUnsafe']);
-/** `(db.node)`, `db.node!`, `db.node as T`, `db.node satisfies T` and `<T>db.node` name the same model access as `db.node`. */
+/** `(db.node)`, `db.node!`, `db.node as T`, `db.node satisfies T` and `<T>db.node` name the same model access as `db.node`; the same holds for a method (`db.node.update!`) and for a callee. */
 const unwrapped = (node) =>
   ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isTypeAssertionExpression(node) ? unwrapped(node.expression) : node;
 
@@ -174,7 +174,8 @@ export function tableAccessOf(text, path, clientNames) {
   const writes = new Set();
   let rawSql = false;
   const visit = (node) => {
-    const callee = ts.isCallExpression(node) ? node.expression : ts.isTaggedTemplateExpression(node) ? node.tag : null;
+    // `db.node.update!()`, `(db.node.update)()` and `(db.node.update as T)()` call the same method as `db.node.update()` (#7565).
+    const callee = ts.isCallExpression(node) ? unwrapped(node.expression) : ts.isTaggedTemplateExpression(node) ? unwrapped(node.tag) : null;
     if (callee && ts.isPropertyAccessExpression(callee)) {
       const method = callee.name.text;
       if (RAW_SQL.has(method)) rawSql = true;

@@ -53,7 +53,7 @@ const image = async (c: pg.Client) => (await c.query('SELECT to_jsonb(e) AS row 
 /** A new, local, disposable database owned by this test; never points db push at the test worker or dev database. */
 async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): Promise<void> {
   const source = process.env.DATABASE_URL;
-  if (!source || !process.env.HADRON_TEST_RUN_ID || !isLocalDbHost(source)) {
+  if (!source || !process.env.AMALIT_TEST_RUN_ID || !isLocalDbHost(source)) {
     throw new Error('A local test-run database is required for the private db-push test');
   }
   const name = `edge4590_${generateId().replaceAll('-', '')}`;

@@ -85,7 +85,8 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
     expect(lookup!.inTransaction).toBe(true);
     expect((lookup!.args[1] as Context).db).toBe(lookup!.args[0]); // the context handed over reads on that transaction
     expect(lookup!.args[2]).toBe(appId);
-    // The read's deadline: the register budget from the moment the read opened, inside this call.
+    // The read's own deadline (#7563): `boundedRead` hands `Date.now() + REGISTER_TOTAL_BUDGET_MS`, taken after `before` and
+    // before `after`. A lower bound alone passes a deadline of `Number.MAX_SAFE_INTEGER`; the upper bound does not.
     expect(lookup!.args[3]).toBeGreaterThanOrEqual(before + REGISTER_TOTAL_BUDGET_MS);
     expect(lookup!.args[3]).toBeLessThanOrEqual(after + REGISTER_TOTAL_BUDGET_MS);
     expect(lookup!.args[4]).toBeUndefined(); // no team memory known yet
@@ -100,7 +101,7 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
   });
 
   for (const known of ['team-memory-id', null] as const) {
-    it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more`, async () => {
+    it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more (#7563)`, async () => {
       fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), known);
       const request = ctx() as TaskWarningsContext;
       // Two writes of one request, each with an ungated code the other did not ask: two bounded reads.

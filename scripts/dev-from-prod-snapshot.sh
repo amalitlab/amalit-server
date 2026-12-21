@@ -17,7 +17,7 @@
 #     holds; with it copied (and no App keys), every local App-key mint would refuse.
 #
 # ── READ BEFORE USING — two things a restore does NOT solve ──────────────────
-#   1. ENCRYPTION KEY. Columns encrypted under the prod HADRON_ENCRYPTION_KEY
+#   1. ENCRYPTION KEY. Columns encrypted under the prod AMALIT_ENCRYPTION_KEY
 #      (AES-256-GCM) come back as opaque bytes and will NOT decrypt locally:
 #        - organizations.github_app_private_key_encrypted
 #        - memories.source_token_encrypted
@@ -78,7 +78,7 @@ cat >&2 <<'BANNER'
   PRODUCTION → LOCAL snapshot
   • Pulls REAL production data onto this machine. The target DB is
     production-classified and disposable — not a fixture set.
-  • Columns encrypted under the prod HADRON_ENCRYPTION_KEY (GitHub App private
+  • Columns encrypted under the prod AMALIT_ENCRYPTION_KEY (GitHub App private
     key, memory source tokens, AI API keys, is_encrypted memory content/assets)
     will NOT decrypt locally. Do NOT copy the prod key here to work around it.
 ────────────────────────────────────────────────────────────────────────────
