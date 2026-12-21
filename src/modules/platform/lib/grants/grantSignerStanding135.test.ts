@@ -93,7 +93,7 @@ beforeEach(async () => {
 });
 
 describe('who signs a memory.read grant on an Agent\'s system memory', () => {
-  it('the Agent\'s managers in their own right do; a platform role alone does not, in a list either', async () => {
+  it('the Agent\'s managers in their own right sign it, alone and in a list', async () => {
     const k = await knowledge();
     for (const p of [pat, olga]) {
       for (const a of [agentR, agentN]) {
@@ -113,7 +113,7 @@ describe('who signs a memory.read grant on an Agent\'s system memory', () => {
 });
 
 describe('who signs a bootprompt.source.edit grant', () => {
-  it('on a source in an Agent\'s own system memory: the Agent\'s managers in their own right, never a platform role alone', async () => {
+  it('on a source in an Agent\'s own system memory: the Agent\'s managers in their own right', async () => {
     const [ofR, ofN] = [await node(agentR.systemMemoryId, 'boot:source'), await node(agentN.systemMemoryId, 'boot:source')];
     for (const p of [pat, olga]) {
       for (const s of [ofR, ofN]) expect(await sign(p, 'bootprompt.source.edit', { sourceNode: s.id })).toBe('FORBIDDEN');
@@ -122,6 +122,12 @@ describe('who signs a bootprompt.source.edit grant', () => {
     expect(await sign(ana, 'bootprompt.source.edit', { sourceNode: ofN.id })).toBe('OK'); // manages N, and the App as its owner member
     await setRole(pat, 'ADMIN');
     expect(await sign(pat, 'bootprompt.source.edit', { sourceNode: ofR.id })).toBe('OK');
+  });
+
+  it('a list of sources is judged by each of them', async () => {
+    const [ofR, other] = [await node(agentR.systemMemoryId, 'boot:source'), await node((await knowledge()).id, 'boot:source')];
+    expect(await sign(pat, 'bootprompt.source.edit', { sourceNode: [other.id, ofR.id] })).toBe('FORBIDDEN');
+    expect(await sign(admin, 'bootprompt.source.edit', { sourceNode: [other.id, ofR.id] })).toBe('OK');
   });
 
   it('a deleted source node is judged like a live one', async () => {
@@ -160,7 +166,7 @@ describe('a memory.read grant on an Agent\'s system memory reads while its signe
     }
   });
 
-  it('a signer with the platform role alone: nothing, and nothing after the account is closed or its link is gone', async () => {
+  it('a signer who never managed the Agent: nothing, also after the account is closed or its link is gone', async () => {
     for (const [name, agent] of [['R', agentR], ['N', agentN]] as const) {
       const signer = await person('platform', ['ADMIN']);
       const id = await readGrant(signer, { memory: agent.systemMemoryId });
