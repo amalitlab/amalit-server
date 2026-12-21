@@ -8,13 +8,11 @@
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import * as projTask from '../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import * as calls from '../../modules/platform/lib/projNeedsCalls.js';
 import { platformNeeds } from '../../modules/platform/needs.js';
 import { providePlatformNeeds } from '../hooks.js';
-
-afterEach(() => vi.restoreAllMocks());
 
 describe("the slot taskRefs", () => {
   it("is filled by proj in the test setup, with proj's own function", async () => {
@@ -36,7 +34,7 @@ describe("the slot taskRefs", () => {
     }
     const again = platformNeeds.clearForTests();
     try {
-      expect(platformNeeds.unfilled()).toContain('taskRefs');
+      expect(platformNeeds.unfilled()).toContain('platform.taskRefs');
     } finally {
       again();
     }
@@ -45,11 +43,18 @@ describe("the slot taskRefs", () => {
 
 describe("platform's call through the slot (platform/lib/projNeedsCalls.ts)", () => {
   it('hands its arguments on as the same objects and returns what the slot answered', async () => {
-    const spy = vi.spyOn(projTask, 'resolveTaskRef').mockResolvedValue('task-id');
-    const ctx = { ctx: 'the caller' };
-    await expect(calls.resolveTaskRef(ctx as never, 'AT0.1', 'app-1')).resolves.toBe('task-id');
-    expect(spy.mock.calls[0]![0]).toBe(ctx);
-    expect(spy.mock.calls[0]!.slice(1)).toEqual(['AT0.1', 'app-1']);
+    const seen: unknown[][] = [];
+    const restore = platformNeeds.clearForTests();
+    try {
+      platformNeeds.provide('taskRefs', 'proj', async () => ({ resolveTaskRef: async (...args: unknown[]) => { seen.push(args); return 'task-id'; } }));
+      const ctx = { ctx: 'the caller' };
+      await expect(calls.resolveTaskRef(ctx as never, 'AT0.1', 'app-1')).resolves.toBe('task-id');
+      expect(seen).toHaveLength(1);
+      expect(seen[0]![0]).toBe(ctx);
+      expect(seen[0]!.slice(1)).toEqual(['AT0.1', 'app-1']);
+    } finally {
+      restore();
+    }
   });
 });
 
