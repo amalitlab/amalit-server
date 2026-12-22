@@ -1,7 +1,7 @@
 /**
  * amalit-server#6898, pull request 3: core's own endpoint, /core/v1/graphql, on the real server (decision
- * D-2026-12-05-006: an endpoint per module, versioned, beside /graphql, which keeps serving everything; QTT = A,
- * Holger 2026-12-21: core's address also has auth's types with their field resolvers, not auth's queries or mutations).
+ * D-2026-12-05-006: an endpoint per module, versioned, beside /graphql, which keeps serving everything; Holger's
+ * decision of 2026-12-21: core's address also has auth's types with their field resolvers, not auth's queries or mutations).
  *
  * The endpoint serves core's part through the same mount as /graphql. So for an operation both can answer, the two
  * answers are the same bytes, gates included (a memory the caller cannot read, a co-member's address); the refusals
@@ -16,6 +16,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { signJwt } from '../../modules/auth/auth/jwt.js';
 import { createSignIn } from '../../modules/auth/auth/signIn.js';
+import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { MODULE_ENDPOINTS_PATH } from '../api/moduleEndpoints.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
@@ -51,7 +52,7 @@ async function both(query: string, authorization?: string): Promise<{ whole: Ans
   return { whole: await ask(WHOLE, query, authorization), own: await ask(OWN, query, authorization) };
 }
 
-let tokens: { member: string; owner: string; admin: string; billing: string; impersonation: string; outsider: string };
+let tokens: { mcpOnly: string; member: string; owner: string; admin: string; billing: string; impersonation: string; outsider: string };
 let ids: { org: string; knowledge: string; group: string; ownerPrivate: string };
 
 beforeEach(async () => {
@@ -86,6 +87,7 @@ beforeEach(async () => {
     data: { adminUserId: admin.id, targetUserId: member.id, organizationId: org.id, expiresAt: new Date(Date.now() + 60_000) },
   });
   tokens = {
+    mcpOnly: `Bearer ${(await mintUserApiKey(db, { userId: member.id, label: 'mcp only', createdBy: member.id, issuedVia: 'test', oauthScopes: ['mcp'] })).rawKey}`,
     member: await tokenOf(member.id),
     owner: await tokenOf(owner.id),
     admin: await tokenOf(admin.id),
@@ -115,6 +117,8 @@ describe('an operation both endpoints can answer', () => {
     expect(whole.json.errors).toBeUndefined();
     const names = (answer: Answer): string[] => answer.json.data.memories.items.map((m: { name: string }) => m.name).sort();
     expect(names(whole)).not.toContain('Diary');
+    expect(names(whole)).toContain('Handbook');
+    expect(names(whole)).toContain('Team');
     expect(names(own)).toEqual(names(whole));
     expect(own.json.data.team.members).toHaveLength(2);
     expect(own.json.data.team).toEqual(whole.json.data.team);
@@ -193,6 +197,24 @@ describe('the refusals before any resolver are the same at both endpoints', () =
     expect(await db.memory.count({ where: { name: 'Under Impersonation' } })).toBe(0);
   });
 
+  it('a mutation with an organization reference and no credential (the signed-out reference door), and nothing is written', async () => {
+    await same(`mutation { createMemory(name: "Signed Out", orgRef: "${ids.org}") { id } }`, undefined, 'UNAUTHENTICATED');
+    expect(await db.memory.count({ where: { name: 'Signed Out' } })).toBe(0);
+  });
+
+  it('a credential an OAuth grant limited to MCP (the surface refusal), for a read and for a write', async () => {
+    const refusal = async (query: string): Promise<void> => {
+      const { whole, own } = await both(query, tokens.mcpOnly);
+      expect(whole.status, whole.text).toBeGreaterThanOrEqual(400);
+      expect(whole.text).toContain('limited to the MCP surface');
+      expect(own.status).toBe(whole.status);
+      expect(own.text).toBe(whole.text);
+    };
+    await refusal('{ memories { total } }');
+    await refusal(`mutation { createMemory(name: "Mcp Only", orgRef: "${ids.org}") { id } }`);
+    expect(await db.memory.count({ where: { name: 'Mcp Only' } })).toBe(0);
+  });
+
   it('a billing-only principal (the billing-only plugin)', async () => {
     await same('{ memories { total } }', tokens.billing, 'FORBIDDEN');
   });
@@ -207,7 +229,8 @@ describe('the refusals before any resolver are the same at both endpoints', () =
 
   it('a query source over the byte bound', async () => {
     const { whole, own } = await both(`{ memories { total } ${'#'.repeat(40_000)}\n}`, tokens.member);
-    expect(whole.status).toBeGreaterThanOrEqual(400);
+    expect(whole.status).toBe(413);
+    expect(whole.json?.errors?.[0]?.extensions?.code, whole.text).toBe('QUERY_TOO_LARGE');
     expect(own.status).toBe(whole.status);
     expect(own.text).toBe(whole.text);
   });

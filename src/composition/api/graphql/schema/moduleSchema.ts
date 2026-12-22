@@ -7,7 +7,11 @@
  * to the whole schema by the composition, see ./typeDefs.ts). It may name a type of a module below it (core names auth's
  * User, Organization and Role): then its endpoint also serves that type, as the module below states it, with the module
  * below's field resolvers, and so every type that one names in turn; never a query or mutation of the module below
- * (#6898, QTT = A, Holger 2026-12-21). A field the part adds to such a type (`extend type Organization`) joins it.
+ * (#6898: Holger decided on 2026-12-21 that a module's endpoint serves the types of the modules below it that its part
+ * names, and none of their queries or mutations). What a taken type names in turn comes with it: the type of every field, argument
+ * and input field, the interfaces it implements and the members of a union. The reverse does not: the types that implement a
+ * taken interface stay below unless the part or a taken type names them. Pinned on made-up modules in
+ * `moduleSchemaBelow6898.test.ts`; nothing below core states an interface or a union today. A field the part adds to such a type (`extend type Organization`) joins it.
  * Building the server fails when the part names a type that neither it nor a module below holds, when two modules
  * below define one type, or when a resolver is given for a field the schema does not have.
  */
@@ -20,8 +24,9 @@ const ROOT_TYPES = ['Query', 'Mutation'];
 const BUILT_IN_SCALARS = ['String', 'Int', 'Float', 'Boolean', 'ID'];
 
 const parsed = (text: string): readonly DefinitionNode[] => (text.trim() ? parse(text).definitions : []);
+// A directive definition has a name too, but it is no type: it never enters the type map (#7871).
 const nameOf = (definition: DefinitionNode): string | undefined =>
-  'name' in definition && definition.name ? definition.name.value : undefined;
+  definition.kind !== Kind.DIRECTIVE_DEFINITION && 'name' in definition && definition.name ? definition.name.value : undefined;
 const isExtension = (definition: DefinitionNode): boolean => isTypeExtensionNode(definition);
 
 /**
@@ -41,7 +46,7 @@ function namedTypesIn(definitions: readonly DefinitionNode[]): Set<string> {
 }
 
 /**
- * #6898 (QTT = A): the types of the modules below that `part` names, and every type those name in turn, as the
+ * #6898 (Holger's decision of 2026-12-21: the types of the modules below, never their roots): the types of the modules below that `part` names, and every type those name in turn, as the
  * modules below state them (their definitions and their own extensions); with their field resolvers. No root type
  * comes with them.
  */
@@ -58,6 +63,9 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
   for (const module of below) {
     for (const definition of parsed(module.typeDefs)) {
       const name = nameOf(definition);
+      // A root type is never taken from below (`defined` already holds both, so the queue would skip them too): this skip
+      // keeps them out of `stated`, and so out of the definer check. Removing it changes nothing a module can observe,
+      // because a module states its root fields as an extension (an equivalent mutant, #7871).
       if (!name || ROOT_TYPES.includes(name)) continue;
       let entry = stated.get(name);
       if (!entry) stated.set(name, entry = { modules: [], definitions: [] });
@@ -87,7 +95,7 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
     // Every module that states the type gives the resolvers of its own fields; a field two of them resolve is refused.
     const maps = entry.modules
       .map((module) => (module.resolvers as Record<string, unknown>)[name])
-      .filter((fields) => fields !== undefined);
+      .filter((fields) => fields !== undefined && fields !== null);
     if (maps.length === 1) resolvers[name] = maps[0];
     else if (maps.length > 1) resolvers[name] = mergeResolverMaps(name, ...(maps as object[]));
     queue.push(...namedTypesIn(entry.definitions));
@@ -101,7 +109,10 @@ export function moduleSchemaParts<R extends Readonly<Record<string, unknown>>>(
 ): { typeDefs: string; resolvers: R & { DateTime: typeof dateTimeScalar } } {
   const roots = extendedRootTypes(graphql.typeDefs);
   // A root map that pruning emptied goes with its type. A map that still names a field stays, so a stray resolver is refused.
+  // An entry that is `undefined` or `null` (a map a module spread out of something it did not have) is no resolver map, and
+  // would reach Apollo as one (#7871).
   const ownResolvers = Object.fromEntries(Object.entries(graphql.resolvers)
+    .filter(([, fields]) => fields !== undefined && fields !== null)
     .filter(([name, fields]) => !ROOT_TYPES.includes(name) || roots.includes(name) || Object.keys(fields as object).length > 0));
   const fromBelow = typesFromBelow(graphql.typeDefs, below);
   // A type of a module below that the part extends gets the part's resolvers for its added fields beside its own; a

@@ -63,8 +63,9 @@ export function moduleEndpoints(manifests: readonly ModuleManifest[]) {
   return manifests.flatMap((manifest, index) => {
     const path = moduleGraphqlPath(manifest);
     if (!path || !manifest.graphql) return [];
-    // #6898 (QTT = A): the parts of the modules before it in the list, which is lowest first, are the ones below it; the
-    // endpoint serves the types of theirs that its part names (moduleSchema.ts), never their root fields.
+    // #6898 (Holger's decision of 2026-12-21: types of the modules below, never their roots): the parts of the modules before
+    // it in the list, which is lowest first (nothing checks that order; see the comment at `modules` in ../../../modules.ts),
+    // are the ones below it; the endpoint serves the types of theirs that its part names (moduleSchema.ts), never their root fields.
     const below = manifests.slice(0, index).flatMap((lower) => (lower.graphql ? [lower.graphql] : []));
     const parts = moduleDeploymentSchema(manifest.graphql, below);
     // A part that never declared a root is a mistake, not a switch: it is mounted, and refuses the start.
