@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
+import { MetricReader } from '@opentelemetry/sdk-metrics';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { redirectLogOutput } from '../../shared/lib/log/index.js';
@@ -88,15 +89,23 @@ const EVERY_DB_SPAN = { minMs: 0, max: 1000 };
 const isDb = (s: ReadableSpan) => s.name.startsWith('db ');
 const workSpans = () => exporter.getFinishedSpans().filter((s) => !isDb(s));
 
+/** A metric reader the test collects by hand, so no test reaches the default OTLP metric exporter (#7099 slice 3c). */
+class TestReader extends MetricReader {
+  protected onForceFlush(): Promise<void> { return Promise.resolve(); }
+  protected onShutdown(): Promise<void> { return Promise.resolve(); }
+}
+let metricReader: TestReader;
+
 /** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
 /** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
 const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
 function telemetry(target: SpanExporter | null, dbSpans = EVERY_DB_SPAN) {
   if (!target) return setSpanSink(null);
-  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple', dbSpans });
+  metricReader = new TestReader();
+  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple', dbSpans, metricReader });
   madeProviders.push({ shutdown: vi.spyOn(made.provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
-  providers.push(made.provider);
+  providers.push(made.provider, made.metrics);
   setSpanSink(made.sink);
 }
 
@@ -249,7 +258,7 @@ describe('#7099 telemetry changes no response', () => {
   });
 });
 
-describe('#7099 planted markers reach no span', () => {
+describe('#7099 planted markers reach no span and no metric', () => {
   it('a regex pattern, a task phrase, a secret value through reveal and use, a credential, a traceparent and an operation name', async () => {
     process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
     process.env.SECRET_ROOT_KEY = '22'.repeat(32);
@@ -313,6 +322,21 @@ describe('#7099 planted markers reach no span', () => {
     }
     expect(seen).not.toContain('mk7099');
     for (const s of spans) expect(s.events).toEqual([]);
+
+    // Slice 3c: the metrics made from the same requests and pass carry no marker either, in any name, label or value.
+    const { resourceMetrics, errors } = await metricReader.collect();
+    expect(errors).toEqual([]);
+    const metrics = resourceMetrics.scopeMetrics.flatMap((m) => m.metrics);
+    const requestNames = metrics.find((m) => m.descriptor.name === 'hadron.request.duration')!.dataPoints.map((p) => p.attributes['hadron.name']);
+    for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
+      expect(requestNames, expected).toContain(expected);
+    }
+    expect(metrics.find((m) => m.descriptor.name === 'hadron.job.pass.duration')!.dataPoints.map((p) => p.attributes['hadron.job'])).toEqual(['ot-secret-use']);
+    const metricsSeen = JSON.stringify({ resource: resourceMetrics.resource.attributes, metrics });
+    for (const value of [...Object.values(MARK), INBOUND_TRACE_ID, 'b7099b7099b7099b', key, session.id]) {
+      expect(metricsSeen.toLowerCase(), value).not.toContain(value.toLowerCase());
+    }
+    expect(metricsSeen).not.toContain('mk7099');
   });
 });
 

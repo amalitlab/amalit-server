@@ -45,7 +45,7 @@ function telemetryAt(ratio: number) {
   const reader = new TestReader();
   const spans = new InMemorySpanExporter();
   const t = createTelemetry({ ratio, exporter: spans, processor: 'simple', metricReader: reader });
-  stops.push(() => t.provider.shutdown(), () => t.metrics.provider.shutdown());
+  stops.push(() => t.provider.shutdown(), () => t.metrics.shutdown());
   setSpanSink(t.sink);
   return { ...t, reader, spans };
 }

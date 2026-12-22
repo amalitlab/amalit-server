@@ -18,6 +18,9 @@
  *   (`db <operation>` for a raw query, which has no model), with those two names as its only attributes.
  *   `hadron.db_spans_dropped` on the root says how many of its `db_ops` got no span: too short, or over the cap.
  *
+ * Metrics (slice 3c, otelMetrics.ts): every request line and job pass, sampled or not, and the process, exported once a
+ * minute on a private meter provider.
+ *
  * Sampling: parent-based; a root request span is kept at the trace-id ratio (`OTEL_TRACES_SAMPLER_ARG`), a root job
  * span always. Children (a pass's steps, the database spans) follow their root.
  */
@@ -37,9 +40,10 @@ import {
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { performance } from 'node:perf_hooks';
-import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
 import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
+import { ExportFailureWarning } from './otelExportFailure.js';
+import { createMetrics, type Metrics, type MetricsOptions } from './otelMetrics.js';
 import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
@@ -88,32 +92,29 @@ const spanName = (value: unknown): string => {
   return name.length > MAX_SPAN_NAME_LENGTH ? name.slice(0, MAX_SPAN_NAME_LENGTH) : name;
 };
 
-/** The least time between two export-failure warnings (#7490). */
-export const EXPORT_FAILURE_WARNING_INTERVAL_MS = 60_000;
-
-/** `ExportResultCode.SUCCESS` of `@opentelemetry/core`, which this package does not depend on directly. */
-const EXPORT_SUCCESS = 0;
+/** The least time between two export-failure warnings (#7490). Re-exported: the tests and the docs name it here. */
+export { EXPORT_FAILURE_WARNING_INTERVAL_MS } from './otelExportFailure.js';
 
 /**
- * Wraps the exporter so a failed export leaves one rate-limited warning (#7490). The warning carries the error's NAME
- * only (a stable code, else `Error`) and a count of the failures since the last warning. Never the message, which can
- * hold the endpoint or a header, and never an attribute. A failing logger loses the warning only; the result and a throw
- * pass through unchanged.
+ * Wraps the exporter so a failed export leaves one rate-limited warning (#7490, otelExportFailure.ts): the error's name
+ * and a count, never the message or an attribute. A failing logger loses the warning only; the result and a throw pass
+ * through unchanged.
  */
 export class FailureReportingExporter implements SpanExporter {
-  private lastWarnedAt = Number.NEGATIVE_INFINITY;
-  private failures = 0;
+  private readonly warning: ExportFailureWarning;
 
-  constructor(private readonly inner: SpanExporter, private readonly now: () => number = Date.now) {}
+  constructor(private readonly inner: SpanExporter, now: () => number = Date.now) {
+    this.warning = new ExportFailureWarning('a span export failed; those spans are lost', 'traces', now);
+  }
 
   export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {
     try {
       this.inner.export(spans, (result) => {
-        if (result.code !== EXPORT_SUCCESS) this.note(result.error);
+        this.warning.noteResult(result);
         resultCallback(result);
       });
     } catch (err) {
-      this.note(err);
+      this.warning.note(err);
       throw err;
     }
   }
@@ -124,21 +125,6 @@ export class FailureReportingExporter implements SpanExporter {
 
   shutdown(): Promise<void> {
     return this.inner.shutdown();
-  }
-
-  private note(error: unknown): void {
-    this.failures += 1;
-    const at = this.now();
-    if (at - this.lastWarnedAt < EXPORT_FAILURE_WARNING_INTERVAL_MS) return;
-    this.lastWarnedAt = at;
-    const failed = this.failures;
-    this.failures = 0;
-    try {
-      // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
-      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode((error as { name?: unknown } | null | undefined)?.name) ?? 'Error', failed }, 'a span export failed; those spans are lost');
-    } catch {
-      // A failing logger loses the warning only.
-    }
   }
 }
 
@@ -171,6 +157,8 @@ export function traceSampler(ratio: number): Sampler {
 export interface Telemetry {
   readonly sink: SpanSink;
   readonly provider: BasicTracerProvider;
+  /** Slice 3c: the metrics, on their own private meter provider (otelMetrics.ts). */
+  readonly metrics: Metrics;
 }
 
 export interface TelemetryOptions {
@@ -182,18 +170,24 @@ export interface TelemetryOptions {
   exporter?: SpanExporter;
   /** `simple` exports each span as it ends (tests); `batch` (the default) buffers and exports in the background. */
   processor?: 'batch' | 'simple';
+  /** Where metrics go; the OTLP proto exporter when omitted (otelMetrics.ts). */
+  metricExporter?: MetricsOptions['exporter'];
+  /** A metric reader to use instead of the periodic one (tests collect by hand). */
+  metricReader?: MetricsOptions['reader'];
 }
 
 /** Build a private provider and the sink that makes spans on it. Registers nothing, anywhere. */
 export function createTelemetry(options: TelemetryOptions): Telemetry {
   const exporter = new FailureReportingExporter(options.exporter ?? new OTLPTraceExporter());
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
+  const resource = resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' });
   const provider = new BasicTracerProvider({
-    resource: resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
+    resource,
     sampler: traceSampler(options.ratio),
     spanProcessors: [processor],
   });
   const tracer = provider.getTracer(TRACER_NAME);
+  const metrics = createMetrics({ resource, exporter: options.metricExporter, reader: options.metricReader });
 
   const dbSpans = options.dbSpans ?? { minMs: DEFAULT_DB_SPAN_MIN_MS, max: DEFAULT_DB_SPANS_MAX };
 
@@ -221,6 +215,14 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const sink: SpanSink = {
     dbSpans,
     requestLines(records: readonly RequestLineRecord[]) {
+      // Slice 3c: every line counts in the metrics, sampled or not. A failing recorder loses the metrics only.
+      for (const { fields } of records) {
+        try {
+          metrics.recorder.request(fields);
+        } catch {
+          // The spans below still go.
+        }
+      }
       for (const { fields, startedAt, endedAt, dbScopes } of records) {
         // The sampler decides a request on its trace id alone, so the attributes are made only for a span that records.
         const span = tracer.startSpan(spanName(fields.name), { kind: SpanKind.SERVER, startTime: hrTimeOf(startedAt) }, ROOT_CONTEXT);
@@ -233,6 +235,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       }
     },
     jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number) {
+      try {
+        metrics.recorder.jobPass(fields);
+      } catch {
+        // A failing recorder loses the pass's metrics only; its spans below still go.
+      }
       const pass = tracer.startSpan(spanName(fields.job), {
         kind: SpanKind.INTERNAL,
         startTime: hrTimeOf(scope.startedAt),
@@ -264,10 +271,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       pass.end(hrTimeOf(endedAt));
     },
     async shutdown() {
-      await provider.shutdown();
+      // Both flush what they hold; one failing does not keep the other from flushing.
+      await Promise.allSettled([provider.shutdown(), metrics.shutdown()]);
     },
   };
-  return { sink, provider };
+  return { sink, provider, metrics };
 }
 
 /** Start telemetry for this process: build it and install its sink. Called once, by instrument.ts. */

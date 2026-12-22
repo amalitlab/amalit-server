@@ -211,12 +211,15 @@ describe('#7490 span work before the sampler', () => {
   };
   const line = { name: 'query me', outcome: 'ok', status: 200, surface: 'graphql', duration_ms: 3 };
 
-  it('a request the sampler drops reads only its name: no attribute or outcome work is done for it', () => {
+  it('a request the sampler drops reads only its name and the metrics\' fields: no span attribute or outcome work is done for it', () => {
     const { exporter } = telemetryAt(0);
     const { proxy, read } = watched(line);
     emitRequestSpans([{ fields: proxy, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] }]);
     expect(exporter.getFinishedSpans()).toEqual([]);
-    expect([...read]).toEqual(['name']);
+    // Slice 3c: every request counts in the metrics (otelMetrics.ts), sampled or not, so their fields are read; the span
+    // reads its name only. None of the other span attributes is read for a dropped request.
+    expect([...read].sort()).toEqual(['db_ops', 'duration_ms', 'name', 'outcome', 'status', 'surface']);
+    for (const spanOnly of ['op_type', 'caller', 'session', 'db_ms', 'db_rows']) expect(read.has(spanOnly), spanOnly).toBe(false);
   });
 
   it('a request the sampler keeps still reads every field it carries', () => {
