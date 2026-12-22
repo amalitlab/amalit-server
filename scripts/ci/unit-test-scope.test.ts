@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import { classify, shardList } from './unit-test-scope.mjs';
+import { classify, shardList, RELATED_FILES_PER_SHARD } from './unit-test-scope.mjs';
 
 describe('unit test scope (#5787)', () => {
   it('always runs full for merge groups, even with no changes', () => {
@@ -35,24 +35,36 @@ describe('unit test scope (#5787)', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'docs/a.md' }], [])).toBe('none');
   });
   it('gives a related set a file budget per shard, capped at the maximum', () => {
+    const budget = RELATED_FILES_PER_SHARD;
     expect(shardList(1, 2000, 12)).toEqual([1]);
-    expect(shardList(180, 2900, 12)).toEqual([1]);
-    expect(shardList(181, 2900, 12)).toEqual([1, 2]);
+    expect(shardList(budget, 2900, 12)).toEqual([1]);
+    expect(shardList(budget + 1, 2900, 12)).toEqual([1, 2]);
     expect(shardList(300, 2900, 12)).toEqual([1, 2]);
     expect(shardList(2167, 2900, 12)).toHaveLength(12);
-    expect(shardList(5000, 2900, 12)).toHaveLength(12);
+    expect(shardList(2900, 2900, 12)).toHaveLength(12);
     expect(shardList(2, 2, 4)).toEqual([1, 2]);
-    for (let count = 1; count <= 12 * 180; count++) {
+    expect(shardList(5, 5, 4)).toEqual([1, 2, 3]);
+    expect(shardList(2167, 2900, 8)).toHaveLength(8);
+    for (let count = 1; count <= 12 * budget; count++) {
       const shards = shardList(count, 2900, 12).length;
-      expect(Math.ceil(count / shards), String(count)).toBeLessThanOrEqual(180);
+      expect(Math.ceil(count / shards), String(count)).toBeLessThanOrEqual(budget);
       expect(shards).toBeLessThanOrEqual(count);
     }
   });
   it('never gives a related shard more files than a full shard', () => {
-    for (const [count, total] of [[100, 2900], [2167, 2900], [2900, 2900], [1, 1]]) {
-      const related = Math.ceil(count / shardList(count, total, 12).length);
-      expect(related, `${count}/${total}`).toBeLessThanOrEqual(Math.max(180, Math.ceil(total / 12)));
+    // The full-shard ceiling is the bound (#5947); on a small suite only the second term of shardList holds it.
+    for (const [total, maximum] of [[17, 12], [1000, 12], [2155, 12], [2900, 12], [5, 4], [1, 1]]) {
+      const ceiling = Math.ceil(total / maximum);
+      for (let count = 1; count <= total; count++) {
+        const related = Math.ceil(count / shardList(count, total, maximum).length);
+        expect(related, `${count}/${total} over ${maximum}`).toBeLessThanOrEqual(ceiling);
+      }
     }
+  });
+  it('refuses counts that are not positive integers', () => {
+    expect(() => shardList(Number.NaN, 2900, 12)).toThrow('invalid shard counts');
+    expect(() => shardList(1.5, 2900, 12)).toThrow('invalid shard counts');
+    expect(() => shardList(10, 0, 12)).toThrow('invalid shard counts');
   });
 });
 
