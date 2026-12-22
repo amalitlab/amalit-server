@@ -71,7 +71,7 @@ beforeEach(async () => {
 
   // The App's shared team space: its agent chats list for every member; the team chat and a Channel root never do.
   const shared = await db.memory.create({
-    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId: app.id },
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
   });
   await chat(shared.id, 'chats:shared');
   await chat(shared.id, 'chats:team');
@@ -146,6 +146,11 @@ describe('#3223 myChatsPage keeps the myChats gate, branch by branch', () => {
 
     // Two more Apps the owner belongs to, each with a team space holding one chat: the first has the Agent but is
     // soft-deleted, the second is live but never installed the Agent.
+    // #3464 slice C: the list is the turn's choice, so each team space names its Agent. The second App's chat is
+    // chosen by ANOTHER Agent, which is what keeps it out of this Agent's list.
+    const otherAgent = await db.agent.create({
+      data: { id: generateId(), organizationId: org.id, name: 'other', urn: `${org.urn}:other`, visibility: 'ORGANIZATION' },
+    });
     const teamSpace = async (tag: string, opts: { agent: boolean; deletedAt?: Date }) => {
       const a = await db.app.create({
         data: { id: generateId(), organizationId: org.id, name: tag, urn: `${org.urn}:${tag}`, deletedAt: opts.deletedAt },
@@ -153,7 +158,7 @@ describe('#3223 myChatsPage keeps the myChats gate, branch by branch', () => {
       if (opts.agent) await db.appAgent.create({ data: { appId: a.id, agentId: agent.id } });
       await db.appMember.create({ data: { appId: a.id, userId: owner.id, role: 'admin' } });
       const m = await db.memory.create({
-        data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:${tag}-shared`, name: tag, class: 'app', appId: a.id },
+        data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:${tag}-shared`, name: tag, class: 'app', appId: a.id, sharedMemoryOfAgentId: opts.agent ? agent.id : otherAgent.id },
       });
       await chat(m.id, `chats:${tag}`);
     };

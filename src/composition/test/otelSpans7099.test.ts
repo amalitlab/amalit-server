@@ -83,13 +83,18 @@ let userId: string;
 let restoreLog: () => void;
 let exporter: InMemorySpanExporter;
 
+/** Every database operation is a span (minimum 0), so the markers are looked for in all of them. */
+const EVERY_DB_SPAN = { minMs: 0, max: 1000 };
+const isDb = (s: ReadableSpan) => s.name.startsWith('db ');
+const workSpans = () => exporter.getFinishedSpans().filter((s) => !isDb(s));
+
 /** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
 /** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
 const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
-function telemetry(target: SpanExporter | null) {
+function telemetry(target: SpanExporter | null, dbSpans = EVERY_DB_SPAN) {
   if (!target) return setSpanSink(null);
-  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple' });
+  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple', dbSpans });
   madeProviders.push({ shutdown: vi.spyOn(made.provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
   providers.push(made.provider);
   setSpanSink(made.sink);
@@ -143,13 +148,14 @@ async function mcp(body: unknown, credential: string) {
 const toolCall = (name: string, args: Record<string, unknown>, id = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
 
 /**
- * The spans are made when the response closes, just after the client has read it: wait for the count to be reached, then
- * for the event loop to turn twice (the close handlers of a request all run within that), instead of a fixed sleep.
+ * The request, pass and step spans (database spans left out) are made when the response closes, just after the client has
+ * read it: wait for the count to be reached, then for the event loop to turn twice (the close handlers of a request all run
+ * within that), instead of a fixed sleep.
  */
 async function spansSettled(count: number): Promise<ReadableSpan[]> {
-  await vi.waitFor(() => expect(exporter.getFinishedSpans().length).toBeGreaterThanOrEqual(count));
+  await vi.waitFor(() => expect(workSpans().length).toBeGreaterThanOrEqual(count));
   await turnEventLoop();
-  return exporter.getFinishedSpans();
+  return workSpans();
 }
 const turnEventLoop = async () => { for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
 
@@ -164,9 +170,19 @@ describe('#7099 root spans on the real server', () => {
     expect(span.spanContext().traceId).not.toBe(INBOUND_TRACE_ID);
     expect(span.status).toEqual({ code: SpanStatusCode.OK });
     expect(span.events).toEqual([]);
-    expect(Object.keys(span.attributes).sort()).toEqual(['hadron.caller', 'hadron.db_ms', 'hadron.db_ops', 'hadron.db_rows', 'hadron.duration_ms', 'hadron.name', 'hadron.op_type', 'hadron.outcome', 'hadron.session', 'hadron.status', 'hadron.surface'].sort());
+    expect(Object.keys(span.attributes).sort()).toEqual(['hadron.caller', 'hadron.db_ms', 'hadron.db_ops', 'hadron.db_rows', 'hadron.db_spans_dropped', 'hadron.duration_ms', 'hadron.name', 'hadron.op_type', 'hadron.outcome', 'hadron.session', 'hadron.status', 'hadron.surface'].sort());
     expect(span.attributes).toMatchObject({ 'hadron.surface': 'graphql', 'hadron.caller': 'user_key', 'hadron.status': 200, 'hadron.outcome': 'ok' });
     expect(span.attributes['hadron.db_ops']).toBeGreaterThan(0);
+    // 3b: every operation the real client counted is a child of the request, named and attributed by model and operation only.
+    const dbSpans = exporter.getFinishedSpans().filter(isDb);
+    expect(dbSpans).toHaveLength(span.attributes['hadron.db_ops'] as number);
+    expect(span.attributes['hadron.db_spans_dropped']).toBe(0);
+    for (const s of dbSpans) {
+      expect(s.name).toMatch(/^db ([A-Z][A-Za-z]*\.[a-zA-Z]+|\$[a-zA-Z]+)$/);
+      expect(s.parentSpanContext?.spanId).toBe(span.spanContext().spanId);
+      expect(Object.keys(s.attributes).filter((k) => k !== 'hadron.model')).toEqual(['hadron.operation']);
+    }
+    expect(dbSpans.some((s) => s.name.startsWith('db UserApiKey.'))).toBe(true);
     expect(JSON.stringify([span.name, span.attributes, span.status])).not.toMatch(/mk7099/);
   });
 
@@ -183,8 +199,8 @@ describe('#7099 root spans on the real server', () => {
 
     const refused = await graphql({ query: '{ nope }' }, key);
     expect(refused.status).toBe(400);
-    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(3));
-    const last = exporter.getFinishedSpans()[2];
+    await vi.waitFor(() => expect(workSpans()).toHaveLength(3));
+    const last = workSpans()[2];
     expect(last.status.code).toBe(SpanStatusCode.ERROR);
     expect(last.status.message).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/);
   });
@@ -217,11 +233,17 @@ describe('#7099 telemetry changes no response', () => {
     const off = await run();
     telemetry(exporter);
     const on = await run();
-    await vi.waitFor(() => expect(exporter.getFinishedSpans()).toHaveLength(6));
+    await vi.waitFor(() => expect(workSpans()).toHaveLength(6));
     let thrown = 0;
-    telemetry({ export: () => { thrown += 1; throw new Error('exporter down'); }, shutdown: async () => undefined });
+    telemetry({ export: () => { thrown += 1; throw new Error('exporter down'); }, shutdown: async () => undefined }, { minMs: 0, max: 0 });
     const failing = await run();
     await vi.waitFor(() => expect(thrown).toBe(6));
+    // 3b: and alike when it throws with database spans in the trace.
+    thrown = 0;
+    telemetry({ export: () => { thrown += 1; throw new Error('exporter down'); }, shutdown: async () => undefined });
+    const failingDb = await run();
+    await vi.waitFor(() => expect(thrown).toBeGreaterThan(6));
+    expect(failingDb).toEqual(off);
     expect(on).toEqual(off);
     expect(failing).toEqual(off);
   });
@@ -276,6 +298,7 @@ describe('#7099 planted markers reach no span', () => {
     const spans = await spansSettled(8);
     // The eight the requests and the pass made; a ninth would be a span nobody planned for, and the names below pin each.
     expect(spans).toHaveLength(8);
+    expect(exporter.getFinishedSpans().some((s) => s.name.startsWith('db Secret'))).toBe(true); // the secret's own reads and writes are among them
     const names = spans.map((s) => s.name);
     for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret', 'ot-secret-use', 'use']) {
       expect(names, expected).toContain(expected);

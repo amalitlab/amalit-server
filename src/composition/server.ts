@@ -35,6 +35,7 @@ import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { staleSessionHeaderPlugin } from '../modules/platform/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/auth/api/graphql/billingOnlyPlugin.js';
 import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
@@ -417,7 +418,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       typeDefs,
       // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
       resolvers: withRootFieldOrdinals(deploymentResolvers),
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,

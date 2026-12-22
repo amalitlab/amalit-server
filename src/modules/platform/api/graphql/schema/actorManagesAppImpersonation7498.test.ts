@@ -7,8 +7,9 @@
  * thing that refuses. `appAccessGate.ts` and `appManagement.ts` are both platform's, so mocking one from a test beside the
  * other keeps the rule that a test does not mock another module's file.
  *
- * Not pinned: the same line in `admitOnHolderRight` (the instructed path), which needs a transaction and a session row; it is
- * on amalit-server#7818.
+ * The same line in `admitOnHolderRight` (the instructed path) is pinned the same way: `resolvers.instruction.js` (also
+ * platform's) is stubbed so the session lock and the instruction check would admit a person, and the line is then the only
+ * thing that refuses; the stubs must not be reached (#7818).
  */
 import { describe, expect, it, vi } from 'vitest';
 
@@ -18,7 +19,14 @@ vi.mock('../../../lib/auth/appManagement.js', async (importOriginal) => ({
   managesApp: managesAppMock,
 }));
 
-import { actorManagesApp } from './appAccessGate.js';
+const instructionMocks = vi.hoisted(() => ({ lockCallerSession: vi.fn(), requireInstructedActKeepingRuns: vi.fn() }));
+vi.mock('./resolvers.instruction.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./resolvers.instruction.js')>()),
+  lockCallerSession: instructionMocks.lockCallerSession,
+  requireInstructedActKeepingRuns: instructionMocks.requireInstructedActKeepingRuns,
+}));
+
+import { actorManagesApp, admitOnHolderRight } from './appAccessGate.js';
 
 const app = { id: 'app-1' } as any;
 const actor = { kind: 'user', userId: 'user-1' } as any;
@@ -35,5 +43,22 @@ describe('#7498 actorManagesApp, first layer alone', () => {
     managesAppMock.mockReset().mockResolvedValue(true);
     expect(await actorManagesApp(ctx(), app, actor, 'manage')).toBe(true);
     expect(managesAppMock).toHaveBeenCalledOnce();
+  });
+});
+
+describe('#7498 admitOnHolderRight, second layer alone', () => {
+  const instructed = { claim: null } as any;
+  it('is false for an impersonated caller even when the instruction check would admit a person, and reaches neither stub', async () => {
+    instructionMocks.lockCallerSession.mockReset().mockResolvedValue(undefined);
+    instructionMocks.requireInstructedActKeepingRuns.mockReset().mockResolvedValue({ kind: 'person' });
+    expect(await admitOnHolderRight(impersonating, app, actor, instructed, () => true)).toBe(false);
+    expect(instructionMocks.lockCallerSession).not.toHaveBeenCalled();
+    expect(instructionMocks.requireInstructedActKeepingRuns).not.toHaveBeenCalled();
+  });
+  it('control: the same stubs admit the unimpersonated caller', async () => {
+    instructionMocks.lockCallerSession.mockReset().mockResolvedValue(undefined);
+    instructionMocks.requireInstructedActKeepingRuns.mockReset().mockResolvedValue({ kind: 'person' });
+    expect(await admitOnHolderRight(ctx({ db: {}, sessionId: 's' }), app, actor, instructed, () => true)).toBe(true);
+    expect(instructionMocks.requireInstructedActKeepingRuns).toHaveBeenCalledOnce();
   });
 });
