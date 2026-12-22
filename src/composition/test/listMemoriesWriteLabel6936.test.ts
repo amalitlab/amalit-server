@@ -130,4 +130,22 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     expect(small.queries).toBeGreaterThan(0);
     expect(large.queries).toBe(small.queries);
   });
+
+  // #6936 ruling (Bill, 2026-12-22): a knowledge or App row the access map already grants READ_WRITE is not asked of the
+  // write gate (the gate costs queries per such row). This pins that choice: if the gate ever refuses a row the map grants,
+  // a label here would over-promise, and this test fails. The rows are the ones the gate refuses by rule: an install memory
+  // and a soft-deleted memory, next to an ordinary App-class row it allows.
+  it('a row the gate refuses by rule is never labelled read-write: an install memory is read-only, a deleted memory is not listed, an App row the gate allows is read-write', async () => {
+    const install = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'install', urn: `${acme.id.toLowerCase()}:install-6936`, organizationId: acme.id, appId: teamAppId, isInstallMemory: true, installOfAgentId: agentR.id } });
+    const deleted = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'gone', urn: `${acme.id.toLowerCase()}:gone-6936`, organizationId: acme.id, visibility: 'ORGANIZATION', deletedAt: new Date() } });
+    const appRow = await db.memory.create({ data: { id: generateId(), class: 'app', name: 'app-row', urn: `${acme.id.toLowerCase()}:app-row-6936`, organizationId: acme.id, appId: teamAppId } });
+    for (const [who, caller] of [['Acme ADMIN', admin], ['Acme OWNER', owner]] as const) {
+      expect(await labelOf(caller, install.id), `${who}: install memory`).toBe('read-only');
+      expect(await canWriteToMemory(db, authOf(caller), install.id), `${who}: gate refuses the install memory`).toBe(false);
+      expect(await labelOf(caller, deleted.id), `${who}: deleted memory`).toBe('absent');
+      expect(await canWriteToMemory(db, authOf(caller), deleted.id), `${who}: gate refuses the deleted memory`).toBe(false);
+      const shown = await labelOf(caller, appRow.id);
+      expect(shown, `${who}: App row`).toBe((await canWriteToMemory(db, authOf(caller), appRow.id)) ? 'read-write' : 'read-only');
+    }
+  });
 });
