@@ -11,7 +11,7 @@
 --
 -- HDPRF refusal (#3770): refuses only while a view or rule, a trigger, or a function still reads `apps.role`, or while
 -- another column or a function still uses the enum type (looked up in the catalog), and while `apps` is busy. It refuses
--- nothing on data: the column held a constant. Boot then marks this migration rolled back and serves the schema that
+-- nothing on data: stage 1 turned the value into a constant READER that nothing reads. Boot then marks this migration rolled back and serves the schema that
 -- exists (the column stays, which the new client ignores). A function is any one outside pg_catalog and
 -- information_schema that no extension owns. A SQL-standard body (BEGIN ATOMIC) records its column dependencies and is
 -- matched on them; every other body is text Postgres does not parse for dependencies, so it is matched on its text: a
@@ -26,8 +26,9 @@
 -- changes nothing.
 --
 -- ROLLBACK: after this migration no pre-stage-3 image can serve (P2022 on every App read). Recovery is the reverse DDL,
--- run as the owner under a grant, BEFORE rolling the image back; every row comes back READER, which is what every
--- row held:
+-- run as the owner under a grant, BEFORE rolling the image back; every row comes back READER. Since stage 1 (#4469)
+-- nothing reads or writes the stored value, and Apps created before it may have held other values (the production
+-- distribution is in the preflight receipt); the rollback does not restore them:
 --   CREATE TYPE "AppMembershipRole" AS ENUM ('OWNER', 'ADMIN', 'CONTRIBUTOR', 'READER');
 --   ALTER TABLE apps ADD COLUMN role "AppMembershipRole" NOT NULL DEFAULT 'READER';
 
@@ -55,7 +56,8 @@ BEGIN
     JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
     WHERE d.classid = 'pg_rewrite'::regclass AND d.refobjid = 'apps'::regclass AND a.attname = 'role'
     UNION ALL
-    -- A trigger whose WHEN clause, or whose UPDATE OF list, names apps.role.
+    -- A trigger whose WHEN clause, or whose UPDATE OF list, names apps.role (the tgattr test and the pg_depend row
+    -- overlap on purpose: either alone catches UPDATE OF role, the pair covers a WHEN clause too).
     SELECT 'trigger ' || t.tgname
     FROM pg_trigger t
     JOIN pg_attribute a ON a.attrelid = t.tgrelid
@@ -93,6 +95,18 @@ BEGIN
   END IF;
 END $$;
 
-ALTER TABLE "apps" DROP COLUMN IF EXISTS "role";
-
-DROP TYPE IF EXISTS "AppMembershipRole";
+-- The reader check above looks only at what it can name. Anything else that depends on the column or on the enum type
+-- (an array column of the enum, a domain over it, a composite type with an enum attribute, a policy, a generated
+-- column) makes the plain DROP fail with 2BP01, which stops boot (#3236). The drops therefore run in one block that
+-- turns dependent_objects_still_exist into the HDPRF refusal; the file is one transaction, so the refusal also undoes
+-- a column drop that already ran.
+DO $$
+BEGIN
+  ALTER TABLE "apps" DROP COLUMN IF EXISTS "role";
+  DROP TYPE IF EXISTS "AppMembershipRole";
+EXCEPTION
+  WHEN dependent_objects_still_exist THEN
+    RAISE EXCEPTION 'refusing to drop apps.role: another object still depends on it or on the enum type (%)', SQLERRM
+      USING ERRCODE = 'HDPRF',
+            HINT = 'Drop or rewrite the dependent object first (#4574); nothing was applied.';
+END $$;

@@ -11,7 +11,7 @@
  * - D2: the migration, replayed on a populated old shape, drops exactly the column and the type, changes no other value,
  *   and a second run is a no-op.
  * - D3: the HDPRF preflight refuses (and leaves the column) while a view, a trigger or a function still reads
- *   `apps.role`, or while another column or function still uses the enum type. The function match is on body text and
+ *   `apps.role`, or while another column, function, array column, domain or composite type still uses the enum type (a plain 2BP01 on the drop is turned into the same refusal). The function match is on body text and
  *   over-refuses on purpose (the header of the migration).
  * - D4: a busy `apps` table is the HDPRF refusal, not a lock timeout that stops boot.
  */
@@ -117,7 +117,7 @@ describe('#4574 stage 3: apps.role is dropped', () => {
 
   describe('D3: the HDPRF preflight refuses while something still reads apps.role or uses the type', () => {
     const readers: Array<[string, string]> = [
-      ['a view', `CREATE TEMP VIEW role_reader_4574 AS SELECT id, role FROM pg_temp.apps`],
+      ['a view', `CREATE TEMP VIEW role_reader_4574 AS SELECT id FROM pg_temp.apps WHERE role IS NOT NULL`],
       ['a trigger on UPDATE OF role', `CREATE TRIGGER role_reader_4574 BEFORE UPDATE OF role ON pg_temp.apps
         FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()`],
       ['a public function whose body names apps and role', `CREATE FUNCTION public.role_reader_4574() RETURNS bigint LANGUAGE sql
@@ -130,6 +130,10 @@ describe('#4574 stage 3: apps.role is dropped', () => {
       ['a SQL-standard body (matched on its dependency)', `CREATE FUNCTION role_reader_4574() RETURNS bigint LANGUAGE sql
         BEGIN ATOMIC SELECT count(*) FROM pg_temp.apps WHERE role IS NOT NULL; END`],
       ['another column of the enum type', `CREATE TEMP TABLE role_user_4574 (id text, r "AppMembershipRole")`],
+      // Belinda, LOCAL at ff4f4d09: each passes the reader check and stops the plain DROP TYPE with 2BP01.
+      ['an array column of the enum type', `CREATE TEMP TABLE role_arr_4574 (id text, r "AppMembershipRole"[])`],
+      ['a domain over the enum type', `CREATE DOMAIN public.role_dom_4574 AS "AppMembershipRole"`],
+      ['a composite type with an enum attribute', `CREATE TYPE public.role_comp_4574 AS (r "AppMembershipRole")`],
       ['a function taking the enum type', `CREATE FUNCTION public.role_user_4574(r "AppMembershipRole") RETURNS text LANGUAGE sql AS 'SELECT 1::text'`],
     ];
     for (const [what, ddl] of readers) {
