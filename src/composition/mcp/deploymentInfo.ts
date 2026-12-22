@@ -671,8 +671,9 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // target up, and `revokeAgentSubscription` for a user with no subscription answers `NOT_FOUND`.
 // 0.114.0 — ADDITIVE (GraphQL) (#7504, cor:dmo:040:03, QSJ C): `User.organizationMembershipsWithheld: Boolean!`, true when `organizationMemberships` was withheld from the caller (an App key or run, a worker session, an admin acting as the person, another person's profile read by a non-admin), false for the person and for a platform admin, also on an empty list; an organization deleted or a membership ended leaves it false. `organizationMemberships` itself is unchanged. No migration, no MCP change.
 // 0.115.0 — ADDITIVE for the names, with changed texts (GraphQL, MCP and HTTP) (#4534 step 3): the request headers are named `X-Amalit-Session`, `X-Amalit-Client-Id`, `X-Amalit-Memory-Keys` and
-// `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When a request carries both, the `X-Amalit-*` one decides, even if it is empty or wrong; the
-// other is not read. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling, so a client that matches on those texts or on `data.header` must read the new one. The server's cookies are `amalit_*` and
+// `X-Amalit-Operation-Key`; each `X-Hadron-*` name is still accepted. When the `X-Amalit-*` header is present it decides, even if it is empty or wrong; the
+// `X-Hadron-*` one is read only when it is absent. Messages, tool descriptions and `SESSION_NAME_CONFLICT`'s `data.header` name the new spelling, so a client that matches on those texts or on `data.header` must read the new one.
+// The error code `SESSION_HEADER_UNSUPPORTED` no longer exists: sessionless serving of `/mcp` now binds the session the header names (#5857) instead of refusing it, so the header is never ignored. The server's cookies are `amalit_*` and
 // `_amalit_csrf`, with the same rule for the `hadron_*` ones, which every set and clear also expires. No migration.
 // 0.117.0 — ADDITIVE + behaviour (MCP) (#7430, cor:agt:020:03, QSE and QTK): `hadron_start_session` takes `agent` (id, URN, name or role) and binds the chat to that
 // Agent with no worker, answering its served boot prompt and where its tasks and processes are; and it takes `workerRef` again, binding as the CLI does.

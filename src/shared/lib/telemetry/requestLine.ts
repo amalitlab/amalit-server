@@ -67,6 +67,10 @@ export interface ClosedResponse {
  * request. In a request with several calls, the first call's line also carries the request's own work, done outside
  * any call (the key and session lookups before the calls): its window starts with the request and its counts include
  * those operations, so every operation of the request is counted on exactly one line (#8003).
+ *
+ * The window is exact only for work done before the calls. The request's own work done after the last call is counted on
+ * the first line too, and a span made of it lies after that line's window, which ends when the first call ends (#8015).
+ * Counts and the span cap are right; only the nesting of such a span in its parent's window is not.
  */
 export function requestLineFields(scope: WorkScope, response: ClosedResponse, requestId: string | null, now = performance.now()): Array<Record<string, unknown>> {
   return requestLineRecords(scope, response, requestId, now).map((record) => record.fields);
@@ -116,6 +120,8 @@ export function requestLineRecords(scope: WorkScope, response: ClosedResponse, r
   if (scope.children.length > 1) {
     // #8003: the request's own operations hold slots of the root's span cap (spans.ts), so they go with a line that makes
     // spans of them: the first call's, which is the one that follows the work before the calls.
+    // `own` is the request's totals minus its calls' totals. That is the request's own work only because recordDbOperation
+    // (workScope.ts) counts each operation in its scope and in every scope above it, the root included (#8015).
     const own = { dbOps: scope.dbOps, dbMs: scope.dbMs, dbRows: scope.dbRows };
     for (const child of scope.children) {
       own.dbOps -= child.dbOps;

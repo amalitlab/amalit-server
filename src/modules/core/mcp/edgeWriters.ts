@@ -388,7 +388,7 @@ export async function addEdge(args: {
           occupant.type !== (edgeType ?? DEFAULT_EDGE_TYPE) ||
           occupant.description !== description || occupant.isRunnable !== isRunnable ||
           occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-        return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; choose another loc.`;
+        return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; give the edge a name or a loc of its own.`;
       }
     }
     // #6049: the source's edge-set marker as this transaction leaves it (an idempotent replay wrote nothing, so the value
@@ -602,7 +602,7 @@ export async function replaceOutgoingEdgesInTransaction(
     // locs in this request. Abort the enclosing node+edge transaction so the
     // old outgoing set and any node edit remain intact.
     if (count !== args.resolved.length) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
+      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; give each edge a name or a loc of its own.');
     }
   }
   if (newLinks && before) {
@@ -673,7 +673,7 @@ export async function addOutgoingEdgesInTransaction(
     if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
         occupant.name !== e.name || occupant.type !== (e.type ?? DEFAULT_EDGE_TYPE) || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
         occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
+      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; give each edge a name or a loc of its own.');
     }
     unchanged += 1;
   }
