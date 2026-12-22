@@ -36,8 +36,8 @@ function fieldLines(type: GraphQLNamedType | undefined): Map<string, string> {
 const FROM_ABOVE = { Memory: ['agent', 'app', 'appLinksPage'], Node: [...NODE_FIELDS_FROM_ABOVE].sort() };
 
 describe("core's part of the schema text", () => {
-  it('defines 206 types and extends only the root types and Organization', () => {
-    expect(defined).toHaveLength(206);
+  it('defines 207 types and extends only the root types and Organization', () => {
+    expect(defined).toHaveLength(207);
     const extensions = definitions.filter((d) => d.kind === Kind.OBJECT_TYPE_EXTENSION).map((d) => d.name.value);
     expect(extensions.sort()).toEqual(['Mutation', 'Organization', 'Query']);
     expect(extended('Organization').sort()).toEqual(['memories', 'subscriptions']);

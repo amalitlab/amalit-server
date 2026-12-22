@@ -18,6 +18,7 @@ import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
+import { loadRosterPeople, type RosterPersonTask } from '../../../lib/agentTasks/rosterPeople.js';
 import { loadRosterTaskSummaries, type RosterTaskSummary } from '../../../lib/agentTasks/rosterSummary.js';
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { loadTeamRoster, type RosterEntry } from '../../../lib/agentTasks/roster.js';
@@ -117,11 +118,11 @@ async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx:
     }
 }
 
-async function readTeamRoster(ctx: Context, appRef: string) {
-  return withRosterAppRead(ctx, appRef, projectTeamRoster);
+async function readTeamRoster(ctx: Context, appRef: string, opts: { people?: boolean } = {}) {
+  return withRosterAppRead(ctx, appRef, (readCtx, app) => projectTeamRoster(readCtx, app, opts.people === true));
 }
 
-async function projectTeamRoster(readCtx: Context, app: TaskApp) {
+async function projectTeamRoster(readCtx: Context, app: TaskApp, withPeople = false) {
   const tx = readCtx.db;
   const asOf = new Date();
   const [entries, checks] = await Promise.all([
@@ -138,9 +139,17 @@ async function projectTeamRoster(readCtx: Context, app: TaskApp) {
   const pauses = new Map(settings.map((s) => [s.workerId, s.pausedUntil]));
   const workingStateVisible = workerIds.length > 0 && await maySeeWorkerInternals(readCtx, app.id);
   const { holders, terminals } = await loadRosterWorkingState(readCtx, tx, workerIds, workingStateVisible);
+  // #7038: the people of the report are the App's tasks, so the same gate as `currentTask` decides; a reader who fails it
+  // costs no query and gets no count (null), so the answer discloses nothing.
+  const people = withPeople && canReadTasks
+    ? await loadRosterPeople(tx, app, asOf, (ids) => canSeeUserPersonalFieldsMany(readCtx, ids))
+    : null;
   return {
     appId: app.id,
     asOf,
+    people: people?.people ?? [],
+    peopleTotal: people?.peopleTotal ?? null,
+    peopleTruncated: people?.peopleTruncated ?? false,
     workers: entries.map((e): RosterRow => ({ ...e, appId: app.id, teamPlacement: workingStateVisible ? e.teamPlacement : null, appUrn: app.urn, checkStatus: checks.get(e.workerId) ?? null,
       pausedUntil: pauses.get(e.workerId) ?? null, currentTask: tasks.get(e.workerId) ?? null,
       heldBy: holders.get(e.workerId)?.heldBy ?? null, heldAt: holders.get(e.workerId)?.heldAt ?? null,
@@ -180,7 +189,7 @@ async function readTeamWorkerLoad(ctx: Context, appRef: string, workerRef: strin
 
 export const agentTaskMatchingQueries = {
   teamWorkerLoad: (_: unknown, { appRef, workerRef }: { appRef: string; workerRef: string }, ctx: Context) => readTeamWorkerLoad(ctx, appRef, workerRef),
-  teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef),
+  teamRoster: (_: unknown, { appRef }: { appRef: string }, ctx: Context) => readTeamRoster(ctx, appRef, { people: true }),
   teamComposition: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
     const roster = await readTeamRoster(ctx, appRef);
     return { appId: roster.appId, asOf: roster.asOf, lanes: groupComposition(roster.workers) };
@@ -250,6 +259,7 @@ export async function rosterModelGroups(row: { appId: string; model: string | nu
 
 export const agentTaskMatchingFieldResolvers = {
   TeamRosterTaskSummary: { status: (r: RosterTaskSummary) => toGqlWord(r.status) },
+  TeamRosterPersonTask: { id: (t: RosterPersonTask) => t.taskId, status: (t: RosterPersonTask) => toGqlWord(t.status) },
   TeamRosterEntry: {
     modelGroups: (r: RosterRow, _: unknown, ctx: Context, info?: { operation?: { operation?: string } }) =>
       rosterModelGroups(r, ctx, info?.operation?.operation === 'query'),
