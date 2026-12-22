@@ -7,11 +7,52 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { amendInputSchema, askInputSchema, refuseMalformedCitations } from './codec.js';
 
-/** Whether a field is, under its optional / nullable wrappers, an array whose items accept `{ spec }`. */
+/** Wrappers that hold one inner schema and change nothing about the shape of what they accept. */
+const WRAPPERS = new Set(['optional', 'nullable', 'default', 'prefault', 'nonoptional', 'readonly', 'catch']);
+
+/** The schema under its wrappers: a pipe by its input side, a lazy by what it yields. */
+function unwrapped(schema: z.core.$ZodType): z.core.$ZodType {
+  let s = schema;
+  for (let depth = 0; depth < 32; depth++) {
+    const def = s._zod.def as z.core.$ZodTypeDef & { innerType?: z.core.$ZodType; in?: z.core.$ZodType; getter?: () => z.core.$ZodType };
+    if (WRAPPERS.has(def.type) && def.innerType) s = def.innerType;
+    else if (def.type === 'pipe' && def.in) s = def.in;
+    else if (def.type === 'lazy' && def.getter) s = def.getter();
+    else return s;
+  }
+  throw new Error('takesCitations: schema wrappers nest too deep');
+}
+
+/**
+ * #7648: whether some variant of an item schema is an object that declares a `spec` key. Judged by the shape, not by parsing
+ * a bare `{ spec }`, so an item that also needs other fields is still found (the guard reads `item.spec` whatever else the item
+ * holds).
+ */
+function itemDeclaresSpec(item: z.core.$ZodType): boolean {
+  const s = unwrapped(item);
+  const def = s._zod.def as z.core.$ZodTypeDef & {
+    shape?: Record<string, unknown>;
+    options?: readonly z.core.$ZodType[];
+    left?: z.core.$ZodType;
+    right?: z.core.$ZodType;
+  };
+  switch (def.type) {
+    case 'object':
+      return Object.hasOwn(def.shape ?? {}, 'spec');
+    case 'union':
+      return (def.options ?? []).some(itemDeclaresSpec);
+    case 'intersection':
+      return (def.left !== undefined && itemDeclaresSpec(def.left)) || (def.right !== undefined && itemDeclaresSpec(def.right));
+    default:
+      return false;
+  }
+}
+
+/** Whether a field is, under its wrappers, an array whose items carry a `spec` (#7538; by the items' shape since #7648). */
 function takesCitations(field: z.core.$ZodType): boolean {
-  let s = field;
-  while (s instanceof z.ZodOptional || s instanceof z.ZodNullable) s = s.unwrap();
-  return s instanceof z.ZodArray && z.safeParse(s.element, { spec: 'cor:api:260' }).success;
+  const s = unwrapped(field);
+  const def = s._zod.def as z.core.$ZodTypeDef & { element?: z.core.$ZodType };
+  return def.type === 'array' && def.element !== undefined && itemDeclaresSpec(def.element);
 }
 
 /**
