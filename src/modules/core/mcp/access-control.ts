@@ -40,6 +40,7 @@ import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/au
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
+import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
@@ -206,6 +207,17 @@ export async function getMemoryAccess(
     for (const id of await memoryAccessRules().installedRow.readable({ db, caller: auth })) access.set(id, 'READ_ONLY');
   }
 
+  // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
+  // memory it may not read leaves the map, and one it may read but not write is read-only.
+  if (access.size > 0 && credentialNarrows(auth)) {
+    const ids = [...access.keys()];
+    const readable = new Set(await keepCredentialReach(db, auth, ids, 'read'));
+    const writable = new Set(await keepCredentialReach(db, auth, ids.filter((id) => access.get(id) === 'READ_WRITE'), 'write'));
+    for (const id of ids) {
+      if (!readable.has(id)) access.delete(id);
+      else if (access.get(id) === 'READ_WRITE' && !writable.has(id)) access.set(id, 'READ_ONLY');
+    }
+  }
   return access;
 }
 
@@ -443,6 +455,16 @@ interface MemoryWriteRowOptions extends ShareArmOptions {
  * A batch's preloads (`access`, `definitionIds`) only replace lookups this function would otherwise make for itself.
  */
 async function canWriteToMemoryRow(
+  db: PrismaClient,
+  auth: AuthContext,
+  memory: MemoryWriteRow,
+  opts: MemoryWriteRowOptions = {},
+): Promise<boolean> {
+  // #1880 (S4): the holder's gates first, then a worker session's credential narrows.
+  return await canWriteToMemoryRowAsHolder(db, auth, memory, opts) && await credentialKeeps(db, auth, memory.id, 'write');
+}
+
+async function canWriteToMemoryRowAsHolder(
   db: PrismaClient,
   auth: AuthContext,
   memory: MemoryWriteRow,
@@ -715,7 +737,17 @@ function readsOwnNoAppHolding(auth: AuthContext, memory: MemoryReadRow): boolean
 }
 
 /** Apply the canonical MCP memory-read gate to a row that is already loaded. */
+/** The row read gate: the holder's gates ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4). */
 async function canReadMemoryRow(
+  db: PrismaClient,
+  auth: AuthContext,
+  memory: MemoryReadRow,
+  opts: MemoryReadRowOptions = {},
+): Promise<boolean> {
+  return await canReadMemoryRowAsHolder(db, auth, memory, opts) && await credentialKeeps(db, auth, memory.id, 'read');
+}
+
+async function canReadMemoryRowAsHolder(
   db: PrismaClient,
   auth: AuthContext,
   memory: MemoryReadRow,
@@ -932,6 +964,8 @@ export async function filterReadableMemoryIds(
   // #6715 fix forward: a platform admin's batch needs the access map only for an Agent's instructions the caller does not
   // manage. `managed(userId)` is inside every map built for a caller with a user (getOrgReadableMemoryIds carries it), so a
   // managed row is admitted here exactly as the map would admit it; the map, when needed, is the call's one map.
+  // `definitionIds` is set exactly when `isPlatformAdmin(auth)` (above), so the `!== undefined` test below is true whenever
+  // that one is: it only keeps the type honest, it does not guard a state that can occur.
   const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin(auth) && definitionIds !== undefined && definitionIds.size > 0
     ? new Set(auth.userId
       ? await memoryAccessRules().definitionManagers.managed({ db, userId: auth.userId, onlyMemoryId: [...definitionIds] })

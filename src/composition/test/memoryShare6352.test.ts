@@ -23,7 +23,7 @@ import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { getAccessibleMemoryIds as getGraphqlAccessibleMemoryIds, requireMemoryWriteAccess, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
-import { isShareMoveOut } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { isShareTakeOut } from '../../modules/core/lib/auth/granteeShareAccess.js';
 import {
   canReadMemory, canWriteToMemory, EXPLICIT_REF, filterReadableMemoryIds, getAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
@@ -329,7 +329,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
   });
 
   it('cloneNode: a grantee cannot clone a shared node into another memory; a writer clones inside the shared memory', async () => {
-    const copyOut = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
+    const copyOut = 'Forbidden: only the owner may take content out of a shared memory';
     for (const m of [freeR, freeW]) {
       expect(await refusal(M.cloneNode({}, { sourceRef: `hrn:node:${m.urn}:probe`, targetMemoryRef: mine.id }, gql(grantee))))
         .toEqual({ code: 'FORBIDDEN', message: copyOut });
@@ -343,9 +343,9 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(out.memoryId).toBe(ownerMine.id);
   });
 
-  it('moveNode serves a writer grantee into another memory and refuses a reader; hadron_move_node keeps a grantee inside', async () => {
-    const moveOut = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
-    // MCP: not yet open to a grantee, as before MCP honoured shares.
+  it('moveNode and hadron_move_node keep a reader and a writer grantee inside the shared memory', async () => {
+    const moveOut = 'Forbidden: only the owner may take content out of a shared memory';
+    // MCP (cor:dmo:060:08).
     const mcp = createTestableMcpServer(signIn(grantee));
     expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:sub`, targetUrn: `hrn:node:${mine.urn}:sub` }))
       .toBe(`${moveOut}.`);
@@ -360,16 +360,21 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(inside.memoryId).toBe(freeW.id);
     expect(await mcp.callToolText('hadron_move_node', { urn: `hrn:node:${freeW.urn}:moved`, targetUrn: `hrn:node:${freeW.urn}:sub` }))
       .not.toContain('Forbidden');
-    // GraphQL: a writer grantee moves the subtree into their own memory.
-    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee));
-    expect(out.memoryId).toBe(mine.id);
-    expect(await db.node.count({ where: { memoryId: mine.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    // GraphQL (cor:dmo:060:08, hadron-internal#143): a writer grantee cannot move the subtree out either; the owner can.
+    expect(await refusal(M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: mine.id }, gql(grantee))))
+      .toEqual({ code: 'FORBIDDEN', message: moveOut });
+    expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
+    expect(await db.node.count({ where: { memoryId: mine.id } })).toBe(0);
+    const ownerDest = await personal('owner-dest-gql', owner);
+    const out = await M.moveNode({}, { sourceRef: `hrn:node:${freeW.urn}:sub`, targetMemoryRef: ownerDest.id }, gql(owner));
+    expect(out.memoryId).toBe(ownerDest.id);
+    expect(await db.node.count({ where: { memoryId: ownerDest.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(2);
     expect(await db.node.count({ where: { memoryId: freeW.id, loc: { in: ['sub', 'sub:leaf'] }, deletedAt: null } })).toBe(0);
   });
 
-  it('isShareMoveOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
+  it('isShareTakeOut refuses only a person whom a share alone admits; every other writer of a personal memory moves out', async () => {
     // Only the share arm admits a person other than the owner to write a personal memory: each other caller that names a
-    // user who is not the owner is refused by canWriteToMemory before a door asks isShareMoveOut.
+    // user who is not the owner is refused by canWriteToMemory before a door asks isShareTakeOut.
     const impersonation = { sessionId: generateId(), adminUserId: stranger, orgId } as unknown as AuthContext['impersonation'];
     for (const caller of [
       signIn(stranger), userKey(grantee, { impersonation }), userKey(grantee, { sessionId: generateId() }),
@@ -380,11 +385,11 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
       expect(await canWriteToMemory(db, caller, inA.id, EXPLICIT_REF), JSON.stringify(caller)).toBe(false);
     }
     // The answer itself: a share grantee only, never the owner, a userless caller (a run or a pure App key), or another class.
-    expect(await isShareMoveOut(db, grantee, freeW.id)).toBe(true);
-    expect(await isShareMoveOut(db, owner, freeW.id)).toBe(false);
-    expect(await isShareMoveOut(db, null, freeW.id)).toBe(false);
-    expect(await isShareMoveOut(db, grantee, mine.id)).toBe(false);
-    expect(await isShareMoveOut(db, stranger, privateShared.id)).toBe(false);
+    expect(await isShareTakeOut(db, grantee, freeW.id)).toBe(true);
+    expect(await isShareTakeOut(db, owner, freeW.id)).toBe(false);
+    expect(await isShareTakeOut(db, null, freeW.id)).toBe(false);
+    expect(await isShareTakeOut(db, grantee, mine.id)).toBe(false);
+    expect(await isShareTakeOut(db, stranger, privateShared.id)).toBe(false);
     // The owner moves out through either personal credential, over MCP. The key is a real row: an MCP door may re-check a
     // presented key against it (#1868), so a made-up id would test a key that does not exist.
     const ownerDest = await personal('owner-dest-mcp', owner);
@@ -432,7 +437,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     const target = await db.node.create({ data: { id: generateId(), memoryId: mine.id, loc: 'into', name: 'into', content: 'mine' } });
     const src = await db.node.findFirstOrThrow({ where: { memoryId: freeR.id, loc: 'probe' } });
     expect(await refusal(M.mergeNodes({}, { input: { source: src.id, target: target.id, include: ['CONTENT'] } }, gql(grantee))))
-      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share' });
+      .toEqual({ code: 'FORBIDDEN', message: 'Forbidden: only the owner may take content out of a shared memory' });
     expect((await db.node.findUniqueOrThrow({ where: { id: target.id } })).content).toBe('mine');
     const ownerTarget = await db.node.create({
       data: { id: generateId(), memoryId: (await personal('owner-into', owner)).id, loc: 'into', name: 'into', content: 'own' } });

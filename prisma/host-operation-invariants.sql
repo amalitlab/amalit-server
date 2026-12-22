@@ -253,7 +253,7 @@ ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_reques
 -- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
 -- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
--- Mirrors migration 20261221060000_worker_terminal_draft_held.
+-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (

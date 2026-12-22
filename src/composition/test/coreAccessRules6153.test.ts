@@ -26,7 +26,7 @@ import {
   getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess,
+  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryManageAccess, requireMemoryWriteAccess,
   withoutRequestCaches, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
@@ -66,6 +66,9 @@ const fullRow = (name: string) => db.memory.findUniqueOrThrow({ where: { id: w[n
 // The callers with no user (#6153 S5).
 /** The organization's App's key bound to a session of its Agent (an App and a session, no user). */
 const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.app}` }) as AuthContext;
+/** #1880 (S4): a worker session's credential of `userId` (the holder). The rule narrows after the holder's gates, except at the record gate and the write and manage gates' entry, where it is asked first. */
+const credOf = (userId: string) =>
+  ({ ...userAuth(userId), roles: [], appId: w.app!, sessionId: w.session!, workerCredential: { id: 'credential', sessionId: w.session!, workerId: 'worker' } }) as AuthContext;
 /** A run of the organization's App with no user: holds the App's read grants and its write grant. */
 let userless: AuthContext;
 /** The key of solo's App (a person's App): reads solo's personal memory by the personal App key rule. */
@@ -136,6 +139,15 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['boundSessionReach.reach, MCP getMemoryAccess', () => getMemoryAccess(db, bound())],
   ['boundSessionReach.writes, MCP canWriteToMemory', () => canWriteToMemory(db, bound(), w['mem:session']!)],
   ['boundSessionReach.ids, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)],
+  ['sessionCredentialReach.allows, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(credOf(w.member!)), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL canReadMemoryRecord (first)', async () => canReadMemoryRecord(ctxOf(credOf(w.member!)), await fullRow('k:app'))],
+  ['sessionCredentialReach.allows, GraphQL filterReadableMemoryRecords (once for the list)', async () => filterReadableMemoryRecords(ctxOf(credOf(w.member!)), [await fullRow('k:app'), await fullRow('team')])],
+  ['sessionCredentialReach.allows, Query.memories', () => Q.memories!({}, { limit: 100 }, ctxOf(credOf(w.member!)))],
+  ['sessionCredentialReach.allows, MCP getMemoryAccess', () => getMemoryAccess(db, credOf(w.member!))],
+  ['sessionCredentialReach.allows, MCP canReadMemory', () => canReadMemory(db, credOf(w.member!), w.team!)],
+  ['sessionCredentialReach.allows, MCP canWriteToMemory', () => canWriteToMemory(db, credOf(w.owner!), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryWriteAccess (entry, before the install memory\'s own audience)', () => requireMemoryWriteAccess(ctxOf(credOf(w.owner!)), w.install!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryManageAccess (entry)', async () => requireMemoryManageAccess(ctxOf(credOf(w.owner!)), await fullRow('team'))],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],
@@ -268,6 +280,7 @@ const KEYS = {
   personOwnedAppIdMembers: { kind: 'app-row', operation: ['read', 'write'], effect: 'widens' },
   appIdMemberRecord: { kind: 'any-row', operation: ['record'], effect: 'widens' },
   boundSessionReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'replaces' },
+  sessionCredentialReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'narrows' },
   readGrantReach: { kind: 'any-row', operation: ['read', 'list', 'record'], effect: 'widens' },
   runWriteGrant: { kind: 'any-row', operation: ['write'], effect: 'widens' },
   ownAppIdMemory: { kind: 'app-row', operation: ['read', 'list'], effect: 'widens' },
@@ -283,6 +296,7 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
+  sessionCredentialReach: ['appliesTo', 'allows'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
@@ -388,6 +402,10 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       appIdMemberRecord: {
         ...p.appIdMemberRecord,
         memberApp: (ask) => { clients.push(ask.db); return p.appIdMemberRecord.memberApp(ask); },
+      },
+      sessionCredentialReach: {
+        ...p.sessionCredentialReach,
+        allows: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.allows(ask); },
       },
       boundSessionReach: {
         ...p.boundSessionReach,
@@ -801,6 +819,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
+      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail },
       readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },

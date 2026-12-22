@@ -76,7 +76,8 @@ beforeEach(async () => {
   }
   const appId = (await db.app.create({ data: { id: generateId(), urn: 'catalogue3069.example:app', name: 'App', organizationId: orgId } })).id;
   agentMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:agent-system', name: 'Agent system', class: 'system', organizationId: orgId } })).id;
-  const agentId = agentRowId = (await db.agent.create({ data: { id: generateId(), urn: 'catalogue3069.example:agent', name: 'Agent', organizationId: orgId, systemMemoryId: agentMemoryId } })).id;
+  const agentId = (await db.agent.create({ data: { id: generateId(), urn: 'catalogue3069.example:agent', name: 'Agent', organizationId: orgId, systemMemoryId: agentMemoryId } })).id;
+  agentRowId = agentId;
   await db.appAgent.create({ data: { appId, agentId } });
   orgMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:org', name: 'Org tasks', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: orgId } })).id;
   installMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:install', name: 'Install', class: 'system', organizationId: orgId, appId, isInstallMemory: true, installOfAgentId: agentId } })).id;
