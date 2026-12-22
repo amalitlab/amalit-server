@@ -38,7 +38,7 @@ const column = async (text: string) => (await sql<{ v: string }>(url, text)).map
 
 const INPUT: KeepInput = {
   keepOrganizations: ['client.test', 'base.test'], fullPeopleOf: ['client.test'], people: ['owner'], admins: ['owner'], removeApps: [],
-  uninstallApps: ['base.test:team'], keepCredentialsOfApps: ['client.test:team'], serverOrganization: 'client.test', serverUrl: 'https://new.test',
+  uninstallApps: ['base.test:team'], keepCredentialsOfApps: ['client.test:team'], keepAgents: [], serverOrganization: 'client.test', serverUrl: 'https://new.test',
 };
 const SAFE: Safety = { liveClusters: ['1111111111111111111'], confirm: NAME };
 
@@ -289,6 +289,173 @@ describe('keep-organizations: the wipe', () => {
   });
 });
 
+/**
+ * #7862: named shared Agents of an organization that is not kept move to the server organization and take its domain.
+ * `gone.test:top` extends `gone.test:agent`, whose system memory is `gone.test:agent-sys`; all three move.
+ */
+describe('keep-organizations: shared Agents of an organization that goes (#7862)', () => {
+  const SHARED: KeepInput = { ...INPUT, keepAgents: ['gone.test:top'] };
+  /** Seeds with triggers and foreign keys off, as rows the server would have written another way. */
+  const seed = (text: string) => sql(url, `BEGIN; SET LOCAL session_replication_role = replica; ${text}; COMMIT`);
+  const TOP = `INSERT INTO agents (id, urn, name, organization_id, visibility, type, extends_agent_id) VALUES ('gone-top', 'gone.test:top', 'T', 'gone', 'PUBLIC', 'ASSISTANT', 'gone-agent')`;
+  const RENAMED = ['gone.test:agent', 'gone.test:top', 'gone.test:agent-sys'];
+
+  it('keeps a named Agent, what it extends and their system memory under the server organization, renamed, and check passes', async () => {
+    await seed(TOP);
+    const p = await plan(url, SHARED, SAFE);
+    expect(p.moved).toEqual([
+      { kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' }, { kind: 'agent', old: 'gone.test:top', new: 'client.test:top' },
+      { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys' },
+    ]);
+    await markCopy(url, SAFE);
+    await apply(url, SHARED, p.hash, SAFE);
+    expect(await sql(url, `SELECT id, urn, organization_id, owner_user_id FROM agents WHERE id IN ('gone-agent', 'gone-top') ORDER BY id`)).toEqual([
+      { id: 'gone-agent', urn: 'client.test:agent', organization_id: 'client', owner_user_id: null },
+      { id: 'gone-top', urn: 'client.test:top', organization_id: 'client', owner_user_id: null },
+    ]);
+    expect(await sql(url, `SELECT urn, organization_id FROM memories WHERE id = 's-gone'`)).toEqual([{ urn: 'client.test:agent-sys', organization_id: 'client' }]);
+    expect(await column('SELECT urn AS v FROM organizations ORDER BY 1')).toEqual(['base.test', 'client.test']);
+    expect(await column(`SELECT extends_agent_id AS v FROM agents WHERE id = 'gone-top'`)).toEqual(['gone-agent']);
+    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, RENAMED)).toEqual([]);
+  });
+
+  it('check finds a row that still names an old URN, from the plan and from the named Agents alone', async () => {
+    await seed(TOP);
+    await cutDown(SHARED);
+    await sql(url, `UPDATE nodes SET content = 'see GONE.test:agent-sys:tasks:x' WHERE id = 'n-k-client'; UPDATE agent_tasks SET title = 'gone.test:top' WHERE id = 't-client'`);
+    const found = await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, RENAMED);
+    expect(found).toEqual(expect.arrayContaining(['nodes.content names a renamed URN: 1', 'agent_tasks.title names a renamed URN: 1']));
+    expect(await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 })).toEqual(['agent_tasks.title names a renamed URN: 1']);
+  });
+
+  it('rewrites every form of a mention, in text, JSON, lists, references and history', async () => {
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'a gone.test:agent-sys b hrn:mem:gone.test:agent-sys c hrn:node:gone.test:agent-sys:tasks:x d urn:mem:gone.test:agent-sys e https://hadronmemory.com/app/u/hrn:agent:gone.test:agent f GONE.TEST:Agent-Sys. g gone.test:docs',
+        data = '{"ref": "hrn:agent:gone.test:agent", "list": ["gone.test:agent-sys", 7], "gone.test:agent": 1}', tags = ARRAY['gone.test:agent', 'x'] WHERE id = 'n-k-client';
+      UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'child';
+      UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'w-client';
+      UPDATE agent_schedules SET entry_node_urn = 'gone.test:agent-sys:start' WHERE id = 'sch';
+      INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-old', 'n-k-client', 'k-client', 'topic', 'N', 'was gone.test:agent', 1)`);
+    const p = await cutDown(SHARED);
+    expect(p.rewrites).toEqual({
+      'agents.urn': 2, 'memories.urn': 1, 'nodes.content': 1, 'nodes.data': 1, 'nodes.tags': 1, 'agents.boot_prompt_urn': 1, 'workers.boot_prompt_urn': 1,
+      'agent_schedules.entry_node_urn': 1, 'node_revisions.content': 1,
+    });
+    expect(await sql(url, `SELECT content, data, tags FROM nodes WHERE id = 'n-k-client'`)).toEqual([{
+      content: 'a client.test:agent-sys b hrn:mem:client.test:agent-sys c hrn:node:client.test:agent-sys:tasks:x d urn:mem:client.test:agent-sys e https://hadronmemory.com/app/u/hrn:agent:client.test:agent f client.test:agent-sys. g gone.test:docs',
+      data: { ref: 'hrn:agent:client.test:agent', list: ['client.test:agent-sys', 7], 'client.test:agent': 1 }, tags: ['client.test:agent', 'x'],
+    }]);
+    expect(await column(`SELECT boot_prompt_urn AS v FROM agents WHERE id = 'child' UNION ALL SELECT boot_prompt_urn FROM workers WHERE id = 'w-client' UNION ALL SELECT entry_node_urn FROM agent_schedules`))
+      .toEqual(['hrn:node:client.test:agent-sys:boot', 'hrn:node:client.test:agent-sys:boot', 'client.test:agent-sys:start']);
+    expect(await column(`SELECT content AS v FROM node_revisions WHERE id = 'r-old'`)).toEqual(['was client.test:agent']);
+  });
+
+  it('rewrites a mention only as a whole name', async () => {
+    const text = 'gone.test:agent-x gone.test:agent.v2 xgone.test:agent sub.gone.test:agent gone.test:agent-notes gone.test:agent_2 (gone.test:agent)';
+    await seed(`${TOP}; UPDATE nodes SET content = '${text}' WHERE id = 'n-k-client'`);
+    await cutDown(SHARED);
+    expect(await column(`SELECT content AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([text.replace('(gone.test:agent)', '(client.test:agent)')]);
+  });
+
+  it('refuses a new URN that an Agent, memory, App or kept alias holds already, naming both', async () => {
+    await seed(TOP);
+    await sql(url, `INSERT INTO agents (id, urn, name, organization_id, visibility, type) VALUES ('taken', 'client.test:top', 'X', 'client', 'ORGANIZATION', 'ASSISTANT')`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('agent gone.test:top would become client.test:top, which agent client.test:top holds');
+    await sql(url, `DELETE FROM agents WHERE id = 'taken'; INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason) VALUES ('al-taken', 'client.test:agent-sys', 'MEMORY', 'k-client', 'RENAME')`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('memory gone.test:agent-sys would become client.test:agent-sys, which alias client.test:agent-sys holds');
+  });
+
+  it('refuses a mention in signed terms, in a secret and in an id, naming table and column', async () => {
+    await seed(`${TOP};
+      INSERT INTO grants (id, app_id, worker_id, action, action_values, reason, updated_at) VALUES ('g-kept', 'a-client', 'w-client', 'x', '{}', 'for gone.test:agent-sys', now());
+      UPDATE ai_service_configs SET api_key_encrypted = 'gone.test:agent' WHERE id = 'ai'`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('grants.reason (signed or approved by a person): 1 row(s)');
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('ai_service_configs.api_key_encrypted (secret or opaque): 1 row(s)');
+    await seed(`DELETE FROM grants; UPDATE ai_service_configs SET api_key_encrypted = NULL; UPDATE agent_tasks SET created_by_agent_id = 'gone.test:agent' WHERE id = 't-client'`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('agent_tasks.created_by_agent_id (a key): 1 row(s)');
+  });
+
+  it('refuses a JSON key that the rename would make twice, and a legacy URN it cannot map', async () => {
+    await seed(`${TOP}; UPDATE nodes SET data = '{"gone.test:agent": 1, "client.test:agent": 2}' WHERE id = 'n-k-client'`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('nodes.data: 1 row(s) would hold one key twice');
+    await seed(`UPDATE nodes SET data = NULL WHERE id = 'n-k-client'; UPDATE agents SET legacy_urn = 'urn:hadron:agent:gone.test/top' WHERE id = 'gone-top'`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('agents.legacy_urn of gone.test:top: a form the rename cannot map');
+    await seed(`UPDATE agents SET legacy_urn = 'urn:agent:gone.test:top' WHERE id = 'gone-top'`);
+    await cutDown(SHARED);
+    expect(await column(`SELECT legacy_urn AS v FROM agents WHERE id = 'gone-top'`)).toEqual(['urn:agent:client.test:top']);
+  });
+
+  it('does not read the encrypted text of a node and names its memory, and reads its plain title', async () => {
+    await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
+      UPDATE nodes SET name = 'gone.test:top', content = 'enc:gone.test:agent-sys' WHERE id = 'n-k-client'`);
+    const p = await cutDown(SHARED);
+    expect([p.notScanned, p.rewrites['nodes.content'], p.rewrites['nodes.name']]).toEqual([['client.test:docs: 1 node(s)'], undefined, 1]);
+    expect(await sql(url, `SELECT name, content FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ name: 'client.test:top', content: 'enc:gone.test:agent-sys' }]);
+  });
+
+  it('leaves the approval and the signatures of a rewritten node as they were, so it reads superseded, and an unchanged node byte for byte', async () => {
+    const approved = `approved_rev_no = 1, approved_at = now(), approved_by = 'cara', approval_hash = repeat('a', 64)`;
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys', ${approved} WHERE id = 'n-k-client';
+      UPDATE nodes SET ${approved} WHERE id = 'n-s-child';
+      INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label) VALUES ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
+      INSERT INTO signing_requests (id, node_id, revision, approval_hash, payload_version, requester_user_id, expires_at) VALUES ('sr-1', 'n-k-client', 1, repeat('a', 64), 'hadron-signature-v3', 'cara', now() + interval '1 day');
+      INSERT INTO node_signatures (id, node_id, signing_request_id, signer_id, passkey_credential_id, revision, approval_hash, payload_version, rp_id, authenticator_data, client_data_json, signature)
+        VALUES ('ns-1', 'n-k-client', 'sr-1', 'cara', 'pk-cara', 1, repeat('a', 64), 'hadron-signature-v3', 'x.test', sha256(convert_to('x.test', 'UTF8')) || '\\x0000000000'::bytea, '\\x01', '\\x02')`);
+    const record = `SELECT approved_rev_no, approved_at, approved_by, approved_by_info, approval_hash FROM nodes WHERE id = 'n-k-client'`;
+    const [approval, signatures, unchanged] = [await sql(url, record), await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s`), await column(`SELECT row_to_json(n)::text AS v FROM nodes n WHERE id = 'n-s-child'`)];
+    const p = await cutDown(SHARED);
+    expect(p.approvalsSuperseded).toEqual(['client.test:docs:topic']);
+    expect(await sql(url, record)).toEqual(approval);
+    expect(await column(`SELECT row_to_json(s)::text AS v FROM node_signatures s`)).toEqual(signatures);
+    expect(await column(`SELECT row_to_json(n)::text AS v FROM nodes n WHERE id = 'n-s-child'`)).toEqual(unchanged);
+    expect(await sql(url, `SELECT content, rev_seq, content_rev_seq, content_changed_at IS NOT NULL AS changed, revision_content_hash = hadron_node_revision_state_hash(n) AS fingerprint FROM nodes n WHERE id = 'n-k-client'`))
+      .toEqual([{ content: 'cites client.test:agent-sys', rev_seq: 2, content_rev_seq: 2, changed: true, fingerprint: true }]);
+    expect(await column(`SELECT state::text AS v FROM signing_requests WHERE id = 'sr-1'`)).toEqual(['stale']);
+  });
+
+  it('names a node whose approved revision is a kept snapshot that is rewritten: it reads TAMPERED until approved again (cor:dmo:120:05)', async () => {
+    await seed(`${TOP};
+      UPDATE nodes SET rev_seq = 2, content_rev_seq = 2, approved_rev_no = 1, approved_at = now(), approved_by = 'cara', approval_hash = repeat('a', 64) WHERE id = 'n-k-client';
+      INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-approved', 'n-k-client', 'k-client', 'topic', 'N', 'cites gone.test:agent-sys', 1)`);
+    const p = await cutDown(SHARED);
+    expect([p.approvalSnapshotRewritten, p.approvalsSuperseded]).toEqual([['client.test:docs:topic'], []]);
+    expect(await column(`SELECT content AS v FROM node_revisions WHERE id = 'r-approved'`)).toEqual(['cites client.test:agent-sys']);
+  });
+
+  it('deletes the aliases of what moves, and rewrites an alias of a kept row that points at a moved one', async () => {
+    await seed(`${TOP};
+      INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason) VALUES ('al-mem', 'gone.test:former-sys', 'MEMORY', 's-gone', 'RENAME'),
+        ('al-agent', 'gone.test:former', 'AGENT', 'gone-agent', 'RENAME'), ('al-node', 'gone.test:agent-sys:old', 'NODE', 'n-s-gone', 'RENAME');
+      UPDATE urn_aliases SET replaced_by_urn = 'gone.test:agent-sys' WHERE id = 'al-k-client'`);
+    await cutDown(SHARED);
+    expect(await sql(url, 'SELECT id, replaced_by_urn FROM urn_aliases ORDER BY id')).toEqual([{ id: 'al-k-client', replaced_by_urn: 'client.test:agent-sys' }]);
+  });
+
+  it('drops the vectors of a rewritten node, asks for new ones, and names a compiled prompt to recompile', async () => {
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-s-child';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim) VALUES ('v-1', 'n-s-child', 's-child', (enum_range(NULL::"EmbeddingKind"))[1], 'x', 'y', 768);
+      INSERT INTO compiled_prompt_revisions (compiled_node_id, compiled_rev_no, content_hash, target_kind, target_agent_id, provenance, occurrence_count) VALUES ('n-s-child', 1, repeat('b', 64), 'AGENT', 'child', '{}', 0)`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings, p.recompileOnTarget]).toEqual([1, { before: 1, keep: 0 }, ['client.test:child-sys:topic']]);
+    expect(await sql(url, `SELECT embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`)).toEqual([{ pending: true, token: true }]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+  });
+  it('refuses a coverage fingerprint of a source whose text the rename changes', async () => {
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-s-child';
+      INSERT INTO include_source_coverage (id, includer_id, source_revision, source_memory_id, source_loc, source_content_fingerprint, source_encrypted, parser_version, metadata_generation, reference_count, state)
+        VALUES ('cov', 'n-k-client', 1, 's-child', 'topic', 'f', false, 1, 1, 1, (enum_range(NULL::"IncludeSourceCoverageState"))[1])`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('include_source_coverage: 1 row(s) fingerprint a source whose text the rename changes');
+  });
+
+  it('refuses a named Agent that does not exist, and one whose owner is kept anyway', async () => {
+    await expect(plan(url, { ...INPUT, keepAgents: ['gone.test:nope'] }, SAFE)).rejects.toThrow('not exactly one live row in agents for: gone.test:nope');
+    await expect(plan(url, { ...INPUT, keepAgents: ['client.test:child'] }, SAFE)).rejects.toThrow('keepAgents names an Agent whose owner is kept anyway: client.test:child');
+  });
+});
+
 describe('keep-organizations: the guards', () => {
   const untouched = async (act: () => Promise<unknown>, message: string) => {
     const before = await fingerprint();
@@ -421,6 +588,7 @@ describe('keep-organizations: the guards', () => {
       expect(command(url, 'check', good, safe, file('elsewhere.json', { ...p, identity: { ...p.identity, database: 'elsewhere' } })).stderr).toContain('the plan was made for another database');
       expect(command(url, 'check', good, safe, file('old.json', { ...p, identity: undefined })).stderr).toContain('has no database identity');
       expect(command(url, 'check', good, safe, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr).toContain('not a list of counts');
+      expect(command(url, 'check', good, safe, file('unrenamed.json', { ...p, moved: undefined })).stderr).toContain('moved is not a list of renames');
       const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
     } finally {
@@ -642,7 +810,7 @@ describe('keep-organizations: every table', () => {
     const tables = await fillEveryTable();
     const input: KeepInput = {
       keepOrganizations: ['organizations-keep'], fullPeopleOf: ['organizations-keep'], people: [], admins: ['users-keep'], removeApps: [], uninstallApps: [],
-      keepCredentialsOfApps: ['apps-keep'], serverOrganization: 'organizations-keep', serverUrl: 'https://new.test',
+      keepCredentialsOfApps: ['apps-keep'], keepAgents: [], serverOrganization: 'organizations-keep', serverUrl: 'https://new.test',
     };
     const p = await plan(url, input, SAFE);
     // Taken from the rules, so this proves the engine. Whether a rule is right is for the rehearsal above.
