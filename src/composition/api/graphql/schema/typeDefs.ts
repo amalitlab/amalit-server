@@ -8750,13 +8750,11 @@ const restTypeDefs = `#graphql
     chatServedPrompts(chatId: ID!, limit: Int, offset: Int): ServedPromptsPage!
 
     """
-    Saved chats for the current user in their personal memory for an
-    agent. Newest first.
-
-    #3464: a chat is listed under the Agent a turn would answer it with (the chat's recorded Agent while its
-    home memory has an App, else the memory's shared or personal Agent pointer, else the first live Agent
-    linked to the memory), and under none if no Agent would answer it. Only that choice counts: the App need not
-    still install the Agent and no licence is read, so history survives a lapse.
+    The caller's saved chats with an Agent, newest first. A chat is listed under the Agent a turn would answer
+    it with: the chat's recorded Agent while its home memory has an App, else the memory's shared or personal
+    Agent pointer, else the first live Agent with a system memory linked to the memory. A chat no Agent would
+    answer is in no list. Only that choice counts: the App need not still install the Agent and no licence is
+    read, so history survives a lapse.
 
     Accepts the entity's ID or URN.
     """
@@ -8765,8 +8763,8 @@ const restTypeDefs = `#graphql
     """
     #2212 A3 (hrn:node:hadronmemory.com:specs:cor:api:120:04): myChats as a page. Same gate and refusals as
     myChats (unauthenticated and impersonated callers are refused; an unknown Agent and a caller with no
-    readable memory get the empty page), and the same chats: the caller's own for the Agent plus the shared
-    chats of Apps the caller is a member of. total counts exactly those chats and hasMore says whether rows
+    readable memory get the empty page), and the same chats: each listed under the Agent a turn would answer it
+    with, as myChats states. total counts exactly those chats and hasMore says whether rows
     remain past this page. Newest first by last update, then by id, so the order is stable across pages while
     the chats do not change; a chat updated between requests can move pages.
     Default page 20, limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a

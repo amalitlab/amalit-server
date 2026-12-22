@@ -1,4 +1,4 @@
-import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
+import type { Agent, PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
@@ -103,16 +103,32 @@ export async function resolveChatHomeAgent(
  * system memory and is linked to it by a LIVE (not soft-deleted) memory item, in the documented order (createdAt, id).
  * A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
  * Only a memory with neither a recorded Agent nor a pointer reaches this arm.
+ *
+ * "Has a system memory" refuses NULL and '' alike, as the JS check this replaced did (#7884): the column has no foreign
+ * key, so '' is storable, and {@link callerReachesAgent} reads '' as no definition too.
  */
 export async function legacyChatHomeAgents(
   db: PrismaClient | Prisma.TransactionClient,
   memoryIds: readonly string[],
-): Promise<Map<string, any>> {
-  const chosen = new Map<string, any>();
+): Promise<Map<string, Agent>> {
+  const chosen = new Map<string, Agent>();
   if (memoryIds.length === 0) return chosen;
+  const where: Prisma.AgentWhereInput = {
+    deletedAt: null,
+    AND: [{ systemMemoryId: { not: null } }, { NOT: { systemMemoryId: '' } }],
+    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
+  };
+  const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
+  // One memory (the turn): every Agent the query finds is linked to it, so the first is the choice and the links need not
+  // be read back.
+  if (memoryIds.length === 1) {
+    const first = await db.agent.findFirst({ where, orderBy: order });
+    if (first) chosen.set(memoryIds[0], first);
+    return chosen;
+  }
   const agents = await db.agent.findMany({
-    where: { deletedAt: null, systemMemoryId: { not: null }, memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } } },
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    where,
+    orderBy: order,
     include: { memoryItems: { where: { memoryId: { in: [...memoryIds] }, deletedAt: null }, select: { memoryId: true } } },
   });
   for (const { memoryItems, ...agent } of agents) {
