@@ -237,23 +237,27 @@ lock removed from under a live run lets two runs write into one worktree, and a 
   owner must be you (`stat -c '%U %w' <lock>` with GNU stat, as on orca1; on macOS or FreeBSD `stat -f '%Su %SB' <lock>`;
   if the birth time prints `0` or `-`, use the modification time, `%y` or `%Sm`: your OS user, and a creation time inside a
   run you started). A lock in another operator's worktree is theirs: ask them, never remove it.
-- **Quiescence.** No process of the batch may still run, and **a process you cannot read counts as running**. Both of these
-  must come back with nothing and `skipped: 0`, twice, a minute apart:
-  ```
-  ps -eo pid,user,args | grep -E 'merge-train(-test|-push)?\.mjs' | grep -v grep   # every user's processes; read each line for your worktree path
-  n=0; for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || { n=$((n+1)); continue; }; case "$c" in "$W"|"$W"/*) echo "${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")";; esac; done; echo "skipped: $n"
-  ```
-  (`W` is the worktree's real path.) The second command also finds the children (`pnpm`, `vitest`, `tsc`, `git`,
-  `test-slot` and `tsc-slot` wrappers), which keep the worktree as their working directory. It cannot read another OS
-  user's processes, or any process on a host that mounts `/proc` with `hidepid`: those are the `skipped` count, and an
-  empty list with `skipped` above the number of other users' processes is **not** proof. Then the ownership check above
-  is what you rely on (a run that holds your lock is yours, so you can read it), and `ps` is the cross-check that sees
-  every user. Your own shell sitting in the worktree shows up too: leave it first. If anything is running, wait for it or
-  stop it yourself if it is yours; do not clean around a live run.
+- **Quiescence.** No process of the batch may still run. One rule, in two parts:
+  1. **Nothing runs that you can see.** Both of these print nothing for this worktree, twice, a minute apart:
+     ```
+     ps -eo pid,user,args | grep -E 'merge-train(-test|-push)?\.mjs' | grep -v grep   # every user's processes; read each line for your worktree path
+     n=0; for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || { n=$((n+1)); continue; }; case "$c" in "$W"|"$W"/*) echo "${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")";; esac; done; echo "unreadable processes: $n"
+     ```
+     (`W` is the worktree's real path.) The second command also finds the children (`pnpm`, `vitest`, `tsc`, `git`,
+     `test-slot` and `tsc-slot` wrappers), which keep the worktree as their working directory. Your own shell sitting in the
+     worktree shows up too: leave it first.
+  2. **Nothing else could be running there.** The count of unreadable processes is other OS users' (or all of them, on a host
+     that mounts `/proc` with `hidepid`), and is normally not zero on a shared host: it is not part of the rule. What
+     covers them is that they cannot be inside a directory they cannot enter: `stat -c '%U %a' <worktree>` must print you as
+     the owner and a mode with no group or other access (`700`, `750` with no other user in the group, ...). If the
+     worktree is open to a group or to others, a process you cannot read cannot be ruled out: ask the host owner before you
+     remove anything.
+
+  If anything is running, wait for it or stop it yourself if it is yours; do not clean around a live run.
 - **Remove.** `rmdir <lock>`, not `rm -r`: it deletes an empty directory and refuses a lock that holds anything. The report
   directory `$TMPDIR/mtr-XXXXXX` of a dead run is **not** empty: it holds `vitest.json` and `vitest.json.unhandled`, so
-  `rmdir` refuses it. List it (`ls -A <dir>`), and only if it holds nothing but those two files, `rm -- <dir>/vitest.json
-  <dir>/vitest.json.unhandled` and then `rmdir <dir>`; a directory with anything else in it is not the train's, so leave it. A
+  `rmdir` refuses it. List it (`ls -A <dir>`), and only if it holds nothing but those two files (the second may be missing),
+  `rm -f -- <dir>/vitest.json <dir>/vitest.json.unhandled` and then `rmdir <dir>`; a directory with anything else in it is not the train's, so leave it. A
   bisect worktree (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is
   removed with `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked
   files, and `--force` is for a worktree you have looked at.

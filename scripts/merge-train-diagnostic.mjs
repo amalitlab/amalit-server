@@ -16,9 +16,15 @@ const CONTROL = /[\x00-\x08\x0b-\x1f\x7f-\x9f\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /** A token shape's prefix may follow `_` or `-` (`NPM_ghp_...`), but not a letter or digit (`pnpm_` is not `npm_`). */
 const AFTER = '(?<![A-Za-z0-9])';
-const TOKENS = new RegExp(`${AFTER}(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|hdr_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|npm_[A-Za-z0-9]+|glpat-[A-Za-z0-9_-]+|xox[abposr]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16})`, 'g');
-/** A name that holds a secret, with any prefix (`NPM_TOKEN`, `DB_PASSWORD`) and an optional quote on either side (`"token":`). */
-const SECRET_NAME = '(?:[A-Za-z0-9]+[_-])*(?:password|passwd|token|secret|api[_-]?key)';
+const TOKENS = new RegExp(`${AFTER}(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|hdr_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+|npm_[A-Za-z0-9]+|glpat-[A-Za-z0-9_-]+|xox[abposr]-[A-Za-z0-9-]+|AKIA[0-9A-Z]{16}|dckr_pat_[A-Za-z0-9_-]+|eyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]*)`, 'g');
+/**
+ * A name that holds a secret: any identifier that CONTAINS one of these words, whatever sits before or after it (`PGPASSWORD`,
+ * `accessToken`, `secretKey`, `aws_secret_access_key`, `NPM_TOKEN`, `token_value`).
+ */
+const SECRET_WORD = '(?:password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key|access[_-]?key|credential)';
+const SECRET_NAME = `[A-Za-z0-9_-]*${SECRET_WORD}[A-Za-z0-9_-]*`;
+/** What a value may be: a quoted string (with spaces, or unterminated to the end of the line) or one bare word. */
+const VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|["'][^\\n]*|[^\\s&'"<>,}]+)`;
 
 /**
  * Keep actionable git/gh/pnpm diagnostics, scrub credential-bearing URL, header, key=value and token forms, and bound the output.
@@ -37,14 +43,22 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     // `\b` also matches after a hyphen, so `Proxy-Authorization:` and `Set-Cookie:` are these two rules.
     .replace(/\b(Authorization["']?\s*[:=])[^\n]*/gi, '$1 [REDACTED]')
     .replace(/\b(Cookie["']?\s*[:=])[^\n]*/gi, '$1 [REDACTED]')
+    .replace(/\b(Authorization\s+(?:Basic|Digest|Token|Negotiate))\s+\S+/gi, '$1 [REDACTED]')
     .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    // A bare `Basic <base64>`: eight or more base64 characters with a digit, `+`, `/` or `=` in them, so prose (`Basic installation`) stays.
+    .replace(/\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g, 'Basic [REDACTED]')
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\b([a-z][a-z0-9+.-]*):\/\/\S*@/gi, '$1://[REDACTED]@')
     .replace(TOKENS, '[REDACTED]')
-    // `--password X`: a flag and its value after a space (`--token=X` is the key=value rule below).
-    .replace(/(--?(?:[A-Za-z0-9]+-)*(?:password|passwd|token|secret|api-?key)\s+)\S+/gi, '$1[REDACTED]')
-    .replace(new RegExp(`\\b((?:["']?)${SECRET_NAME}["']?\\s*[=:]\\s*)["']?[^\\s&'"<>,}]+`, 'gi'), '$1[REDACTED]')
+    // `--password X`, `-u user:pass`, `--user user:pass`: a flag and its value after a space (`--token=X` is the key=value rule below).
+    .replace(new RegExp(`(--?[A-Za-z0-9-]*${SECRET_WORD}[A-Za-z0-9-]*\\s+)\\S+`, 'gi'), '$1[REDACTED]')
+    .replace(/(^|\s)(-u|--user|--proxy-user)(\s+)\S+/g, '$1$2$3[REDACTED]')
+    .replace(new RegExp(`\\b(["']?${SECRET_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
+    // A signed URL's query parameter.
+    .replace(/([?&](?:sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^\s&]+/gi, '$1[REDACTED]')
+    // A private key's body, to its end line or to the end of the text.
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[REDACTED]')
     .trim();
   return tail ? text.slice(-DIAGNOSTIC_LIMIT).trim() : text.slice(0, DIAGNOSTIC_LIMIT).trim();
 }

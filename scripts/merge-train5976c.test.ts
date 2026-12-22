@@ -191,6 +191,73 @@ describe('#5976 C safeDiagnostic: the forms the first review found (a closed lis
   });
 });
 
+describe('#5976 C safeDiagnostic: the forms the second review found', () => {
+  // Kills: a value class that stops at the first space; no quoted alternative.
+  it.each([
+    ['{"password": "two words SYNTHQ1"}', 'SYNTHQ1'],
+    ["password = 'it is SYNTHQ2'", 'SYNTHQ2'],
+    ['{"token": "SYNTHQ3 and more"}', 'SYNTHQ3'],
+    ['"token": "unterminated SYNTHQ4', 'SYNTHQ4'],
+    ['secret: "a b c SYNTHQ5" next', 'SYNTHQ5'],
+  ])('redacts a quoted value with spaces in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('keeps what follows a closed quoted value', () => {
+    expect(safeDiagnostic('{"password": "two words SYNTHQ1", "user": "bob"}')).toContain('"user": "bob"');
+    expect(safeDiagnostic('token="a b" next=1')).toBe('token=[REDACTED] next=1');
+  });
+  // Kills: the name list anchored at a separator (the old `(?:prefix[_-])*word`); a word missing from the list.
+  it.each([
+    ['PGPASSWORD=SYNTHN1 psql', 'SYNTHN1'],
+    ['accessToken: SYNTHN2', 'SYNTHN2'],
+    ['secretKey=SYNTHN3', 'SYNTHN3'],
+    ['clientSecret = SYNTHN4', 'SYNTHN4'],
+    ['passphrase: SYNTHN5', 'SYNTHN5'],
+    ['private_key=SYNTHN6', 'SYNTHN6'],
+    ['privateKey: SYNTHN7', 'SYNTHN7'],
+    ['aws_secret_access_key = SYNTHN8', 'SYNTHN8'],
+    ['AWS_ACCESS_KEY_ID_SECRET=SYNTHN9', 'SYNTHN9'],
+    ['db_credentials: SYNTHN10', 'SYNTHN10'],
+    ['token_value=SYNTHN11', 'SYNTHN11'],
+    ['--registry-passphrase SYNTHN12', 'SYNTHN12'],
+  ])('redacts the value of the name in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: the flag rule limited to the name list; no -u rule.
+  it.each([
+    ['curl -u user:SYNTHU1 https://x.example.test', 'SYNTHU1'],
+    ['curl --user admin:SYNTHU2 https://x.example.test', 'SYNTHU2'],
+    ['curl --proxy-user p:SYNTHU3 x', 'SYNTHU3'],
+  ])('redacts the credential of the flag in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: no JWT, PEM, dckr_pat_, signed-URL or Authorization-without-colon rule.
+  it.each([
+    ['t eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkw.SYNTHJWTsig ok', 'SYNTHJWTsig'],
+    ['-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\nSYNTHPEM\n-----END RSA PRIVATE KEY----- after', 'SYNTHPEM'],
+    ['-----BEGIN PRIVATE KEY-----\nSYNTHPEM2 and no end line', 'SYNTHPEM2'],
+    ['https://blob.example.test/x?sv=1&sig=SYNTHSIG1&se=2', 'SYNTHSIG1'],
+    ['https://s3.example.test/x?X-Amz-Signature=SYNTHSIG2', 'SYNTHSIG2'],
+    ['dckr_pat_SYNTHDOCKER0123', 'SYNTHDOCKER'],
+    ['Authorization Basic SYNTHAUTH1', 'SYNTHAUTH1'],
+    ['Authorization Bearer SYNTHAUTH2', 'SYNTHAUTH2'],
+    ['Authorization Token SYNTHAUTH3', 'SYNTHAUTH3'],
+    ['Authorization Digest SYNTHAUTH4', 'SYNTHAUTH4'],
+    ['Authorization Negotiate SYNTHAUTH5', 'SYNTHAUTH5'],
+    ['sent Basic c3ludGhldGljOlNZTlRIQkFTSUM= back', 'c3ludGhldGljOlNZTlRIQkFTSUM'],
+    ['AWS_SECRET_ACCESS_KEY=SYNTHAWS1', 'SYNTHAWS1'],
+    ['access_key: SYNTHAWS2', 'SYNTHAWS2'],
+  ])('redacts the form in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('keeps the text around a private key, and ordinary text with these words in it', () => {
+    expect(safeDiagnostic('before -----BEGIN PRIVATE KEY-----\nX\n-----END PRIVATE KEY----- after')).toBe('before [REDACTED] after');
+    for (const text of ['pnpm_install failed', "Property 'name' is missing in type", 'error TS2322: string is not number', 'git@github.com:o/r.git failed', 'tokenizer ok', 'Authorization failed for the request', 'Basic installation finished', 'See the Basic usage notes']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
 describe('#5976 C safeDiagnostic: the 1000-character bound', () => {
   it('is 1000', () => {
     expect(DIAGNOSTIC_LIMIT).toBe(1000);
@@ -486,12 +553,18 @@ describe('#5976 C the recovery text in scripts/merge-train.md names what the cod
     expect(GUIDE).toMatch(/holds `vitest\.json` and `vitest\.json\.unhandled`, so\s+`rmdir` refuses it/);
     expect(GUIDE).toMatch(/only if it holds nothing but those two files/);
   });
-  // Kills: the unreadable-process rule dropped from the quiescence step.
-  it('a process that cannot be read counts as running, and ps is the cross-check across users', () => {
-    expect(GUIDE).toMatch(/a process you cannot read counts as running/);
-    expect(GUIDE).toContain('echo "skipped: $n"');
+  // Kills: the quiescence rule reverting to "skipped must be 0", which a shared host can never meet, or losing its second part.
+  it('states one quiescence rule: what you can see is empty, and the worktree is closed to other users', () => {
+    expect(GUIDE).toMatch(/One rule, in two parts/);
+    expect(GUIDE).toContain('echo "unreadable processes: $n"');
     expect(GUIDE).toMatch(/ps -eo pid,user,args \| grep -E 'merge-train/);
+    expect(GUIDE).toMatch(/is normally not zero on a shared host: it is not part of the rule/);
+    expect(GUIDE).toContain("stat -c '%U %a' <worktree>");
     expect(GUIDE).toMatch(/hidepid/);
+    expect(GUIDE).not.toMatch(/skipped: 0|`skipped: 0`|counts as running/);
+  });
+  it('removes the two report files with rm -f, since the second may be missing', () => {
+    expect(GUIDE).toContain('rm -f -- <dir>/vitest.json <dir>/vitest.json.unhandled');
   });
   it('gives the birth-time command for both stat flavours and says what to do when it prints 0 or -', () => {
     expect(GUIDE).toContain("stat -c '%U %w' <lock>");
