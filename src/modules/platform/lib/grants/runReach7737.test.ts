@@ -11,7 +11,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { amalitListGrants } from '../../../../composition/lib/runner/tools/index.js';
 import { runContext } from '../../jobs/appRunDeps.js';
-import { PLATFORM_ACTIONS, RUN_UNREACHED_ACTIONS, upsertPlatformActions } from './actions.js';
+import { PLATFORM_ACTIONS, RUN_UNREACHED_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
 import { listGrantsForWorker } from './read.js';
 
@@ -80,7 +80,7 @@ describe('a run reads a grant of an action that never reaches runs as allowing n
   });
 
   it('a definition that sets reachesRuns to anything but false is refused, naming the value', async () => {
-    const base = { name: 'test.7737.bad', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'RECORDED_ONLY', issuerRule: 'APP_MANAGER', summaryTemplate: 'x' } as const;
+    const base: ActionDefinition = { name: 'test.7737.bad', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'RECORDED_ONLY', issuerRule: 'APP_MANAGER', summaryTemplate: 'x' };
     await expect(upsertPlatformActions(db, [{ ...base, reachesRuns: true as never }])).rejects.toThrow('action test.7737.bad: reachesRuns must be false or absent (got true)');
     await expect(upsertPlatformActions(db, [{ ...base, reachesRuns: 'no' as never }])).rejects.toThrow(/got "no"/);
   });
