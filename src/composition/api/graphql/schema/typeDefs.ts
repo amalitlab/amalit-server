@@ -19,7 +19,7 @@ const restTypeDefs = `#graphql
     ended
     superseded
     expired
-    "#4292: the host running a SHORT_LIVED worker ended the session on its proof that no agent runs; no handoff was written."
+    "#4292: the host running a SHORT_LIVED worker (#6211: the worker's effective lifecycle) ended the session on its proof that no agent runs; no handoff was written."
     agent_absent
     unknown
   }
@@ -3088,7 +3088,7 @@ const restTypeDefs = `#graphql
     resetContextAfterTask: Boolean!
     "#5902 (hrn:node:hadronmemory.com:specs:cor:agt:050:09): the 'edit any task' setting. When true, a worker bound to this Agent may edit (updateAgentTask) any task of the App it works in where this Agent is installed and licensed, under the owner's limits. It counts only when the Agent and the App belong to the same organization, or to the same person; in any other App it has no effect. Limits: an ended task refuses, a started task is not moved, source stays fixed. Editing only: it admits only title, description, tags and references; a call naming any other field (requirements, closeSessionWhenDone, endConditions, startBy, finishBy, finishWithChild, source, or for a non-assignee properties) is refused whole TASK_NOT_OWNER as with it off, and it never admits assign, reassign, cancel, park, make ready, priority or blockers. Read on the worker's own Agent only, never inherited through extendsAgentId. An edit only this setting admitted records task.edited with authority agent-property. Default false. Set by whoever manages the Agent, never under a worker session (AGENT_MANAGEMENT_WORKER_SESSION_REFUSED)."
     mayEditAnyTask: Boolean!
-    "#4224 (S3 of #4229): how long this Agent's workers run. LONG_LIVED (default): a worker's process should always run. SHORT_LIVED: only while the worker is the assignee of a pending or started task, one waiting on its child tasks included. Read by hostDesiredState at each call; changing it moves no session or process by itself. #4223 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, Proposed there): for a SHORT_LIVED Agent's worker a task's closeSessionWhenDone is not read; the worker is asked to end its session when the last pending or started task assigned to it finishes or is cancelled, never while another is open, and no context reset is requested (resetContextAfterTask is not read). A worker marked leave-alone keeps the ordinary rule. Set by whoever manages the Agent, like usesTasks."
+    "#4224 (S3 of #4229): how long this Agent's workers run. LONG_LIVED (default): a worker's process should always run. SHORT_LIVED: only while the worker is the assignee of a pending or started task, one waiting on its child tasks included. Read by hostDesiredState at each call; changing it moves no session or process by itself. #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 and hrn:node:hadronmemory.com:specs:cor:agt:070:08, A worker's own lifecycle): a worker with its own lifecycle (Worker.lifecycleOverride, setWorkerLifecycle) follows that one instead, for whether it runs, when its session ends and what a start applies; contextCap and resetContextAfterTask keep following this value. Every rule below that names a SHORT_LIVED worker means the worker's effective lifecycle. #4223 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, Proposed there): for a SHORT_LIVED worker a task's closeSessionWhenDone is not read; the worker is asked to end its session when the last pending or started task assigned to it finishes or is cancelled, never while another is open, and no context reset is requested (resetContextAfterTask is not read). A worker marked leave-alone keeps the ordinary rule. Set by whoever manages the Agent, like usesTasks."
     lifecycle: AgentLifecycle!
     """
     #4225 (S4b of #4229; hrn:node:hadronmemory.com:specs:cor:agt:050:27 part 12, Proposed; G4): the context size, in tokens,
@@ -4176,6 +4176,8 @@ const restTypeDefs = `#graphql
     leaveAloneBy: String
     "When the worker was marked leave-alone; null when it is not marked. WORKING-STATE field (#1149), masked like createdBy."
     leaveAloneAt: DateTime
+    "#6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, A worker's own lifecycle): the worker's own lifecycle (setWorkerLifecycle). Set, it wins over its Agent's (Agent.lifecycle) for this worker only; null, the worker follows its Agent. WORKING-STATE field (#1149, hrn:node:hadronmemory.com:specs:cor:dmo:050:11): null also for a caller who may see only the worker's profile, like leaveAlone."
+    lifecycleOverride: AgentLifecycle
     """
     #2047 / hrn:node:hadronmemory.com:specs:cor:agt:040:03: the boot prompt served to this worker's open session. Readable by whoever may read the worker's
     internals; null for anyone else, and when no session is open.
@@ -5361,7 +5363,7 @@ const restTypeDefs = `#graphql
     url: String
     "Inline source content (e.g. the Web Clipper's authenticated-DOM capture). XOR with 'url'."
     content: String
-    "MIME type of 'content': text/html (DEFAULT here — unlike createNode) converts to Markdown at the write seam; text/markdown stores as-is; application/pdf extracts a PDF's text layer to Markdown ('content' must be raw base64 — a PDF is binary; scanned/image-only PDFs error). Ignored on the url path (always HTML)."
+    "MIME type of 'content': text/html (DEFAULT here — unlike createNode) converts to Markdown at the write seam; text/markdown stores as-is; application/pdf extracts a PDF's text layer to Markdown ('content' must be raw base64 — a PDF is binary; scanned/image-only PDFs error). Ignored on the url path (always HTML). A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     "Display name. Default: the extracted page/article/document title; on a re-import of an existing node the current name is preserved; a fresh create without either falls back to the loc leaf."
     name: String
@@ -9641,6 +9643,22 @@ const restTypeDefs = `#graphql
     """
     setWorkerLeaveAlone(input: SetWorkerLeaveAloneInput!, instruction: ActInstructionInput): WorkerLeaveAlone!
     """
+    #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 and hrn:node:hadronmemory.com:specs:cor:agt:070:08, "A worker's
+    own lifecycle"; Proposed) — set a worker's own lifecycle, or clear it with null, as whoever manages the App (the
+    leave-alone door). Set, it wins over the Agent's lifecycle for this worker only: whether it should run
+    (hostDesiredState), when its session ends, the host's agentless end, what a start applies, the matcher, its wakes and
+    the ticker refusal all read the worker's effective lifecycle. Cleared, the worker follows its Agent again. The context
+    cap and resetContextAfterTask keep following the Agent. The write starts, stops and ends nothing by itself. A change
+    is one worker.lifecycle-changed team event (from and to, null meaning the Agent's; never a reason); a call that
+    changes nothing records nothing. lifecycle is required: omitted is BAD_USER_INPUT.
+    Refusals: WORKER_NOT_FOUND (also for a caller who is not a participant of the worker's App, the same answer as
+    setWorkerLeaveAlone's), WORKER_LIFECYCLE_NOT_PERMITTED (a participant who does not manage the App; a worker's session
+    without an instruction; an App key), WORKER_RETIRED, BAD_USER_INPUT. The App-manager arm also admits the manager's
+    held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act
+    event, ids only.
+    """
+    setWorkerLifecycle(input: SetWorkerLifecycleInput!, instruction: ActInstructionInput): WorkerLifecycle!
+    """
     #3125 S1 (hrn:node:hadronmemory.com:specs:cor:dmo:050:20) — replace the App's properties with this JSON object; null
     or an empty object clears them. Whoever manages the App only: as themselves, or through their held worker's
     session on an instruction (a worker with none, an App key, a run and an impersonation are refused). Never put a secret here. When expectedRevision is sent it must equal
@@ -9687,7 +9705,7 @@ const restTypeDefs = `#graphql
     #5899: a successful subscribe also clears the worker's opt-out from the ticker (exclusion null; the ended opt-out stays as history). A grant use is announced
     to the team chat, best-effort: announcement says POSTED or FAILED, and the subscription stands either way.
     #3321: the App-manager arm also admits the manager's held worker on an instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12), recorded as one app.manager-act event, ids only.
-    #4234: a worker of a SHORT_LIVED Agent is refused TICKER_ON_SHORT_LIVED, after authorization and before anything is
+    #4234: a SHORT_LIVED worker (#6211: the worker's effective lifecycle, its own when set, else its Agent's) is refused TICKER_ON_SHORT_LIVED, after authorization and before anything is
     written (it runs only while it holds a task, so a ticker could not wake it). The refusal comes before the idempotent
     answer: re-subscribing such a worker that already has a live subscription is refused too, not answered changed false.
     Unsubscribing it stays allowed.
@@ -9829,7 +9847,8 @@ const restTypeDefs = `#graphql
     """
     reportHostOperation(input: ReportHostOperationInput!): HostOperation!
     """
-    #4292 — a host ends an open session of a SHORT_LIVED worker it runs, after proving that no agent runs in the
+    #4292 — a host ends an open session of a SHORT_LIVED worker it runs (#6211: the worker's effective lifecycle, its own
+    when set, else that of the Agent its session was bound under), after proving that no agent runs in the
     worker's worktree (reason AGENT_ABSENT); the backstop when the platform's worker.end never came or already failed
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10, Proposed). A worker.end reported FAILED with a failureReason whose
     leading code is AGENT_ABSENT runs the same check and, when it holds, ends the session and reads SUCCEEDED.
@@ -10912,6 +10931,10 @@ const restTypeDefs = `#graphql
     extensions.refused lists each refused ref with its blockers by kind and count, and nothing is removed. An App's
     install memory is never removed. The edges that nodes outside the removed memories held into them leave a
     NodeEdgeRemoval on their source, and an apply writes one audit row in the same transaction. No MCP tool.
+
+    When named Agents share a system memory, the memory and its dependent rows are counted once, under the first named
+    Agent (in the dry run and in the audit row an apply writes), and each target still names that memory by its id and
+    URN.
     """
     purgeDeletedAgents(input: PurgeDeletedAgentsInput!): AgentPurgeReport!
 
@@ -13279,7 +13302,7 @@ const restTypeDefs = `#graphql
   settings: what a start for it launches. Anything left out falls back to the worker's last used (Worker.lastUsed), so
   a missing value is never a refusal. They are run settings, not requirements: a worker that is already running takes
   the task under its session's settings (AgentTask.appliedRunSettings shows them), and a task that must run on a
-  family says so with requirements.familyIn. For a short-lived worker with no open session the launch applies them, so
+  family says so with requirements.familyIn. For a short-lived worker (#6211: by its effective lifecycle) with no open session the launch applies them, so
   the matcher judges familyIn, familyNotIn and minTier against them (hrn:node:hadronmemory.com:specs:cor:agt:060:06).
 
   Refused TASK_RUN_SETTINGS_INVALID, with extensions.reason: BAD_VALUE (a field that is not its token),
@@ -14076,7 +14099,7 @@ const restTypeDefs = `#graphql
     PRIVATE
   }
 
-  "#4224 (S3 of #4229): how long an Agent's workers run."
+  "#4224 (S3 of #4229): how long an Agent's workers run. #6211: also a worker's own lifecycle (Worker.lifecycleOverride), which wins over its Agent's."
   enum AgentLifecycle {
     "The worker's process should always run (the default, and the behaviour before this field existed)."
     LONG_LIVED
@@ -14102,16 +14125,16 @@ const restTypeDefs = `#graphql
 
   """
   #4224 (S3 of #4229): why a worker's desired state is what it is. A closed set. The first three come from the
-  Agent's lifecycle. RETIRED, HALTED, PAUSED, TEAM_PAUSED and RESETTING always win over the lifecycle, in that order,
+  worker's effective lifecycle (#6211: its own, Worker.lifecycleOverride, when set, else its Agent's). RETIRED, HALTED, PAUSED, TEAM_PAUSED and RESETTING always win over the lifecycle, in that order,
   and always read STOPPED. LEAVE_ALONE wins over all of those, and SWEEP_OFF over everything: with either, nothing
   is desired (desired is null) and wouldBe says what the state would otherwise be.
   """
   enum DesiredStateReason {
-    "A worker of a LONG_LIVED Agent: RUNNING."
+    "A worker whose effective lifecycle is LONG_LIVED: RUNNING."
     LONG_LIVED
-    "A worker of a SHORT_LIVED Agent that is the assignee of a pending or started task, including one waiting on its child tasks (the worker stays up and is woken by their events): RUNNING."
+    "A worker whose effective lifecycle is SHORT_LIVED that is the assignee of a pending or started task, including one waiting on its child tasks (the worker stays up and is woken by their events): RUNNING."
     HOLDS_TASK
-    "A worker of a SHORT_LIVED Agent that is the assignee of no pending or started task: STOPPED."
+    "A worker whose effective lifecycle is SHORT_LIVED that is the assignee of no pending or started task: STOPPED."
     NO_OPEN_TASK
     "The worker is retired."
     RETIRED
@@ -14133,7 +14156,7 @@ const restTypeDefs = `#graphql
   type WorkerDesiredState {
     workerId: ID!
     name: String!
-    "The lifecycle of the worker's Agent."
+    "#6211: the worker's effective lifecycle: its own (Worker.lifecycleOverride) when set, else its Agent's. The value the verdict used."
     lifecycle: AgentLifecycle!
     "RUNNING or STOPPED; null exactly when reason is LEAVE_ALONE or SWEEP_OFF, where nothing is desired and a reader acts on nothing."
     desired: DesiredRunState
@@ -14252,6 +14275,25 @@ const restTypeDefs = `#graphql
     a mark, a clear and a new mark inside one millisecond share an "at", and a clear naming the first removes the last.
     """
     expectedLeaveAloneAt: DateTime
+  }
+
+  "#6211: a worker's lifecycle after setWorkerLifecycle."
+  type WorkerLifecycle {
+    workerId: ID!
+    "The worker's own lifecycle; null when it follows its Agent."
+    lifecycleOverride: AgentLifecycle
+    "The worker's effective lifecycle: lifecycleOverride when set, else agentLifecycle."
+    lifecycle: AgentLifecycle!
+    "The lifecycle of the worker's Agent (Agent.lifecycle)."
+    agentLifecycle: AgentLifecycle!
+  }
+
+  input SetWorkerLifecycleInput {
+    "The worker: its id or URN, or its name together with appRef."
+    worker: String!
+    appRef: ID
+    "Required: LONG_LIVED or SHORT_LIVED sets the worker's own lifecycle; null clears it (the worker follows its Agent)."
+    lifecycle: AgentLifecycle
   }
 
   "#2138: the App's team pause. teamPausedAt is null when the team is not paused."
@@ -14622,7 +14664,7 @@ const restTypeDefs = `#graphql
     """
     Whether finishing or cancelling asks the assignee to end its worker session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10). Set by whoever assigns. #1709: carried out; see sessionEndRequest.
-    #4223: not read for a worker of a SHORT_LIVED Agent (Agent.lifecycle), whose session ends with its last open task.
+    #4223: not read for a SHORT_LIVED worker (#6211: the worker's effective lifecycle, Worker.lifecycleOverride when set, else Agent.lifecycle), whose session ends with its last open task.
     """
     closeSessionWhenDone: Boolean!
     """
@@ -14649,7 +14691,7 @@ const restTypeDefs = `#graphql
     """
     #1709 — the request this task's finish or cancellation made that its worker assignee end its session
     (hrn:node:hadronmemory.com:specs:cor:agt:050:10); null when none was made (closeSessionWhenDone false, a person
-    assignee, or no open session; #4223: for a worker of a SHORT_LIVED Agent, another pending or started task is still
+    assignee, or no open session; #4223: for a SHORT_LIVED worker (#6211: by its effective lifecycle), another pending or started task is still
     assigned to it). Reassigning such a worker's last pending or started task away asks that former assignee too, by a
     wake and never here: this field shows only the latest request made of the task's current worker assignee, is
     null for a task assigned to a person or to nobody, and is null for a reader that is another worker. A worker that finishes its own task reads it here: end the session, with a handoff,

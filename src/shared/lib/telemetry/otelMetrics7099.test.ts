@@ -198,6 +198,19 @@ describe('#7099 3c job metrics', () => {
     expect(points(steps)).toHaveLength(3);
     expect(JSON.stringify(all)).not.toContain('mk7099jobmessage');
   });
+
+  it('a pass whose body throws a typed code is a server error, not a refusal (#7939)', async () => {
+    quietLog();
+    const t = telemetryAt(0);
+    // `runJobPass` rethrows the body's error: catch it before the metric is read.
+    await expect(runJobPass('mk-job', async () => {
+      throw Object.assign(new Error('mk7939jobmessage'), { code: 'NOT_FOUND' });
+    })).rejects.toThrow('mk7939jobmessage');
+    const all = await collected(t.reader);
+    const pass = metric(all, 'hadron.job.pass.duration');
+    expect(points(pass).map((p) => p.attributes)).toEqual([{ 'hadron.job': 'mk-job', 'hadron.outcome_class': 'server_error' }]);
+    expect(JSON.stringify(all)).not.toContain('mk7939jobmessage');
+  });
 });
 
 describe('#7099 3c process metrics', () => {

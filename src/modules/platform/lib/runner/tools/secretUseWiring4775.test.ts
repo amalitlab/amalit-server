@@ -96,7 +96,14 @@ describe('#6656 an active secret.use client works in web_request whatever the si
     expect(signingSurfacePolicy().signing).toBe(signing);
     expect(resolveRunTools(['web_request'])).toMatchObject({ unknown: [], tools: expect.arrayContaining([expect.objectContaining({ name: 'web_request' })]) });
     await tickets(1);
-    await expect(call()).resolves.toMatchObject({ status: 200, body: 'ok' });
+    // #7752: through tool admission, where the run kernel sends every call, not straight to the handler: a signing-off refusal in
+    // the secretUse branch of admitAndExecuteTool must turn this red.
+    const records: Array<{ ok: boolean }> = [];
+    const gate = vi.fn().mockResolvedValue(true);
+    await expect(admitAndExecuteTool(webRequest, { method: 'GET', url: URL_OK, secretClientId: clientId }, { toolCtx: ctx, onToolCall: gate, record: (e) => records.push(e) }))
+      .resolves.toMatchObject({ status: 200, body: 'ok' });
+    expect(gate).toHaveBeenCalledExactlyOnceWith('tool.web_request', 0);
+    expect(records).toEqual([expect.objectContaining({ ok: true })]);
     expect(httpRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ url: URL_OK, auth: { type: 'bearer', token: CANARY } }));
     expect((await db.grant.findUniqueOrThrow({ where: { id: grantId } })).useCount).toBe(1);
   });

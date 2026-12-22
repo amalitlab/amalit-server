@@ -15,6 +15,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { canWriteToMemory, filterWritableMemoryIds, getMemoryAccess } from '../../modules/core/mcp/access-control.js';
+import { agentDefinitionIds } from '../../modules/core/lib/auth/agentDefinitionRow.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { callers, memories, seedWorld } from './accessGateWorld6153.js';
@@ -31,7 +32,9 @@ const differences = async (opts: (auth: (typeof callers)[string]) => Promise<{ a
   const everyId = memoryIds();
   const nameOf = new Map(Object.entries(memories).map(([name, m]) => [m.id, name]));
   for (const [caller, auth] of Object.entries(callers)) {
-    if (!auth.userId) continue; // the gate has no anonymous arm: MCP answers 401 before it runs (accessGateDecisions6153)
+    // Only `anon` is skipped: MCP answers 401 before its gate runs for it (accessGateDecisions6153). The App-key callers and
+    // `run:app1:userless` carry no user id and are compared like the rest.
+    if (caller === 'anon') continue;
     const batch = await filterWritableMemoryIds(db, auth, everyId, await opts(auth));
     for (const id of everyId) {
       const single = await canWriteToMemory(db, auth, id);
@@ -42,6 +45,22 @@ const differences = async (opts: (auth: (typeof callers)[string]) => Promise<{ a
 };
 
 describe('#6931 item 9: the batch write gate is the single gate over the access world', { timeout: CASE_TIMEOUT }, () => {
+  // #7981 item 6: the callers with no user id are compared above like the rest, but an equality with the point gate cannot see a
+  // change to the rows both answer from. Their answers are few, so they are pinned: a bound session writes its own session
+  // row, no other App key and no AppRun without a user writes anything in this world.
+  it('the callers with no user id write exactly these rows', async () => {
+    const nameOf = new Map(Object.entries(memories).map(([n, m]) => [m.id, n]));
+    const wrote: Record<string, string[]> = {};
+    for (const [caller, auth] of Object.entries(callers)) {
+      if (auth.userId || caller === 'anon') continue;
+      wrote[caller] = [...await filterWritableMemoryIds(db, auth, memoryIds())].map((id) => nameOf.get(id)!).sort();
+    }
+    expect(wrote).toEqual({
+      'key:app1': [], 'key:app1+session': ['app:session:app1'], 'key:app2': [], 'key:app-gone': [],
+      'key:solo-app': [], 'key:app-x': [], 'key:po-app': [], 'run:app1:userless': [],
+    });
+  });
+
   it('with its own access map, it writes exactly what canWriteToMemory writes, for every caller and memory', async () => {
     expect(Object.keys(callers).length).toBeGreaterThan(10);
     expect(await differences(async () => ({}))).toEqual([]);
@@ -70,6 +89,19 @@ describe('#6931 item 10: the Agent-instructions lookup is asked once per batch',
       spy.mockRestore();
     }
   };
+
+  // #7981 item 1: the slot is asked about `system` rows only (the memory-only record returns every id it is given).
+  it('is asked only about `system` rows, whatever classes the batch holds', async () => {
+    const spy = vi.spyOn(memoryAccessRules().definitionManagers, 'liveAgentDefinitionMemoryIds');
+    try {
+      const rows = Object.values(memories).map((m) => ({ id: m.id, class: m.id === memories['sys:agentA']!.id || m.id === memories['sys:agentPub']!.id ? 'system' : 'knowledge' }));
+      await agentDefinitionIds(db, rows);
+      expect(spy.mock.calls).toHaveLength(1);
+      expect([...spy.mock.calls[0]![0].memoryIds].sort()).toEqual([memories['sys:agentA']!.id, memories['sys:agentPub']!.id].sort());
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   it('once for one `system` row, and once for several', async () => {
     expect(await asked(['sys:agentA'])).toBe(1);

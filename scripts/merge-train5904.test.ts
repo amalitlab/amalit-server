@@ -595,7 +595,9 @@ exit 0
     const recorded = JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'));
     expect(recorded).toMatchObject({ suite: 'ERROR', historical: true, diagnostic: false, batchHead: built.head });
     const fence = establishBoundary({ worktree: built.worktree, runDir: mkdtempSync(join(fx.tmp, 'probe-')), from: env });
-    expect(recorded.reason).toBe(fence.ok ? 'pnpm install failed' : fence.reason);
+    // Where it holds, slice C's scrubbed diagnostic follows the step's name.
+    if (fence.ok) expect(recorded.reason).toMatch(/^pnpm install failed(: |$)/);
+    else expect(recorded.reason).toBe(fence.reason);
     writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
     const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
     expect(moved.status).toBe(1);
