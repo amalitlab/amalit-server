@@ -229,34 +229,51 @@ what is in it; `--force` deletes it with no further check.
 
 `test` runs the batch's own code: `pnpm install` with every lifecycle script of the lockfile, `prisma generate`, the
 typecheck and Vitest, which load the batch's config, setup files and tests. None of it runs with the operator around
-it. Each of those commands runs inside bubblewrap (`/usr/bin/bwrap`, chosen by Holger in QWM, 2026-12-22); the slot
-wrappers (`tsc-slot`, `test-slot`) stay outside and start the sandbox. Inside:
+it. Each of those commands runs inside bubblewrap (`/usr/bin/bwrap`, the sandbox decided on 2026-12-22, decision QWM);
+the slot wrappers (`tsc-slot`, `test-slot`) stay outside and start the sandbox. Inside:
 
 | | What the batch gets |
 |---|---|
-| Namespaces | its own user, PID, IPC and UTS namespaces; it dies with `test` and cannot see or signal other processes |
+| Namespaces | its own user, PID, IPC and UTS namespaces and no capabilities (`--cap-drop ALL`); it dies with `test` and cannot see or signal other processes. No seccomp filter beyond bubblewrap's own |
 | `HOME` | `/home/sandbox`, an empty tmpfs: the operator's HOME is not mounted (no `~/.gitconfig` or credential helper, no gh token, no `~/.aws`, no agent account directories, no dotfiles) |
 | `/run`, `/tmp` | `/run` is an empty tmpfs (no `/run/user` sockets); `/tmp` and `TMPDIR` are the run's own directory under the train's `TMPDIR`, removed with the run |
-| Read-only | `/usr`, `/etc`, the Node runtime, Corepack's cache, the train scripts' directory and the repository's common git directory |
-| Writable | the worktree under test, the run directory and the pnpm store |
-| Environment | an allow-list: locale and time zone from the operator, then only what the runner sets (`DATABASE_URL`, `TMPDIR`, the `AMALIT_TEST_*` settings, `NODE_OPTIONS` for the typecheck) and the fork count `test-slot` adds; no token, no `SSH_AUTH_SOCK`; `GIT_CONFIG_NOSYSTEM=1` |
+| Read-only | `/usr`, `/etc`, the Node runtime, Corepack's cache, the train scripts' directory, the repository's common git directory, and the worktree's own `.git` file, bound over the writable worktree |
+| Writable | the worktree under test (not its `.git`) and the run directory, which holds the run's own pnpm store |
+| Environment | an allow-list: locale and time zone from the operator, then only what the runner sets (`DATABASE_URL`, `TMPDIR`, the `AMALIT_TEST_*` settings, `NODE_OPTIONS` for the typecheck) and the fork count `test-slot` adds; no token, no `SSH_AUTH_SOCK`, no proxy or registry settings (an install that needs them fails rather than inheriting them); `GIT_CONFIG_NOSYSTEM=1` |
 
-**Refuses.** Before any command of the batch runs, `test` probes the sandbox from the inside. It refuses, writes an
-`ERROR` result with the reason (`no execution boundary: ...`) and runs nothing when: bubblewrap is not at
-`/usr/bin/bwrap`; the probe does not run (user namespaces refused); or the probe can still see an entry of the
-operator's HOME (other than the directories a bind passes through), an environment variable outside the allow-list,
-a HOME other than the sandbox's, or a git credential setting (a `credential.*` helper, an `http.*.extraheader`, or a
-remote or `url.*` URL with userinfo) in the configuration the worktree reads. The reason names counts and variable
-names, never a value. A host without a working bubblewrap therefore stops testing until it has one.
+**The `.git` file is read-only** because every git the operator runs later in that worktree follows it: the clean-tree
+check after each run, the diagnostic rebuilds and their cleanup, and `push`. A batch that could rewrite it would point
+them at a git directory of its own, with a `core.fsmonitor` or `core.sshCommand` that then runs as the operator, or
+with a forged result file. Every git the train itself runs also carries `core.fsmonitor=false` and
+`core.untrackedCache=false` as command-line configuration, which outranks every file, and the clean-tree check does not
+enter submodules.
+
+**The pnpm store is the run's own** (`<run directory>/pnpm-store`): a store the batch can write must never be one an
+install outside the sandbox links from, or a lifecycle script could plant code that a later install runs as the
+operator. The cost is a cold install from the registry on every run. Within one run the batch and its diagnostic
+subsets share the store; those subsets are the same batch's PRs.
+
+**Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason
+(`no execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds
+is the operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there; the probe
+does not run (user namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's
+HOME (other than the directories a bind passes through), an environment variable outside the allow-list, a HOME other
+than the sandbox's, or a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy`,
+remote or `url.*` URL with userinfo, a `core.sshCommand` or `core.askPass`) in the configuration the worktree reads; the
+probe cannot read that configuration at all; or `TEST_DATABASE_URL` (which becomes the batch's `DATABASE_URL`) carries
+a password or names a host other than this one. The reason names counts and variable names, never a value. A host
+without a working bubblewrap therefore stops testing until it has one.
 
 **Residual access.** What the batch can still reach, by design or because the boundary does not cover it:
 
-- **The network**, shared with the host: the package registry and the test Postgres need it. With it come every local
-  TCP service, and the local Postgres as the trusted role the suite uses, which reaches every database of that cluster,
-  not only the test ones.
-- **The pnpm store**, writable and shared with the operator's other checkouts: a lifecycle script can change packages a
-  later install reuses.
-- **`/etc` and `/usr`**, read-only, with whatever the operator's uid can read there.
+- **The network namespace**, shared with the host: the package registry and the test Postgres need it. With it come
+  every service listening on loopback, every abstract-namespace unix socket of the host (D-Bus, agents), and on a cloud
+  host its instance-metadata endpoint.
+- **The local Postgres, as the role in `TEST_DATABASE_URL`.** On orca1 that role is a superuser: it reaches every
+  database of the cluster, not only the test ones, and a superuser can run programs (`COPY ... PROGRAM`) and read or
+  write files on the server as the cluster's OS user (`postgres`, not the operator). The sandbox is therefore not a
+  boundary against that cluster. A dedicated non-superuser test role closes it: hadron-server#8028.
+- **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there.
 - **The repository's git directory**, read-only: every object in it, including objects fetched from any other remote
   of that repository, and its configuration (the probe refuses only the credential settings above).
 - **The other batches' worktrees under `TMPDIR` are not mounted**, but the worktree under test is writable; `test`
@@ -264,9 +281,12 @@ names, never a value. A host without a working bubblewrap therefore stops testin
 - **`build` is outside the boundary.** It only runs git, but git runs the operator's hooks: with a relative
   `core.hooksPath` a merge hook can come from the batch's own tree (see "Git hooks and commit signing"), and it would
   run as the operator. hadron-server installs no hooks; keep `core.hooksPath` unset or absolute on a train host.
-- **`push`** uses the operator's credential by design, and runs no code of the batch.
+- **`push`** uses the operator's credential by design, and runs no code of the batch; the `.git` it reads is the one
+  the batch could not change.
 
-Pinned by `scripts/merge-train5976-boundary.test.ts` with synthetic sentinels only.
+Pinned by `scripts/merge-train5976-boundary.test.ts` with synthetic sentinels only. The test that runs a batch through
+the real sandbox skips, visibly, on a host where the boundary cannot be established (GitHub's runners); a train host
+sets `AMALIT_REQUIRE_BOUNDARY=1` so that it fails there instead.
 
 ## Git hooks and commit signing
 

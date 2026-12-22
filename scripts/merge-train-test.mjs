@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
@@ -15,16 +15,20 @@ const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-report
  * - a new user, PID, IPC and UTS namespace, killed with the train process;
  * - an empty tmpfs over /home and /run, so the operator's HOME (the git credential helper and gh token, ~/.aws, the
  *   agent account directories, every dotfile), the runtime sockets under /run/user and the SSH agent are not there to read;
- * - read-only: /usr and /etc, the Node runtime, Corepack's package-manager cache, this script (the side reporter) and the
- *   repository's common git directory (the worktree's .git file points into it);
- * - writable: the worktree under test, the run's own temporary directory (also its /tmp and TMPDIR) and the pnpm store;
- * - an allow-listed environment (SUITE_ENV_PASSED plus what the runner sets), GIT_CONFIG_NOSYSTEM, and HOME set to the
- *   empty sandbox home, so no inherited token, socket or credential helper reaches the batch.
- * Before any of it runs, `establishBoundary` probes the sandbox from the inside and refuses when the boundary cannot be
- * shown to hold (no bwrap, user namespaces refused, or the probe can still see the operator's HOME, environment or a git
- * credential helper). What stays reachable is the residual access, stated in scripts/merge-train.md: the network (the
- * test Postgres as its trusted local role, the package registry, any other local TCP service), /etc and /usr read-only,
- * and the shared pnpm store, which the batch can write.
+ * - read-only: /usr and /etc, the Node runtime, Corepack's package-manager cache, this script (the side reporter), the
+ *   repository's common git directory and the worktree's own .git file, bound over the writable worktree so the batch can
+ *   neither rewrite nor replace it (every git the operator runs later in that worktree, the push included, follows it);
+ * - writable: the worktree under test and the run's own temporary directory (also its /tmp and TMPDIR), which holds the
+ *   run's own pnpm store, so nothing the batch writes there reaches an install outside the sandbox;
+ * - no capabilities (--cap-drop ALL), an allow-listed environment (SUITE_ENV_PASSED plus what the runner sets),
+ *   GIT_CONFIG_NOSYSTEM, and HOME set to the empty sandbox home, so no inherited token, socket or credential helper
+ *   reaches the batch.
+ * Before any of it runs, `establishBoundary` refuses when the boundary cannot be shown to hold: no bwrap, a bound path
+ * that would expose a whole directory of the operator's HOME, user namespaces refused, the probe can still see the
+ * operator's HOME, environment or a git credential setting (or cannot read the git configuration), or the test database
+ * URL carries a password or points off this host. What stays reachable is the residual access, stated in
+ * scripts/merge-train.md: the network namespace (the test Postgres as its local role, the package registry, every
+ * loopback service and abstract unix socket of the host), and /etc and /usr read-only.
  */
 export const DEFAULT_BWRAP = '/usr/bin/bwrap';
 const SANDBOX_HOME = '/home/sandbox';
@@ -42,12 +46,11 @@ export function suiteEnv(extra, from = process.env) {
   return { ...env, ...extra };
 }
 
-/** The pnpm store the sandbox may write: the configured one, else pnpm's default under XDG_DATA_HOME or ~/.local/share. */
-function pnpmStoreDir(from, home) {
-  if (from.pnpm_config_store_dir) return from.pnpm_config_store_dir;
-  if (from.npm_config_store_dir) return from.npm_config_store_dir;
-  return join(from.XDG_DATA_HOME || join(home, '.local', 'share'), 'pnpm', 'store');
-}
+/**
+ * The run's own pnpm store, inside the run directory: a store the batch can write must never be one an install outside
+ * the sandbox links from, or a lifecycle script could plant code that later runs as the operator. It is removed with the run.
+ */
+export function runStoreDir(runDir) { return join(runDir, 'pnpm-store'); }
 
 /**
  * The bwrap arguments for one worktree. Mount order matters: the tmpfs over /home is laid first and the binds inside it
@@ -56,20 +59,22 @@ function pnpmStoreDir(from, home) {
  */
 export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), from = process.env, nodeDir = dirname(dirname(realpathSync(process.execPath))) }) {
   const corepack = from.COREPACK_HOME || join(home, '.cache', 'node', 'corepack');
-  const store = pnpmStoreDir(from, home);
+  const store = runStoreDir(runDir);
   const ro = [nodeDir, corepack, dirname(fileURLToPath(import.meta.url)), gitCommonDir].filter((p) => p && existsSync(p));
-  const rw = [store].filter((p) => existsSync(p));
   const args = [
-    '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session',
+    '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
     '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin',
     '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--ro-bind', '/etc', '/etc',
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/home', '--tmpfs', '/run', '--dir', SANDBOX_HOME,
   ];
   for (const p of ro) args.push('--ro-bind', p, p);
-  for (const p of rw) args.push('--bind', p, p);
   // The run directory is also the sandbox's /tmp and TMPDIR: a short path keeps the suite's Postgres socket paths within
   // their limit (merge-train.mjs SOCKET_PATH_MAX_BYTES), and nothing else of the train's TMPDIR is visible.
-  args.push('--bind', worktree, worktree, '--bind', runDir, runDir, '--bind', runDir, '/tmp', '--setenv', 'TMPDIR', '/tmp', '--chdir', worktree,
+  // The worktree's .git (a file naming its git directory; a directory in a plain clone) is bound read-only over the writable
+  // worktree, after it: a batch that could rewrite it would point every later git of the operator in this worktree (the
+  // clean-tree check, the push) at a directory and configuration of its own, outside the sandbox.
+  args.push('--bind', worktree, worktree, '--ro-bind', join(worktree, '.git'), join(worktree, '.git'),
+    '--bind', runDir, runDir, '--bind', runDir, '/tmp', '--setenv', 'TMPDIR', '/tmp', '--chdir', worktree,
     '--setenv', 'HOME', SANDBOX_HOME, '--setenv', 'PATH', [join(nodeDir, 'bin'), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
     // pnpm 11 reads pnpm_config_*; without it pnpm puts a store at the root of the worktree's mount, which is the worktree
     // itself inside the sandbox (seen in the #5976 smoke: the clean-tree check then refused the run).
@@ -78,17 +83,31 @@ export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), 
   return args;
 }
 
+const DEFAULT_TEST_DATABASE_URL = 'postgresql://holger@localhost:5432/hadron_test';
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
+/** The test database URL handed to the batch: passwordless and on this host, or a reason that names no part of it. */
+export function testDatabaseUrl(from = process.env) {
+  const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
+  let url;
+  try { url = new URL(raw); } catch { return { ok: false, reason: 'TEST_DATABASE_URL is not a URL' }; }
+  if (url.password || url.searchParams.has('password')) return { ok: false, reason: 'TEST_DATABASE_URL carries a password, which the batch would read' };
+  if (!LOOPBACK.has(url.hostname) || url.searchParams.has('host')) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one' };
+  return { ok: true, url: raw };
+}
+
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
 const PROBE = `
 const fs = require('node:fs'), cp = require('node:child_process');
 const [paths, allowed] = [JSON.parse(process.argv[1]), new Set(JSON.parse(process.argv[2]))];
 // Every git setting the batch can read that carries or fetches a credential: a helper, an extra header, a URL with userinfo.
-const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*extraheader$|remote\\\\..*url$|url\\\\.)'], { encoding: 'utf8' });
+const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*(extraheader|proxy)$|remote\\\\..*url$|url\\\\.|core\\\\.(sshcommand|askpass)$)'], { encoding: 'utf8' });
+// 1 is "no match"; anything else (a bad config line, dubious ownership, a failed include) means the settings were not read.
 const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
 process.stdout.write(JSON.stringify({
   visible: paths.filter((p) => { try { fs.lstatSync(p); return true; } catch { return false; } }).length,
   env: Object.keys(process.env).filter((k) => !allowed.has(k)).sort(),
-  helper: lines.some((l) => /^(credential\\.|http\\..*extraheader )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
+  helper: lines.some((l) => /^(credential\\.|http\\..*extraheader |core\\.(sshcommand|askpass) )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
+  gitUnread: git.status !== 0 && git.status !== 1,
   home: process.env.HOME,
 }));
 `;
@@ -105,6 +124,10 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
   const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
   const bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [a] : []));
+  // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
+  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead.
+  const shallow = bound.filter((b) => { const r = relative(home, b); return !r.startsWith('..') && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
+  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it` };
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
   try { entries = readdirSync(home).map((e) => join(home, e)); }
@@ -116,16 +139,21 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
     { encoding: 'utf8', env: suiteEnv({}, from), timeout: 60_000 });
   if (probe.status !== 0) return { ok: false, reason: `no execution boundary: the bubblewrap probe did not run (exit ${probe.status ?? probe.signal ?? 'unknown'}); user namespaces may be refused on this host` };
   let seen;
-  try { seen = JSON.parse(probe.stdout); } catch { return { ok: false, reason: 'no execution boundary: the bubblewrap probe gave no readable answer' }; }
+  try { seen = JSON.parse(probe.stdout); } catch { /* handled below */ }
+  if (seen === null || typeof seen !== 'object' || Array.isArray(seen)) return { ok: false, reason: 'no execution boundary: the bubblewrap probe gave no readable answer' };
   const leaks = [
     seen.visible > 0 && `${seen.visible} entr${seen.visible === 1 ? 'y' : 'ies'} of the operator's home directory`,
     seen.env?.length > 0 && `environment variables ${seen.env.join(', ')}`,
-    seen.helper === true && 'a git credential setting (a helper, an extra header or a URL with userinfo)',
+    seen.helper === true && 'a git credential setting (a helper, an extra header, a proxy or URL with userinfo, an SSH command or askpass)',
+    seen.gitUnread !== false && 'a git configuration the probe could not read',
     seen.home !== SANDBOX_HOME && 'the operator\'s HOME',
   ].filter(Boolean);
   if (!Array.isArray(seen.env) || typeof seen.visible !== 'number' || leaks.length) {
     return { ok: false, reason: `no execution boundary: inside the sandbox the batch could still reach ${leaks.join('; ') || 'an unknown part of the operator'}` };
   }
+  // The batch shares the host's network, so the test database URL it is handed must hold no secret and name no other host.
+  const db = testDatabaseUrl(from);
+  if (!db.ok) return { ok: false, reason: `no execution boundary: ${db.reason}` };
   return { ok: true, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
 }
 
@@ -287,7 +315,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);
@@ -385,9 +413,11 @@ export async function runRecordedTrain(batch, { verify, write, runSuite, rebuild
 /** A test result must be tied to the exact built commit and an unmodified tracked tree. */
 export async function verifyBuiltHead(batch, run) {
   if (!batch || typeof batch.worktree !== 'string' || !/^[0-9a-f]{40}$/.test(batch.head ?? '')) return false;
+  // The batch ran in this worktree; its .git was read-only there. The train's runner (merge-train.mjs spawnRunner) also
+  // runs every git with no fsmonitor and no untracked cache, and submodules are not entered.
   const head = await run('git', ['-C', batch.worktree, 'rev-parse', 'HEAD']);
   if (head.code !== 0 || head.stdout?.trim() !== batch.head) return false;
-  const status = await run('git', ['-C', batch.worktree, 'status', '--porcelain', '--untracked-files=normal']);
+  const status = await run('git', ['-C', batch.worktree, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
   return status.code === 0 && status.stdout === '';
 }
 
