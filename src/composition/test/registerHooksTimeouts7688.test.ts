@@ -8,7 +8,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 
-const SETUP_FILES = ['./fillAboveCore.ts', '../../modules/platform/test/fill.ts'];
+const SETUP_FILES = ['./fillAboveCore.ts', '../../modules/platform/test/fill.ts', '../../modules/team/test/fill.ts'];
 
 function hooksOf(path: string): ts.CallExpression[] {
   const file = ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);

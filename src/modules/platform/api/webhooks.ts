@@ -25,7 +25,7 @@ import type { PrismaClient, AppRun } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { mintAppRun, RunLaunchDeniedError, consumeActionTicket } from '../jobs/appRuns.js';
 import { assertUrlAllowed } from '../lib/webFetch.js';
-import { jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../../shared/lib/jsonKeyReserved.js';
+import { boundReflectedPath, jsonKeyReservedMessage, reservedJsonKeyArgPath } from '../../../shared/lib/jsonKeyReserved.js';
 import { respondInternalFault } from '../../../shared/lib/internalFault.js';
 import { bootPromptRefusalCode } from '../lib/bootPrompt/refusal.js';
 import { requireOwnerRefOf } from '../../auth/lib/owner.js';
@@ -63,6 +63,11 @@ async function verifyWebhookPlatformToken(hpt: string, webhookId: string): Promi
   } catch {
     return false;
   }
+}
+
+/** The refusal text for a reserved top-level body key (hadron-internal#183): the path, never a value. */
+function webhookBodyKeyReservedMessage(path: string): string {
+  return `${path}: top-level keys starting with __ are reserved. Nothing was run.`;
 }
 
 /** Mount the /hooks/:secret/:name trigger route (all methods; 405 except GET/POST). */
@@ -115,6 +120,16 @@ async function handleWebhook(db: PrismaClient, req: Request, res: Response): Pro
     const reservedAt = reservedJsonKeyArgPath({ body: req.body });
     if (reservedAt !== null) {
       res.status(400).json({ error: jsonKeyReservedMessage(reservedAt), code: 'JSON_KEY_RESERVED', path: reservedAt });
+      return;
+    }
+    // hadron-internal#183: a top-level key starting `__` is the runner's reserved metadata (`__aiConfigName`, `__callbackUrl`,
+    // `__callbackResult`), which only the server writes, below, after this check. Refused rather than stripped, so a caller
+    // that sends one learns at once. Top-level keys only: a nested `__` key stays data. Same place as the check above: after
+    // the two-factor check, before the run is minted. The key's name is reflected (bounded), never a value (cor:api:260).
+    const reservedKey = Object.keys(req.body as object).find((k) => k.startsWith('__'));
+    if (reservedKey !== undefined) {
+      const path = boundReflectedPath(`body[${JSON.stringify(reservedKey)}]`, reservedKey.length + 3);
+      res.status(400).json({ error: webhookBodyKeyReservedMessage(path), code: 'WEBHOOK_BODY_KEY_RESERVED', path });
       return;
     }
     const { callbackUrl: cb, ...rest } = req.body as Record<string, unknown>;

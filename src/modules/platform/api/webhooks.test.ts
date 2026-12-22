@@ -170,6 +170,74 @@ describe('POST args + callbackUrl acceptance', () => {
   });
 });
 
+describe('#183: a POST body\'s top-level __ keys are reserved', () => {
+  const post = (body: unknown) =>
+    fetch(`${base}/hooks/${secret}/notify?hpt=${hpt}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  it.each(['__aiConfigName', '__callbackUrl', '__callbackResult', '__x'])(
+    'refuses a top-level %s with WEBHOOK_BODY_KEY_RESERVED, names the path never the value, and mints no run',
+    async (key) => {
+      const res = await post({ topic: 'deploy', [key]: 'SENTINEL-VALUE-183' });
+      expect(res.status).toBe(400);
+      const text = await res.text();
+      const body = JSON.parse(text) as { code: string; path: string; error: string };
+      expect(body.code).toBe('WEBHOOK_BODY_KEY_RESERVED');
+      expect(body.path).toBe(`body[${JSON.stringify(key)}]`);
+      expect(body.error).toContain(key);
+      expect(text).not.toContain('SENTINEL-VALUE-183');
+      expect(await db.appRun.count()).toBe(0);
+    },
+  );
+
+  it('a prober without the second factor still gets the uniform 404, not the code', async () => {
+    const res = await fetch(`${base}/hooks/${secret}/notify?hpt=bad`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ __aiConfigName: 'x' }),
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it('control: an explicit aiConfigName on the webhook and an ordinary callbackUrl behave unchanged', async () => {
+    await db.agentWebhook.update({ where: { id: webhookId }, data: { aiConfigName: 'cfg-183' } });
+    const res = await post({ topic: 'deploy', callbackUrl: 'https://example.com/cb' });
+    expect(res.status).toBe(202);
+    const { runId } = (await res.json()) as { runId: string };
+    const ev = (await db.appRun.findUniqueOrThrow({ where: { id: runId } })).eventData as Record<string, unknown>;
+    expect(ev.__aiConfigName).toBe('cfg-183');
+    expect(ev.__callbackUrl).toBe('https://example.com/cb');
+  });
+
+  it('control: a nested __ key is still data', async () => {
+    const res = await post({ a: { __x: 1 } });
+    expect(res.status).toBe(202);
+    const { runId } = (await res.json()) as { runId: string };
+    const ev = (await db.appRun.findUniqueOrThrow({ where: { id: runId } })).eventData as Record<string, unknown>;
+    expect(ev.a).toEqual({ __x: 1 });
+  });
+
+  it('a nested __proto__ keeps its existing JSON_KEY_RESERVED answer (#5733)', async () => {
+    const res = await fetch(`${base}/hooks/${secret}/notify?hpt=${hpt}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{"a":{"__proto__":1}}',
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { code: string }).code).toBe('JSON_KEY_RESERVED');
+  });
+
+  it('bounds the reflected path of a very long key', async () => {
+    const res = await post({ ['__' + 'k'.repeat(5000)]: 1 });
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { path: string };
+    expect(body.path.length).toBeLessThanOrEqual(256);
+  });
+});
+
 describe('dispatchRunCallback — the first ticketed action (cor:acl:050:04)', () => {
   async function terminalRun(callbackUrl: string) {
     return db.appRun.create({

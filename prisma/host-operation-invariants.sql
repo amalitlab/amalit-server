@@ -205,7 +205,12 @@ ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_actions CHECK (
       host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
       (count IS NULL OR count >= 0) AND
       (refused_code IS NULL OR refused_code ~ '^[A-Z][A-Z0-9_]{0,63}$') AND
-      (operation_id IS NULL OR actions && ARRAY['report', 'reset', 'checkpoint']::text[])
+      (operation_id IS NULL OR actions && ARRAY['report', 'reset', 'checkpoint']::text[]) AND
+      -- #7479 (item 1): the per-action rules a row of several must keep. A task write and an App write are recorded only when
+      -- REFUSED (#5810, #5817), so a row naming one carries a code; an ACCEPTED report, reset or checkpoint always names its
+      -- operation (#2162), so an accepted row naming one carries an operation.
+      (refused_code IS NOT NULL OR NOT (actions && ARRAY['task_write', 'app_write']::text[])) AND
+      (refused_code IS NOT NULL OR NOT (actions && ARRAY['report', 'reset', 'checkpoint']::text[]) OR operation_id IS NOT NULL)
     ))
   ))
 );
@@ -253,7 +258,7 @@ ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_reques
 -- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
 -- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
--- Mirrors migration 20261221060000_worker_terminal_draft_held.
+-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (

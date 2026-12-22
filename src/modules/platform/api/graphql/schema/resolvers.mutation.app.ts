@@ -84,7 +84,7 @@ import {
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
-import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
+import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
@@ -402,7 +402,7 @@ export const appMutations = {
       await requireAppKeyIssuer(ctx, existing, 'app-key.rotate');
       const rawKey = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
       const keyHash = createHash('sha256').update(rawKey).digest('hex');
-      return withAuthorizedTx(
+      const rotated = await withAuthorizedTx(
         ctx,
         [{ kind: 'app', id: resolvedId }, ...(existing.organizationId
           ? [{ kind: 'org' as const, id: existing.organizationId }]
@@ -439,6 +439,8 @@ export const appMutations = {
           await lockAppKeyManagerMemberships(tx, ctx, existing);
         } },
       );
+      // The key's manager gets the key. The App rides along only as its own read answers this caller (cor:acl:110:02).
+      return { rawKey: rotated.rawKey, app: await appAsItsOwnReadAnswers(ctx, rotated.app) };
     },
 
     createApp: async (

@@ -359,6 +359,6 @@ describe('the sentence the signer reads (acceptance 5)', () => {
     for (const act of [undefined, null, '', ' ', '*', [WORDS], { t: WORDS }, 7, 'a\u202eb', 'a\rb', 'a\u0000b', 'a'.repeat(2001), 'a\ud800']) {
       expect(() => render(act), JSON.stringify(act)?.slice(0, 40)).toThrow(GrantSummaryError);
     }
-    for (const act of [undefined, null]) expect(() => render(act)).toThrow(expect.objectContaining({ reason: 'MISSING_VALUE' }));
+    for (const act of [undefined, null, '']) expect(() => render(act)).toThrow(expect.objectContaining({ reason: 'MISSING_VALUE' }));
   });
 });
