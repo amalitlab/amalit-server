@@ -1,7 +1,7 @@
 /**
  * hadron-server#7555 (#7521 review follow-up; cor:agt:070:07, one call is one use) — the per-request host key use store holds
- * its transaction references per KIND: a row id, or a transaction id in a request that collects its uses, each asked of its
- * own counter. A late row id (`parkHostKeyUse` answers false once the uses were taken, so the caller writes its own row and
+ * its transaction references per KIND: a row id, or a transaction id in a request that holds its uses, each asked of its
+ * own counter. A late row id (`holdHostKeyUse` answers false once the uses were taken, so the caller writes its own row and
  * marks it) must never be counted as a transaction id, and neither kind may hide a use of the other that committed.
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -9,10 +9,10 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 import {
   hostKeyDoorRecorded,
   markHostKeyTxRow,
-  markHostKeyUsesCollected,
-  parkHostKeyUse,
+  markHostKeyUsesHeld,
+  holdHostKeyUse,
   requestHostKeyUseStorage,
-  takeParkedHostKeyUses,
+  takeHeldHostKeyUses,
   type CommittedUseCounter,
   type RequestHostKeyUse,
 } from '../lib/requestHostKeyUse.js';
@@ -28,11 +28,11 @@ describe('#7555: the store holds one reference kind per counter', () => {
     const xids = counter(['x1']);
     const rows = counter([]); // the late row's own transaction rolled back
     const recorded = await requestHostKeyUseStorage.run(store(), async () => {
-      markHostKeyUsesCollected();
-      expect(parkHostKeyUse(use('x1'), xids)).toBe(true);
-      expect(takeParkedHostKeyUses()).toHaveLength(1);
+      markHostKeyUsesHeld();
+      expect(holdHostKeyUse(use('x1'), xids)).toBe(true);
+      expect(takeHeldHostKeyUses()).toHaveLength(1);
       // The writer is told "not held" now, so it writes its own row and marks it.
-      expect(parkHostKeyUse(use('x2'), xids)).toBe(false);
+      expect(holdHostKeyUse(use('x2'), xids)).toBe(false);
       markHostKeyTxRow('r1', rows);
       return hostKeyDoorRecorded(db);
     });
@@ -44,9 +44,9 @@ describe('#7555: the store holds one reference kind per counter', () => {
 
   it('a committed late row stands though the held use of the request rolled back', async () => {
     const recorded = await requestHostKeyUseStorage.run(store(), async () => {
-      markHostKeyUsesCollected();
-      parkHostKeyUse(use('x1'), counter([]));
-      takeParkedHostKeyUses();
+      markHostKeyUsesHeld();
+      holdHostKeyUse(use('x1'), counter([]));
+      takeHeldHostKeyUses();
       markHostKeyTxRow('r1', counter(['r1']));
       return hostKeyDoorRecorded(db);
     });
@@ -57,10 +57,10 @@ describe('#7555: the store holds one reference kind per counter', () => {
     const xids = counter([]);
     const rows = counter([]);
     const recorded = await requestHostKeyUseStorage.run(store(), async () => {
-      markHostKeyUsesCollected();
-      parkHostKeyUse(use('x1'), xids);
-      parkHostKeyUse(use('x2'), xids);
-      takeParkedHostKeyUses();
+      markHostKeyUsesHeld();
+      holdHostKeyUse(use('x1'), xids);
+      holdHostKeyUse(use('x2'), xids);
+      takeHeldHostKeyUses();
       markHostKeyTxRow('r1', rows);
       markHostKeyTxRow('r2', rows);
       return hostKeyDoorRecorded(db);
@@ -73,8 +73,8 @@ describe('#7555: the store holds one reference kind per counter', () => {
   it('a row id marked first and a transaction id after are kept apart the same way', async () => {
     const recorded = await requestHostKeyUseStorage.run(store(), async () => {
       markHostKeyTxRow('r1', counter([]));
-      markHostKeyUsesCollected();
-      parkHostKeyUse(use('x1'), counter(['x1']));
+      markHostKeyUsesHeld();
+      holdHostKeyUse(use('x1'), counter(['x1']));
       return hostKeyDoorRecorded(db);
     });
     expect(recorded).toBe(true);
@@ -90,8 +90,8 @@ describe('#7555: the store holds one reference kind per counter', () => {
   it('a use held apart stands without asking any counter', async () => {
     const asked = counter([]);
     const recorded = await requestHostKeyUseStorage.run(store(), async () => {
-      markHostKeyUsesCollected();
-      parkHostKeyUse({ ...use('x1'), xid: null }); // recorded apart: no transaction, no counter
+      markHostKeyUsesHeld();
+      holdHostKeyUse({ ...use('x1'), xid: null }); // recorded apart: no transaction, no counter
       markHostKeyTxRow('r1', asked);
       return hostKeyDoorRecorded(db);
     });
@@ -120,8 +120,8 @@ describe('#7555: the store holds one reference kind per counter', () => {
     const later = counter(['x1']);
     await requestHostKeyUseStorage.run(store(), async () => {
       markHostKeyTxRow('r1', failing);
-      markHostKeyUsesCollected();
-      parkHostKeyUse(use('x1'), later);
+      markHostKeyUsesHeld();
+      holdHostKeyUse(use('x1'), later);
       await expect(hostKeyDoorRecorded(db)).rejects.toThrow('count failed');
     });
     expect(failing).toHaveBeenCalledTimes(1);

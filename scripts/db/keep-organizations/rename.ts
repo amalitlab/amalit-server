@@ -20,7 +20,7 @@ import { SYSTEM_MEMORY_CLASS } from '../../../src/modules/core/lib/embedding/ind
 import { FRESH_PLAINTEXT_REQUIRED } from '../../../src/modules/core/services/embedding/obligation.js';
 import { RAW_CHAT_TURN_LOC_PATTERN } from '../../../src/modules/core/services/embedding/rawChat.js';
 import { sha256Hex } from '../../../src/modules/platform/lib/bootCompile/provenance.js';
-import { type Catalog, KeepRefusal, keepWhere } from './engine.js';
+import { type Catalog, KeepRefusal, keepWhere, quoteIdent } from './engine.js';
 import { ENCRYPTED_NODE_COLUMNS, ENCRYPTED_NODE_TABLES, IDENTITY_COLUMNS, mentionClass, type MentionClass, REWRITE_TRIGGERS, SECRET_COLUMNS, SIGNED_TABLES } from './mentions.js';
 import { RULES } from './rules.js';
 
@@ -48,7 +48,6 @@ export const noRename = (): Omit<RenamePlan, 'moved'> => ({
   rewrites: {}, approvalsSuperseded: [], approvalSnapshotRewritten: [], recompileOnTarget: [], notScanned: [], embeddingsDropped: 0,
 });
 
-const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const MOVED_AGENTS = 'SELECT id FROM pg_temp.keep_moved_agents';
 const MOVED_MEMORIES = 'SELECT id FROM pg_temp.keep_moved_memories';
 const REWRITTEN = 'SELECT id FROM pg_temp.keep_rewritten_nodes';
@@ -134,7 +133,7 @@ export async function scannable(c: Client, cat: Catalog): Promise<Column[]> {
  * object keys (its text would show `\\n` before a mention as part of a longer name), each on its own line.
  */
 const asText = (x: Column, a = 't') => {
-  const col = `${a}.${q(x.column)}`;
+  const col = `${a}.${quoteIdent(x.column)}`;
   if (x.array) return `array_to_string(${col}, E'\\n')`;
   if (!x.json) return col;
   const all = `jsonb_path_query(${col}::jsonb, 'strict $.**')`;
@@ -151,7 +150,7 @@ function readable(x: Column, a = 't'): string {
 /** Whether the row aliased `a` holds a mention in `x`: $1 is the pattern. */
 const holdsMention = (x: Column, a = 't') => `(${readable(x, a)} AND ${asText(x, a)} ~* $1)`;
 /** The rows of `x`, among `rows`, that hold a mention. */
-const rowsWithMention = (x: Column, rows: string) => `FROM ${q(x.table)} t WHERE ${rows} AND ${holdsMention(x)}`;
+const rowsWithMention = (x: Column, rows: string) => `FROM ${quoteIdent(x.table)} t WHERE ${rows} AND ${holdsMention(x)}`;
 
 /** A JSON value whose object would hold the same key twice after the rewrite. */
 function keyCollides(value: unknown, rewrite: (s: string) => string): boolean {
@@ -213,7 +212,7 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
       continue;
     }
     rewrites[name] = n;
-    const values = (await c.query(`SELECT t.${q(x.column)}${x.array ? '::text[]' : '::text'} AS v ${rowsWithMention(x, kept)}`, [source])).rows.map((r) => r.v);
+    const values = (await c.query(`SELECT t.${quoteIdent(x.column)}${x.array ? '::text[]' : '::text'} AS v ${rowsWithMention(x, kept)}`, [source])).rows.map((r) => r.v);
     if (x.json) {
       const clash = values.filter((v) => keyCollides(JSON.parse(v), rewrite)).length;
       if (clash) refused.push(`${name}: ${clash} row(s) would hold one key twice`);
@@ -304,12 +303,12 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
   const textChanged = new Set<string>();
   /** Revisions whose content changed: compiled and served hashes over that text are made again. */
   const revisions: { node: string; rev: number; before: string; after: string }[] = [];
-  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${q(table)} ENABLE TRIGGER ${q(trigger)}`);
+  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${quoteIdent(table)} ENABLE TRIGGER ${quoteIdent(trigger)}`);
   for (const x of (await scannable(c, cat)).filter((y) => y.klass === 'rewrite')) {
-    const key = `ROW(${cat.primary.get(x.table)!.map((k) => `t.${q(k)}`).join(', ')})::text`;
+    const key = `ROW(${cat.primary.get(x.table)!.map((k) => `t.${quoteIdent(k)}`).join(', ')})::text`;
     const extra = x.table === 'nodes' ? ', t.id, t.abstract_origin_hash AS origin'
       : x.table === 'node_revisions' ? ', t.node_id, t.rev_no, t.abstract_origin_hash AS origin' : '';
-    const value = x.array ? `t.${q(x.column)}::text[]` : `t.${q(x.column)}::text`;
+    const value = x.array ? `t.${quoteIdent(x.column)}::text[]` : `t.${quoteIdent(x.column)}::text`;
     const rows = (await c.query(`SELECT ${key} AS k, ${value} AS v${extra} ${rowsWithMention(x, 'true')}`, [source])).rows;
     if (!rows.length) continue;
     done[`${x.table}.${x.column}`] = rows.length;
@@ -319,7 +318,7 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
       ? `(SELECT array_agg(e ORDER BY n) FROM jsonb_array_elements_text(v.val::jsonb) WITH ORDINALITY AS a(e, n))::${x.type}`
       : `v.val::${x.type}`;
     for (let i = 0; i < rows.length; i += BATCH) {
-      await c.query(`UPDATE ${q(x.table)} t SET ${q(x.column)} = ${assign} FROM unnest($1::text[], $2::text[]) AS v(k, val) WHERE ${key} = v.k`,
+      await c.query(`UPDATE ${quoteIdent(x.table)} t SET ${quoteIdent(x.column)} = ${assign} FROM unnest($1::text[], $2::text[]) AS v(k, val) WHERE ${key} = v.k`,
         [rows.slice(i, i + BATCH).map((r) => r.k), after.slice(i, i + BATCH)]);
     }
     if (x.table === 'nodes') for (const r of rows) nodes.add(r.id);
@@ -327,12 +326,12 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
     // The abstract was written for the old content: it still describes the new one, which differs only in the URN.
     if (x.column === 'content' && (x.table === 'nodes' || x.table === 'node_revisions')) {
       const origins = rows.map((r, i) => ({ k: r.k, origin: r.origin === computeContentHash(r.v) ? computeContentHash(after[i]) : r.origin }));
-      await c.query(`UPDATE ${q(x.table)} t SET abstract_origin_hash = v.origin FROM unnest($1::text[], $2::text[]) AS v(k, origin) WHERE ${key} = v.k`,
+      await c.query(`UPDATE ${quoteIdent(x.table)} t SET abstract_origin_hash = v.origin FROM unnest($1::text[], $2::text[]) AS v(k, origin) WHERE ${key} = v.k`,
         [origins.map((o) => o.k), origins.map((o) => o.origin)]);
       if (x.table === 'node_revisions') rows.forEach((r, i) => revisions.push({ node: r.node_id, rev: r.rev_no, before: r.v ?? '', after: after[i] ?? '' }));
     }
   }
-  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${q(table)} DISABLE TRIGGER ${q(trigger)}`);
+  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${quoteIdent(table)} DISABLE TRIGGER ${quoteIdent(trigger)}`);
   const wrong = [...new Set([...Object.keys(done), ...Object.keys(p.rewrites)])].filter((k) => done[k] !== p.rewrites[k]).map((k) => `${k}: ${done[k] ?? 0}, the plan says ${p.rewrites[k] ?? 0}`);
   if (wrong.length) throw new KeepRefusal(`the rename found other rows than the plan:\n${wrong.join('\n')}`);
   const planned = Number((await c.query(`SELECT count(*) AS n FROM pg_temp.keep_rewritten_nodes`)).rows[0].n);

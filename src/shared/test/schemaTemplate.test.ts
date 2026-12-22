@@ -166,6 +166,20 @@ describe('schema template names and stamps (#1922)', () => {
     ];
     expect(staleSchemaTemplates(dbs, 'b', fp('a'), now)).toEqual([`b_s${fp('b')}`, `b_s${fp('d')}`]);
   });
+
+  // #7997: the templates are ~20 MB each and one is built per distinct schema fingerprint, so on a shared host the idle ones are the bulk of
+  // the test databases. They are dropped after 2 idle days (a dropped template costs one rebuild, ~5s, on the next run with its fingerprint).
+  it('drops a template idle for 3 days and keeps one idle for 1 day, at the default limit (#7997)', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const now = 100 * DAY;
+    const fp = (c: string) => c.repeat(16);
+    const dbs = [
+      { datname: `b_s${fp('b')}`, comment: templateStamp(fp('b'), now - 3 * DAY) },
+      { datname: `b_s${fp('c')}`, comment: templateStamp(fp('c'), now - 1 * DAY) },
+    ];
+    expect(TEMPLATE_MAX_IDLE_MS).toBe(2 * DAY);
+    expect(staleSchemaTemplates(dbs, 'b', fp('a'), now)).toEqual([`b_s${fp('b')}`]);
+  });
 });
 
 // Each case builds a whole schema (~5s idle, much longer under a full parallel
@@ -217,6 +231,31 @@ describe('ensureSchemaTemplate (#1922)', BUILD_TIMEOUT, () => {
     expect(await routineExists(name, 'zz_stale_trigger_fn')).toBe(false);
     const leftover = await admin((c) => c.query('SELECT 1 FROM pg_database WHERE datname = $1', [building]));
     expect(leftover.rowCount).toBe(0);
+  });
+
+  // #7997: an idle template is dropped, and one that something is connected to is not. The drop is not FORCE, so PostgreSQL itself refuses a
+  // database with a connection; the sweep leaves it (it costs disk, where evicting the connection could break a run).
+  it('drops a template idle for 3 days and keeps one with a connection, however idle (#7997)', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const idleFor3Days = (fp: string) => templateStamp(fp, Date.now() - 3 * DAY);
+    const plant = async (fp: string) => {
+      const name = schemaTemplateDbName(fp, BASE);
+      await admin((c) => c.query(`CREATE DATABASE ${quoteDbIdent(name)}`));
+      await admin((c) => c.query(`COMMENT ON DATABASE ${quoteDbIdent(name)} IS '${idleFor3Days(fp)}'`));
+      return name;
+    };
+    const idle = await plant('7'.repeat(16));
+    const inUse = await plant('8'.repeat(16));
+    const held = new Client({ connectionString: withDbName(maintenanceUrl(), inUse) });
+    await held.connect();
+    try {
+      await admin((c) => ensureSchemaTemplate(c, BASE, { fingerprint: 'd'.repeat(16) }));
+      const present = async (name: string) => (await admin((c) => c.query('SELECT 1 FROM pg_database WHERE datname = $1', [name]))).rowCount === 1;
+      expect(await present(idle)).toBe(false);
+      expect(await present(inUse)).toBe(true);
+    } finally {
+      await held.end();
+    }
   });
 });
 
