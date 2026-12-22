@@ -60,7 +60,6 @@ describe("platform's call through the slot (platform/lib/projNeedsCalls.ts)", ()
 
 describe('where the slot is asked and who imports resolveTaskRef', () => {
   const src = join(import.meta.dirname, '..', '..');
-  const SELF = 'composition/test/platformTaskRefsSlot7497.test.ts';
   const files = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'generated' ? [] : files(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
 
@@ -70,7 +69,7 @@ describe('where the slot is asked and who imports resolveTaskRef', () => {
     for (const file of files(join(src, 'modules', 'platform'))) {
       const body = readFileSync(file, 'utf8');
       const name = relative(src, file).split(sep).join('/');
-      if (name !== SELF && /use\(['"]taskRefs['"]\)/.test(body)) readers.push(name);
+      if (/use\(['"]taskRefs['"]\)/.test(body)) readers.push(name);
       if (/import[^;]*resolveTaskRef[^;]*from ['"][^'"]*\/proj\/[^'"]*['"]/s.test(body)) upward.push(name);
     }
     expect(readers).toEqual(['modules/platform/lib/projNeedsCalls.ts']);

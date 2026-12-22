@@ -1,4 +1,5 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
+import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
@@ -155,7 +156,7 @@ import {
 } from '../../modules/core/lib/nodeSubtreeMove.js';
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
-import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
+import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,
@@ -1028,6 +1029,18 @@ export function createMcpServerInstance(
     }],
   });
   /**
+   * #7757: a session NAMED in a tool's own argument (`session`, or `hadron_end_session`'s `id`) by handle is turned into its
+   * id here, through the one resolver ({@link resolveNamedSessionOutcome}: id first), before the gate or the tool judges
+   * it, so every check and write downstream sees an id. A name that resolves to nothing is left as it was, for the gate
+   * and the tool to refuse as they always did (an ended session's id keeps its late-metrics path).
+   */
+  const canonicalSessionArgument = async (input: unknown, argumentName: string): Promise<unknown> => {
+    const named = (input as Record<string, unknown> | undefined)?.[argumentName];
+    if (typeof named !== 'string' || named.length === 0) return input;
+    const { binding } = await resolveNamedSessionOutcome(db, auth, named);
+    return binding && binding.sessionId !== named ? { ...(input as object), [argumentName]: binding.sessionId } : input;
+  };
+  /**
    * #5857: write a selection onto the named session, or answer a tool error. The selection already applies to THIS
    * request, but it vanishes with it, so a write that did not land must not read as success: the next call naming the
    * session would run in the old selection while the caller believes the new one.
@@ -1153,6 +1166,7 @@ export function createMcpServerInstance(
         }
         args[index] = async (input: unknown, extra: unknown) => {
           if (namedSessionRefused) return namedSessionRefusal(name);
+          if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -1208,6 +1222,7 @@ export function createMcpServerInstance(
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
+          input = await canonicalSessionArgument(input, argumentName);
           const named = (input as Record<string, unknown> | undefined)?.[argumentName];
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
@@ -1216,8 +1231,15 @@ export function createMcpServerInstance(
             return await callWarned(input, extra);
           }
           let footerSession = typeof named === 'string' && named.length ? undefined : mcpRequestSessionContext(auth).sessionId;
-          const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; });
+          let boundByArgument = false;
+          const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
+          // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
+          // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
+          // call. The one tool exempted HERE is `hadron_end_session` (its late-metrics path for an ended session). Reads,
+          // `hadron_start_session` and `hadron_resume_session` are neutral tools: they take the other wrapper and never
+          // reach this gate, so a stale header cannot lock a caller out of them.
+          if (!boundByArgument && name !== 'hadron_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would
           // otherwise carry it into the node row. Only when the gate added it:
@@ -1500,7 +1522,7 @@ export function createMcpServerInstance(
       // AppMember mutations.
       if (engagedWithNewSurface) {
         const message =
-          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
+          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. ${NO_ACTIVE_APP_HINT}` +
           (isReconnect ? RECONNECT_NOTE : '');
         mcpLog('warn', 'no_active_app_typed_error', {
           userId: auth.userId,
@@ -2400,7 +2422,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_list_apps',
-    'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
+    LIST_APPS_DESCRIPTION,
     {},
     async () => {
       // Auth gate first; only then mark the session "engaged" so an
