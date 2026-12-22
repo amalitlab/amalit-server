@@ -1,6 +1,6 @@
 /** Test/bisect decisions for #5905. Side effects are injected: a suite runs on a built worktree, and rebuild creates a fresh subset on the same base. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -91,7 +91,7 @@ export function testDatabaseUrl(from = process.env) {
   const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
   let url;
   try { url = new URL(raw); } catch { return { ok: false, reason: 'TEST_DATABASE_URL is not a URL' }; }
-  if (url.password || url.searchParams.has('password')) return { ok: false, reason: 'TEST_DATABASE_URL carries a password, which the batch would read' };
+  if (url.password || ['password', 'sslpassword', 'passfile', 'sslkey'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a password or a key, which the batch would read' };
   if (!LOOPBACK.has(url.hostname) || url.searchParams.has('host')) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one' };
   return { ok: true, url: raw };
 }
@@ -101,7 +101,7 @@ const PROBE = `
 const fs = require('node:fs'), cp = require('node:child_process');
 const [paths, allowed] = [JSON.parse(process.argv[1]), new Set(JSON.parse(process.argv[2]))];
 // Every git setting the batch can read that carries or fetches a credential: a helper, an extra header, a URL with userinfo.
-const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*(extraheader|proxy)$|remote\\\\..*url$|url\\\\.|core\\\\.(sshcommand|askpass)$)'], { encoding: 'utf8' });
+const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*(extraheader|proxy)$|remote\\\\..*(url|proxy)$|url\\\\.|core\\\\.(sshcommand|askpass)$)'], { encoding: 'utf8' });
 // 1 is "no match"; anything else (a bad config line, dubious ownership, a failed include) means the settings were not read.
 const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
 process.stdout.write(JSON.stringify({
@@ -159,6 +159,27 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
 }
 
 /** A command owns only its direct child and never signals any other process. */
+/** The most of a batch-written file the operator reads: a whole-suite JSON report is tens of MB. */
+export const BATCH_FILE_MAX_BYTES = 512 * 1024 * 1024;
+/**
+ * #5976 item 4: read a file the batch wrote, or undefined (which fails closed). The batch can plant a symbolic link to an
+ * operator file, a FIFO that would block the read forever, or a file too large to hold, so the read follows no link,
+ * never waits, and accepts only a regular file of at most BATCH_FILE_MAX_BYTES.
+ */
+export function readBatchFile(path) {
+  let fd;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > BATCH_FILE_MAX_BYTES) return undefined;
+    const buf = Buffer.alloc(st.size);
+    let at = 0;
+    for (let n; at < st.size && (n = readSync(fd, buf, at, st.size - at, at)) > 0;) at += n;
+    return buf.subarray(0, at).toString('utf8');
+  } catch { return undefined; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 export function execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }) {
   // Do not accept a report or sidecar left by an earlier invocation. A cleanup failure (permissions, a directory at the
   // path) is a structured runner error, not an exception, and nothing runs after it (#6011 blind F1).
@@ -168,14 +189,9 @@ export function execSuiteCommand(command, args, { cwd, env, report, unhandledRep
     catch (e) { return { code: 1, cleanupError: `cannot clear ${path}: ${e instanceof Error ? e.message : String(e)}`, stderr: '' }; }
   }
   const child = spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
-  let contents;
-  if (report) {
-    try { contents = readFileSync(report, 'utf8'); } catch { /* missing reports fail closed */ }
-  }
-  let unhandledReport;
-  if (unhandledReportPath) {
-    try { unhandledReport = readFileSync(unhandledReportPath, 'utf8'); } catch { /* a missing file fails closed */ }
-  }
+  // Both files are written by the batch, in a directory it can write: read them as a file it made, never through a link.
+  const contents = report ? readBatchFile(report) : undefined;
+  const unhandledReport = unhandledReportPath ? readBatchFile(unhandledReportPath) : undefined;
   // An exit status of null (signal, spawn error) is passed on as null: it is unknown, never a test failure's exit 1.
   return { code: child.status, signal: child.signal ?? undefined, report: contents, unhandledReport, stdout: child.stdout ?? '', stderr: child.stderr ?? '', error: child.error?.message };
 }
@@ -330,7 +346,10 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
+  // The database URL is the one establishBoundary checked, through the same function, so the two cannot drift.
+  const db = testDatabaseUrl();
+  if (!db.ok) return { status: 'ERROR', failures: [], reason: `no execution boundary: ${db.reason}` };
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: db.url, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);

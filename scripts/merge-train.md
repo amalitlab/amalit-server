@@ -258,7 +258,7 @@ subsets share the store; those subsets are the same batch's PRs.
 is the operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there; the probe
 does not run (user namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's
 HOME (other than the directories a bind passes through), an environment variable outside the allow-list, a HOME other
-than the sandbox's, or a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy`,
+than the sandbox's, or a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
 remote or `url.*` URL with userinfo, a `core.sshCommand` or `core.askPass`) in the configuration the worktree reads; the
 probe cannot read that configuration at all; or `TEST_DATABASE_URL` (which becomes the batch's `DATABASE_URL`) carries
 a password or names a host other than this one. The reason names counts and variable names, never a value. A host
@@ -273,7 +273,12 @@ without a working bubblewrap therefore stops testing until it has one.
   database of the cluster, not only the test ones, and a superuser can run programs (`COPY ... PROGRAM`) and read or
   write files on the server as the cluster's OS user (`postgres`, not the operator). The sandbox is therefore not a
   boundary against that cluster. A dedicated non-superuser test role closes it: hadron-server#8028.
-- **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there.
+- **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
+  `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
+  fails as `pnpm install failed`; orca1's is a plain file.
+- **The batch writes its own Vitest report.** `test` reads it as a regular file only (no link, no FIFO, at most 512 MB),
+  but its content is the batch's word: a PASS attests the head, the clean tree and a report from code that could not
+  reach the operator, not that the batch's tests are honest. That is what the reviews are for.
 - **The repository's git directory**, read-only: every object in it, including objects fetched from any other remote
   of that repository, and its configuration (the probe refuses only the credential settings above).
 - **The other batches' worktrees under `TMPDIR` are not mounted**, but the worktree under test is writable; `test`
