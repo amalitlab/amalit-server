@@ -81,9 +81,10 @@ export function parseArgs(argv) {
 /**
  * Close out one train. Returns the exit code: 0 done (or dry run), 3 suite not PASS, 4 a PR not verifiably merged or
  * without a merge task of this operator, 5 the inputs do not belong to the train record (#6498: the record's train id,
- * repository, base, PR set and worktree, the suite's head on main, a fresh `origin/main`; a damaged state file, #7750), 6 done except for items left
- * UNRESOLVED (train.json is then NOT marked done). The refusals come before any write. Throws when the API never reads
- * stable (before any write) or when a write fails (that step is not recorded, so the next run retries it).
+ * repository, base, PR set and worktree, the suite's head on main, a fresh `origin/main`) or the state file is damaged
+ * (#7750), 6 done except for items left UNRESOLVED (train.json is then NOT marked done). The refusals come before any
+ * write. Throws when the API never reads stable or a file cannot be read (both before any write), or when a write fails
+ * (that step is not recorded, so the next run retries it).
  */
 export function closeOutTrain(run, {
   operator, train, suitePath, prs, dropped = [], worktree, apply = false, accept = [],

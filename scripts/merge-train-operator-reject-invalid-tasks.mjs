@@ -86,9 +86,12 @@ export const realFs = {
   mkdir: (p) => { mkdirSync(p, { recursive: true }); },
 };
 
-/** True when a process with `pid` runs on this host (EPERM: it runs as someone else). */
+/**
+ * Whether a process with `pid` runs on this host: true when it does (EPERM: as someone else), false only when none does
+ * (ESRCH), null when the host cannot say (an out-of-range pid, any other error).
+ */
 export const pidRuns = (pid) => {
-  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM'; }
+  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM' ? true : e?.code === 'ESRCH' ? false : null; }
 };
 
 /** A task id or handle as the journal must hold it: it goes to `amalit` as an argument (#7750 F7). */
@@ -107,9 +110,13 @@ export function openJournal(fs, path) {
   // directory after it, so a crash cannot leave an empty file or the old one. A failed write leaves no temporary file.
   const save = () => {
     const tmp = `${path}.${process.pid}.tmp`;
-    try { fs.write(tmp, JSON.stringify({ entries }, null, 1)); fs.sync(tmp); fs.rename(tmp, path); fs.sync(dirname(path)); } catch (e) {
+    try { fs.write(tmp, JSON.stringify({ entries }, null, 1)); fs.sync(tmp); fs.rename(tmp, path); } catch (e) {
       try { if (fs.exists(tmp)) fs.remove(tmp); } catch { /* the refusal below names the write that failed */ }
       throw new Stop(5, `refusing: ${path} cannot be written (${reason(e)})`);
+    }
+    // Linux and macOS only, as the train is: a directory cannot be opened for a flush on Windows.
+    try { fs.sync(dirname(path)); } catch (e) {
+      throw new Stop(5, `refusing: ${path} was replaced, but ${dirname(path)} could not be flushed (${reason(e)}), so a crash could still lose it`);
     }
   };
   return {
@@ -130,9 +137,10 @@ function withLock(fs, path, log, fn, runs = pidRuns) {
     if (e?.code !== 'EEXIST') throw new Stop(5, `refusing: the lock ${path} cannot be made (${reason(e)})`);
     let pid = 'unknown'; try { pid = fs.read(path).trim(); } catch { /* it may have just gone */ }
     const n = /^\d+$/.test(pid) ? Number(pid) : NaN;
-    const now = Number.isSafeInteger(n) && n > 0
-      ? (runs(n) ? `a process ${n} runs on this host; if it is not this script, remove the file and run again` : `no process ${n} runs on this host, so a killed run left it: remove the file and run again`)
-      : 'If no such process runs, remove the file and run again';
+    const alive = Number.isSafeInteger(n) && n > 0 ? runs(n) : null;
+    const now = alive === true ? `a process ${n} runs on this host; if it is not this script, remove the file and run again`
+      : alive === false ? `no process ${n} runs on this host, so a killed run left it: remove the file and run again`
+        : 'If no such process runs, remove the file and run again';
     throw new Stop(3, `refusing: another run holds ${path} (pid ${pid}). ${now}`);
   }
   try { return fn(); } finally { try { fs.remove(path); } catch (e) { log(`WARNING: the lock ${path} could not be removed (${reason(e)}); remove it by hand`); } }
@@ -170,8 +178,12 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
    * every hand-back text from it, so the two cannot drift.
    */
   const handBackStart = (n) => `#${n} not READY at `;
-  /** The last line of every PR comment this script posts. */
+  /**
+   * The signature line of every PR comment this script posts (a later run's note may follow it). Matched without case:
+   * the journal is named by the lower-cased operator, so runs as Maren and maren share it (#8062 BLIND P2).
+   */
   const signature = `— ${operator}, merge-train-operator`;
+  const signs = (body) => body.split('\n').some((l) => l.trim().toLowerCase() === signature.toLowerCase());
   /** What the PR and its build task say now: `{ reject, body, text }`, or `{ leave, ready?, closed? }`. */
   const judge = (n, handle) => {
     const p = tryJson('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}'], isPr);
@@ -236,15 +248,16 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
   };
   const forgetter = (e) => (why) => { log(`${apply ? 'FORGET ' : 'would forget'} #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
   /**
-   * True when one of the PR's comments IS this reject's (#7750 F8): it starts with the marker and carries this
-   * script's signature. A comment that quotes the marker (a reply, a review) does not count; null when unreadable.
+   * True when one of the PR's comments IS this reject's (#7750 F8): it starts with the marker and has this script's
+   * signature as a line of its own, in any case. A comment that quotes the marker (a reply, a review) does not count;
+   * null when unreadable.
    */
   const prTold = (e) => {
     const out = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[].body | @json']);
     if (out === null) return null;
     const bodies = [];
     for (const line of out.split('\n').filter((l) => l.trim())) { try { bodies.push(JSON.parse(line)); } catch { return null; } }
-    return bodies.some((b) => typeof b === 'string' && b.startsWith(`Merge task ${e.handle} rejected`) && b.includes(signature));
+    return bodies.some((b) => typeof b === 'string' && b.startsWith(`Merge task ${e.handle} rejected`) && signs(b));
   };
   /** Settle an entry whose task was handed back since the entry was written: tell the PR if this script's hand-back has not. */
   const settleHandedBack = (e, t) => {
