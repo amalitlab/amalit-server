@@ -914,6 +914,23 @@ describe('#7750 close-out: the state file and real paths', () => {
     });
   }
 
+  it('F5: a state file that cannot be read stops the run with the system\'s own error, before any write (8062 BLIND P3)', () => {
+    const w = world({ issueStates: { 5002: 'OPEN' } });
+    const f = fake(w, { [STATE]: '{"done": {}}' });
+    const read = f.fs.read;
+    f.fs.read = (p: string) => { if (p === STATE) throw Object.assign(new Error(`EACCES ${p}`), { code: 'EACCES' }); return read(p); };
+    let thrown: { code?: string } | undefined;
+    try {
+      closeOut.closeOutTrain(f.run, {
+        operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], dropped: [], worktree: undefined, apply: true,
+        home: HOME, cwd: '/home/x/bound', fs: f.fs, sleep: () => {}, log: () => {}, err: () => {},
+      });
+    } catch (e) { thrown = e as { code?: string }; }
+    expect(thrown?.code).toBe('EACCES');
+    expect(f.writes()).toEqual([]);
+    expect(f.fsWrites).toEqual([]);
+  });
+
   it('F3: a dangling symbolic link given as --worktree is a refusal, never compared by the link\'s own name', () => {
     const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mt-closeout-7750-')));
     try {

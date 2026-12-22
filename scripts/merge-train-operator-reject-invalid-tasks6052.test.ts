@@ -756,7 +756,8 @@ describe('#7750 reject-invalid-tasks: reading JSON', () => {
     const text = `${'[ an unbalanced note\n'.repeat(20000)}{"a":1}\n`;
     const t0 = Date.now();
     expect(() => reject.json(text)).toThrow(/no JSON in the answer within the scan budget/);
-    expect(Date.now() - t0).toBeLessThan(500);
+    // Wide on purpose (8062 BLIND P3): main's quadratic scan took about 15 s here; a loaded runner must not flake.
+    expect(Date.now() - t0).toBeLessThan(5000);
   });
 
   it('F2: a few unbalanced note lines before a large payload still parse', () => {
@@ -821,6 +822,34 @@ describe('#7750 reject-invalid-tasks: F7, the state file and its lock', () => {
     }
   });
 
+  it('a pid this host cannot ask about gets the neutral refusal, never "no process runs" (8062 BLIND P3)', () => {
+    const d = disk({ [LOCK]: '4242\n' }); const f = fake(world());
+    let thrown: { exitCode?: number; message: string } | undefined;
+    try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {}, pidRuns: () => null }); } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+    expect(thrown?.exitCode).toBe(3);
+    expect(thrown?.message).toContain('If no such process runs, remove the file and run again');
+    expect(thrown?.message).not.toMatch(/no process 4242 runs|a process 4242 runs/);
+    expect(d.store[LOCK]).toBe('4242\n');
+  });
+
+  it('pidRuns: true for a running process, false only when none runs (ESRCH), null when the host cannot say', () => {
+    expect(reject.pidRuns(process.pid)).toBe(true);
+    expect(reject.pidRuns(2147483647)).toBe(false); // ESRCH on Linux
+    expect(reject.pidRuns(2 ** 31)).toBe(null); // out of range: process.kill refuses the argument, not ESRCH
+  });
+
+  it('a directory flush that fails after the rename says the file was replaced, and still refuses before the start (8062 BLIND P3)', () => {
+    const d = disk(); const f = fake(world());
+    const sync = d.fs.sync;
+    d.fs.sync = (p: string) => { if (p === `${HOME}/state`) throw new Error('EIO'); sync(p); };
+    let thrown: { exitCode?: number; message: string } | undefined;
+    try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} }); } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+    expect(thrown?.exitCode).toBe(5);
+    expect(thrown?.message).toContain(`${JOURNAL} was replaced, but ${HOME}/state could not be flushed (EIO)`);
+    expect(thrown?.message).not.toContain('cannot be written');
+    expect(f.writes()).toEqual([]);
+  });
+
   it('$TRAIN_HOME/state is made when it is missing', () => {
     const home = mkdtempSync(join(tmpdir(), 'mt-reject-7750-'));
     try {
@@ -846,13 +875,13 @@ describe('#7750 reject-invalid-tasks: F7, the state file and its lock', () => {
 describe('#7750 reject-invalid-tasks: F8, telling the PR after a broken-off reject', () => {
   const TELL = 'gh pr comment 5999';
   /** A first run whose PR comment fails after the hand-back, then a second run on the same disk; the second's calls. */
-  const twoRuns = (between: (f: ReturnType<typeof fake>) => void) => {
+  const twoRuns = (between: (f: ReturnType<typeof fake>) => void, secondOperator = 'Maren') => {
     const f = fake(world()); const d = disk();
     const failing = (cmd: string, args: string[]) => { if (cmd === 'gh' && args[0] === 'pr') { f.calls.push([cmd, ...args]); throw new Error('503'); } return f.run(cmd, args); };
     expect(() => reject.rejectInvalidTasks(failing, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} })).toThrow(/unfinished/);
     between(f);
     const from = f.calls.length;
-    reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} });
+    reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: secondOperator, apply: true, log: () => {} });
     return { f, d, second: f.calls.slice(from) };
   };
 
@@ -876,6 +905,15 @@ describe('#7750 reject-invalid-tasks: F8, telling the PR after a broken-off reje
     const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator']; });
     expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toEqual([]);
   });
+
+  // 8062 BLIND P2: the journal is named by the lower-cased operator, so runs as Maren and maren share it; the
+  // signature must be matched without case or the second run tells the PR twice.
+  for (const second of ['maren', 'MAREN']) {
+    it(`the reject's own comment signed "— Maren" is found by a run as ${second}: it is not posted twice`, () => {
+      const { second: calls } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator']; }, second);
+      expect(calls.filter((c) => c.slice(0, 4).join(' ') === TELL)).toEqual([]);
+    });
+  }
 
   it('a later run posting after the PR moved on says the head it names is no longer the PR\'s', () => {
     const NEW = 'f'.repeat(40);
