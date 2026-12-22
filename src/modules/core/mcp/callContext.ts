@@ -7,7 +7,7 @@
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { mcpReadsTask } from './taskReadGate.js';
 
@@ -16,10 +16,10 @@ export const mcpScopeCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
-  sessionId: auth.sessionId ?? undefined,
+  ...mcpContextSessionFields(auth),
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
@@ -45,12 +45,12 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   transport: 'mcp',
   ...(canReplay ? { governedCanReplay: canReplay } : {}),
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   // #1868: the presented hdr_user_ key, for any gate on the door's path that
   // re-checks it (consistency with the other delegating contexts).
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
   appId: auth.appId ?? undefined,
-  sessionId: auth.sessionId ?? undefined,
+  ...mcpContextSessionFields(auth),
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
@@ -61,10 +61,10 @@ export const mcpObjectCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
-  sessionId: auth.sessionId ?? undefined,
+  ...mcpContextSessionFields(auth),
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),

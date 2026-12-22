@@ -7,9 +7,10 @@
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
  *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> <safety.json> [plan.json]
  *
- * Give `check` the file `plan` wrote. Without it, links that were broken before the wipe count as findings too, and the scan
- * of the kept rows for a removed organization's id and URN does not run (the plan file holds what they were: keep it private).
+ * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too,
+ * and the scan of the kept rows for a removed organization's id and URN does not run (the plan file holds what they were: keep it private).
  * `allowReferences` in input.json lists `table.column` names whose hits of that scan you have read and accept.
+ * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free text, other spellings): run the search for mentions.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
  * a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and `apply` refuse a
@@ -27,7 +28,7 @@
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { apply, check, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import { apply, check, type Identity, markCopy, plan, type Safety } from './keep-organizations/apply.js';
 import { inputDigest, type KeepInput, KeepRefusal, type Removed } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
@@ -58,28 +59,31 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
   if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
   return value as T;
 }
-const readInput = (path: string): KeepInput => {
-  const input = read<KeepInput>(path, {
-    keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
-    serverOrganization: 'text', serverUrl: 'text', allowReferences: 'list?',
-  });
-  if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal(`${path}: serverUrl is not an https address`);
-  return input;
-};
-/** The links `plan` found broken, from a plan made for this same input: any other file could hide a new one. */
-function readAlreadyBroken(path: string, input: KeepInput): { alreadyBroken: Record<string, number>; removed: Removed } {
-  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown; removed?: unknown } | null;
+/** The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot skip it. */
+const readInput = (path: string): KeepInput => read<KeepInput>(path, {
+  keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
+  serverOrganization: 'text', serverUrl: 'text', allowReferences: 'list?',
+});
+/** The links `plan` found broken, from a plan made for this same input and, in `check`, this same database: any other file could hide a new one. */
+function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<string, number>; identity: Identity; removed: Removed } {
+  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown; identity?: unknown; removed?: unknown } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
   const links = p.alreadyBroken;
   if (typeof links !== 'object' || links === null || Array.isArray(links) || !Object.values(links).every((n) => Number.isInteger(n) && (n as number) > 0)) {
     throw new KeepRefusal(`${path}: alreadyBroken is not a list of counts`);
   }
+  const who = p.identity as Partial<Identity> | undefined;
+  if (typeof who !== 'object' || who === null || ![who.database, who.oid, who.cluster].every((x) => typeof x === 'string')) {
+    throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
+  }
   // #7929: the names of the organizations that went, which the check scans the kept rows for.
   const names = p.removed as { ids?: unknown; urns?: unknown } | undefined;
   const list = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === 'string' && t);
   if (!names || !list(names.ids) || !list(names.urns)) throw new KeepRefusal(`${path}: removed is not a list of ids and URNs: make the plan again`);
-  return { alreadyBroken: links as Record<string, number>, removed: names as Removed };
+  return { alreadyBroken: links as Record<string, number>, identity: who as Identity, removed: names as Removed };
 }
+/** What a pass of the check does not say (#7930). */
+const MENTIONS = 'a pass does not prove that no kept row mentions a removed organization; run the search for mentions';
 const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', confirm: 'text' });
 
 async function main(argv: string[]): Promise<number> {
@@ -98,12 +102,12 @@ async function main(argv: string[]): Promise<number> {
   const input = readInput(rest[0]);
   const safety = readSafety(rest[1]);
   if (verb === 'check') {
-    const fromPlan = rest[2] ? readAlreadyBroken(rest[2], input) : null;
-    const found = await check(url, input, safety, fromPlan?.alreadyBroken ?? {}, fromPlan?.removed);
+    const planned = rest[2] ? readPlan(rest[2], input) : undefined;
+    const found = await check(url, input, safety, planned?.alreadyBroken, planned?.identity, planned?.removed);
     for (const f of found) console.log(f);
-    // A pass without the plan does not say that no kept row names a removed organization: nothing else says what they were.
-    if (!fromPlan) console.log('note: no plan file, so the scan for a removed organization\'s values did not run');
-    console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
+    // Without the plan nothing says what the removed organizations were, so that scan did not run.
+    if (!planned) console.log("note: no plan file, so the scan for a removed organization's values did not run");
+    console.log(found.length ? `check FAILED: ${found.length} finding(s)` : `check passed\n${MENTIONS}`);
     return found.length ? 1 : 0;
   }
   if (verb === 'plan' && rest[2]) {
@@ -125,7 +129,7 @@ async function main(argv: string[]): Promise<number> {
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);
-  console.log(verb === 'plan' ? `plan ${p.hash}` : 'applied, check passed');
+  console.log(verb === 'plan' ? `plan ${p.hash}` : `applied, check passed\n${MENTIONS}`);
   return 0;
 }
 

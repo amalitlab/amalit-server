@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apply, beginLocked, check, MARKER, markCopy, plan, refuseOtherSessions, type Safety } from './keep-organizations/apply.js';
+import { apply, beginLocked, check, connected, MARKER, markCopy, plan, refuseOtherSessions, type Safety } from './keep-organizations/apply.js';
 import { type KeepInput, readCatalog } from './keep-organizations/engine.js';
 import { RULES } from './keep-organizations/rules.js';
 
@@ -368,6 +368,13 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM act_confirmation_requests')).toEqual([]);
     expect(await column(`SELECT channel_id || ' ' || node_id AS v FROM chat_message_mention_keys`)).toEqual(['c1 n-k-client']);
   });
+  it('drops the lapsed-host episodes of a kept App, which are not carried to a copy', async () => {
+    await sql(url, `INSERT INTO agent_team_events (id, app_id, type, task_id) VALUES ('ev-lapsed', 'a-client', 'task.created', 't-client');
+      INSERT INTO host_lapsed_episodes (id, app_id, task_id, host_id, event_id, opened_at) VALUES ('hle', 'a-client', 't-client', 'orca1', 'ev-lapsed', now())`);
+    await cutDown();
+    expect(await column('SELECT id AS v FROM host_lapsed_episodes')).toEqual([]);
+    expect(await column('SELECT id AS v FROM agent_team_events')).toEqual(['ev-lapsed']);
+  });
   it('drops a snapshot grant to a webhook, because every webhook goes', async () => {
     await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'), ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
     await cutDown();
@@ -404,9 +411,15 @@ describe('keep-organizations: the guards', () => {
       expect(command(url, 'mark', safe).status).toBe(0);
       const applied = command(url, 'apply', good, safe, hash);
       expect([applied.status, applied.stderr, applied.stdout]).toEqual([0, '', expect.stringContaining('applied, check passed')]);
-      expect(command(url, 'check', good, safe, join(dir, 'plan.json')).status).toBe(0);
+      const checked = command(url, 'check', good, safe, join(dir, 'plan.json'));
+      expect([checked.status, checked.stdout]).toEqual([0, expect.stringContaining('check passed')]);
+      // #7930 item 7: a pass says what it does not prove.
+      expect(checked.stdout).toContain('does not prove that no kept row mentions a removed organization');
+      expect(applied.stdout).toContain('does not prove that no kept row mentions a removed organization');
       const p = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
       expect(command(url, 'check', file('other.json', { ...INPUT, people: [] }), safe, join(dir, 'plan.json')).stderr).toContain('not a plan for this input');
+      expect(command(url, 'check', good, safe, file('elsewhere.json', { ...p, identity: { ...p.identity, database: 'elsewhere' } })).stderr).toContain('the plan was made for another database');
+      expect(command(url, 'check', good, safe, file('old.json', { ...p, identity: undefined })).stderr).toContain('has no database identity');
       expect(command(url, 'check', good, safe, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr).toContain('not a list of counts');
       const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
@@ -465,6 +478,65 @@ describe('keep-organizations: the guards', () => {
     await sql(url, `CREATE FUNCTION slow() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN true; END $$;
       ALTER TABLE memory_node_totals ADD CONSTRAINT slow CHECK (memory_id <> 'k-client' OR slow()) NOT VALID; ALTER DATABASE ${NAME} SET statement_timeout = '1s'`);
     await cutDown();
+  });
+  // #7930 item 1: PostgreSQL 17 added transaction_timeout, which statement_timeout = 0 does not lift.
+  it('is not stopped by a transaction time limit on the database either (PostgreSQL 17 and later)', async () => {
+    if (Number((await column('SHOW server_version_num'))[0]) < 170000) return;
+    await sql(url, `CREATE FUNCTION slow() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN true; END $$;
+      ALTER TABLE memory_node_totals ADD CONSTRAINT slow CHECK (memory_id <> 'k-client' OR slow()) NOT VALID; ALTER DATABASE ${NAME} SET transaction_timeout = '1s'`);
+    await cutDown();
+  });
+  // #7930 item 2: a plan file names the database it was made for.
+  it('check refuses a plan made for another database, and keeps a plan of this one working', async () => {
+    const p = await plan(url, INPUT, SAFE);
+    expect(p.identity).toEqual((await sql(url, `SELECT current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS oid, (SELECT system_identifier::text FROM pg_control_system()) AS cluster`))[0]);
+    await markCopy(url, SAFE);
+    await apply(url, INPUT, p.hash, SAFE);
+    expect(await check(url, INPUT, SAFE, p.alreadyBroken, p.identity)).toEqual([]);
+    for (const other of [{ ...p.identity, database: 'elsewhere' }, { ...p.identity, oid: '1' }, { ...p.identity, cluster: '2222222222222222222' }]) {
+      await expect(check(url, INPUT, SAFE, p.alreadyBroken, other)).rejects.toThrow('the plan was made for another database');
+    }
+  });
+  // #7930 item 3: the keep set of every table is in the hash, not its size only.
+  it('the plan hash changes when a keep set changes and its size does not', async () => {
+    await sql(url, `UPDATE app_keys SET label = 'same', key_preview = 'same' WHERE id IN ('key-client', 'key-gone')`);
+    const before = await plan(url, INPUT, SAFE);
+    await sql(url, `UPDATE app_keys SET app_id = CASE id WHEN 'key-client' THEN 'a-gone' ELSE 'a-client' END WHERE id IN ('key-client', 'key-gone')`);
+    const after = await plan(url, INPUT, SAFE);
+    expect(after.tables.app_keys).toEqual(before.tables.app_keys);
+    expect(after.hash).not.toBe(before.hash);
+  });
+  // #7930 item 4: a row that goes is not rewritten first. A CHECK that refuses the rewrite of a row of the third organization shows it.
+  it('does not rewrite a row of the third organization before it deletes it', async () => {
+    await sql(url, `INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label) VALUES ('pk-eve', 'eve', '\\x01', '\\x02', -7, decode(repeat('01', 32), 'hex'), 'rp', 'l'), ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
+      INSERT INTO ai_service_configs (id, name, organization_id, provider, model, api_key_encrypted) VALUES ('ai-gone', 'default', 'gone', 'x', 'y', 'cipher');
+      INSERT INTO agent_schedules (id, organization_id, app_id, name, cron, timezone, entry_node_urn, enabled) VALUES ('sch-gone', 'gone', 'a-gone', 'S', '* * * * *', 'UTC', 'x', true);
+      ALTER TABLE passkey_credentials ADD CONSTRAINT untouched CHECK (revoked_at IS NULL OR owner_id <> 'eve');
+      ALTER TABLE organizations ADD CONSTRAINT untouched CHECK (id <> 'gone' OR github_installation_id IS NOT NULL);
+      ALTER TABLE ai_service_configs ADD CONSTRAINT untouched CHECK (organization_id <> 'gone' OR api_key_encrypted IS NOT NULL);
+      ALTER TABLE agent_schedules ADD CONSTRAINT untouched CHECK (organization_id <> 'gone' OR enabled);
+      ALTER TABLE app_runs ADD CONSTRAINT untouched CHECK (organization_id <> 'gone' OR status = 'PENDING')`);
+    await cutDown();
+    expect(await column(`SELECT id AS v FROM passkey_credentials`)).toEqual([]); // no kept signature names either
+    expect(await column(`SELECT status AS v FROM app_runs`)).toEqual(['CANCELLED']);
+  });
+  // #7930 item 5: the address is judged in the tool, not in its command alone.
+  it('refuses a server address that is not https in plan, apply and check, whoever calls', async () => {
+    const http = { ...INPUT, serverUrl: 'http://new.test' };
+    await expect(plan(url, http, SAFE)).rejects.toThrow('serverUrl is not an https address');
+    await expect(apply(url, http, 'x', SAFE)).rejects.toThrow('serverUrl is not an https address');
+    await expect(check(url, http, SAFE)).rejects.toThrow('serverUrl is not an https address');
+    await expect(plan(url, { ...INPUT, serverUrl: 'not a url' }, SAFE)).rejects.toThrow('serverUrl is not an https address');
+  });
+  // #7930 item 6: a backend that ends between two statements is an error of the run, not the end of the process.
+  it('turns a connection that ends while it is idle into the error of the run', async () => {
+    const run = connected(url, async (c) => {
+      const pid = (await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
+      await sql(url, 'SELECT pg_terminate_backend($1)', [pid]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await c.query('SELECT 1');
+    });
+    await expect(run).rejects.toMatchObject({ code: '57P01' });
   });
   it('refuses a second mark, a table without a rule, and a server organization that goes', async () => {
     await markCopy(url, SAFE);

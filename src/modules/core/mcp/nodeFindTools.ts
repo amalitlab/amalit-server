@@ -16,7 +16,7 @@ import { textResult } from '../../../shared/mcp/textResult.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { transportRateIdentity } from '../../auth/lib/rateLimit/identity.js';
 import { admitOperationRate } from '../../auth/lib/rateLimit/index.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { nodeQueries } from '../api/graphql/schema/resolvers.query.node.js';
 import { withoutUnrelatedPublic } from '../lib/auth/unrelatedPublicMemory.js';
@@ -242,13 +242,13 @@ export function registerNodeFindTools(
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         limiterIdentity: auth.limiterIdentity,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         // #5412: the key, so findNodes judges the App's read grants (whole and branch) from the same key the pre-gates did.
         appKeyId: auth.appKeyId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),

@@ -91,18 +91,6 @@ enum Role {
   BILLING
 }
 
-/// Per-App default role assigned to new members when no Agent
-/// `installation_policy.memberRoles` override applies. Free-form
-/// AppMember.role strings (validated against installation_policy) are
-/// distinct from this enum — the enum survives mainly for legacy
-/// App.role storage.
-enum AppMembershipRole {
-  OWNER
-  ADMIN
-  CONTRIBUTOR
-  READER
-}
-
 /// **Deprecated** in favor of App.surfaces (008-agent-installation
 /// R-4). Kept to avoid spurious portal churn; a follow-up cleanup
 /// spec will drop it.
@@ -4301,9 +4289,6 @@ model App {
   /// in a follow-up cleanup spec (per 008 R-4); kept in place to
   /// avoid spurious portal churn.
   appType                           AppType              @default(WORKSTATION) @map("app_type")
-  /// Default member role applied when the Agent's
-  /// `installation_policy.memberRoles` doesn't apply.
-  role                              AppMembershipRole    @default(READER)
   description                       String?
   /// Tools this App's agent can access; default `[]`.
   agentTools                        String[]             @default([]) @map("agent_tools")
@@ -9461,7 +9446,9 @@ model ResumeClaim {
 ///   included, ends it in its own transaction. After an account merge the merged-away person's is refused at its check,
 ///   because the session moved to the survivor and the credential did not.
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
-/// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
+/// - Accepted at the token step only while `WORKER_SESSION_CREDENTIAL_ENABLED` is on (#1880 S3; off by default). The first
+///   switch-on ends every credential issued before it (WorkerSessionCredentialSwitchOn). A dormant session's is refused and
+///   not ended.
 ///
 /// Background: #1880, #6369.
 model WorkerSessionCredential {
@@ -9495,6 +9482,19 @@ model WorkerSessionCredential {
   @@index([sessionId])
   @@index([workerId])
   @@map("worker_session_credentials")
+}
+
+/// The moment this platform first accepted worker session credentials (#1880 S3). ONE platform-wide row (id `platform`,
+/// a CHECK in prisma/worker-session-credential-invariants.sql), no relationships.
+///
+/// Behaviour: written once, by `recordCredentialSwitchOn` (src/modules/platform/lib/workerSessionCredential.ts), in the
+/// transaction that ends every credential issued before it. Never changed or removed: without it, the next server start
+/// with the switch on would end every live credential.
+model WorkerSessionCredentialSwitchOn {
+  id        String   @id
+  firstOnAt DateTime @map("first_on_at")
+
+  @@map("worker_session_credential_switch_on")
 }
 
 /// A single-use proof that a host hands to the agent it starts, so that the agent can open an ordinary worker
