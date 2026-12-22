@@ -28,8 +28,8 @@
 //
 // #7100: AMALIT_TRACE_PRISMA_ENGINE=on (off by default, for a short diagnosis) adds the Prisma engine's own spans, with
 // no statement text (prismaEngine.ts). It is the one global telemetry sets, and only when switched on: Prisma's own
-// tracing helper slot. It needs telemetry on, logs one line when on, and refuses boot together with Sentry tracing,
-// since both would trace Prisma through that one slot.
+// tracing helper slot. It needs telemetry on, logs one line when on, and with telemetry on refuses boot together with
+// Sentry tracing, since both would trace Prisma through that one slot (with telemetry off it has no effect, so nothing clashes).
 import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import {
@@ -64,14 +64,19 @@ if (otel.on) {
     startTelemetry({ ratio: otel.ratio, dbSpans: otel.dbSpans });
     // Never the endpoint or the headers.
     console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always); metrics every 60 s`);
-    if (engineTracing) {
-      // Before the database client starts its engine, which reads the helper when it is made.
-      installPrismaEngineTracing();
-      console.log('[telemetry] Prisma engine tracing on (AMALIT_TRACE_PRISMA_ENGINE): every statement waits for its engine spans; for a short diagnosis only');
-    }
   } catch (err) {
     // Telemetry yields: the server and Sentry start without it. Only the error's name, never its message.
     console.error(`[telemetry] OpenTelemetry could not start and stays off (${err instanceof Error ? err.name : 'error'})`);
+  }
+  if (engineTracing) {
+    // Its own try (BLIND F4): telemetry is on whether or not this install works. Before the database client starts its
+    // engine, which reads the helper when it is made.
+    try {
+      installPrismaEngineTracing();
+      console.log('[telemetry] Prisma engine tracing on (AMALIT_TRACE_PRISMA_ENGINE): every statement waits for its engine spans; for a short diagnosis only');
+    } catch (err) {
+      console.error(`[telemetry] Prisma engine tracing could not be installed and stays off (${err instanceof Error ? err.name : 'error'})`);
+    }
   }
 } else {
   if (process.env.NODE_ENV !== 'test') console.log('[telemetry] OpenTelemetry traces and metrics off');
