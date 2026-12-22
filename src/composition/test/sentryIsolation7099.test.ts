@@ -24,8 +24,9 @@ const OTLP_KEY = 'mk7099otlpkey';
 const originalNodeEnv = process.env.NODE_ENV;
 // Vitest already runs with NODE_ENV=test, which beforeAll sets, so a missing restore would leave the value unchanged and
 // unseen. A marker in its place gives the restore something to put back.
-process.env.NODE_ENV = 'mk7490marker';
-const savedNodeEnv = process.env.NODE_ENV;
+// #6899: set as beforeAll's first step, not at load: the setup file's own beforeAll runs before this file's and loads the
+// composition, whose auth manifest refuses vitest's BASE_URL=/ unless NODE_ENV is 'test' (oauth.ts).
+let savedNodeEnv: string | undefined;
 const savedConsoleLog = console.log;
 const envelopes: string[] = [];
 type ScopedEvent = { tags?: Record<string, string>; breadcrumbs?: Array<{ category?: string; message?: string }> };
@@ -44,6 +45,8 @@ const captureTransport = (options: Parameters<typeof sentry.makeNodeTransport>[0
 });
 
 beforeAll(async () => {
+  process.env.NODE_ENV = 'mk7490marker';
+  savedNodeEnv = process.env.NODE_ENV;
   collector = createHttpServer((req, res) => {
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => chunks.push(c));
