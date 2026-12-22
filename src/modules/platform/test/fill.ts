@@ -4,6 +4,11 @@
  * (`src/composition/hooks.ts`). A filler belongs to the module that PROVIDES it, so the slots `platform` itself asks of
  * `proj`, `team` and the rest are not here: those are the providers' own.
  *
+ * **Order:** every `platform` filler runs first, as one block, before the fillers of the modules above it (`fillAboveCore.ts`
+ * calls `fillPlatformForTests()` ahead of them). Before #6897 these fillers sat among the other modules' in that file, so
+ * `platform`'s slots were filled in that interleaved order; no slot has two providers, so the result is the same set of
+ * `provide` calls, but a `beforeAll` here (`nodeFamilies`) registers earlier than it did.
+ *
  * The rule of the setup holds: **a filler loads its module when first called, never when this file is imported**, because
  * a module a setup file imports is evaluated before a test's `vi.mock` calls take effect. This file imports only
  * `platform` modules whose imports no test mocks (each such import says why where it is used). It imports no module

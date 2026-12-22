@@ -1333,8 +1333,8 @@ export const nodeQueries = {
       // malformed entry is a bug in the internal caller, and dropping it would widen the search to what it meant to leave
       // out, so it throws instead.
       const subtrees = (excludeSubtrees ?? []).map((t) => {
-        if (t == null || typeof t.memoryId !== 'string' || typeof t.loc !== 'string' || t.loc === '') {
-          throw new Error('findNodes excludeSubtrees: every entry needs a memoryId and a non-empty loc (an internal argument).');
+        if (t == null || typeof t.memoryId !== 'string' || t.memoryId === '' || typeof t.loc !== 'string' || t.loc === '') {
+          throw new Error('findNodes excludeSubtrees: every entry needs a non-empty memoryId and loc (an internal argument).');
         }
         return t;
       });

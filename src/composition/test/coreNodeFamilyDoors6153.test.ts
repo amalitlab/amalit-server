@@ -294,7 +294,7 @@ describe('a merge of two memories leaves the compiled boot prompt where it is', 
     db.node.create({ data: { id, memoryId, loc, name: loc, content: `Body ${loc}`, ...extra } });
   // Page and batch size 1: every node is classified and committed on its own.
   const mergeByOne = () => mergeMemoryGraph(db, {
-    ownerLimitCaller: null, sourceMemoryId: memory.id, targetMemoryId: target.id, fields: new Set(), deleteSourceMem: false,
+    ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: memory.id, targetMemoryId: target.id, fields: new Set(), deleteSourceMem: false,
     editor: { userId: admin.id, info: null, workerId: null, agentId: null } as never, batchSize: 1, classifyPageSize: 1,
   });
   const memoryOf = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).memoryId;

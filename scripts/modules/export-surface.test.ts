@@ -22,17 +22,23 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 /** The tool golden: for each principal, `[tool name, hash]` in the order the server lists the tools. */
 const GOLDEN = new URL('../../src/composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 const PROBE = 'hadron_surface_probe_6865';
+const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', 'graphql-owners.json', 'graphql.sdl', 'mcp-tools.json'];
 
 describe('#6865 pnpm modules:surface', () => {
   it('writes the three files, and a second run gives the same bytes', async () => {
     const first = await collectSurface();
     const second = await collectSurface();
-    expect(Object.keys(first).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
+    expect(Object.keys(first).sort()).toEqual(SURFACE_FILES);
     expect(second).toEqual(first);
     // Both schema files are schemas, and auth's own endpoint is a part of the whole.
     expect(buildSchema(first['graphql.sdl']).getQueryType()).toBeTruthy();
     expect(buildSchema(first['auth-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['auth-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    // #7910: core's own endpoint is a part of the whole too, and it has more than auth's.
+    expect(buildSchema(first['core-v1.sdl']).getQueryType()).toBeTruthy();
+    expect(first['core-v1.sdl'].length).toBeGreaterThan(first['auth-v1.sdl'].length);
+    expect(first['core-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    expect(JSON.parse(first['graphql-owners.json'])).toHaveProperty('Query.memory', 'core');
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
     // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.
     const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Record<string, Array<[name: string, hash: string]>>;
@@ -56,11 +62,11 @@ describe('#6865 pnpm modules:surface', () => {
         run(['--out', join(root, 'a', 'nested')], {}),
         run([`--out=${join(root, 'b')}`], { DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' }),
       ]);
-      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      expect(readdirSync(join(root, 'b')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      for (const file of ['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']) {
+      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(SURFACE_FILES);
+      expect(readdirSync(join(root, 'b')).sort()).toEqual(SURFACE_FILES);
+      for (const file of SURFACE_FILES) {
         const bytes = readFileSync(join(root, 'a', 'nested', file));
         expect(bytes.length, file).toBeGreaterThan(0);
         expect(bytes.equals(readFileSync(join(root, 'b', file))), `${file}: the two runs differ`).toBe(true);

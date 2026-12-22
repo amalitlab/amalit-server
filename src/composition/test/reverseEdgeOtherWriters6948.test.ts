@@ -373,7 +373,7 @@ describe('#6948 blind seat AT0.15728.1.2: keys, bounds and logged faults', () =>
     for (const name of ['r1', 'r2', 'r3']) await link(sa, sb, name);
     const movedEdgeIds: string[] = [];
     await mergeMemoryGraph(db, {
-      ownerLimitCaller: null, sourceMemoryId: src.id, targetMemoryId: memoryId, fields: new Set(['EDGES']),
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: src.id, targetMemoryId: memoryId, fields: new Set(['EDGES']),
       deleteSourceMem: false, editor: { userId: ownerId }, movedEdgeIds, movedEdgeIdLimit: 1,
     });
     expect(await db.edge.count({ where: { sourceId: aId, targetId: bId, deletedAt: null } })).toBe(3);

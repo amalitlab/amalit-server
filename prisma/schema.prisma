@@ -91,18 +91,6 @@ enum Role {
   BILLING
 }
 
-/// Per-App default role assigned to new members when no Agent
-/// `installation_policy.memberRoles` override applies. Free-form
-/// AppMember.role strings (validated against installation_policy) are
-/// distinct from this enum — the enum survives mainly for legacy
-/// App.role storage.
-enum AppMembershipRole {
-  OWNER
-  ADMIN
-  CONTRIBUTOR
-  READER
-}
-
 /// **Deprecated** in favor of App.surfaces (008-agent-installation
 /// R-4). Kept to avoid spurious portal churn; a follow-up cleanup
 /// spec will drop it.
@@ -4301,9 +4289,6 @@ model App {
   /// in a follow-up cleanup spec (per 008 R-4); kept in place to
   /// avoid spurious portal churn.
   appType                           AppType              @default(WORKSTATION) @map("app_type")
-  /// Default member role applied when the Agent's
-  /// `installation_policy.memberRoles` doesn't apply.
-  role                              AppMembershipRole    @default(READER)
   description                       String?
   /// Tools this App's agent can access; default `[]`.
   agentTools                        String[]             @default([]) @map("agent_tools")

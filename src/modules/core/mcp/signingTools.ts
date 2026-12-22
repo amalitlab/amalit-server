@@ -10,6 +10,7 @@ import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
+import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { signingFieldResolvers, signingMutations, signingQueries } from '../api/graphql/schema/resolvers.signing.js';
 import { commentErrorText } from './commentTools.js';
@@ -53,7 +54,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
     // Riana #1864 P2-1: the presented hdr_user_ key, so the shared authorized
     // transaction re-checks it is still unrevoked at the write.
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,

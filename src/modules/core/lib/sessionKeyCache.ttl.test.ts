@@ -229,9 +229,13 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
   // the window), and with an earlier mention of the jobs. Both must be refused by `loopAwaitsEachStart`.
   describe('the await pin on the loop over core\'s jobs (#7618)', () => {
     const real = async () => (await import('node:fs')).readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
-    const LOOP = 'if (job.disabledReason() === null) await job.start();';
+    // The loop's header is part of each fixture: another module's jobs start in a loop with the same body (#6899), and
+    // a fixture that changes that one instead proves nothing. `swap` therefore refuses a text that is not unique.
+    const HEADER = 'for (const job of moduleManifests.core.jobs) {\n    ';
+    const LOOP = `${HEADER}if (job.disabledReason() === null) await job.start();`;
+    const DROPPED = `${HEADER}if (job.disabledReason() === null) job.start();`;
     const swap = (source: string, from: string, to: string) => {
-      expect(source, `the fixture must apply: ${from}`).toContain(from);
+      expect(source.split(from).length - 1, `the fixture must apply exactly once: ${from}`).toBe(1);
       return source.replace(from, to);
     };
 
@@ -240,21 +244,21 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
     });
 
     it('a loop that drops its await is refused, even with an awaited start of something else next to it', async () => {
-      const dropped = swap(await real(), LOOP, 'if (job.disabledReason() === null) job.start();');
+      const dropped = swap(await real(), LOOP, DROPPED);
       expect(loopAwaitsEachStart(dropped)).toBe(false);
-      const neighbour = swap(dropped, 'job.start();\n  }\n', 'job.start();\n  }\n  await somethingElse.start();\n');
+      const neighbour = swap(dropped, `${DROPPED}\n  }\n`, `${DROPPED}\n  }\n  await somethingElse.start();\n`);
       expect(loopAwaitsEachStart(neighbour)).toBe(false);
     });
 
     it('an earlier mention of the jobs does not move the window off the loop', async () => {
       const early = `// moduleManifests.core.jobs are started below.\n${'// filler\n'.repeat(40)}${await real()}`;
       expect(loopAwaitsEachStart(early)).toBe(true);
-      const earlyDropped = swap(early, LOOP, 'if (job.disabledReason() === null) job.start();');
+      const earlyDropped = swap(early, LOOP, DROPPED);
       expect(loopAwaitsEachStart(earlyDropped)).toBe(false);
     });
 
     it('a reformatted loop that still awaits the start passes', async () => {
-      const braces = swap(await real(), LOOP, 'if (job.disabledReason() === null) {\n      await job.start();\n    }');
+      const braces = swap(await real(), LOOP, `${HEADER}if (job.disabledReason() === null) {\n      await job.start();\n    }`);
       expect(loopAwaitsEachStart(braces)).toBe(true);
     });
   });

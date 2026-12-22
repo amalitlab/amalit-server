@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { tickerMutations } from '../api/graphql/schema/resolvers.ticker.js';
-import { registerTickerTools, subscribeText } from './tickerTools.js';
+import { ownerLabel, registerTickerTools, subscribeText } from './tickerTools.js';
 import { DISABLED_TEAM_TOOLS } from '../../../shared/mcp/disabledTools.js';
 
 // The ticker tools are registered through `offTeamTool` (#3082), which discards the handler. To call a dormant handler
@@ -70,5 +70,14 @@ describe('#5899 the dormant amalit_ticker_unsubscribe handler, called directly',
     vi.spyOn(M, 'unsubscribeWorker').mockResolvedValue({ subscription: { id: 'sub1' }, exclusion: null, announcement: null });
     const r = await handler()({ session: 's', ref: 't', workerRef: 'w' });
     expect(r.content[0].text).toBe('Unsubscribed.');
+  });
+});
+
+describe('hadron-internal#139 the ticker list line names an owner whose name is withheld', () => {
+  it('uses the name, then the URN, then "someone", and never the word null', () => {
+    expect(ownerLabel({ name: 'Ada', urn: 'hrn:user:ada' })).toBe('Ada');
+    expect(ownerLabel({ name: null, urn: 'hrn:user:ada' })).toBe('hrn:user:ada');
+    expect(ownerLabel({ name: null, urn: null })).toBe('someone');
+    expect(ownerLabel(null)).toBe('unknown');
   });
 });

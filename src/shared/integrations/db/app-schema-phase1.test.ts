@@ -44,7 +44,6 @@ describe('Phase 1 — App schema absorbs Station fields', () => {
         urn: 'phase1-org:absorbed-app',
         organizationId: orgId,
         appType: 'CHATBOT',
-        role: 'CONTRIBUTOR',
         description: 'a chatbot app',
         agentTools: ['amalit_find_nodes', 'amalit_get_node'],
         // 036-ai-service-config: AI settings live in AiServiceConfig rows
@@ -63,7 +62,6 @@ describe('Phase 1 — App schema absorbs Station fields', () => {
     });
 
     expect(app.appType).toBe('CHATBOT');
-    expect(app.role).toBe('CONTRIBUTOR');
     expect(app.description).toBe('a chatbot app');
     expect(app.agentTools).toEqual(['amalit_find_nodes', 'amalit_get_node']);
     expect(app.aiServiceConfigs[0]?.provider).toBe('anthropic');
@@ -83,7 +81,6 @@ describe('Phase 1 — App schema absorbs Station fields', () => {
     });
 
     expect(app.appType).toBe('WORKSTATION');
-    expect(app.role).toBe('READER');
     expect(app.description).toBeNull();
     expect(app.agentTools).toEqual([]);
     expect(

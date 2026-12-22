@@ -47,7 +47,7 @@ describe('#7099 the bootstrap', () => {
     expect(r.failure).toBeNull();
     expect(r.loaded).toBe(false);
     expect(r.active).toBe(false);
-    expect(r.lines).toContain('[telemetry] OpenTelemetry traces off');
+    expect(r.lines).toContain('[telemetry] OpenTelemetry traces and metrics off');
     expect(r.init).toHaveBeenCalledOnce();
   });
 
@@ -65,7 +65,7 @@ describe('#7099 the bootstrap', () => {
     expect(r.failure).toBeNull();
     expect(r.loaded).toBe(true);
     expect(r.active).toBe(true);
-    expect(r.lines).toContain('[telemetry] OpenTelemetry traces on (request ratio=0.5, job passes always)');
+    expect(r.lines).toContain('[telemetry] OpenTelemetry traces on (request ratio=0.5, job passes always); metrics every 60 s');
     expect(r.lines.join('\n')).not.toMatch(/mk7099endpoint|mk7099headerkey/);
     expect(r.init).toHaveBeenCalledOnce();
   });

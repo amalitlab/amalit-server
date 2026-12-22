@@ -107,8 +107,8 @@ describe('#5454 items 1 and 2: cancelAppRun\'s description says what is returned
   });
 });
 
-describe('#5454 item 3: amalit_run_task hands runTask the request session mcpRequestSessionContext picks', () => {
-  it('a user transport keeps its initialization binding; an App-key transport takes its request header session', async () => {
+describe('#5454 item 3: hadron_run_task hands runTask the request session mcpRequestSessionContext picks', () => {
+  it('a user transport keeps its initialization binding; an App-key transport takes its request header session, else its initialization binding', async () => {
     const a = await person('rs5454');
     const initSession = (await db.session.create({ data: { id: generateId(), userId: a.user.id }, select: { id: true } })).id;
     const otherUserSession = (await db.session.create({ data: { id: generateId(), userId: a.user.id }, select: { id: true } })).id;
@@ -132,10 +132,11 @@ describe('#5454 item 3: amalit_run_task hands runTask the request session mcpReq
       .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: keyRequest, sessionBindingRefused: false });
 
-    // App-key transport, this request with no header: no session, whatever the initialization carried.
+    // App-key transport, this request with no header: the initialization's binding is the floor (hadron-internal#122,
+    // cor:aut:020:02), as the MCP gates read it; a key bound on `initialize` is never served unbound on a later request.
     expect(await mcpAs({ ...key, requestSession: { sessionId: undefined, refused: false } })
-      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
-    expect(seen()).toEqual({ sessionId: undefined, sessionBindingRefused: false });
+      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+    expect(seen()).toEqual({ sessionId: keyInit, sessionBindingRefused: false });
     expect(await db.appRun.count()).toBe(3);
   });
 

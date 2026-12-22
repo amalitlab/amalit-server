@@ -10,7 +10,7 @@ import {
   assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
 } from '../../modules/core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
-import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
+import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
 import { unrelatedPublicWhere } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
 import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
@@ -1091,7 +1091,7 @@ export function createMcpServerInstance(
           args[shapeIndexNeutral] = shape;
         }
         args[index] = async (input: unknown, extra: unknown) => {
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
@@ -1144,7 +1144,11 @@ export function createMcpServerInstance(
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          // hadron-internal#122 (cor:aut:020:02): so is a pure App key's on a sessionful connection, named on `initialize`
+          // or on this request (read per call: `auth` is the connection's, refreshed per request), never served unbound.
+          // Every tool answers so, hadron_whoami and hadron_server_info included: the key recovers by naming a live session
+          // on its next request, which decides for itself (mcpGateSessionBinding).
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
@@ -2019,7 +2023,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -4482,7 +4486,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -4532,7 +4536,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -4632,7 +4636,7 @@ export function createMcpServerInstance(
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
@@ -5691,7 +5695,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         // #7430: the bind gate judges these. Dropped, an App key would read as nobody and a support view as its target.
@@ -5777,7 +5781,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -5806,7 +5810,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -5918,7 +5922,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -6321,7 +6325,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -6367,7 +6371,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
   });
@@ -6898,7 +6902,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -7179,7 +7183,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -7399,13 +7403,17 @@ function ageOf(at: Date, now: Date = new Date()): string {
         }
       }
 
+      // hadron-internal#122: a pure App key reads its binding for this call, as the other hand-built contexts do.
+      const sessionFields = mcpContextSessionFields(auth);
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? (await explicitActingSessionId(session)),
+        ...sessionFields,
+        // hadron-internal#122: a refused binding stays unbound; no explicit session is looked up behind it.
+        sessionId: sessionFields.sessionBindingRefused === true ? undefined : sessionFields.sessionId ?? (await explicitActingSessionId(session)),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -7603,7 +7611,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db, userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        sessionId: auth.sessionId ?? undefined, organizationId: auth.organizationId ?? undefined,
+        ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
       };
       try {
@@ -7776,7 +7784,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -7837,7 +7845,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             impersonation: auth.impersonation ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -7942,7 +7950,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
             userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
