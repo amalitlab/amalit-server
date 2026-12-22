@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync,
 import { randomUUID } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { safeDiagnostic } from './merge-train-diagnostic.mjs';
 
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 
@@ -153,6 +154,18 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
   }
 }
 
+/**
+ * #5976 slice C: why a preparation step (install, generate, typecheck) failed, as one printable line: the END of its stderr,
+ * where such a tool says why, scrubbed of credentials and escapes and cut to `DIAGNOSTIC_LIMIT`. It goes into the result's
+ * `reason`, which the result file and the batch's receipts carry, so it must never hold a secret.
+ */
+function preparationDiagnostic(r) {
+  // A command that never started (not on PATH, no permission) has no stderr; its spawn error and signal are what say why.
+  const said = [r?.stderr, r?.error, r?.signal && `signal ${r.signal}`].filter((x) => typeof x === 'string' && x).join(' ');
+  const why = safeDiagnostic(said, { tail: true }).replace(/\s+/g, ' ').trim();
+  return why ? `: ${why}` : '';
+}
+
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
 export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false }) {
   // Match vitest.config.ts: a fresh worktree has no .env, and Prisma's config requires DATABASE_URL even for generate.
@@ -173,7 +186,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
       // The server typecheck exceeds Node's default heap on this host; the slot still bounds concurrency.
       const stepOpts = command === 'tsc-slot' ? { ...opts, env: { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, '--max-old-space-size=8192'].filter(Boolean).join(' ') } } : opts;
       const r = await run(command, args, stepOpts);
-      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${command} ${args[0]} failed` };
+      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${command} ${args[0]} failed${preparationDiagnostic(r)}` };
     }
   }
   if (files && (!Array.isArray(files) || files.some((p) => typeof p !== 'string' || !p || p.startsWith('-') || p.startsWith('/') || p.split('/').includes('..')))) {

@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
 export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
 import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
+import { safeDiagnostic } from './merge-train-diagnostic.mjs';
 
 // PUSH_STATE_FILE and PUSH_ATTEMPT_FILE are defined once in merge-train-test.mjs (`test` reads them too) and re-exported above.
 // #6206: the attempt marker is written just before the irreversible push and never removed by this code. The verified receipt
@@ -19,16 +20,7 @@ const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const fail = message => { throw new Error(message); };
 class PendingVerification extends Error {}
 
-/** Keep actionable git/gh diagnostics, scrub credential-bearing URL/header/token forms, and bound printed output. */
-export function safeDiagnostic(value) {
-  return String(value ?? '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\b(https?|ssh):\/\/[^\s/]*@/gi, '$1://[REDACTED]@')
-    .replace(/\bAuthorization:\s*(?:Basic|Bearer)\s+\S+/gi, 'Authorization: [REDACTED]')
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|hdr_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)/g, '[REDACTED]')
-    .replace(/\b((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)[^\s&'"<>]+/gi, '$1[REDACTED]')
-    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 1000);
-}
+export { safeDiagnostic };
 const diagnostic = r => { const s = safeDiagnostic(r.stderr); return s ? `: ${s}` : ''; };
 function readJson(run, command, args) {
   const r = run(command, args);
