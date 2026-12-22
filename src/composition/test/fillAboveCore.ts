@@ -30,7 +30,7 @@ import { fillBillingForTests } from '../../modules/billing/test/fill.js';
 fillPlatformForTests();
 // `proj`'s own fillers next, in `proj/test/fill.ts`: `core`'s `urnKinds` lists `platform`, then `proj`.
 fillProjForTests();
-// `team`'s own fillers last of the three, in `team/test/fill.ts`: it provides to `core`, `platform` and `proj`, all filled before.
+// `team`'s own fillers last, after `platform`'s and `proj`'s, in `team/test/fill.ts`: it provides to `core`, `platform` and `proj`, all filled before.
 fillTeamForTests();
 // `billing`'s own fillers next, in `billing/test/fill.ts`: it provides to `auth` and `core` and to the cleanup register.
 fillBillingForTests();
