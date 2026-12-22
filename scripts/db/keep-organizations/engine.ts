@@ -36,8 +36,12 @@ export interface KeepInput {
 export class KeepRefusal extends Error {}
 
 /** The address of the new server is read by every caller of the tool, not only by its command (#7930). */
+/** One `allowReferences` entry: `table.column:count`. */
+export const ALLOW_ENTRY = /^([a-z0-9_]+\.[a-z0-9_]+):([1-9][0-9]*)$/;
 export function refuseInput(input: KeepInput): void {
   if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal('serverUrl is not an https address');
+  // Judged here, for every verb, so a misspelled entry is not ignored when the scan does not run (#7929).
+  for (const entry of input.allowReferences ?? []) if (!ALLOW_ENTRY.test(entry)) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
 }
 
 interface Ref { table: string; column: string; notNull: boolean; array: boolean; target: string; fk: 'c' | 'r' | 'a' | 'n' | 'd' | null }
@@ -421,7 +425,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     urns: (await c.query(
       `SELECT urn AS term FROM (${gone}) g UNION SELECT a.urn FROM urn_aliases a WHERE a.entity_type = 'ORGANIZATION' AND a.entity_id NOT IN (${set('organizations')}) ORDER BY 1`,
     )).rows.map((r) => r.term as string),
-    handles: (await c.query(`SELECT handle AS term FROM users WHERE id NOT IN (${set('full_users')}) AND handle NOT LIKE 'removed-%' ORDER BY 1`)).rows.map((r) => r.term as string),
+    handles: (await c.query(`SELECT handle AS term FROM users WHERE id NOT IN (${set('full_users')}) ORDER BY 1`)).rows.map((r) => r.term as string),
   };
   const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, removed };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));

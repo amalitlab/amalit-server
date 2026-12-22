@@ -1,6 +1,6 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, type Removed, refuseInput, removeTheRest } from './engine.js';
+import { ALLOW_ENTRY, broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, type Removed, refuseInput, removeTheRest } from './engine.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -308,7 +308,7 @@ export async function removedValues(c: Client, cat: Catalog, input: KeepInput, r
   if (!removed.ids.length && !removed.urns.length && !removed.handles.length) return [];
   const allowed = new Map<string, number>();
   for (const entry of input.allowReferences ?? []) {
-    const m = /^([a-z0-9_]+\.[a-z0-9_]+):([1-9][0-9]*)$/.exec(entry);
+    const m = ALLOW_ENTRY.exec(entry);
     if (!m) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
     allowed.set(m[1], Number(m[2]));
   }
@@ -321,7 +321,7 @@ export async function removedValues(c: Client, cat: Catalog, input: KeepInput, r
        JOIN pg_type y ON y.oid = a.atttypid LEFT JOIN pg_type b ON b.oid = COALESCE(NULLIF(y.typbasetype, 0), a.atttypid)
        LEFT JOIN pg_type el ON el.oid = b.typelem AND b.typcategory = 'A'
       WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND c.relname <> '${MARKER}' AND a.attgenerated = '' ORDER BY 1, a.attnum`);
-  const SCANNED = /^(text|character varying(\(\d+\))?|character(\(\d+\))?|citext|jsonb?)(\[\])?$/;
+  const SCANNED = /^((text|character varying(\(\d+\))?|character(\(\d+\))?|citext)(\[\])?|jsonb?)$/;
   const rows = all.filter((x) => SCANNED.test(x.ty));
   // A column that holds text or JSON in a shape the scan does not read must not pass as read.
   const unread = all.filter((x) => !SCANNED.test(x.ty) && RULES[x.t] !== 'none' && cat.tables.includes(x.t) && (x.plain || x.elcat === 'S' || ['json', 'jsonb'].includes(x.elname) || ['json', 'jsonb'].includes(x.ty)));

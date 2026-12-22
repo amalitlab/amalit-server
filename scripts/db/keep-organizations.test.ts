@@ -757,6 +757,9 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     const p = await cut();
     await sql(url, `ALTER TABLE agents ADD COLUMN stray_label name`);
     await expect(check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).rejects.toThrow('does not read these columns: agents.stray_label');
+    // A JSON array is not read either: the list branch compares text, and a jsonb element would be a SQL error, not a refusal.
+    await sql(url, `ALTER TABLE agents DROP COLUMN stray_label; ALTER TABLE agents ADD COLUMN stray_docs jsonb[]`);
+    await expect(check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).rejects.toThrow('does not read these columns: agents.stray_docs');
   });
 
   it('apply passes a copy whose only hit the operator has accepted by count, and refuses it once the count is exceeded', async () => {
@@ -768,6 +771,27 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     await expect(apply(url, input, p.hash, SAFE)).rejects.toThrow(/boot_prompt_urn holds a removed organization's value: 2, 1 accepted/);
     await sql(url, `UPDATE agents SET boot_prompt_node_id = NULL, boot_prompt_urn = NULL WHERE id = 'root'`);
     await expect(apply(url, input, p.hash, SAFE)).resolves.toMatchObject({ hash: p.hash });
+  });
+
+  it('a handle is matched literally: a dot is not a wildcard, and a bracket does not break the scan', async () => {
+    await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['eve:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['e.e', 'a(b', 'c[d'] })).toEqual([]);
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['e.e:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['e.e', 'a(b', 'c[d'] })).toEqual([`agents.surfaces holds a removed organization's value: 1`]);
+  });
+
+  it('a plan that names only handles still scans', async () => {
+    await cut();
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['eve:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, { ids: [], urns: [], handles: ['eve'] })).toEqual([`agents.surfaces holds a removed organization's value: 1`]);
+  });
+
+  it('a malformed allow-list entry is refused by plan, apply and check, also when the scan has nothing to look for', async () => {
+    const bad = { ...INPUT, allowReferences: ['agents.boot_prompt_urn'] };
+    await expect(plan(url, bad, SAFE)).rejects.toThrow('is not table.column:count');
+    await expect(check(url, bad, SAFE)).rejects.toThrow('is not table.column:count');
   });
 
   it('apply refuses a copy where such a value stays, and changes nothing', async () => {
