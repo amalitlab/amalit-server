@@ -27,7 +27,7 @@
 // the file system and the sleep are injected too, so scripts/merge-train-operator-close-out-train6052.test.ts drives it
 // with fake output.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -39,7 +39,12 @@ export const USAGE = 'usage: merge-train-operator-close-out-train.mjs --operator
 
 /** The real runner: stdout of the command, or a throw on a non-zero exit. */
 export const execRunner = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 << 20, stdio: ['ignore', 'pipe', 'pipe'] });
-export const realFs = { exists: existsSync, read: (p) => readFileSync(p, 'utf8'), write: (p, s) => writeFileSync(p, s), realpath: (p) => realpathSync.native(p) }; // native: the other one collapses `link/..` before it follows the link
+export const realFs = {
+  exists: existsSync, read: (p) => readFileSync(p, 'utf8'), write: (p, s) => writeFileSync(p, s),
+  realpath: (p) => realpathSync.native(p), // native: the other one collapses `link/..` before it follows the link
+  /** True when `p` itself is a symbolic link, followed or not (#7750 F3): a dangling one has no real path. */
+  isLink: (p) => { try { return lstatSync(p).isSymbolicLink(); } catch (e) { if (e?.code === 'ENOENT') return false; throw e; } },
+};
 export const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** The JSON in a command's output (see merge-train-repo.mjs, shared with the reject script). */
@@ -76,9 +81,10 @@ export function parseArgs(argv) {
 /**
  * Close out one train. Returns the exit code: 0 done (or dry run), 3 suite not PASS, 4 a PR not verifiably merged or
  * without a merge task of this operator, 5 the inputs do not belong to the train record (#6498: the record's train id,
- * repository, base, PR set and worktree, the suite's head on main, a fresh `origin/main`), 6 done except for items left
- * UNRESOLVED (train.json is then NOT marked done). The refusals come before any write. Throws when the API never reads
- * stable (before any write) or when a write fails (that step is not recorded, so the next run retries it).
+ * repository, base, PR set and worktree, the suite's head on main, a fresh `origin/main`) or the state file is damaged
+ * (#7750), 6 done except for items left UNRESOLVED (train.json is then NOT marked done). The refusals come before any
+ * write. Throws when the API never reads stable or a file cannot be read (both before any write), or when a write fails
+ * (that step is not recorded, so the next run retries it).
  */
 export function closeOutTrain(run, {
   operator, train, suitePath, prs, dropped = [], worktree, apply = false, accept = [],
@@ -124,11 +130,13 @@ export function closeOutTrain(run, {
   // The ONLY worktree this script removes is the record's own, registered with git, not the caller's, and clean.
   // Compared by real path (#7672): a relative path, `..` segments and symlinks all name the directory they lead to. A
   // path that does not exist (a worktree already removed) is resolved as far as its parents go.
-  // One that exists but cannot be resolved throws: names are never compared in its place.
+  // One that exists but cannot be resolved throws: names are never compared in its place. So does a symbolic link
+  // whose target is missing (#7750 F3): it exists, and its own name is not where it leads.
   const realDir = (p) => {
     const abs = isAbsolute(p) ? p : `${cwd}/${p}`; // not resolve(): it would collapse `link/..` by name
     try { return fs.realpath(abs); } catch (e) {
       if (e?.code !== 'ENOENT') throw e;
+      if (fs.isLink(abs)) throw new Error(`${abs} is a symbolic link whose target is missing`);
       const up = dirname(abs); return up === abs ? abs : join(realDir(up), basename(abs));
     }
   };
@@ -146,7 +154,20 @@ export function closeOutTrain(run, {
   }
 
   const statePath = `${home}/state/closeout-${train}.json`;
-  const state = fs.exists(statePath) ? JSON.parse(fs.read(statePath)) : { done: {} };
+  // A damaged state file is refused by name (#7750 F5): what it held decides which steps are skipped as done and which
+  // items are accepted, so it is never guessed at. `accepted` must be a list of item names: a string would answer
+  // `includes` by substring.
+  let state = { done: {} };
+  if (fs.exists(statePath)) {
+    try { state = JSON.parse(fs.read(statePath)); } catch (e) {
+      if (e?.code) throw e; // the file cannot be read: the system's own error names it
+      state = null;
+    }
+    const isMap = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
+    const ok = isMap(state) && isMap(state.done)
+      && (state.accepted === undefined || (Array.isArray(state.accepted) && state.accepted.every((k) => typeof k === 'string')));
+    if (!ok) { err(`refusing: ${statePath} is damaged (not JSON, or its done is not a map or its accepted not a list of items), so it is not known which steps are done. Read it, then mend or remove it`); return 5; }
+  }
   const done = (k) => state.done[k] === true;
   // An unresolved item the operator accepts as it is, now or in an earlier run (#7672). Only asked about an item that IS
   // unresolved, so naming any other item changes nothing.

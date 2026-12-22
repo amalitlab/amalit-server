@@ -402,7 +402,7 @@ describe('the real schema and the committed manifest', () => {
     expect(e.resolver).toBe('src/modules/platform/lib/bootPromptPointer.ts::assertMayWriteBootPromptPointer');
     expect(e.audience).toContain('#6715');
     // A machine-checkable reference to the regression test (the manifest validator checks that the title exists in the file).
-    expect(e.maskingTest).toBe(`src/modules/platform/api/graphql/schema/resolvers.compiledBootPrompt3238.test.ts::#6715 (QMT A, QMX A): a platform admin compiles neither kind of Agent\\'s boot prompt and reads neither compiled node`);
+    expect(e.maskingTest).toMatch(/^src\/modules\/platform\/api\/graphql\/schema\/resolvers\.compiledBootPrompt3238\.test\.ts::#6715 \(QMT A, QMX A\): a platform admin compiles neither kind of Agent.{1,2}s boot prompt/);
   });
   it('S2 row 8: Session.worker is parent-implies-child for the identity fields, citing cor:acl:090:02, with a named masking test', () => {
     const e = manifest().entries['Session.worker'];

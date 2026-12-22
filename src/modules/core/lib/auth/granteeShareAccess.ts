@@ -100,3 +100,19 @@ export async function granteeShareAccess(
   });
   return !!member;
 }
+
+/**
+ * cor:dmo:060:08 (hadron-internal#143): a share works inside the shared memory only; moving, merging or copying content
+ * out of it is the owner's. The one answer every door that takes content out asks, AFTER its own read or write check on
+ * the source. Only a share admits a person other than the owner to read or write a personal memory, so a named user who
+ * is not the owner of a personal source is a share grantee here. A userless principal (a run, a pure App key) has no
+ * share.
+ */
+export const SHARE_TAKE_OUT_REFUSAL = 'Forbidden: only the owner may take content out of a shared memory';
+export async function isShareTakeOut(
+  db: Pick<PrismaClient, 'memory'>, userId: string | null | undefined, sourceMemoryId: string,
+): Promise<boolean> {
+  if (!userId) return false;
+  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
+  return memory?.class === 'personal' && memory.userId !== userId;
+}

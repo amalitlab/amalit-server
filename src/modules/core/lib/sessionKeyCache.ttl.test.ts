@@ -183,12 +183,43 @@ function closingBrace(text: string, open: number): number {
   return text.length - 1;
 }
 
+/** Names that may be followed by `(...) {` without being a method shorthand: the control-flow statements. */
+const NOT_METHODS = new Set(['if', 'for', 'while', 'switch', 'catch', 'with', 'function', 'return', 'await']);
+
+/**
+ * `text` with every method shorthand blanked, `{ async go() { ... } }` and `{ go() { ... } }`, which have neither a `function`
+ * nor an `=>` token for `withoutNestedFunctions` to find (#7996). A method is a name, a parenthesised parameter list and a
+ * block; a control-flow statement has the same shape, so those names are skipped.
+ */
+function withoutMethodShorthands(text: string): string {
+  let out = text;
+  const head = /(?<![.\w$])(?:(?:async|get|set)\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*\(/g;
+  for (let from = 0; ; ) {
+    head.lastIndex = from;
+    const found = head.exec(out);
+    if (!found) return out;
+    from = found.index + found[0].length;
+    if (NOT_METHODS.has(found[1]!)) continue;
+    let depth = 1;
+    let i = from;
+    for (; i < out.length && depth > 0; i += 1) {
+      if (out[i] === '(') depth += 1;
+      else if (out[i] === ')') depth -= 1;
+    }
+    const open = /^\s*\{/.exec(out.slice(i));
+    if (!open) continue;
+    const brace = i + open[0].length - 1;
+    out = `${out.slice(0, found.index)} ${out.slice(closingBrace(out, brace) + 1)}`;
+    from = found.index + 1;
+  }
+}
+
 /**
  * `body` with every nested function blanked: a `function` expression and an arrow, with a block or an expression body. An
  * `await` inside one belongs to that function, not to the loop, so it must not count as the loop's own (#7718 F1).
  */
 function withoutNestedFunctions(body: string): string {
-  let out = body;
+  let out = withoutMethodShorthands(body);
   const fn = /\bfunction\b[^{]*|=>\s*/g;
   for (;;) {
     fn.lastIndex = 0;
@@ -310,6 +341,19 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
       expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async () => { await job.start(); })();'))).toBe(false);
       expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async () => await job.start())();'))).toBe(false);
       expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async function () { await job.start(); })();'))).toBe(false);
+    });
+
+    it('an await inside a method shorthand is refused (#7996)', () => {
+      const method = (m: string) => `if (job.disabledReason() === null) { const o = { ${m} }; void o.go(); }`;
+      expect(loopAwaitsEachStart(loopWith(method('async go() { await job.start(); }')))).toBe(false);
+      expect(loopAwaitsEachStart(loopWith(method('async *go() { await job.start(); }')))).toBe(false);
+      expect(loopAwaitsEachStart(loopWith(method('go(a = f(1)) { return async () => { await job.start(); }; }')))).toBe(false);
+    });
+
+    it('a control-flow block and the awaited start next to a method are still read as the loop\'s own', () => {
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) {\n    await job.start();\n  }'))).toBe(true);
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) { const o = { go() { return 1; } }; void o.go(); await job.start(); }'))).toBe(true);
+      expect(loopAwaitsEachStart(loopWith('try { if (job.disabledReason() === null) await job.start(); } catch (e) { throw e; }'))).toBe(true);
     });
   });
 

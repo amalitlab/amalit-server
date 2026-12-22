@@ -80,8 +80,8 @@ function code(body: string): string {
 }
 
 /** Whether `body`, the source of `name` (a path from `src/`), imports `target` (a path from `src/`), by a relative or a rooted specifier. */
-function imports(name: string, body: string, target: string, stripped = code(body)): boolean {
-  for (const [, specifier] of stripped.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
+function imports(name: string, body: string, target: string, text = code(body)): boolean {
+  for (const [, specifier] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
     const resolved = specifier!.startsWith('.') ? posix.join(dirname(name), specifier!) : specifier!;
     if (resolved === target || resolved.endsWith(`/${target}`)) return true;
   }
@@ -110,13 +110,13 @@ describe("#7542 the roster's terminal field and platform's workerTerminalView ha
     const importers = holding('workerTerminalView')
       .filter((file) => imports(file.name, file.body, TEAM_VIEW, codeOf(file)) && /\bworkerTerminalView\b/.test(codeOf(file)))
       .map(({ name }) => name);
-    expect(importers.sort()).toEqual(['composition/hooks.ts', 'composition/test/fillAboveCore.ts']);
+    expect(importers.sort()).toEqual(['composition/hooks.ts', 'modules/team/test/fill.ts']);
   }, SCAN_TIMEOUT_MS);
 
   it('the resolver map\'s TeamRosterEntry is named in code only where it is defined', () => {
     const naming = holding('TeamRosterEntry').filter((file) => file.name !== SDL && /\bTeamRosterEntry\b/.test(codeOf(file))).map(({ name }) => name);
     expect(naming).toEqual([ROSTER]);
-    const roster = code(files.find((f) => f.name === ROSTER)!.body);
+    const roster = codeOf(files.find((f) => f.name === ROSTER)!);
     expect(roster.match(/\bTeamRosterEntry\b/g)).toHaveLength(1);
     expect(roster).toMatch(/\n {2}TeamRosterEntry: \{\n/);
   }, SCAN_TIMEOUT_MS);
@@ -138,6 +138,13 @@ describe('the pin\'s own readers (#7747)', () => {
     expect(out).toContain('/* y */'); // inside a template string: text, not a comment
   });
 
+  it('code() counts the braces of an object inside a `${ }`, so a comment after it is still dropped (#7805 L-2)', () => {
+    const out = code('const t = `a ${ {k: 1}.k /* gonecomment */ } b`; keep(1);');
+    expect(out).not.toContain('gonecomment');
+    expect(out).toContain('keep(1)');
+    expect(out).toContain('b`'); // the template's own tail survives
+  });
+
   it('imports() resolves a relative specifier against the importing file, and still takes a rooted one', () => {
     const target = 'modules/team/lib/workerTerminal.js';
     expect(imports('modules/team/api/x.ts', "import { a } from '../lib/workerTerminal.js';", target)).toBe(true);
@@ -146,5 +153,13 @@ describe('the pin\'s own readers (#7747)', () => {
     expect(imports('composition/hooks.ts', "import { a } from '../modules/team/lib/workerTerminal.js';", target)).toBe(true);
     expect(imports('modules/proj/lib/x.ts', "import { a } from './workerTerminal.js';", target)).toBe(false);
     expect(imports('modules/team/lib/x.ts', "// import { a } from './workerTerminal.js';", target)).toBe(false);
+  });
+
+  it('imports() takes a rooted specifier, with or without a prefix before the path from src/, and not a longer name (#7805 L-1)', () => {
+    const target = 'modules/team/lib/workerTerminal.js';
+    expect(imports('x.ts', "import { a } from 'modules/team/lib/workerTerminal.js';", target)).toBe(true);
+    expect(imports('x.ts', `import { a } from 'src/${target}';`, target)).toBe(true);
+    expect(imports('x.ts', `import { a } from 'xmodules/team/lib/workerTerminal.js';`, target)).toBe(false);
+    expect(imports('x.ts', "import { a } from 'modules/team/lib/other.js';", target)).toBe(false);
   });
 });
