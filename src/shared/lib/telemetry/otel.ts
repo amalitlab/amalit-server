@@ -18,6 +18,9 @@
  *   (`db <operation>` for a raw query, which has no model), with those two names as its only attributes.
  *   `hadron.db_spans_dropped` on the root says how many of its `db_ops` got no span: too short, or over the cap.
  *
+ * Metrics (slice 3c, otelMetrics.ts): every request line and job pass, sampled or not, and the process, exported once a
+ * minute on a private meter provider.
+ *
  * Sampling: parent-based; a root request span is kept at the trace-id ratio (`OTEL_TRACES_SAMPLER_ARG`), a root job
  * span always. Children (a pass's steps, the database spans) follow their root.
  */
@@ -37,14 +40,15 @@ import {
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { performance } from 'node:perf_hooks';
-import { log } from '../log/index.js';
 import { stableCode } from './requestLine.js';
 import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
+import { ExportFailureWarning } from './otelExportFailure.js';
+import { createMetrics, METER_NAME, type Metrics, type MetricsOptions } from './otelMetrics.js';
 import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
-/** The instrumentation scope of every span made here. */
-export const TRACER_NAME = 'hadron-server';
+/** The instrumentation scope of every span made here: the metrics' scope, one name for both. */
+export const TRACER_NAME = METER_NAME;
 
 /** The request line fields a request span carries, each as `hadron.<field>`. Nothing else is copied. */
 export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'session', 'outcome', 'status', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;
@@ -91,46 +95,25 @@ const spanName = (value: unknown): string => {
   return name.length > MAX_SPAN_NAME_LENGTH ? name.slice(0, MAX_SPAN_NAME_LENGTH) : name;
 };
 
-/** The least time between two export-failure warnings (#7490). */
-export const EXPORT_FAILURE_WARNING_INTERVAL_MS = 60_000;
-
-/** `ExportResultCode.SUCCESS` of `@opentelemetry/core`, which this package does not depend on directly. */
-const EXPORT_SUCCESS = 0;
+/** The least time between two export-failure warnings (#7490). Re-exported: the tests and the docs name it here. */
+export { EXPORT_FAILURE_WARNING_INTERVAL_MS } from './otelExportFailure.js';
 
 /**
- * Wraps the exporter so a failed export leaves one rate-limited warning (#7490). The warning carries the error's NAME
- * only (a stable code, else `Error`), its `code` when that is a stable string (`ECONNREFUSED`) or a number (an HTTP
- * status), and a count of the failures since the last warning. Never the message, which can hold the endpoint or a
- * header, and never an attribute. Failures suppressed by the interval are reported by the first success after them and
- * by `shutdown()`, so a count is not lost when no later failure comes (#7857). A failing logger loses the warning only;
- * the result and a throw pass through unchanged, and a throwing result callback is the caller's error, not a failure.
+ * Wraps the exporter so a failed export leaves one rate-limited warning (#7490, #7857, otelExportFailure.ts): the
+ * error's name, a stable code or HTTP status, and a count, never the message or an attribute. Held-back failures are
+ * reported by the first success after the interval and by `shutdown()`. A failing logger loses the warning only; the
+ * result and a throw pass through unchanged, and a throwing result callback is not counted as a failure.
  */
 export class FailureReportingExporter implements SpanExporter {
-  private lastWarnedAt = Number.NEGATIVE_INFINITY;
-  private failures = 0;
-  private lastError: unknown = undefined;
+  private readonly warning: ExportFailureWarning;
 
-  /** `now` is monotonic by default: a wall-clock step backwards would mute the warnings (#7857). */
-  constructor(private readonly inner: SpanExporter, private readonly now: () => number = () => performance.now()) {}
+  /** `now` is monotonic by default (#7857). */
+  constructor(private readonly inner: SpanExporter, now?: () => number) {
+    this.warning = new ExportFailureWarning('a span export failed; those spans are lost', 'traces', now);
+  }
 
   export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {
-    let callbackThrew: { error: unknown } | null = null;
-    try {
-      this.inner.export(spans, (result) => {
-        if (result.code !== EXPORT_SUCCESS) this.note(result.error);
-        else this.reportPendingIfDue();
-        try {
-          resultCallback(result);
-        } catch (error) {
-          callbackThrew = { error };
-          throw error;
-        }
-      });
-    } catch (err) {
-      // An error the result callback threw is not an export failure: it was counted, or not, by the result it was given.
-      if (callbackThrew === null || (callbackThrew as { error: unknown }).error !== err) this.note(err);
-      throw err;
-    }
+    this.warning.exportThrough((callback) => this.inner.export(spans, callback), resultCallback);
   }
 
   forceFlush(): Promise<void> {
@@ -138,46 +121,8 @@ export class FailureReportingExporter implements SpanExporter {
   }
 
   shutdown(): Promise<void> {
-    this.reportPending();
+    this.warning.reportPending();
     return this.inner.shutdown();
-  }
-
-  private note(error: unknown): void {
-    this.failures += 1;
-    this.lastError = error;
-    const at = this.now();
-    if (at - this.lastWarnedAt < EXPORT_FAILURE_WARNING_INTERVAL_MS) return;
-    this.warn();
-  }
-
-  /** At shutdown: the failures the interval held back, reported whatever the clock says; nothing when none are pending. */
-  private reportPending(): void {
-    if (this.failures > 0) this.warn();
-  }
-
-  /**
-   * On a success: the held-back failures are reported only once the interval has passed since the last warning, so a
-   * flapping exporter (fail, success, fail, success) is limited like any other. Otherwise the count stays pending for a
-   * later success or for `shutdown()`.
-   */
-  private reportPendingIfDue(): void {
-    if (this.failures > 0 && this.now() - this.lastWarnedAt >= EXPORT_FAILURE_WARNING_INTERVAL_MS) this.warn();
-  }
-
-  private warn(): void {
-    const failedExports = this.failures;
-    const error = this.lastError as { name?: unknown; code?: unknown } | null | undefined;
-    this.failures = 0;
-    this.lastError = undefined;
-    this.lastWarnedAt = this.now();
-    try {
-      // Read inside the try: a getter on an odd error object can throw, and that loses the warning only.
-      const code = typeof error?.code === 'number' && Number.isFinite(error.code) ? error.code : stableCode(error?.code);
-      // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
-      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode(error?.name) ?? 'Error', ...(code === null || code === undefined ? {} : { code }), failedExports }, 'a span export failed; those spans are lost');
-    } catch {
-      // A failing logger loses the warning only.
-    }
   }
 }
 
@@ -210,6 +155,8 @@ export function traceSampler(ratio: number): Sampler {
 export interface Telemetry {
   readonly sink: SpanSink;
   readonly provider: BasicTracerProvider;
+  /** Slice 3c: the metrics, on their own private meter provider (otelMetrics.ts). */
+  readonly metrics: Metrics;
 }
 
 export interface TelemetryOptions {
@@ -221,18 +168,24 @@ export interface TelemetryOptions {
   exporter?: SpanExporter;
   /** `simple` exports each span as it ends (tests); `batch` (the default) buffers and exports in the background. */
   processor?: 'batch' | 'simple';
+  /** Where metrics go; the OTLP proto exporter when omitted (otelMetrics.ts). */
+  metricExporter?: MetricsOptions['exporter'];
+  /** A metric reader to use instead of the periodic one (tests collect by hand). */
+  metricReader?: MetricsOptions['reader'];
 }
 
 /** Build a private provider and the sink that makes spans on it. Registers nothing, anywhere. */
 export function createTelemetry(options: TelemetryOptions): Telemetry {
   const exporter = new FailureReportingExporter(options.exporter ?? new OTLPTraceExporter());
   const processor: SpanProcessor = options.processor === 'simple' ? new SimpleSpanProcessor(exporter) : new BatchSpanProcessor(exporter);
+  const resource = resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' });
   const provider = new BasicTracerProvider({
-    resource: resourceFromAttributes({ 'service.name': 'hadron-server', 'service.version': process.env.SENTRY_RELEASE || 'unknown' }),
+    resource,
     sampler: traceSampler(options.ratio),
     spanProcessors: [processor],
   });
   const tracer = provider.getTracer(TRACER_NAME);
+  const metrics = createMetrics({ resource, exporter: options.metricExporter, reader: options.metricReader });
 
   const dbSpans = options.dbSpans ?? { minMs: DEFAULT_DB_SPAN_MIN_MS, max: DEFAULT_DB_SPANS_MAX };
 
@@ -260,6 +213,14 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
   const sink: SpanSink = {
     dbSpans,
     requestLines(records: readonly RequestLineRecord[]) {
+      // Slice 3c: every line counts in the metrics, sampled or not. A failing recorder loses the metrics only.
+      for (const { fields } of records) {
+        try {
+          metrics.recorder.request(fields);
+        } catch {
+          // The spans below still go.
+        }
+      }
       for (const { fields, startedAt, endedAt, dbScopes } of records) {
         // The sampler decides a request on its trace id alone, so the attributes are made only for a span that records.
         const span = tracer.startSpan(spanName(fields.name), { kind: SpanKind.SERVER, startTime: hrTimeOf(startedAt) }, ROOT_CONTEXT);
@@ -272,6 +233,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       }
     },
     jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number) {
+      try {
+        metrics.recorder.jobPass(fields);
+      } catch {
+        // A failing recorder loses the pass's metrics only; its spans below still go.
+      }
       const pass = tracer.startSpan(spanName(fields.job), {
         kind: SpanKind.INTERNAL,
         startTime: hrTimeOf(scope.startedAt),
@@ -303,10 +269,11 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       pass.end(hrTimeOf(endedAt));
     },
     async shutdown() {
-      await provider.shutdown();
+      // Both flush what they hold; one failing does not keep the other from flushing.
+      await Promise.allSettled([provider.shutdown(), metrics.shutdown()]);
     },
   };
-  return { sink, provider };
+  return { sink, provider, metrics };
 }
 
 /** Start telemetry for this process: build it and install its sink. Called once, by instrument.ts. */

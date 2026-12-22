@@ -76,6 +76,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
@@ -537,6 +538,21 @@ export function shareArmRefusedTo(ctx: Context): boolean {
 }
 
 /**
+ * hadron-internal#150: the one GraphQL way to ask whether the caller holds a share on a memory. The refusal
+ * ({@link shareArmRefusedTo}) is inside it, so a door cannot ask the share half of the gate and forget the refusal half:
+ * a context the refusal names, and a context with no user, hold no share. Resolver code never calls the raw
+ * `granteeShareAccess` (MCP's gate does, behind `actsAsThemselves`); `shareArmGuard150.test.ts` fails on a new caller.
+ */
+export async function granteeShareAccessFor(
+  ctx: Context,
+  memory: Parameters<typeof granteeShareAccess>[2],
+  opts?: Parameters<typeof granteeShareAccess>[3],
+): Promise<boolean> {
+  if (!ctx.userId || shareArmRefusedTo(ctx)) return false;
+  return granteeShareAccess(ctx.db, ctx.userId, memory, opts);
+}
+
+/**
  * The caller's OWN user principal, with every App-derived reach stripped
  * (#1349).
  *
@@ -708,6 +724,11 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 
 /** Per-list read snapshots; never shared with mutations or another request. */
 export type MemoryRecordReadBatch = {
+  /**
+   * #1880 (S4): the memories of THIS list a worker session's credential keeps for `record`, asked once for the list by
+   * `filterReadableMemoryRecords` (one rule call, not one per row). Unset: the point gate asks the rule itself.
+   */
+  credentialKept?: ReadonlySet<string>;
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
   personalAppKeyIds?: Promise<readonly string[]>;
@@ -730,6 +751,8 @@ export async function filterReadableMemoryRecords<T extends Parameters<typeof ca
   rows: T[],
 ): Promise<T[]> {
   const batch: MemoryRecordReadBatch = {};
+  // #1880 (S4): a worker session's credential is narrowed once for the whole list (Bridget, blind delta P2 4).
+  if (credentialNarrows(ctx)) batch.credentialKept = new Set(await keepCredentialReach(ctx.db, ctx, rows.map((row) => row.id), 'record'));
   const readable = await Promise.all(rows.map(row => canReadMemoryRecord(ctx, row, batch)));
   return rows.filter((_, index) => readable[index]);
 }
@@ -825,6 +848,9 @@ export async function canReadMemoryRecord(
   memory: MemoryRecordGateRow,
   batch?: MemoryRecordReadBatch,
 ): Promise<boolean> {
+  // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record; a list
+  // asked the rule once for all its rows (`batch.credentialKept`).
+  if (batch?.credentialKept ? !batch.credentialKept.has(memory.id) : !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
@@ -843,7 +869,7 @@ export async function canReadMemoryRecord(
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     // hadron-internal#149: a context refused the share arm reads no shared record, as it lists none (getAccessibleMemoryIds).
-    if (ctx.userId && !shareArmRefusedTo(ctx) && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
+    if (await granteeShareAccessFor(ctx, memory)) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
     // a userless run and all other callers still receive no access here.
     return false;
@@ -1212,6 +1238,9 @@ export async function requireMemoryManageAccess(
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
+  // #1880 (S4): for a worker session's credential, managing a memory is judged as writing it (its reach); a READER-level
+  // ask (seeing who may read it) as reading it.
+  if (!(await credentialKeeps(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
@@ -1446,9 +1475,9 @@ export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 // ── Memory access control ──────────────────────────────────────────────
 
-// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate;
-// re-exported here so its GraphQL callers keep this import path.
-export { granteeShareAccess };
+// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate.
+// It is NOT re-exported here (hadron-internal#150): a GraphQL door asks `granteeShareAccessFor` above, which carries the
+// refusal, and `shareArmGuard150.test.ts` fails on any other non-MCP call of the raw predicate.
 
 /**
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
@@ -1835,7 +1864,8 @@ async function accessibleMemoryIdsWithin(
       const readable = await filterReadableMemoryIds(ctx.db, ctx, privateCandidates.map(m => m.id));
       for (const m of privateCandidates) if (!readable.has(m.id)) accessibleIds.delete(m.id);
     }
-    return [...accessibleIds];
+    // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it.
+    return keepCredentialReach(ctx.db, ctx, [...accessibleIds], 'read');
   }
 
   // Unauthenticated — public memories only. #653: exclude app-scoped rows — an
@@ -1948,6 +1978,9 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
  * userless runs is judged against, and no other caller passes it.
  */
 export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, destination?: WriteDestination): Promise<void> {
+  // #1880 (S4): a worker session's credential writes only within its reach, whichever arm below would admit the holder
+  // (the install memory's own audience returns early, before the row write gate is asked).
+  if (!(await credentialKeeps(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
   // App-keyed callers: delegate to the class-aware MCP gate. The ADMIN/OWNER
   // shortcut applies only to non-strict org memories. A platform-admin USER
   // with an active App still cannot write another user's personal/private
@@ -2024,7 +2057,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
     // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
-    if (!shareArmRefusedTo(ctx) && await granteeShareAccess(ctx.db, ctx.userId, memory, { requireWrite: true })) return;
+    if (await granteeShareAccessFor(ctx, memory, { requireWrite: true })) return;
     throw memoryWriteForbidden();
   }
 
