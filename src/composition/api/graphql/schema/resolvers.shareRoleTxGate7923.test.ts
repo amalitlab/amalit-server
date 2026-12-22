@@ -14,11 +14,11 @@
  * `authorizationDenied`) refuses a soft-deleted memory on its own. It pins the answer a client sees (FORBIDDEN, row unchanged), not the callback.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { db } from '../../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { generateId } from '../../../../../shared/lib/id.js';
-import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { db } from '../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../shared/test/helpers.js';
+import { generateId } from '../../../../shared/lib/id.js';
+import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { resolvers, type Context } from './resolvers.js';
 
 const M = resolvers.Mutation as {
   updateMemoryShareRole: (_: unknown, args: { memoryRef: string; granteeRef: string; role?: string | null; endsAt?: Date | null }, ctx: Context) => Promise<unknown>;
