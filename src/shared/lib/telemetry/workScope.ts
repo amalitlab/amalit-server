@@ -54,6 +54,8 @@ export interface WorkScope {
   dbRows: number;
   /** #7099 (3b): the operations run directly in this scope that may become spans; null until the first (spans.ts). */
   dbSpans: DbSpanRecord[] | null;
+  /** #7490: on a root scope, how many records its whole tree holds in `dbSpans`; the total is bounded (spans.ts). */
+  dbSpansHeld: number;
   readonly children: WorkScope[];
 }
 
@@ -62,7 +64,7 @@ const storage = new AsyncLocalStorage<WorkScope>();
 function newScope(surface: WorkSurface, parent: WorkScope | null): WorkScope {
   return {
     surface, parent, startedAt: performance.now(), durationMs: null, name: null, operationType: null, callerKind: null,
-    session: null, outcome: null, dbOps: 0, dbMs: 0, dbRows: 0, dbSpans: null, children: [],
+    session: null, outcome: null, dbOps: 0, dbMs: 0, dbRows: 0, dbSpans: null, dbSpansHeld: 0, children: [],
   };
 }
 
