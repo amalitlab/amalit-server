@@ -834,6 +834,9 @@ function columnAfter(s: string, col = 0): number {
 /** A container a line sits in: a block quote, or a list item whose content starts `width` columns further in. */
 type Container = { quote: true } | { quote: false; width: number };
 
+/** How many block quotes a line's containers open or continue: the depth a line is judged at. */
+const quoteDepth = (list: readonly Container[]): number => list.filter((c) => c.quote).length;
+
 /** The containers a line's own markers open or continue, outermost first, and the index in `line` where its content starts. */
 function containersOf(line: string): { list: Container[]; at: number } {
   const list: Container[] = [];
@@ -916,8 +919,8 @@ const LIST_CLOSING_LINE_MAIN = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|`{3,}|~{3,}|(?:[-*
 /** #5265 — marked's line: any HTML tag or comment closes the item, but no instruction, CDATA or declaration. The mixed `-*-` line is left as main
  * reads it here: CommonMark's line decides those bodies (one escape serves both models). */
 const LIST_CLOSING_LINE_MARKED = /^ {0,3}(?:#{1,6}(?:[ \t]|$)|>|`{3,}|~{3,}|(?:[-*_][ \t]*){3,}$|<(?:[a-z].*>|!--))/i;
-/** What a line of the text was, for the rules that depend on whether a paragraph is open. */
-type LineKind = 'blank' | 'code' | 'nonpara' | 'marker' | 'other';
+/** What a line of the text was, for the rules that depend on whether a paragraph is open. 'fence' is a fence line (an opener, a body line or a closer): no paragraph is open after it, as after 'nonpara'. */
+type LineKind = 'blank' | 'code' | 'nonpara' | 'fence' | 'marker' | 'other';
 
 /**
  * #5211 — the Markdown reader a scan models. They differ on three shapes, and the pass escapes what either needs (escapeUnterminatedHtml):
@@ -1104,8 +1107,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     if (prevBefore !== 'other') return false;
     if (lineContainers.some((c) => !c.quote)) return false;
     const before = lineFrom === 0 ? '' : text.slice(text.lastIndexOf('\n', lineFrom - 2) + 1, lineFrom - 1);
-    const depth = (l: readonly Container[]): number => l.filter((c) => c.quote).length;
-    return depth(lineContainers) <= depth(containersOf(before).list);
+    return quoteDepth(lineContainers) <= quoteDepth(containersOf(before).list);
   };
   // A tag runs to the next blank line only where it opens an HTML block (a type 6 name, or a type 1 start tag); anywhere else it is inline
   // HTML, which no block boundary lets through, even at the head of a line.
@@ -1298,8 +1300,8 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
       if (!wasOpen && step.open !== null) fenceContainers = here.list;
       fence = step.open;
-      // #7260 — a fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth.
-      if (step.fenceLine || wasOpen) { prev = 'nonpara'; lrd = 0; inDefinition = false; prevDepth = here.list.filter((c) => c.quote).length; i = end + 1; continue; }
+      // A fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth (#7260), in either model.
+      if (step.fenceLine || wasOpen) { prev = 'fence'; lrd = 0; inDefinition = false; prevDepth = quoteDepth(here.list); i = end + 1; continue; }
       // An indented code block: a line of four spaces or a tab, after a blank line, the start of the text or another such line.
       const quotes = line.slice(0, line.length - inner.length);
       const from = columnAfter(quotes);
@@ -1314,7 +1316,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       inDefinition = false;
       // #5211 — a list item: a line indented to its content continues it, and is code only four columns past that.
       // Columns are counted inside the line's quotes, and a list belongs to the quote depth it opened at.
-      const depth = here.list.filter((c) => c.quote).length;
+      const depth = quoteDepth(here.list);
       const lineCols = columnAfter((/^[ \t]*/.exec(inner) as RegExpExecArray)[0], from) - from;
       const listedHere = here.list.some((c) => !c.quote);
       if (listedHere) { listCol = columnAfter(line.slice(0, here.at)) - from; listDepth = depth; }
@@ -1325,15 +1327,17 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(inner))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
-      // #6424 — markdown-it keeps a quote going through a line with a `>` after four or more columns of indent when the quote line before it
-      // was empty (`>` then `    > <style>`): its content is a quote line to it, and a raw-text start in it is live. CommonMark and marked read the
-      // line as indented code. The walk follows CommonMark, so such a line is read as the quote line markdown-it sees: no code, and the start is
-      // judged as inline HTML (escaped when unterminated). #7260 — the same after any quote line that is no paragraph (a heading, a thematic break, a fence
-      // line, an HTML block, indented code): markdown-it reads the line as a quote line there too. After a paragraph line the line is no code to any reader.
+      // markdown-it reads a line of four or more columns of indent that holds a `>` as a quote line, not as indented code, when the line before it
+      // was a quote line that is no paragraph (an empty one, a heading, a thematic break, a fence line, an HTML block, indented code); a raw-text
+      // start in it is live to markdown-it. CommonMark and marked read it as code. The walk follows CommonMark, so it reads such a line as
+      // markdown-it does: no code, and the start is judged as inline HTML (#6424, #7260).
       const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
-      if (codeIndent >= 4 && inner.trim() !== '' && ((prev !== 'other' && prev !== 'marker') || opensQuote) && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt) { prev = 'code'; lrd = 0; i = end + 1; continue; }
+      // An indented code block starts after a line that leaves no paragraph open (or at a deeper quote), never right after a definition.
+      const afterNoParagraph = (prev !== 'other' && prev !== 'marker') || opensQuote;
+      const indentedCode = codeIndent >= 4 && inner.trim() !== '' && afterNoParagraph && !afterDefinition && !(fenceCut && model === 'marked') && !quoteLineToMarkdownIt;
+      if (indentedCode) { prev = 'code'; lrd = 0; i = end + 1; continue; }
       if (lrd === 3) {
         // Inside a title that opened on an earlier line: still the definition, until the line that closes it (or a blank line, which ends the attempt).
         if (inner.trim() === '') { prev = prev === 'code' ? 'code' : 'blank'; lrd = 0; } else { prev = 'nonpara'; inDefinition = true; lrd = hasCloser(inner, titleCloser) ? 0 : 3; }
