@@ -406,7 +406,7 @@ export function recordInputs(result, receipt, signature) {
       !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
       result.baseMain !== receipt.baseMain ||
       result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
-      !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
+      receipt.diagnostic === true || receipt.historical === true || !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
       !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
     throw new DataError('invalid test result or push receipt');
   const key = (p) => `${p.number}:${p.head}`;
