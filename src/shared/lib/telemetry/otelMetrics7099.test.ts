@@ -191,8 +191,13 @@ describe('#7099 3c process metrics', () => {
 describe('#7099 3c nothing global', () => {
   it('the meter provider is private: the global API provider is not ours and records nothing into our reader', async () => {
     quietLog();
+    // The API sets a global provider once per process, so start from none: what holds after telemetry starts is ours to judge.
+    metricsApi.disable();
+    undo.push(() => metricsApi.disable());
+    const noop = metricsApi.getMeterProvider();
     const t = telemetryAt(1);
     expect(metricsApi.getMeterProvider()).not.toBe(t.metrics.provider);
+    expect(metricsApi.getMeterProvider()).toBe(noop);
     metricsApi.getMeter('mk7099lib').createCounter('mk7099.counter').add(1);
     request('query findNodes');
     const all = await collected(t.reader);
