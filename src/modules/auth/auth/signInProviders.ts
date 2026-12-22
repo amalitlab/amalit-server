@@ -1,7 +1,7 @@
 /**
  * #7190 — the ONE definition of "this sign-in provider is configured", read by every surface that depends on it:
  *
- * - the `/auth/<provider>` start routes (`src/composition/server.ts`), which answer 503 for a provider that is not;
+ * - the `/auth/<provider>` start routes (`../api/providerSignInRoutes.ts`), which answer 503 for a provider that is not;
  * - the fresh-sign-in ceremony legs (`freshSignInRoutes.ts`), which refuse it;
  * - the OAuth sign-in prompt (`oauth.ts`, #2844), which offers only configured providers;
  * - the OAuth authorization flow's default provider (`oauth.ts`, #7191), {@link defaultLoginProvider};

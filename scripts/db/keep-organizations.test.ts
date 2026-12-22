@@ -119,6 +119,29 @@ async function cutDown(input = INPUT) {
   return apply(url, input, p.hash, SAFE);
 }
 
+/**
+ * Whether the server knows `transaction_timeout` (PostgreSQL 17 and later). Throws on anything that is not a version number, so a
+ * query that returns no `v` cannot read as "old server" or "new server" by accident (#7984: it read as neither and ran on pg16).
+ */
+function hasTransactionTimeout(versionNum: unknown): boolean {
+  const n = Number(versionNum);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`not a server_version_num: ${String(versionNum)}`);
+  return n >= 170000;
+}
+
+describe('the PostgreSQL 17 guard of this file (#7984)', () => {
+  it('skips on 16, runs on 17 and later, and refuses what is not a version', () => {
+    expect(hasTransactionTimeout('160011')).toBe(false);
+    expect(hasTransactionTimeout('160000')).toBe(false);
+    expect(hasTransactionTimeout('170000')).toBe(true);
+    expect(hasTransactionTimeout('170012')).toBe(true);
+    expect(() => hasTransactionTimeout(undefined)).toThrow('not a server_version_num');
+  });
+  it('reads the live server version as a number through the helper that maps `v`', async () => {
+    expect((await column(`SELECT current_setting('server_version_num') AS v`))[0]).toMatch(/^\d{6}$/);
+  });
+});
+
 describe('keep-organizations: the wipe', () => {
   it('plan writes nothing and names the lost links and the keys that also open the source', async () => {
     const before = await fingerprint();
@@ -649,7 +672,7 @@ describe('keep-organizations: the guards', () => {
   });
   // #7930 item 1: PostgreSQL 17 added transaction_timeout, which statement_timeout = 0 does not lift.
   it('is not stopped by a transaction time limit on the database either (PostgreSQL 17 and later)', async () => {
-    if (Number((await column('SHOW server_version_num'))[0]) < 170000) return;
+    if (!hasTransactionTimeout((await column(`SELECT current_setting('server_version_num') AS v`))[0])) return;
     await sql(url, `CREATE FUNCTION slow() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN true; END $$;
       ALTER TABLE memory_node_totals ADD CONSTRAINT slow CHECK (memory_id <> 'k-client' OR slow()) NOT VALID; ALTER DATABASE ${NAME} SET transaction_timeout = '1s'`);
     await cutDown();
