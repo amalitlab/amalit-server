@@ -56,6 +56,7 @@ const DECISIONS: Record<string, Decision> = {
     queue: false,
     why: 'NOT in the queue yet: its base logic is event-specific. On a non-pull_request event it compares with HEAD^ and looks up the MERGED PR\'s labels by commit SHA to learn whether baseline growth was approved; a queue commit has no associated PR, so a growth the change manager approved by label would fail in the queue. It needs a merge_group branch of its own (the queue\'s base_sha, and a label source), not a one-line trigger.',
   },
+  'core-level-tests.yml': { queue: false, why: 'NOT in the queue (#6897): advisory, pull_request only; it runs auth, core and shared at AMALIT_TEST_FILLERS=core and prints the counts of failing tests and test files, always exiting 0 on a test failure. A queue run adds nothing a PR-head run does not show.' },
   'graphql-breaking-report.yml': { queue: false, why: 'PR-only advisory summary; a merge-group has no PR to report to' },
   'graphql-sdl-parse.yml': {
     queue: false,
@@ -117,10 +118,12 @@ describe('merge queue workflow contract (#4819)', () => {
   // passing, a matrix renames the context to `name (1)`, and an expression in `name:` changes the string. A job whose
   // `needs:` dependency is skipped is skipped too, so a required job with needs must be a guarded aggregator
   // (`if: always()` plus a check of every needed result).
-  // ONE exception (#5765): the Unit Tests aggregator is skipped on a DRAFT pull request, with the jobs it reads. Only
-  // this exact string, only for that file. It is true on merge_group by its first term (the event name is not pull_request).
+  // TWO exceptions (#5765, #7859): the Unit Tests aggregator and the `tsc` job are skipped on a DRAFT pull request. Only
+  // these exact strings, only for those files. It is true on merge_group by its first term (the event name is not pull_request).
   const ADMITTED_IF: Record<string, string> = {
     'test.yml': "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true)",
+    // #7859: the type check is skipped on a DRAFT pull request too (the first term is already true on merge_group and on a push).
+    'tsc.yml': "github.event_name != 'pull_request' || github.event.pull_request.draft != true",
   };
   const EVENT_CONTEXT = /github\.event_name|github\.event\.|github\.base_ref|github\.head_ref|github\.ref\b/;
   type Job = { if?: unknown; name?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: Array<Record<string, unknown>> };
