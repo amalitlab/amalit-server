@@ -168,29 +168,64 @@ describe('the sweep has its OWN loop (#1120 review)', () => {
   });
 });
 
+/** `source` without its comments. A `//` that follows a `:` is left alone, so a URL in a string is not cut. */
+function withoutComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(?<!:)\/\/[^\n]*/g, '');
+}
+
+/** The index of the `}` that closes the `{` at `open` (or the end of the text when it never closes). */
+function closingBrace(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === '{') depth += 1;
+    else if (text[i] === '}' && (depth -= 1) === 0) return i;
+  }
+  return text.length - 1;
+}
+
 /**
- * #7558 / #7618: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
+ * `body` with every nested function blanked: a `function` expression and an arrow, with a block or an expression body. An
+ * `await` inside one belongs to that function, not to the loop, so it must not count as the loop's own (#7718 F1).
+ */
+function withoutNestedFunctions(body: string): string {
+  let out = body;
+  const fn = /\bfunction\b[^{]*|=>\s*/g;
+  for (;;) {
+    fn.lastIndex = 0;
+    const found = fn.exec(out);
+    if (!found) return out;
+    const at = found.index + found[0].length;
+    let end: number;
+    if (out[at] === '{') end = closingBrace(out, at) + 1;
+    else {
+      // An expression body runs to the `;` or the unmatched `)` that ends it.
+      let depth = 0;
+      end = out.length;
+      for (let i = at; i < out.length; i += 1) {
+        if (out[i] === '(') depth += 1;
+        else if (out[i] === ')' && (depth -= 1) < 0) { end = i; break; }
+        else if (out[i] === ';' && depth === 0) { end = i; break; }
+      }
+    }
+    out = `${out.slice(0, found.index)} ${out.slice(end)}`;
+  }
+}
+
+/**
+ * #7558 / #7618 / #7718: true when `server.ts` starts each of core's jobs with an awaited `job.start()` inside the loop over
  * `moduleManifests.core.jobs`: the jobs after that loop start only once the embedding-obligation check has finished.
  * The loop is found by its header, not by the first mention of the jobs (#7618 F4), and the `await` must be on the
- * `job.start()` call itself, not on some other start near it (F1). The body is read loosely: a reformat that keeps the
- * await passes, a loop that is gone or has lost its await does not.
+ * `job.start()` call itself, not on some other start near it (F1). Comments are dropped first, and an `await` inside a nested
+ * function does not count (#7718 F1: a detached `void (async () => { await job.start(); })()` does not hold up the next jobs).
+ * The body is read loosely: a reformat that keeps the await passes, a loop that is gone or has lost its await does not.
  */
-function loopAwaitsEachStart(server: string): boolean {
+function loopAwaitsEachStart(source: string): boolean {
+  const server = withoutComments(source);
   const header = /for\s*\(\s*const\s+job\s+of\s+moduleManifests\.core\.jobs\s*\)\s*/.exec(server);
   if (!header) return false;
   const rest = server.slice(header.index + header[0].length);
-  let body = '';
-  if (rest.startsWith('{')) {
-    let depth = 0;
-    for (let i = 0; i < rest.length; i += 1) {
-      if (rest[i] === '{') depth += 1;
-      else if (rest[i] === '}' && (depth -= 1) === 0) {
-        body = rest.slice(0, i + 1);
-        break;
-      }
-    }
-  } else body = rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
-  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(body);
+  const body = rest.startsWith('{') ? rest.slice(0, closingBrace(rest, 0) + 1) : rest.slice(0, Math.max(rest.indexOf(';') + 1, 0));
+  return /\bdisabledReason\(\)[\s\S]*?\bawait\s+job\.start\(\)/.test(withoutNestedFunctions(body));
 }
 
 describe('the sweep is actually WIRED, and not behind the reaper switch', () => {
@@ -225,41 +260,56 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
     expect(loopAwaitsEachStart(server)).toBe(true);
   });
 
-  // #7618: the `await` pin read against a source with the loop's `await` dropped (a neighbouring awaited start left in
-  // the window), and with an earlier mention of the jobs. Both must be refused by `loopAwaitsEachStart`.
-  describe('the await pin on the loop over core\'s jobs (#7618)', () => {
+  // #7618, #7718: the `await` pin read against small synthetic sources, so a reformat of `server.ts` cannot turn a case red.
+  // Refused: a loop that drops its await (even with an awaited start of something else after it), and a loop whose only
+  // `await job.start()` is in a comment or inside a detached function. Accepted: the real bootstrap, an earlier mention of
+  // the jobs with the loop's await kept, and a reformatted loop that keeps its await.
+  describe('the await pin on the loop over core\'s jobs (#7618, #7718)', () => {
     const real = async () => (await import('node:fs')).readFileSync(new URL('../../../composition/server.ts', import.meta.url), 'utf8');
-    // The loop's header is part of each fixture: another module's jobs start in a loop with the same body (#6899), and
-    // a fixture that changes that one instead proves nothing. `swap` therefore refuses a text that is not unique.
-    const HEADER = 'for (const job of moduleManifests.core.jobs) {\n    ';
-    const LOOP = `${HEADER}if (job.disabledReason() === null) await job.start();`;
-    const DROPPED = `${HEADER}if (job.disabledReason() === null) job.start();`;
-    const swap = (source: string, from: string, to: string) => {
-      expect(source.split(from).length - 1, `the fixture must apply exactly once: ${from}`).toBe(1);
-      return source.replace(from, to);
-    };
+    const HEADER = 'for (const job of moduleManifests.core.jobs)';
+    /** A stand-in for `server.ts`: the loop over core's jobs with the given body, then a start of something else. */
+    const loopWith = (body: string, before = '') => `${before}${HEADER} {\n  ${body}\n}\nawait somethingElse.start();\n`;
+    const AWAITED = 'if (job.disabledReason() === null) await job.start();';
+    const BARE = 'if (job.disabledReason() === null) job.start();';
 
     it('the real bootstrap passes', async () => {
       expect(loopAwaitsEachStart(await real())).toBe(true);
     });
 
-    it('a loop that drops its await is refused, even with an awaited start of something else next to it', async () => {
-      const dropped = swap(await real(), LOOP, DROPPED);
-      expect(loopAwaitsEachStart(dropped)).toBe(false);
-      const neighbour = swap(dropped, `${DROPPED}\n  }\n`, `${DROPPED}\n  }\n  await somethingElse.start();\n`);
-      expect(loopAwaitsEachStart(neighbour)).toBe(false);
+    it('the real bootstrap with core\'s loop dropping its await is refused (the header keeps the edit off another module\'s loop, #6899)', async () => {
+      const source = await real();
+      const from = `${HEADER} {\n    ${AWAITED}`;
+      expect(source.split(from).length - 1, `the fixture must apply exactly once: ${from}`).toBe(1);
+      expect(loopAwaitsEachStart(source.replace(from, `${HEADER} {\n    ${BARE}`))).toBe(false);
     });
 
-    it('an earlier mention of the jobs does not move the window off the loop', async () => {
-      const early = `// moduleManifests.core.jobs are started below.\n${'// filler\n'.repeat(40)}${await real()}`;
-      expect(loopAwaitsEachStart(early)).toBe(true);
-      const earlyDropped = swap(early, LOOP, DROPPED);
-      expect(loopAwaitsEachStart(earlyDropped)).toBe(false);
+    it('a loop that awaits each start passes', () => {
+      expect(loopAwaitsEachStart(loopWith(AWAITED))).toBe(true);
     });
 
-    it('a reformatted loop that still awaits the start passes', async () => {
-      const braces = swap(await real(), LOOP, `${HEADER}if (job.disabledReason() === null) {\n      await job.start();\n    }`);
-      expect(loopAwaitsEachStart(braces)).toBe(true);
+    it('a loop that drops its await is refused, even with an awaited start of something else after it', () => {
+      expect(loopAwaitsEachStart(loopWith(BARE))).toBe(false);
+    });
+
+    it('an earlier mention of the jobs does not move the window off the loop', () => {
+      const before = `// moduleManifests.core.jobs are started below.\n${'// filler\n'.repeat(40)}`;
+      expect(loopAwaitsEachStart(loopWith(AWAITED, before))).toBe(true);
+      expect(loopAwaitsEachStart(loopWith(BARE, before))).toBe(false);
+    });
+
+    it('a reformatted loop that still awaits the start passes', () => {
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) {\n    await job.start();\n  }'))).toBe(true);
+    });
+
+    it('an await that is only in a comment is refused (#7718 F1)', () => {
+      expect(loopAwaitsEachStart(loopWith(`${BARE} // await job.start();`))).toBe(false);
+      expect(loopAwaitsEachStart(loopWith(`${BARE}\n  /* if (job.disabledReason() === null) await job.start(); */`))).toBe(false);
+    });
+
+    it('an await inside a detached function is refused (#7718 F1)', () => {
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async () => { await job.start(); })();'))).toBe(false);
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async () => await job.start())();'))).toBe(false);
+      expect(loopAwaitsEachStart(loopWith('if (job.disabledReason() === null) void (async function () { await job.start(); })();'))).toBe(false);
     });
   });
 
