@@ -29,8 +29,8 @@ deploy lock-free:
   conflicting lock on the table.
 - The split only shortens the lock when the two statements are committed separately. In one transaction the strong lock
   from the first statement is held until the end of the transaction, through the validation scan, and nothing is gained.
-- Until `VALIDATE CONSTRAINT` succeeds, the constraint does not vouch for the old rows. Anything that relies on the
-  invariant (a planner shortcut, a reader that assumes the shape) must not rely on it yet.
+- Until `VALIDATE CONSTRAINT` succeeds, the constraint does not vouch for the old rows. Code that assumes the
+  invariant holds for every row must not assume it yet.
 - Validation can still fail on old rows. The data check below is the same work in either form.
 
 ## The #5870 migration, as a historical example
@@ -52,7 +52,8 @@ is a property of the runner and of the file, and was not checked for this note.
 
 What was not measured, and so is not claimed: the size of `relaunch_stuck_episodes` in any environment, how long the lock
 was held, whether anything was blocked, or what happened in production. The table is a ledger of episodes a host reports
-when it cannot bring a worker back, written rarely; that is a reason to expect a short lock, not a measurement of one.
+when it cannot bring a worker back, a small table by its purpose (the migration's own comments describe one open episode per worker); that is a reason to
+expect a short lock, not a measurement of one.
 
 The applied migration is not edited. Its notes explain the data refusal; this note is where the lock and scan are
 explained.
