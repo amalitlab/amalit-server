@@ -68,7 +68,9 @@ async function labelOf(caller: User, memoryId: string): Promise<Label> {
   const urn = await urnOf(memoryId);
   const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
   if (!line) return 'absent';
-  return line.endsWith('(read-write)') ? 'read-write' : line.endsWith('(read-only)') ? 'read-only' : 'absent';
+  if (line.endsWith('(read-write)')) return 'read-write';
+  if (line.endsWith('(read-only)')) return 'read-only';
+  throw new Error(`a listed line with no access label: ${line}`);
 }
 
 describe('#6936 hadron_list_memories: every label says what a write would do, for every caller', () => {
@@ -109,9 +111,9 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     const urn = await urnOf(agentR.systemMemoryId);
     const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
     expect(await canWriteToMemory(db, key, agentR.systemMemoryId)).toBe(false);
-    // Exact, not soft: listed read-only when the read gate admits the key, absent when it does not; never read-write.
+    // Exact: listed read-only when the read gate admits the key, absent when it does not; never read-write.
     const readable = await canReadMemory(db, key, agentR.systemMemoryId);
-    expect(line?.endsWith('(read-only)') ?? 'absent', `an App key's line for R's system memory: ${line}`).toBe(readable ? true : 'absent');
+    expect(line === undefined ? 'absent' : line.endsWith('(read-only)') ? 'read-only' : 'other', `an App key's line: ${line}`).toBe(readable ? 'read-only' : 'absent');
   });
 
   it('the write-gate batch costs the same number of statements for 2 and for 32 ordinary rows (the batch alone, called without the listing\'s access map)', async () => {

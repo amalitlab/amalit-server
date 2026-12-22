@@ -104,27 +104,19 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         select: { id: true, urn: true, name: true, data: true, schema: true, class: true },
       });
 
-      // #339, #6936: the displayed level MUST equal what mutating ops enforce. getMemoryAccess, which `levels` is built
-      // from, tops out at READ_ONLY for an org-readable row and never encodes what the write gate grants: a platform
-      // ADMIN/OWNER's bypass, and equally the manager of an Agent (an organization ADMIN or OWNER) over its system
-      // memory (cor:dmo:050:13). So every non-personal row still below READ_WRITE is asked of the write gate itself,
-      // for every caller, on the caller's own auth context: a hand-copied role check here would label a row
-      // read-write while every write into it is refused (the bypass does not reach an Agent's definition, #6715),
-      // or read-only while the manager's write succeeds. (cor:dmo:050:13: managing an Agent covers editing its system
-      // memory, for an organization's ADMINs as for its OWNERs.)
+      // #339, #6936: the displayed level MUST equal what mutating ops enforce (cor:dmo:050:13: managing an Agent covers
+      // editing its system memory, for an organization's ADMINs as for its OWNERs). getMemoryAccess, which `levels` is
+      // built from, tops out at READ_ONLY for an org-readable row and never encodes the write gate's own grants (a
+      // platform ADMIN/OWNER's bypass, an Agent's manager), nor its refusals (an Agent's definition, #6715). So every
+      // non-personal row is asked of the write gate itself, for every caller on the caller's own auth context, and the
+      // label is set from its answer in both directions. One batch: filterWritableMemoryIds loads the rows and the Agent
+      // definitions once and reuses this access map, so an ordinary row costs no query of its own.
       // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
-      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
-      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
-      // Read below, by the vector-index lines (a platform ADMIN/OWNER's non-personal rows are asked of the field's own
-      // manage gate even when the write gate refused them); the label itself no longer depends on it.
-      const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
-      const asked = memories.filter((m) =>
-        levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
-      // The label is only ever raised: a row `levels` already holds as READ_WRITE comes from getMemoryAccess, the same
-      // predicates canWriteToMemory is built on, and listMemoriesWriteLabel6936.test.ts pins every caller kind's label
-      // against the write gate, so there is no downward drift to correct.
+      const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER'); // the vector-index lines below
+      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private');
       if (asked.length > 0) {
-        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
+        const writable = await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap });
+        for (const m of asked) levels.set(m.id, writable.has(m.id) ? 'READ_WRITE' : 'READ_ONLY');
       }
 
       // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
