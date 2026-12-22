@@ -39,11 +39,14 @@ const EXECUTED = new RegExp(`(?:[(,[=:?]|\\|\\||\\breturn\\b)\\s*['"\`]${OLD}['"
 const TEXT = new RegExp(`(?<![/\\w\\[.-])${OLD}(?=\\s+(?:${COMMANDS})\\b)|\`${OLD}\`|(?<![/\\w\\[.-])${OLD} CLI`);
 
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf8').split('\n');
+/** The 1-based numbers of the lines of `text` that run or quote the old binary name. */
+const hitLines = (text: string): number[] => text.split('\n').flatMap((line, i) => (EXECUTED.test(line) || TEXT.test(line) ? [i + 1] : []));
 
 describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   it('no file under scripts/ has an executed or quoted old binary name, apart from the allowed lines', () => {
     const problems = SCRIPTS.flatMap((file) => {
-      const hits = read(file).flatMap((line, i) => (EXECUTED.test(line) || TEXT.test(line) ? [`${file}:${i + 1}: ${line.trim().slice(0, 90)}`] : []));
+      const lines = read(file);
+      const hits = hitLines(lines.join('\n')).map((n) => `${file}:${n}: ${lines[n - 1].trim().slice(0, 90)}`);
       const allowed = ALLOWED[file]?.lines ?? 0;
       return hits.length === allowed ? [] : [`${file}: ${hits.length} lines, allowed ${allowed}`, ...hits];
     });
@@ -84,6 +87,13 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
       expect(EXECUTED.test(s), s).toBe(true);
     }
     for (const s of [`${OLD} team task mine`, `${OLD} --server http://x auth whoami`, `the \`${OLD}\` CLI`, `${OLD} api reply`]) expect(TEXT.test(s), s).toBe(true);
+  });
+
+  it('the scan finds a call whose binary name stands on a line of its own (#7844 F4)', () => {
+    expect(hitLines(`run(\n  '${OLD}',\n  ['team', 'task', 'mine'],\n)`)).toEqual([2]);
+    expect(hitLines(`execFileSync(\n  "${OLD}", args)`)).toEqual([2]);
+    expect(hitLines(`const cli =\n  '${OLD}';`)).toEqual([2]);
+    expect(hitLines(`a sentence that ends\n  '${OLD}' in quotes`)).toEqual([]); // no opener in front of it: a quoted name alone is not a call
   });
 
   it('the guard leaves what must stay (negative controls)', () => {
