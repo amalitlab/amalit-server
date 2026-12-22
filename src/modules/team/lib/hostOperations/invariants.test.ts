@@ -128,11 +128,16 @@ describe('the invariants file', () => {
     // #6402: the reason list widened again (draft_held); 20261221060000 carries the current block, and every older
     // copy is compared with the block as it was before.
     const widened = source.slice(source.indexOf(block));
-    const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Mirrors migration 20261221060000_worker_terminal_draft_held.\n';
-    expect(widened.includes(L6402) && widened.includes(", 'draft_held'")).toBe(true);
+    const L6402 = '-- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).\n-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.\n';
+    expect(widened).toContain(L6402);
+    expect(widened).toContain(", 'draft_held'");
     const draftHeld = readFileSync(new URL('../../../../../prisma/migrations/20261221060000_worker_terminal_draft_held/migration.sql', import.meta.url), 'utf8');
     expect(draftHeld.endsWith(`\n${widened}`)).toBe(true);
-    const current = widened.replace(L6402, '').replace(", 'draft_held'", '');
+    // #7647: the rollback note gives the statement that clears draft_held, and says the widened CHECK stays.
+    expect(draftHeld).toContain("UPDATE workers SET terminal = NULL WHERE terminal ->> 'reason' = 'draft_held';");
+    expect(draftHeld).toContain('There is no down migration: the widened CHECK stays');
+    // Every draft_held in the block goes, not only the first.
+    const current = widened.replace(L6402, '').split(", 'draft_held'").join('');
     const L4259 = "-- #4259 — the failure set gains SETUP_FAILED and VERIFY_FAILED.\n";
     expect(current.includes(L4259) && current.includes(", 'SETUP_FAILED', 'VERIFY_FAILED'")).toBe(true);
     const L4558 = '-- #4558 (hadron-cli#2677) — the reason set gains no_screen (Orca gives no rendered screen for the\n-- terminal) and multiple_terminals (more than one agent terminal bound to the worker). Both ride locked, as\n-- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not\n-- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.\n';
