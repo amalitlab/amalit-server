@@ -16,7 +16,7 @@ export class MissingInstalledModulesError extends Error {
       + 'The server does not start, and nothing was changed. Start a server that has every recorded module (table installed_modules); '
       + 'after a rollback, that is the build you rolled back from. '
       + 'Only when a module is removed for good, with its data, delete its row: '
-      + `DELETE FROM installed_modules WHERE name IN (${missing.map((name) => `'${name}'`).join(', ')}); the row is what protects that data.`,
+      + `DELETE FROM installed_modules WHERE name IN (${missing.map((name) => `'${name.replaceAll("'", "''")}'`).join(', ')}); the row is what protects that data.`,
     );
     this.name = 'MissingInstalledModulesError';
   }

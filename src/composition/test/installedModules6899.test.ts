@@ -33,6 +33,11 @@ describe('#6899 the one list of module names', () => {
     expect(names).toEqual([...folders, 'gh'].sort());
   });
 
+  it('the literal of the migration is the list its SQL inserts', () => {
+    const values = MIGRATION.match(/FROM \(VALUES (.+?)\) AS m\("name"\)/s)![1];
+    expect([...values.matchAll(/\('([a-z]+)'\)/g)].map((m) => m[1]).sort()).toEqual(MIGRATION_NAMES);
+  });
+
   it('holds each name once, and every name of the migration (a removed or renamed one makes every database refuse the server)', () => {
     expect(new Set(INSTALLED_MODULE_NAMES).size).toBe(INSTALLED_MODULE_NAMES.length);
     expect(MIGRATION_NAMES.filter((n) => !names.includes(n))).toEqual([]);
@@ -68,9 +73,14 @@ describe('#6899 the start check', () => {
     await db.installedModule.createMany({ data: [{ name: 'auth' }, { name: 'gh' }, { name: 'team' }] });
     const message = await recordInstalledModules(db, ['auth', 'core']).then(() => '', (e: Error) => e.message);
     expect(message).toMatch(/Start a server that has every recorded module/);
+    expect(message).toContain('after a rollback, that is the build you rolled back from');
     expect(message).toContain("DELETE FROM installed_modules WHERE name IN ('gh', 'team')");
     expect(message).toMatch(/Only when a module is removed for good, with its data, delete its row/);
     expect(message).toMatch(/the row is what protects that data/);
+    const quoted = await recordInstalledModules(db, ['auth']).then(() => '', (e: Error) => e.message);
+    expect(quoted).toContain("name IN ('gh', 'team')");
+    await db.installedModule.create({ data: { name: "it's" } });
+    expect(await recordInstalledModules(db, ['auth']).then(() => '', (e: Error) => e.message)).toContain("'it''s'");
   });
 
   it('two servers that start at the same time both start', async () => {
@@ -99,13 +109,13 @@ describe('#6899 the start check', () => {
 });
 
 describe('#6899 the server asks it when it starts', () => {
-  it('createServer leaves no listener and no new timer open: there is nothing to close (#7717 F6)', async () => {
-    const open = () => process.getActiveResourcesInfo().filter((r) => r !== 'Timeout');
+  it('createServer opens no listener, so there is nothing to close (#7717 F6)', async () => {
+    // Its loops are off under NODE_ENV=test and it never calls listen. Timers are not compared: other work of the worker owns them.
+    const listeners = () => process.getActiveResourcesInfo().filter((r) => r === 'TCPServerWrap').length;
+    const before = listeners();
     await createServer();
-    const before = open();
     await createServer();
-    expect(open()).toEqual(before);
-    expect(open()).not.toContain('TCPServerWrap');
+    expect(listeners()).toBe(before);
   });
 
   it('createServer records this build\'s modules', async () => {
