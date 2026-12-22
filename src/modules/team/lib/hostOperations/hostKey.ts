@@ -176,7 +176,7 @@ export async function recordHostKeyUse(
 const countCommittedUses: CommittedUseCounter = (db, ids) => db.hostKeyUse.count({ where: { id: { in: ids } } });
 
 /** #7045: the same one question for the uses a holding request holds, which have no row yet: by their transactions. */
-const countCommittedXids: CommittedUseCounter = async (db, xids) => (await committedXids(db, xids)).size;
+const countCommittedXids: CommittedUseCounter = async (db, xids) => (await standingXids(db, xids)).size;
 
 /**
  * #1881 (cor:agt:070:07, Holger #10849) — the host a key is recorded under when its use is not a live host's write: its
@@ -250,11 +250,18 @@ export async function recordHostKeyUseApart(
   }
 }
 
-/** The transactions among `xids` that COMMITTED (pg_xact_status, read from the outer client after they ended). */
-async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<string>> {
+/**
+ * The transactions among `xids` whose use STANDS (#7479 item 4): every one the database does not say ABORTED, read from the
+ * outer client after they ended. `pg_xact_status` answers 'committed', 'aborted' or 'in progress', and NULL for an id too old
+ * to place; only 'aborted' drops a use, so NULL keeps it, as a check that could not be read at all keeps every use
+ * ({@link settleRequestHostKeyUses}): the record prefers a use too many to a use lost. The status is the TOP-LEVEL
+ * transaction's: a use held inside a savepoint that was rolled back, in a transaction that committed, counts (it has no row
+ * to roll back; a pin in `resolvers.hostKeyUseFollowups7479.test.ts` says so).
+ */
+async function standingXids(db: PrismaClient, xids: string[]): Promise<Set<string>> {
   if (xids.length === 0) return new Set();
   const rows = await db.$queryRaw<Array<{ xid: string }>>`
-    SELECT x AS xid FROM unnest(${xids}::text[]) AS x WHERE pg_xact_status(x::xid8) = 'committed'`;
+    SELECT x AS xid FROM unnest(${xids}::text[]) AS x WHERE pg_xact_status(x::xid8) IS DISTINCT FROM 'aborted'`;
   return new Set(rows.map((r) => r.xid));
 }
 
@@ -268,22 +275,22 @@ async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<stri
  * - `refusedCode`: the first refusal code (QEI), even though other parts were answered;
  * - `operationIds`: every operation a use named, no repeats, and `operationId` the first of them (Peter, team chat #193317:
  *   an audit record that dropped the second operation's id would leave that operation's report untraceable).
- * A use held in a transaction counts only if that transaction committed; if that cannot be read, it counts (the record
- * keeps the use rather than lose it). One row per key: a request has one credential, so in practice one row. Nothing
+ * A use held in a transaction is dropped only if the database says that transaction ABORTED ({@link standingXids}); if that
+ * cannot be read, or the id cannot be placed, it counts (the record keeps the use rather than lose it). One row per key: a request has one credential, so in practice one row. Nothing
  * held, nothing written. A failed write is logged and the answer stands (the loss cor:agt:070:07 already accepts).
  */
 export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> {
   const held = takeHeldHostKeyUses();
   if (held.length === 0) return;
   const xids = [...new Set(held.flatMap((u) => (u.xid ? [u.xid] : [])))];
-  let committed: Set<string>;
+  let standing: Set<string>;
   try {
-    committed = await committedXids(db, xids);
+    standing = await standingXids(db, xids);
   } catch (err) {
-    console.error('[host-key] could not tell which transactions committed; their uses are kept:', err);
-    committed = new Set(xids);
+    console.error('[host-key] could not tell which transactions aborted; their uses are kept:', err);
+    standing = new Set(xids);
   }
-  const kept = held.filter((u) => u.xid === null || committed.has(u.xid)).sort((a, b) => a.root - b.root || a.seq - b.seq);
+  const kept = held.filter((u) => u.xid === null || standing.has(u.xid)).sort((a, b) => a.root - b.root || a.seq - b.seq);
   const byKey = new Map<string, HeldHostKeyUse[]>();
   for (const u of kept) byKey.set(u.appKeyId, [...(byKey.get(u.appKeyId) ?? []), u]);
   for (const uses of byKey.values()) {
@@ -308,7 +315,25 @@ export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> 
       });
     } catch (err) {
       console.error('[host-key] recording a request\'s use failed:', actions.join(','), err);
+      // #7479 item 5: one use the table refuses must not take the others with it. The request's one row is refused as a whole,
+      // so each use is written as a row of its own (the same shape a one-action request leaves), and the one that cannot be
+      // stored alone is logged and left out. A request then leaves several rows only when its one row could not be written.
+      if (uses.length > 1) for (const u of uses) await recordOneUse(db, u);
     }
+  }
+}
+
+/** One held use as a row of its own: the fallback of {@link settleRequestHostKeyUses}. Never throws; a refused write is logged. */
+async function recordOneUse(db: PrismaClient, u: HeldHostKeyUse): Promise<void> {
+  try {
+    await db.hostKeyUse.create({
+      data: {
+        id: generateId(), appKeyId: u.appKeyId, appId: u.appId, hostId: u.hostId, action: u.action, actions: [u.action],
+        operationId: u.operationId, ...(u.operationId === null ? {} : { operationIds: [u.operationId] }), count: u.count, refusedCode: u.refusedCode,
+      },
+    });
+  } catch (err) {
+    console.error('[host-key] recording one use of a request failed; it is left out:', u.action, err);
   }
 }
 

@@ -22,7 +22,7 @@ import {
   holdsHostKeyUses, holdHostKeyUse, markHostKeyUsesHeld, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals,
 } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { makeHostKeyUsePlugin } from '../hostKeyUsePlugin.js';
-import { hostOfKeyForRecord, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
+import { hostOfKeyForRecord, recordHostKeyUse, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -125,37 +125,51 @@ describe('#7479 items 2, 4, 5: what the settlement keeps', () => {
     expect((await rows()).map(shape)).toEqual([['collect', ['collect', 'read'], 5, null]]);
   });
 
-  it('4: a transaction the database no longer knows (pg_xact_status NULL) keeps its use, like an unreadable check; an aborted one drops it', async () => {
+  it('4: a transaction the database cannot place (pg_xact_status NULL) keeps its use, like an unreadable check; an aborted one drops it', async () => {
     const hostId = (await hostOfKeyForRecord(db, key()))!;
     const held = (xid: string, count: number) => ({ appKeyId: hostKeyId, appId: w.appId, hostId, action: 'collect', operationId: null, count, refusedCode: null, xid });
-    // 2^40 is far beyond any xid this cluster issued: pg_xact_status answers NULL for an id it cannot place... or errors; either way the use is kept
     const [{ xid: aborted }] = await db.$transaction(async (tx) => {
       const r = await tx.$queryRaw<[{ xid: string }]>`SELECT pg_current_xact_id()::text AS xid`;
       throw Object.assign(new Error('rollback'), { xid: r[0].xid });
     }).catch((e: { xid: string }) => [{ xid: e.xid }]);
+    const [{ status }] = await db.$queryRaw<[{ status: string | null }]>`SELECT pg_xact_status(${aborted}::xid8) AS status`;
+    const [{ unplaced }] = await db.$queryRaw<[{ unplaced: boolean }]>`SELECT pg_xact_status('100'::xid8) IS NULL AS unplaced`;
+    expect([status, unplaced]).toEqual(['aborted', true]); // the two answers this pin relies on
     await inHoldingRequest(async () => {
       holdHostKeyUse(held(aborted, 7), async () => 0);
-      holdHostKeyUse(held('1099511627776', 3), async () => 0);
+      holdHostKeyUse(held('100', 3), async () => 0);
       await recordHostKeyUseApart(db, key(), 'read', { count: 1 });
     });
     expect((await rows()).map(shape)).toEqual([['collect', ['collect', 'read'], 4, null]]);
   });
 
-  it('5: one use the table refuses does not drop the others: each is written as its own row', async () => {
+  it('4b: a use held inside a rolled-back SAVEPOINT of a transaction that committed still counts (the held use has no row to roll back)', async () => {
+    const hostId = (await hostOfKeyForRecord(db, key()))!;
+    await inHoldingRequest(async () => {
+      await db.$transaction(async (tx) => {
+        await tx.$executeRaw`SAVEPOINT s7479`;
+        await recordHostKeyUse(tx, { ...key(), hostId }, 'collect', { count: 6 });
+        await tx.$executeRaw`ROLLBACK TO SAVEPOINT s7479`;
+      });
+    });
+    expect((await rows()).map(shape)).toEqual([['collect', ['collect'], 6, null]]);
+  });
+
+  it('5: one use the table refuses does not drop the others: when the row of the request is refused, each use is written as its own row', async () => {
     const hostId = (await hostOfKeyForRecord(db, key()))!;
     const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       await inHoldingRequest(async () => {
         await recordHostKeyUseApart(db, key(), 'read', { count: 2 });
-        // an accepted task write breaks the per-action rule (a task write is recorded only when refused): the row of several is refused as a whole
-        holdHostKeyUse({ appKeyId: hostKeyId, appId: w.appId, hostId, action: 'task_write', operationId: null, count: null, refusedCode: null, xid: null });
-        await recordHostKeyUseApart(db, key(), 'signing', { refusedCode: 'FORBIDDEN' });
+        // a refusal code off the grammar: the row of several (which takes the first code) is refused, and so is this use alone
+        holdHostKeyUse({ appKeyId: hostKeyId, appId: w.appId, hostId, action: 'signing', operationId: null, count: null, refusedCode: 'not a code', xid: null });
+        await recordHostKeyUseApart(db, key(), 'collect', { count: 5 });
       });
+      expect(err.mock.calls.length).toBeGreaterThanOrEqual(2); // the request's row failed, then the one use that cannot be stored on its own
     } finally {
       err.mockRestore();
     }
-    // the row of several fails, so the uses are written one by one; the one the table refuses on its own is logged and left out
-    expect((await rows()).map(shape)).toEqual([['read', ['read'], 2, null], ['signing', ['signing'], null, 'FORBIDDEN']]);
+    expect((await rows()).map(shape)).toEqual([['read', ['read'], 2, null], ['collect', ['collect'], 5, null]]);
   });
 });
 
@@ -267,9 +281,9 @@ describe('#7479 item 7: a root field\'s position is its place among the fields t
   });
 
   it('a root skipped by @skip or left out by @include never starts: the next one is first', async () => {
-    const plainB = await refusalOf(`query($o:ID!,$s:String!){${B}}`);
-    const skipped = await refusalOf(`query($o:ID!,$s:String!){${A} @skip(if:true) ${B}}`);
-    const notIncluded = await refusalOf(`query($o:ID!,$s:String!){${A} @include(if:false) ${B}}`);
+    const plainB = await refusalOf(`query($s:String!){${B}}`); // (a declared variable nothing uses is a validation error, so no $o here)
+    const skipped = await refusalOf(`query($o:ID!,$s:String!){p:agentTasks(appRef:$o) @skip(if:true){id} ${B}}`);
+    const notIncluded = await refusalOf(`query($o:ID!,$s:String!){p:agentTasks(appRef:$o) @include(if:false){id} ${B}}`);
     expect([skipped.code, notIncluded.code]).toEqual([plainB.code, plainB.code]);
   });
 
@@ -312,10 +326,15 @@ describe('#7479 item 14: an MCP call never shares a GraphQL request\'s store', (
     const opens = [...server.matchAll(/requestHostKeyUseStorage\.run\(/g)];
     expect(opens).toHaveLength(1);
     const at = server.indexOf('requestHostKeyUseStorage.run(');
-    // the one opening sits in the middleware list of the GraphQL route, before the Apollo middleware
-    expect(server.slice(Math.max(0, at - 400), at + 200)).toMatch(/graphql/);
-    expect(server.slice(Math.max(0, at - 400), at + 200)).not.toMatch(/\/mcp/);
-    // outside a store a tool call is not collecting
+    // the one opening sits in the middleware list of the GraphQL route (`app.use(path, ...)`), after that route starts and
+    // before any other route registration, and the /mcp handler never names the store
+    const routeAt = server.lastIndexOf('app.use(\n      path,', at);
+    expect(routeAt).toBeGreaterThan(0);
+    expect(server.slice(routeAt, at)).not.toContain("'/mcp'");
+    const mcpAt = server.indexOf("app.post('/mcp'");
+    expect(mcpAt).toBeGreaterThan(0);
+    expect(server.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');
+    // outside a store a tool call is not holding
     expect(holdsHostKeyUses()).toBe(false);
     await recordHostKeyUseApart(db, key(), 'mcp', { refusedCode: 'FORBIDDEN' });
     expect((await rows()).map(shape)).toEqual([['mcp', [], null, 'FORBIDDEN']]);

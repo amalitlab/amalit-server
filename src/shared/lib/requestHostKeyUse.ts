@@ -139,17 +139,26 @@ export function holdHostKeyUse(use: Omit<HeldHostKeyUse, 'root' | 'seq'>, countC
 }
 
 /**
- * Wait until every root field of the request has finished. graphql-js answers as soon as a refused NON-NULL root field
- * nulls the whole `data`, while its siblings may still be running, and those record their uses when they finish: the
- * request's row must wait for them, or their uses would be lost. A root started while waiting is waited for too.
+ * Wait until every root field of the request has finished, or `boundMs` has passed (#7479 item 3). graphql-js answers as soon
+ * as a refused NON-NULL root field nulls the whole `data`, while its siblings may still be running, and those record their
+ * uses when they finish: the request's row waits for them, so one row holds them all. A root started while waiting is waited
+ * for too. The wait is BOUNDED, because a sibling that hangs would otherwise hold the answer to the caller with it: true when
+ * every root finished, false at the bound. At the bound the row is written with what it holds, and a use a root records
+ * after that is written on its own row (the backstop in {@link holdHostKeyUse}: the use is never lost, only not in the one row).
  */
-export async function rootFieldsFinished(_boundMs: number = Number.POSITIVE_INFINITY): Promise<boolean> {
+export async function rootFieldsFinished(boundMs: number = Number.POSITIVE_INFINITY): Promise<boolean> {
   const store = requestHostKeyUseStorage.getStore();
+  const deadline = Date.now() + boundMs;
   // The batch is taken BEFORE the await: a root that starts while it is awaited is past `seen` and waited for next round.
   for (let seen = 0; store?.running && seen < store.running.length;) {
     const batch = store.running.slice(seen);
     seen += batch.length;
-    await Promise.all(batch);
+    if (!Number.isFinite(boundMs)) { await Promise.all(batch); continue; }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), Math.max(0, deadline - Date.now())); });
+    const timedOut = await Promise.race([Promise.all(batch).then(() => false), late]);
+    clearTimeout(timer);
+    if (timedOut) return false;
   }
   return true;
 }
