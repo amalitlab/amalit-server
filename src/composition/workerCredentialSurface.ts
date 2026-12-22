@@ -97,23 +97,23 @@ export const WORKER_CREDENTIAL_SURFACE = {
   // own entry here, and `refuse: ['asMe']` if it takes that argument: with it the tool writes as the person.
   tool: {
     ...listed(`
-      hadron_whoami hadron_server_info hadron_get_instructions hadron_agent_boot_prompt hadron_agent_processes hadron_agent_tasks hadron_agent_task_lint
-      hadron_find_nodes hadron_get_node hadron_get_nodes hadron_get_next_node hadron_list_nodes hadron_search hadron_match_paths
-      hadron_get_object hadron_find_objects hadron_list_memories hadron_list_apps hadron_list_scopes hadron_scope_explain hadron_validate hadron_check_node_schema
-      hadron_list_recovery_nodes hadron_list_recovery_edges hadron_get_recovery_node hadron_get_run hadron_list_secrets hadron_get_secret
-      hadron_create_node hadron_create_parent_node hadron_create_object hadron_create_review hadron_create_task hadron_update_node hadron_update_nodes
-      hadron_update_node_data hadron_update_object hadron_update_review hadron_update_task hadron_replace_text hadron_move_node hadron_delete_node
-      hadron_delete_object hadron_restore_node hadron_retire_spec hadron_create_edge hadron_update_edge hadron_delete_edge
-      hadron_record_content_validation
-      hadron_list_comments hadron_get_comment hadron_create_comment hadron_reply_to_comment hadron_edit_comment hadron_delete_comment
-      hadron_resolve_comment_thread hadron_reopen_comment_thread
-      hadron_ask_question hadron_amend_question hadron_withdraw_question hadron_get_question hadron_list_questions hadron_list_question_logs
-      hadron_agent_ticker_subscription_list hadron_set_asset_public_link
-      hadron_preview_automation hadron_get_automation_team_snapshot_grant hadron_list_automation_team_snapshot_grants
-      hadron_revoke_automation_team_snapshot_grant
+      amalit_whoami amalit_server_info amalit_get_instructions amalit_agent_boot_prompt amalit_agent_processes amalit_agent_tasks amalit_agent_task_lint
+      amalit_find_nodes amalit_get_node amalit_get_nodes amalit_get_next_node amalit_list_nodes amalit_search amalit_match_paths
+      amalit_get_object amalit_find_objects amalit_list_memories amalit_list_apps amalit_list_scopes amalit_scope_explain amalit_validate amalit_check_node_schema
+      amalit_list_recovery_nodes amalit_list_recovery_edges amalit_get_recovery_node amalit_get_run amalit_list_secrets amalit_get_secret
+      amalit_create_node amalit_create_parent_node amalit_create_object amalit_create_review amalit_create_task amalit_update_node amalit_update_nodes
+      amalit_update_node_data amalit_update_object amalit_update_review amalit_update_task amalit_replace_text amalit_move_node amalit_delete_node
+      amalit_delete_object amalit_restore_node amalit_retire_spec amalit_create_edge amalit_update_edge amalit_delete_edge
+      amalit_record_content_validation
+      amalit_list_comments amalit_get_comment amalit_create_comment amalit_reply_to_comment amalit_edit_comment amalit_delete_comment
+      amalit_resolve_comment_thread amalit_reopen_comment_thread
+      amalit_ask_question amalit_amend_question amalit_withdraw_question amalit_get_question amalit_list_questions amalit_list_question_logs
+      amalit_agent_ticker_subscription_list amalit_set_asset_public_link
+      amalit_preview_automation amalit_get_automation_team_snapshot_grant amalit_list_automation_team_snapshot_grants
+      amalit_revoke_automation_team_snapshot_grant
     `),
-    hadron_run_task: { refuse: ['runAsSelf'] },
-    hadron_end_session: { own: 'id', refuse: ['resumeClaim'] },
+    amalit_run_task: { refuse: ['runAsSelf'] },
+    amalit_end_session: { own: 'id', refuse: ['resumeClaim'] },
   },
 } satisfies { query: Surface; mutation: Surface; tool: Surface };
 

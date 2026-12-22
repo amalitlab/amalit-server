@@ -57,12 +57,12 @@ describe('#1880 S3: the closed table', () => {
 
   it('judges the session argument on a listed tool', () => {
     const auth = { workerCredential: { id: 'c', sessionId: 'own', workerId: 'w' } };
-    expect(workerCredentialToolRefusal(auth, 'hadron_create_node', { session: 'own' })).toBeNull();
-    expect(workerCredentialToolRefusal(auth, 'hadron_create_node', {})).toBeNull();
-    expect(workerCredentialToolRefusal(auth, 'hadron_create_node', { session: 'other' })?.content[0].text).toContain('[worker_credential_other_session]');
+    expect(workerCredentialToolRefusal(auth, 'amalit_create_node', { session: 'own' })).toBeNull();
+    expect(workerCredentialToolRefusal(auth, 'amalit_create_node', {})).toBeNull();
+    expect(workerCredentialToolRefusal(auth, 'amalit_create_node', { session: 'other' })?.content[0].text).toContain('[worker_credential_other_session]');
   });
 
   it('leaves every other caller alone', () => {
-    expect(workerCredentialToolRefusal({}, 'hadron_start_session', {})).toBeNull();
+    expect(workerCredentialToolRefusal({}, 'amalit_start_session', {})).toBeNull();
   });
 });
