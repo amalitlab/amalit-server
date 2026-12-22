@@ -22,7 +22,7 @@ describe('platform registers its own test fillers (#6897)', () => {
   });
 
   it("platform/test/fill.ts fills them, and imports no module above platform", () => {
-    expect((own.match(PLATFORM_PROVIDES) ?? []).length).toBe(29);
+    expect((own.match(PLATFORM_PROVIDES) ?? []).length).toBe(30);
     expect((own.match(PLATFORM_HANDLERS) ?? []).length).toBe(2);
     const above = /from '(?:\.\.\/)+(?:modules\/)?(proj|team|chatbot|analytics|billing|fed|tools\/gh|composition)\//;
     expect(own.split('\n').filter((l) => l.startsWith('import') && above.test(l))).toEqual([]);
