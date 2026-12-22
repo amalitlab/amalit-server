@@ -4455,6 +4455,10 @@ export const coreTypeDefs = `#graphql
     committed stay committed (re-running completes the merge). Hard-delete the
     tombstone, or recreate a node there so it folds, then re-run.
 
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01). It is asked again in
+    every batch, so a read that ends mid-merge refuses the next batch, as a partial merge.
+
     The merge commits in batches, and is resumable. A refusal raised after
     some batches committed (#1686) says so: it carries
     extensions.partialMerge { applied, relocated, folded, edgesMoved,
@@ -4722,6 +4726,8 @@ export const coreTypeDefs = `#graphql
     owner only; knowledge/group → source-org memory.clone grant). The caller must also be a
     non-reader member of the target org (any target, the source's own org included);
     reusing the URN of a soft-deleted org-owned memory additionally requires memory.create there. system/app-class sources and encrypted memories are rejected.
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right, or hold memory.clone without the role; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     A personal or private source that holds a spec refuses SPEC_NOT_ALLOWED_IN_MEMORY, as the clone may hold none (#6248).
     """
     cloneMemory(ref: ID!, targetUrn: String!): Memory!
@@ -4760,6 +4766,8 @@ export const coreTypeDefs = `#graphql
     (clone + deleteMemory instead). The guard uses node membership, not the
     source memory's mutable name.
     Encrypted and system/app-class sources are rejected.
+    A caller who holds the platform ADMIN or OWNER role must also read the source in their own right; the role alone
+    does not admit it (hadron-internal#157; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     From a personal or private source, a subtree that holds a spec refuses
     SPEC_NOT_ALLOWED_IN_MEMORY, as the new memory may hold none (#6248).
 
