@@ -72,9 +72,16 @@ describe('a run reads a grant of an action that never reaches runs as allowing n
     const { typeDefs } = await import('../../../../composition/api/graphql/schema/typeDefs.js');
     const sdl = Array.isArray(typeDefs) ? typeDefs.join('\n') : String(typeDefs);
     const allowsDescription = /"([^"\n]*)"\n\s*allows: Boolean!/.exec(sdl)?.[1] ?? '';
+    expect(allowsDescription.length, 'the description of Grant.allows was found (a reformat of the SDL breaks this parse, not the wording)').toBeGreaterThan(0);
     for (const name of RUN_UNREACHED_ACTIONS) {
       expect(amalitListGrants.description, `hadron_list_grants names ${name}`).toContain(name);
       expect(allowsDescription, `Grant.allows names ${name}`).toContain(name);
     }
+  });
+
+  it('a definition that sets reachesRuns to anything but false is refused, naming the value', async () => {
+    const base = { name: 'test.7737.bad', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'RECORDED_ONLY', issuerRule: 'APP_MANAGER', summaryTemplate: 'x' } as const;
+    await expect(upsertPlatformActions(db, [{ ...base, reachesRuns: true as never }])).rejects.toThrow('action test.7737.bad: reachesRuns must be false or absent (got true)');
+    await expect(upsertPlatformActions(db, [{ ...base, reachesRuns: 'no' as never }])).rejects.toThrow(/got "no"/);
   });
 });

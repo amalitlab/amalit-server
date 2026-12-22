@@ -240,7 +240,10 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
   },
 ];
 
-/** #7737: the names of the actions whose grants never reach a headless run (`reachesRuns: false`), for the run's read of its own grants. */
+/**
+ * #7737: the names of the actions whose grants never reach a headless run (`reachesRuns: false`), for the run's read of its own grants. The
+ * platform's own definitions only, by design: actions are code (see the head of this file), so no other source can set the property.
+ */
 export const RUN_UNREACHED_ACTIONS: ReadonlySet<string> = new Set(PLATFORM_ACTIONS.filter((a) => a.reachesRuns === false).map((a) => a.name));
 
 export interface UpsertResult { inserted: number; updated: number; unchanged: number }
@@ -260,7 +263,7 @@ function validate(list: readonly ActionDefinition[]): void {
     if (!(ISSUER_RULE_KEYS as readonly string[]).includes(a.issuerRule)) {
       throw new Error(`action ${a.name}: unknown issuerRule ${JSON.stringify(a.issuerRule)} (closed set: ${ISSUER_RULE_KEYS.join(', ')})`);
     }
-    if (a.reachesRuns !== undefined && a.reachesRuns !== false) throw new Error(`action ${a.name}: reachesRuns is false or absent`);
+    if (a.reachesRuns !== undefined && a.reachesRuns !== false) throw new Error(`action ${a.name}: reachesRuns must be false or absent (got ${JSON.stringify(a.reachesRuns)})`);
     if (a.reach !== undefined && !(['WORKER', 'WORKER_OR_ROLE_AGENT', 'NO_WORKER'] as readonly string[]).includes(a.reach)) throw new Error(`action ${a.name}: unknown reach`);
     for (const n of a.listParameters ?? []) {
       const p = a.parameters.find((x) => x.name === n);
