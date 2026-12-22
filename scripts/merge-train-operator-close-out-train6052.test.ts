@@ -9,6 +9,10 @@
  *
  * Every test drives the script through its injected runner, file system and sleep; the fake records every call.
  */
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as closeOut from './merge-train-operator-close-out-train.mjs';
 
@@ -152,7 +156,8 @@ function fake(w: World, files: Record<string, string> = {}) {
       ];
       return `note line\n${JSON.stringify(rows)}`;
     }
-    if (cmd === 'amalit' && a.startsWith('team task list --creator ')) return JSON.stringify(w.created);
+    // as the CLI answers: every row carries its handle (#7750 F4 reads a task list by its rows' shape)
+    if (cmd === 'amalit' && a.startsWith('team task list --creator ')) return JSON.stringify(w.created.map((t, i) => ({ handle: `AT0.9${i}`, ...t })));
     if (cmd === 'amalit' && args[0] === 'team' && args[1] === 'task' && args[2] === 'get') {
       reads += 1;
       // The fact phase reads each PR's merge task once (two reads); the reads after it are the stability probe, and the
@@ -191,6 +196,8 @@ function fake(w: World, files: Record<string, string> = {}) {
       if (real === TRAIN_WORKTREE && w.worktrees && !w.worktrees.includes(TRAIN_WORKTREE)) throw Object.assign(new Error(`ENOENT ${p}`), { code: 'ENOENT' });
       return real || '/';
     },
+    // #7750 F3: a path the fake resolves through `links` is a symbolic link.
+    isLink: (p: string) => p in (w.links ?? {}),
   };
   const writes = () => calls.filter((c) => WRITE_PREFIXES.some((p) => c.join(' ').startsWith(p)));
   return { run, calls, fs, store, fsWrites, writes };
@@ -883,5 +890,65 @@ describe('#7672 close-out: refusals that had no pin', () => {
     expect(r.code).toBe(6);
     expect(r.lines).toContain('UNRESOLVED evidence-5002: issue #5002 reads unreadable, not CLOSED; no closure claimed (close it by hand with evidence)');
     expect(r.writes().map(short)).not.toContain('gh issue comment 5002 -R');
+  });
+});
+
+/** amalit-server#7750: the deferred P3s of #7723 for the close-out (F3, F5, F9's damaged state file, LOCAL delta F1). */
+describe('#7750 close-out: the state file and real paths', () => {
+  const noWrites = (r: ReturnType<typeof go>) => { expect(r.writes()).toEqual([]); expect(r.fsWrites).toEqual([]); };
+
+  for (const [what, text] of [
+    ['cut short', '{"done": {'],
+    ['of another shape', '[]'],
+    ['whose done is not a map', '{"done": []}'],
+    ['whose accepted is a string', '{"done": {}, "accepted": "evidence-5002"}'],
+    ['whose accepted holds a non-string', '{"done": {}, "accepted": [5002]}'],
+  ]) {
+    it(`F5/F9: a state file ${what} is refused by name with exit 5, before any write`, () => {
+      const r = go(world({ issueStates: { 5002: 'OPEN' } }), true, {}, { [STATE]: text });
+      expect(r.thrown).toBeUndefined();
+      expect(r.code).toBe(5);
+      expect(r.errs[0]).toContain(`refusing: ${STATE} is damaged`);
+      noWrites(r);
+      expect(r.store[STATE]).toBe(text);
+    });
+  }
+
+  it('F3: a dangling symbolic link given as --worktree is a refusal, never compared by the link\'s own name', () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mt-closeout-7750-')));
+    try {
+      const link = join(tmp, 'wt');
+      symlinkSync(join(tmp, 'gone'), link);
+      const w = world({ worktrees: [link] });
+      const f = fake(w, { [TRAIN_STATE]: JSON.stringify({ ...RECORD, worktree: link }) });
+      const errs: string[] = [];
+      const code = closeOut.closeOutTrain(f.run, {
+        operator: 'Maren', train: TRAIN, suitePath: SUITE_PATH, prs: [6001, 6002], dropped: [], worktree: link, apply: true,
+        home: HOME, cwd: tmp, fs: { ...f.fs, realpath: closeOut.realFs.realpath, isLink: closeOut.realFs.isLink }, sleep: () => {}, log: () => {}, err: (s: string) => errs.push(s),
+      });
+      expect(code).toBe(5);
+      expect(errs[0]).toContain(`refusing: --worktree ${link} cannot be compared by real path`);
+      expect(errs[0]).toContain('is a symbolic link whose target is missing');
+      expect(f.writes()).toEqual([]);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  it('LOCAL delta F1: realFs.realpath follows a real symbolic link before `..`, as the native call does', () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mt-closeout-7750-')));
+    try {
+      mkdirSync(join(tmp, 'a', 'b'), { recursive: true });
+      symlinkSync(join(tmp, 'a', 'b'), join(tmp, 'L'));
+      expect(closeOut.realFs.realpath(join(tmp, 'L') + '/..')).toBe(join(tmp, 'a'));
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
+  });
+
+  it('F3: realFs.isLink tells a link, dangling or not, from a directory and from nothing', () => {
+    const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'mt-closeout-7750-')));
+    try {
+      mkdirSync(join(tmp, 'a'));
+      symlinkSync(join(tmp, 'a'), join(tmp, 'L'));
+      symlinkSync(join(tmp, 'gone'), join(tmp, 'D'));
+      expect([join(tmp, 'L'), join(tmp, 'D'), join(tmp, 'a'), join(tmp, 'none')].map((p) => closeOut.realFs.isLink(p))).toEqual([true, true, false, false]);
+    } finally { rmSync(tmp, { recursive: true, force: true }); }
   });
 });
