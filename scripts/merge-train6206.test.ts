@@ -231,7 +231,7 @@ describe('#6206 the attempt marker is written at the push boundary and only ther
         throw new Error(`unexpected ${cmd} ${args.join(' ')}`);
       });
       await expect(pushTrain({ worktree: f.worktree, operator: 'Operator', push: true, run, now: () => new Date('2026-12-03T08:28:00Z'), wait: vi.fn(async () => {}),
-        checkReady: () => ({ number: 1, status: 'ELIGIBLE', head: merged[0].head, migration: false, receipt: null, reasons: [] }) })).rejects.toThrow(/PUSH OUTCOME UNCONFIRMED/);
+        checkReady: () => ({ number: 1, status: 'ELIGIBLE', head: merged[0].head, migration: false, receipt: null, reasons: [] }) })).rejects.toThrow(/PUSH NOT PUBLISHED/);
       expect(JSON.parse(readFileSync(join(f.gitDir, PUSH_ATTEMPT_FILE), 'utf8'))).toMatchObject({ repo, batchHead: head });
       const before = f.result();
       expect(await testCommand({ worktree: f.worktree, operator: 'Maren', tmpdir: f.root, train: f.train, commandRunner: f.commandRunner, out: f.out, err: f.err })).toBe(1);

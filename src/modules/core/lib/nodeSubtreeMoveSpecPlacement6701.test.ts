@@ -50,7 +50,7 @@ async function move(specs: number, destId: string): Promise<{ reads: number; err
         });
       },
     }) as Prisma.TransactionClient;
-    await moveNodeSubtree(counted, { ownerLimitCaller: null, source, destLoc: 'moved', destMemoryId: destId, editor: { userId } });
+    await moveNodeSubtree(counted, { ownerLimitCaller: null, principal: null, source, destLoc: 'moved', destMemoryId: destId, editor: { userId } });
   }, { timeout: 15_000 });
   const error = await run.then(() => null, (e: { extensions?: { code?: string }; message: string }) => ({ code: e.extensions?.code, message: e.message }));
   return { reads, error };

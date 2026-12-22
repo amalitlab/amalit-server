@@ -31,6 +31,7 @@
 
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
+import { OWN_READ_REFUSAL, readsInOwnRight } from '../../lib/auth/ownRead.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.js';
 import { attestedAuthoring } from '../../lib/authoringAttestation.js';
@@ -128,6 +129,11 @@ export async function createAssetReferenceNode(
       'PERMISSION_DENIED',
       `memory not writable for "${input.nodeUrn}"`,
     );
+  }
+
+  // hadron-internal#157: the node carries the asset's name and description into another memory.
+  if (targetMemoryId !== asset.memoryId && !(await readsInOwnRight(db, callerAuth, asset.memoryId))) {
+    throw new AssetUploadError('PERMISSION_DENIED', OWN_READ_REFUSAL);
   }
 
   // ── 3. Write the reference node ──

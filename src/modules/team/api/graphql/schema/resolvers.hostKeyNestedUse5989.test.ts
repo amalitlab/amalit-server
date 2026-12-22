@@ -191,7 +191,7 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
     expect(await rows()).toEqual([]);
   });
 
-  it('a door that recorded before the fields ran stops the row being parked', async () => {
+  it('a door that recorded before the fields ran leaves no row: the field\'s parked row is dropped at settlement', async () => {
     const ctx = ctxFor();
     await inRequest(async () => {
       markHostKeyDoorRecorded();
@@ -255,13 +255,17 @@ describe('#5989 the operation\'s one row when no door recorded', () => {
   it('a caller that is not a key reads clonedFrom as before and writes no use row, inside an operation too', async () => {
     const clone = await db.agentTask.findUniqueOrThrow({ where: { id: clones[0]! } });
     const person = { db, userId: manager.id, roles: ['READER'] } as Context;
+    // The table is append-only, so the claim is "no row since here", not "no row": a count of the whole table would also fail on a row an earlier step left.
+    const before = await db.hostKeyUse.count();
+    await rebase();
     const out = await inRequest(async () => {
       const read = await (resolvers as any).AgentTask.clonedFrom(clone, {}, person);
       await settleSigningFieldUse(person);
       return read;
     });
     expect(out?.id).toBe(source);
-    expect(await db.hostKeyUse.count()).toBe(0);
+    expect(await db.hostKeyUse.count()).toBe(before);
+    expect(await rows()).toEqual([]);
   });
 
   it('a request store with NO settling plugin makes the field record for itself', async () => {

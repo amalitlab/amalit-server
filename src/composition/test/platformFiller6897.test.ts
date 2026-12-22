@@ -7,6 +7,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { coreNeeds } from '../../modules/core/needs.js';
+import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
 
 const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf8');
 const PLATFORM_PROVIDES = /\b(authNeeds|coreNeeds|dbClientNeeds)\.provide\(\s*'[A-Za-z]+',\s*'platform'/g;
@@ -22,8 +26,20 @@ describe('platform registers its own test fillers (#6897)', () => {
   });
 
   it("platform/test/fill.ts fills them, and imports no module above platform", () => {
-    expect((own.match(PLATFORM_PROVIDES) ?? []).length).toBe(30);
-    expect((own.match(PLATFORM_HANDLERS) ?? []).length).toBe(2);
+    // The count is not a literal: the slots the filler fills are read back from the three registers it fills (a slot
+    // counts when `platform` is among its providers), so adding a filler to fill.ts raises both sides together and a
+    // call this file's pattern cannot see (a second spelling of `provide`) fails here instead of passing unnoticed.
+    // The call is idempotent: a slot's provider is keyed by name.
+    fillPlatformForTests();
+    const filledByPlatform = [authNeeds, coreNeeds, dbClientNeeds]
+      .flatMap((needs) => Object.entries(needs.providers() as Record<string, string[]>).filter(([, who]) => who.includes('platform')));
+    expect(
+      (own.match(PLATFORM_PROVIDES) ?? []).length,
+      'fill.ts has a `provide(<slot>, \'platform\', ...)` call the registers do not show as platform-filled, or the reverse: see src/modules/platform/test/fill.ts',
+    ).toBe(filledByPlatform.length);
+    expect(filledByPlatform.length, 'platform fills at least one slot').toBeGreaterThan(0);
+    // The two owner-root handlers are named, not counted: a new one is added here with its name.
+    expect([...own.matchAll(PLATFORM_HANDLERS)].map((m) => m[1])).toEqual(['OwnerRootRenamed', 'UsersMerged']);
     const above = /from '(?:\.\.\/)+(?:modules\/)?(proj|team|chatbot|analytics|billing|fed|tools\/gh|composition)\//;
     expect(own.split('\n').filter((l) => l.startsWith('import') && above.test(l))).toEqual([]);
   });

@@ -22,17 +22,29 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 /** The tool golden: for each principal, `[tool name, hash]` in the order the server lists the tools. */
 const GOLDEN = new URL('../../src/composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 const PROBE = 'hadron_surface_probe_6865';
+const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', 'graphql-owners.json', 'graphql.sdl', 'mcp-tools.json'];
+/**
+ * #7978: the budget of a test that builds the whole surface twice in this process (every principal's MCP server, the
+ * schema and the owner table). That takes about 2 s here and over 6 s on a loaded CI runner, past vitest's 5000 ms
+ * default; the budget is about ten times the slowest CI run seen, so a slow runner does not fail the test.
+ */
+const TWO_SURFACES_MS = 60_000;
 
 describe('#6865 pnpm modules:surface', () => {
   it('writes the three files, and a second run gives the same bytes', async () => {
     const first = await collectSurface();
     const second = await collectSurface();
-    expect(Object.keys(first).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
+    expect(Object.keys(first).sort()).toEqual(SURFACE_FILES);
     expect(second).toEqual(first);
     // Both schema files are schemas, and auth's own endpoint is a part of the whole.
     expect(buildSchema(first['graphql.sdl']).getQueryType()).toBeTruthy();
     expect(buildSchema(first['auth-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['auth-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    // #7910: core's own endpoint is a part of the whole too, and it has more than auth's.
+    expect(buildSchema(first['core-v1.sdl']).getQueryType()).toBeTruthy();
+    expect(first['core-v1.sdl'].length).toBeGreaterThan(first['auth-v1.sdl'].length);
+    expect(first['core-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    expect(JSON.parse(first['graphql-owners.json'])).toHaveProperty('Query.memory', 'core');
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
     // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.
     const golden = JSON.parse(readFileSync(GOLDEN, 'utf8')) as Record<string, Array<[name: string, hash: string]>>;
@@ -42,7 +54,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(list.length, principal).toBeGreaterThan(0);
       expect(list.map((tool) => tool.name), principal).toEqual(golden[principal].map(([name]) => name).sort());
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('runs as a command with an empty environment and no database, and two runs write the same bytes', async () => {
     // Two processes, so nothing one run left in memory can make the other agree. Neither has an environment beyond
@@ -56,11 +68,11 @@ describe('#6865 pnpm modules:surface', () => {
         run(['--out', join(root, 'a', 'nested')], {}),
         run([`--out=${join(root, 'b')}`], { DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' }),
       ]);
-      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, mcp-tools.json to');
-      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      expect(readdirSync(join(root, 'b')).sort()).toEqual(['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']);
-      for (const file of ['auth-v1.sdl', 'graphql.sdl', 'mcp-tools.json']) {
+      expect(first.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(second.stdout).toContain('Wrote graphql.sdl, auth-v1.sdl, core-v1.sdl, mcp-tools.json, graphql-owners.json, graphql-inventory.json to');
+      expect(readdirSync(join(root, 'a', 'nested')).sort()).toEqual(SURFACE_FILES);
+      expect(readdirSync(join(root, 'b')).sort()).toEqual(SURFACE_FILES);
+      for (const file of SURFACE_FILES) {
         const bytes = readFileSync(join(root, 'a', 'nested', file));
         expect(bytes.length, file).toBeGreaterThan(0);
         expect(bytes.equals(readFileSync(join(root, 'b', file))), `${file}: the two runs differ`).toBe(true);
@@ -86,7 +98,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(added.map((tool) => [tool.name, tool.description])).toEqual([[PROBE, 'A tool only this test registers.']]);
       expect(probed[principal]).toHaveLength(plain[principal].length + 1);
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('lists a tool with its name, description and input schema, sorted by name', async () => {
     const list = (await mcpToolList(buildMcpServer(MCP_SURFACE_PRINCIPALS.user))) as Array<Record<string, unknown>>;

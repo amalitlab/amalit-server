@@ -90,7 +90,6 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
         name: 'My App',
         urn: `${org.urn}:my-app`,
         appType: 'WORKSTATION',
-        role: 'OWNER',
       },
     });
 
@@ -157,7 +156,6 @@ describe('myOrganizations — Apps with soft-deleted Agent (regression)', () => 
         name: 'Live App',
         urn: `${org.urn}:live-app`,
         appType: 'WORKSTATION',
-        role: 'OWNER',
       },
     });
 
