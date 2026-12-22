@@ -85,7 +85,7 @@ describe('#3998 secret.reveal', () => {
 });
 
 import { renderGrantSummary } from './summary.js';
-import { composeAppSecretUrnV2 } from '@hadron-memory/urn-lib-js';
+import { composeAppSecretUrnV2 } from '../../../../shared/lib/urn.js';
 describe('#3998 secret.reveal summary line', () => {
   const action = PLATFORM_ACTIONS.find((x) => x.name === 'secret.reveal')!;
   const app = { urn: 'hrn:app:acme.com:ops' };

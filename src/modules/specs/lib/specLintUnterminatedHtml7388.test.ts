@@ -39,8 +39,8 @@ const OPEN: [string, string][] = [
   ['an open fence under a rule of spaced dashes (#7716)', 'T.\n\n- - -\n\n  ```'],
   ['an open fence under a rule of spaced stars (#7716)', 'T.\n\n* * *\n\n  ```'],
 ];
-/** The body of #7593: its fence stays open and the pass has no closing lines for it, so the document shows it as authored. */
-const NO_CLOSER = '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~';
+/** A body the pass has no closing lines for, so the document shows it as authored: the KNOWN LIMIT of #7583 (a tab after the closer closes for CommonMark, not for marked). It was the body of #7593 until that was fixed (it now gets a closer). */
+const NO_CLOSER = '```\ncode\n  ```\t\n</x>\n- a\n\n  ~~~';
 const CLOSED: [string, string][] = [
   ['a closed pre', 'Text.\n\n<pre x="1">a</pre>'],
   ['a closed comment', 'Text.\n\n<!-- later -->'],
@@ -94,7 +94,7 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     expect(f!.message).not.toContain('It opens at');
   });
 
-  it('an open fence the document finds but cannot close (#7593) is reported too, though the document leaves the body as it is', () => {
+  it('an open fence the document finds but cannot close (#7583) is reported too, though the document leaves the body as it is', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try { expect(shown(NO_CLOSER)).toBe(NO_CLOSER); } finally { warn.mockRestore(); }
     expect(open(NO_CLOSER)).toEqual([expect.objectContaining({ severity: 'ERROR', line: null })]);

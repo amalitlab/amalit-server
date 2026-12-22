@@ -161,4 +161,21 @@ describe('chk_memory_urn_not_prefixed guardrail', () => {
       db.$executeRawUnsafe(`UPDATE memories SET urn = 'hrn:narrowtest' WHERE id = $1`, mem.id),
     ).resolves.toBeGreaterThanOrEqual(1);
   });
+
+  it('#4534: also rejects the display form under ama:, in any case, and keeps a bare root of "ama" writable', async () => {
+    const mem = await resolvers.Mutation.createMemory(
+      null,
+      { name: 'amatest', memoryClass: 'personal' } as any,
+      asHandled(),
+    );
+    for (const urn of ['ama:mem:dana:amatest', 'ama:memory:dana:amatest', 'AMA:MEM:dana:amatest']) {
+      await expect(
+        db.$executeRawUnsafe(`UPDATE memories SET urn = $2 WHERE id = $1`, mem.id, urn),
+        urn,
+      ).rejects.toThrow(/chk_memory_urn_not_prefixed/);
+    }
+    await expect(
+      db.$executeRawUnsafe(`UPDATE memories SET urn = 'ama:amatest' WHERE id = $1`, mem.id),
+    ).resolves.toBeGreaterThanOrEqual(1);
+  });
 });

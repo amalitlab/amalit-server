@@ -21,7 +21,7 @@
 // option is missing it reads SENTRY_TRACES_SAMPLE_RATE itself, so a value
 // rejected below would come back in.
 //
-// #7099: OpenTelemetry starts first, and only when OTEL_EXPORTER_OTLP_ENDPOINT is set and OTEL_SDK_DISABLED is not
+// #7099: OpenTelemetry (traces, and since slice 3c metrics) starts first, and only when OTEL_EXPORTER_OTLP_ENDPOINT is set and OTEL_SDK_DISABLED is not
 // `true`; otherwise none of it is imported. It registers nothing global (otel.ts): Sentry below keeps its own setup,
 // unchanged, and neither receives the other's spans. A malformed setting refuses boot without echoing its value; a
 // failure to start leaves telemetry off with the reason logged, and Sentry starts as always.
@@ -40,13 +40,13 @@ if (otel.on) {
     const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
     startTelemetry({ ratio: otel.ratio, dbSpans: otel.dbSpans });
     // Never the endpoint or the headers.
-    console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always)`);
+    console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always); metrics every 60 s`);
   } catch (err) {
     // Telemetry yields: the server and Sentry start without it. Only the error's name, never its message.
     console.error(`[telemetry] OpenTelemetry could not start and stays off (${err instanceof Error ? err.name : 'error'})`);
   }
 } else if (process.env.NODE_ENV !== 'test') {
-  console.log('[telemetry] OpenTelemetry traces off');
+  console.log('[telemetry] OpenTelemetry traces and metrics off');
 }
 
 const dsn = process.env.SENTRY_DSN?.trim();

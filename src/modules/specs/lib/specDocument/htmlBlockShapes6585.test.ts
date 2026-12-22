@@ -127,7 +127,7 @@ describe('#6940 shapes next to the #6585 shape', () => {
     ['a tab-indented tilde fence: the anchor is kept on the raw body, output unchanged (#7376)', '\t~~~\ncode\n~~~\n</x>\n- a\n\n  ~~~', [], 0, [], null],
     ['a tab-indented fence line after a list item belongs to the item and ends with it, so the bare run after it opens the fence (#7453)', '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '- i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['a body #7376 closes keeps that closer, as long as the longest run, not the opener\'s own (#7453)', '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~', all, 0, [], '\t```\ncode\n```\n</x>\n- a\n\n  ~~~~\n````'],
-    ['KNOWN LIMIT (#7593): the same with the item\'s fence indented two spaces, which the closer\'s check reads as a top-level fence', '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, all, null],
+    ['the same with the item\'s fence indented two spaces: the walk places it in the item (#7593)', '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['the same under an ordered item (#7453)', '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~', all, 0, [], '1. i\n\t```\ncode\n```\n</x>\n- a\n\n  ~~~\n```'],
     ['CRLF line ends, a tab-indented fence line after a list item (#7453)', '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~', all, 0, [], '- i\r\n\t```\r\ncode\r\n```\r\n</x>\r\n- a\r\n\r\n  ~~~\n```'],
   ])('%s', (_name, body, lost, shape, lostAfter, output) => {
@@ -137,6 +137,11 @@ describe('#6940 shapes next to the #6585 shape', () => {
     const out = neutraliseBodyEnd(body);
     expect(out).toBe(output ?? body);
     expect(losers(out)).toEqual(lostAfter);
+  });
+  // #7593: a second pass leaves the closed output as it is.
+  it('the output for a two-space item fence is stable on a second pass', () => {
+    const out = neutraliseBodyEnd('- i\n  ```\ncode\n```\n</x>\n- a\n\n  ~~~');
+    expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
 

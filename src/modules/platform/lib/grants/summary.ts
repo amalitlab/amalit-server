@@ -9,7 +9,7 @@ import { isSecretUseHeaderName, isSecretUsePrefix } from '../secrets/useBinding.
  * canonical URN, never by a name or any other free text. A name can be text the requester wrote, and the server's own
  * sentence must never carry it. The one exception is a described act (#6406), whose words ARE the value signed: they are quoted. Built as written ("built as", not ruled) on the Proposed lines of cor:acl:140:02/:07.
  */
-import { parseSecretUrnV2, parseUrnV2 } from '@hadron-memory/urn-lib-js';
+import { parseSecretUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { ACT_TEXT_TYPE, isActText, quoteActText } from './actText.js';
 import type { ActionParameter } from './actions.js';
 import { CLOSED_VALUE_PARAMETER_TYPES } from './actions.js';

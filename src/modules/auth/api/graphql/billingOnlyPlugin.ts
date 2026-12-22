@@ -13,9 +13,9 @@
 import { GraphQLError } from 'graphql';
 import type { OperationDefinitionNode } from 'graphql';
 import type { ApolloServerPlugin } from '@apollo/server';
-import { AUTHORIZATION_DENIED_CODE } from '../../../auth/lib/auth/authorizationDenied.js';
-import { BILLING_ONLY_FIELDS, isBillingOnlyPrincipal } from '../../../auth/lib/auth/billingRole.js';
-import { fragmentMap, topLevelFieldNames } from '../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { AUTHORIZATION_DENIED_CODE } from '../../lib/auth/authorizationDenied.js';
+import { BILLING_ONLY_FIELDS, isBillingOnlyPrincipal } from '../../lib/auth/billingRole.js';
+import { fragmentMap, topLevelFieldNames } from './impersonationReadOnlyPlugin.js';
 
 export const billingOnlyPlugin: ApolloServerPlugin<{ userId?: string; roles?: string[] }> = {
   async requestDidStart() {
