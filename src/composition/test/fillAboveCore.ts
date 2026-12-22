@@ -63,7 +63,7 @@ beforeAll(async () => {
 coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
   if (recordNodeUsage === null) {
     throw new Error(
-      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/registerHooks.ts " +
+      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -83,7 +83,7 @@ beforeAll(async () => {
 coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
   if (mirrorMovedNodes === null) {
     throw new Error(
-      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/registerHooks.ts " +
+      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -108,7 +108,7 @@ beforeAll(async () => {
 coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   if (recordedKeyCall === null) {
     throw new Error(
-      "core's slot recordedCall was called before the test setup loaded team's recorder (src/composition/test/registerHooks.ts " +
+      "core's slot recordedCall was called before the test setup loaded team's recorder (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -149,7 +149,7 @@ beforeAll(async () => {
 coreNeeds.provide('clientErrorMappings', 'composition', () => {
   if (clientErrorMappings === null) {
     throw new Error(
-      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/registerHooks.ts " +
+      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Format the error from a test or a hook, not while the file is collected.',
     );
   }
@@ -159,7 +159,7 @@ coreNeeds.provide('clientErrorMappings', 'composition', () => {
 coreNeeds.provide('toolRefusal', 'composition', (error) => {
   if (moduleToolRefusal === null) {
     throw new Error(
-      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/registerHooks.ts " +
+      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Answer the error from a test or a hook, not while the file is collected.',
     );
   }
