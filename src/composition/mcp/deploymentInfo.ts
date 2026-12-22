@@ -687,7 +687,13 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // audience, an unknown or unreadable Agent, an Agent not installed in the App, a deleted organization's App). The fine reasons go to an
 // organization ADMIN, or for a user-owned App its owner or a current owner-role member; every other caller reads LICENSE_UNAVAILABLE.
 // No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.118.0';
+// 0.119.0 — BEHAVIOUR (GraphQL) (#3464 slice C, design amendment 3): `myChats(agentRef)` and `myChatsPage(agentRef)` list exactly the chats whose Agent a
+// turn would choose as that Agent: the chat's recorded Agent (only while its home memory has an App), else the memory's `sharedMemoryOfAgentId`, else its
+// `userMemoryOfAgentId`, else the first live Agent with a system memory linked by a live memory item (createdAt, id). Two visible changes: a team-space chat
+// that another Agent answers is no longer listed under this one, and a chat in an App that has since stopped installing the Agent stays listed (no install
+// or licence check, history survives a lapse). A chat no Agent would answer is in no list. Same gate, same caller scope, no `createdBy` filter. SDL: the `myChats` description only,
+// no migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.119.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

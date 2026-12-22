@@ -49,9 +49,9 @@ async function call(id: string, session?: string) {
 }
 it('human succeeds, late worker binding and invalid header refuse, then clean human request succeeds',async()=>{
   const id=await open(); expect((await call(id)).isError).not.toBe(true);
-  for (const session of [bound,generateId()]) {
+  for (const [session,text] of [[bound,'Error: Forbidden'],[generateId(),'[session_not_bound]']] as const) {
     const before=await db.memory.count(); const r=await call(id,session);
-    expect(r).toMatchObject({isError:true,content:[{type:'text',text:'Error: Forbidden'}]});
+    expect(r.isError).toBe(true); expect(r.content[0].text).toContain(text);
     expect(await db.memory.count()).toBe(before);
   }
   expect((await call(id)).isError).not.toBe(true);

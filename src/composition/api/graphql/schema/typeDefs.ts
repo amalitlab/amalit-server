@@ -8753,6 +8753,11 @@ const restTypeDefs = `#graphql
     Saved chats for the current user in their personal memory for an
     agent. Newest first.
 
+    #3464: a chat is listed under the Agent a turn would answer it with (the chat's recorded Agent while its
+    home memory has an App, else the memory's shared or personal Agent pointer, else the first live Agent
+    linked to the memory), and under none if no Agent would answer it. Only that choice counts: the App need not
+    still install the Agent and no licence is read, so history survives a lapse.
+
     Accepts the entity's ID or URN.
     """
     myChats(agentRef: ID!, limit: Int, offset: Int): [Chat!]!
@@ -12016,6 +12021,10 @@ const restTypeDefs = `#graphql
       chatTurnLimits: JSON
       ref: ID!
       name: String
+      """
+      A new slug for the App's URN, on an organization's App. A person's App cannot be renamed: a value that names the
+      slug it already has is ignored (#7792), and any other is refused with BAD_USER_INPUT.
+      """
       urn: String
       appType: AppType
       description: String
