@@ -25,7 +25,7 @@ Nothing here reads chat or sends input by itself; the helpers shell out to the `
 ## The config and state directory stay
 
 `~/.config/hadron-orca-attention-router/config.json` (see `config.example.json`) is still read by ticker-wake and by
-`amalit team worker onboard --config <router.json>` (hadron-cli v0.43.0, "kept from the retired team router"), and
+`amalit team worker onboard --config <router.json>` (hadron-cli v0.43.0, from before the rename to `amalit`, "kept from the retired team router"), and
 the onboard command writes roster entries into the file's `stateDir`. Keep both until a CLI release moves
 onboard off them.
 

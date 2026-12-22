@@ -2,8 +2,8 @@ import type { Prisma } from '../../../../generated/prisma/index.js';
 import { GraphQLError } from 'graphql';
 
 // #7497: the two App locks of a task write live in platform; this path keeps its name.
-export { lockTaskGraph } from '../../../platform/lib/agentTasks/appLocks.js';
 import { lockTaskGraph } from '../../../platform/lib/agentTasks/appLocks.js';
+export { lockTaskGraph };
 /** The single range rule used by creates, dedicated mutations and future edit calls. */
 export function taskPriority(value: number | null | undefined): number {
   if (value == null) return 1;
