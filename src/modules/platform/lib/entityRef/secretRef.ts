@@ -33,7 +33,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, validateAtomShape, UrnParseError } from '../../../../shared/lib/urn.js';
-import { ANY_SCHEME, urnPrefix } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import {
   SecretNotFoundError,
   AppNotFoundError,
@@ -74,6 +74,9 @@ export type ParsedSecretUrn =
       name: string;
     };
 
+/** A secret URN of any scheme the server reads, in any letter case; the capture is what follows the type. */
+const SECRET_URN_PREFIXED = new RegExp(`^${ANY_SCHEME_PATTERN}:secret:(.+)$`, 'i');
+
 /**
  * Decompose an `hrn:secret:…` URN into its owner root + name. Accepts the
  * canonical v2 flat form (`<root>:<name>`), the legacy `::`-separated form, and
@@ -86,7 +89,7 @@ export type ParsedSecretUrn =
  */
 export function parseSecretUrn(ref: string): ParsedSecretUrn {
   // Strip the optional `hrn:secret:` / legacy `urn:secret:` prefix.
-  const prefixMatch = ref.match(new RegExp(`^${ANY_SCHEME}:secret:(.+)$`, 'i'));
+  const prefixMatch = ref.match(SECRET_URN_PREFIXED);
   const body = prefixMatch ? prefixMatch[1] : ref;
   // No whitespace trimming: a segment with surrounding space is malformed, not
   // silently canonicalized (parity with the other resolve*Ref helpers).

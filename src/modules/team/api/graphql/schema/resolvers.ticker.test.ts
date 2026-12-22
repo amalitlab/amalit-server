@@ -876,6 +876,39 @@ describe('cycle 1 — concurrency (the local seat, Diego)', () => {
     const out = await edit;
     expect('err' in out && (out.err as GraphQLError).extensions?.code).toBe('FORBIDDEN');
   });
+
+  it('membership revoked after the first gate but before the write is concealed as TICKER_NOT_FOUND, not Forbidden (#7836)', async () => {
+    const mine = await createTicker(ctx(member.id), { name: 'Mine' });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((r) => { releaseGate = r; });
+    let lockedUp!: () => void;
+    const locked = new Promise<void>((r) => { lockedUp = r; });
+    // The revocation has deleted the caller's AppMember row but not yet committed: the first gate still reads the
+    // committed row, the in-transaction gate waits on that row's lock and then sees it gone.
+    const revoking = db.$transaction(async (tx) => {
+      await tx.appMember.delete({ where: { appId_userId: { appId: app.id, userId: member.id } } });
+      lockedUp();
+      await gate;
+    });
+    await locked;
+    let settled = false;
+    const edit = M.updateTicker({}, { ref: mine.id, input: { enabled: false } }, ctx(member.id)).then(
+      (v: unknown) => { settled = true; return { ok: v }; },
+      (e: unknown) => { settled = true; return { err: e }; },
+    );
+    let waited: boolean;
+    try {
+      await sleep(500);
+      waited = !settled; // the edit passed the first gate and is held inside the write's gate
+    } finally {
+      releaseGate(); // always, so a failure cannot strand the barrier
+    }
+    await revoking;
+    expect(waited).toBe(true);
+    const out = await edit;
+    expect('err' in out && (out.err as GraphQLError).extensions?.code).toBe('TICKER_NOT_FOUND');
+    expect((await db.ticker.findUniqueOrThrow({ where: { id: mine.id } })).enabled).toBe(true);
+  });
 });
 
 describe('cycle 1 — an unheld worker cannot subscribe itself (Diego P2-3)', () => {

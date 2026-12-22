@@ -5,7 +5,7 @@
  * node of any memory. `specs` builds its corpus-anchored patterns from the same two atoms (`specs/lib/specReferences.ts`),
  * so they are declared once, here.
  */
-import { ANY_SCHEME, ANY_SCHEME_IN_ANY_CASE, urnPrefix } from '../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, ANY_SCHEME_PATTERN_IN_ANY_CASE, urnPrefix } from '../../../shared/lib/urnScheme.js';
 
 /** One loc atom (validateLoc's spec 021 charset and 64-character cap). */
 export const URN_ATOM = '[A-Za-z0-9](?:[A-Za-z0-9._-]{0,62}[A-Za-z0-9])?';
@@ -28,7 +28,7 @@ export type ScannedField = (typeof SCANNED_FIELDS)[number];
  * Atoms end in an alphanumeric, so trailing `.`, `)` or `,` are never taken.
  */
 const NODE_URN_TOKEN = new RegExp(
-  `(?<![A-Za-z0-9._:-])${ANY_SCHEME_IN_ANY_CASE}:[Nn][Oo][Dd][Ee]:${URN_ATOM}(?:${URN_SEP}${URN_ATOM})+(?![A-Za-z0-9_-]|:[A-Za-z0-9])`,
+  `(?<![A-Za-z0-9._:-])${ANY_SCHEME_PATTERN_IN_ANY_CASE}:[Nn][Oo][Dd][Ee]:${URN_ATOM}(?:${URN_SEP}${URN_ATOM})+(?![A-Za-z0-9_-]|:[A-Za-z0-9])`,
   'g',
 );
 export function findNodeUrnTokens(text: string | null | undefined): string[] {
@@ -37,7 +37,7 @@ export function findNodeUrnTokens(text: string | null | undefined): string[] {
 }
 
 /** A memory URN's scheme and type, any scheme, either type word, any case. */
-const MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:mem(?:ory)?:`, 'i');
+const MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:mem(?:ory)?:`, 'i');
 
 /** The canonical node URN naming `loc` in the memory published as `memoryUrn`. */
 export const foreignNodeUrn = (memoryUrn: string, loc: string) =>
