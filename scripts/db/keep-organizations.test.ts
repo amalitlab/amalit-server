@@ -481,7 +481,7 @@ describe('keep-organizations: the guards', () => {
   });
   // #7930 item 1: PostgreSQL 17 added transaction_timeout, which statement_timeout = 0 does not lift.
   it('is not stopped by a transaction time limit on the database either (PostgreSQL 17 and later)', async () => {
-    if (Number((await column('SHOW server_version_num'))[0]) < 170000) return;
+    if (Number((await column("SELECT current_setting('server_version_num') AS v"))[0]) < 170000) return;
     await sql(url, `CREATE FUNCTION slow() RETURNS boolean LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_sleep(1.5); RETURN true; END $$;
       ALTER TABLE memory_node_totals ADD CONSTRAINT slow CHECK (memory_id <> 'k-client' OR slow()) NOT VALID; ALTER DATABASE ${NAME} SET transaction_timeout = '1s'`);
     await cutDown();
