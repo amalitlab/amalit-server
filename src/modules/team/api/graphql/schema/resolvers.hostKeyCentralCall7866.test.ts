@@ -249,6 +249,32 @@ describe('#7866 answeredRoots reads the response and never throws', () => {
     });
     expect((await rows()).map(shape)).toEqual([['call', ['call'], null, null]]);
   });
+  /** The id of a transaction that COMMITTED, or of one that ROLLED BACK: what a door's held use names under `xid`. */
+  const xidOfTx = async (commit: boolean): Promise<string> => {
+    let xid = '';
+    try {
+      await db.$transaction(async (tx) => {
+        xid = (await tx.$queryRaw<[{ xid: string }]>`SELECT pg_current_xact_id()::text AS xid`)[0].xid;
+        if (!commit) throw new Error('roll back');
+      });
+    } catch { /* the rollback is the point */ }
+    return xid;
+  };
+  const settleWithDoorUse = async (xid: string) => {
+    const hostId = (await hostOfKeyForRecord(db, { appKeyId: hostKeyId, appId: w.appId }))!;
+    const door = { root: 0, seq: 0, appKeyId: hostKeyId, appId: w.appId, hostId, action: 'read', operationId: null, count: 2, refusedCode: null, xid };
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], uses: [door], rootFields: [{ ordinal: 0, key: 'serverInfo' }] }, async () => {
+      await settleRequestHostKeyUses(db, { key: { appKeyId: hostKeyId, appId: w.appId }, refused: new Set() });
+    });
+  };
+  it('a door whose transaction ROLLED BACK does not cover its root: the answered root gets its `call` and the dropped use leaves nothing', async () => {
+    await settleWithDoorUse(await xidOfTx(false));
+    expect((await rows()).map(shape)).toEqual([['call', ['call'], null, null]]);
+  });
+  it('control: a door whose transaction COMMITTED covers its root: its own row, no `call`', async () => {
+    await settleWithDoorUse(await xidOfTx(true));
+    expect((await rows()).map(shape)).toEqual([['read', ['read'], 2, null]]);
+  });
   it('a person (a user id) or no key names no key', () => {
     expect(answeredRoots(ctx([], { userId: 'u' }))!.key).toBeNull();
     expect(answeredRoots(ctx([], { appKeyId: undefined }))!.key).toBeNull();
