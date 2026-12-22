@@ -74,15 +74,31 @@ function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
   return uses;
 }
 
+/** Every non-test source file under `src` except `skip`, scanned for the raw predicate. */
+function scanSource(skip: ReadonlySet<string>): { uses: string[]; visited: number } {
+  const uses: string[] = [];
+  let visited = 0;
+  for (const full of sourceFiles(join(ROOT, 'src'))) {
+    const rel = relative(ROOT, full);
+    if (skip.has(rel)) continue;
+    visited++;
+    uses.push(...rawPredicateUses(parse(rel), rel));
+  }
+  return { uses, visited };
+}
+
 describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller', () => {
   it('names granteeShareAccess only in its own file, in MCP\'s gate and inside granteeShareAccessFor', () => {
-    const uses: string[] = [];
-    for (const full of sourceFiles(join(ROOT, 'src'))) {
-      const rel = relative(ROOT, full);
-      if (rel === LIB || rel === MCP_GATE) continue;
-      uses.push(...rawPredicateUses(parse(rel), rel));
-    }
+    const { uses, visited } = scanSource(new Set([LIB, MCP_GATE]));
+    // A positive control: a scan that visits nothing, or skips more than it should, would pass on an empty list.
+    expect(visited, 'the scan walked the source tree').toBeGreaterThan(300);
     expect(uses, 'ask granteeShareAccessFor(ctx, memory, opts) instead').toEqual([]);
+  });
+
+  it('lifting the MCP gate\'s exemption makes the scan report it (a positive control)', () => {
+    const { uses } = scanSource(new Set([LIB]));
+    expect(uses.some((u) => u.startsWith(MCP_GATE))).toBe(true);
+    expect(uses.every((u) => u.startsWith(MCP_GATE))).toBe(true);
   });
 
   it('the scan sees an aliased import in the helpers, a call through a namespace and a new export (mutants of the guard)', () => {
