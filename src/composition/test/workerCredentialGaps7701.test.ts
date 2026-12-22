@@ -12,11 +12,10 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
-import { acceptWorkerSessionCredential, recordCredentialSwitchOn } from '../../modules/platform/lib/workerSessionCredential.js';
-import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
-import { withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
-import { resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
-import { bindLineageOf } from '../../modules/platform/lib/workerSessionCredential.js';
+import { acceptWorkerSessionCredential, bindLineageOf, recordCredentialSwitchOn } from '../../modules/platform/lib/workerSessionCredential.js';
+import { mintUserApiKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { liveReadSnapshotContext, withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
+import { Prisma } from '../../generated/prisma/index.js';
 import { isOrgAdminFor } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
 import { loadViewerManages } from '../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
@@ -100,6 +99,9 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
     expect(await codeOf(runTask(foreign, asCredential(c)))).toBe('FORBIDDEN');
     expect(await db.appRun.count()).toBe(before + 1);
     expect(await db.appRun.count({ where: { appId: foreign.id } })).toBe(1); // the holder's own run only
+    // A credential with a blank id is still a credential: refused, never read as the holder (blind P3 at 98212232).
+    const blank = { ...asCredential(c), workerCredential: { id: '', sessionId: c.sessionId, workerId: c.workerId } } as unknown as Context;
+    expect(await codeOf(runTask(sibling, blank))).toBe('FORBIDDEN');
   });
 
   it('organization: importNode into another organization\'s App writes no node and starts no run', async () => {
@@ -122,7 +124,8 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
       await app({ ownerUserId: other }, 'theirs'), await app({ organizationId: o1 }, 'orgapp'),
     ];
     const c = await credentialOf(home);
-    for (const target of [sibling, theirs]) expect(await codeOf(runTask(target, person())), target.id).toBe('OK');
+    // The holder, as themself, launches every one of them: each refusal below is the credential's bound.
+    for (const target of [home, sibling, theirs, orgApp]) expect(await codeOf(runTask(target, person())), target.id).toBe('OK');
     const before = await db.appRun.count();
     expect(await codeOf(runTask(sibling, asCredential(c)))).toBe('OK');
     for (const target of [theirs, orgApp]) expect(await codeOf(runTask(target, asCredential(c))), target.id).toBe('FORBIDDEN');
@@ -140,6 +143,7 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
     const [nodes, runs] = [await db.node.count({ where: { memoryId: homeMemory } }), await db.appRun.count()];
     expect(await codeOf(importNode(theirs, asCredential(c), homeMemory))).toBe('FORBIDDEN');
     expect([await db.node.count({ where: { memoryId: homeMemory } }), await db.appRun.count()]).toEqual([nodes, runs]);
+    expect(await codeOf(importNode(theirs, person(), homeMemory))).toBe('OK'); // the holder may
   });
 });
 
@@ -193,13 +197,110 @@ describe('#7701 item 2: the credential is read again inside the authorized trans
   });
 });
 
+/** Settles to 'done' when `p` settles within `ms`, else 'waiting' (on correct code a waiting party never settles in time). */
+const within = (p: Promise<unknown>, ms = 400): Promise<'done' | 'waiting'> =>
+  Promise.race([p.then(() => 'done' as const, () => 'done' as const), new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), ms))]);
+
+/** A gate: `open()` releases every `wait`. */
+function gate(): { wait: Promise<void>; open: () => void } {
+  let open!: () => void;
+  const wait = new Promise<void>((resolve) => { open = resolve; });
+  return { wait, open };
+}
+
+describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that does not stamp the credential', () => {
+  let home: App;
+  beforeEach(async () => {
+    home = await app({ organizationId: await org('own') }, 'home');
+  });
+  const write = (c: Credential, onInside: () => void = () => {}, hold: Promise<void> = Promise.resolve()) =>
+    codeOf(withAuthorizedTx(asCredential(c), [{ kind: 'user', id: holder }], async () => {}, async () => { onInside(); await hold; }, { timeout: 30_000 }));
+  /** `change` runs in its own transaction and holds its row until `release` opens; resolves when it committed. */
+  const revoker = (change: (tx: Prisma.TransactionClient) => Promise<unknown>, held: () => void, release: Promise<void>) =>
+    db.$transaction(async (tx) => { await change(tx); held(); await release; }, { timeout: 30_000 });
+
+  const ends: Array<[string, (c: Credential, other: string) => (tx: Prisma.TransactionClient) => Promise<unknown>, boolean]> = [
+    ['its worker changes hands', (c, other) => (tx) => tx.worker.update({ where: { id: c.workerId }, data: { heldByUserId: other, heldAt: new Date() } }), false],
+    ['the key it was issued from is revoked', (c) => async (tx) => {
+      const keyId = (await tx.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).lineageUserApiKeyId!;
+      return tx.userApiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
+    }, true],
+  ];
+  const issue = async (viaKey: boolean): Promise<Credential> => {
+    if (!viaKey) return credentialOf(home);
+    await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' });
+    const keyId = (await db.userApiKey.findFirstOrThrow({ where: { userId: holder } })).id;
+    return credentialOf(home, person(holder, { apiKeyId: keyId }));
+  };
+
+  it.each(ends)('a revoker that has not committed when the check runs: the check waits, then refuses (%s)', async (_, end, viaKey) => {
+    const c = await issue(viaKey);
+    const other = (await db.user.create({ data: { handle: `new-${s}`, roles: ['READER'] } })).id;
+    const held = gate(); const release = gate();
+    const revoking = revoker(end(c, other), held.open, release.wait);
+    await held.wait;
+    let wrote = false;
+    const writing = write(c, () => { wrote = true; });
+    expect(await within(writing)).toBe('waiting'); // the check waits on the revoker's row
+    release.open();
+    await revoking;
+    expect(await writing).toBe('FORBIDDEN');
+    expect(wrote).toBe(false);
+  }, 30_000);
+
+  it.each(ends)('a revocation that starts after the check waits until the write commits (%s)', async (_, end, viaKey) => {
+    const c = await issue(viaKey);
+    const other = (await db.user.create({ data: { handle: `new-${s}`, roles: ['READER'] } })).id;
+    const inside = gate(); const release = gate();
+    const writing = write(c, inside.open, release.wait);
+    await inside.wait; // the check has passed and the write is open
+    const revoking = db.$transaction(async (tx) => end(c, other)(tx), { timeout: 30_000 });
+    expect(await within(revoking)).toBe('waiting'); // ordered after the write
+    release.open();
+    expect(await writing).toBe('OK');
+    await revoking;
+  }, 30_000);
+
+  it('a session end that starts after the check waits until the write commits', async () => {
+    const c = await credentialOf(home);
+    const inside = gate(); const release = gate();
+    const writing = write(c, inside.open, release.wait);
+    await inside.wait;
+    const ending = db.session.update({ where: { id: c.sessionId }, data: { endedAt: new Date() } });
+    expect(await within(ending)).toBe('waiting');
+    release.open();
+    expect(await writing).toBe('OK');
+    await ending;
+    expect((await db.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).revokedReason).toBe('session-ended');
+  }, 30_000);
+
+  it('a read snapshot (no locks) refuses a credential that ended before it, and admits a live one', async () => {
+    const snapshot = (c: Credential) => codeOf(db.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return liveReadSnapshotContext(asCredential(c), tx);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead }));
+    const live = await credentialOf(home);
+    expect(await snapshot(live)).toBe('OK');
+    const ended = await credentialOf(home);
+    await db.worker.update({ where: { id: ended.workerId }, data: { heldAt: new Date(Date.now() + 1000) } });
+    expect(await snapshot(ended)).toBe('FORBIDDEN');
+  });
+
+  it('refuses when the switch is turned off between the token step and the write', async () => {
+    const c = await credentialOf(home);
+    expect((await acceptWorkerSessionCredential(db, c.raw)).live).toBe(true);
+    process.env[SWITCH] = 'false';
+    expect(await write(c)).toBe('FORBIDDEN');
+  });
+});
+
 describe('#7701 item 14: importNode(taskRef:) into a personal memory is refused to the credential', () => {
   it('writes no node and starts no run, where its holder\'s own import does both', async () => {
     const home = await app({ organizationId: await org('own') }, 'home');
     const c = await credentialOf(home);
     const personal = (await db.memory.create({ data: { name: 'mine', urn: `mine-${s}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } })).id;
     const refused = await codeOf(importNode(home, asCredential(c), personal));
-    expect(refused).not.toBe('OK');
+    expect(refused).toBe('FORBIDDEN');
     expect([await db.node.count({ where: { memoryId: personal } }), await db.appRun.count()]).toEqual([0, 0]);
     // Control: the holder, as themself, imports into their own personal memory and the run starts.
     expect(await codeOf(importNode(home, person(), personal))).toBe('OK');
@@ -236,6 +337,11 @@ describe('#7701 item 8: isOrgAdminFor gives a credential no platform role', () =
     expect(await isOrgAdminFor(db, holder, orgId, { workerCredential: { id: 'c', sessionId: 's', workerId: 'w' } })).toBe(false);
     expect(await isOrgAdminFor(db, holder, orgId, { impersonation: { orgId } })).toBe(false);
   });
+
+  it('still admits a credential whose holder is the organization\'s ADMIN by membership (only the platform role is skipped)', async () => {
+    const orgId = await org('own'); // the holder is its ADMIN member, with no platform role
+    expect(await isOrgAdminFor(db, holder, orgId, { workerCredential: { id: 'c', sessionId: 's', workerId: 'w' } })).toBe(true);
+  });
 });
 
 describe('#7701 item 3: App.viewerManages gives a credential no platform role (behind the actor check)', () => {
@@ -267,7 +373,16 @@ describe('#7701 item 9: the first switch-on does not deadlock with a door holdin
     }, { timeout: 30_000 });
     await isLocked;
     const switchOn = recordCredentialSwitchOn(db);
-    await new Promise((resolve) => setTimeout(resolve, 500)); // the switch-on is at its table lock: holding it, or waiting for it
+    // The switch-on is at its table lock: waiting for it (EXCLUSIVE conflicts with the door's ROW SHARE), seen in pg_locks
+    // rather than after a fixed sleep (blind P3 at 98212232). A lock that does not conflict is granted at once and never
+    // waits; the poll gives up after 2 s and the deadlock below shows it.
+    for (let tries = 0; tries < 40; tries++) {
+      const [{ waiting }] = await db.$queryRaw<Array<{ waiting: number }>>`
+        SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_class c ON c.oid = l.relation
+        WHERE c.relname = 'worker_session_credentials' AND l.locktype = 'relation' AND NOT l.granted`;
+      if (waiting > 0) break;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
     release();
     const settled = await Promise.allSettled([door, switchOn]);
     expect(settled.map((r) => (r.status === 'rejected' ? String((r.reason as Error).message).slice(0, 120) : 'ok'))).toEqual(['ok', 'ok']);
@@ -286,6 +401,33 @@ describe('#7701 item 10: why a credential is not live is logged, never the crede
       expect([auth.userId, credentialStatus]).toEqual([undefined, 'refused']);
       const logged = info.mock.calls.filter(([line]) => line === 'worker-session-credential.refused');
       expect(logged).toEqual([['worker-session-credential.refused', { reason: 'session-ended' }]]);
+      expect(JSON.stringify(info.mock.calls)).not.toContain(c.raw.slice(8));
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('does not log a value no credential has (anyone can present one)', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const req = { headers: { authorization: `Bearer hdr_wsc_${'0'.repeat(64)}` }, ip: '127.0.0.1', get: () => undefined } as unknown as Request;
+      const { auth } = await resolveCredentialContextWithStatus(req, db);
+      expect(auth.userId).toBeUndefined();
+      expect(info.mock.calls.filter(([line]) => line === 'worker-session-credential.refused')).toEqual([]);
+    } finally {
+      info.mockRestore();
+    }
+  });
+
+  it('logs why the re-check inside the transaction refused it (item 2), never the credential', async () => {
+    const c = await credentialOf(await app({ organizationId: await org('own') }, 'home'));
+    const other = (await db.user.create({ data: { handle: `new-${s}`, roles: ['READER'] } })).id;
+    await db.worker.update({ where: { id: c.workerId }, data: { heldByUserId: other, heldAt: new Date() } });
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      expect(await codeOf(withAuthorizedTx(asCredential(c), [{ kind: 'user', id: holder }], async () => {}, async () => {}))).toBe('FORBIDDEN');
+      expect(info.mock.calls.filter(([line]) => line === 'worker-session-credential.refused-in-tx'))
+        .toEqual([['worker-session-credential.refused-in-tx', { reason: 'hold-changed' }]]);
       expect(JSON.stringify(info.mock.calls)).not.toContain(c.raw.slice(8));
     } finally {
       info.mockRestore();

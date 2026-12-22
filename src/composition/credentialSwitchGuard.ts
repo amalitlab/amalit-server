@@ -4,6 +4,9 @@
  * caller. The access rules are a required slot, so a server without them does not start at all; this asks the rule
  * itself, so a register whose S4 entry is missing or does not apply to a credential's caller refuses the start instead
  * of accepting credentials that reach everything their holder does. With the switch on it says so, once, at the start.
+ *
+ * It proves the rule is registered and applies, not what it allows: the start has no database to ask it with (#7701, blind
+ * P3). What the rule allows is S4's own tests' to prove (`sessionCredentialReach`).
  */
 import { memoryAccessRules } from '../modules/core/lib/auth/memoryAccessRules.js';
 import { workerSessionCredentialEnabled } from '../modules/platform/lib/workerSessionCredential.js';
@@ -23,5 +26,5 @@ export function assertCredentialSwitchSafe(log: (line: string) => void = console
       'WORKER_SESSION_CREDENTIAL_ENABLED is on, but this server\'s access rules do not narrow a worker session\'s credential (sessionCredentialReach, #1880 S4): refusing to start. Turn the switch off or deploy a server with S4.',
     );
   }
-  log('worker session credentials: ACCEPTED on this server (WORKER_SESSION_CREDENTIAL_ENABLED=true; S4 reach rule in place)');
+  log('worker session credentials: ACCEPTED on this server (WORKER_SESSION_CREDENTIAL_ENABLED=true; an S4 reach rule is registered and applies to a credential)');
 }

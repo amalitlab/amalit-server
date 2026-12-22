@@ -256,8 +256,9 @@ async function readLiveContext<C extends AuthRequest>(ctx: C, tx: Prisma.Transac
   }
   // #7701 item 2 (#1880): a worker session's credential is judged again here, as the presented key and sign-in above are.
   // One that ended while this request waited on the anchors (its session ended, its worker changed hands, its holder lost
-  // the App, what it was issued from was withdrawn) commits nothing; with `lockCredentials` its row is held FOR SHARE, so
-  // a door that stamps it (FOR UPDATE) is ordered against this decision.
+  // the App, what it was issued from was withdrawn) commits nothing; with `lockCredentials` every row such an end writes
+  // (its sign-in, key, worker, session, and the credential itself) is held FOR SHARE, so the end is ordered against this
+  // decision (the slot's filler says in which order).
   if (ctx.workerCredential) {
     if (!(await authNeeds.use('workerSessionCredentialLiveInTx')(tx, ctx.workerCredential.id, lockCredentials))) throw authorizationDenied();
   }

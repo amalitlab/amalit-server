@@ -508,7 +508,7 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   // person) that owns its own App, whatever else its holder may launch. Refused with the answer an App the caller cannot
   // launch gets, so the refusal says nothing about the other owner's Apps. Every manual-run door (`runTask(appRef:)`,
   // `importNode(taskRef:, appRef:)`) comes through here.
-  if (ctx.workerCredential?.id && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) throw authorizationDenied();
+  if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) throw authorizationDenied();
   // #5077 (F3a-2; cor:dmo:050:12): an App a person owns, with the switch on, launches for its own key (no user) or for
   // whoever manages it as themself (the owner, an owner-role member). Nobody else: not an ordinary member or subscriber,
   // not a platform admin, not an impersonated session, a run principal or a user who only selected the App. With the

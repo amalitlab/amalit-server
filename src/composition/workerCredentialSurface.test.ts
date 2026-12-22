@@ -17,7 +17,6 @@ const schema = buildSchema(typeDefs);
 const roots = { query: schema.getQueryType()!.getFields(), mutation: schema.getMutationType()!.getFields() };
 const table = WORKER_CREDENTIAL_SURFACE as Record<'query' | 'mutation' | 'tool', Record<string, { own?: string }>>;
 
-/** Every argument path of a field, input objects opened. */
 /**
  * #7701 item 6 (F6): an argument that names a session, by its last name: `session`, `sessions`, or any name ending in
  * `SessionId(s)`, `SessionRef(s)` or `SessionUrn(s)` (`actingSessionId`, `sessionIds`). Not a flag or a number about
@@ -26,6 +25,7 @@ const table = WORKER_CREDENTIAL_SURFACE as Record<'query' | 'mutation' | 'tool',
 const NAMES_A_SESSION = /session(s|Id|Ids|Ref|Refs|Urn|Urns)?$/i;
 const namesASession = (path: string) => NAMES_A_SESSION.test(path.split('.').pop()!);
 
+/** Every argument path of a field, input objects opened. */
 const paths = (args: ReadonlyArray<{ name: string; type: GraphQLInputType }>, prefix = '', depth = 0): string[] =>
   args.flatMap(({ name, type }) => {
     const named = getNamedType(type);
@@ -83,10 +83,15 @@ describe('#1880 S3: the closed table', () => {
     const { tools } = await client.listTools();
     await client.close();
     await server.close();
-    type Schema = { properties?: Record<string, Schema>; items?: Schema };
-    const walk = (schema: Schema | undefined, prefix = ''): string[] =>
-      Object.entries(schema?.properties ?? {}).flatMap(([key, value]) => [prefix + key, ...walk(value.items ?? value, `${prefix}${key}.`)]);
+    type Schema = { properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] };
+    // A union, a nullable or an intersection is opened too (blind P3 at 98212232); a `$ref` would hide a path, so none may appear.
+    const branches = (schema: Schema): Schema[] => [schema, ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])].flatMap(branches)];
+    const walk = (schema: Schema | undefined, prefix = ''): string[] => [...new Set((schema ? branches(schema) : []).flatMap((branch) =>
+      Object.entries(branch.properties ?? {}).flatMap(([key, value]) => [prefix + key, ...walk(value.items ?? value, `${prefix}${key}.`)])))];
+    expect(walk({ properties: { a: { anyOf: [{ properties: { actingSessionId: {} } }, {}] }, b: { items: { oneOf: [{ properties: { sessionRef: {} } }] } } } }))
+      .toEqual(['a', 'a.actingSessionId', 'b', 'b.sessionRef']);
     const listed = tools.filter((tool) => Object.hasOwn(table.tool, tool.name));
+    expect(listed.filter((tool) => JSON.stringify(tool.inputSchema).includes('"$ref"')).map((tool) => tool.name)).toEqual([]);
     expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(table.tool).sort());
     const open = listed.flatMap((tool) => walk(tool.inputSchema as Schema)
       // `session` is judged on every tool (workerCredentialToolRefusal); a rule's `own` is judged by its rule.
@@ -143,7 +148,8 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
   const doors = () => sources(SRC).flatMap((file) => {
     const text = readFileSync(file, 'utf8');
     const rel = file.slice(SRC.length + 1);
-    return [...text.matchAll(CALL)].filter((m) => !/(function|import|\{)\s*$/.test(text.slice(Math.max(0, m.index! - 30), m.index))).map((m) => {
+    // Only a declaration is left out (blind P3 at 98212232): a call after `{` (`=> { resolveAuthContext(req) }`) is a door.
+    return [...text.matchAll(CALL)].filter((m) => !/\bfunction\s*$/.test(text.slice(Math.max(0, m.index! - 30), m.index))).map((m) => {
       const before = text.slice(0, m.index);
       if (rel === 'composition/server.ts') {
         const route = [...before.matchAll(/app\.(get|post|use|all|put|delete)\(\s*([^,]+),/g)].pop();
@@ -153,6 +159,11 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
       return `${rel} ${fn?.[1] ?? fn?.[2] ?? '?'}`;
     });
   }).sort();
+
+  it('are called by their own names (an alias would hide a call from the list below)', () => {
+    const aliased = sources(SRC).filter((file) => /\b(resolveCredentialContextWithStatus|resolveAuthContextWithStatus|resolveAuthContext)\s+as\b/.test(readFileSync(file, 'utf8')));
+    expect(aliased.map((file) => file.slice(SRC.length + 1))).toEqual([]);
+  });
 
   it('are the known ones', () => {
     expect(doors()).toEqual([

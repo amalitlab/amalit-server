@@ -16,12 +16,12 @@ import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
 import { countsForOwnerOf, type CountsForRow } from '../../../auth/lib/ownerLimits/countsFor.js';
 import { checkAssetBytesHeadroom, lockMemoryOwner } from '../../lib/asset/ownerBytes.js';
 import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
-const isAdminFor = isOrgAdminForCaller({});
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { OwnerRef } from '../../../auth/lib/owner.js';
 import { beginAssetUploadV2 } from './beginAssetUpload.js';
 import { completeAssetUpload } from './completeAssetUpload.js';
 import { restoreAsset } from './restoreAsset.js';
+const isAdminFor = isOrgAdminForCaller({});
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 vi.mock('../../integrations/objectstore/index.js', () => ({

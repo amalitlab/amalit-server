@@ -21,10 +21,11 @@ const port = Number(process.env.PORT ?? 4000);
 // attempt below is tracked; a later POST /reload never changes readiness.
 const readiness = createReadiness();
 
-const app = await createServer({ readiness });
-
-// #7701 item 4: with the switch on, the start is refused unless S4's reach rule narrows a credential (throws).
+// #7701 item 4: with the switch on, the start is refused unless S4's reach rule narrows a credential (throws). Before
+// createServer, which starts the job loops, so a refused start starts nothing (the registers are filled on import).
 assertCredentialSwitchSafe();
+
+const app = await createServer({ readiness });
 
 // #1880 (S3): with the switch on, the first start records it and ends every worker session credential issued before, before
 // one can be presented. A database that does not answer must not stop the server: a presentation asks this again.

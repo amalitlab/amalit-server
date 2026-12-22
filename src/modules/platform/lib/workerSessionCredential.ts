@@ -314,20 +314,44 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
  * `auth`'s slot `workerSessionCredentialLiveInTx` (`auth/needs.ts`, #7701 item 2): the credential the token step accepted,
  * judged again inside an authorized transaction, after the caller's anchors are held (`liveTxContext`). Every end the token
  * step judges is judged here ({@link findEndReason}), plus a stamp and the switch, so a credential that ended while the
- * request waited on a lock commits nothing. With `lock` the row is taken `FOR SHARE`, as a presented user key's is: a door
- * that stamps it holds it `FOR UPDATE` ({@link stampMayNotHold}), so one of the two waits for the other. Writes nothing: a
- * stamp here would roll back with the refusal, and the next presentation stamps it. Dormancy is not judged: it does not end
- * the session, and the token step has just found the session awake.
+ * request waited on a lock commits nothing. Writes nothing: a stamp here would roll back with the refusal, and the next
+ * presentation stamps it. Dormancy is not judged: it does not end the session, and the token step has just found the session
+ * awake.
+ *
+ * With `lock`, every row an end is decided by is taken `FOR SHARE` before it is judged, not only the credential's: most ends
+ * do not stamp the credential when they happen (a hold change writes the worker, a withdrawn key or sign-in writes its own
+ * row), so a lock on the credential alone would order nothing against them. An end that writes one of these rows either
+ * commits first (and is judged here, or a SERIALIZABLE snapshot that predates it fails the locking read and retries) or waits
+ * for this transaction. The order is the one a revoker writes in, the cause before the credential (an ended sign-in, then a
+ * key, then the worker, then the session, whose end the trigger stamps on the credential; `stampMayNotHold` takes the
+ * credential last), so the two cannot wait on each other. A person's deletion deletes their sessions in its own transaction,
+ * so the session's lock orders it. The rows' ids are immutable (`worker_session_credential_immutable`), so the unlocked read
+ * that finds them is safe.
  */
 export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClient, credentialId: string, lock: boolean): Promise<boolean> {
-  if (!workerSessionCredentialEnabled()) return false;
+  // Why it is refused here is logged as the token step logs it (#7701 item 10; blind P3 at 98212232): a closed word, never
+  // the credential. The caller's answer is the same for every reason.
+  const refused = (reason: string) => { console.info('worker-session-credential.refused-in-tx', { reason }); return false; };
+  if (!workerSessionCredentialEnabled()) return refused('switch-off');
+  const row = await tx.workerSessionCredential.findUnique({ where: { id: credentialId } });
+  if (!row) return refused('unknown');
+  if (row.revokedAt) return refused(row.revokedReason ?? 'revoked');
+  if (lock) {
+    const originSignInId = row.lineageUserApiKeyId
+      ? (await tx.userApiKey.findUnique({ where: { id: row.lineageUserApiKeyId }, select: { originSignInId: true } }))?.originSignInId ?? null
+      : null;
+    const signIns = [originSignInId, row.lineageSignInId].filter((id): id is string => id !== null).sort();
+    if (signIns.length > 0) await tx.$queryRaw`SELECT id FROM sign_ins WHERE id = ANY(${signIns}) ORDER BY id FOR SHARE`;
+    if (row.lineageUserApiKeyId) await tx.$queryRaw`SELECT id FROM user_api_keys WHERE id = ${row.lineageUserApiKeyId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM workers WHERE id = ${row.workerId} FOR SHARE`;
+    await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${row.sessionId} FOR SHARE`;
+  }
   const held = lock
     ? await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL FOR SHARE`
     : await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL`;
-  if (held.length !== 1) return false;
-  const row = await tx.workerSessionCredential.findUnique({ where: { id: credentialId } });
-  if (!row || row.revokedAt) return false;
-  return (await findEndReason(tx, row, new Date())) === null;
+  if (held.length !== 1) return refused('revoked');
+  const ended = await findEndReason(tx, row, new Date());
+  return ended === null ? true : refused(ended);
 }
 
 type CredentialRow = {

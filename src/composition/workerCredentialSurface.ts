@@ -19,7 +19,8 @@ import { AUTHORIZATION_DENIED_CODE } from '../modules/auth/lib/auth/authorizatio
 import { fragmentMap, topLevelFieldNames } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { otherSessionRefusal, WORKER_CREDENTIAL_OTHER_SESSION } from '../modules/platform/lib/requestSessionBinding.js';
 
-type Rule = { own?: string; required?: true; refuse?: readonly string[] };
+/** `required` only beside `own` (#7701, blind P3): it is the own argument's, and a rule without one has nothing to require. */
+type Rule = { own: string; required?: true; refuse?: readonly string[] } | { own?: undefined; required?: undefined; refuse?: readonly string[] };
 type Surface = Readonly<Record<string, Rule>>;
 
 const listed = (names: string): Surface => Object.fromEntries(names.trim().split(/\s+/).map((name) => [name, {}]));
