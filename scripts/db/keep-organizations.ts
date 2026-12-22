@@ -7,7 +7,8 @@
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
  *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> <safety.json> [plan.json]
  *
- * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too.
+ * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too,
+ * and of the renamed URNs (#7862) only those of the Agents named in `keepAgents` are looked for.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization: run the search for mentions.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
@@ -58,11 +59,11 @@ function read<T extends object>(path: string, shape: Record<keyof T & string, 't
 /** The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot skip it. */
 const readInput = (path: string): KeepInput => read<KeepInput>(path, {
   keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
-  serverOrganization: 'text', serverUrl: 'text',
+  keepAgents: 'list', serverOrganization: 'text', serverUrl: 'text',
 });
 /** The links `plan` found broken, from a plan made for this same input and, in `check`, this same database: any other file could hide a new one. */
-function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<string, number>; identity: Identity } {
-  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown; identity?: unknown } | null;
+function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<string, number>; identity: Identity; renamed: string[] } {
+  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown; identity?: unknown; moved?: unknown } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
   const links = p.alreadyBroken;
   if (typeof links !== 'object' || links === null || Array.isArray(links) || !Object.values(links).every((n) => Number.isInteger(n) && (n as number) > 0)) {
@@ -72,7 +73,10 @@ function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<strin
   if (typeof who !== 'object' || who === null || ![who.database, who.oid, who.cluster].every((x) => typeof x === 'string')) {
     throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
   }
-  return { alreadyBroken: links as Record<string, number>, identity: who as Identity };
+  // The old URNs of the rename (#7862): the check looks for every one of them.
+  const moved = p.moved;
+  if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string')) throw new KeepRefusal(`${path}: moved is not a list of renames: run plan again`);
+  return { alreadyBroken: links as Record<string, number>, identity: who as Identity, renamed: moved.map((m) => m.old as string) };
 }
 /** What a pass of the check does not say (#7930). */
 const MENTIONS = 'a pass does not prove that no kept row mentions a removed organization; run the search for mentions';
@@ -95,7 +99,7 @@ async function main(argv: string[]): Promise<number> {
   const safety = readSafety(rest[1]);
   if (verb === 'check') {
     const planned = rest[2] ? readPlan(rest[2], input) : undefined;
-    const found = await check(url, input, safety, planned?.alreadyBroken, planned?.identity);
+    const found = await check(url, input, safety, planned?.alreadyBroken, planned?.identity, planned?.renamed);
     for (const f of found) console.log(f);
     console.log(found.length ? `check FAILED: ${found.length} finding(s)` : `check passed\n${MENTIONS}`);
     return found.length ? 1 : 0;
@@ -119,6 +123,13 @@ async function main(argv: string[]): Promise<number> {
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);
+  for (const m of p.moved) console.log(`moves to ${input.serverOrganization}: ${m.kind} ${m.old} becomes ${m.new}`);
+  for (const [column, n] of Object.entries(p.rewrites)) console.log(`renamed URN rewritten: ${column}: ${n}`);
+  for (const name of p.approvalsSuperseded) console.log(`approval superseded, approve again on the target: node ${name}`);
+  for (const name of p.approvalSnapshotRewritten) console.log(`approved revision rewritten, reads TAMPERED until approved again on the target: node ${name}`);
+  for (const name of p.recompileOnTarget) console.log(`compiled boot prompt rewritten, recompile and approve on the target before it is served: node ${name}`);
+  for (const name of p.notScanned) console.log(`not scanned for renamed URNs, encrypted: memory ${name}`);
+  if (p.embeddingsDropped) console.log(`vectors of rewritten nodes dropped, built again on the target: ${p.embeddingsDropped}`);
   console.log(verb === 'plan' ? `plan ${p.hash}` : `applied, check passed\n${MENTIONS}`);
   return 0;
 }

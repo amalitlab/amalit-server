@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
+import { planRename, type RenamePlan } from './rename.js';
 import { RULES, SEEDED } from './rules.js';
 
 export interface KeepInput {
@@ -22,6 +23,11 @@ export interface KeepInput {
   uninstallApps: string[];
   /** URNs of Apps whose App keys and host registration stay. */
   keepCredentialsOfApps: string[];
+  /**
+   * URNs of Agents of an owner who is not kept, kept all the same (#7862). Each, every Agent it extends or imports whose
+   * owner is not kept either, and their system memories move to `serverOrganization` and are renamed to its domain.
+   */
+  keepAgents: string[];
   /** URN of the kept organization that runs the new server. */
   serverOrganization: string;
   /** The address of the new server. */
@@ -39,7 +45,7 @@ interface Ref { table: string; column: string; notNull: boolean; array: boolean;
 export interface Catalog { tables: string[]; refs: Ref[]; key: Map<string, string>; primary: Map<string, string[]>; blocks: { table: string; target: string }[] }
 /** Which database, in which cluster, a plan was made for (#7930). */
 export interface Identity { database: string; oid: string; cluster: string }
-export interface Plan {
+export interface Plan extends RenamePlan {
   hash: string;
   /** The database the plan was made in: `check` refuses a plan file that names another one. */
   identity: Identity;
@@ -68,6 +74,19 @@ export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSO
  * (chk_app_owner_xor and its two siblings); the organization decides here even without it.
  */
 const OWNER_STAYS = `COALESCE(organization_id IN (${set('organizations')}) OR (organization_id IS NULL AND owner_user_id IN (${set('full_users')})), false)`;
+
+/**
+ * The owner of a moved Agent or memory is not lost: `moveToServer` gives it `serverOrganization` before the wipe (#7862).
+ * Column -> the keep set of the moved rows of its table.
+ */
+const MOVES_WITH_ITS_OWNER: Readonly<Record<string, string>> = {
+  'agents.organization_id': 'moved_agents', 'agents.owner_user_id': 'moved_agents',
+  'memories.organization_id': 'moved_memories', 'memories.owner_user_id': 'moved_memories',
+};
+const notMoved = (r: { table: string; column: string }) => {
+  const moved = MOVES_WITH_ITS_OWNER[`${r.table}.${r.column}`];
+  return moved ? ` AND t.id NOT IN (${set(moved)})` : '';
+};
 
 /** References cleared on rows that go, so that a circle of RESTRICT or NO ACTION keys can be deleted at all. */
 const CIRCLES = ['agents.extends_agent_id', 'grants.signature_id'];
@@ -228,7 +247,7 @@ async function fill(c: Client, name: string, select: string): Promise<void> {
 const PLAN_READS = ['app_keys', 'host_registrations'];
 
 /** Every name the operator gave must be exactly one row. A typing error must never read as "keep nothing". */
-async function named(c: Client, what: 'organizations' | 'apps' | 'users', names: string[]): Promise<string[]> {
+async function named(c: Client, what: 'organizations' | 'apps' | 'agents' | 'users', names: string[]): Promise<string[]> {
   const column = what === 'users' ? 'handle' : 'urn';
   const { rows } = await c.query(`SELECT id, ${column} AS name FROM ${what} WHERE ${column} = ANY ($1::text[]) AND deleted_at IS NULL`, [names]);
   const missing = names.filter((n) => rows.filter((r) => r.name === n).length !== 1);
@@ -251,6 +270,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   const removed = await named(c, 'apps', input.removeApps);
   const uninstalled = await named(c, 'apps', input.uninstallApps);
   const credentialApps = await named(c, 'apps', input.keepCredentialsOfApps);
+  const namedAgents = await named(c, 'agents', input.keepAgents);
 
   await fill(c, 'organizations', ids(orgs));
   // Who only a removed App ties to a kept organization goes with that App.
@@ -269,6 +289,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
     // The Agents owned here, and everything a kept Agent, install or worker stands on.
     await fill(c, 'agents', `WITH RECURSIVE need(id) AS (
         SELECT id FROM agents WHERE ${OWNER_STAYS}
+        UNION ${ids(namedAgents)}
         UNION SELECT agent_id FROM app_agents WHERE app_id IN (${set('apps')})
         UNION SELECT agent_id FROM workers WHERE app_id IN (${set('apps')})
         UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
@@ -291,11 +312,22 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
   await fill(c, 'credential_apps', ids(credentialApps));
 
+  // #7862: the named Agents, what they extend or import, and their system memories move when their owner is not kept.
+  const ownerKept = (await c.query(`SELECT urn FROM agents WHERE id IN (${ids(namedAgents)}) AND ${OWNER_STAYS} ORDER BY 1`)).rows.map((r) => r.urn);
+  if (ownerKept.length) throw new KeepRefusal(`keepAgents names an Agent whose owner is kept anyway: ${ownerKept.join(', ')}`);
+  await fill(c, 'moved_agents', `WITH RECURSIVE need(id) AS (
+      ${ids(namedAgents)}
+      UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
+        SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
+        UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
+    ) SELECT id FROM agents WHERE id IN (SELECT id FROM need) AND NOT ${OWNER_STAYS}`);
+  await fill(c, 'moved_memories', `SELECT system_memory_id FROM agents WHERE id IN (${set('moved_agents')}) AND system_memory_id IN (SELECT id FROM memories WHERE NOT ${OWNER_STAYS})`);
+
   const foreign = (await c.query(
-    `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${set('agents')}) AND NOT ${OWNER_STAYS}
-     UNION ALL SELECT 'memory ' || urn FROM memories WHERE id IN (${set('memories')}) AND NOT ${OWNER_STAYS} ORDER BY 1`,
+    `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${set('agents')}) AND NOT ${OWNER_STAYS} AND id NOT IN (${set('moved_agents')})
+     UNION ALL SELECT 'memory ' || urn FROM memories WHERE id IN (${set('memories')}) AND NOT ${OWNER_STAYS} AND id NOT IN (${set('moved_memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name);
-  if (foreign.length) throw new KeepRefusal(`kept Agents stand on rows of an owner who is not kept. Keep the organization, or name the person under people: ${foreign.join(', ')}`);
+  if (foreign.length) throw new KeepRefusal(`kept Agents stand on rows of an owner who is not kept. Keep the organization, name the person under people, or name the Agent under keepAgents: ${foreign.join(', ')}`);
 
   const targets = new Set(cat.refs.map((r) => r.target));
   const derived = cat.tables.filter((t) => !(SEEDED as readonly string[]).includes(t));
@@ -307,7 +339,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
 
   await fill(c, 'users', set('full_users'));
   for (const r of cat.refs.filter((x) => x.target === 'users' && x.table !== 'users' && RULES[x.table] !== 'none')) {
-    await fill(c, 'users', `SELECT u.id FROM ${q(r.table)} t JOIN users u ON u.id = ${r.array ? `ANY (t.${q(r.column)})` : `t.${q(r.column)}`} WHERE ${keepWhere(cat, r.table)}`);
+    await fill(c, 'users', `SELECT u.id FROM ${q(r.table)} t JOIN users u ON u.id = ${r.array ? `ANY (t.${q(r.column)})` : `t.${q(r.column)}`} WHERE ${keepWhere(cat, r.table)}${notMoved(r)}`);
   }
 }
 
@@ -321,7 +353,7 @@ export function lostWhere(cat: Catalog, r: Ref): string {
   return `${keepWhere(cat, r.table)} AND ${isLost(cat, r)}`;
 }
 function isLost(cat: Catalog, r: Ref): string {
-  if (!r.array) return goes(cat, r);
+  if (!r.array) return `(${goes(cat, r)}${notMoved(r)})`;
   return `EXISTS (SELECT 1 FROM unnest(t.${q(r.column)}) e(id) JOIN ${q(r.target)} x ON x.${q(cat.key.get(r.target)!)} = e.id WHERE e.id NOT IN (${set(r.target)}))`;
 }
 
@@ -398,13 +430,23 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
         AND class NOT IN ('personal', 'private') AND COALESCE(user_memory_of_agent_id, install_of_agent_id) IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
+  const rename = await planRename(c, cat, input.serverOrganization);
+  // The vectors of a rewritten node go, and the target builds them again.
+  tables.node_embeddings = { ...tables.node_embeddings, keep: tables.node_embeddings.keep - rename.embeddingsDropped };
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, ...rename };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
   // swaps one kept row for another keeps every count (#7930).
   const sets = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relpersistence = 't' AND relnamespace = pg_my_temp_schema() AND relname LIKE 'keep\\_%' ORDER BY 1`)).rows.map((r) => r.relname as string);
   for (const name of sets) digest.update(`${name}:${(await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(name)}`)).rows[0].h};`);
   return { hash: digest.digest('hex'), identity, input: inputDigest(input), ...body };
+}
+
+/** The moved Agents and memories get `serverOrganization` as their owner, before their old owner goes (#7862). Triggers are off. */
+export async function moveToServer(c: Client, input: KeepInput): Promise<void> {
+  for (const [table, moved] of [['agents', 'moved_agents'], ['memories', 'moved_memories']]) {
+    await c.query(`UPDATE ${table} SET organization_id = (SELECT id FROM organizations WHERE urn = $1), owner_user_id = NULL WHERE id IN (${set(moved)})`, [input.serverOrganization]);
+  }
 }
 
 /** Delete what goes and clear the links to it. Triggers are off; foreign keys stay on. */

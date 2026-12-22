@@ -1,6 +1,7 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, refuseInput, removeTheRest } from './engine.js';
+import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, moveToServer, type Plan, readCatalog, refuseInput, removeTheRest } from './engine.js';
+import { applyRename, renameFindings } from './rename.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
@@ -142,14 +143,17 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       const now = await makePlan(c, cat, input, me);
       if (now.hash !== planHash) throw new KeepRefusal('the plan has changed: run plan again and read it');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
+      await moveToServer(c, input);
       await removeTheRest(c, cat, now);
+      // After the delete, so only kept rows are rewritten; the plan's counts must be met exactly (#7862).
+      await applyRename(c, cat, now);
       // After the delete: a row that goes is not rewritten first (#7930). The passkey, schedule and run lines stay before
       // SET CONSTRAINTS ALL IMMEDIATE below, as the kept rows they change are judged there.
       await quiet(c, input);
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
-      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input))];
+      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input, now.moved.map((m) => m.old)))];
       if (wrong.length) throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       // The marker is for one run. What becomes a server must not still say that it may be cut down.
       await c.query(`DROP TABLE public.${MARKER}`);
@@ -243,8 +247,11 @@ const MAY_STAY = `WITH orgs AS (SELECT id FROM organizations WHERE urn = ANY ($2
     OR id IN (SELECT user_id FROM app_members WHERE app_id IN (SELECT id FROM theirs))
     OR id IN (SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (SELECT id FROM orgs)))`;
 
-/** The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. */
-export async function findings(c: Client, cat: Catalog, input: KeepInput): Promise<string[]> {
+/**
+ * The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. `renamed`
+ * is the old URNs of the moved Agents and memories (#7862): no row of any table may still name one.
+ */
+export async function findings(c: Client, cat: Catalog, input: KeepInput, renamed: string[] = []): Promise<string[]> {
   const out: string[] = [];
   const count = async (label: string, sql: string, params: unknown[] = []) => {
     const n = Number((await c.query(sql, params)).rows[0].n);
@@ -276,15 +283,19 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
   await count('App keys of an App that was not named', `SELECT count(*) AS n FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE a.urn <> ALL ($1::text[])`, [input.keepCredentialsOfApps]);
   await count('administrators that were not named', `SELECT count(*) AS n FROM users WHERE 'ADMIN' = ANY (roles) AND handle <> ALL ($1::text[])`, [input.admins]);
   await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);
+  await count('named Agents that are not owned by the server organization', `SELECT count(*) AS n FROM unnest($1::text[]) want(urn)
+    WHERE NOT EXISTS (SELECT 1 FROM agents a JOIN organizations o ON o.id = a.organization_id WHERE lower(a.urn) = lower($2 || substr(want.urn, strpos(want.urn, ':'))) AND o.urn = $2)`,
+  [input.keepAgents, input.serverOrganization]);
+  out.push(...await renameFindings(c, cat, [...new Set([...renamed, ...input.keepAgents])]));
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
   return out;
 }
 
 /**
  * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
- * broken link counts as a finding.
+ * broken link counts as a finding. `renamed` is the plan's old URNs; without them only the named Agents' are looked for.
  */
-export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}, planFor?: Identity): Promise<string[]> {
+export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}, planFor?: Identity, renamed: string[] = []): Promise<string[]> {
   refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseServing(c, safety);
@@ -294,7 +305,7 @@ export async function check(url: string, input: KeepInput, safety: Safety, alrea
     try {
       await room(c);
       const cat = await readCatalog(c);
-      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input))];
+      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input, renamed))];
     } finally {
       await c.query('ROLLBACK').catch(() => {});
     }
