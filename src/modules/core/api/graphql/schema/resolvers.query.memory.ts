@@ -7,7 +7,6 @@ import { deserializeTags } from '../../../../../shared/integrations/db/provider.
 import {
   type Context,
   requireRole,
-  granteeShareAccess,
   canReadMemoryRecord,
   MEMORY_RECORD_GATE_SELECT,
   pageArgs,

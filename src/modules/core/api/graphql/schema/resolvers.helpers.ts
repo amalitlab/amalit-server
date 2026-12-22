@@ -536,6 +536,21 @@ export function shareArmRefusedTo(ctx: Context): boolean {
 }
 
 /**
+ * hadron-internal#150: the one GraphQL way to ask whether the caller holds a share on a memory. The refusal
+ * ({@link shareArmRefusedTo}) is inside it, so a door cannot ask the share half of the gate and forget the refusal half:
+ * a context the refusal names, and a context with no user, hold no share. Resolver code never calls the raw
+ * `granteeShareAccess` (MCP's gate does, behind `actsAsThemselves`); `shareArmGuard150.test.ts` fails on a new caller.
+ */
+export async function granteeShareAccessFor(
+  ctx: Context,
+  memory: Parameters<typeof granteeShareAccess>[2],
+  opts?: Parameters<typeof granteeShareAccess>[3],
+): Promise<boolean> {
+  if (!ctx.userId || shareArmRefusedTo(ctx)) return false;
+  return granteeShareAccess(ctx.db, ctx.userId, memory, opts);
+}
+
+/**
  * The caller's OWN user principal, with every App-derived reach stripped
  * (#1349).
  *
@@ -836,7 +851,7 @@ export async function canReadMemoryRecord(
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     // hadron-internal#149: a context refused the share arm reads no shared record, as it lists none (getAccessibleMemoryIds).
-    if (ctx.userId && !shareArmRefusedTo(ctx) && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
+    if (await granteeShareAccessFor(ctx, memory)) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
     // a userless run and all other callers still receive no access here.
     return false;
@@ -1437,9 +1452,9 @@ export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 // ── Memory access control ──────────────────────────────────────────────
 
-// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate;
-// re-exported here so its GraphQL callers keep this import path.
-export { granteeShareAccess };
+// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate.
+// It is NOT re-exported here (hadron-internal#150): a GraphQL door asks `granteeShareAccessFor` above, which carries the
+// refusal, and `shareArmGuard150.test.ts` fails on any other non-MCP call of the raw predicate.
 
 /**
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
@@ -2011,7 +2026,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
     // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
-    if (!shareArmRefusedTo(ctx) && await granteeShareAccess(ctx.db, ctx.userId, memory, { requireWrite: true })) return;
+    if (await granteeShareAccessFor(ctx, memory, { requireWrite: true })) return;
     throw memoryWriteForbidden();
   }
 

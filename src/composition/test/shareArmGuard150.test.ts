@@ -1,0 +1,177 @@
+/**
+ * hadron-internal#150 (cor:acl:010:01 "Stays out", cor:acl:100:03): the share arm's refusal is structural at every GraphQL
+ * door, not a convention each door keeps.
+ *
+ * - G1: no non-MCP source file calls the raw `granteeShareAccess`. Its callers are its own file, MCP's gate (behind
+ *   `actsAsThemselves`) and `granteeShareAccessFor`, the one GraphQL way, which carries the refusal. A new door that asks
+ *   the raw predicate fails here.
+ * - G2 (F8 of the #84 review): the rows below name every branch of `refusedShareArm` as the source states it. A branch
+ *   added to the predicate without a refused-context row fails, and so does a row for a branch no longer there.
+ * - G3: each row is refused by `refusedShareArm` and by `granteeShareAccessFor`, which still admits the grantee acting
+ *   as themselves and a context the server builds for the person.
+ */
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import { runAuthContext } from '../../modules/auth/lib/auth/runPrincipal.js';
+import { refusedShareArm } from '../../modules/core/lib/auth/granteeShareAccess.js';
+import { granteeShareAccessFor, userPrincipalOnly } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import type { Context } from '../api/graphql/schema/resolvers.js';
+
+const ROOT = join(import.meta.dirname, '..', '..', '..');
+const CASE_TIMEOUT = 60_000;
+const LIB = 'src/modules/core/lib/auth/granteeShareAccess.ts';
+const MCP_GATE = 'src/modules/core/mcp/access-control.ts';
+const HELPERS = 'src/modules/core/api/graphql/schema/resolvers.helpers.ts';
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) {
+      if (name === 'generated' || name === 'test' || name === 'node_modules') continue;
+      sourceFiles(full, out);
+    } else if (/\.ts$/.test(name) && !/\.test\.ts$/.test(name)) out.push(full);
+  }
+  return out;
+}
+const parse = (rel: string) => ts.createSourceFile(rel, readFileSync(join(ROOT, rel), 'utf8'), ts.ScriptTarget.Latest, true);
+
+/** The name of the function, method or arrow-bound constant a node sits in, or null at module level. */
+function enclosingFunction(node: ts.Node): string | null {
+  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+    if (ts.isFunctionDeclaration(n) && n.name) return n.name.text;
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) return n.name.text;
+  }
+  return null;
+}
+
+describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller', () => {
+  it('names granteeShareAccess only in its own file, in MCP\'s gate and inside granteeShareAccessFor', () => {
+    const uses: string[] = [];
+    for (const full of sourceFiles(join(ROOT, 'src'))) {
+      const rel = relative(ROOT, full);
+      if (rel === LIB || rel === MCP_GATE) continue;
+      const sf = parse(rel);
+      const visit = (n: ts.Node): void => {
+        // Identifiers only (a comment is not code); an import specifier, an export, a call and a reference all count.
+        if (ts.isIdentifier(n) && n.text === 'granteeShareAccess') {
+          const fn = enclosingFunction(n);
+          const inImport = ts.findAncestor(n, ts.isImportDeclaration) !== undefined;
+          const inWrapper = rel === HELPERS && (fn === 'granteeShareAccessFor' || inImport);
+          // A type-only lookup of its signature (Parameters<typeof granteeShareAccess>) is no call.
+          const inTypeof = ts.findAncestor(n, ts.isTypeQueryNode) !== undefined;
+          if (!inWrapper && !inTypeof) uses.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(sf);
+    }
+    expect(uses, 'ask granteeShareAccessFor(ctx, memory, opts) instead').toEqual([]);
+  });
+
+  it('the wrapper is the only caller in resolvers.helpers.ts, and it asks the refusal itself', () => {
+    const sf = parse(HELPERS);
+    const calls: string[] = [];
+    let wrapper: ts.FunctionDeclaration | undefined;
+    const visit = (n: ts.Node): void => {
+      if (ts.isFunctionDeclaration(n) && n.name?.text === 'granteeShareAccessFor') wrapper = n;
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'granteeShareAccess') calls.push(enclosingFunction(n) ?? '(module)');
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(calls).toEqual(['granteeShareAccessFor']);
+    const text = wrapper!.getText(sf);
+    expect(text.indexOf('shareArmRefusedTo(ctx)')).toBeGreaterThan(-1);
+    expect(text.indexOf('shareArmRefusedTo(ctx)')).toBeLessThan(text.indexOf('granteeShareAccess(ctx.db'));
+  });
+});
+
+let orgId: string, grantee: string, owner: string;
+let shared: { id: string; organizationId: string | null; class: string; userMemoryOfAgentId: string | null };
+
+const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
+  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra });
+const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
+
+/**
+ * One row per branch of `refusedShareArm`, keyed by the branch's source text (whitespace removed), each a caller the
+ * branch alone refuses.
+ */
+const rows: Readonly<Record<string, readonly [string, () => AuthContext]>> = {
+  '!!auth.appKeyId': ['an App key carrying the grantee', () => userKey(grantee, { appKeyId: generateId() })],
+  '!!auth.impersonation': ['an impersonation of the grantee', () => userKey(grantee, {
+    // The real shape (ImpersonationContext), so a renamed field fails to compile instead of passing on truthiness.
+    impersonation: { sessionId: generateId(), actorUserId: owner, orgId, expiresAt: new Date(Date.now() + 3_600_000) },
+  })],
+  'isRunPrincipal(auth)': ['a run for the grantee', () => runAuthContext({ id: generateId(), appId: generateId(), userId: grantee, organizationId: orgId })],
+  '!!binding.sessionId': ['a bound session (at init, or per request)', () => userKey(grantee, { sessionId: generateId() })],
+  'binding.sessionBindingRefused===true': ['a refused binding', () => userKey(grantee, { sessionBindingRefused: true })],
+};
+
+/** The operands of `refusedShareArm`'s return, as the source writes them. */
+function refusedShareArmBranches(): string[] {
+  const sf = parse(LIB);
+  let ret: ts.Expression | undefined;
+  const visit = (n: ts.Node): void => {
+    if (ts.isFunctionDeclaration(n) && n.name?.text === 'refusedShareArm') {
+      for (const s of n.body!.statements) if (ts.isReturnStatement(s)) ret = s.expression;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  const out: string[] = [];
+  const flatten = (e: ts.Expression): void => {
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.BarBarToken) { flatten(e.left); flatten(e.right); }
+    else out.push(e.getText(sf).replace(/\s+/g, ''));
+  };
+  flatten(ret!);
+  return out;
+}
+
+describe('hadron-internal#150 G2: every branch of refusedShareArm has a refused-context row', () => {
+  it('the rows name exactly the branches the predicate states', () => {
+    expect(refusedShareArmBranches().sort(), 'a branch added to refusedShareArm needs a row in `rows` and a test below').toEqual(Object.keys(rows).sort());
+  });
+});
+
+describe('hadron-internal#150 G3: the wrapper refuses each refused shape and admits the grantee', { timeout: CASE_TIMEOUT }, () => {
+  beforeEach(async () => {
+    await cleanDb(db);
+    orgId = (await db.organization.create({ data: { id: generateId(), name: 'org', urn: 'org150.example' } })).id;
+    [owner, grantee] = await Promise.all(['owner150', 'grantee150'].map(async (handle) => (await db.user.create({ data: { handle } })).id));
+    for (const userId of [owner, grantee]) await db.orgMember.create({ data: { organizationId: orgId, userId, role: 'READER' } });
+    shared = await db.memory.create({
+      data: { id: generateId(), urn: 'org150.example:shared', name: 'shared', class: 'personal', userId: owner, organizationId: orgId },
+      select: { id: true, organizationId: true, class: true, userMemoryOfAgentId: true },
+    });
+    await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: grantee, grantorId: owner, role: 'writer' } });
+  });
+
+  for (const [branch, [what, make]] of Object.entries(rows)) {
+    it(`${what} (${branch}) is refused by the predicate and holds no share, read or write`, async () => {
+      const auth = make();
+      expect(refusedShareArm(auth)).toBe(true);
+      expect(await granteeShareAccessFor(ctxOf(auth), shared)).toBe(false);
+      expect(await granteeShareAccessFor(ctxOf(auth), shared, { requireWrite: true })).toBe(false);
+      // Narrowed by userPrincipalOnly (the binding dropped, the refusal kept), it stays refused.
+      expect(await granteeShareAccessFor(userPrincipalOnly(ctxOf(auth)), shared)).toBe(false);
+    });
+  }
+
+  it('the grantee acting as themselves, and a context the server builds for the person, hold the share (control)', async () => {
+    for (const ctx of [ctxOf(userKey(grantee)), { db, userId: grantee, roles: [] } as unknown as Context, userPrincipalOnly(ctxOf(userKey(grantee)))]) {
+      expect(await granteeShareAccessFor(ctx, shared)).toBe(true);
+      expect(await granteeShareAccessFor(ctx, shared, { requireWrite: true })).toBe(true);
+    }
+  });
+
+  it('a context with no user, and a user with no share, hold none', async () => {
+    expect(await granteeShareAccessFor({ db, roles: [] } as unknown as Context, shared)).toBe(false);
+    expect(await granteeShareAccessFor(ctxOf(userKey(owner)), shared)).toBe(false);
+  });
+});
