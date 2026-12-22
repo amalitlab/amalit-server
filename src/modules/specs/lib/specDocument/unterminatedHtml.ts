@@ -1327,10 +1327,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       else if (depth === listDepth && inner.trim() !== '' && lineCols < listCol && (prev !== 'other' || (bareCr ? LIST_CLOSING_LINE_MAIN : model === 'marked' ? LIST_CLOSING_LINE_MARKED : LIST_CLOSING_LINE).test(inner))) listCol = -1;
       // Inside a deeper quote the item's content is that quote's to measure from.
       const opensQuote = depth > prevDepth;
-      // markdown-it reads a line of four or more columns of indent that holds a `>` as a quote line, not as indented code, when the line before it
-      // was a quote line that is no paragraph (an empty one, a heading, a thematic break, a fence line, an HTML block, indented code); a raw-text
-      // start in it is live to markdown-it. CommonMark and marked read it as code. The walk follows CommonMark, so it reads such a line as
-      // markdown-it does: no code, and the start is judged as inline HTML (#6424, #7260).
+      // markdown-it reads a line of four or more columns of indent whose first non-blank character is `>` as a quote line, not as indented code, when
+      // the line before it was a quote line that is no paragraph (an empty one, a heading, a thematic break, a fence line, an HTML block, indented
+      // code); a raw-text start in it is live to markdown-it. CommonMark and marked read it as code, and after a paragraph line it is no code to any
+      // reader. The walk is CommonMark's with this one exception: it reads such a line as a quote line, so the start is judged as inline HTML (#6424, #7260).
       const quoteLineToMarkdownIt = model === 'commonmark' && prevDepth > 0 && depth === 0 && /^[ \t]*>/.test(inner);
       prevDepth = depth;
       const codeIndent = listCol > 0 && !listedHere && depth === listDepth && lineCols >= listCol ? lineCols - listCol : indent;
@@ -2142,6 +2142,7 @@ function escapeLoop(text: string): string {
 
 /** The walk itself, for a test that judges one reader model directly (#7415). */
 export const firstUnterminatedForTests = firstUnterminated;
+
 /** Test seam: the scans the last call of {@link escapeUnterminatedHtml} ran. */
 export const scansOfLastCallForTests = (): number => scansRun;
 
