@@ -329,6 +329,8 @@
     "AgentTaskRunSettings": "value",
     "AgentTaskAppliedRunSettings": "value",
     "TeamRosterTaskSummary": "value",
+    "TeamRosterPerson": "value",
+    "TeamRosterPersonTask": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
