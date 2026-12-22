@@ -20,7 +20,8 @@ export function fillBillingForTests(): void {
   // `vi.mock` still applies.
   testCleanupNeeds.provide('stateToForget', 'billing', async () => (await import('../lib/metering/priceCache.js')).clearPriceCache);
 
-  // `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
+  // `auth`'s slots for deleting an owner, under the composition's names. `ledger` and `embeddingSpend` below are loaders
+  // called at each use, not cached modules: a test's mock must apply when the slot runs. Loaded on the call: tests mock what these
   // files import (the tool client, the chat tool teardown, the asset purge).
   const ledger = () => import('../lib/metering/ledgerOwner.js');
 
