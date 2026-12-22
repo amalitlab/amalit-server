@@ -115,6 +115,7 @@ export async function legacyChatHomeAgents(
   if (memoryIds.length === 0) return chosen;
   const where: Prisma.AgentWhereInput = {
     deletedAt: null,
+    // Spelled as two operands for the reader; `<> ''` alone would drop NULL too.
     AND: [{ systemMemoryId: { not: null } }, { NOT: { systemMemoryId: '' } }],
     memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
   };

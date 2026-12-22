@@ -6,7 +6,7 @@
  * `myChatsPage` lists it. They must be the same, and a chat no Agent would answer is in no list. The list applies the
  * choice only: no licence or install reach check (Q3, history survives a lapse), and no `createdBy` filter.
  *
- * #7884 (P3s of the #7845 seats): the legacy arm skips an Agent with no system memory (NULL or '') and a soft-deleted
+ * #7884 (the optional findings of the #7845 reviews): the legacy arm skips an Agent with no system memory (NULL or '') and a soft-deleted
  * Agent; a soft-deleted home lists nowhere; an App member outside a group, and a member of another App, see only what
  * they read; a page walk over the three arms returns the list in order.
  */
@@ -30,7 +30,7 @@ const M = resolvers.Mutation as unknown as {
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] }) as Context;
 const tag = () => generateId().slice(-8).toLowerCase();
 
-let member: string, other: string, orgId: string, appId: string;
+let member: string, other: string, orgId: string, orgUrn: string, appId: string;
 let A: string, B: string; // A is created first, so it is first in the legacy order
 let noSystem: string, emptySystem: string, deletedAgent: string; // dated before A and B, so first in the legacy order
 let appOnly: string; // an App member who is in no group
@@ -52,6 +52,7 @@ beforeEach(async () => {
   other = (await db.user.create({ data: { handle: `o3464c-${tag()}` } })).id;
   const org = await db.organization.create({ data: { name: 'c3464', urn: `c3464.${tag()}` } });
   orgId = org.id;
+  orgUrn = org.urn;
   await db.orgMember.create({ data: { organizationId: orgId, userId: member, role: 'ADMIN' } });
   A = (await M.createAgent({}, { orgRef: orgId, name: 'Agent A', visibility: 'ORGANIZATION' }, ctx(member))).id;
   B = (await M.createAgent({}, { orgRef: orgId, name: 'Agent B', visibility: 'ORGANIZATION' }, ctx(member))).id;
@@ -186,24 +187,34 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
   });
 
   it('a page walk over the three arms (recorded, pointer, legacy) returns the list, in order, once each', async () => {
-    const all = await Q.myChatsPage(null, { agentRef: B, limit: 200 }, ctx(member));
-    expect(all.items.length).toBe(10);
+    const expected = homes.filter((h) => h.expected === B).length;
+    const step = 3; // smaller than the list, and not a divisor of it, so the last page is short
+    expect([expected > step, expected % step !== 0]).toEqual([true, true]);
     const walked: string[] = [];
-    for (let offset = 0; ; offset += 3) {
-      const page = await Q.myChatsPage(null, { agentRef: B, limit: 3, offset }, ctx(member));
-      expect(page.total).toBe(10);
+    for (let offset = 0; ; offset += step) {
+      const page = await Q.myChatsPage(null, { agentRef: B, limit: step, offset }, ctx(member));
+      expect(page.total).toBe(expected);
       walked.push(...page.items.map((c) => c.loc));
-      expect(page.hasMore).toBe(offset + 3 < 10);
+      expect(page.hasMore).toBe(offset + step < expected);
       if (!page.hasMore) break;
     }
-    expect(walked).toEqual(all.items.map((c) => c.loc));
+    expect(new Set(walked).size).toBe(walked.length);
+    expect([...walked].sort()).toEqual(await listed(B));
+    // The documented order: newest first by last update, then by id.
+    const roots = await db.node.findMany({ where: { loc: { in: walked }, memoryId: { in: homes.map((h) => h.memoryId) } }, select: { loc: true, updatedAt: true, id: true } });
+    const byLoc = new Map(roots.map((r) => [r.loc, r]));
+    const ordered = [...walked].sort((x, y) => {
+      const a = byLoc.get(x)!, b = byLoc.get(y)!;
+      return b.updatedAt.getTime() - a.updatedAt.getTime() || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0);
+    });
+    expect(walked).toEqual(ordered);
     // The walk crossed every arm: a recorded Agent, a shared pointer, a personal pointer and a legacy link.
     expect(walked).toEqual(expect.arrayContaining(['chats:recorded', 'chats:shared', 'chats:personal', 'chats:legacy-b']));
   });
 
   it('a chat in a soft-deleted home lists nowhere, whichever arm chose it', async () => {
     // A fresh App: this App and App2 already hold B's one shared pointer each.
-    const app4 = (await db.app.create({ data: { name: 'App4', urn: `c3464.${tag()}:app4`, organizationId: orgId } })).id;
+    const app4 = (await db.app.create({ data: { name: 'App4', urn: `${orgUrn}:app4`, organizationId: orgId } })).id;
     await db.appMember.create({ data: { appId: app4, userId: member, role: 'member' } });
     const pointer = await space('deleted-home-pointer', { appId: app4, sharedMemoryOfAgentId: B });
     await chat(pointer.id, 'chats:deleted-home-pointer');
@@ -223,11 +234,12 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
   });
 
   it('an App member outside the group sees the App\'s team-space chats and none of the group\'s', async () => {
-    const theirs = await listed(B, appOnly);
-    expect(theirs).toContain('chats:shared');
-    expect(theirs).not.toContain('chats:group-recorded');
-    expect(theirs).not.toContain('chats:group-not-member');
-    expect(await listed(A, appOnly)).not.toContain('chats:group-not-member-a');
+    // Exactly the team-space rows of the App: not the groups, and not the member's own personal or private homes.
+    expect(await listed(B, appOnly)).toEqual([
+      'chats:legacy-b', 'chats:legacy-deleted', 'chats:legacy-empty-system', 'chats:legacy-no-system', 'chats:legacy-recorded',
+      'chats:recorded', 'chats:shared',
+    ]);
+    expect(await listed(A, appOnly)).toEqual(['chats:legacy-both', 'chats:legacy-deleted-agent']);
   });
 
   it('myChatsPage items, total and a count-only page share the same where', async () => {
@@ -244,13 +256,19 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(await listed(B)).toEqual(homes.filter((h) => h.expected === B).map((h) => `chats:${h.name}`).sort());
   });
 
-  it('a member of another App sees that App\'s chats and none of this App\'s, whatever the choice', async () => {
-    const app3 = (await db.app.create({ data: { name: 'App3', urn: `c3464.${tag()}:app3`, organizationId: orgId } })).id;
-    await db.appAgent.create({ data: { appId: app3, agentId: B } });
-    await db.appMember.create({ data: { appId: app3, userId: other, role: 'member' } });
-    await chat((await space('other-app', { appId: app3, sharedMemoryOfAgentId: B })).id, 'chats:other-app');
-    expect(await listed(B, other)).toEqual(['chats:other-app']);
+  it('a non-member sees none of the team-space chats, whatever the choice', async () => {
+    expect(await listed(B, other)).toEqual([]);
     expect(await listed(A, other)).toEqual([]);
+  });
+
+  it('a member of another App sees that App\'s chats and none of this App\'s, whatever the choice', async () => {
+    const elsewhere = (await db.user.create({ data: { handle: `e3464c-${tag()}` } })).id;
+    const app3 = (await db.app.create({ data: { name: 'App3', urn: `${orgUrn}:app3`, organizationId: orgId } })).id;
+    await db.appAgent.create({ data: { appId: app3, agentId: B } });
+    await db.appMember.create({ data: { appId: app3, userId: elsewhere, role: 'member' } });
+    await chat((await space('other-app', { appId: app3, sharedMemoryOfAgentId: B })).id, 'chats:other-app');
+    expect(await listed(B, elsewhere)).toEqual(['chats:other-app']);
+    expect(await listed(A, elsewhere)).toEqual([]);
     expect(await listed(B)).not.toContain('chats:other-app');
   });
 

@@ -8750,8 +8750,9 @@ const restTypeDefs = `#graphql
     chatServedPrompts(chatId: ID!, limit: Int, offset: Int): ServedPromptsPage!
 
     """
-    The caller's saved chats with an Agent, newest first. A chat is listed under the Agent a turn would answer
-    it with: the chat's recorded Agent while its home memory has an App, else the memory's shared or personal
+    The caller's saved chats with an Agent, newest first: chats in the caller's own memory for the Agent, in the
+    team spaces of Apps the caller is a member of, and in the groups and personal or private memories the caller
+    reads. A chat is listed under the Agent a turn would answer it with: the chat's recorded Agent while its home memory has an App, else the memory's shared or personal
     Agent pointer, else the first live Agent with a system memory linked to the memory. A chat no Agent would
     answer is in no list. Only that choice counts: the App need not still install the Agent and no licence is
     read, so history survives a lapse.
