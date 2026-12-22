@@ -141,8 +141,8 @@ refused in each mode before any other command runs; the gap hadron-server#6042, 
   and `diagnostic` as booleans fails `readBuildState` (`build receipt is incomplete or invalid`); a test result without
   `diagnostic: false` fails `push` (`not a full green result`) and `record`. A missing flag is not proof that a batch is safe to
   push, and no provenance of a legacy batch can be established from the file, so the limitation is: **rebuild and retest such a
-  batch; it cannot be pushed or recorded from its old files.** A push receipt that carries `diagnostic` or `historical` as `true`
-  is refused by `record` too (`pushTrain` never writes either).
+  batch; it cannot be pushed or recorded from its old files.** A push receipt that carries a `diagnostic` or `historical` key
+  with any value (`true`, `"true"`, `1`, `false`, `null`) is refused by `record` too (`pushTrain` never writes either, #8001).
 - **`--verify-only` keeps a valid receipt.** When `merge-train-push.json` already holds a verified receipt of exactly this repository,
   base, head and verified PRs, `--verify-only` re-verifies on GitHub and returns that receipt unchanged (its real `pushedAt`,
   `pushExitCode` and `pushWarning` stay). Any other file is replaced by the recovered receipt (`pushedAtSource:

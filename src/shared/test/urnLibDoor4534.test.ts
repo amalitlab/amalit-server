@@ -20,6 +20,17 @@ const thrown = (fn: () => unknown): Error => {
   throw new Error('expected a throw');
 };
 
+/**
+ * The text of an exported value, as the leak scan reads it. A `RegExp` has no own enumerable properties, so `JSON.stringify` writes it as
+ * `{}` and a pattern holding the library's scheme would pass unseen: read its `source` (#7955 F1). A `Set` and a `Map` are read through
+ * their entries for the same reason.
+ */
+const shown = (v: unknown): string => {
+  if (v instanceof RegExp) return v.source;
+  return JSON.stringify(v instanceof Set || v instanceof Map ? [...v] : v) ?? String(v);
+};
+const holdsLibraryScheme = (v: unknown): boolean => new RegExp(`\\b${lib.CANONICAL_SCHEME}\\b`).test(shown(v));
+
 describe('#4534: the URN library has one door', () => {
   it('no file in src/ but urn.ts and urnScheme.ts imports the library', () => {
     const files = readdirSync(SRC, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts') && !f.startsWith('generated/'));
@@ -37,12 +48,21 @@ describe('#4534: the URN library has one door', () => {
   });
 
   it('no value the library exports hands out its own scheme through the door', () => {
-    const shown = (v: unknown): string => JSON.stringify(v instanceof Set || v instanceof Map ? [...v] : v) ?? String(v);
     const values = Object.entries(lib).filter(([, v]) => typeof v !== 'function').map(([name]) => name);
     expect(values).toContain('CANONICAL_SCHEME');
-    const leaking = values.filter((name) => new RegExp(`\\b${lib.CANONICAL_SCHEME}\\b`).test(shown((urn as Record<string, unknown>)[name])));
+    const leaking = values.filter((name) => holdsLibraryScheme((urn as Record<string, unknown>)[name]));
     expect(leaking).toEqual([]);
     expect(urn.CANONICAL_SCHEME).toBe('hrn');
+  });
+
+  // #7955 F1: the library exports no RegExp today, so the scan above cannot show that it would see one; this does.
+  it('the leak scan sees the library scheme inside a RegExp, a Set, a Map and an object, and not in a value without it', () => {
+    expect(holdsLibraryScheme(/^ama:node:/)).toBe(true);
+    expect(holdsLibraryScheme(new Set(['x', 'ama:y']))).toBe(true);
+    expect(holdsLibraryScheme(new Map([['k', 'ama:v']]))).toBe(true);
+    expect(holdsLibraryScheme({ a: ['ama:b'] })).toBe(true);
+    expect(holdsLibraryScheme(/^hrn:node:/)).toBe(false);
+    expect(holdsLibraryScheme(new Set(['hrn:y']))).toBe(false);
   });
 });
 
@@ -99,5 +119,56 @@ describe('#4534: what the door hands out is written under hrn:', () => {
   it('a canonical URN is canonical under hrn: and ama:, never under urn:', () => {
     expect(['hrn', 'ama', 'urn'].map((s) => urn.isFlatV2(`${s}:node:acme.com:mem1:a`))).toEqual([true, true, false]);
     expect(['hrn', 'ama', 'urn'].map((s) => urn.isParserCanonical(`${s}:org:acme.com`))).toEqual([true, true, false]);
+  });
+});
+
+// #7955 F2: `parseUrn` here counts only `urn:` as a legacy scheme; the library also counts `hrn:` (the scheme the server still writes).
+describe('#4534: parseUrn reports a legacy scheme only for urn:', () => {
+  const rewrites = (input: string) => urn.parseUrn(input).parserRewrites;
+
+  it('ama: and hrn: are current schemes: no legacy-urn-scheme rewrite', () => {
+    expect(rewrites('ama:org:acme.com')).not.toContain('legacy-urn-scheme');
+    expect(rewrites('hrn:org:acme.com')).not.toContain('legacy-urn-scheme');
+  });
+
+  it('urn: is the legacy scheme, and the rewrite is reported', () => {
+    expect(rewrites('urn:org:acme.com')).toContain('legacy-urn-scheme');
+  });
+
+  it('CONTROL: the library itself reports hrn: as legacy, so it is the door\'s filter that clears it', () => {
+    expect(lib.parseUrn('hrn:org:acme.com').parserRewrites).toContain('legacy-urn-scheme');
+    expect(lib.parseUrn('ama:org:acme.com').parserRewrites).not.toContain('legacy-urn-scheme');
+  });
+
+  it('the filter removes only that rewrite and leaves the rest of the parse alone', () => {
+    const viaDoor = urn.parseUrn('hrn:org:acme.com');
+    const viaLib = lib.parseUrn('hrn:org:acme.com');
+    expect(viaDoor.parserRewrites).toEqual(viaLib.parserRewrites.filter((r) => r !== 'legacy-urn-scheme'));
+    expect(viaDoor.parserCanonical).toBe('hrn:org:acme.com');
+  });
+});
+
+// #7955 F4: the door's error classes answer `instanceof` for the library's errors (and the reverse), so a catch written for either catches both.
+describe('#4534: the door\'s error classes and the library\'s match each other under instanceof', () => {
+  it('an error the library threw is an instance of the local class', () => {
+    const parse = new lib.UrnParseError('x', 'malformed-grammar');
+    const notQualified = new lib.UrnNotQualifiedError('x', undefined, 'memory');
+    expect(parse instanceof urn.UrnParseError).toBe(true);
+    expect(notQualified instanceof urn.UrnNotQualifiedError).toBe(true);
+  });
+
+  it('an error the door raises is an instance of both', () => {
+    const parse = new urn.UrnParseError('x', 'malformed-grammar');
+    const notQualified = new urn.UrnNotQualifiedError('x', undefined, 'memory');
+    expect(parse instanceof urn.UrnParseError && parse instanceof lib.UrnParseError).toBe(true);
+    expect(notQualified instanceof urn.UrnNotQualifiedError && notQualified instanceof lib.UrnNotQualifiedError).toBe(true);
+  });
+
+  it('the two classes are not confused with each other, nor with an ordinary error', () => {
+    expect(new lib.UrnParseError('x', 'malformed-grammar') instanceof urn.UrnNotQualifiedError).toBe(false);
+    expect(new lib.UrnNotQualifiedError('x', undefined, 'memory') instanceof urn.UrnParseError).toBe(false);
+    expect(new Error('x') instanceof urn.UrnParseError).toBe(false);
+    expect(new Error('x') instanceof urn.UrnNotQualifiedError).toBe(false);
+    expect({} instanceof urn.UrnParseError).toBe(false);
   });
 });
