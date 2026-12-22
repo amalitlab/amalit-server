@@ -11,7 +11,6 @@
  */
 import { beforeAll } from 'vitest';
 import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
-import { authNeeds } from '../../modules/auth/needs.js';
 import { coreNeeds, type CoreNeeds } from '../../modules/core/needs.js';
 import type { SlotFunction } from '../../shared/lib/needs.js';
 import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
@@ -24,6 +23,7 @@ import { chatbotContainerParents } from '../../modules/chatbot/lib/containerPare
 import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
 import { fillProjForTests } from '../../modules/proj/test/fill.js';
 import { fillTeamForTests } from '../../modules/team/test/fill.js';
+import { fillBillingForTests } from '../../modules/billing/test/fill.js';
 
 // `platform`'s own fillers first, as they were registered first in this file: the order of a register's providers
 // is the order they are filled in (`core`'s `urnKinds` lists `platform`, then `proj`). Platform's are in `platform/test/fill.ts`.
@@ -32,19 +32,13 @@ fillPlatformForTests();
 fillProjForTests();
 // `team`'s own fillers last of the three, in `team/test/fill.ts`: it provides to `core`, `platform` and `proj`, all filled before.
 fillTeamForTests();
+// `billing`'s own fillers next, in `billing/test/fill.ts`: it provides to `auth` and `core` and to the cleanup register.
+fillBillingForTests();
 
 // What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
 // Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
 // a static import in that file would have bound, and a test's `vi.mock` of either module still applies.
 testCleanupNeeds.provide('writesToFinish', 'analytics', async () => (await import('../../modules/analytics/lib/usageRecorder.js')).drainNodeUsage);
-testCleanupNeeds.provide('stateToForget', 'billing', async () => (await import('../../modules/billing/lib/metering/priceCache.js')).clearPriceCache);
-
-// `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
-// files import (the tool client, the chat tool teardown, the asset purge).
-const ledger = () => import('../../modules/billing/lib/metering/ledgerOwner.js');
-
-authNeeds.provide('ownerLedgerSnapshotFresh', 'billing', async (tx, db, owner) => (await ledger()).assertLedgerSnapshotFresh(tx, db, owner));
-authNeeds.provide('detachOwnerFromLedger', 'billing', async (tx, owner) => (await ledger()).detachOwnerFromLedger(tx, owner));
 
 // `core`'s effect slot `nodesUsed`, under the composition's name. `core`'s doors call it synchronously and it returns at
 // once, so it cannot load its module on the call (a filler that loaded first would start the use record later than a
@@ -87,12 +81,6 @@ coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
   }
   return mirrorMovedNodes(db, move);
 });
-
-// `core`'s effect slot `embeddingSpent`, under the composition's name. Loaded on the call, like the slots of a deletion:
-// the embedding job awaits it, and tests mock `billing/lib/metering/index.js`, which the filler's file imports.
-const embeddingSpend = () => import('../../modules/billing/lib/metering/embeddingSpend.js');
-
-coreNeeds.provide('embeddingSpent', 'billing', async (db, spend) => (await embeddingSpend()).recordEmbeddingSpend(db, spend));
 
 // `core`'s required slot `appRowActs`, the composition's record under its name (`../appRowActs.ts`). Both of its parts,
 // `platform`'s and `proj`'s, import only types at load and load their bodies when a member is asked, so importing the
