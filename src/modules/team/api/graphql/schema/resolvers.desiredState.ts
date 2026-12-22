@@ -231,11 +231,7 @@ export const desiredStateMutations = {
   },
 };
 
-type WorkerMarker = {
-  id: string; appId: string; leaveAlone: boolean; leaveAloneReason: string | null; leaveAloneBy: string | null; leaveAloneAt: Date | null;
-  /** #6211: the worker's own lifecycle. */
-  lifecycleOverride?: AgentLifecycle | null;
-};
+type WorkerMarker = { appId: string; leaveAlone: boolean; leaveAloneReason: string | null; leaveAloneBy: string | null; leaveAloneAt: Date | null };
 
 /**
  * The marker and its reason, setter and time are working state (cor:dmo:050:11: a profile-only reader sees identity
@@ -250,11 +246,4 @@ export const desiredStateWorkerFields = {
     (await maySeeWorkerInternals(ctx, w.appId)) ? w.leaveAloneReason : null,
   leaveAloneBy: async (w: WorkerMarker, _: unknown, ctx: Context) =>
     (await maySeeWorkerInternals(ctx, w.appId)) ? w.leaveAloneBy : null,
-  /** #6211: the worker's own lifecycle (setWorkerLifecycle), working state like the marker; null when it has none. */
-  lifecycleOverride: async (w: WorkerMarker, _: unknown, ctx: Context) => {
-    if (!(await maySeeWorkerInternals(ctx, w.appId))) return null;
-    if (w.lifecycleOverride !== undefined) return w.lifecycleOverride;
-    // A parent row read with a narrower select: read the column rather than answer null for a set value.
-    return (await ctx.db.worker.findUnique({ where: { id: w.id }, select: { lifecycleOverride: true } }))?.lifecycleOverride ?? null;
-  },
 };
