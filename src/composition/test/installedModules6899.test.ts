@@ -69,7 +69,8 @@ describe('#6899 the start check', () => {
     const message = await recordInstalledModules(db, ['auth', 'core']).then(() => '', (e: Error) => e.message);
     expect(message).toMatch(/Start a server that has every recorded module/);
     expect(message).toContain("DELETE FROM installed_modules WHERE name IN ('gh', 'team')");
-    expect(message).toMatch(/only when the module is removed for good, with its data: the row is what protects that data/);
+    expect(message).toMatch(/Only when a module is removed for good, with its data, delete its row/);
+    expect(message).toMatch(/the row is what protects that data/);
   });
 
   it('two servers that start at the same time both start', async () => {

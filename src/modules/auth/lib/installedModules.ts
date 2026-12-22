@@ -13,7 +13,10 @@ export class MissingInstalledModulesError extends Error {
   constructor(readonly missing: readonly string[]) {
     super(
       `This database records installed modules that this server does not have: ${missing.join(', ')}. `
-      + 'The server does not start, and nothing was changed. Start a server that has every recorded module (table installed_modules).',
+      + 'The server does not start, and nothing was changed. Start a server that has every recorded module (table installed_modules); '
+      + 'after a rollback, that is the build you rolled back from. '
+      + 'Only when a module is removed for good, with its data, delete its row: '
+      + `DELETE FROM installed_modules WHERE name IN (${missing.map((name) => `'${name}'`).join(', ')}); the row is what protects that data.`,
     );
     this.name = 'MissingInstalledModulesError';
   }
@@ -24,6 +27,15 @@ export class MissingInstalledModulesError extends Error {
  * write, when the record names a module that is not in `names`. Call it before any route or job exists.
  *
  * Servers that start together may both find a module missing from the record: the second insert skips the row the first one wrote.
+ *
+ * Two limits, accepted in writing (#7717):
+ * - The refusal check and the insert are two statements with no lock (F2). On an EMPTY record, a server with fewer modules that
+ *   starts in the same moment as a full one can pass the check once, because both read an empty record before either writes.
+ *   A database in use is not exposed: the migration wrote its rows (below). The window is one deploy of two different builds onto a
+ *   new database at the same instant; the next start of the smaller build is refused.
+ * - The migration `20261221090000_installed_modules` takes "in use" from a row in `users`, deleted or not (F4). A database with data
+ *   but no user records nothing, so a server with fewer modules could record itself first there. The migration cannot change once
+ *   merged, and a database holding data but no user has no one to lose it to; so this is accepted and not handled elsewhere.
  */
 export async function recordInstalledModules(db: Pick<PrismaClient, 'installedModule'>, names: readonly string[]): Promise<void> {
   const recorded = new Set((await db.installedModule.findMany({ select: { name: true } })).map((row) => row.name));
