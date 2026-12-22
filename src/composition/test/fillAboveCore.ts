@@ -30,7 +30,7 @@ import { fillTeamForTests } from '../../modules/team/test/fill.js';
 fillPlatformForTests();
 // `proj`'s own fillers next, in `proj/test/fill.ts`: `core`'s `urnKinds` lists `platform`, then `proj`.
 fillProjForTests();
-// `team`'s own fillers last of the three, in `team/test/fill.ts`: it provides to `core`, `platform` and `proj`, all filled before.
+// `team`'s own fillers last, after `platform`'s and `proj`'s, in `team/test/fill.ts`: it provides to `core`, `platform` and `proj`, all filled before.
 fillTeamForTests();
 
 // What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
