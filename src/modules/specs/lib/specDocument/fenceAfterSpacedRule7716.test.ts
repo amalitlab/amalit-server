@@ -39,6 +39,11 @@ describe('#7716 an open fence under a spaced thematic break is closed', () => {
     ['a list that the break ends', '- a\n\n- b\n\n* * *\n\n  ```'],
     ['a closed fence between the break and the open one', '- - -\n```\ncode\n```\n\n  ```'],
     ['a break indented one space, which ends the item above', '- a\n\n - - -\n\n  ```'],
+    ['a one-space fence', 'T.\n\n- - -\n\n ```'],
+    ['a break indented two spaces', 'T.\n\n  - - -\n\n  ```'],
+    ['a break indented three spaces', 'T.\n\n   * * *\n\n   ```'],
+    ['a column-0 fence closed between an item and the break (LOCAL P3)', '- a\n\n```\nx\n```\n\n- - -\n\n  ```'],
+    ['a closed item fence above and a one-space fence (BLIND P1: still closed)', '- a\n  ```\n  x\n  ```\n\n- - -\n\n ```'],
   ])('%s', (_name, body) => {
     expect(losers(body)).not.toEqual([]);
     const once = neutraliseBodyEnd(body);
@@ -85,5 +90,6 @@ describe('#7716 a body whose anchor is kept today comes out as it does today', (
 
   it('a `#x` line under the break: the opener is still escaped (#6204)', () => {
     expect(neutraliseBodyEnd('- - -\n#x\n   ```')).toBe('- - -\n#x\n   &#96;&#96;&#96;');
+    expect(neutraliseBodyEnd('* * *\n#x\n   ```')).toBe('* * *\n#x\n   &#96;&#96;&#96;');
   });
 });
