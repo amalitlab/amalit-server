@@ -342,6 +342,16 @@ describe('#6518: the refusal matrix and every read path', () => {
     expect(JSON.stringify([revoked, withdrawn])).not.toContain(NOTE_1);
   });
 
+  it('a manager who withdraws their own pending request is handed the grant with its uses (withdrawGrant, manager read)', async () => {
+    // createGrant is not pinned this way: a grant it has just made has no uses to show.
+    const asked = await insertGrantUnguarded(w, { user_id: outsiderId, requested_by_user_id: managerId });
+    await insertEvent(w, asked, { action: 'USE', detail: NOTE_1 }); // no shipped path records a use on a pending grant; it makes a leak visible
+    const r = await post(managerKey, null, `mutation($r:ID!){withdrawGrant(ref:$r){id uses{${USE_FIELDS}}}}`, { r: asked });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data.withdrawGrant.uses.total).toBe(1);
+    expect(r.data.withdrawGrant.uses.items[0].detail).toBe(NOTE_1);
+  });
+
   it('an erased blanker reads null for the manager too; a page of limit 0, a negative limit and one past the end are empty with the total', async () => {
     const { g, second } = await grantWithTwoUses();
     const helper = (await db.user.create({ data: { handle: `h-${generateId().slice(-6)}` } })).id;
@@ -448,12 +458,15 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
   });
 
   it('a platform admin with no membership of the App at all reads no notes and blanks none', async () => {
-    const { g, second } = await personsApp();
+    // personsApp() makes the outsider the platform admin (adminKey); the beforeEach cleanDb gives every test its own rows,
+    // so deleting that membership here touches nothing another test reads.
+    const { g, second, adminKey } = await personsApp();
     await db.appMember.delete({ where: { appId_userId: { appId: w.appId, userId: outsiderId } } });
-    const listed = await post(outsiderKey, null, APP_GRANTS, { a: w.appId });
+    const listed = await post(adminKey, null, APP_GRANTS, { a: w.appId });
     expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
     expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
-    const refused = await post(outsiderKey, null, BLANK, { e: second });
+    // Blanking is refused as an unknown event is, not as a manager's refusal: a note is content the platform role does not give.
+    const refused = await post(adminKey, null, BLANK, { e: second });
     expect(code(refused)).toBe('GRANT_NOT_MANAGER');
     expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
   });
