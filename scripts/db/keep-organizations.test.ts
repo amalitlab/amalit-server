@@ -483,10 +483,12 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
   });
 
   it('reads a mention inside a JSON string after an escape, and a key, and rewrites them decoded (security F1)', async () => {
-    await seed(`${TOP}; UPDATE nodes SET data = '{"a": "line\\ngone.test:agent", "b\\tgone.test:top": ["x\\"gone.test:agent-sys"]}' WHERE id = 'n-k-client'`);
+    await seed(`${TOP}; UPDATE nodes SET data = '{"a": "line\\ngone.test:agent", "b\\tgone.test:top": ["x\\"gone.test:agent-sys"], "big": 12345678901234567890, "price": 1.10}' WHERE id = 'n-k-client'`);
     const p = await cutDown(SHARED);
     expect(p.rewrites['nodes.data']).toBe(1);
-    expect(await column(`SELECT data AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ a: 'line\nclient.test:agent', 'b\tclient.test:top': ['x"client.test:agent-sys'] }]);
+    expect(await column(`SELECT data AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ a: 'line\nclient.test:agent', 'b\tclient.test:top': ['x"client.test:agent-sys'], big: 12345678901234567000, price: 1.1 }]);
+    // Numbers are written back as they were, byte for byte: never through a JavaScript double (blind delta F1).
+    expect(await column(`SELECT data->>'big' || ' ' || (data->>'price') AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual(['12345678901234567890 1.10']);
     expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED)).toEqual([]);
     await sql(url, `UPDATE nodes SET data = '{"a": "line\\ngone.test:agent"}' WHERE id = 'n-k-client'`);
     expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED)).toEqual(['nodes.data names a renamed URN: 1']);
@@ -533,6 +535,9 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
   it('refuses a rewrite that would fire a trigger nobody has judged, naming it (blind F1)', async () => {
     await seed(`${TOP}; UPDATE edges SET loc = 'gone.test:agent' WHERE id = 'e-kept'`);
     await expect(plan(url, SHARED, SAFE)).rejects.toThrow('edges: the trigger edges_governed_immutable would fire on the rewrite');
+    // A trigger the list names and the schema has lost refuses at plan too, not first at apply (blind delta F5).
+    await seed(`UPDATE edges SET loc = 'a' WHERE id = 'e-kept'; DROP TRIGGER nodes_record_stored_bytes ON nodes`);
+    await expect(plan(url, SHARED, SAFE)).rejects.toThrow('REWRITE_TRIGGERS (mentions.ts) names a trigger the schema does not have: nodes.nodes_record_stored_bytes');
   });
 
   it('refuses a value the new URN no longer fits, and a column of JSON arrays (blind F17, local P3)', async () => {

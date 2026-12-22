@@ -89,12 +89,17 @@ export function matcher(moved: Moved[]): { source: string; rewrite: (s: string) 
   return { source, rewrite: (s) => s.replace(pattern, to) };
 }
 
-/** A JSON value with every string and every object key rewritten: a mention is matched in the decoded text, never in its escapes. */
-export function rewriteJson(value: unknown, rewrite: (s: string) => string): unknown {
-  if (typeof value === 'string') return rewrite(value);
-  if (Array.isArray(value)) return value.map((v) => rewriteJson(v, rewrite));
-  if (value === null || typeof value !== 'object') return value;
-  return Object.fromEntries(Object.entries(value).map(([k, v]) => [rewrite(k), rewriteJson(v, rewrite)]));
+/**
+ * A JSON text with every string and every object key rewritten: a mention is matched in the decoded string, never in its
+ * escapes. Only a string token that changes is written again; numbers, spacing and every other token stay as they were,
+ * byte for byte, so no number passes through a JavaScript double.
+ */
+export function rewriteJson(text: string, rewrite: (s: string) => string): string {
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, (token) => {
+    const before = JSON.parse(token) as string;
+    const after = rewrite(before);
+    return after === before ? token : JSON.stringify(after);
+  });
 }
 
 interface Column { table: string; column: string; type: string; array: boolean; json: boolean; klass: MentionClass; length: number | null }
@@ -262,15 +267,19 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
  */
 async function refuseTriggers(c: Client, rewritten: Column[]): Promise<string[]> {
   const tables = [...new Set(rewritten.map((x) => x.table))];
-  if (!tables.length) return [];
+  const named = Object.keys(REWRITE_TRIGGERS);
+  const exist = new Set((await c.query(
+    `SELECT c.relname || '.' || g.tgname AS n FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid WHERE NOT g.tgisinternal AND c.relnamespace = 'public'::regnamespace`,
+  )).rows.map((r) => r.n as string));
+  const gone = named.filter((n) => !exist.has(n)).map((n) => `REWRITE_TRIGGERS (mentions.ts) names a trigger the schema does not have: ${n}`);
   const { rows } = await c.query(
     `SELECT c.relname AS t, g.tgname AS name, ARRAY(SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum = ANY (g.tgattr))::text[] AS cols
        FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
       WHERE NOT g.tgisinternal AND (g.tgtype & 16) = 16 AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY ($1::text[]) ORDER BY 1, 2`, [tables]);
-  return rows
+  return [...gone, ...rows
     .filter((r) => !(r.cols as string[]).length || (r.cols as string[]).some((col) => rewritten.some((x) => x.table === r.t && x.column === col)))
     .filter((r) => !REWRITE_TRIGGERS[`${r.t}.${r.name}`])
-    .map((r) => `${r.t}: the trigger ${r.name} would fire on the rewrite, and nobody has said what the rename does about it (mentions.ts, REWRITE_TRIGGERS)`);
+    .map((r) => `${r.t}: the trigger ${r.name} would fire on the rewrite, and nobody has said what the rename does about it (mentions.ts, REWRITE_TRIGGERS)`)];
 }
 
 /** The triggers the rename switches on for its own updates. */
@@ -305,7 +314,7 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
     if (!rows.length) continue;
     done[`${x.table}.${x.column}`] = rows.length;
     const after = rows.map((r) => (x.array ? JSON.stringify((r.v as (string | null)[]).map((e) => (e === null ? null : rewrite(e))))
-      : x.json ? JSON.stringify(rewriteJson(JSON.parse(r.v), rewrite)) : rewrite(r.v)));
+      : x.json ? rewriteJson(r.v, rewrite) : rewrite(r.v)));
     const assign = x.array
       ? `(SELECT array_agg(e ORDER BY n) FROM jsonb_array_elements_text(v.val::jsonb) WITH ORDINALITY AS a(e, n))::${x.type}`
       : `v.val::${x.type}`;
