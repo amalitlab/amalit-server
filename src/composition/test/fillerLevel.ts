@@ -21,11 +21,18 @@ const CORE_LEVEL_FOLDER = /(?:^|\/)src\/modules\/(?:auth|core)\//;
 
 /**
  * The level for one test file. An unknown value is refused, never read as `all`: a lane that misspells the variable
- * must not pass by running the full level.
+ * must not pass by running the full level. The same holds for `folder` without a `testPath`.
  */
 export function fillerLevelOf(mode: string | undefined, testPath: string | undefined): FillerLevel {
   if (mode === undefined || mode === '' || mode === 'all') return 'all';
   if (mode === 'core') return 'core';
-  if (mode === 'folder') return testPath !== undefined && CORE_LEVEL_FOLDER.test(testPath.split('\\').join('/')) ? 'core' : 'all';
+  if (mode === 'folder') {
+    // The setup reads the path from vitest while a setup file runs. Without one, every test would get the `all` level and
+    // the lane would pass without running at the `core` level: refuse it instead (#7661).
+    if (testPath === undefined || testPath === '') {
+      throw new Error("AMALIT_TEST_FILLERS=folder needs the test file's path, and vitest gave the setup no testPath.");
+    }
+    return CORE_LEVEL_FOLDER.test(testPath.split('\\').join('/')) ? 'core' : 'all';
+  }
   throw new Error(`AMALIT_TEST_FILLERS=${mode} is not one of: all, core, folder.`);
 }
