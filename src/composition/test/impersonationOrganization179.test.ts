@@ -102,6 +102,10 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent 179', urn: 'org-179:agent', visibility: 'ORGANIZATION', createdBy: admin.id } });
     await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date() } });
     await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'public memory 179', urn: 'org-179:public', class: 'knowledge', visibility: 'PUBLIC' } });
+    const other = await db.organization.create({ data: { id: generateId(), name: 'Org other 179', urn: 'org-179-other' } });
+    const shared = await db.memory.create({ data: { id: generateId(), organizationId: other.id, name: 'shared 179', urn: 'org-179-other:shared', class: 'knowledge', visibility: 'PUBLIC' } });
+    await db.memorySubscription.create({ data: { memoryId: shared.id, organizationId: org.id } });
     await db.organization.update({ where: { id: org.id }, data: { githubAppPrivateKeyEncrypted: 'sealed' } });
     const { sessionId } = await start();
     type T = { kind: string; ofType?: T };
@@ -112,8 +116,8 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
       return ask(as, `query($r: ID!) { impersonationSession(ref: $r) { organization { ${f.name}${sub} } } }`, { r: sessionId });
     };
     const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
-    // Not seeded here: each judges the caller on its own and has its own pins (App access gate, exchange connections, subscriptions).
-    const UNSEEDED = new Set(['apps', 'exchangeConnections', 'subscriptions']);
+    // Not seeded here: each is closed by default for a closed organization (closedByDefault) and has its own pins (App access gate, exchange connections).
+    const UNSEEDED = new Set(['apps', 'exchangeConnections']);
     // The members list has no resolver: an error for the member too, never data.
     const ERRORS = new Set(['members']);
     const names = fields.map((f) => f.name);
@@ -130,7 +134,7 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
       expect(errors, `${f.name} as a member`).toEqual([]);
       asMember.set(f.name, data.impersonationSession.organization[f.name]);
       // The field has data for a member, so an empty answer for the former member below says something.
-      if (!CLOSED_SCALARS.has(f.name) && f.name !== 'hasGithubAppPrivateKey') expect(emptyOf(asMember.get(f.name)), `${f.name} is seeded for the member`).toBe(false);
+      if (!CLOSED_SCALARS.has(f.name)) expect(emptyOf(asMember.get(f.name)), `${f.name} is seeded for the member`).toBe(false);
     }
     await leave(admin.id);
     for (const f of fields) {

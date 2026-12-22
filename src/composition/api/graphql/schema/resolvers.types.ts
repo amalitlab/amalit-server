@@ -792,6 +792,22 @@ function aiConfigWarnOnce(ctx: Context): (msg: string) => void {
 // #6153: auth's own type resolvers are reached through its manifest.
 const authTypes = moduleManifests.auth.graphql.resolvers;
 
+/**
+ * An organization closed to this caller (cor:acl:110:02 S3; `ImpersonationSession.organization` returns one) lists nothing: every
+ * Organization field that reads its contents by id judges the caller by the contents' own visibility, not by the organization's,
+ * and relies on the parent having been gated. Closed is the default for each of them, here, so a new field cannot forget it.
+ * `urn` and `hasGithubAppPrivateKey` read the row alone.
+ */
+function closedByDefault<T extends Record<string, unknown>>(fields: T): T {
+  const readsTheRowAlone = new Set(['urn', 'hasGithubAppPrivateKey']);
+  return Object.fromEntries(Object.entries(fields).map(([name, fn]) => [
+    name,
+    typeof fn !== 'function' || readsTheRowAlone.has(name)
+      ? fn
+      : (org: object, ...rest: unknown[]) => (isClosedOrganization(org) ? [] : (fn as (...a: unknown[]) => unknown)(org, ...rest)),
+  ])) as T;
+}
+
 export const typeResolvers = {
   // #6898: core's types first; Node, Memory and Organization below add the fields a module above answers.
   ...coreTypeResolvers,
@@ -1623,7 +1639,7 @@ export const typeResolvers = {
       return ctx.db.worker.findUnique({ where: { id: s.workerId } });
     },
   },
-  Organization: {
+  Organization: closedByDefault({
     // auth's own fields of Organization come from its manifest, core's two from core; the fields that point to the modules
     // above stay here.
     ...authTypes.Organization,
@@ -1654,9 +1670,7 @@ export const typeResolvers = {
       }>);
     },
     // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
-    // The marker is on the row `ImpersonationSession.organization` returns; a layer that copies the row drops it and this fails open,
-    // which impersonationOrganization179.test.ts (every field as a former member) pins. The filter reads the caller, not the parent: an organization closed to this caller (cor:acl:110:02 S3) lists none.
-    agents: (org: { id: string }, _: unknown, ctx: Context) => (isClosedOrganization(org) ? [] : orgAgentsOf(ctx, org.id)),
+    agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
     // 008-agent-installation: list grants for this Org. Resolvable only to
     // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
     // than erroring — same shape as User.appMemberships).
@@ -1679,7 +1693,7 @@ export const typeResolvers = {
         orderBy: { createdAt: 'asc' },
       });
     },
-  },
+  }),
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).
   Agent: {
