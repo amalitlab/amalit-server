@@ -30,7 +30,7 @@ export interface RequestFrameInput {
 /** Mounts the request middleware on `app`, in the order every server keeps. */
 export function mountRequestFrame(app: Express, { modules, beforeBodyParsing, rawBodyPaths = [] }: RequestFrameInput): void {
   // #1925: before the global CORS middleware, which allows the portal's origin WITH credentials; this
-  // unauthenticated read answers any origin without them. See src/api/capabilities.ts.
+  // unauthenticated read answers any origin without them. See src/composition/api/capabilities.ts.
   mountCapabilitiesRoute(app);
   // #6153 (D15a): the list of module endpoints, readable without a credential and before the global CORS
   // middleware for the same reason. See src/composition/api/moduleEndpoints.ts.

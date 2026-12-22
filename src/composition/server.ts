@@ -237,10 +237,11 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     maxTokens: admission.maxTokens, maxSelections: admission.maxSelections,
   }));
   // #6899: every GraphQL endpoint is mounted by the frame (src/composition/frame/graphqlEndpoint.ts) with these plugins,
-  // in this order, and `platform`'s session step: the session a request names is bound, or refused (#3818).
+  // in this order, built afresh for each endpoint as before, and `platform`'s session step: the session a request names
+  // is bound, or refused (#3818).
   const graphqlFrame: GraphqlFrame = {
     admission,
-    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+    plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
     sessionStep: { bind: bindPresentedSession, isRefusal: isSessionSupersededError },
   };
   await mountGraphqlEndpoint(app, '/graphql', deploymentSchema(), graphqlFrame);

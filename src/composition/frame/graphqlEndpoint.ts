@@ -45,7 +45,9 @@ export type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Conte
  * The step that settles the session a request names (`X-Hadron-Session`), after its credential is read and before any
  * resolver runs. `bind` sets the session on `auth`, or marks it refused (`sessionBindingRefused`), or throws a refusal;
  * `isRefusal` tells such a refusal from a fault: the GraphQL context answers it 409 with its own code, and the request
- * line notes the session as refused.
+ * line notes the session as refused. The frame asks `isRefusal` of the very error `bind` threw and notes the refusal
+ * there, before it wraps it for the 409; it asks again of whatever the context builder throws, which for a refusal is
+ * that wrap (same message and extensions, a new object), so a step that matches by identity is still noted once.
  */
 export interface SessionStep {
   bind(req: Request, db: PrismaClient, auth: AuthContext): Promise<void>;
@@ -56,8 +58,12 @@ export interface SessionStep {
 export interface GraphqlFrame {
   /** hadron-internal#3 L1-L3: the bounds on every client-supplied document. */
   readonly admission: GraphqlAdmissionConfig;
-  /** Apollo's plugins, in the order they run. */
-  readonly plugins: readonly ApolloServerPlugin<Context>[];
+  /**
+   * Apollo's plugins, in the order they run, built afresh for each endpoint: the frame calls this once per Apollo
+   * instance, because a plugin may keep the state of the one instance it serves (memoryPressurePlugin's sampling timer,
+   * which its serverWillStop clears, and its in-flight counts; the admission log budget).
+   */
+  readonly plugins: () => readonly ApolloServerPlugin<Context>[];
   readonly sessionStep: SessionStep;
 }
 
@@ -144,7 +150,7 @@ export async function mountGraphqlEndpoint(
     typeDefs,
     // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
     resolvers: withRootFieldOrdinals(deploymentResolvers),
-    plugins: [...plugins],
+    plugins: [...plugins()],
     // #918 — typed client errors carry their stable `extensions.code`.
     // The mapping list lives beside the Sentry predicate that reads it.
     formatError: formatGraphQLError,
@@ -245,9 +251,13 @@ export async function mountGraphqlEndpoint(
           await sessionStep.bind(req, db, auth);
         } catch (error) {
           // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
-          if (sessionStep.isRefusal(error)) throw new GraphQLError(error.message, {
-            extensions: { ...error.extensions, http: { status: 409 } },
-          });
+          if (sessionStep.isRefusal(error)) {
+            // Noted on the step's own error: the wrap below is a new object, which a step need not recognise.
+            noteSessionRefused();
+            throw new GraphQLError(error.message, {
+              extensions: { ...error.extensions, http: { status: 409 } },
+            });
+          }
           throw error;
         }
         noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');

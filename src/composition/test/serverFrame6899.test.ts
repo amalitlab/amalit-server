@@ -28,6 +28,7 @@ import { mountRequestFrame } from '../frame/requestFrame.js';
 import { mountGraphqlEndpoint, type SessionStep } from '../frame/graphqlEndpoint.js';
 import { mountFaultTail } from '../frame/faultTail.js';
 import { createServerOnCleanDb } from './startServerFixture.js';
+import { redirectLogOutput } from '../../shared/lib/log/index.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
@@ -116,6 +117,13 @@ describe('#6899 PR 2: server.ts is built from the frame', () => {
     expect(server.match(/\bmountFaultTail\(app, /g)).toHaveLength(1);
     expect(server.match(/\bmountGraphqlEndpoint\(app, [^\n]*, graphqlFrame\);/g)).toHaveLength(2);
   });
+
+  it('gives the frame a list it builds anew on each call, so no plugin instance is shared between endpoints', () => {
+    // The frame calls `plugins` once per endpoint (pinned below); here the full server's function builds the list in
+    // its own body, as main built it per endpoint: complexityAdmissionPlugin(admission) and memoryPressurePlugin().
+    // The list is main 2bddb8e47b's, word for word and in the same order (LOCAL P3 F2 on #7992: the order was unpinned).
+    expect(server).toContain('plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],');
+  });
 });
 
 type Layer = { name: string; regexp?: RegExp; route?: { path: string; methods: Record<string, boolean>; stack: unknown[] }; handle: { stack?: Layer[] } };
@@ -140,7 +148,7 @@ describe('#6899 PR 2: the full server keeps its routes and middleware', () => {
 });
 
 /** A bare server made of the frame alone, over one query, with the session step and plugins given. */
-async function frameServer(sessionStep: SessionStep, plugins: ApolloServerPlugin<Context>[]): Promise<{ url: string; close: () => Promise<void> }> {
+async function frameServer(sessionStep: SessionStep, plugins: () => ApolloServerPlugin<Context>[]): Promise<{ url: string; close: () => Promise<void> }> {
   const app = express();
   mountRequestFrame(app, { modules: [] });
   await mountGraphqlEndpoint(app, '/graphql', {
@@ -161,6 +169,25 @@ const ask = (url: string, headers: Record<string, string> = {}) => fetch(`${url}
 });
 
 describe('#6899 PR 2: the frame runs the plugins and the session step it is given', () => {
+  it('builds the plugins afresh for each endpoint, so each Apollo instance starts its own (LOCAL P2 on #7992)', async () => {
+    const started: object[] = [];
+    const plugins = () => {
+      const plugin: ApolloServerPlugin<Context> = {
+        async serverWillStart() { started.push(plugin); },
+      };
+      return [plugin];
+    };
+    const step: SessionStep = { bind: async () => {}, isRefusal: (_error): _error is GraphQLError => false };
+    const frame = { admission: readGraphqlAdmissionConfig({}), plugins, sessionStep: step };
+    const schema = { typeDefs: 'type Query { ok: Boolean }', resolvers: { Query: { ok: () => true } } };
+    const app = express();
+    mountRequestFrame(app, { modules: [] });
+    await mountGraphqlEndpoint(app, '/graphql', schema, frame);
+    await mountGraphqlEndpoint(app, '/second/v1/graphql', schema, frame);
+    expect(started).toHaveLength(2);
+    expect(started[0]).not.toBe(started[1]);
+  });
+
   it('runs each plugin given, and a session the step marks refused reaches the resolvers as refused', async () => {
     const seen: string[] = [];
     const bound: Array<string | undefined> = [];
@@ -169,7 +196,7 @@ describe('#6899 PR 2: the frame runs the plugins and the session step it is give
       isRefusal: (_error): _error is GraphQLError => false,
     };
     const plugin: ApolloServerPlugin<Context> = { async requestDidStart() { seen.push('plugin'); } };
-    const s = await frameServer(step, [plugin]);
+    const s = await frameServer(step, () => [plugin]);
     try {
       expect(await (await ask(s.url)).json()).toEqual({ data: { refused: false } });
       expect(await (await ask(s.url, { 'x-test-session': 'someone-else' })).json()).toEqual({ data: { refused: true } });
@@ -184,15 +211,24 @@ describe('#6899 PR 2: the frame runs the plugins and the session step it is give
       bind: async () => { throw refusal; },
       isRefusal: (error): error is GraphQLError => error === refusal,
     };
-    const s = await frameServer(step, []);
+    const lines: string[] = [];
+    const restoreLog = redirectLogOutput((line) => { lines.push(line); }, 'info');
+    const s = await frameServer(step, () => []);
     try {
       const answer = await ask(s.url);
       expect(answer.status).toBe(409);
       const body = await answer.json() as { errors?: Array<{ extensions?: { code?: string } }> };
       expect(body.errors?.[0]?.extensions?.code).toBe('TEST_SESSION_REFUSED');
+      // The request line notes the session as refused, though this step knows its refusal only by identity and the
+      // context builder rethrows a 409 wrap of it (BLIND P2 on #7992).
+      const requestId = answer.headers.get('x-request-id');
+      expect(requestId).toBeTruthy();
+      const ours = () => lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === 'request' && l.requestId === requestId);
+      await vi.waitFor(() => expect(ours()).toHaveLength(1));
+      expect(ours()[0]).toMatchObject({ session: 'refused', outcome: 'TEST_SESSION_REFUSED', status: 409 });
       const fault = await fetch(`${s.url}/fails`);
       expect(fault.status).toBe(418);
       expect(await fault.json()).toEqual({ code: 'TEAPOT' });
-    } finally { await s.close(); }
+    } finally { restoreLog(); await s.close(); }
   });
 });
