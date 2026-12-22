@@ -128,7 +128,7 @@ export async function plan(url: string, input: KeepInput, safety: Safety): Promi
 }
 
 /** One transaction: all of it or none of it, the triggers included. */
-export async function apply(url: string, input: KeepInput, planHash: string, safety: Safety): Promise<Plan> {
+export async function apply(url: string, input: KeepInput, planHash: string, safety: Safety, scan?: ScanTiming): Promise<Plan> {
   refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseLive(c, safety);
@@ -149,7 +149,7 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
-      const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input, now.removed))].filter(isFailure);
+      const wrong = failures([...failing(await countsDiffer(c, cat, now)), ...failing(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input, now.removed, scan))]);
       if (wrong.length) throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       // The marker is for one run. What becomes a server must not still say that it may be cut down.
       await c.query(`DROP TABLE public.${MARKER}`);
@@ -243,8 +243,23 @@ const MAY_STAY = `WITH orgs AS (SELECT id FROM organizations WHERE urn = ANY ($2
     OR id IN (SELECT user_id FROM app_members WHERE app_id IN (SELECT id FROM theirs))
     OR id IN (SELECT m.user_id FROM memory_members m JOIN memories g ON g.id = m.memory_id WHERE g.organization_id IN (SELECT id FROM orgs)))`;
 
-/** The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. */
-export async function findings(c: Client, cat: Catalog, input: KeepInput, removed: Removed = { ids: [], urns: [], handles: [] }): Promise<string[]> {
+/**
+ * One line of the check, and whether it fails it. `failing` is set where the line is made, never worked out from its words
+ * (#8000 item 4): a column or a table whose name ends in ` accepted: 3` cannot make a hit pass.
+ */
+export interface Finding { line: string; failing: boolean }
+/** How long the scan for a removed organization's values took, set by {@link removedValues} when it ran (#8000 item 3). */
+export interface ScanTiming { seconds?: number }
+/** The lines of the findings that fail the check. */
+export const failures = (found: readonly Finding[]): string[] => found.filter((f) => f.failing).map((f) => f.line);
+const failing = (lines: string[]): Finding[] => lines.map((line) => ({ line, failing: true }));
+
+/**
+ * The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. `removed` is
+ * what the plan says went, or `null` when there is no plan and so nothing says what to scan for: the scan does not run.
+ * It has no default, so a caller cannot leave the scan out by leaving the argument out (#8000 item 1).
+ */
+export async function findings(c: Client, cat: Catalog, input: KeepInput, removed: Removed | null, scan?: ScanTiming): Promise<Finding[]> {
   const out: string[] = [];
   const count = async (label: string, sql: string, params: unknown[] = []) => {
     const n = Number((await c.query(sql, params)).rows[0].n);
@@ -277,12 +292,8 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput, remove
   await count('administrators that were not named', `SELECT count(*) AS n FROM users WHERE 'ADMIN' = ANY (roles) AND handle <> ALL ($1::text[])`, [input.admins]);
   await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
-  out.push(...(await removedValues(c, cat, input, removed)));
-  return out;
+  return [...failing(out), ...(removed ? await removedValues(c, cat, input, removed, scan) : [])];
 }
-
-/** What a line of the check says that does not fail it: a hit the operator has accepted by count. */
-export const isFailure = (line: string): boolean => !/ accepted: \d+$/.test(line);
 
 /** Regular expressions that match a handle as the first part of a URN, in chunks so none grows too large. The second list reads them inside a JSON string. */
 function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
@@ -304,7 +315,7 @@ function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
  * operator has read goes in `allowReferences` as `table.column:count`: up to that many rows pass, one more fails. A value that merely contains a term (a kept URN that extends a
  * removed one) is a hit too: the operator reads the count and decides.
  */
-export async function removedValues(c: Client, cat: Catalog, input: KeepInput, removed: Removed): Promise<string[]> {
+export async function removedValues(c: Client, cat: Catalog, input: KeepInput, removed: Removed, scan?: ScanTiming): Promise<Finding[]> {
   if (!removed.ids.length && !removed.urns.length && !removed.handles.length) return [];
   const allowed = new Map<string, number>();
   for (const entry of input.allowReferences ?? []) {
@@ -326,7 +337,8 @@ export async function removedValues(c: Client, cat: Catalog, input: KeepInput, r
   // A column that holds text or JSON in a shape the scan does not read must not pass as read.
   const unread = all.filter((x) => !SCANNED.test(x.ty) && RULES[x.t] !== 'none' && cat.tables.includes(x.t) && (x.plain || x.elcat === 'S' || ['json', 'jsonb'].includes(x.elname) || ['json', 'jsonb'].includes(x.ty)));
   if (unread.length) throw new KeepRefusal(`the scan for a removed organization's values does not read these columns: ${unread.map((x) => `${x.t}.${x.col}`).join(', ')}`);
-  const out: string[] = [];
+  const out: Finding[] = [];
+  const started = performance.now();
   const handles = handlePatterns(removed.handles);
   const read = rows.filter((x) => RULES[x.t] !== 'none' && cat.tables.includes(x.t));
   const unknown = [...allowed.keys()].filter((k) => !read.some((x) => `${x.t}.${x.col}` === k));
@@ -344,18 +356,21 @@ export async function removedValues(c: Client, cat: Catalog, input: KeepInput, r
     const params = [removed.ids, removed.urns, r.ty.startsWith('json') ? handles.json : handles.text];
     const n = Number((await c.query(`SELECT count(*) AS n FROM ${q(r.t)} t WHERE ${holds}`, params)).rows[0].n);
     const accepted = allowed.get(`${r.t}.${r.col}`) ?? 0;
-    if (n > accepted) out.push(`${r.t}.${r.col} holds a removed organization's value: ${n}${accepted ? `, ${accepted} accepted` : ''}`);
-    else if (n) out.push(`${r.t}.${r.col} accepted: ${n}`);
+    if (n > accepted) out.push({ line: `${r.t}.${r.col} holds a removed organization's value: ${n}${accepted ? `, ${accepted} accepted` : ''}`, failing: true });
+    // An allowance larger than the hits is shown, so the operator sees that room is left (#8000 item 5).
+    else if (n) out.push({ line: `${r.t}.${r.col} accepted: ${n}${accepted > n ? ` of ${accepted} allowed` : ''}`, failing: false });
   }
+  if (scan) scan.seconds = (performance.now() - started) / 1000;
   return out;
 }
 
 /**
- * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
- * broken link counts as a finding. `removed` is the plan's too; without it the scan for a removed organization's
- * values does not run, because after the wipe nothing else says what they were.
+ * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; `undefined`, every
+ * broken link counts as a finding. `removed` is the plan's too, and has no default (#8000 item 1): `null` is "there is no plan,
+ * so the scan for a removed organization's values did not run", because after the wipe nothing else says what they were.
+ * `scan` is told how long that scan took.
  */
-export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}, planFor?: Identity, removed: Removed = { ids: [], urns: [], handles: [] }): Promise<string[]> {
+export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] | undefined, planFor: Identity | undefined, removed: Removed | null, scan?: ScanTiming): Promise<Finding[]> {
   refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseServing(c, safety);
@@ -365,7 +380,7 @@ export async function check(url: string, input: KeepInput, safety: Safety, alrea
     try {
       await room(c);
       const cat = await readCatalog(c);
-      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input, removed))];
+      return [...failing(await newlyBroken(c, cat, alreadyBroken ?? {})), ...(await findings(c, cat, input, removed, scan))];
     } finally {
       await c.query('ROLLBACK').catch(() => {});
     }

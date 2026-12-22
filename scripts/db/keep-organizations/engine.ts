@@ -70,6 +70,8 @@ export interface Plan {
    * they are written, and no command prints them.
    */
   removed: Removed;
+  /** {@link removedDigest} of `removed`, so `check` can tell a plan file whose `removed` was edited (#8000 item 2). */
+  removedHash: string;
 }
 /**
  * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now and
@@ -77,6 +79,8 @@ export interface Plan {
  * part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
  */
 export interface Removed { ids: string[]; urns: string[]; handles: string[] }
+/** A hash of what went, in the order the plan lists it: a term dropped, added or changed is another hash (#8000 item 2). */
+export const removedDigest = (r: Removed): string => createHash('sha256').update(JSON.stringify([r.ids, r.urns, r.handles])).digest('hex');
 
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -427,7 +431,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     )).rows.map((r) => r.term as string),
     handles: (await c.query(`SELECT handle AS term FROM users WHERE id NOT IN (${set('full_users')}) ORDER BY 1`)).rows.map((r) => r.term as string),
   };
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, removed };
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, removed, removedHash: removedDigest(removed) };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
   // swaps one kept row for another keeps every count (#7930).
