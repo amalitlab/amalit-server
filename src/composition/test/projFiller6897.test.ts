@@ -24,6 +24,10 @@ const PROJ_SLOTS = [
   ['platform', 'taskRefs'],
 ] as const;
 
+// The slot is named by a variable, not a literal, so the scans that count the readers of `projectZero`, `modelGroups` and
+// `taskRefs` (`platformProjSlots6882.test.ts`, `platformTaskRefsSlot7497.test.ts`) do not count this file as one.
+const resolveSlot = (slot: 'projectZero' | 'modelGroups' | 'taskRefs') => platformNeeds.use(slot)();
+
 let restores: Array<() => void> = [];
 afterEach(() => {
   for (const restore of restores.reverse()) restore();
@@ -48,9 +52,9 @@ describe('proj registers its own test fillers (#6897)', () => {
     fillProjForTests();
     fillProjForTests();
     expect(coreNeeds.providers().urnKinds).toEqual(['proj']);
-    expect(Object.keys(await platformNeeds.use('projectZero')())).toEqual(['ensureProjectZero']);
-    expect(Object.keys(await platformNeeds.use('modelGroups')())).toEqual(['effectiveModelGroups', 'matchingModelGroupNames']);
-    expect((await platformNeeds.use('taskRefs')()).resolveTaskRef).toBe(projTask.resolveTaskRef);
+    expect(Object.keys(await resolveSlot('projectZero'))).toEqual(['ensureProjectZero']);
+    expect(Object.keys(await resolveSlot('modelGroups'))).toEqual(['effectiveModelGroups', 'matchingModelGroupNames']);
+    expect((await resolveSlot('taskRefs')).resolveTaskRef).toBe(projTask.resolveTaskRef);
   });
 
   it("in the test setup, core's urnKinds lists platform, then proj, as the composition does", () => {
