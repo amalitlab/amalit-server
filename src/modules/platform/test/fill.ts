@@ -60,6 +60,9 @@ export function fillPlatformForTests(): void {
 
   authNeeds.provide('personAccessReduced', 'platform', async (tx, client, userId, organizationId) => (await sessionCredential()).personAccessReduced(tx, client, userId, organizationId));
 
+  // `auth`'s slot for a worker session's credential at the token step (#1880). Loaded on the call, like the rest.
+  authNeeds.provide('checkWorkerSessionCredential', 'platform', async (client, raw) => (await sessionCredential()).acceptWorkerSessionCredential(client, raw));
+
   // `core`'s two slots of a memory's change (`core/needs.ts`), under the composition's names. Loaded on the call, like
   // the rest. No test mocks the fillers' file or `platform/lib/questions/index.js`, which it imports.
   const containment = () => import('../lib/questions/memoryContainment.js');
