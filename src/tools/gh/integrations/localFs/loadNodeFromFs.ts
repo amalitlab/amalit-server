@@ -335,9 +335,10 @@ export const loadNodeFromFs = async (
   return loadLegacyNode(source, graphRoot, ownerRepo, memoryUrn);
 };
 
-/** ASCII whitespace only, so the CLI's Go parser can apply the identical set (#2391). */
 /** A memory URN's scheme and type word (`mem` or `memory`), case-sensitive, as the synced files spell it. */
-const MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:(?:mem|memory):`);
+const SYNCED_MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:(?:mem|memory):`);
+
+/** ASCII whitespace only, so the CLI's Go parser can apply the identical set (#2391). */
 const ASCII_WHITESPACE_ONLY = /^[ \t\n\r\v\f]*$/;
 
 /**
@@ -638,7 +639,7 @@ export const INVALID_ROOT_MEMORY_TEXT = {
  * Compound legacy identities refuse rather than guess a single slug (#1228).
  */
 export function rootLocForMemory(memoryUrn: string | undefined): string {
-  const bare = memoryUrn?.replace(MEMORY_URN_PREFIX, '').replace(/::/g, ':');
+  const bare = memoryUrn?.replace(SYNCED_MEMORY_URN_PREFIX, '').replace(/::/g, ':');
   const atoms = bare?.split(':');
   if (!atoms || atoms.length !== 2 || !atoms[0] || !atoms[1]) {
     throw new InvalidRootMemoryError(INVALID_ROOT_MEMORY_TEXT.singleAtomSlug);

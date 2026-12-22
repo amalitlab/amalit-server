@@ -16,7 +16,7 @@ import { describe, expect, it } from 'vitest';
 import { emitEntityUrnV2, emitNodeUrnV2 } from '../lib/urnEmit.js';
 import {
   ANY_SCHEME_PATTERN, ANY_SCHEME_PATTERN_IN_ANY_CASE, CURRENT_SCHEME_PATTERN, NODE_URN_PREFIX, anyUrnPrefixes, anyUrnTypePrefixPattern, currentUrnPrefixes,
-  currentUrnTypePrefixPattern, hasCurrentScheme, hasCurrentUrnPrefix, urnPrefix,
+  currentUrnTypePrefixPattern, hasAnyScheme, hasCurrentScheme, hasCurrentUrnPrefix, urnPrefix,
 } from '../lib/urnScheme.js';
 
 const SRC = join(__dirname, '..', '..');
@@ -51,12 +51,9 @@ function isMatched(node: ts.Node): boolean {
   return ts.isPropertyAccessExpression(callee) ? MATCHING_METHODS.has(callee.name.text) : callee.getText() === 'RegExp';
 }
 
-/** The text of a `+` chain of two or more string literals (a non-literal operand is one NUL), or null for any other chain. */
-function joinedLiterals(node: ts.Expression): string | null {
-  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = joinedLiterals(node.left), right = joinedLiterals(node.right);
-    return left === null || right === null ? null : left + right;
-  }
+/** The text of a `+` chain of string literals; any operand that is not a literal is one NUL. Always a string. */
+function joinedLiterals(node: ts.Expression): string {
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) return joinedLiterals(node.left) + joinedLiterals(node.right);
   if (ts.isParenthesizedExpression(node)) return joinedLiterals(node.expression);
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   return '\0';
@@ -68,9 +65,7 @@ function spellsScheme(node: ts.Node): boolean {
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     // Only the outermost `+` of a chain: the chain joins into one text, each non-literal operand one NUL.
     if (node.parent && ts.isBinaryExpression(node.parent) && node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken) return false;
-    const joined = joinedLiterals(node);
-    if (joined === null) return false;
-    text = joined;
+    text = joinedLiterals(node);
   } else if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text;
   // Each interpolated value becomes one NUL, which no source literal holds.
   else if (ts.isTemplateExpression(node)) text = node.head.text + node.templateSpans.map((s) => `\0${s.literal.text}`).join('');
@@ -103,9 +98,12 @@ describe('#4534: the URN scheme is spelled in one place', () => {
     expect(files).toContain(SCHEME_FILE);
     // The walk must reach every module and the shared code, whatever the file count: a count floor goes stale, a missing
     // directory is a walk that stopped early.
+    // A module that holds only test or generated files has no source to read, so only a module with source must show a file read.
     const modules = readdirSync(join(SRC, 'modules'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     expect(modules.length).toBeGreaterThan(0);
-    for (const m of modules) expect(files.some((f) => f.startsWith(`modules/${m}/`)), `no file of modules/${m} was read`).toBe(true);
+    const holdsSource = (m: string) => readdirSync(join(SRC, 'modules', m), { recursive: true, encoding: 'utf8' })
+      .some((f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/(^|[\\/])(test|generated)[\\/]/.test(f));
+    for (const m of modules.filter(holdsSource)) expect(files.some((f) => f.startsWith(`modules/${m}/`)), `no file of modules/${m} was read`).toBe(true);
     for (const dir of ['shared/', 'composition/']) expect(files.some((f) => f.startsWith(dir)), `no file of ${dir} was read`).toBe(true);
     const found = files.filter((f) => f !== SCHEME_FILE).flatMap((f) => {
       const source = readFileSync(join(SRC, f), 'utf8');
@@ -182,5 +180,26 @@ describe('#4534: urnScheme.ts', () => {
     expect(['hrn:node:a', 'urn:node:a', 'HRN:NODE:a', 'hrn:app:a'].map((s) => NODE_URN_PREFIX.test(s))).toEqual([true, true, true, false]);
     expect(['hrn:node:a', 'urn:node:a', 'HRN:node:a'].map((s) => anyUrnTypePrefixPattern('node', '').test(s))).toEqual([true, true, false]);
     expect(['hrn:node:a', 'urn:node:a', 'HRN:NODE:a'].map((s) => currentUrnTypePrefixPattern('node').test(s))).toEqual([true, false, true]);
+  });
+
+  // #7914 item 4: the builders' patterns are hoisted and shared, so a `g` or `y` flag would make `lastIndex` state.
+  it.each(['g', 'y', 'gi', 'iy'])('the pattern builders refuse the stateful flag %s (#7914)', (flags) => {
+    expect(() => anyUrnTypePrefixPattern('node', flags)).toThrow(/stateful/);
+    expect(() => currentUrnTypePrefixPattern('node', flags)).toThrow(/stateful/);
+  });
+
+  it('a pattern from a builder gives the same answer on every call (no lastIndex state)', () => {
+    const p = anyUrnTypePrefixPattern('node');
+    expect([1, 2, 3].map(() => p.test('hrn:node:a'))).toEqual([true, true, true]);
+    expect(p.lastIndex).toBe(0);
+  });
+
+  // #7914 item 3: the one "starts with any scheme" test, in place of three private copies (userRef, aiConfigRef,
+  // identifierQuery). Each row is an input all three copies answered the same way.
+  it.each([
+    ['hrn:node:a', true], ['urn:node:a', true], ['ama:node:a', true], ['HRN:NODE:A', true], ['Urn:x', true],
+    ['hrn:', true], ['hrn', false], ['', false], [' hrn:node:a', false], ['a@b.co', false], ['xhrn:node:a', false], ['hrn-node:a', false],
+  ])('hasAnyScheme(%j) is %s', (value, expected) => {
+    expect(hasAnyScheme(value)).toBe(expected);
   });
 });
