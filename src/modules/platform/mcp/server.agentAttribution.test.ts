@@ -175,12 +175,13 @@ describe('worker sessions presented to a core MCP tool (#1610 follow-on, re-seat
     await call('hadron_create_node', { urn: uri('dac:bound'), name: 'bound' }, irisSession);
     await call('hadron_end_session', { id: irisSession });
     expect((await db.session.findUniqueOrThrow({ where: { id: irisSession } })).endedAt).not.toBeNull();
-    await call('hadron_create_node', { urn: uri('dac:after'), name: 'after' }, irisSession);
+    // #7757 (QVC): a write naming a session that has ended is refused, not credited to nobody.
+    expect(await call('hadron_create_node', { urn: uri('dac:after'), name: 'after' }, irisSession, { allowError: true })).toContain('session_not_bound');
 
     expect(await attributionAt('dac:before', appMemory.id)).toEqual(nullActor);
     expect(await attributionAt('dac:bound', appMemory.id)).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
-    // Re-validated per request: an ended session stops attributing at once.
-    expect(await attributionAt('dac:after', appMemory.id)).toEqual(nullActor);
+    // Re-validated per request: an ended session stops attributing at once, and its write is not made.
+    expect(await db.node.count({ where: { memoryId: appMemory.id, loc: 'dac:after' } })).toBe(0);
   });
 
   it('an explicit X-Hadron-Session header on a request attributes to that session\'s worker', async () => {
@@ -191,13 +192,13 @@ describe('worker sessions presented to a core MCP tool (#1610 follow-on, re-seat
     expect(await attributionAt('dac:header', appMemory.id)).toEqual({ createdByWorkerId: dara.id, createdByAgentId: agent.id });
   });
 
-  it('a request naming an invalid session writes as nobody (#1665 review)', async () => {
+  it('a request naming an invalid session is refused and writes nothing (#1665 review, #7757 QVC)', async () => {
     const call = await mcpConnection();
-    await call('hadron_create_node', { urn: uri('dac:unknown'), name: 'unknown' }, generateId());
+    await call('hadron_create_node', { urn: uri('dac:unknown'), name: 'unknown' }, generateId(), { allowError: true });
     await db.session.update({ where: { id: sessionId }, data: { endedAt: new Date() } });
-    await call('hadron_create_node', { urn: uri('dac:ended'), name: 'ended' }, sessionId);
+    await call('hadron_create_node', { urn: uri('dac:ended'), name: 'ended' }, sessionId, { allowError: true });
     for (const loc of ['dac:unknown', 'dac:ended']) {
-      expect(await attributionAt(loc, appMemory.id), loc).toEqual(nullActor);
+      expect(await db.node.count({ where: { memoryId: appMemory.id, loc } }), loc).toBe(0);
     }
   });
 
@@ -206,8 +207,8 @@ describe('worker sessions presented to a core MCP tool (#1610 follow-on, re-seat
     const bound = await startWorkerSessionGql({ workerRef: worker.id, force: true, userId, appId });
     await db.$executeRaw`UPDATE sessions SET started_at = now() - interval '400 days', updated_at = now() - interval '400 days' WHERE id = ${bound}`;
     await db.usageEvent.deleteMany({ where: { sessionId: bound } });
-    await call('hadron_create_node', { urn: uri('dac:dormant'), name: 'dormant' }, bound);
-    expect(await attributionAt('dac:dormant', appMemory.id)).toEqual(nullActor);
+    await call('hadron_create_node', { urn: uri('dac:dormant'), name: 'dormant' }, bound, { allowError: true });
+    expect(await db.node.count({ where: { memoryId: appMemory.id, loc: 'dac:dormant' } })).toBe(0);
   });
 
   it('a write naming its session is attributed to that session\'s worker, per request, on one connection', async () => {
