@@ -11,7 +11,7 @@
  */
 import { Kind, type FieldNode, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { readEdgeSetMarks } from '../../../lib/edgeSetMark.js';
-import { outgoingEdgeRows } from '../../../lib/edgeOrder.js';
+import { outgoingEdgeRows, type OutgoingEdgeRow } from '../../../lib/edgeOrder.js';
 import type { Context } from './resolvers.helpers.js';
 
 /**
@@ -47,9 +47,9 @@ const edgeSetMarkOf = tickBatch<number>(async (ctx, ids) => {
 });
 
 /** The outgoing edge rows of every node whose marker read has settled, in one query: the node reads' own query, by `sourceId`. */
-const outgoingRowsOf = tickBatch<unknown[]>(async (ctx, ids) => {
+const outgoingRowsOf = tickBatch<OutgoingEdgeRow[]>(async (ctx, ids) => {
   const rows = await ctx.db.edge.findMany({ where: { sourceId: { in: ids } }, ...outgoingEdgeRows() });
-  const bySource = new Map<string, unknown[]>(ids.map((id) => [id, []]));
+  const bySource = new Map<string, OutgoingEdgeRow[]>(ids.map((id) => [id, []]));
   for (const row of rows) bySource.get(row.sourceId)!.push(row);
   return (id) => bySource.get(id)!;
 });
@@ -77,7 +77,7 @@ export async function outgoingRowsAfterMark(
   node: { id: string; outgoingEdges?: unknown },
   ctx: Context,
   info: GraphQLResolveInfo | undefined,
-): Promise<unknown[] | undefined> {
+): Promise<OutgoingEdgeRow[] | undefined> {
   // A direct call without an executing operation (a unit test's stub) has no selection to read: nothing changes.
   if (!info?.operation || !info.path || !parentSelects(info, 'edgeSetSeq')) return undefined;
   await edgeSetMarkFor(node, ctx);
