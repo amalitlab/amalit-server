@@ -57,12 +57,12 @@ export { inTaskWriteTx, type RunCreator, type KeyCreator };
 // validate is refused rather than silently acting as its human driver.
 //
 // THE WRITE REFUSALS LIVE IN PLATFORM (#6881, #7498): `requireWritable` (the impersonation refusal, the uninstalled-App
-// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts, not
-// in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer covers
-// the task writes here: a guard removed from the gate is caught by the behavioural pins in
-// resolvers.impersonatedTaskWrite7498.test.ts, which call the resolvers directly, not by a search of this file. Two
-// exceptions: the first layer of `actorManagesApp` is pinned alone in platform's actorManagesAppImpersonation7498.test.ts
-// (here it hides behind `managesApp`), and the same line in `admitOnHolderRight` is not pinned (#7818).
+// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts,
+// not in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer
+// covers the task writes here. A guard removed from the gate is caught by the behavioural pins that call the resolvers and
+// the gate directly (resolvers.impersonatedTaskWrite7498.test.ts), not by a search of this file. Each layer of
+// `actorManagesApp` has its own pin; the first two sit in platform's actorManagesAppImpersonation7498.test.ts, because
+// here they hide behind `managesApp`.
 //
 // EVERY WRITE RE-GATES INSIDE ITS TRANSACTION (#1713 review, Diego P2-A):
 // `inTaskWriteTx` runs under `withAuthorizedTx`, taking SHARED authority

@@ -1,19 +1,23 @@
 /**
- * #7448 (the seeding of #6398): the read positions of an everyone entry are seeded by ONE statement for any number of workers, so the channel
- * lock (held to the end of the transaction) covers one round trip, not one per 500 rows. What is stored does not change: these rows read the
- * table and do not pin the number of statements. 1, 500 and 501 are the edges of the old batches; 5,000 is the size the issue measured; it takes about 4 s, under the 5 s bar of the slow list (`slowTestList.ts`), so it stays in the default suite.
+ * #7448 (the seeding of #6398): the read positions of an everyone entry are seeded by ONE statement for any number of workers, and the
+ * channel locks are taken in one statement too (the ids bind as one array parameter). The locks are held to the end of the caller's
+ * transaction, whatever the seeding costs. What is stored does not change: these rows read the table and do not pin the number of
+ * statements. 1, 500 and 501 are the edges of the old batches; 5,000 is the size the issue measured. It stays in the default suite
+ * only while it is under the 5 s bar of the slow list: the rule is in `slowTests.ts`, the list in `slowTestList.ts`, and a case that
+ * crosses the bar belongs on that list.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
-import { initializeNewRegisterHeads } from './resolveRegister.js';
+import { initializeCastChannelHeads, initializeNewRegisterHeads } from './resolveRegister.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
 
 let appId: string;
 let agentId: string;
 let channelId: string;
+let memoryId: string;
 
 const everyone = (channel: string) => ({ appId, organizationId: null, channelId: channel, attendeeWorkerId: null, attendeeAgentId: null });
 
@@ -52,6 +56,7 @@ beforeEach(async () => {
   const mem = await db.memory.create({
     data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId, sharedMemoryOfAgentId: agentId },
   });
+  memoryId = mem.id;
   channelId = (await ensureChannelWithRoot(db, { memoryId: mem.id, loc: 'chats:team', name: 'team', createdBy: user.id })).channel.id;
   await db.channel.update({ where: { id: channelId }, data: { lastSeq: 7 } });
 });
@@ -68,6 +73,7 @@ describe('#7448 seeding the positions of every worker', () => {
       expect(r.lastSeenSeq).toBe(7);
       expect(r.channelIncarnation).toBe(channel.incarnation);
       expect(r.id).toHaveLength(generateId().length);
+      expect(r.id).toMatch(/^[0-9a-f]+$/); // ids are hex
     }
   }, 120_000);
 
@@ -86,6 +92,32 @@ describe('#7448 seeding the positions of every worker', () => {
     expect((await db.channelReadState.findMany({ where: { channelId }, orderBy: { id: 'asc' } })).map(r => [r.id, r.lastSeenSeq])).toEqual(before);
     const rerun = await db.channelReadState.findFirstOrThrow({ where: { workerId: workers[0], channelId } });
     expect([rerun.lastSeenSeq, rerun.channelIncarnation]).toEqual([2, 1]);
+  }, 120_000);
+
+  it('several channels in one call: each worker position takes its own channel head, and every channel is locked to the end of the transaction', async () => {
+    const [workerId] = await castWorkers(2);
+    const user = await db.user.findFirstOrThrow();
+    const heads = [{ loc: 'chats:b', lastSeq: 11, incarnation: 2 }, { loc: 'chats:a', lastSeq: 4, incarnation: 1 }, { loc: 'chats:c', lastSeq: 30, incarnation: 5 }];
+    const channels: Array<{ id: string; lastSeq: number; incarnation: number }> = [];
+    for (const h of heads) {
+      const made = (await ensureChannelWithRoot(db, { memoryId, loc: h.loc, name: h.loc, createdBy: user.id })).channel;
+      await db.channel.update({ where: { id: made.id }, data: { lastSeq: h.lastSeq, incarnation: h.incarnation } });
+      await db.registerEntry.create({ data: { id: generateId(), appId, channelId: made.id, role: 'BOTH' } });
+      channels.push({ id: made.id, lastSeq: h.lastSeq, incarnation: h.incarnation });
+    }
+    await db.$transaction(async (tx) => {
+      await initializeCastChannelHeads(tx, workerId!);
+      // The seeding is not committed: another connection that asks for any of the three rows without waiting is refused. (NO KEY UPDATE: the
+      // inserted rows' foreign keys hold a KEY SHARE on each channel, which a plain FOR UPDATE probe would hit with no lock of the seeding's own.)
+      for (const c of channels) {
+        await expect(db.$queryRaw`SELECT id FROM channels WHERE id = ${c.id} FOR NO KEY UPDATE NOWAIT`, `channel ${c.id} is locked`).rejects.toThrow(/lock/i);
+      }
+    }, { timeout: 60_000 });
+    for (const c of channels) {
+      const rows = await db.channelReadState.findMany({ where: { workerId, channelId: c.id } });
+      expect(rows.map(r => [r.lastSeenSeq, r.channelIncarnation])).toEqual([[c.lastSeq, c.incarnation]]);
+    }
+    expect(await db.channelReadState.count({ where: { workerId } })).toBe(3);
   }, 120_000);
 
   it('a soft-deleted channel gets no position, however many workers', async () => {

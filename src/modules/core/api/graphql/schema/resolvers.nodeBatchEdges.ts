@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import { BATCH_READ_MAX_EDGES } from '../../../lib/batchRead.js';
-import { edgeDisplayOrder } from '../../../lib/edgeOrder.js';
+import { edgeDisplayOrder, type OutgoingEdgeRow } from '../../../lib/edgeOrder.js';
 import { PUBLIC_KNOWLEDGE_WHERE, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { getAccessibleMemoryIds, isMemoryReadableCached, loadEdgeEndpointNode, type Context, type ContextBase } from './resolvers.helpers.js';
 import type { Edge } from '../../../../../generated/prisma/index.js';
@@ -175,7 +175,7 @@ export async function batchReadEdges(
   ctx: Context,
   direction: 'out' | 'in',
   /** hadron-server#6049: rows read after the caller's own marker read, in place of the rows the parent was loaded with. */
-  freshRows?: unknown[],
+  freshRows?: OutgoingEdgeRow[],
 ): Promise<unknown> {
   const field = direction === 'out' ? 'outgoingEdges' : 'incomingEdges';
   const far = direction === 'out' ? 'target' : 'source';
