@@ -698,11 +698,15 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ruling or decision label (R1, R211, ruling A, ruling 0260, Ruling DY-5, option A, D-2026-09-13-004, V56) or a question code (QEG, QPX, QFR, ...); they
 // state the behaviour and keep the spec URN and the issue number. A client that matches on a description's text reads the new wording; no field, argument, type or enum value changes. The Question
 // feature's own code format (`QA`, `QB`) stays where the feature documents it. No migration, no MCP change.
-// 0.121.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
+// 0.121.0 — CHANGED TYPE (GraphQL; the same selections keep working) (cor:acl:110:02): `regenerateAppKey` answers `AppKeyRegenerated { app: App, rawKey: String! }`,
+// where it answered `AppCreated { app: App!, rawKey }`. `app` is the App as its own read answers the caller, and null when the caller may not read it; `rawKey` is
+// unchanged. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
+// `AppCreated` for this mutation reads the new name, and one that relied on `app` being non-null reads null where it may not read the App. No migration, no MCP change.
+// 0.122.0 — BREAKING for a client that finds tools by name in `tools/list` (MCP) (#4534 step 4, cor:api:020): every tool is named `amalit_*`
 // (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
 // before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
 // later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
-export const HADRON_SERVER_VERSION = '0.121.0';
+export const HADRON_SERVER_VERSION = '0.122.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
