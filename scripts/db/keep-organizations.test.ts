@@ -618,6 +618,16 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     expect(found.join('\n')).not.toMatch(/gone/);
   });
 
+  it('an id is read as a whole value: a JSON string or a list element equal to it, not a longer value that contains it', async () => {
+    const p = await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "gone"}'::jsonb, surfaces = ARRAY['gone'] WHERE id = 'child'`);
+    const found = await check(url, INPUT, SAFE, broken, p.removed);
+    expect([...found].sort()).toEqual([`agents.chat_turn_limits holds a removed organization's value: 1`, `agents.surfaces holds a removed organization's value: 1`]);
+    await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "going"}'::jsonb, surfaces = ARRAY['gone-agent', 'ungone'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, p.removed)).toEqual([]);
+  });
+
   it('a kept organization in the same columns is not reported', async () => {
     const p = await cut();
     await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:client.test:docs:boot', surfaces = ARRAY['hrn:mem:base.test:docs'], chat_turn_limits = '{"m": "client.test"}'::jsonb WHERE id = 'child';
