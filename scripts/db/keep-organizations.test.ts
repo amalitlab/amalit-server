@@ -682,9 +682,9 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
 
   it('the check reports each column that holds a removed value, as table.column and a count, and no value', async () => {
     const p = await cut();
-    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removed)).toEqual([]);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([]);
     for (const [, seed] of LEAKS) await sql(url, seed);
-    const found = await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removed);
+    const found = await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed);
     for (const [col] of LEAKS) expect(found, col).toContain(`${col} holds a removed organization's value: 1`);
     expect(found).toHaveLength(LEAKS.length);
     expect(found.join('\n')).not.toMatch(/gone/);
@@ -694,24 +694,24 @@ describe('keep-organizations: a removed organization in a kept row (#7929)', () 
     const p = await cut();
     const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
     await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "gone"}'::jsonb, surfaces = ARRAY['gone'] WHERE id = 'child'`);
-    const found = await check(url, INPUT, SAFE, broken, p.removed);
+    const found = await check(url, INPUT, SAFE, broken, undefined, p.removed);
     expect([...found].sort()).toEqual([`agents.chat_turn_limits holds a removed organization's value: 1`, `agents.surfaces holds a removed organization's value: 1`]);
     await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "going"}'::jsonb, surfaces = ARRAY['gone-agent', 'ungone'] WHERE id = 'child'`);
-    expect(await check(url, INPUT, SAFE, broken, p.removed)).toEqual([]);
+    expect(await check(url, INPUT, SAFE, broken, undefined, p.removed)).toEqual([]);
   });
 
   it('a kept organization in the same columns is not reported', async () => {
     const p = await cut();
     await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:client.test:docs:boot', surfaces = ARRAY['hrn:mem:base.test:docs'], chat_turn_limits = '{"m": "client.test"}'::jsonb WHERE id = 'child';
       UPDATE agent_schedules SET entry_node_urn = 'hrn:node:base.test:docs:entry'; UPDATE sessions SET outcome_ref = 'client' WHERE id = 'ses-client'`);
-    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removed)).toEqual([]);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([]);
   });
 
   it('a column on the allow-list is not reported', async () => {
     const p = await cut();
     await sql(url, LEAKS[0][1]);
     const allowed = { ...INPUT, allowReferences: ['agents.boot_prompt_urn'] };
-    expect(await check(url, allowed, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removed)).toEqual([]);
+    expect(await check(url, allowed, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([]);
   });
 
   it('apply refuses a copy where such a value stays, and changes nothing', async () => {
