@@ -15,7 +15,8 @@ import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/
 import { OWNER_LIMIT_KEYS } from '../../../auth/lib/ownerLimits/keys.js';
 import { countsForOwnerOf, type CountsForRow } from '../../../auth/lib/ownerLimits/countsFor.js';
 import { checkAssetBytesHeadroom, lockMemoryOwner } from '../../lib/asset/ownerBytes.js';
-import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
+const isAdminFor = isOrgAdminForCaller({});
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import type { OwnerRef } from '../../../auth/lib/owner.js';
 import { beginAssetUploadV2 } from './beginAssetUpload.js';

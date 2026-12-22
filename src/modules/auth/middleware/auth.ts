@@ -307,7 +307,12 @@ async function resolveAuthContextInner(
  */
 async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Promise<AuthContext> {
   const check = await authNeeds.use('checkWorkerSessionCredential')(db, raw);
-  if (!check.live) return {};
+  if (!check.live) {
+    // #7701 item 10 (the #1880 gate's condition 6): why a credential is not live is logged, for the operator; the caller's
+    // answer stays the same for every reason. The reason is a closed word; the credential itself is never logged.
+    console.info('worker-session-credential.refused', { reason: check.reason });
+    return {};
+  }
   const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
   return {
     userId: holderUserId,

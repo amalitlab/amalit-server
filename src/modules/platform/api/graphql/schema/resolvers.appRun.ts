@@ -49,6 +49,7 @@ import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
 
@@ -503,6 +504,11 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   if (!app) {
     throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
   }
+  // #7701 item 15 (#1880 S3, QMG A): a worker session's credential starts a run only on an App of the organization (or
+  // person) that owns its own App, whatever else its holder may launch. Refused with the answer an App the caller cannot
+  // launch gets, so the refusal says nothing about the other owner's Apps. Every manual-run door (`runTask(appRef:)`,
+  // `importNode(taskRef:, appRef:)`) comes through here.
+  if (ctx.workerCredential?.id && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) throw authorizationDenied();
   // #5077 (F3a-2; cor:dmo:050:12): an App a person owns, with the switch on, launches for its own key (no user) or for
   // whoever manages it as themself (the owner, an owner-role member). Nobody else: not an ordinary member or subscriber,
   // not a platform admin, not an impersonated session, a run principal or a user who only selected the App. With the

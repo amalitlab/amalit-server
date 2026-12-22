@@ -96,6 +96,7 @@
  * | Slot | Filled by | What it does there |
  * |---|---|---|
  * | `checkWorkerSessionCredential` | `platform` | Answers the live credential's session, worker, App and holder, or why it is not live. The reason is for a log, never for the caller. |
+ * | `workerSessionCredentialLiveInTx` | `platform` | Inside an authorized transaction: is the credential still live? Takes its row `FOR SHARE` when asked to lock, and writes nothing (#7701 item 2). |
  */
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 import { defineNeeds } from '../../shared/lib/needs.js';
@@ -181,6 +182,13 @@ export interface AuthNeeds {
   // A worker session's credential: see the head of this file.
   /** `db` is the request's own client and never a transaction: the filler stamps a credential it finds ended. A store fault is thrown, never answered as not live. */
   checkWorkerSessionCredential: (db: PrismaClient, raw: string) => Promise<WorkerSessionCredentialAnswer>;
+  /**
+   * #7701 item 2: the credential the token step accepted, judged again inside `tx` after the caller's authority anchors
+   * are held (`liveTxContext`), so one that ended while the request waited on a lock commits nothing. With `lock`, its
+   * row is taken `FOR SHARE`, as a presented user key's is; a read-only snapshot passes `false`. It WRITES NOTHING: a
+   * stamp would roll back with the refusal, and the next presentation stamps it.
+   */
+  workerSessionCredentialLiveInTx: (tx: Prisma.TransactionClient, credentialId: string, lock: boolean) => Promise<boolean>;
 }
 
 const previewUnavailable = async (): Promise<never> => {
@@ -205,4 +213,5 @@ export const authNeeds = defineNeeds<AuthNeeds>('auth', {
   endDepartedMemberGrants: { required: true },
   personAccessReduced: { required: true },
   checkWorkerSessionCredential: { required: true },
+  workerSessionCredentialLiveInTx: { required: true },
 });

@@ -59,9 +59,10 @@ export function hashWorkerSessionCredential(raw: string): string {
  * that person binding by hand). Null means the bind issues no credential.
  */
 export function bindLineageOf(
-  ctx: Pick<Context, 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'apiKeyId' | 'signInId'>,
+  ctx: Pick<Context, 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'apiKeyId' | 'signInId' | 'workerCredential'>,
 ): WorkerSessionCredentialLineage | null {
-  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) return null;
+  // #7701 item 11: a worker session's credential is no person binding by hand either; it never earns a lineage (QMF).
+  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || ctx.workerCredential || isRunPrincipal(ctx)) return null;
   if (ctx.apiKeyId) return { kind: 'user-api-key', userApiKeyId: ctx.apiKeyId, signInId: ctx.signInId ?? null };
   if (ctx.signInId) return { kind: 'sign-in', signInId: ctx.signInId };
   return { kind: 'token' };
@@ -273,7 +274,11 @@ export async function recordCredentialSwitchOn(db: PrismaClient): Promise<{ ende
   if (!workerSessionCredentialEnabled()) return null;
   if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) return { ended: 0 };
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`LOCK TABLE worker_session_credentials IN SHARE ROW EXCLUSIVE MODE`;
+    // #7701 item 9: EXCLUSIVE, not SHARE ROW EXCLUSIVE. SHARE ROW EXCLUSIVE does not conflict with the ROW SHARE a
+    // `SELECT … FOR UPDATE` takes, so a door holding a credential row FOR UPDATE could get in first and then wait on this
+    // transaction's update of that row while this one waits on it. EXCLUSIVE conflicts with ROW SHARE (and admits only
+    // plain reads), so such a door waits here instead.
+    await tx.$executeRaw`LOCK TABLE worker_session_credentials IN EXCLUSIVE MODE`;
     const at = new Date();
     const { count: first } = await tx.workerSessionCredentialSwitchOn.createMany({ data: [{ id: SWITCH_ON_ID, firstOnAt: at }], skipDuplicates: true });
     if (first === 0) return { ended: 0 };
@@ -303,6 +308,26 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
   const lastEvent = (await loadLastEventBySession(db as never, [check.credential.sessionId])).get(check.credential.sessionId);
   if (isSessionDormant(session, lastEvent, session.app.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS, now)) return { live: false, reason: 'session-dormant' };
   return { live: true, credential: { ...check.credential, organizationId: session.app.organizationId } };
+}
+
+/**
+ * `auth`'s slot `workerSessionCredentialLiveInTx` (`auth/needs.ts`, #7701 item 2): the credential the token step accepted,
+ * judged again inside an authorized transaction, after the caller's anchors are held (`liveTxContext`). Every end the token
+ * step judges is judged here ({@link findEndReason}), plus a stamp and the switch, so a credential that ended while the
+ * request waited on a lock commits nothing. With `lock` the row is taken `FOR SHARE`, as a presented user key's is: a door
+ * that stamps it holds it `FOR UPDATE` ({@link stampMayNotHold}), so one of the two waits for the other. Writes nothing: a
+ * stamp here would roll back with the refusal, and the next presentation stamps it. Dormancy is not judged: it does not end
+ * the session, and the token step has just found the session awake.
+ */
+export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClient, credentialId: string, lock: boolean): Promise<boolean> {
+  if (!workerSessionCredentialEnabled()) return false;
+  const held = lock
+    ? await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL FOR SHARE`
+    : await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL`;
+  if (held.length !== 1) return false;
+  const row = await tx.workerSessionCredential.findUnique({ where: { id: credentialId } });
+  if (!row || row.revokedAt) return false;
+  return (await findEndReason(tx, row, new Date())) === null;
 }
 
 type CredentialRow = {
