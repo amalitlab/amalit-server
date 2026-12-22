@@ -12,18 +12,26 @@
  *     handles, worker refs of tasks, skill-file headers, the role-task lint, instruction refs). Moving a door from one
  *     set to the other changes what it accepts.
  *
- * Changing the canonical scheme (step 2 of #4534, `hrn` to `ama`): `CURRENT_SCHEMES` is `[CANONICAL_SCHEME]` alone, so the
- * stricter doors would then refuse `hrn:` the moment the canonical one changes. Add the old scheme to `CURRENT_SCHEMES` in
- * that change, on purpose, for as long as stored data or clients still hold it; `urnSchemeGuard4534.test.ts` pins what
- * each set accepts today, so that change shows in its expectations.
+ * Changing the canonical scheme (step 2 of #4534, `hrn` to `ama`): were `CURRENT_SCHEMES` `[CANONICAL_SCHEME]` alone, the
+ * stricter doors would refuse `hrn:` the moment the canonical one changes. So that change adds the old scheme to
+ * `CURRENT_SCHEMES` (done in PR 2: `[ama, hrn]`), for as long as stored data or clients still hold it;
+ * `urnSchemeGuard4534.test.ts` pins what each set accepts.
  */
-import { CANONICAL_SCHEME, LEGACY_SCHEME } from './urn.js';
+// The library itself, not `./urn.js`: that file wraps the library with what is defined here.
+import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
 
-/** The scheme of every URN the server writes. */
-export const EMITTED_SCHEME: string = CANONICAL_SCHEME;
+/**
+ * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
+ * `ama:`; `./urn.js` turns that back into this scheme, so the server reads `ama:` before any client sends it and writes
+ * it only in a later step.
+ */
+export const EMITTED_SCHEME: string = PRE_RENAME_SCHEME;
 
-/** The schemes the stricter doors read. See the header before changing `CANONICAL_SCHEME`: the old one must be added here. */
-const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME];
+/**
+ * `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. This is the step the
+ * header describes: the old scheme stays in the set on purpose.
+ */
+const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME];
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
 const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
@@ -36,6 +44,16 @@ export const ANY_SCHEME_PATTERN = oneOf(ANY_SCHEMES);
 export const ANY_SCHEME_PATTERN_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
 /** Pattern source (a string for `new RegExp`, not a scheme to compare with `===`): one non-capturing group without the colon: the current schemes, never the legacy `urn`. */
 export const CURRENT_SCHEME_PATTERN = oneOf(CURRENT_SCHEMES);
+
+/**
+ * `urn` under the scheme the server writes, when it starts with another current scheme (`ama:node:x` → `hrn:node:x`).
+ * Any other text, the legacy `urn:` included, is returned as it is. For a full URN only: a bare `<root>:<slug>` whose
+ * root is the handle `ama` would be changed.
+ */
+export const inEmittedScheme = (urn: string): string => {
+  const other = CURRENT_SCHEMES.find((scheme) => scheme !== EMITTED_SCHEME && urn.startsWith(`${scheme}:`));
+  return other === undefined ? urn : `${EMITTED_SCHEME}${urn.slice(other.length)}`;
+};
 
 /** What a URN of `type` that the server writes starts with, both colons included. */
 export const urnPrefix = (type: string): string => `${EMITTED_SCHEME}:${type}:`;

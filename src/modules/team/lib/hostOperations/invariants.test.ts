@@ -62,7 +62,12 @@ describe('the invariants file', () => {
     expect(current4291.includes(L7057_NOW) && current4291.includes(", 'no-live-host', 'withdrawn')")).toBe(true);
     const withdrawn = readFileSync(new URL('../../../../../prisma/migrations/20261219030000_session_end_request_withdrawn/migration.sql', import.meta.url), 'utf8');
     expect(withdrawn.endsWith(`\n${SESSION_END_BLOCK(current4291)}`)).toBe(true);
-    const before7057 = current4291.replace(L7057_NOW, L7057_BEFORE).replace(", 'no-live-host', 'withdrawn')", ", 'no-live-host')");
+    // #7866: the shape CHECK and the lists' CHECK gained 'call'. 20261221230000_host_key_use_call carries both as they are now;
+    // every older copy is compared with the file as it was before (the #7866 rule line and the action taken out).
+    const L7866 = "  -- #7866: an answered root field no door recorded (the central recorder at the request settle) is never counted and never refused.\n  (action <> 'call' OR (count IS NULL AND refused_code IS NULL)) AND\n";
+    const asBefore7866 = (t: string) => t.replace(L7866, '').replaceAll(", 'mcp', 'call'", ", 'mcp'");
+    expect(current4291.includes(L7866) && current4291.includes("'mcp', 'call') AND") && current4291.includes("'mcp', 'call']::text[]")).toBe(true);
+    const before7057 = asBefore7866(current4291).replace(L7057_NOW, L7057_BEFORE).replace(", 'no-live-host', 'withdrawn')", ", 'no-live-host')");
     // #6234: the shape CHECK steps aside for a row of several actions, and the lists' own CHECK follows it; every older copy
     // is compared with the file as it was before (the #6234 lines and block taken out). The block is checked below.
     const L6234_OPEN = "  -- #6234: a row of several actions (one GraphQL request, QEG-QEJ) is judged by chk_host_key_uses_actions instead.\n  COALESCE(cardinality(actions), 1) > 1 OR (\n";
@@ -151,11 +156,13 @@ describe('the invariants file', () => {
     const check = source.slice(source.indexOf('ALTER TABLE host_key_uses DROP CONSTRAINT'),source.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only')).trim();
     // #6234: 20261220120000_host_key_use_actions carries the shape CHECK and the lists' CHECK as the file has them now.
     const checkNow = current4291.slice(current4291.indexOf('ALTER TABLE host_key_uses DROP CONSTRAINT'), current4291.indexOf('CREATE OR REPLACE FUNCTION host_key_use_append_only')).trim();
-    expect(checkNow.includes('ADD CONSTRAINT chk_host_key_uses_actions CHECK') && asBefore6234(checkNow + '\n\nCREATE OR REPLACE FUNCTION host_key_use_append_only').startsWith(check)).toBe(true);
+    expect(checkNow.includes('ADD CONSTRAINT chk_host_key_uses_actions CHECK') && asBefore6234(asBefore7866(checkNow) + '\n\nCREATE OR REPLACE FUNCTION host_key_use_append_only').startsWith(check)).toBe(true);
     const actionsMigration = readFileSync(new URL('../../../../../prisma/migrations/20261220120000_host_key_use_actions/migration.sql', import.meta.url), 'utf8');
     expect(actionsMigration).toContain('ALTER TABLE "host_key_uses" ADD COLUMN "actions" TEXT[];');
     expect(actionsMigration).toContain('ALTER TABLE "host_key_uses" ADD COLUMN "operation_ids" TEXT[];');
-    expect(actionsMigration.trim().endsWith(checkNow)).toBe(true);
+    expect(actionsMigration.trim().endsWith(asBefore7866(checkNow))).toBe(true);
+    const callMigration = readFileSync(new URL('../../../../../prisma/migrations/20261221230000_host_key_use_call/migration.sql', import.meta.url), 'utf8');
+    expect(callMigration.trim().endsWith(checkNow)).toBe(true);
     // #4233: the checkpoint migration's copy predates 'sweep'; the sweep migration carries the current CHECK.
     // #5799: the wake_ack migration carries the current CHECK; the older copies are compared with it as it was.
     const beforeWakeAck = asBefore5810(check).replaceAll(", 'sweep', 'wake_ack'", ", 'sweep'");

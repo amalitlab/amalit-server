@@ -102,6 +102,8 @@ describe('#1793 admin policy contract', () => {
 });
 
 describe('#1793 real consumer refusals', () => {
+  // withinOneRateWindow sleeps up to RATE_WINDOW_MAX_SLEEP_MS when under 5 s of the window remain, so a test that calls it
+  // needs RATE_WINDOW_TEST_TIMEOUT_MS as its budget (#3480), not Vitest's 5000 ms default.
   it('queues sibling search admissions before acquiring another pool transaction',async()=>{
     expect((await gql(READ)).errors).toBeUndefined();
     let calls=0,entered!:()=>void,release!:()=>void;
@@ -123,7 +125,7 @@ describe('#1793 real consumer refusals', () => {
     expect(beforeRelease).toBe(1);
     expect(response.errors).toBeUndefined();
     expect((await db.rateLimitBucket.findMany({where:{dimension:'principal'}})).map(r=>r.used)).toEqual([2n]);
-  });
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
   it.each([['ordinary', false], ['controlled boundary', true]] as const)('charges aliases once each and refuses search before any retrieval (%s)', async (_label, forceBoundary) => {
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
