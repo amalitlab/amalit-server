@@ -733,7 +733,8 @@ describe('#8025 bypass probes: quoting, case and ordering', () => {
 describe('#8025 the cost of a long line is linear in its length', () => {
   // The input is a tool's whole output (up to a 128 MB buffer) and the bound is applied after redaction, so a rule that rescans
   // a long run from every position costs the square of its length: 200k characters of `a-` took half a minute. Each shape below
-  // was quadratic; the bound is generous (linear is a few milliseconds) so a slow host does not flake it.
+  // was quadratic; the bound is generous (linear is a few milliseconds) so a slow host does not flake it. A synchronous regex cannot be
+  // interrupted, so a regression fails these only after the call returns (a slow run, not a hang); that is the cost of a timing pin.
   const N = 200_000;
   const shapes: Array<[string, string]> = [
     ['name pairs with a hyphen', 'a-'.repeat(N / 2)],
@@ -745,6 +746,13 @@ describe('#8025 the cost of a long line is linear in its length', () => {
     ['scheme-like pairs with a dot', 'a.'.repeat(N / 2)],
     ['scheme:// repeated and no at sign', 'x://'.repeat(N / 4)],
     ['flag-like words', '-p '.repeat(N / 3)],
+    ['a secret word repeated with a hyphen', 'token-'.repeat(N / 6)],
+    ['a flag of repeated secret words', `--${'token-'.repeat(N / 6)}`],
+    ['a secret word repeated with no separator', 'password'.repeat(N / 8)],
+    ['a secret word repeated with an underscore', 'secret_'.repeat(N / 7)],
+    ['a secret name and colon repeated', 'token: '.repeat(N / 7)],
+    ['a pass flag and its value repeated', '--pass x '.repeat(N / 9)],
+    ['a private key header with no body repeated', '-----BEGIN A '.repeat(N / 13)],
   ];
   it.each(shapes)('%s', (_name, text) => {
     const started = Date.now();
@@ -809,5 +817,57 @@ describe('#8025 the forms the security read found', () => {
   it('redacts an X-Amz-Security-Token value through the name rule', () => {
     expect(safeDiagnostic('https://s3.example.test/x?x-amz-security-token=SYNTHTOK1&a=1')).not.toContain('SYNTHTOK1');
     expect(safeDiagnostic('header x-amz-security-token: SYNTHTOK2')).not.toContain('SYNTHTOK2');
+  });
+});
+
+describe('#8025 the forms the second reads found', () => {
+  // Kills: a name test that needs whitespace (the `=` forms of --pass, --pwd and -pass were a regression of the lookbehind).
+  it.each([
+    ['--pass=SYNTHEQ1', 'SYNTHEQ1'],
+    ['--pwd=SYNTHEQ2', 'SYNTHEQ2'],
+    ['-pass=SYNTHEQ3', 'SYNTHEQ3'],
+    ['--db-pass=SYNTHEQ4 next', 'SYNTHEQ4'],
+    ['--db_pass SYNTHEQ5', 'SYNTHEQ5'],
+    ['--db_pwd=SYNTHEQ6', 'SYNTHEQ6'],
+    ['--db--pass SYNTHEQ7', 'SYNTHEQ7'],
+    ['my--pass=SYNTHEQ8', 'SYNTHEQ8'],
+    ['a__pwd=SYNTHEQ9', 'SYNTHEQ9'],
+    ['x__y--pass: SYNTHEQ10', 'SYNTHEQ10'],
+  ])('redacts the value of the pass flag in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: no `]` allowed after a name.
+  it.each([
+    ['env[password]=SYNTHBR1', 'SYNTHBR1'],
+    ['x["api_key"]: SYNTHBR2', 'SYNTHBR2'],
+    ["cfg['token'] = 'SYNTHBR3 b'", 'SYNTHBR3'],
+  ])('redacts the value of a name closed by a bracket in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a private key header that must sit on one line.
+  it.each([
+    ['-----BEGIN\nPRIVATE KEY-----\nSYNTHSPLIT1\n-----END PRIVATE KEY-----', 'SYNTHSPLIT1'],
+    ['-----BEGIN PRIVATE\nKEY-----\nSYNTHSPLIT2\n-----END PRIVATE\nKEY-----', 'SYNTHSPLIT2'],
+    ['-----BEGIN RSA\n PRIVATE KEY-----\nSYNTHSPLIT3', 'SYNTHSPLIT3'],
+  ])('redacts a private key whose header is split by a newline in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a footer that must sit on one line (an unmatched footer redacts to the end of the text, so only text AFTER the key shows it).
+  it('stops a split private key at its split footer and keeps the text after it', () => {
+    const out = safeDiagnostic('a -----BEGIN PRIVATE\nKEY-----\nSYNTHSPLIT4\n-----END PRIVATE\nKEY----- after');
+    expect(out).toBe('a [REDACTED] after');
+  });
+  // Kills: a name that is not a secret's swallowing its value (a secret inside it must still be found).
+  it.each([
+    ['foo=bar password=SYNTHIN1', 'SYNTHIN1'],
+    ['a=b=password=SYNTHIN2', 'SYNTHIN2'],
+    ['{"x":"y","token":"SYNTHIN3"}', 'SYNTHIN3'],
+    ['name: item token: SYNTHIN4', 'SYNTHIN4'],
+  ])('finds a secret after a name that is not one in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('keeps what a non-secret name says', () => {
+    expect(safeDiagnostic('user=bob host=db1 mode=fast')).toBe('user=bob host=db1 mode=fast');
+    expect(safeDiagnostic('x_auth=ok author=ann')).toBe('x_auth=ok author=ann');
   });
 });

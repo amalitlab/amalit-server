@@ -22,7 +22,6 @@ const TOKENS = new RegExp(`${AFTER}(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z
  * `accessToken`, `secretKey`, `aws_secret_access_key`, `NPM_TOKEN`, `token_value`).
  */
 const SECRET_WORD = '(?:password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key|access[_-]?key|credential)';
-const SECRET_NAME = `(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*${SECRET_WORD}[A-Za-z0-9_-]*`;
 /**
  * What a value may be: a quoted string (with spaces and escaped quotes, or unterminated to the end of the line) or one bare word.
  * A backslash takes the next character with it, so `"a\"b c"` is one value.
@@ -31,8 +30,42 @@ const QUOTED = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
 const VALUE = `(?:${QUOTED}|["'][^\\n]*|[^\\s&'"<>,}]+)`;
 /** A flag's value: a quoted string, or one that never closes (to the end of the line), so a quote does not hide the words after its first space; or one word. */
 const FLAG_VALUE = `(?:${QUOTED}|["'][^\\n]*|\\S+)`;
-/** Names that are the whole identifier, not a word inside one (`pass`, `pwd`, `_auth`; not `passed`, `bypass` or `cwd`). */
-const SHORT_NAME = '(?<![A-Za-z0-9_-])_*(?:[A-Za-z0-9]+[_-]+)*(?:pass|pwd|_auth)';
+/**
+ * Whether a name (one identifier run, taken whole) is a secret's: it contains a secret word anywhere, or it ENDS in `pass`, `pwd` or
+ * `_auth` at its start or after a separator (`db_pass`, `--pass`, `-pass`, `_auth`, `npm_config__auth`; not `passed`, `bypass`,
+ * `compass`, `cwd` or `--pass-through`).
+ */
+const SECRET_WORD_TEST = new RegExp(SECRET_WORD, 'i');
+const SHORT_NAME_TEST = /(?:^|[_-])(?:pass|pwd|_auth)$/i;
+const isSecretName = (name) => SECRET_WORD_TEST.test(name) || SHORT_NAME_TEST.test(name);
+/** A flag, and a name before `=` or `:` (a JSON key, `env[name]=`); each takes its identifier run whole, and a lookbehind keeps a match from starting inside a run. */
+const FLAG_HEAD = '(?<![A-Za-z0-9-])(--?[A-Za-z0-9_-]+)\\s+';
+const NAME_HEAD = '["\']?(?<![A-Za-z0-9_-])([A-Za-z0-9_-]+)["\']?\\]?\\s*[=:]\\s*';
+
+/**
+ * Redact the value after each secret name or flag. The name is tested in a function on the whole identifier run, so a long run of
+ * separators or secret words costs its length once, where a pattern that looked for the word inside the run rescanned it from every
+ * word (quadratic, on a tool's whole output). A name that is not a secret's does not consume its value, so a secret inside is found.
+ */
+function redactByName(text, head, value) {
+  const find = new RegExp(head, 'g');
+  const take = new RegExp(value, 'y');
+  let out = '';
+  let last = 0;
+  let match;
+  while ((match = find.exec(text))) {
+    const end = match.index + match[0].length;
+    find.lastIndex = end;
+    if (!isSecretName(match[1])) continue;
+    take.lastIndex = end;
+    const found = take.exec(text);
+    if (!found) continue;
+    out += `${text.slice(last, end)}[REDACTED]`;
+    last = end + found[0].length;
+    find.lastIndex = last;
+  }
+  return out + text.slice(last);
+}
 
 /**
  * Keep actionable git/gh/pnpm diagnostics, scrub credential-bearing URL, header, key=value and token forms, and bound the output.
@@ -54,11 +87,11 @@ function redactUserinfo(word) {
 }
 
 export function safeDiagnostic(value, { tail = false } = {}) {
-  const text = String(value ?? '')
+  let text = String(value ?? '')
     .replace(ANSI, '')
     .replace(CONTROL, '')
     // A private key's body (PEM, OpenSSH, PGP), to its end line or to the end of the text. It runs FIRST: a key given as the value of a name or a flag (`password=-----BEGIN ...`) would otherwise keep its body, because the name's rule reads one word.
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED]')
+    .replace(/-----BEGIN\s+[A-Z\s]*?PRIVATE\s+KEY(?:\s+BLOCK)?-----[\s\S]*?(?:-----END\s+[A-Z\s]*?PRIVATE\s+KEY(?:\s+BLOCK)?-----|$)/g, '[REDACTED]')
     // A header's whole value, whatever its scheme (`token`, `Basic`, `Bearer`, none), as a header, an assignment or a JSON key.
     // `\b` also matches after a hyphen, so `Proxy-Authorization:` and `Set-Cookie:` are these two rules.
     .replace(/\b(Authorization["']?\s*[:=])[^\n]*/gi, '$1 [REDACTED]')
@@ -72,17 +105,16 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\S+/g, redactUserinfo)
-    .replace(TOKENS, '[REDACTED]')
-    // A flag and its value after a space or `=`: `--password X`, `--password "two words"`, `-u user:pass`, `--user=u:p`, `-p X`
-    // (but `-p 2222`, a port, and `-p --other-flag` stay). A quoted value is read to its closing quote, so quoting does not hide its tail.
-    .replace(new RegExp(`((?<![A-Za-z0-9-])--?[A-Za-z0-9-]*${SECRET_WORD}[A-Za-z0-9-]*\\s+)${FLAG_VALUE}`, 'gi'), '$1[REDACTED]')
-    .replace(new RegExp(`((?<![A-Za-z0-9-])--(?:[A-Za-z0-9]+-)*(?:pass|pwd)\\s+)${FLAG_VALUE}`, 'gi'), '$1[REDACTED]')
+    .replace(TOKENS, '[REDACTED]');
+  // A flag and its value after a space: `--password X`, `--password "two words"`, `--pass X`, `--db_pass X` (a quote does not hide its tail).
+  text = redactByName(text, FLAG_HEAD, FLAG_VALUE);
+  // `-u user:pass`, `--user=u:p`, `-p X` (but `-p 2222`, a port, and `-p --other-flag` stay).
+  text = text
     .replace(new RegExp(`(^|\\s)(-u\\s+|--user(?:\\s+|=)|--proxy-user(?:\\s+|=))${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]')
-    .replace(new RegExp(`(^|\\s)(-p\\s+)(?!\\d+(?:\\s|$))(?!-)${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]')
-    .replace(new RegExp(`(["']?${SECRET_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
-    .replace(new RegExp(`(["']?${SHORT_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
-    // A signed URL's parameter, in a query string or not (`X-Amz-Credential` is a name with the word `credential`, the key=value rule above).
-    .replace(/((?<![A-Za-z0-9])(?:sig|signature|x-amz-signature)=)[^\s&]+/gi, '$1[REDACTED]')
-    .trim();
+    .replace(new RegExp(`(^|\\s)(-p\\s+)(?!\\d+(?:\\s|$))(?!-)${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]');
+  // `name=value`, `name: value`, `"name": "value"`, `env[name]=value`: the value of a secret name.
+  text = redactByName(text, NAME_HEAD, VALUE);
+  // A signed URL's parameter, in a query string or not (`X-Amz-Signature` ends in `signature`; `X-Amz-Credential` and `X-Amz-Security-Token` are names with a secret word, the rule above).
+  text = text.replace(/((?<![A-Za-z0-9])(?:sig|signature)=)[^\s&]+/gi, '$1[REDACTED]').trim();
   return tail ? text.slice(-DIAGNOSTIC_LIMIT).trim() : text.slice(0, DIAGNOSTIC_LIMIT).trim();
 }
