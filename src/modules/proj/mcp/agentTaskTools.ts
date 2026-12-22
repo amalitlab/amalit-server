@@ -379,7 +379,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     // #1868: the presented hdr_user_ key, so the shared authorized transaction
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,

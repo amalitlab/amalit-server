@@ -47,7 +47,7 @@ export function registerSigningTools(server: McpServer, deps: { db: PrismaClient
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
     // Riana #1864 P2-1: the presented hdr_user_ key, so the shared authorized

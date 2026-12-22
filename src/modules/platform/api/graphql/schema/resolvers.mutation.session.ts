@@ -146,6 +146,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
+import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { OrganizationNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { getProjectBaseUrl } from '../../../../../shared/lib/baseUrl.js';
@@ -1982,7 +1983,7 @@ export const sessionMutations = {
               // Platform roles as the user row holds them now (held FOR SHARE
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
-              const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
+              const roles = me && !me.deletedAt && !carriesNoPlatformRole(ctx) ? (me.roles as Context['roles']) : [];
               if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
@@ -2444,7 +2445,7 @@ export const sessionMutations = {
           await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${event.sessionId} FOR SHARE`;
           const session = await tx.session.findUnique({
             where: { id: event.sessionId },
-            select: { userId: true, appId: true, deletedAt: true, launchOperationId: true },
+            select: { id: true, userId: true, appId: true, deletedAt: true, launchOperationId: true },
           });
           if (session && !session.deletedAt && ownsSession(ctx, session)) sessionId = event.sessionId;
         }
@@ -3753,6 +3754,7 @@ export const sessionMutations = {
         roles: ctx.roles,
         organizationId: ctx.organizationId,
         impersonation: ctx.impersonation,
+        workerCredential: ctx.workerCredential,
       };
 
       const loadAndRender = async (targetNodeUrn: string) => {

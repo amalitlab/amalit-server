@@ -12,7 +12,10 @@
 //   - empty-after-trim rejected when the param is present (callers must
 //     OMIT the param for root-level, not pass an empty string)
 
-import { ANY_SCHEME, anyUrnPrefixes, urnPrefix } from '../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, anyUrnPrefixes, urnPrefix } from '../../../shared/lib/urnScheme.js';
+
+/** The scheme and type word of a URN of any scheme the server reads: the lenient door, which takes the legacy `urn:` too. */
+const SCHEME_AND_TYPE_PREFIX = new RegExp(`^(${ANY_SCHEME_PATTERN}):([a-zA-Z]+):`);
 
 const ACCEPTED_URN_PREFIXES = [
   ...anyUrnPrefixes('memory'), ...anyUrnPrefixes('node'), // the legacy scheme too, accepted forever (issue #239)
@@ -66,7 +69,7 @@ export function validateParentRel(parentRel: string | undefined): void {
 
   // Reject other hrn:<type>: / urn:<type>: prefixes (silent coercion is a
   // security risk).
-  const urnMatch = trimmed.match(new RegExp(`^(${ANY_SCHEME}):([a-zA-Z]+):`));
+  const urnMatch = trimmed.match(SCHEME_AND_TYPE_PREFIX);
   if (urnMatch) {
     const scheme = urnMatch[1];
     const type = urnMatch[2];
