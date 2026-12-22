@@ -242,6 +242,25 @@ describe('#7100 gate amendment: per loop kind, an empty pass is counted but not 
     expect(await seen.counts(ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual({ lock_held: 1, ok: 1 });
   });
 
+  it('a lock job whose lock cannot be taken (Garland, LOCAL P2 at c79cd032): written with the error, never lock_held', async () => {
+    const seen = observe();
+    const url = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = 'postgresql://mk7100@127.0.0.1:1/mk7100'; // the lock's own session only: nothing listens there
+    let r: Awaited<ReturnType<typeof anonymousCleanupPass>>;
+    try {
+      r = await anonymousCleanupPass(db as unknown as PrismaClient);
+    } finally {
+      process.env.DATABASE_URL = url;
+    }
+    expect(r.ran).toBe(false);
+    const outcomes = written(seen, ANONYMOUS_MEMORY_CLEANUP_JOB);
+    expect(outcomes).toHaveLength(1);
+    expect(outcomes[0]).not.toBe('ok');
+    expect(outcomes[0]).not.toBe('lock_held');
+    expect(seen.spans().filter((n) => n === ANONYMOUS_MEMORY_CLEANUP_JOB)).toHaveLength(1);
+    expect(await seen.counts(ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual({ server_error: 1 });
+  });
+
   it('the embedding dispatcher (did work: claimed a job; a failing selector is written)', async () => {
     const seen = observe();
     const batches: Array<() => Promise<string[]>> = [async () => [], async () => ['mk7100a'], async () => [], async () => { throw Object.assign(new Error('down'), { code: 'P1001' }); }];
