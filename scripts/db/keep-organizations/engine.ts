@@ -26,13 +26,22 @@ export interface KeepInput {
   serverOrganization: string;
   /** The address of the new server. */
   serverUrl: string;
+  /**
+   * `table.column:N` entries: the check's scan (#7929) accepts up to N rows of that column holding a removed organization's
+   * value, because the operator has read them; one more fails it. A name the scan does not read is refused.
+   */
+  allowReferences?: string[];
 }
 
 export class KeepRefusal extends Error {}
 
 /** The address of the new server is read by every caller of the tool, not only by its command (#7930). */
+/** One `allowReferences` entry: `table.column:count`. */
+export const ALLOW_ENTRY = /^([a-z0-9_]+\.[a-z0-9_]+):([1-9][0-9]*)$/;
 export function refuseInput(input: KeepInput): void {
   if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal('serverUrl is not an https address');
+  // Judged here, for every verb, so a misspelled entry is not ignored when the scan does not run (#7929).
+  for (const entry of input.allowReferences ?? []) if (!ALLOW_ENTRY.test(entry)) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
 }
 
 interface Ref { table: string; column: string; notNull: boolean; array: boolean; target: string; fk: 'c' | 'r' | 'a' | 'n' | 'd' | null }
@@ -55,7 +64,19 @@ export interface Plan {
   alsoOpensTheSource: string[];
   /** Memories of a kept owner that go because the Agent they are held for, or customise, goes: without it more people could read them. */
   droppedHoldings: string[];
+  /**
+   * The ids and URNs (and former URNs) of the organizations that go, taken BEFORE the delete: the check scans the kept rows for
+   * them (#7929), and after the wipe nothing else says what they were. They are real names: the plan file is the one place
+   * they are written, and no command prints them.
+   */
+  removed: Removed;
 }
+/**
+ * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now and
+ * former (matched anywhere in a value), and the handles of the people who do not stay in full (matched only as the first
+ * part of a URN, `hrn:<type>:<handle>:...` or `<handle>:...`: a bare handle is too often an ordinary word).
+ */
+export interface Removed { ids: string[]; urns: string[]; handles: string[] }
 
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -398,7 +419,15 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
         AND class NOT IN ('personal', 'private') AND COALESCE(user_memory_of_agent_id, install_of_agent_id) IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
+  const gone = `SELECT id, urn FROM organizations WHERE id NOT IN (${set('organizations')})`;
+  const removed: Removed = {
+    ids: (await c.query(`SELECT id AS term FROM (${gone}) g ORDER BY 1`)).rows.map((r) => r.term as string),
+    urns: (await c.query(
+      `SELECT urn AS term FROM (${gone}) g UNION SELECT a.urn FROM urn_aliases a WHERE a.entity_type = 'ORGANIZATION' AND a.entity_id NOT IN (${set('organizations')}) ORDER BY 1`,
+    )).rows.map((r) => r.term as string),
+    handles: (await c.query(`SELECT handle AS term FROM users WHERE id NOT IN (${set('full_users')}) ORDER BY 1`)).rows.map((r) => r.term as string),
+  };
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, removed };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
   // swaps one kept row for another keeps every count (#7930).

@@ -437,6 +437,10 @@ describe('#6715 fix cycle 1, Jamir part 2 P2: the tester judge decides the platf
     expect(await canJudgeAgentChat(db, authOf(acmeAdmin), agentR.systemMemoryId)).toBe(true);
     expect(await canJudgeAgentChat(db, authOf(ana), agentR.systemMemoryId)).toBe(false);
     expect(await canJudgeAgentChat(db, authOf(pat, { impersonation: { orgId: acme.id } } as never), agentR.systemMemoryId)).toBe(false);
+    // #6931 item 8 (cor:dmo:050:13): a manager's identity under impersonation carries no standing here either; the same
+    // managers judge without it (above).
+    expect(await canJudgeAgentChat(db, authOf(acmeAdmin, { impersonation: { orgId: acme.id } } as never), agentR.systemMemoryId)).toBe(false);
+    expect(await canJudgeAgentChat(db, authOf(ana, { impersonation: { orgId: acme.id } } as never), agentN.systemMemoryId)).toBe(false);
     // The request still claims ADMIN; the live row says otherwise.
     await db.user.update({ where: { id: pat.id }, data: { roles: ['READER'] } });
     expect(await canJudgeAgentChat(db, authOf(pat), agentR.systemMemoryId)).toBe(false);
@@ -519,7 +523,9 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     // The rows the gate decides otherwise than by the role: N's and R's instructions, an install memory, a user-owned row.
     const install = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'install', urn: `${acme.id.toLowerCase()}:install-6715`, organizationId: acme.id, appId: app.id, isInstallMemory: true, installOfAgentId: agentR.id } });
     const owned = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'ana-k', urn: `ana-k-${generateId().toLowerCase()}`, ownerUserId: ana.id } });
-    const special = [agentN.systemMemoryId, agentR.systemMemoryId, install.id, owned.id];
+    // #6931 item 6: a row with a rule of its own that comes out WRITABLE: Pat's own memory (the owner's rule, not the role's).
+    const patOwned = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'pat-k', urn: `pat-k-${generateId().toLowerCase()}`, ownerUserId: pat.id } });
+    const special = [agentN.systemMemoryId, agentR.systemMemoryId, install.id, owned.id, patOwned.id];
     const ordinary = async (n: number) => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
       id: generateId(), class: 'knowledge', name: `k${i}`, urn: `${acme.id.toLowerCase()}:k-${generateId().toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
     } })))).map((m) => m.id);
@@ -534,7 +540,7 @@ describe('#6715 fix cycle 1: the remaining doors on both transports and both kin
     expect(large.queries).toBe(small.queries);
     // Row by row, the batch is the gate.
     for (const id of [...special, ...many]) expect(large.out.has(id), id).toBe(await canWriteToMemory(db, authOf(pat), id));
-    expect([...large.out].filter((id) => special.includes(id))).toEqual([]);
+    expect([...large.out].filter((id) => special.includes(id))).toEqual([patOwned.id]);
     expect(many.every((id) => large.out.has(id))).toBe(true);
     // The listing takes its labels from it: R read-only, every ordinary row read-write.
     const listed = text(await mcp(authOf(pat)).callTool('amalit_list_memories', {}));

@@ -76,12 +76,15 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
+import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
+import {
+  granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
+} from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
-import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -723,6 +726,11 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 
 /** Per-list read snapshots; never shared with mutations or another request. */
 export type MemoryRecordReadBatch = {
+  /**
+   * #1880 (S4): the memories of THIS list a worker session's credential keeps for `record`, asked once for the list by
+   * `filterReadableMemoryRecords` (one rule call, not one per row). Unset: the point gate asks the rule itself.
+   */
+  credentialKept?: ReadonlySet<string>;
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
   personalAppKeyIds?: Promise<readonly string[]>;
@@ -745,6 +753,8 @@ export async function filterReadableMemoryRecords<T extends Parameters<typeof ca
   rows: T[],
 ): Promise<T[]> {
   const batch: MemoryRecordReadBatch = {};
+  // #1880 (S4): a worker session's credential is narrowed once for the whole list (Bridget, blind delta P2 4).
+  if (credentialNarrows(ctx)) batch.credentialKept = new Set(await keepCredentialReach(ctx.db, ctx, rows.map((row) => row.id), 'record'));
   const readable = await Promise.all(rows.map(row => canReadMemoryRecord(ctx, row, batch)));
   return rows.filter((_, index) => readable[index]);
 }
@@ -840,6 +850,9 @@ export async function canReadMemoryRecord(
   memory: MemoryRecordGateRow,
   batch?: MemoryRecordReadBatch,
 ): Promise<boolean> {
+  // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record; a list
+  // asked the rule once for all its rows (`batch.credentialKept`).
+  if (batch?.credentialKept ? !batch.credentialKept.has(memory.id) : !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
@@ -1227,6 +1240,9 @@ export async function requireMemoryManageAccess(
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
+  // #1880 (S4): for a worker session's credential, managing a memory is judged as writing it (its reach); a READER-level
+  // ask (seeing who may read it) as reading it.
+  if (!(await credentialKeeps(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
@@ -1850,7 +1866,8 @@ async function accessibleMemoryIdsWithin(
       const readable = await filterReadableMemoryIds(ctx.db, ctx, privateCandidates.map(m => m.id));
       for (const m of privateCandidates) if (!readable.has(m.id)) accessibleIds.delete(m.id);
     }
-    return [...accessibleIds];
+    // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it.
+    return keepCredentialReach(ctx.db, ctx, [...accessibleIds], 'read');
   }
 
   // Unauthenticated — public memories only. #653: exclude app-scoped rows — an
@@ -1939,6 +1956,14 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 }
 
 /**
+ * The GraphQL form of {@link isShareTakeOut}: every door that moves or merges content from one memory into another asks
+ * it for the source, after the source's write check, and again inside its transaction where the write check is repeated.
+ */
+export async function refuseShareTakeOut(ctx: Pick<Context, 'db' | 'userId'>, sourceMemoryId: string): Promise<void> {
+  if (await isShareTakeOut(ctx.db, ctx.userId, sourceMemoryId)) throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
+}
+
+/**
  * Verify the caller has write access to a specific memory.
  *
  * #6383 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, ruling 0195): a SOFT-DELETED memory takes no writes, whoever
@@ -1963,6 +1988,9 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
  * userless runs is judged against, and no other caller passes it.
  */
 export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, destination?: WriteDestination): Promise<void> {
+  // #1880 (S4): a worker session's credential writes only within its reach, whichever arm below would admit the holder
+  // (the install memory's own audience returns early, before the row write gate is asked).
+  if (!(await credentialKeeps(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
   // App-keyed callers: delegate to the class-aware MCP gate. The ADMIN/OWNER
   // shortcut applies only to non-strict org memories. A platform-admin USER
   // with an active App still cannot write another user's personal/private

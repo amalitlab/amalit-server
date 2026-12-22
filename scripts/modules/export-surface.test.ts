@@ -23,6 +23,12 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const GOLDEN = new URL('../../src/composition/mcp/__golden__/toolSurface2260.json', import.meta.url);
 const PROBE = 'hadron_surface_probe_6865';
 const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', 'graphql-owners.json', 'graphql.sdl', 'mcp-tools.json'];
+/**
+ * #7978: the budget of a test that builds the whole surface twice in this process (every principal's MCP server, the
+ * schema and the owner table). That takes about 2 s here and over 6 s on a loaded CI runner, past vitest's 5000 ms
+ * default; the budget is about ten times the slowest CI run seen, so a slow runner does not fail the test.
+ */
+const TWO_SURFACES_MS = 60_000;
 
 describe('#6865 pnpm modules:surface', () => {
   it('writes the three files, and a second run gives the same bytes', async () => {
@@ -48,7 +54,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(list.length, principal).toBeGreaterThan(0);
       expect(list.map((tool) => tool.name), principal).toEqual(golden[principal].map(([name]) => name).sort());
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('runs as a command with an empty environment and no database, and two runs write the same bytes', async () => {
     // Two processes, so nothing one run left in memory can make the other agree. Neither has an environment beyond
@@ -92,7 +98,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(added.map((tool) => [tool.name, tool.description])).toEqual([[PROBE, 'A tool only this test registers.']]);
       expect(probed[principal]).toHaveLength(plain[principal].length + 1);
     }
-  });
+  }, TWO_SURFACES_MS);
 
   it('lists a tool with its name, description and input schema, sorted by name', async () => {
     const list = (await mcpToolList(buildMcpServer(MCP_SURFACE_PRINCIPALS.user))) as Array<Record<string, unknown>>;

@@ -3,8 +3,8 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { log, readLogLevel, redirectLogOutput } from '../log/index.js';
-import { DEFAULT_SLOW_REQUEST_MS, readSlowRequestMs, requestLineFields, slowRequestMs, stableCode, writeRequestLines } from './requestLine.js';
-import { addRefusedChild, nameWork, newWorkScope, noteCaller, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+import { DEFAULT_SLOW_REQUEST_MS, readSlowRequestMs, requestLineFields, requestLineRecords, slowRequestMs, stableCode, writeRequestLines } from './requestLine.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
 
 let restore: (() => void) | undefined;
 afterEach(() => { restore?.(); restore = undefined; vi.restoreAllMocks(); });
@@ -94,6 +94,26 @@ describe('#7097 request lines', () => {
       expect.objectContaining({ name: 'a', outcome: 'ok', db_ops: 0 }),
       expect.objectContaining({ name: 'b', outcome: 'NOT_FOUND', db_ops: 0 }),
     ]);
+  });
+
+  it('#8003 in a batch the first call\'s line carries the request\'s own work and window; the lines add up to the request', async () => {
+    const batch = Object.assign(newWorkScope('mcp'), { startedAt: 1000 });
+    await runInWorkScope(batch, async () => {
+      recordDbOperation(4, 1); // the request's own (the key and session lookups)
+      for (const name of ['a', 'b']) {
+        await runInChildWorkScope(async () => { nameWork(name, 'tools/call'); recordDbOperation(name === 'a' ? 1 : 2, 3); });
+      }
+    });
+    const [a, b] = batch.children;
+    Object.assign(a, { startedAt: 1010, durationMs: 5 });
+    Object.assign(b, { startedAt: 1020, durationMs: 7 });
+    const records = requestLineRecords(batch, done, null, 1030);
+    expect(records.map((r) => [r.fields.name, r.fields.db_ops, r.fields.db_ms, r.fields.db_rows, r.fields.duration_ms, r.startedAt, r.endedAt])).toEqual([
+      ['a', 2, 5, 4, 15, 1000, 1015],
+      ['b', 1, 2, 3, 7, 1020, 1027],
+    ]);
+    expect(records[0].dbScopes).toEqual([batch, a]);
+    expect(records[1].dbScopes).toEqual([b]);
   });
 
   it('the first error code stands; ok never replaces it', () => {

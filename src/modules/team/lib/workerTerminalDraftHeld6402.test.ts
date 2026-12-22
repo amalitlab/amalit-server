@@ -1,6 +1,7 @@
 /**
  * #6402 (hadron-cli#3782) — `WorkerTerminalReason` gains `draft_held`: the host holds a chat delivery because the
- * prompt holds a draft. One new closed reason and nothing else (Holger ruled QGO B: the roster shows the hold, no
+ * prompt holds a draft. One new closed reason and nothing else (Holger ruled QGO B, ruling comment
+ * https://github.com/amalitlab/amalit-server/issues/6402#issuecomment-7684235751: the roster shows the hold, no
  * alarm): accepted with `locked` or `dark`, as every reason is, and refused for `busy` and `idle`.
  *
  * Holding a draft means an agent IS on the terminal, so the reason stays out of `AGENT_ABSENT_REASONS`; that decision
