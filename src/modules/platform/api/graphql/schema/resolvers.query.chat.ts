@@ -2,7 +2,7 @@ import { readSentByApp } from './appKeyChatTurn.js';
 import { chatNotFoundError } from '../../../lib/chatNotFound.js';
 import { readChatEngineStates } from '../../../lib/chatRootEngineState.js';
 import { readChatCounters } from '../../../lib/chatRootCounters.js';
-import { appInstallationWhere } from '../../../lib/appInstallations.js';
+import { chatChosenByAgentWhere, legacyChatHomeAgents } from '../../../lib/chatHomeAgent.js';
 import { participantAppWhere } from '../../../lib/auth/appParticipation.js';
 import { translateSessionExpired } from '../../../lib/channels.js';
 // chatQueries — extracted from resolvers.ts Query (split step 3). No behavior change.
@@ -57,8 +57,8 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
 
   // Spec 017 — collect the memories the caller may read chats from:
   //  - the caller's own personal memory for this agent (private chats)
-  //  - app-class memories of every App where the caller is an
-  //    AppMember and App.agentId == this agent (shared chats)
+  //  - app-class team spaces of every App the caller is an AppMember of (shared chats)
+  //  - named homes the caller reads by identity (group, personal, private), below
   //
   // The DB query is filtered by memory id; the visibility rule is
   // enforced at the query layer (no application-side post-filter).
@@ -74,22 +74,17 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   });
   if (personalMemory) readableMemoryIds.push(personalMemory.id);
 
-  // 023-app-shape Phase 2b: App↔Agent moved from `App.agentId` to the
-  // N:M `AppAgent` join. Match Apps that have the resolved Agent
-  // installed via the join.
-  // #3464 Q4 (cor:dmo:010:04): an App of a soft-deleted org is not-found, and so are its chats. The installation
-  // filter is only a candidate bound, and its physical arm never checks the org, so the candidates are intersected
-  // with the shared participation set, which carries org liveness for org-owned Apps and keeps user-owned Apps.
-  // Separate AND operands, so neither filter's own AND/OR is overwritten. The AppMember requirement stays: this is
-  // an intersection, not a widening to the contributor or owner arms. `includeUninstalled` keeps the existing
-  // historical physical-arm behaviour, and no licence is consulted (Q3, cor:acl:030:01-02): inventory follows the
-  // host memory's gate. A null set means no shared contribution; personal chats above still list.
+  // #3464 slice C (amendment 3): WHICH chats of these homes belong to this Agent is the turn's own choice
+  // (`chatChosenByAgentWhere`), not "the App installs the Agent": an App that no longer installs it keeps its history
+  // (Q3, no licence or install reach here), and a chat another Agent answers is not listed under this one. So the Apps
+  // are the caller's participation set alone, with no installation clause.
+  // #3464 Q4 (cor:dmo:010:04): an App of a soft-deleted org is not-found, and so are its chats: `participantAppWhere`
+  // carries org liveness for org-owned Apps and keeps user-owned Apps. The AppMember requirement stays: an
+  // intersection, not a widening to the contributor or owner arms. A null set means no shared contribution; personal
+  // chats above still list.
   const participation = await participantAppWhere(ctx.db, ctx, { includeMemberships: true, includeUninstalled: true });
   const sharedMemberships = participation ? await ctx.db.appMember.findMany({
-    where: {
-      userId: ctx.userId,
-      app: { AND: [appInstallationWhere(resolvedAgentId), { deletedAt: null }, participation] },
-    },
+    where: { userId: ctx.userId, app: { AND: [{ deletedAt: null }, participation] } },
     select: { app: { select: { id: true, organizationId: true } } },
   }) : [];
   if (sharedMemberships.length > 0) {
@@ -117,18 +112,30 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // #5027 Ask 6 (d), cor:acl:030:01 (Holger R1/R4): a chat started in a named home (a group, a private memory, a
   // personal memory that is not this Agent's per-user holding) carries no per-Agent pointer on its memory, so it is
   // found by the Agent its root recorded (`chat_root_counters.agent_id`) inside a home the caller reads, with the same
-  // identity arms as `chatLocFilter` (group: the shared MemoryMember predicate; personal/private: the owner). A chat
-  // with no recorded Agent lists exactly as before. Impersonation was refused above, so no support-session bound.
-  const recordedHomeArm: Prisma.NodeWhereInput = {
-    chatRootCounter: { is: { agentId: resolvedAgentId } },
-    memory: {
-      deletedAt: null,
-      OR: [
-        groupMemberMemoryWhere(ctx.userId),
-        { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
-      ],
-    },
+  // identity arms as `chatLocFilter` (group: the shared MemoryMember predicate; personal/private: the owner). Impersonation
+  // was refused above, so no support-session bound.
+  const namedHomeMemory: Prisma.MemoryWhereInput = {
+    deletedAt: null,
+    OR: [
+      groupMemberMemoryWhere(ctx.userId),
+      { class: { in: ['personal', 'private'] as never }, userId: ctx.userId },
+    ],
   };
+
+  // The legacy arm of the choice (no recorded Agent, no pointer: the first live Agent linked by a memory item) is a
+  // first-by-order over links, so it is resolved once here for the homes the caller reads, and `where` takes the
+  // memories whose choice is this Agent. Only homes this Agent is linked to can have it as their choice.
+  const legacyCandidates = await ctx.db.memory.findMany({
+    where: {
+      sharedMemoryOfAgentId: null,
+      userMemoryOfAgentId: null,
+      agentItems: { some: { agentId: resolvedAgentId, deletedAt: null } },
+      OR: [{ id: { in: readableMemoryIds } }, namedHomeMemory],
+    },
+    select: { id: true },
+  });
+  const legacyChosen = await legacyChatHomeAgents(ctx.db, legacyCandidates.map((m) => m.id));
+  const legacyMemoryIds = legacyCandidates.map((m) => m.id).filter((id) => legacyChosen.get(id)?.id === resolvedAgentId);
 
   // Top-level chat nodes live at loc "chats:<id>" (depth 2). Message
   // shapes — `chats:<id>:messages` (container) and
@@ -153,14 +160,17 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // ordering, sortable at the DB layer with `take`/`skip` — no
   // application-side resort, no JS slice.
   return {
-    OR: [...(readableMemoryIds.length > 0 ? [{ memoryId: { in: readableMemoryIds } }] : []), recordedHomeArm],
+    AND: [
+      { OR: [...(readableMemoryIds.length > 0 ? [{ memoryId: { in: readableMemoryIds } }] : []), { memory: namedHomeMemory }] },
+      chatChosenByAgentWhere(resolvedAgentId, legacyMemoryIds),
+      // A separate operand: `excludeTeamChat` carries its own `AND`, which a spread would overwrite.
+      excludeTeamChat,
+      excludeChannelRoots,
+    ],
     loc: { startsWith: 'chats:' },
     NOT: { loc: { contains: ':messages' } },
     deletedAt: null,
-    ...excludeTeamChat,
-    // #1196: and every Channel root, whatever its address — the loc rule
-    // above only ever knew about `chats:team`.
-    ...excludeChannelRoots,
+    // #1196: every Channel root, whatever its address, is excluded by the `excludeChannelRoots` operand of the AND above (the loc rule only knew `chats:team`).
   };
 }
 
