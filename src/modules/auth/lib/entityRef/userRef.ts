@@ -20,7 +20,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
-import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../../shared/lib/urnScheme.js';
 import { UserNotFoundError, AmbiguousUserRefError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
@@ -59,28 +59,8 @@ export async function resolveUserRef(
   return { id: user.id };
 }
 
-/**
- * Superset of {@link resolveUserRef} that ALSO accepts an **email address**
- * (#769). Email is the natural way to name a grantee who is outside your org —
- * you know their address, not their handle — and it is not a legal URN atom /
- * handle (contains `@`), so it never collides with the handle path. Resolution
- * runs server-side against the full user table, so the memory-share mutations
- * can grant to a user the caller can't otherwise see (cross-org personal share).
- *
- * Precedence: an email-shaped, non-scheme-prefixed ref matches the `email`
- * column case-insensitively; everything else (bare ID, handle, `hrn:user:<handle>`
- * URN) falls through to `resolveUserRef`. Throws `UserNotFoundError` on a genuine
- * miss.
- *
- * Email ambiguity (#774 review): `User.email` is only case-sensitively unique and
- * `createAppUser` stores it verbatim, so `Alice@x.com` and `alice@x.com` can both
- * exist. An EXACT (case-sensitive) match always wins; a single case-insensitive
- * match is used; but two accounts differing only by case throw
- * `AmbiguousUserRefError` rather than resolving to an arbitrary one (wrong-grantee
- * hazard on a share).
- */
 /** Any scheme, in any letter case. */
-const SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME}:`, 'i');
+const SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
 
 /**
  * Whether `resolveUserRefOrEmail` would read `ref` as an EMAIL — the one
@@ -101,6 +81,26 @@ export function assertUserRefIsNotEmail(ref: string): void {
   if (isEmailUserRef(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
 }
 
+/**
+ * Superset of {@link resolveUserRef} that ALSO accepts an **email address**
+ * (#769). Email is the natural way to name a grantee who is outside your org —
+ * you know their address, not their handle — and it is not a legal URN atom /
+ * handle (contains `@`), so it never collides with the handle path. Resolution
+ * runs server-side against the full user table, so the memory-share mutations
+ * can grant to a user the caller can't otherwise see (cross-org personal share).
+ *
+ * Precedence: an email-shaped, non-scheme-prefixed ref matches the `email`
+ * column case-insensitively; everything else (bare ID, handle, `hrn:user:<handle>`
+ * URN) falls through to `resolveUserRef`. Throws `UserNotFoundError` on a genuine
+ * miss.
+ *
+ * Email ambiguity (#774 review): `User.email` is only case-sensitively unique and
+ * `createAppUser` stores it verbatim, so `Alice@x.com` and `alice@x.com` can both
+ * exist. An EXACT (case-sensitive) match always wins; a single case-insensitive
+ * match is used; but two accounts differing only by case throw
+ * `AmbiguousUserRefError` rather than resolving to an arbitrary one (wrong-grantee
+ * hazard on a share).
+ */
 export async function resolveUserRefOrEmail(
   db: Pick<PrismaClient, 'user'>,
   ref: string,

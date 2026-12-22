@@ -1,7 +1,7 @@
 /** hadron-server#4534, PR 2: the server reads `ama:`, `hrn:` and `urn:` and still writes `hrn:`. */
 import { describe, expect, it } from 'vitest';
 import {
-  ANY_SCHEME, CURRENT_SCHEME, EMITTED_SCHEME, anyUrnPrefixes, currentUrnPrefixes, hasCurrentScheme, hasCurrentUrnPrefix,
+  ANY_SCHEME_PATTERN, CURRENT_SCHEME_PATTERN, EMITTED_SCHEME, anyUrnPrefixes, currentUrnPrefixes, hasCurrentScheme, hasCurrentUrnPrefix,
   inEmittedScheme, urnPrefix,
 } from './urnScheme.js';
 import { normalizeScheme, parseUrnV2 } from './urn.js';
@@ -18,8 +18,8 @@ describe('the URN schemes', () => {
   });
 
   it('reads all three where any scheme is taken, and refuses only urn: at the stricter doors', () => {
-    expect(reads(ANY_SCHEME)).toEqual(['ama', 'hrn', 'urn']);
-    expect(reads(CURRENT_SCHEME)).toEqual(['ama', 'hrn']);
+    expect(reads(ANY_SCHEME_PATTERN)).toEqual(['ama', 'hrn', 'urn']);
+    expect(reads(CURRENT_SCHEME_PATTERN)).toEqual(['ama', 'hrn']);
     expect(anyUrnPrefixes('app')).toEqual(['ama:app:', 'hrn:app:', 'urn:app:']);
     expect(currentUrnPrefixes('app')).toEqual(['ama:app:', 'hrn:app:']);
     expect(['ama:x', 'hrn:x', 'urn:x'].map(hasCurrentScheme)).toEqual([true, true, false]);

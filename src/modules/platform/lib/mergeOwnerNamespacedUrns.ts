@@ -38,7 +38,7 @@ import { mintLocalSlug } from '../../core/lib/mintLocalSlug.js';
 import { recordUrnRename } from '../../core/lib/urnAlias.js';
 import { mergeMemoryOwnerUrns, rerootDeadRow, slugOf } from '../../core/lib/mergeMemoryOwnerUrns.js';
 import { aliasedAmong } from './derivedSlugProbes.js';
-import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../shared/lib/urnScheme.js';
 
 export interface MergeOwnerUrnsArgs {
   sourceUserId: string;
@@ -186,7 +186,7 @@ export async function mergePlatformOwnerUrns(
   // re-rooted row's `legacyUrn` alias (#697), set above.
   for (const [oldUrn, newUrn] of memRemap) {
     if (oldUrn === newUrn) continue;
-    const pattern = `^(${ANY_SCHEME}:node:)?${reEscape(oldUrn)}:`;
+    const pattern = `^(${ANY_SCHEME_PATTERN}:node:)?${reEscape(oldUrn)}:`;
     const replacement = `\\1${newUrn}:`;
     await tx.$executeRaw`
       UPDATE agent_schedules SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})

@@ -11,6 +11,11 @@
  *   - CURRENT schemes only: refuses the legacy `urn:`. These are the stricter doors (include tags, task references and
  *     handles, worker refs of tasks, skill-file headers, the role-task lint, instruction refs). Moving a door from one
  *     set to the other changes what it accepts.
+ *
+ * Changing the canonical scheme (step 2 of #4534, `hrn` to `ama`): were `CURRENT_SCHEMES` `[CANONICAL_SCHEME]` alone, the
+ * stricter doors would refuse `hrn:` the moment the canonical one changes. So that change adds the old scheme to
+ * `CURRENT_SCHEMES` (done in PR 2: `[ama, hrn]`), for as long as stored data or clients still hold it;
+ * `urnSchemeGuard4534.test.ts` pins what each set accepts.
  */
 // The library itself, not `./urn.js`: that file wraps the library with what is defined here.
 import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
@@ -22,7 +27,10 @@ import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-
  */
 export const EMITTED_SCHEME: string = PRE_RENAME_SCHEME;
 
-/** `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. */
+/**
+ * `ama:` is the scheme after the rename to Amalit and `hrn:` the one before it; both are read forever. This is the step the
+ * header describes: the old scheme stays in the set on purpose.
+ */
 const CURRENT_SCHEMES: readonly string[] = [CANONICAL_SCHEME, PRE_RENAME_SCHEME];
 const ANY_SCHEMES: readonly string[] = [...CURRENT_SCHEMES, LEGACY_SCHEME];
 
@@ -30,12 +38,12 @@ const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
 /** `abc` as `[Aa][Bb][Cc]`: matches in any case inside a pattern whose other parts are case-sensitive. */
 const inAnyCase = (word: string) => [...word].map((c) => `[${c.toUpperCase()}${c.toLowerCase()}]`).join('');
 
-/** Pattern source, one non-capturing group without the colon: any scheme the server reads, the legacy one included. */
-export const ANY_SCHEME = oneOf(ANY_SCHEMES);
-/** {@link ANY_SCHEME} in any letter case, for a pattern that cannot take the `i` flag. */
-export const ANY_SCHEME_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
-/** Pattern source, one non-capturing group without the colon: the current schemes, never the legacy `urn`. */
-export const CURRENT_SCHEME = oneOf(CURRENT_SCHEMES);
+/** Pattern source (a string for `new RegExp`, not a scheme to compare with `===`): one non-capturing group without the colon: any scheme the server reads, the legacy one included. */
+export const ANY_SCHEME_PATTERN = oneOf(ANY_SCHEMES);
+/** {@link ANY_SCHEME_PATTERN} in any letter case, for a pattern that cannot take the `i` flag. */
+export const ANY_SCHEME_PATTERN_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
+/** Pattern source (a string for `new RegExp`, not a scheme to compare with `===`): one non-capturing group without the colon: the current schemes, never the legacy `urn`. */
+export const CURRENT_SCHEME_PATTERN = oneOf(CURRENT_SCHEMES);
 
 /**
  * `urn` under the scheme the server writes, when it starts with another current scheme (`ama:node:x` → `hrn:node:x`).
@@ -62,3 +70,15 @@ export const hasCurrentScheme = (value: string): boolean => CURRENT_SCHEMES.some
 /** Whether `value` starts with a current scheme and `type` (case-sensitive). It does not check the rest of the URN. */
 export const hasCurrentUrnPrefix = (value: string, type: string): boolean =>
   currentUrnPrefixes(type).some((prefix) => value.startsWith(prefix));
+
+/**
+ * `^<any scheme>:<type>:` as a pattern (case-insensitive unless `flags` says otherwise). `type` is a literal word, not
+ * user input: it is put into the pattern as written.
+ */
+export const anyUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => new RegExp(`^${ANY_SCHEME_PATTERN}:${type}:`, flags);
+
+/** {@link anyUrnTypePrefixPattern} for the current schemes: the legacy `urn:` does not match. */
+export const currentUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => new RegExp(`^${CURRENT_SCHEME_PATTERN}:${type}:`, flags);
+
+/** A node URN's scheme and type, any scheme and any case. The one definition: the specs reader and the MCP door share it. */
+export const NODE_URN_PREFIX = anyUrnTypePrefixPattern('node');

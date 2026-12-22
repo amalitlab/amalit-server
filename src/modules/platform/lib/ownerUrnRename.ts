@@ -42,7 +42,7 @@
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { recordUrnRenameBulk } from '../../core/lib/urnAlias.js';
 import { renameUserMemories } from '../../core/lib/ownerRootRename.js';
-import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../shared/lib/urnScheme.js';
 
 /**
  * The Agent, App and durable node-reference half (#6161). `core`'s `renameUserMemories` runs first. The moving rows are
@@ -99,7 +99,7 @@ export async function renamePlatformOwnerUrns(
   // and rewriting it to `@<new>::` would break it. Skipped when the old handle
   // isn't URN-legal (nothing was namespaced under it).
   if (oldHandle) {
-    const pattern = `^(${ANY_SCHEME}:node:)?${reEscape(oldHandle)}:`;
+    const pattern = `^(${ANY_SCHEME_PATTERN}:node:)?${reEscape(oldHandle)}:`;
     const replacement = `\\1${newHandle}:`;
     await tx.$executeRaw`
       UPDATE agent_schedules SET entry_node_urn = regexp_replace(entry_node_urn, ${pattern}, ${replacement})
