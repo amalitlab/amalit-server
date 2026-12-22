@@ -19,6 +19,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import type { WholeLiveShares } from '../../modules/core/lib/memoryShareEnd.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -131,14 +132,17 @@ describe('#7552 a caller who is not a platform admin keeps the second row gate',
   }, 60_000);
 });
 
+// #7726: this case hands the gate a set that is NOT the whole live set, on purpose, so the brand is asserted by hand.
+const assumeWholeForTest = (roles: ReadonlyMap<string, string>) => roles as unknown as WholeLiveShares;
+
 describe('#7552 filterReadableMemoryIds fails closed on a share set that misses a live share', () => {
   it('denies a shared memory the handed-in shareRoles does not hold, and admits it when the set holds it', async () => {
     const reader = await user('rita');
     const shared = await personal(ana);
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: reader.id, grantorId: ana.id, role: 'reader' } });
     const auth = authOf(reader);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: new Map() })]).toEqual([]);
-    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: new Map([[shared.id, 'reader']]) })]).toEqual([shared.id]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map()) })]).toEqual([]);
+    expect([...await filterReadableMemoryIds(db, auth, [shared.id], { shareRoles: assumeWholeForTest(new Map([[shared.id, 'reader']])) })]).toEqual([shared.id]);
     expect([...await filterReadableMemoryIds(db, auth, [shared.id])]).toEqual([shared.id]);
   }, 60_000);
 });

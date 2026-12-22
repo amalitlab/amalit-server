@@ -57,12 +57,12 @@ export { inTaskWriteTx, type RunCreator, type KeyCreator };
 // validate is refused rather than silently acting as its human driver.
 //
 // THE WRITE REFUSALS LIVE IN PLATFORM (#6881, #7498): `requireWritable` (the impersonation refusal, the uninstalled-App
-// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts, not
-// in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer covers
-// the task writes here: a guard removed from the gate is caught by the behavioural pins in
-// resolvers.impersonatedTaskWrite7498.test.ts, which call the resolvers directly, not by a search of this file. Two
-// exceptions: the first layer of `actorManagesApp` is pinned alone in platform's actorManagesAppImpersonation7498.test.ts
-// (here it hides behind `managesApp`), and the same line in `admitOnHolderRight` is not pinned (#7818).
+// refusal) and `actorManagesApp` (false for an impersonated caller) are in platform/api/graphql/schema/appAccessGate.ts,
+// not in this file. The #876 class sweep, which read the impersonation guards of the files it named, therefore no longer
+// covers the task writes here. A guard removed from the gate is caught by the behavioural pins that call the resolvers and
+// the gate directly (resolvers.impersonatedTaskWrite7498.test.ts), not by a search of this file. Each layer of
+// `actorManagesApp` has its own pin; the first two sit in platform's actorManagesAppImpersonation7498.test.ts, because
+// here they hide behind `managesApp`.
 //
 // EVERY WRITE RE-GATES INSIDE ITS TRANSACTION (#1713 review, Diego P2-A):
 // `inTaskWriteTx` runs under `withAuthorizedTx`, taking SHARED authority
@@ -1918,6 +1918,83 @@ export function batchPositions(named: readonly number[] | null | undefined, size
 /** #2653: one task of a createAgentTasks call. */
 type CreateBatchItem = { task: CreateInput; blockedByPositions?: number[] | null };
 
+/** #2646: the clone itself, run by `cloneAgentTask` (inside the host-key use record, #7032). */
+async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) {
+  const readable = await loadReadableTask(ctx, taskId);
+  // Unknown, unreadable and cross-App sources answer alike (#1577 posture): no existence oracle over task ids.
+  if (!readable) throw notFound(taskId);
+  const src = readable.task;
+  if (src.handle === PROJECT_ZERO_HANDLE) throw badInput('AT0 is the reserved "No project" project and cannot be cloned.');
+  const ov: CloneInput = input ?? {};
+  const named = <K extends keyof CloneInput>(k: K): boolean => ov[k] !== undefined;
+  // #4856 (gate ruling, issue comment 7353940207): only the source's owner chain sets or changes the stated end
+  // conditions on a clone, as on update; anyone else who may clone (its assignee, say) keeps the source's by omission.
+  // Asked here to refuse early, and again inside the write transaction (below), which decides.
+  const cloneOverrideRefused = () => taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
+  if (ov.endConditions != null && !(await mayDirectTask(ctx.db as unknown as Prisma.TransactionClient, ctx, readable.app, readable.actor, src))) {
+    throw cloneOverrideRefused();
+  }
+  // The parent: a parent the call names; else, when the call names none (parentTaskRef: null), a root; else the
+  // source's own. A project stays a project, and a task under AT0 or under an ended parent goes under AT0.
+  let parentTaskId: string | null = null;
+  let project = false;
+  if (ov.parentTaskRef) {
+    parentTaskId = ov.parentTaskRef;
+    project = ov.project === true;
+  } else if (ov.parentTaskRef === null) {
+    project = ov.project === true;
+  } else if (!src.parentTaskId) {
+    project = ov.project ?? true;
+  } else if (ov.project === true) {
+    // An explicit project override on a child source makes a top-level project, as on a plain create.
+    project = true;
+  } else {
+    const parent = await ctx.db.agentTask.findUnique({ where: { id: src.parentTaskId }, select: { id: true, handle: true, status: true } });
+    if (parent && parent.handle !== PROJECT_ZERO_HANDLE && !ENDED.includes(parent.status)) parentTaskId = parent.id;
+    project = false;
+  }
+  const stored = storedTaskReferences(src.references).map(r => ({ kind: REFERENCE_KIND_TO_GQL[r.kind], target: r.target, label: r.label ?? null }));
+  const createInput: CreateInput = {
+    appRef: readable.app.id,
+    parentTaskRef: parentTaskId,
+    project,
+    title: ov.title ?? src.title,
+    description: named('description') ? ov.description : src.description,
+    source: named('source') ? ov.source : src.source,
+    tags: named('tags') ? ov.tags : src.tags,
+    references: named('references') ? ov.references : stored,
+    closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
+    finishWithChild: ov.finishWithChild ?? src.finishWithChild,
+    // #4856: left out or null keeps the source's conditions; a list (even empty) sets them.
+    endConditions: ov.endConditions ?? storedEndConditions(src.endConditions).map(endConditionName),
+    priority: ov.priority ?? src.priority,
+    properties: named('properties') ? ov.properties : (src.properties ?? undefined),
+    requirements: named('requirements') ? ov.requirements : undefined,
+    owner: ov.owner, assignee: ov.assignee, status: ov.status, startBy: ov.startBy, finishBy: ov.finishBy,
+  };
+  const p = await prepareTaskCreate(ctx, createInput, undefined, { isProject: cloneProjectMarker(ov, src.isProject) });
+  p.clone = {
+    sourceId: src.id,
+    priorityCopied: ov.priority == null,
+    propertiesCopied: !named('properties'),
+    requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
+  };
+  const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
+    // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
+    // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
+    // the early check above refuses here instead of writing the clone.
+    if (ov.endConditions != null) {
+      const owner = await tx.agentTask.findUnique({ where: { id: src.id }, select: { ownerWorkerId: true, ownerUserId: true } });
+      if (!owner || !(await mayDirectTask(tx, txCtx, app, readable.actor, owner))) throw cloneOverrideRefused();
+    }
+    return applyTaskCreate(tx, txCtx, app, p);
+  }, { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
+  if (made.queued) await matchAfterChange(ctx.db, p.app.id);
+  const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
+  if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
+  return created;
+}
+
 export const agentTaskMutations = {
   /** #3449: root-task creator authority, re-judged under the App's anchors before recording. */
   recordAppAction: async (_: unknown, args: { appRef: string; code: string; taskRef?: string | null; payload?: unknown }, ctx: Context) => {
@@ -2251,80 +2328,13 @@ export const agentTaskMutations = {
    * whatever its status. Every create gate applies to the copied values (the parent, the root gate, properties,
    * priority); the source is never changed. An ended task never reopens: this makes a NEW task.
    */
-  cloneAgentTask: async (_: unknown, { taskRef: taskId, input }: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) => {
-    const readable = await loadReadableTask(ctx, taskId);
-    // Unknown, unreadable and cross-App sources answer alike (#1577 posture): no existence oracle over task ids.
-    if (!readable) throw notFound(taskId);
-    const src = readable.task;
-    if (src.handle === PROJECT_ZERO_HANDLE) throw badInput('AT0 is the reserved "No project" project and cannot be cloned.');
-    const ov: CloneInput = input ?? {};
-    const named = <K extends keyof CloneInput>(k: K): boolean => ov[k] !== undefined;
-    // #4856 (gate ruling, issue comment 7353940207): only the source's owner chain sets or changes the stated end
-    // conditions on a clone, as on update; anyone else who may clone (its assignee, say) keeps the source's by omission.
-    // Asked here to refuse early, and again inside the write transaction (below), which decides.
-    const cloneOverrideRefused = () => taskError('TASK_NOT_OWNER', "Only the task's owner, a worker the owner reports to, or whoever manages the App, sets the end conditions of its clone; leave endConditions out to keep the source's.", { taskId });
-    if (ov.endConditions != null && !(await mayDirectTask(ctx.db as unknown as Prisma.TransactionClient, ctx, readable.app, readable.actor, src))) {
-      throw cloneOverrideRefused();
-    }
-    // The parent: a parent the call names; else, when the call names none (parentTaskRef: null), a root; else the
-    // source's own. A project stays a project, and a task under AT0 or under an ended parent goes under AT0.
-    let parentTaskId: string | null = null;
-    let project = false;
-    if (ov.parentTaskRef) {
-      parentTaskId = ov.parentTaskRef;
-      project = ov.project === true;
-    } else if (ov.parentTaskRef === null) {
-      project = ov.project === true;
-    } else if (!src.parentTaskId) {
-      project = ov.project ?? true;
-    } else if (ov.project === true) {
-      // An explicit project override on a child source makes a top-level project, as on a plain create.
-      project = true;
-    } else {
-      const parent = await ctx.db.agentTask.findUnique({ where: { id: src.parentTaskId }, select: { id: true, handle: true, status: true } });
-      if (parent && parent.handle !== PROJECT_ZERO_HANDLE && !ENDED.includes(parent.status)) parentTaskId = parent.id;
-      project = false;
-    }
-    const stored = storedTaskReferences(src.references).map(r => ({ kind: REFERENCE_KIND_TO_GQL[r.kind], target: r.target, label: r.label ?? null }));
-    const createInput: CreateInput = {
-      appRef: readable.app.id,
-      parentTaskRef: parentTaskId,
-      project,
-      title: ov.title ?? src.title,
-      description: named('description') ? ov.description : src.description,
-      source: named('source') ? ov.source : src.source,
-      tags: named('tags') ? ov.tags : src.tags,
-      references: named('references') ? ov.references : stored,
-      closeSessionWhenDone: ov.closeSessionWhenDone ?? src.closeSessionWhenDone,
-      finishWithChild: ov.finishWithChild ?? src.finishWithChild,
-      // #4856: left out or null keeps the source's conditions; a list (even empty) sets them.
-      endConditions: ov.endConditions ?? storedEndConditions(src.endConditions).map(endConditionName),
-      priority: ov.priority ?? src.priority,
-      properties: named('properties') ? ov.properties : (src.properties ?? undefined),
-      requirements: named('requirements') ? ov.requirements : undefined,
-      owner: ov.owner, assignee: ov.assignee, status: ov.status, startBy: ov.startBy, finishBy: ov.finishBy,
-    };
-    const p = await prepareTaskCreate(ctx, createInput, undefined, { isProject: cloneProjectMarker(ov, src.isProject) });
-    p.clone = {
-      sourceId: src.id,
-      priorityCopied: ov.priority == null,
-      propertiesCopied: !named('properties'),
-      requirements: named('requirements') ? undefined : ((src.requirements as Prisma.JsonValue | null) ?? null),
-    };
-    const made = await inTaskWriteTx(ctx, p.app, p.actor, p.refused, async (tx, txCtx, app) => {
-      // #4856 (LOCAL delta F1): the override's authority is judged under the transaction's authority anchors and the
-      // reportsTo graph lock, on the source's owner as it stands now, so a demotion or a chain change that lands after
-      // the early check above refuses here instead of writing the clone.
-      if (ov.endConditions != null) {
-        const owner = await tx.agentTask.findUnique({ where: { id: src.id }, select: { ownerWorkerId: true, ownerUserId: true } });
-        if (!owner || !(await mayDirectTask(tx, txCtx, app, readable.actor, owner))) throw cloneOverrideRefused();
-      }
-      return applyTaskCreate(tx, txCtx, app, p);
-    }, { lockWorkerIds: [p.lockedAssignee], taskGraph: 'shared' });
-    if (made.queued) await matchAfterChange(ctx.db, p.app.id);
-    const created = await afterTaskCreate(ctx, info, made.id, p.warn, made.row.assigneeWorkerId != null);
-    if (p.actor.kind === 'worker' && ctx.sessionId) await touchSessionIfLive(ctx.db as never, ctx.sessionId, p.actor.workerId);
-    return created;
+  cloneAgentTask: async (_: unknown, args: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) => {
+    // #7032 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal; the whole
+    // call is recorded as ONE `task_write` use with its code, as createAgentTask does (nested recording stays suppressed).
+    const key = appKeyCaller(ctx);
+    return key
+      ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', () => cloneTask(args, ctx, info), null)
+      : cloneTask(args, ctx, info);
   },
 
   /**
