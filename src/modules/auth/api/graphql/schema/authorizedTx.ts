@@ -1,5 +1,6 @@
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
+import { carriesNoPlatformRole } from '../../../lib/auth/platformRole.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../lib/auth/authorityAnchors.js';
 import { type AuthRequest, type AuthRequestBase, type TxContext, withoutRequestCaches } from '../../../lib/auth/authRequest.js';
 
@@ -258,6 +259,7 @@ async function readLiveContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.Tra
     // An impersonation token deliberately has no platform roles, even when
     // its target User row does. The read-only support context must not gain
     // the target's platform authority during a delegated helper call.
-    roles: ctx.impersonation ? [] : actor ? actor.roles : ctx.roles,
+    // #1880: nor may a worker session's credential, inside a transaction, regain its holder's.
+    roles: carriesNoPlatformRole(ctx) ? [] : actor ? actor.roles : ctx.roles,
   };
 }

@@ -120,7 +120,7 @@ import {
   validateUserSlug,
   hasSchemePrefix,
 } from '../../../../../shared/lib/urn.js';
-import { ANY_SCHEME, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 // Spec 049 §8.5 — the memory-level lock Channel creation shares with deleteMemory.
@@ -328,6 +328,9 @@ async function requireMemorySubscription(
     extensions: { code: 'NOT_FOUND' },
   });
 }
+
+/** A memory slug a client may not supply: one that starts with a scheme or a URN type word, or holds a `::` separator. */
+const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memory|agent|app|node|org):|::`);
 
 export const memoryMutations = {
     mergeMemories: async (
@@ -1002,7 +1005,7 @@ export const memoryMutations = {
         // (the prod /app/orgs outage). Reject a client-supplied slug carrying a
         // scheme prefix, a URN type marker at the start, or a `::` hierarchy
         // separator BEFORE the write, so a bad value can never be persisted.
-        if (new RegExp(`^(?:${ANY_SCHEME}|memory|agent|app|node|org):|::`).test(urn)) {
+        if (PREFIXED_OR_HIERARCHICAL_SLUG.test(urn)) {
           throw new GraphQLError(
             `Invalid memory slug "${urn}": expected a bare slug (e.g. "experiments"), not a full or prefixed URN.`,
             { extensions: { code: 'BAD_USER_INPUT' } },

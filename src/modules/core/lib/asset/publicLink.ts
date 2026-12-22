@@ -21,6 +21,7 @@ import { projectAuthContext } from '../../../auth/lib/auth/principalProjection.j
 import { isUserHolding, userHoldingCreatorMayRead } from '../auth/userHolding.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
+import { carriesNoPlatformRole } from '../../../auth/lib/auth/platformRole.js';
 import type { Asset, Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { requireMemoryManageAccess,
@@ -165,7 +166,7 @@ async function mayRevokeHoldingLink(ctx: ContextBase, memory: PublicLinkMemory):
   // The platform role is read from the user row, never from the token's `ctx.roles`: this runs again inside the transaction
   // under a share lock on that row (see lockDecidingMemberships), so a demotion that won the race wins.
   const user = await ctx.db.user.findFirst({ where: { id: ctx.userId, deletedAt: null }, select: { roles: true } });
-  if (user?.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) return true;
+  if (!carriesNoPlatformRole(ctx) && user?.roles.some((r) => r === 'ADMIN' || r === 'OWNER')) return true;
   if (!memory.organizationId) return false;
   const member = await ctx.db.orgMember.findFirst({
     where: { organizationId: memory.organizationId, userId: ctx.userId, role: { in: ['ADMIN', 'OWNER'] }, ...LIVE_ORG_MEMBERSHIP },

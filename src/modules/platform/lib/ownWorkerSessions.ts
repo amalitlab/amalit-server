@@ -200,6 +200,8 @@ async function resumeVerdict(ctx: ContextBase, db: DbClient, sessionId: string, 
  */
 async function resumeDecision(ctx: ContextBase, db: DbClient, sessionId: string, now: Date): Promise<ResumeDecision> {
   const notOwner: ResumeDecision = { verdict: 'REFUSED', reason: 'NOT_OWNER' };
+  // #1880 (S3): a worker session's credential resumes its own session only, never another of its holder's.
+  if (ctx.workerCredential && ctx.workerCredential.sessionId !== sessionId) return notOwner;
   const principal = resumingPrincipal(ctx);
   if (!principal) return notOwner;
   const s = await db.session.findUnique({ where: { id: sessionId }, select: RESUME_SESSION_SELECT });
@@ -398,6 +400,8 @@ async function ownLiveSessionWorker(
   expectedAppId?: string,
   opts: { readOnly?: boolean } = {},
 ): Promise<{ workerId: string; appId: string; sessionId: string; lapsed: boolean } | null> {
+  // #1880 (S3): a worker session's credential is that one worker, so no other of its holder's sessions answers here.
+  if (ctx.workerCredential && ctx.workerCredential.sessionId !== sessionRef.trim()) return null;
   await refuseSupersededSession(ctx, sessionRef.trim());
   if (!ctx.userId || ctx.impersonation) return null;
   const session = await ctx.db.session.findFirst({

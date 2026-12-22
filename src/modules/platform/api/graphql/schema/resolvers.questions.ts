@@ -400,6 +400,8 @@ function askerNeedsIdentities(ctx: ContextBase, d: Pick<QuestionData, 'askedBy'>
 function isAskerWith(ctx: ContextBase, identities: ReadonlySet<string>, d: Pick<QuestionData, 'askedBy'>): boolean {
   const actor = actorOf(ctx);
   if (ctx.userId && d.askedBy.workerId && d.askedBy.workerId === actor.workerId) return true;
+  // #1880 (QMC): all workers of one holder share the user, so for a worker session's credential only the worker arm counts.
+  if (ctx.workerCredential) return false;
   if (d.askedBy.userId && ctx.userId && identities.has(d.askedBy.userId)) return true;
   return !d.askedBy.userId && !ctx.userId && !!d.askedBy.appId && d.askedBy.appId === ctx.appId;
 }

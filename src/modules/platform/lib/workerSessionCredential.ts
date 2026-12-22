@@ -8,8 +8,10 @@
  * changes hands, the holder loses access to the App, or what it was issued from is withdrawn. A login that only
  * expires does not end it.
  *
- * ACCEPTED NOWHERE YET. Nothing authenticates with it (the credential step is S3), so it changes no caller's rights.
- * {@link checkWorkerSessionCredential} is the liveness check S3 will run on every presentation.
+ * ACCEPTED ONLY WHERE THE SWITCH IS ON (S3). {@link acceptWorkerSessionCredential} fills `auth`'s slot
+ * `checkWorkerSessionCredential`: it is what the token step asks on every presentation, and it answers "not live" while
+ * `WORKER_SESSION_CREDENTIAL_ENABLED` is off. {@link checkWorkerSessionCredential} is the liveness check inside it.
+ * The first switch-on ends every credential issued before it ({@link recordCredentialSwitchOn}).
  *
  * Losing access to the App ends it for good, even when nobody used it in between and access came back (S2b; Holger,
  * hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QNB, answer B). A check cannot see a loss that was undone
@@ -20,12 +22,14 @@ import { createHash, randomBytes } from 'crypto';
 import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import { AuthoritySnapshotStale } from '../../auth/lib/auth/authorityAnchors.js';
 import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
+import { WORKER_SESSION_CREDENTIAL_PREFIX } from '../../auth/middleware/auth.js';
+import type { WorkerSessionCredentialAnswer } from '../../auth/needs.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './auth/appParticipantRead.js';
 import { managesApp } from './auth/appManagement.js';
+import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession } from './sessionActivity.js';
 
-export const WORKER_SESSION_CREDENTIAL_PREFIX = 'hdr_wsc_';
 const RAW_PATTERN = /^hdr_wsc_[0-9a-f]{64}$/;
 
 import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
@@ -39,7 +43,7 @@ export type WorkerSessionCredentialLineage =
 /** Why a credential is not live. Closed set, the same as `chk_worker_session_credential_shape`'s. */
 export type WorkerSessionCredentialEnd =
   | 'session-ended' | 'session-deleted' | 'session-expired' | 'session-rebound' | 'worker-retired' | 'hold-changed'
-  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn';
+  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on';
 
 export type WorkerSessionCredentialCheck =
   | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; holderUserId: string } }
@@ -244,6 +248,61 @@ export async function checkWorkerSessionCredential(db: Db, raw: string, now: Dat
     live: true,
     credential: { id: row.id, sessionId: row.sessionId, workerId: row.workerId, appId: row.appId, holderUserId: row.holderUserId },
   };
+}
+
+/** The switch: ONLY the exact value `true`, read per call. `TRUE`, `1`, ` true` and every other value mean off. */
+export function workerSessionCredentialEnabled(): boolean {
+  return process.env.WORKER_SESSION_CREDENTIAL_ENABLED === 'true';
+}
+
+/** The one row of `worker_session_credential_switch_on`. */
+const SWITCH_ON_ID = 'platform';
+
+/**
+ * Record that this platform accepts worker session credentials, and end every one issued before that moment (#1880, the
+ * cut-off (b)): until the doors that take access away stamped the credential (S2b), a loss could go unrecorded, so none of
+ * the earlier ones can be vouched for (QNB B). Once per platform, never per process: the row is written once and kept, so a
+ * restart, a second replica, and a switch turned off and on again all find it and end nothing. Does nothing while the
+ * switch is off.
+ *
+ * Which credentials are "before" is decided by a lock, not by comparing clocks: the table is locked against writers, so
+ * a bind that is issuing one either has committed (its credential ends) or waits and issues after the record. The server
+ * asks this before it listens; a presentation asks again, for a server whose start could not reach the database.
+ */
+export async function recordCredentialSwitchOn(db: PrismaClient): Promise<{ ended: number } | null> {
+  if (!workerSessionCredentialEnabled()) return null;
+  if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) return { ended: 0 };
+  return db.$transaction(async (tx) => {
+    await tx.$executeRaw`LOCK TABLE worker_session_credentials IN SHARE ROW EXCLUSIVE MODE`;
+    const at = new Date();
+    const { count: first } = await tx.workerSessionCredentialSwitchOn.createMany({ data: [{ id: SWITCH_ON_ID, firstOnAt: at }], skipDuplicates: true });
+    if (first === 0) return { ended: 0 };
+    const reason: WorkerSessionCredentialEnd = 'issued-before-switch-on';
+    const { count: ended } = await tx.workerSessionCredential.updateMany({ where: { revokedAt: null }, data: { revokedAt: at, revokedReason: reason } });
+    return { ended };
+  }, { isolationLevel: 'ReadCommitted' });
+}
+
+/**
+ * `auth`'s slot `checkWorkerSessionCredential` (`auth/needs.ts`, #1880 S3): may this request authenticate with this
+ * credential? Not while the switch is off, not before the switch-on is recorded, not when {@link checkWorkerSessionCredential}
+ * finds it ended, and not while its session is dormant (hrn:node:hadronmemory.com:specs:cor:agt:020:13): no agent act
+ * brings a dormant session back. Dormancy is refused and NOT stamped, because it does not end the session.
+ */
+export async function acceptWorkerSessionCredential(db: PrismaClient, raw: string): Promise<WorkerSessionCredentialAnswer> {
+  if (!workerSessionCredentialEnabled()) return { live: false, reason: 'not-accepted-here' };
+  await recordCredentialSwitchOn(db);
+  const now = new Date();
+  const check = await checkWorkerSessionCredential(db, raw, now);
+  if (!check.live) return check;
+  const session = await db.session.findUnique({
+    where: { id: check.credential.sessionId },
+    select: { startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, app: { select: { organizationId: true, sessionDormancyDays: true } } },
+  });
+  if (!session?.app) return { live: false, reason: 'session-deleted' };
+  const lastEvent = (await loadLastEventBySession(db as never, [check.credential.sessionId])).get(check.credential.sessionId);
+  if (isSessionDormant(session, lastEvent, session.app.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS, now)) return { live: false, reason: 'session-dormant' };
+  return { live: true, credential: { ...check.credential, organizationId: session.app.organizationId } };
 }
 
 type CredentialRow = {
