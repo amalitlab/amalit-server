@@ -2772,11 +2772,6 @@ const restTypeDefs = `#graphql
     createdAt: DateTime!
   }
 
-  # 005-agent-subscription: User-side license expressing "this user is
-  # authorized to use this agent." Auto-provisioned on first user-attributed
-  # contact (server-side, not via a public mutation in v1); revocable by an
-  # ADMIN/OWNER of the Agent's owning org.
-
   """
   017-chat-visibility-and-personal-memory: a chat is created in one
   of two tiers, chosen by the user at chat creation and immutable
@@ -2791,6 +2786,12 @@ const restTypeDefs = `#graphql
     shared
   }
 
+  """
+  005-agent-subscription: User-side license expressing "this user is
+  authorized to use this agent." Auto-provisioned on first user-attributed
+  contact (server-side, not via a public mutation in v1); revocable by an
+  ADMIN/OWNER of the Agent's owning org.
+  """
   type AgentSubscription {
     userId: ID!
     agentId: ID!
