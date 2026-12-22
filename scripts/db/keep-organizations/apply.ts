@@ -1,6 +1,7 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
 import {
+  ALLOW_ENTRY,
   broken,
   buildKeepSets,
   type Catalog,
@@ -11,6 +12,7 @@ import {
   type Plan,
   quoteIdent,
   readCatalog,
+  type Removed,
   refuseInput,
   removeTheRest,
 } from './engine.js';
@@ -206,8 +208,8 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       const wrong = [
         ...(await countsDiffer(c, cat, now)),
         ...(await newlyBroken(c, cat, now.alreadyBroken)),
-        ...(await findings(c, cat, input)),
-      ];
+        ...(await findings(c, cat, input, now.removed)),
+      ].filter(isFailure);
       if (wrong.length)
         throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       // The marker is for one run. What becomes a server must not still say that it may be cut down.
@@ -360,7 +362,12 @@ const MAY_STAY = `WITH orgs AS (SELECT id FROM organizations WHERE urn = ANY ($2
       WHERE g.organization_id IN (SELECT id FROM orgs)))`;
 
 /** The check. It reads the finished database only, never the keep sets, so a mistake there cannot hide itself. */
-export async function findings(c: Client, cat: Catalog, input: KeepInput): Promise<string[]> {
+export async function findings(
+  c: Client,
+  cat: Catalog,
+  input: KeepInput,
+  removed: Removed = { ids: [], urns: [], handles: [] },
+): Promise<string[]> {
   const out: string[] = [];
   const count = async (label: string, sql: string, params: unknown[] = []) => {
     const n = Number((await c.query(sql, params)).rows[0].n);
@@ -464,12 +471,115 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
     [input.serverUrl, input.serverOrganization],
   );
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
+  out.push(...(await removedValues(c, cat, input, removed)));
+  return out;
+}
+
+/** What a line of the check says that does not fail it: a hit the operator has accepted by count. */
+export const isFailure = (line: string): boolean => !/ accepted: \d+$/.test(line);
+
+/** Regular expressions that match a handle as the first part of a URN, in chunks so none grows too large. The second
+ * list reads them inside a JSON string. */
+function handlePatterns(handles: string[]): { text: string[]; json: string[] } {
+  const esc = (h: string) => h.replace(/[\\.^$*+?()[\]{}|]/g, '\\$&');
+  const text: string[] = [];
+  const json: string[] = [];
+  for (let i = 0; i < handles.length; i += 300) {
+    const alt = handles
+      .slice(i, i + 300)
+      .map(esc)
+      .join('|');
+    text.push(`^(hrn:[a-z]+:)?(${alt}):`);
+    json.push(`"(hrn:[a-z]+:)?(${alt}):`);
+  }
+  return { text, json };
+}
+
+/**
+ * A kept row that still holds a removed organization's id, URN or former URN (#7929). Every text, text[] and jsonb
+ * column of
+ * every table that is not emptied is read, whatever its name, so a URN column, a list, a document and a column the
+ * reference rules call NOT_A_REFERENCE are all seen. One line per `table.column` with a count, never a value. A column
+ * the
+ * operator has read goes in `allowReferences` as `table.column:count`: up to that many rows pass, one more fails. A
+ * value that merely contains a term (a kept URN that extends a
+ * removed one) is a hit too: the operator reads the count and decides.
+ */
+export async function removedValues(c: Client, cat: Catalog, input: KeepInput, removed: Removed): Promise<string[]> {
+  if (!removed.ids.length && !removed.urns.length && !removed.handles.length) return [];
+  const allowed = new Map<string, number>();
+  for (const entry of input.allowReferences ?? []) {
+    const m = ALLOW_ENTRY.exec(entry);
+    if (!m) throw new KeepRefusal(`allowReferences: "${entry}" is not table.column:count`);
+    allowed.set(m[1], Number(m[2]));
+  }
+  // The base type of a domain, and the element type of an array, decide what a column holds.
+  const { rows: all } = await c.query(
+    `SELECT c.relname AS t, a.attname AS col, format_type(COALESCE(NULLIF(y.typbasetype, 0), a.atttypid), NULL) AS ty,
+            COALESCE(NULLIF(y.typbasetype, 0), a.atttypid) IN (SELECT oid FROM pg_type WHERE typcategory = 'S')
+              AS plain,
+            COALESCE(el.typcategory, '') AS elcat, COALESCE(el.typname, '') AS elname
+       FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+       JOIN pg_type y ON y.oid = a.atttypid LEFT JOIN pg_type b
+         ON b.oid = COALESCE(NULLIF(y.typbasetype, 0), a.atttypid)
+       LEFT JOIN pg_type el ON el.oid = b.typelem AND b.typcategory = 'A'
+      WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND c.relname <> '${MARKER}'
+        AND a.attgenerated = '' ORDER BY 1, a.attnum`,
+  );
+  const SCANNED = /^((text|character varying(\(\d+\))?|character(\(\d+\))?|citext)(\[\])?|jsonb?)$/;
+  const rows = all.filter((x) => SCANNED.test(x.ty));
+  // A column that holds text or JSON in a shape the scan does not read must not pass as read.
+  const unread = all.filter(
+    (x) =>
+      !SCANNED.test(x.ty) &&
+      RULES[x.t] !== 'none' &&
+      cat.tables.includes(x.t) &&
+      (x.plain || x.elcat === 'S' || ['json', 'jsonb'].includes(x.elname) || ['json', 'jsonb'].includes(x.ty)),
+  );
+  if (unread.length)
+    throw new KeepRefusal(
+      `the scan for a removed organization's values does not read these columns: ` +
+        unread.map((x) => `${x.t}.${x.col}`).join(', '),
+    );
+  const out: string[] = [];
+  const handles = handlePatterns(removed.handles);
+  const read = rows.filter((x) => RULES[x.t] !== 'none' && cat.tables.includes(x.t));
+  const unknown = [...allowed.keys()].filter((k) => !read.some((x) => `${x.t}.${x.col}` === k));
+  if (unknown.length)
+    throw new KeepRefusal(`allowReferences names a column the scan does not read: ${unknown.join(', ')}`);
+  for (const r of read) {
+    const col = `t.${quoteIdent(r.col)}`;
+    // An id is a whole value (a list element, or a JSON string): a short id inside a longer value is not the
+    // organization's.
+    // A URN is read anywhere in the value: a node URN of a removed memory starts with it.
+    // A handle is the first part of a URN: in a list element or a text value, and inside a JSON string.
+    const holds = r.ty.endsWith('[]')
+      ? `EXISTS (SELECT 1 FROM unnest(${col}) e(v) WHERE e.v = ANY ($1::text[])
+        OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn) WHERE strpos(e.v, w.urn) > 0)
+        OR e.v ~ ANY ($3::text[]))`
+      : r.ty.startsWith('json')
+        ? `EXISTS (SELECT 1 FROM unnest($1::text[]) w(id) WHERE strpos(${col}::text, '"' || w.id || '"') > 0)
+          OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn) WHERE strpos(${col}::text, w.urn) > 0)
+          OR ${col}::text ~ ANY ($3::text[])`
+        : `${col}::text = ANY ($1::text[])
+          OR EXISTS (SELECT 1 FROM unnest($2::text[]) w(urn)
+            WHERE strpos(${col}::text, w.urn) > 0) OR ${col}::text ~ ANY ($3::text[])`;
+    const params = [removed.ids, removed.urns, r.ty.startsWith('json') ? handles.json : handles.text];
+    const n = Number(
+      (await c.query(`SELECT count(*) AS n FROM ${quoteIdent(r.t)} t WHERE ${holds}`, params)).rows[0].n,
+    );
+    const accepted = allowed.get(`${r.t}.${r.col}`) ?? 0;
+    if (n > accepted)
+      out.push(`${r.t}.${r.col} holds a removed organization's value: ${n}${accepted ? `, ${accepted} accepted` : ''}`);
+    else if (n) out.push(`${r.t}.${r.col} accepted: ${n}`);
+  }
   return out;
 }
 
 /**
  * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
- * broken link counts as a finding.
+ * broken link counts as a finding. `removed` is the plan's too; without it the scan for a removed organization's
+ * values does not run, because after the wipe nothing else says what they were.
  */
 export async function check(
   url: string,
@@ -477,6 +587,7 @@ export async function check(
   safety: Safety,
   alreadyBroken: Plan['alreadyBroken'] = {},
   planFor?: Identity,
+  removed: Removed = { ids: [], urns: [], handles: [] },
 ): Promise<string[]> {
   refuseInput(input);
   return connected(url, async (c) => {
@@ -488,7 +599,7 @@ export async function check(
     try {
       await room(c);
       const cat = await readCatalog(c);
-      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input))];
+      return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input, removed))];
     } finally {
       await c.query('ROLLBACK').catch(() => {});
     }

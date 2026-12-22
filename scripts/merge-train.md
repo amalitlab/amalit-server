@@ -135,6 +135,23 @@ receipt, and the result's flags), `scripts/merge-train5907.test.ts` (record: the
 `scripts/merge-train6044.test.ts` (push: a historical or diagnostic build receipt with an otherwise green result,
 refused in each mode before any other command runs; the gap hadron-server#6042, Bradley's audit, F2, named).
 
+### Legacy receipts, and what `--verify-only` waits for (#5976 slice B)
+
+- **A receipt or result written before the flags existed is refused, not read as non-diagnostic.** A build receipt without `historical`
+  and `diagnostic` as booleans fails `readBuildState` (`build receipt is incomplete or invalid`); a test result without
+  `diagnostic: false` fails `push` (`not a full green result`) and `record`. A missing flag is not proof that a batch is safe to
+  push, and no provenance of a legacy batch can be established from the file, so the limitation is: **rebuild and retest such a
+  batch; it cannot be pushed or recorded from its old files.** A push receipt that carries `diagnostic` or `historical` as `true`
+  is refused by `record` too (`pushTrain` never writes either).
+- **`--verify-only` keeps a valid receipt.** When `merge-train-push.json` already holds a verified receipt of exactly this repository,
+  base, head and verified PRs, `--verify-only` re-verifies on GitHub and returns that receipt unchanged (its real `pushedAt`,
+  `pushExitCode` and `pushWarning` stay). Any other file is replaced by the recovered receipt (`pushedAtSource:
+  github-merged-at`).
+- **`--verify-only` on a batch that is not on `origin/main` says so at once** (`this batch was never published`), with no wait. A
+  failed fetch or ancestry read (an exit other than git's "not an ancestor") and a PR or issue GitHub has not yet updated are
+  waited for, in the same bounded ladder, and never repeat a push. After our own `--push`, a head the first read cannot see is
+  still waited for, because the remote may lag.
+
 ### Why `--historical` requires `--no-push`
 
 `build` never pushes, with or without the flag. `--no-push` on a historical build is a required acknowledgement typed
@@ -229,7 +246,7 @@ Observed with git 2.47.3 in a scratch repository, one configuration per row, and
 | `commit.gpgsign = true`, signer works | `build`'s `git merge` | The merge commits are signed. Nothing in the train checks signatures. The `main` ruleset (25457960) requires none: its rules are deletion, non-fast-forward, pull request, required status checks and merge queue, as read with `gh api repos/hadron-memory/hadron-server/rulesets/25457960` when this was written. Re-read it before relying on this. |
 | `commit.gpgsign = true`, signer fails (no agent, missing key) | `build`'s `git merge` | The same as a failing hook: `MERGE_HEAD` set, nothing unmerged, `build` stops and names the worktree. |
 | A hook that leaves an untracked, non-ignored file in the worktree | any | `test` and `push` refuse, because the tree is no longer the clean built head (both errors start `worktree differs from`). |
-| `pre-push` failing | `push --push` | Nothing reaches `main`. `push` checks the remote, finds the head not there, and stops with `PUSH OUTCOME UNCONFIRMED ... do not blindly retry`. |
+| `pre-push` failing | `push --push` | Nothing reaches `main`. `push` checks the remote, finds the head not there, and stops with `PUSH NOT PUBLISHED` (a fresh, successful read of `origin/main` lacks the tested head; no receipt, the attempt marker stays). If that read fails, or git's ancestry answer is anything but "not an ancestor", it stops with `PUSH OUTCOME UNCONFIRMED ... do not blindly retry` instead (#5976). |
 
 `build` drops a PR as a conflict only when its merge stopped with `MERGE_HEAD` set and git lists unmerged files
 (`git diff --name-only --diff-filter=U`); any other failed merge stops the build. In the rows above a failing hook or

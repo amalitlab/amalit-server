@@ -134,11 +134,10 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
   app_members: need({ app_id: 'apps', user_id: 'full_users' }),
-  principals:
-    sql(
-      "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
-      'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
-    ),
+  principals: sql(
+    "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
+    'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
+  ),
   dashboard_widgets: PERSON,
   dashboard_widget_presets: PERSON,
   principal_grants: need({ principal_id: 'full_users', organization_id: 'organizations' }),
@@ -176,12 +175,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
   session_activity_marks: need({ session_id: 'sessions' }),
   app_runs: need({ app_id: 'apps', agent_id: 'agents', 'organization_id?': 'organizations' }),
   manual_automation_pins: need({ run_id: 'app_runs' }),
-  usage_events:
-    sql(
-      't.organization_id IN ({organizations}) OR t.app_id IN ({apps}) ',
-      'OR (t.organization_id IS NULL AND t.app_id IS NULL ',
-      'AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
-    ),
+  usage_events: sql(
+    't.organization_id IN ({organizations}) OR t.app_id IN ({apps}) ',
+    'OR (t.organization_id IS NULL AND t.app_id IS NULL ',
+    'AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
+  ),
   usage_cost_corrections: need({ usage_event_id: 'usage_events' }),
   usage_node_read_days: MEMORY,
   usage_activity_rollup_state: 'all',
