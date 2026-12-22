@@ -632,7 +632,17 @@ describe('#7099 database spans (3b)', () => {
       expect(second.dbSpans).toBeNull();
     });
 
-    it('a root held under the cap keeps everything, and the root of a job pass counts its steps too', async () => {
+    it('two roots do not share the cap', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const one = newWorkScope('mcp');
+      const two = newWorkScope('mcp');
+      await runInWorkScope(one, () => calls(['a'], () => { op('Node', 'findMany', 1); op('Node', 'count', 1); op('Node', 'update', 1); }));
+      await runInWorkScope(two, () => calls(['b'], () => { op('Edge', 'findMany', 1); op('Edge', 'count', 1); }));
+      expect([one.dbSpansHeld, two.dbSpansHeld]).toEqual([2, 2]);
+    });
+
+    it('the root of a job pass counts its steps too: its longest operations across steps are the ones kept', async () => {
       const { exporter } = telemetryAt(0, undefined, { minMs: 0, max: 2 });
       quietLog();
       await runJobPass('mk-job', async () => {

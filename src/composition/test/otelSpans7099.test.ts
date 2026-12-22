@@ -216,13 +216,13 @@ describe('#7490 the database spans of one MCP batch are bounded in total', () =>
     expect(r.status).toBe(200);
     const roots = await spansSettled(4);
     const made = exporter.getFinishedSpans().filter(isDb);
+    // Each root counts its own call's operations; its dropped count is those minus the database spans made under it.
+    const madeUnder = (root: ReadableSpan) => made.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId).length;
+    for (const root of roots) expect(root.attributes['hadron.db_spans_dropped']).toBe((root.attributes['hadron.db_ops'] as number) - madeUnder(root));
     const counted = roots.reduce((sum, s) => sum + (s.attributes['hadron.db_ops'] as number), 0);
     // Four calls each ran at least one operation: more than the cap were counted, and the cap bounds what the batch made.
     expect(counted).toBeGreaterThan(cap);
-    expect(made.length).toBeLessThanOrEqual(cap);
-    expect(made.length).toBeGreaterThan(0);
-    const dropped = roots.reduce((sum, s) => sum + (s.attributes['hadron.db_spans_dropped'] as number), 0);
-    expect(dropped).toBe(counted - made.length);
+    expect(made).toHaveLength(cap);
   });
 });
 
