@@ -359,6 +359,11 @@ export const authTypeDefs = `#graphql
     id: ID!
     adminUser: User!
     targetUser: User!
+    """
+    The organization the session was started in, as that organization's own read answers for the caller (cor:acl:110:02). A caller
+    who can no longer read it gets id, urn and name only: the audit actor named this organization when starting the session,
+    so the record keeps saying which one it was; every other field is empty for that caller.
+    """
     organization: Organization!
     reason: String
     createdAt: DateTime!

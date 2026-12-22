@@ -30,6 +30,7 @@ import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 
 const forbidden = () =>
   new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
@@ -336,8 +337,21 @@ export const impersonationTypeResolvers = {
       ctx.db.user.findUnique({ where: { id: s.adminUserId } }),
     targetUser: (s: { targetUserId: string }, _: unknown, ctx: AuthRequest) =>
       ctx.db.user.findUnique({ where: { id: s.targetUserId } }),
-    organization: (s: { organizationId: string }, _: unknown, ctx: AuthRequest) =>
-      ctx.db.organization.findUnique({ where: { id: s.organizationId } }),
+    // cor:acl:110:02 S3 (hadron-internal#179): the Organization answers as its own read does, judged for THIS caller on every
+    // producer of the session (point read, stop, list, start). A caller who may read it gets the row; one who may not gets the closed
+    // projection `id`, `urn`, `name`, which is the organization the session's audit actor named when starting it. Only a refusal
+    // reads as "not readable"; any other error (a database fault) propagates.
+    organization: async (s: { organizationId: string }, _: unknown, ctx: AuthRequest) => {
+      try {
+        await requireOrgRole(ctx, s.organizationId, 'READER');
+      } catch (error) {
+        if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
+          return ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true } });
+        }
+        throw error;
+      }
+      return ctx.db.organization.findUnique({ where: { id: s.organizationId } });
+    },
     isActive: (s: { endedAt: Date | null; expiresAt: Date }) => isActive(s),
   },
   ImpersonationInfo: {
