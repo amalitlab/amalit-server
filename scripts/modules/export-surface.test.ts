@@ -25,7 +25,7 @@ const PROBE = 'hadron_surface_probe_6865';
 const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', 'graphql-owners.json', 'graphql.sdl', 'mcp-tools.json'];
 
 describe('#6865 pnpm modules:surface', () => {
-  it('writes the three files, and a second run gives the same bytes', async () => {
+  it('writes the surface files, and a second run gives the same bytes', async () => {
     const first = await collectSurface();
     const second = await collectSurface();
     expect(Object.keys(first).sort()).toEqual(SURFACE_FILES);
@@ -48,7 +48,7 @@ describe('#6865 pnpm modules:surface', () => {
       expect(list.length, principal).toBeGreaterThan(0);
       expect(list.map((tool) => tool.name), principal).toEqual(golden[principal].map(([name]) => name).sort());
     }
-  });
+  }, 120_000); // two full surfaces, each with the owner table (#7910): more than vitest's 5 s on a loaded runner
 
   it('runs as a command with an empty environment and no database, and two runs write the same bytes', async () => {
     // Two processes, so nothing one run left in memory can make the other agree. Neither has an environment beyond
