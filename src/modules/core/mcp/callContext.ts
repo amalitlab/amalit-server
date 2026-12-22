@@ -16,7 +16,7 @@ export const mcpScopeCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
   ...mcpContextSessionFields(auth),
@@ -45,7 +45,7 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   transport: 'mcp',
   ...(canReplay ? { governedCanReplay: canReplay } : {}),
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   // #1868: the presented hdr_user_ key, for any gate on the door's path that
   // re-checks it (consistency with the other delegating contexts).
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
@@ -61,7 +61,7 @@ export const mcpObjectCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329
   clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined,
+  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
   apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
   appId: auth.appId ?? undefined,
   ...mcpContextSessionFields(auth),

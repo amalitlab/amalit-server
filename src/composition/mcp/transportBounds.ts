@@ -33,6 +33,7 @@ export const CAP_RETRY_AFTER_SECONDS = 30;
  * a per-attacker or global bound (only the idle TTL bounds it).
  */
 export function mcpPrincipalKey(auth: AuthContext): string {
+  if (auth.workerCredential) return `wsc:${auth.workerCredential.id}`;
   if (auth.userId) return `user:${auth.userId}`;
   if (auth.appKeyId) return `appkey:${auth.appKeyId}`;
   if (auth.appId) return `app:${auth.appId}`;
