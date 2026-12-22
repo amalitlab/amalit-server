@@ -1,4 +1,5 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
+import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
 import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
@@ -1521,7 +1522,7 @@ export function createMcpServerInstance(
       // AppMember mutations.
       if (engagedWithNewSurface) {
         const message =
-          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
+          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. ${NO_ACTIVE_APP_HINT}` +
           (isReconnect ? RECONNECT_NOTE : '');
         mcpLog('warn', 'no_active_app_typed_error', {
           userId: auth.userId,
@@ -2421,7 +2422,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_list_apps',
-    'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
+    LIST_APPS_DESCRIPTION,
     {},
     async () => {
       // Auth gate first; only then mark the session "engaged" so an
