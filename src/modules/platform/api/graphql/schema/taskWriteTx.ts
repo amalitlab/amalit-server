@@ -98,8 +98,8 @@ export async function inTaskWriteTx<T>(
     lockWorkerPool?: Set<string>;
     /**
      * #4167: the App anchor and the in-transaction re-check admit an UNINSTALLED (not deleted) App — only
-     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening:
-     * Wolfgang on PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
+     * `revokeGrant`, whose manager arm the ruling widens, and `blankGrantUseNote` (#6518, manager-only, the same widening,
+     * PR #7536). A deleted App still refuses everywhere, and every other task write keeps the liveness check.
      */
     allowUninstalledApp?: boolean;
     /** #5899: take the App's wake-budget lock before the worker rows (wake issuance's order: budget, then worker). */

@@ -189,7 +189,7 @@ CREATE TRIGGER git_mirror_node_write_update AFTER UPDATE OF
 -- #5204 tombstone check stays for rows soft-deleted before this shipped (no backfill).
 --
 -- The slug loc is derived exactly as rootLocForMemory derives it in TypeScript
--- (src/integrations/localFs/loadNodeFromFs.ts): strip a leading `hrn:mem:` / `urn:memory:` scheme, fold
+-- (src/integrations/localFs/loadNodeFromFs.ts): strip a leading `ama:mem:` / `hrn:mem:` / `urn:memory:` scheme, fold
 -- `::` to `:`, split on `:`, and accept only exactly two non-empty atoms (org, slug) — a compound slug
 -- has no slug loc and the R12 empty-loc root is not this shape, so neither is ever matched (scope guard
 -- 3, unchanged from #5204). The TypeScript side additionally validates the slug with validateLoc; a
@@ -242,7 +242,7 @@ BEGIN
   IF v_urn IS NULL OR v_urn = '' THEN
     RETURN NULL;
   END IF;
-  v_urn := regexp_replace(v_urn, '^(hrn|urn):(mem|memory):', '');
+  v_urn := regexp_replace(v_urn, '^(ama|hrn|urn):(mem|memory):', '');
   v_urn := replace(v_urn, '::', ':');
   -- Exactly two non-empty atoms (org, slug): the single-atom memory slug. Any other shape (no
   -- separator, an empty half, three or more atoms — a compound slug, or a trailing colon, which is a

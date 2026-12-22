@@ -126,6 +126,22 @@ describe('#6179 new input signature identity', () => {
       expect(f.execute(`— [Maren](${portalUrl}) · Model`).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']);
     } finally { f.close(); }
   });
+  // #4534: a server writes `ama:` from the switch on, an older one `hrn:`; the legacy `urn:` was never a worker URN here.
+  it('accepts the bound worker under the ama: scheme', () => {
+    const f = fixture(); try {
+      const ama = 'ama:worker:acme.com:team:maren', portalUrl = `https://hadronmemory.com/app/u/${ama}`;
+      f.setWorker({ id: 'worker-id', urn: ama, portalUrl });
+      expect(f.execute(`— [Maren](${portalUrl}) · Model`).code).toBe(0); expect(f.writes).toEqual(['comment', 'chat']);
+    } finally { f.close(); }
+  });
+  it('rejects a worker URN under the legacy urn: scheme', () => {
+    const f = fixture(); try {
+      const legacy = 'urn:worker:acme.com:team:maren', portalUrl = `https://hadronmemory.com/app/u/${legacy}`;
+      f.setWorker({ id: 'worker-id', urn: legacy, portalUrl });
+      const r = f.execute(`— [Maren](${portalUrl}) · Model`); expect(r.code).not.toBe(0);
+      expect(r.errors).toEqual(['signature does not identify the bound worker']); expect(f.writes).toEqual([]);
+    } finally { f.close(); }
+  });
   it('rejects a worker URL that does not contain its authoritative URN', () => {
     const f = fixture(); try {
       f.setWorker({ id: 'worker-id', urn: 'hrn:worker:acme.com:team:someone-else', portalUrl: `https://hadronmemory.com/app/u/${urn}` });
