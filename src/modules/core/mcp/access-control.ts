@@ -464,7 +464,7 @@ interface MemoryWriteRowOptions extends ShareArmOptions {
   credentialKeptIds?: ReadonlySet<string>;
 }
 
-/** #7952: a lazy, once-per-batch answer. */
+/** #7952: a lazy, once-per-batch answer. A load that rejects stays rejected for the batch (the batch fails whole, as one read does). */
 interface BatchWriteReach {
   /** `workingMemoryReach.reach` for the caller: the working memories a worker's holder reaches. */
   workingMemory(): Promise<readonly string[]>;
@@ -594,7 +594,10 @@ async function canWriteToMemoryRowAsHolder(
   if (memory.ownerUserId !== null) {
     if (auth.userId === memory.ownerUserId) return true;
     // #1764: and the team space of a user-owned App admits that App's members.
-    if (opts.teamSpaceMemberIds ? opts.teamSpaceMemberIds.has(memoryId) : await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory, hold: true })) return true;
+    const teamSpaceMember = opts.teamSpaceMemberIds
+      ? opts.teamSpaceMemberIds.has(memoryId)
+      : await memoryAccessRules().personOwnedAppIdMembers.isMember({ db, caller: auth, row: memory, hold: true });
+    if (teamSpaceMember) return true;
     // #2206 case 2 (cor:dmo:050:13): a user-owned Agent's system memory is also written by whoever manages the Agent
     // (never a platform admin by that role, #6715). Only that row; every other user-owned memory stays the owner's.
     if (memory.class === 'system' && await memoryAccessRules().definitionManagers.manages({ db, caller: auth, memoryId })) return true;
@@ -625,7 +628,10 @@ async function canWriteToMemoryRowAsHolder(
     }
     if (isPlatformAdmin(auth)) return true;
     if (!auth.userId || !memory.appId) return false;
-    return (opts.batchReach ? await opts.batchReach.participatingAppIds() : await memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth })).includes(memory.appId);
+    const participating = opts.batchReach
+      ? await opts.batchReach.participatingAppIds()
+      : await memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth });
+    return participating.includes(memory.appId);
   }
 
   // A bound pure App key cannot use a role shortcut to leave its session.
@@ -661,7 +667,9 @@ async function canWriteToMemoryRowAsHolder(
  * (its share and the caller's membership are read once for the batch, #6958). #7952: nor does an App-class row: the
  * caller's participating Apps, working-memory reach, person-owned team-space membership and worker credential are each
  * asked once for the batch. What is left per row is an Agent's `system` row (`definitionManagers.manages`) and a grant
- * destination, neither of which a knowledge or App row reaches.
+ * destination, neither of which a knowledge or App row reaches (the mixed-class test in `listMemoriesWriteLabel6936.test.ts` shows it).
+ * The batch is for LABELS, not for authorizing a write: it reads person-owned team-space membership without `hold`, so a
+ * door that decides a write inside its transaction asks {@link canWriteToMemory}. Its one caller is the list tool.
  */
 export async function filterWritableMemoryIds(
   db: PrismaClient,
@@ -683,7 +691,7 @@ export async function filterWritableMemoryIds(
     workingMemory: once(() => memoryAccessRules().workingMemoryReach.reach({ db, caller: auth })),
     participatingAppIds: once(() => memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth })),
   };
-  const teamSpaceMemberIds = memories.some((m) => m.ownerUserId !== null && m.class === 'app')
+  const teamSpaceMemberIds = memories.some((m) => m.ownerUserId !== null)
     ? await memoryAccessRules().personOwnedAppIdMembers.members({ db, caller: auth, rows: memories })
     : new Set<string>();
   const credentialKeptIds = credentialNarrows(auth) ? new Set(await keepCredentialReach(db, auth, memories.map((m) => m.id), 'write')) : undefined;
