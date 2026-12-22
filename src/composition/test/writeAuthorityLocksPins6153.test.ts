@@ -264,10 +264,10 @@ describe('core\'s MCP node writes ask the fence where the composition\'s tools t
     expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${w.memory}:${w.writer}`]);
 
     const other = (await db.memory.create({ data: {
-      id: generateId(), organizationId: w.org!, class: 'knowledge', visibility: 'ORGANIZATION', name: 'k2', urn: `${tag}-o:k2`,
+      id: generateId(), organizationId: w.org!, class: 'knowledge', visibility: 'ORGANIZATION', name: 'move-dest', urn: `${tag}-o:move-dest`,
     } })).id;
     calls = [];
-    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-b'), targetUrn: `${tag}-o::k2::mcp-move-c` })).toMatch(/^Moved /);
+    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-b'), targetUrn: `${tag}-o::move-dest::mcp-move-c` })).toMatch(/^Moved /);
     expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${other}:${w.writer}`]);
   });
 });
