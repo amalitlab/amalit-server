@@ -821,7 +821,7 @@ export async function canReadMemoryRecord(
   batch?: MemoryRecordReadBatch,
 ): Promise<boolean> {
   // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record.
-  if (ctx.workerCredential && !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
+  if (!(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch

@@ -29,6 +29,7 @@ let server: Server, baseUrl: string;
 let holder: string, key: string, cred: string;
 let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem, annMemory: Mem, benMemory: Mem;
 let awayChat: string, strangerChat: string;
+let homeOrgId: string, teamAppId: string, annWorkerId: string;
 let s: string;
 
 beforeAll(async () => {
@@ -77,7 +78,9 @@ beforeEach(async () => {
   const awayOrg = await org('away', 'ADMIN');
   const strangerOrg = await org('stranger', null);
 
+  homeOrgId = homeOrg;
   const appId = (await db.app.create({ data: { organizationId: homeOrg, name: 'Team', urn: `r4-${s}.test:team` } })).id;
+  teamAppId = appId;
   await db.appMember.create({ data: { appId, userId: holder, role: 'owner' } });
   const agent = await db.agent.create({ data: { organizationId: homeOrg, name: 'Engineer', urn: `hrn:agent:r4-${s}:eng` } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
@@ -104,6 +107,7 @@ beforeEach(async () => {
     data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name, slug: name.toLowerCase(), role: 'engineer', memoryId, heldByUserId: holder },
   });
   const workerId = (await worker('Ann', annMemory.id)).id;
+  annWorkerId = workerId;
   await worker('Ben', benMemory.id);
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
   cred = S.credential(session) as string;
@@ -188,6 +192,12 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
         expect({ read: other.read, wrote: other.wrote }).toEqual({ read: true, wrote: false });
       });
 
+      it('loses through its holder\'s own gates what its holder no longer reaches (the rule only narrows)', async () => {
+        // Leo leaves "home" but keeps the App, so the credential stays live (S2b, cor:agt:020:09); "home"'s memory goes.
+        await db.orgMember.deleteMany({ where: { organizationId: homeOrgId, userId: holder } });
+        expect((await probe(cred, home)).read).toBe(false);
+      });
+
       it('reads PUBLIC knowledge, and never writes it', async () => {
         const got = await probe(cred, publicAway);
         // Listing PUBLIC knowledge is not a reach line; only reading and searching are, and writing is refused.
@@ -195,6 +205,13 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
       });
     });
   }
+
+  it("lists none of its holder's own memories under ownedByMe", async () => {
+    const owned = async (token: string) => ((await gql(token, '{ memories(filter: { ownedByMe: true }) { items { id } } }')).json?.data?.memories?.items ?? [])
+      .map((m: { id: string }) => m.id);
+    expect(await owned(key)).toContain(privateMem.id);
+    expect(await owned(cred)).not.toContain(privateMem.id);
+  });
 
   it("leaves its holder's own token unchanged", async () => {
     for (const probe of [viaGraphql, viaMcp]) {
@@ -205,9 +222,12 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
   });
 
   it("posts in another team's chat while its holder may write there, and is refused when not", async () => {
-    const post = (channelRef: string) => gql(cred, 'mutation($c: ID!) { createChannelMessage(channelRef: $c, body: "hello") { seq } }', { c: channelRef });
+    const post = (channelRef: string) =>
+      gql(cred, 'mutation($c: ID!) { createChannelMessage(channelRef: $c, body: "hello") { seq authorWorkerId authorAppId } }', { c: channelRef });
     const allowed = await post(awayChat);
     expect(allowed.json?.errors).toBeUndefined();
+    // Attributed to the worker, and marked as from another App (cor:agt:020:04).
+    expect(allowed.json?.data?.createChannelMessage).toMatchObject({ authorWorkerId: annWorkerId, authorAppId: teamAppId });
     expect(allowed.json?.data?.createChannelMessage?.seq).toBeGreaterThan(0);
     const refused = await post(strangerChat);
     expect(refused.json?.data?.createChannelMessage ?? null).toBeNull();

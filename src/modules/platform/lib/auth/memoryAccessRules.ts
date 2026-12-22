@@ -105,7 +105,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     kind: 'any-row',
     operation: ['read', 'write', 'list', 'record'],
     effect: 'narrows',
-    allows: async ({ db, credentialId, memoryIds, operation }) => (await credentialReach()).sessionCredentialAllows(db, credentialId, memoryIds, operation),
+    appliesTo: (caller) => !!caller.workerCredential?.id,
+    allows: async ({ db, caller, memoryIds, operation }) =>
+      caller.workerCredential?.id ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation) : new Set(memoryIds),
   },
   readGrantReach: {
     kind: 'any-row',

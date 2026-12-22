@@ -66,6 +66,9 @@ const fullRow = (name: string) => db.memory.findUniqueOrThrow({ where: { id: w[n
 // The callers with no user (#6153 S5).
 /** The organization's App's key bound to a session of its Agent (an App and a session, no user). */
 const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.app}` }) as AuthContext;
+/** #1880 (S4): a worker session's credential of `userId` (the holder): the rule is asked only after the holder's gates admit. */
+const credOf = (userId: string) =>
+  ({ ...userAuth(userId), roles: [], appId: w.app!, sessionId: w.session!, workerCredential: { id: 'credential', sessionId: w.session!, workerId: 'worker' } }) as AuthContext;
 /** A run of the organization's App with no user: holds the App's read grants and its write grant. */
 let userless: AuthContext;
 /** The key of solo's App (a person's App): reads solo's personal memory by the personal App key rule. */
@@ -136,6 +139,12 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['boundSessionReach.reach, MCP getMemoryAccess', () => getMemoryAccess(db, bound())],
   ['boundSessionReach.writes, MCP canWriteToMemory', () => canWriteToMemory(db, bound(), w['mem:session']!)],
   ['boundSessionReach.ids, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)],
+  ['sessionCredentialReach.allows, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(credOf(w.member!)), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL canReadMemoryRecord (first)', async () => canReadMemoryRecord(ctxOf(credOf(w.member!)), await fullRow('k:app'))],
+  ['sessionCredentialReach.allows, Query.memories', () => Q.memories!({}, { limit: 100 }, ctxOf(credOf(w.member!)))],
+  ['sessionCredentialReach.allows, MCP getMemoryAccess', () => getMemoryAccess(db, credOf(w.member!))],
+  ['sessionCredentialReach.allows, MCP canReadMemory', () => canReadMemory(db, credOf(w.member!), w.team!)],
+  ['sessionCredentialReach.allows, MCP canWriteToMemory', () => canWriteToMemory(db, credOf(w.owner!), w.team!)],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],

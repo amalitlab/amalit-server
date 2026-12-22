@@ -1196,8 +1196,10 @@ export interface MemoryAccessRules {
    * holder come from the credential's row, never from the request.
    */
   sessionCredentialReach: AccessRuleKey<'any-row', readonly ['read', 'write', 'list', 'record'], 'narrows'> & {
-    /** The ids of `memoryIds` the credential may reach for `operation` (a point check asks with one id). */
-    allows(ask: AccessAsk & { credentialId: string; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
+    /** Synchronous: is the rule asked for this caller at all? A no leaves every gate's answer as it is. */
+    appliesTo(caller: AuthContext): boolean;
+    /** The ids of `memoryIds` the caller may keep for `operation` (a point check asks with one id); asked only where `appliesTo`. */
+    allows(ask: AccessAsk & { caller: AuthContext; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
   };
   /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach

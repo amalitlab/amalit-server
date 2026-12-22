@@ -29,7 +29,7 @@ import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { keepCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
@@ -274,7 +274,7 @@ export const memoryQueries = {
         // #1880 (S4): a worker session's credential lists only what the register's `sessionCredentialReach` leaves it,
         // narrowed BEFORE paging, so totals and offsets never count a memory it may not reach.
         let where = listed;
-        if (ctx.workerCredential) {
+        if (credentialNarrows(ctx)) {
           const candidates = (await ctx.db.memory.findMany({ where: listed, select: { id: true } })).map((m) => m.id);
           where = { AND: [listed, { id: { in: await keepCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
         }

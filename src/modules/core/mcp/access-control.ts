@@ -40,7 +40,7 @@ import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/au
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
-import { credentialKeeps, keepCredentialReach } from '../lib/auth/credentialReach.js';
+import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
@@ -165,7 +165,7 @@ export async function getMemoryAccess(
 
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
   // memory it may not read leaves the map, and one it may read but not write is read-only.
-  if (auth.workerCredential && access.size > 0) {
+  if (access.size > 0 && credentialNarrows(auth)) {
     const ids = [...access.keys()];
     const readable = new Set(await keepCredentialReach(db, auth, ids, 'read'));
     const writable = new Set(await keepCredentialReach(db, auth, ids.filter((id) => access.get(id) === 'READ_WRITE'), 'write'));
