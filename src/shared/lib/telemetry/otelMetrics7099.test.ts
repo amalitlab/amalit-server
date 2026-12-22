@@ -18,7 +18,8 @@ import {
 } from '@opentelemetry/sdk-metrics';
 import { redirectLogOutput } from '../log/index.js';
 import { createTelemetry } from './otel.js';
-import { FailureReportingMetricExporter, METRIC_CARDINALITY_LIMIT, METRIC_EXPORT_INTERVAL_MS, outcomeClass } from './otelMetrics.js';
+import { createMetrics, FailureReportingMetricExporter, METRIC_CARDINALITY_LIMIT, METRIC_EXPORT_INTERVAL_MS, jobOutcomeClass, outcomeClass } from './otelMetrics.js';
+import { resourceFromAttributes } from '@opentelemetry/resources';
 import { writeRequestLines } from './requestLine.js';
 import { jobStep, runJobPass } from './jobLine.js';
 import { setSpanSink, shutdownSpanSink } from './spans.js';
@@ -136,6 +137,19 @@ describe('#7099 3c request metrics', () => {
     expect(outcomeClass('error')).toBe('server_error');
     expect(outcomeClass('P2002')).toBe('server_error');
     expect(outcomeClass(undefined)).toBe('server_error');
+    // Untyped failures are server errors, never refusals (Judy, BLIND P2 at a520bcec).
+    for (const code of ['INTERNAL_ERROR', 'TOOL_ERROR', 'ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT']) {
+      expect(outcomeClass(code, 200), code).toBe('server_error');
+    }
+    // Typed codes the server chose stay refusals, also those that start with E.
+    for (const code of ['NOT_FOUND', 'INVALID_PARAMS', 'SESSION_SUPERSEDED', 'EXPIRED', 'EMAIL_TAKEN', 'rate_limited']) {
+      expect(outcomeClass(code, 200), code).toBe('refused');
+    }
+  });
+
+  it('a job has no refusal: any outcome but ok is a server error', () => {
+    expect(jobOutcomeClass('ok')).toBe('ok');
+    for (const code of ['FORBIDDEN', 'NOT_FOUND', 'error', 'P2034', 'ECONNRESET', undefined]) expect(jobOutcomeClass(code), String(code)).toBe('server_error');
   });
 
   it('each instrument keeps at most the cardinality limit of attribute sets; the rest fold into the overflow set', async () => {
@@ -150,6 +164,18 @@ describe('#7099 3c request metrics', () => {
   });
 });
 
+describe('#7099 3c the cardinality view', () => {
+  it('the limit is the provider\'s own view, not the SDK default: a small limit folds the rest into overflow (Joost, LOCAL F1)', async () => {
+    const reader = new TestReader();
+    const m = createMetrics({ resource: resourceFromAttributes({}), reader, cardinalityLimit: 10 });
+    stops.push(() => m.shutdown());
+    for (let i = 0; i < 25; i++) m.recorder.request({ surface: 'graphql', name: `query field${i}`, outcome: 'ok', status: 200, duration_ms: 1, db_ops: 0 });
+    const duration = metric(await collected(reader), 'hadron.request.duration');
+    expect(points(duration)).toHaveLength(10);
+    expect(points(duration).filter((p) => p.attributes['otel.metric.overflow'] === true)).toHaveLength(1);
+  });
+});
+
 describe('#7099 3c job metrics', () => {
   it('a pass and each step: duration by job (and step) and outcome class', async () => {
     quietLog();
@@ -157,6 +183,8 @@ describe('#7099 3c job metrics', () => {
     await runJobPass('mk-job', async () => {
       await jobStep('first', async () => undefined);
       await jobStep('second', async () => { throw Object.assign(new Error('mk7099jobmessage'), { code: 'P2034' }); }).catch(() => undefined);
+      // A typed code is a refusal on a request, but a job has no refusal.
+      await jobStep('third', async () => { throw Object.assign(new Error('mk7099jobmessage'), { code: 'NOT_FOUND' }); }).catch(() => undefined);
     });
     const all = await collected(t.reader);
     const pass = metric(all, 'hadron.job.pass.duration');
@@ -165,8 +193,9 @@ describe('#7099 3c job metrics', () => {
     expect(points(steps).map((p) => p.attributes)).toEqual(expect.arrayContaining([
       { 'hadron.job': 'mk-job', 'hadron.step': 'first', 'hadron.outcome_class': 'ok' },
       { 'hadron.job': 'mk-job', 'hadron.step': 'second', 'hadron.outcome_class': 'server_error' },
+      { 'hadron.job': 'mk-job', 'hadron.step': 'third', 'hadron.outcome_class': 'server_error' },
     ]));
-    expect(points(steps)).toHaveLength(2);
+    expect(points(steps)).toHaveLength(3);
     expect(JSON.stringify(all)).not.toContain('mk7099jobmessage');
   });
 });
@@ -206,8 +235,25 @@ describe('#7099 3c nothing global', () => {
 });
 
 describe('#7099 3c export', () => {
-  it('collects every 60 s by default, and the server shutdown flushes what is held', async () => {
+  it('the default reader exports every 60 s (Judy, BLIND P3 at a520bcec)', async () => {
     expect(METRIC_EXPORT_INTERVAL_MS).toBe(60_000);
+    quietLog();
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    undo.push(() => vi.useRealTimers());
+    const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
+    const t = createTelemetry({ ratio: 0, exporter: new InMemorySpanExporter(), processor: 'simple', metricExporter: exporter });
+    stops.push(() => t.provider.shutdown(), () => t.metrics.shutdown());
+    setSpanSink(t.sink);
+    request('query findNodes');
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(exporter.getMetrics()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(exporter.getMetrics()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(exporter.getMetrics()).toHaveLength(2);
+  });
+
+  it('the server shutdown flushes what is held', async () => {
     quietLog();
     const exporter = new InMemoryMetricExporter(AggregationTemporality.CUMULATIVE);
     const t = createTelemetry({ ratio: 0, exporter: new InMemorySpanExporter(), processor: 'simple', metricExporter: exporter });
@@ -243,6 +289,14 @@ describe('#7099 3c export', () => {
     expect(warnings[1]).toMatchObject({ signal: 'metrics', failed: 2 });
     expect(lines.join('')).not.toContain('mk7099');
     expect(lines.join('')).not.toContain('otlp.example');
+  });
+
+  it('the failure wrapper forwards the inner exporter\'s aggregation choice only when it has one', () => {
+    const base: PushMetricExporter = { export: (_m, cb) => cb({ code: 0 }), forceFlush: async () => undefined, shutdown: async () => undefined };
+    expect(new FailureReportingMetricExporter(base).selectAggregation).toBeUndefined();
+    const choice = { type: 0 } as unknown as ReturnType<NonNullable<PushMetricExporter['selectAggregation']>>;
+    const withChoice: PushMetricExporter = { ...base, selectAggregation: () => choice };
+    expect(new FailureReportingMetricExporter(withChoice).selectAggregation?.(0 as never)).toBe(choice);
   });
 
   it('a recorder that throws loses the metrics only: the request span is still made', async () => {

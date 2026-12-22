@@ -43,12 +43,12 @@ import { performance } from 'node:perf_hooks';
 import { stableCode } from './requestLine.js';
 import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
 import { ExportFailureWarning } from './otelExportFailure.js';
-import { createMetrics, type Metrics, type MetricsOptions } from './otelMetrics.js';
+import { createMetrics, METER_NAME, type Metrics, type MetricsOptions } from './otelMetrics.js';
 import { setSpanSink, type DbSpanLimits, type RequestLineRecord, type SpanSink } from './spans.js';
 import type { WorkScope } from './workScope.js';
 
-/** The instrumentation scope of every span made here. */
-export const TRACER_NAME = 'hadron-server';
+/** The instrumentation scope of every span made here: the metrics' scope, one name for both. */
+export const TRACER_NAME = METER_NAME;
 
 /** The request line fields a request span carries, each as `hadron.<field>`. Nothing else is copied. */
 export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'session', 'outcome', 'status', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;

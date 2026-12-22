@@ -4,8 +4,9 @@
  * nothing global; spans are read from an in-memory exporter.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, context, metrics, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
+import { MetricReader } from '@opentelemetry/sdk-metrics';
 import { randomBytes } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { bindRequestId } from '../requestContext.js';
@@ -34,8 +35,15 @@ afterEach(async () => {
 });
 const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
 
+/** A metric reader collected by hand (#7099 slice 3c), so no test here reaches the default OTLP metric exporter. */
+class TestReader extends MetricReader {
+  protected onForceFlush(): Promise<void> { return Promise.resolve(); }
+  protected onShutdown(): Promise<void> { return Promise.resolve(); }
+}
+
 function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter(), dbSpans?: DbSpanLimits) {
-  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans });
+  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans, metricReader: new TestReader() });
+  providers.push(t.metrics);
   track(t.provider);
   setSpanSink(t.sink);
   return { exporter: exporter as InMemorySpanExporter, ...t };
@@ -89,6 +97,10 @@ describe('#7099 settings', () => {
     // An exporter variable this server does not check refuses boot (a per-signal endpoint would win).
     ['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://mk7099marker.example' }],
     ['OTEL_EXPORTER_OTLP_TRACES_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-key=mk7099marker' }],
+    // Slice 3c: the metric exporter's per-signal variables are refused the same way (Joost, LOCAL F2 at a520bcec).
+    ['OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://mk7099marker.example' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_HEADERS: 'x-key=mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }],
     ['OTEL_EXPORTER_OTLP_CERTIFICATE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_CERTIFICATE: '/mk7099marker.pem' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'mk7099marker' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: 'mk7099marker' }],
@@ -534,9 +546,11 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
       vi.spyOn(trace, 'setGlobalTracerProvider'),
       vi.spyOn(context, 'setGlobalContextManager'),
       vi.spyOn(propagation, 'setGlobalPropagator'),
+      vi.spyOn(metrics, 'setGlobalMeterProvider'),
     ];
-    const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    const { provider: ours, metrics: ourMetrics } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple', metricReader: new TestReader() });
     track(ours);
+    providers.push(ourMetrics);
     for (const setter of setters) {
       expect(setter).not.toHaveBeenCalled();
       setter.mockRestore();
@@ -548,8 +562,9 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     expect(propagation.fields()).toEqual(fields);
     // A library's span reaches the global provider, never ours.
     const exporter = new InMemorySpanExporter();
-    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
+    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple', metricReader: new TestReader() });
     track(own.provider);
+    providers.push(own.metrics);
     setSpanSink(own.sink);
     trace.getTracer('some-library').startSpan('library span').end();
     expect(exporter.getFinishedSpans()).toEqual([]);

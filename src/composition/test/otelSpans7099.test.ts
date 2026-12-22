@@ -332,6 +332,8 @@ describe('#7099 planted markers reach no span and no metric', () => {
       expect(requestNames, expected).toContain(expected);
     }
     expect(metrics.find((m) => m.descriptor.name === 'hadron.job.pass.duration')!.dataPoints.map((p) => p.attributes['hadron.job'])).toEqual(['ot-secret-use']);
+    // The resource is exactly the two fixed keys: nothing from the environment rides along (Riana, SECURITY P3 at a520bcec).
+    expect(Object.keys(resourceMetrics.resource.attributes).sort()).toEqual(['service.name', 'service.version']);
     const metricsSeen = JSON.stringify({ resource: resourceMetrics.resource.attributes, metrics });
     for (const value of [...Object.values(MARK), INBOUND_TRACE_ID, 'b7099b7099b7099b', key, session.id]) {
       expect(metricsSeen.toLowerCase(), value).not.toContain(value.toLowerCase());

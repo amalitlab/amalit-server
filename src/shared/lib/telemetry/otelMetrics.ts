@@ -54,13 +54,22 @@ export const DB_OPS_BUCKETS = [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000] as c
 /** The four classes an outcome is reduced to for a label. */
 export type OutcomeClass = 'ok' | 'refused' | 'server_error' | 'client_closed';
 
+/** Node's system error codes a request or job meets (errno names); a typed refusal code never has this shape. */
+const ERRNO_CODES = new Set(['ECONNRESET', 'ECONNREFUSED', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRINUSE', 'EMFILE', 'ENOMEM', 'ENOSPC', 'EACCES', 'EPERM', 'ENOENT']);
+
 /**
- * The class of a line's outcome:
+ * The class of a request line's outcome:
  * - `ok`;
  * - `client_closed`: the client left before the answer was complete;
- * - `server_error`: the server failed (an HTTP status of 500 or more, an outcome `HTTP_5xx`, `INTERNAL_SERVER_ERROR`,
- *   `ERROR` or `error` (an error with no stable code), or a database error code such as `P2002`);
- * - `refused`: any other outcome: the server answered with a refusal it chose (`FORBIDDEN`, `BAD_USER_INPUT`, `HTTP_404`).
+ * - `server_error`: the server failed: an HTTP status of 500 or more, an outcome `HTTP_5xx`, an error with no stable
+ *   code (`INTERNAL_SERVER_ERROR`, `INTERNAL_ERROR`, `ERROR`, `error`, an MCP tool error with no code `TOOL_ERROR`), a
+ *   database error code such as `P2002`, or a network or system error code (`ECONNRESET`, `UND_ERR_SOCKET`);
+ * - `refused`: any other outcome. Those are the stable codes of typed errors (`formatError`, a tool's own code, a
+ *   JSON-RPC refusal such as `INVALID_PARAMS`), which the server chose (`FORBIDDEN`, `BAD_USER_INPUT`, `HTTP_404`). They are
+ *   not listed one by one: a list would drift from the codes the modules add. An untyped failure never reaches this
+ *   branch, because the paths above give it one of the server_error codes.
+ *
+ * A job has no refusal: see {@link jobOutcomeClass}.
  */
 export function outcomeClass(outcome: unknown, status?: unknown): OutcomeClass {
   if (outcome === 'ok') return typeof status === 'number' && status >= 500 ? 'server_error' : 'ok';
@@ -68,8 +77,14 @@ export function outcomeClass(outcome: unknown, status?: unknown): OutcomeClass {
   if (typeof status === 'number' && status >= 500) return 'server_error';
   if (typeof outcome !== 'string') return 'server_error';
   if (/^HTTP_5[0-9]{2}$/.test(outcome) || /^P[0-9]{4}$/.test(outcome)) return 'server_error';
-  if (outcome === 'INTERNAL_SERVER_ERROR' || outcome === 'ERROR' || outcome === 'error') return 'server_error';
+  if (['INTERNAL_SERVER_ERROR', 'INTERNAL_ERROR', 'ERROR', 'error', 'TOOL_ERROR'].includes(outcome)) return 'server_error';
+  if (ERRNO_CODES.has(outcome) || /^UND_ERR(_[A-Z]+)+$/.test(outcome)) return 'server_error';
   return 'refused';
+}
+
+/** The class of a job pass's or step's outcome: `ok`, else `server_error`. Nobody asks a job, so nothing it ends with is a refusal. */
+export function jobOutcomeClass(outcome: unknown): 'ok' | 'server_error' {
+  return outcome === 'ok' ? 'ok' : 'server_error';
 }
 
 /** A field as a label value: a non-empty string, else `unresolved`. */
@@ -79,9 +94,12 @@ const finite = (value: unknown): number | null => (typeof value === 'number' && 
 /** Wraps the metric exporter so a failed export leaves one rate-limited warning, as the span exporter does (#7490). */
 export class FailureReportingMetricExporter implements PushMetricExporter {
   private readonly warning: ExportFailureWarning;
+  /** The inner exporter's, when it has one; absent otherwise, so the SDK's default aggregation applies. */
+  readonly selectAggregation?: PushMetricExporter['selectAggregation'];
 
   constructor(private readonly inner: PushMetricExporter, now: () => number = Date.now) {
     this.warning = new ExportFailureWarning('a metric export failed; those metrics are lost', 'metrics', now);
+    if (inner.selectAggregation) this.selectAggregation = inner.selectAggregation.bind(inner);
   }
 
   export(metrics: ResourceMetrics, resultCallback: Parameters<PushMetricExporter['export']>[1]): void {
@@ -132,6 +150,8 @@ export interface MetricsOptions {
   reader?: MetricReader;
   /** The collection interval; {@link METRIC_EXPORT_INTERVAL_MS} when omitted. */
   intervalMs?: number;
+  /** The most attribute sets per instrument; {@link METRIC_CARDINALITY_LIMIT} when omitted (tests set a small one). */
+  cardinalityLimit?: number;
 }
 
 /** The process's numbers, observed once per collection. Own baselines, so the `process.minute` line is not touched. */
@@ -182,7 +202,7 @@ export function createMetrics(options: MetricsOptions): Metrics {
   const provider = new MeterProvider({
     resource: options.resource,
     readers: [reader],
-    views: [{ instrumentName: '*', aggregationCardinalityLimit: METRIC_CARDINALITY_LIMIT }],
+    views: [{ instrumentName: '*', aggregationCardinalityLimit: options.cardinalityLimit ?? METRIC_CARDINALITY_LIMIT }],
   });
   const meter = provider.getMeter(METER_NAME);
   const durationAdvice = { advice: { explicitBucketBoundaries: [...DURATION_BUCKETS_MS] } };
@@ -204,11 +224,11 @@ export function createMetrics(options: MetricsOptions): Metrics {
     jobPass(fields) {
       const job = label(fields.job);
       const ms = finite(fields.duration_ms);
-      if (ms !== null) passDuration.record(ms, { 'hadron.job': job, 'hadron.outcome_class': outcomeClass(fields.outcome) });
+      if (ms !== null) passDuration.record(ms, { 'hadron.job': job, 'hadron.outcome_class': jobOutcomeClass(fields.outcome) });
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
       for (const step of steps) {
         const stepMs = finite(step?.duration_ms);
-        if (stepMs !== null) stepDuration.record(stepMs, { 'hadron.job': job, 'hadron.step': label(step.step), 'hadron.outcome_class': outcomeClass(step.outcome) });
+        if (stepMs !== null) stepDuration.record(stepMs, { 'hadron.job': job, 'hadron.step': label(step.step), 'hadron.outcome_class': jobOutcomeClass(step.outcome) });
       }
     },
   };
