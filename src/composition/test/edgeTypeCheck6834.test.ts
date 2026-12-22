@@ -4,6 +4,7 @@
  * type is carried by `extractParentNodeGraph` and the JSON export (item 3).
  */
 import { readFileSync } from 'node:fs';
+import pg from 'pg';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -18,6 +19,7 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const M = resolvers.Mutation as any;
 let userId: string, orgId: string, memoryId: string, a: any, b: any, c: any;
+const cNode = { get id() { return c.id as string; } };
 const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
 const file = (rel: string) => readFileSync(new URL(`../../../prisma/${rel}`, import.meta.url), 'utf8');
 
@@ -72,6 +74,52 @@ describe('#6834 item 1: the database refuses a blank type', () => {
     expect(statements).toContain('ALTER TABLE "pending_edges" VALIDATE CONSTRAINT "chk_pending_edges_type_not_blank";');
     expect(statements).not.toMatch(/\b(UPDATE|DELETE)\b/);
     expect(file('post-push.sql')).toContain('\\ir edge-type-invariants.sql');
+  });
+});
+
+describe('#6834 the migrations run (BLIND P2 at e6d00d09)', () => {
+  const sql = (rel: string) => file(`migrations/${rel}/migration.sql`);
+  /** A raw connection in a transaction that is always rolled back (DDL is transactional), without the two CHECKs; the simple protocol takes a whole file. */
+  const inRolledBack = async (body: (c: pg.Client) => Promise<void>) => {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('ALTER TABLE edges DROP CONSTRAINT chk_edges_type_not_blank; ALTER TABLE pending_edges DROP CONSTRAINT chk_pending_edges_type_not_blank');
+      await body(c);
+    } finally {
+      await c.query('ROLLBACK').catch(() => undefined);
+      await c.end();
+    }
+  };
+  const validated = async (c: pg.Client, name: string) =>
+    (await c.query('SELECT convalidated FROM pg_constraint WHERE conname = $1', [name])).rows[0]?.convalidated;
+  const insertEdge = (c: pg.Client, loc: string, type: string, target: string) =>
+    c.query('INSERT INTO edges (id, memory_id, source_id, target_id, loc, type) VALUES ($1, $2, $3, $4, $5, $6)', [generateId(), memoryId, a.id, target, loc, type]);
+
+  it('the first adds both CHECKs NOT VALID: an existing blank row stays, a new one is refused; the second then refuses with HDPRF while it exists', async () => {
+    await inRolledBack(async (c) => {
+      await insertEdge(c, 'a:blank:b', '\t', b.id);
+      await c.query(sql('20261222120000_edge_type_not_blank'));
+      expect(await validated(c, 'chk_edges_type_not_blank')).toBe(false);
+      expect(await validated(c, 'chk_pending_edges_type_not_blank')).toBe(false);
+      await c.query('SAVEPOINT s');
+      await expect(insertEdge(c, 'a:blank:c', ' ', cNode.id)).rejects.toThrow(/chk_edges_type_not_blank/);
+      await c.query('ROLLBACK TO SAVEPOINT s');
+      await expect(c.query(sql('20261222120100_edge_type_not_blank_validate'))).rejects.toMatchObject({
+        code: 'HDPRF', message: expect.stringContaining('1 edges and 0 pending_edges rows have a blank type'),
+      });
+    });
+  });
+
+  it('with no blank row the second validates both CHECKs, and a second run of the first changes nothing', async () => {
+    await inRolledBack(async (c) => {
+      await c.query(sql('20261222120000_edge_type_not_blank'));
+      await c.query(sql('20261222120000_edge_type_not_blank'));
+      await c.query(sql('20261222120100_edge_type_not_blank_validate'));
+      expect(await validated(c, 'chk_edges_type_not_blank')).toBe(true);
+      expect(await validated(c, 'chk_pending_edges_type_not_blank')).toBe(true);
+    });
   });
 });
 
