@@ -32,6 +32,8 @@ import { provideAuthNeeds } from '../hooks.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 import { WORKER_CREDENTIAL_SURFACE } from '../workerCredentialSurface.js';
 import { admitAppManagement } from '../../modules/platform/api/graphql/schema/resolvers.instruction.js';
+import { managedApps } from '../../modules/platform/lib/secrets/access.js';
+import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -314,6 +316,27 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     expect((await db.appAutomationTeamSnapshotGrant.findUniqueOrThrow({ where: { id: team.snapshotId } })).revokedAt).not.toBeNull();
   }, 60_000);
 
+  it('MCP: the snapshot grant reads on another owner\'s App answer as for a missing grant or App (blind delta N1)', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    // hadron_get_automation_team_snapshot_grant is person-only (requirePersonAsThemselves); the list is a manager read
+    // behind the instructed admission. Neither is a participant read.
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const init = await fetch(baseUrl + '/mcp', {
+        method: 'POST',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${cred}` },
+      });
+      await init.text();
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+      return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
+    };
+    const GET = 'hadron_get_automation_team_snapshot_grant', LIST = 'hadron_list_automation_team_snapshot_grants';
+    expect(await tool(GET, { id: away.snapshotId })).toEqual(await tool(GET, { id: generateId() }));
+    expect(await tool(LIST, { app: away.appId, instruction: INSTRUCTION })).toEqual(await tool(LIST, { app: generateId(), instruction: INSTRUCTION }));
+    // On its own App the credential lists the grant, as before.
+    expect(await tool(LIST, { app: team.appId, instruction: INSTRUCTION })).toContain(team.snapshotId);
+  }, 60_000);
+
   it('MCP: hadron_list_secrets and hadron_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
     delete process.env.MCP_SERVING_MODE;
     const tool = async (name: string, args: Record<string, unknown>) => {
@@ -333,6 +356,53 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     expect(await tool('hadron_get_secret', { ref: team.secretId })).toContain(team.secretId);
   }, 60_000);
 
+  it('run reads of a person\'s App (security F4): the credential answers as for an unknown run or App; the holder\'s key reads the run', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    // Two Apps a person owns, the fixture's other Apps being an organization's: Leo's own, and Pia's with Leo an
+    // owner-role member. Leo manages both as himself; neither is an App of his credential's App's owner ("home").
+    const pia = await personalApp(db, `pia7970-${s}`);
+    await db.appMember.create({ data: { appId: pia.app.id, userId: holder, role: 'owner' } });
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo7970-${s}:app`, ownerUserId: holder } });
+    const runOf = (appId: string, ownerUserId: string) => db.appRun.create({
+      data: { id: generateId(), ownerUserId, appId, agentId: pia.agent.id, triggerKind: 'MANUAL', entryNodeUrn: pia.entryUrn, status: 'COMPLETED', data: { held: `run-of-${appId}` } },
+    });
+    const graphql = async (token: string, query: string, variables: Record<string, unknown>) => {
+      const r = await http('/graphql', token, { query, variables });
+      return r?.errors?.length ? answer(r) : `OK ${JSON.stringify(r?.data)}`;
+    };
+    const mcp = async (token: string, ref: string) => {
+      const init = await fetch(baseUrl + '/mcp', {
+        method: 'POST',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+      });
+      await init.text();
+      const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+      return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
+    };
+    const RUN = 'query($r:ID!){appRun(ref:$r){id data}}';
+    const LATEST = 'query($a:String!){latestAppRun(appRef:$a){id data}}';
+    for (const [appId, owner] of [[leos.id, holder], [pia.app.id, pia.user.id]] as const) {
+      const run = await runOf(appId, owner);
+      const none = generateId();
+      expect(await graphql(cred, RUN, { r: run.id }), `appRun on ${appId}`).toBe(await graphql(cred, RUN, { r: none }));
+      expect(await graphql(cred, LATEST, { a: appId }), `latestAppRun on ${appId}`).toBe(await graphql(cred, LATEST, { a: none }));
+      expect(await mcp(cred, run.id), `hadron_get_run on ${appId}`).toBe(await mcp(cred, none));
+      // Leo's own key reads the run and its content: the refusal is the bound's, not a missing right.
+      expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${appId}`);
+      expect(await graphql(key, LATEST, { a: appId })).toContain(`run-of-${appId}`);
+      expect(await mcp(key, run.id)).toContain(run.id);
+    }
+  }, 60_000);
+
+  it('managedApps asks the bound (security F5): the credential manages its own App\'s owner\'s Apps only, its holder all of them', async () => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId }, select: { id: true, workerId: true } });
+    const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: credential.id, sessionId, workerId: credential.workerId } } as unknown as Context;
+    const ids = (apps: Array<{ id: string }>) => apps.map((a) => a.id).sort();
+    expect(ids(await managedApps(ctx, [team.appId, away.appId]))).toEqual([team.appId]);
+    expect(ids(await managedApps({ ...ctx, workerCredential: undefined } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
+  }, 60_000);
+
   it('admitAppManagement asks the bound itself: a credential with no worker session behind it is refused on another owner\'s App', async () => {
     // With no session the admission takes the person path, where the holder's manager right alone would admit; only the
     // bound refuses (the session-App check of `requireInstructedAct` is not on this path).
@@ -347,7 +417,10 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
 
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
     const pinned = [...WORKERS, ...MEMBERS, ...KEYS_AND_GRANTS, ...SETTINGS, ...HOST_AND_TEAM, ...TEAM_SETTINGS, ...LEAVE].map((x) => x.name);
-    const pinnedTools = ['hadron_revoke_automation_team_snapshot_grant', 'hadron_list_secrets', 'hadron_get_secret'];
+    const pinnedTools = [
+      'hadron_revoke_automation_team_snapshot_grant', 'hadron_list_secrets', 'hadron_get_secret',
+      'hadron_get_automation_team_snapshot_grant', 'hadron_list_automation_team_snapshot_grants',
+    ];
     const words = (text: string) => text.trim().split(/\s+/);
     // Judged per task, node, comment, question, register entry, asset, session or chat message, not by managing the App.
     const notManagement = words(`
@@ -372,6 +445,8 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const sorted = (names: string[]) => [...names].sort();
     expect(sorted(Object.keys(WORKER_CREDENTIAL_SURFACE.mutation))).toEqual(sorted([...pinned, ...notManagement]));
     // Every tool left is a read or write of nodes, objects, comments, questions, runs, tasks or the caller's own session.
-    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps', 'hadron_get_automation_team_snapshot_grant', 'hadron_list_automation_team_snapshot_grants']);
+    // A screen by name only: an App-management tool whose name matches none of these words passes it unnoticed, so a new
+    // tool on the surface is sorted by reading its gate, not by this line.
+    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps']);
   });
 });
