@@ -729,3 +729,85 @@ describe('#8025 bypass probes: quoting, case and ordering', () => {
     expect(safeDiagnostic(input)).not.toContain(secret);
   });
 });
+
+describe('#8025 the cost of a long line is linear in its length', () => {
+  // The input is a tool's whole output (up to a 128 MB buffer) and the bound is applied after redaction, so a rule that rescans
+  // a long run from every position costs the square of its length: 200k characters of `a-` took half a minute. Each shape below
+  // was quadratic; the bound is generous (linear is a few milliseconds) so a slow host does not flake it.
+  const N = 200_000;
+  const shapes: Array<[string, string]> = [
+    ['name pairs with a hyphen', 'a-'.repeat(N / 2)],
+    ['name pairs with an underscore', 'x_'.repeat(N / 2)],
+    ['a run of hyphens', '-'.repeat(N)],
+    ['a run of underscores', '_'.repeat(N)],
+    ['pass- repeated', 'pass-'.repeat(N / 5)],
+    ['scheme-like pairs with a plus', 'a+'.repeat(N / 2)],
+    ['scheme-like pairs with a dot', 'a.'.repeat(N / 2)],
+    ['scheme:// repeated and no at sign', 'x://'.repeat(N / 4)],
+    ['flag-like words', '-p '.repeat(N / 3)],
+  ];
+  it.each(shapes)('%s', (_name, text) => {
+    const started = Date.now();
+    safeDiagnostic(text);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+  it('still redacts a credential on a long line (the end of it, with the tail kept)', () => {
+    const out = safeDiagnostic(`${'a-'.repeat(50_000)} password=SYNTHLONG1`, { tail: true });
+    expect(out).not.toContain('SYNTHLONG1');
+    expect(out).toContain('password=[REDACTED]');
+  });
+  it('still redacts the userinfo of a URL before a long run and keeps the host', () => {
+    const out = safeDiagnostic(`https://u:SYNTHLONG2@host/x ${'a+'.repeat(20_000)}`);
+    expect(out).not.toContain('SYNTHLONG2');
+    expect(out).toContain('https://[REDACTED]@host/x');
+  });
+});
+
+describe('#8025 the forms the security read found', () => {
+  // Kills: FLAG_VALUE without its unterminated branch (a quote that never closes hid everything after the first space).
+  it.each([
+    ['--password "two SYNTHUQ1 words never closed', 'SYNTHUQ1'],
+    ['curl -u "admin:SYNTHUQ2 never closed', 'SYNTHUQ2'],
+    ["cmd --token 'SYNTHUQ3 and more", 'SYNTHUQ3'],
+    ['mysql -p "SYNTHUQ4 and more', 'SYNTHUQ4'],
+    ['curl --user "a b:SYNTHUQ5 and more', 'SYNTHUQ5'],
+  ])('redacts a flag value whose quote never closes in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toMatch(/more|never closed|words/);
+  });
+  it('still stops a closed quote at its closing quote', () => {
+    expect(safeDiagnostic('--password "a b" --verbose')).toBe('--password [REDACTED] --verbose');
+  });
+  // Kills: the private key rule moved after the name and flag rules (the key then keeps its body past the first word).
+  it.each([
+    ['password=-----BEGIN PRIVATE KEY-----\nSYNTHKEY1 body\n-----END PRIVATE KEY----- tail', 'SYNTHKEY1'],
+    ['--password -----BEGIN RSA PRIVATE KEY-----\nSYNTHKEY2 body\n-----END RSA PRIVATE KEY-----', 'SYNTHKEY2'],
+    ['token: "-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHKEY3 body\n-----END OPENSSH PRIVATE KEY-----"', 'SYNTHKEY3'],
+    ['-u -----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHKEY4 body\n-----END PGP PRIVATE KEY BLOCK-----', 'SYNTHKEY4'],
+    ['api_key=\'-----BEGIN PRIVATE KEY-----\nSYNTHKEY5 body', 'SYNTHKEY5'],
+  ])('redacts a private key given as the value of a name or flag in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain('body');
+  });
+  // Kills: no --pass/--pwd flag rule; the whole-flag boundary removed.
+  it.each([
+    ['--pass SYNTHPF1', 'SYNTHPF1'],
+    ['--db-pwd SYNTHPF2', 'SYNTHPF2'],
+    ['--PASS "a SYNTHPF3 b"', 'SYNTHPF3'],
+    ['--admin-db-pass SYNTHPF4 next', 'SYNTHPF4'],
+  ])('redacts the value of the flag in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('does not mistake --bypass, --compass or --parents for a pass flag', () => {
+    for (const text of ['--bypass dir', '--compass north', 'mkdir --parents x', '--pass-through value']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  // The signed-URL list names x-amz-security-token no more: the `token` name rule covers it, in a query string or not.
+  it('redacts an X-Amz-Security-Token value through the name rule', () => {
+    expect(safeDiagnostic('https://s3.example.test/x?x-amz-security-token=SYNTHTOK1&a=1')).not.toContain('SYNTHTOK1');
+    expect(safeDiagnostic('header x-amz-security-token: SYNTHTOK2')).not.toContain('SYNTHTOK2');
+  });
+});

@@ -22,17 +22,17 @@ const TOKENS = new RegExp(`${AFTER}(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z
  * `accessToken`, `secretKey`, `aws_secret_access_key`, `NPM_TOKEN`, `token_value`).
  */
 const SECRET_WORD = '(?:password|passwd|passphrase|token|secret|api[_-]?key|private[_-]?key|access[_-]?key|credential)';
-const SECRET_NAME = `[A-Za-z0-9_-]*${SECRET_WORD}[A-Za-z0-9_-]*`;
+const SECRET_NAME = `(?<![A-Za-z0-9_-])[A-Za-z0-9_-]*${SECRET_WORD}[A-Za-z0-9_-]*`;
 /**
  * What a value may be: a quoted string (with spaces and escaped quotes, or unterminated to the end of the line) or one bare word.
  * A backslash takes the next character with it, so `"a\"b c"` is one value.
  */
 const QUOTED = String.raw`"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'`;
 const VALUE = `(?:${QUOTED}|["'][^\\n]*|[^\\s&'"<>,}]+)`;
-/** A flag's value: a quoted string (so a quote does not hide the words after its first space) or one word. */
-const FLAG_VALUE = `(?:${QUOTED}|\\S+)`;
+/** A flag's value: a quoted string, or one that never closes (to the end of the line), so a quote does not hide the words after its first space; or one word. */
+const FLAG_VALUE = `(?:${QUOTED}|["'][^\\n]*|\\S+)`;
 /** Names that are the whole identifier, not a word inside one (`pass`, `pwd`, `_auth`; not `passed`, `bypass` or `cwd`). */
-const SHORT_NAME = '(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:pass|pwd|_auth)';
+const SHORT_NAME = '(?<![A-Za-z0-9_-])_*(?:[A-Za-z0-9]+[_-]+)*(?:pass|pwd|_auth)';
 
 /**
  * Keep actionable git/gh/pnpm diagnostics, scrub credential-bearing URL, header, key=value and token forms, and bound the output.
@@ -43,10 +43,22 @@ const SHORT_NAME = '(?<![A-Za-z0-9])(?:[A-Za-z0-9]+[_-])*(?:pass|pwd|_auth)';
  *
  * `tail: true` keeps the LAST characters instead of the first: a failed install or build says why at its end.
  */
+/** The userinfo of a URL in one whitespace-free word, up to the last `@` of the word. One scan per word, so a long run cannot cost more than its length. */
+function redactUserinfo(word) {
+  const scheme = /(?<![A-Za-z0-9+.-])[a-z][a-z0-9+.-]*:\/\//i.exec(word);
+  if (!scheme) return word;
+  const after = scheme.index + scheme[0].length;
+  const at = word.lastIndexOf('@');
+  if (at < after) return word;
+  return `${word.slice(0, after)}[REDACTED]@${word.slice(at + 1)}`;
+}
+
 export function safeDiagnostic(value, { tail = false } = {}) {
   const text = String(value ?? '')
     .replace(ANSI, '')
     .replace(CONTROL, '')
+    // A private key's body (PEM, OpenSSH, PGP), to its end line or to the end of the text. It runs FIRST: a key given as the value of a name or a flag (`password=-----BEGIN ...`) would otherwise keep its body, because the name's rule reads one word.
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED]')
     // A header's whole value, whatever its scheme (`token`, `Basic`, `Bearer`, none), as a header, an assignment or a JSON key.
     // `\b` also matches after a hyphen, so `Proxy-Authorization:` and `Set-Cookie:` are these two rules.
     .replace(/\b(Authorization["']?\s*[:=])[^\n]*/gi, '$1 [REDACTED]')
@@ -59,19 +71,18 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     .replace(/\bBasic\s+(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}/g, 'Basic [REDACTED]')
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
-    .replace(/\b([a-z][a-z0-9+.-]*):\/\/\S*@/gi, '$1://[REDACTED]@')
+    .replace(/\S+/g, redactUserinfo)
     .replace(TOKENS, '[REDACTED]')
     // A flag and its value after a space or `=`: `--password X`, `--password "two words"`, `-u user:pass`, `--user=u:p`, `-p X`
     // (but `-p 2222`, a port, and `-p --other-flag` stay). A quoted value is read to its closing quote, so quoting does not hide its tail.
-    .replace(new RegExp(`(--?[A-Za-z0-9-]*${SECRET_WORD}[A-Za-z0-9-]*\\s+)${FLAG_VALUE}`, 'gi'), '$1[REDACTED]')
+    .replace(new RegExp(`((?<![A-Za-z0-9-])--?[A-Za-z0-9-]*${SECRET_WORD}[A-Za-z0-9-]*\\s+)${FLAG_VALUE}`, 'gi'), '$1[REDACTED]')
+    .replace(new RegExp(`((?<![A-Za-z0-9-])--(?:[A-Za-z0-9]+-)*(?:pass|pwd)\\s+)${FLAG_VALUE}`, 'gi'), '$1[REDACTED]')
     .replace(new RegExp(`(^|\\s)(-u\\s+|--user(?:\\s+|=)|--proxy-user(?:\\s+|=))${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]')
     .replace(new RegExp(`(^|\\s)(-p\\s+)(?!\\d+(?:\\s|$))(?!-)${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]')
-    .replace(new RegExp(`\\b(["']?${SECRET_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
+    .replace(new RegExp(`(["']?${SECRET_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
     .replace(new RegExp(`(["']?${SHORT_NAME}["']?\\s*[=:]\\s*)${VALUE}`, 'gi'), '$1[REDACTED]')
     // A signed URL's parameter, in a query string or not (`X-Amz-Credential` is a name with the word `credential`, the key=value rule above).
-    .replace(/((?<![A-Za-z0-9])(?:sig|signature|x-amz-signature|x-amz-security-token)=)[^\s&]+/gi, '$1[REDACTED]')
-    // A private key's body (PEM, OpenSSH, PGP), to its end line or to the end of the text.
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----|$)/g, '[REDACTED]')
+    .replace(/((?<![A-Za-z0-9])(?:sig|signature|x-amz-signature)=)[^\s&]+/gi, '$1[REDACTED]')
     .trim();
   return tail ? text.slice(-DIAGNOSTIC_LIMIT).trim() : text.slice(0, DIAGNOSTIC_LIMIT).trim();
 }
