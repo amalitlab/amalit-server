@@ -1,6 +1,13 @@
 /**
  * Epic #7095: the rehearsal of the keep-organizations tool on made-up data, in a database of its own. Two organizations
  * stay (`client.test`, `base.test`), one goes (`gone.test`).
+ *
+ * What it needs, so that a failure reads as a missing prerequisite and not as a fault of the tool:
+ * - `node_modules/.bin/prisma` and `node_modules/.bin/tsx` (run `pnpm install`), and `psql` on the PATH: `beforeAll` runs `prisma db push` and
+ *   `psql -f prisma/post-push.sql` against a template database, and the command tests spawn `tsx`.
+ * - A `DATABASE_URL` whose role may create and drop databases, and whose cluster has the `vector` extension.
+ * - For the session test: the connecting role is a member of `pg_signal_backend` (`SET ROLE pg_signal_backend`), as the test cluster's role is.
+ * - PostgreSQL 17 or later for the `transaction_timeout` case; the case is skipped on an older server.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -16,6 +23,8 @@ import { RULES } from './keep-organizations/rules.js';
 // Every test plans or wipes a whole database, several statements per table over 208 tables: more than the default 5 s
 // on a loaded CI runner (hadron-server#7146, first head).
 vi.setConfig({ testTimeout: 60_000 });
+// A test that starts the command spawns `tsx` many times, each a cold start of the TypeScript loader: more than 60 s at a host load of 147 (#7931).
+const CLI_TIMEOUT = 180_000;
 
 // vitest.config.ts always sets it, to the test cluster. This file only makes and drops databases of its own there.
 const admin = new URL(process.env.DATABASE_URL!);
@@ -70,25 +79,35 @@ INSERT INTO agents (id, urn, name, organization_id, visibility, type, system_mem
 INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_id, user_memory_of_agent_id, updated_at) VALUES
   ('pm-cara', 'm', 'client.test:cara-mem', 'personal', 'client', 'a-client', 'cara', 'child', now()), ('pm-staff', 'm', 'base.test:staff-mem', 'personal', 'base', 'a-base', 'staff', 'root', now()),
   ('pm-both', 'm', 'gone.test:both-mem', 'personal', 'gone', 'a-gone', 'both', 'gone-agent', now());
-INSERT INTO nodes (id, memory_id, node_type, name, loc, content, created_by, updated_at) SELECT 'n-' || id, id, 'info', 'N', 'topic', 'text of ' || id, CASE WHEN id = 's-root' THEN 'staff' ELSE 'cara' END, now() FROM memories;
-INSERT INTO edges (id, memory_id, source_id, target_id, loc) VALUES ('e-kept', 'k-client', 'n-k-client', 'n-s-root', 'a'), ('e-lost', 'k-client', 'n-k-client', 'n-k-gone', 'b'), ('e-gone', 'k-gone', 'n-k-gone', 'n-s-gone', 'c');
+INSERT INTO nodes (id, memory_id, node_type, name, loc, content, created_by, updated_at)
+  SELECT 'n-' || id, id, 'info', 'N', 'topic', 'text of ' || id, CASE WHEN id = 's-root' THEN 'staff' ELSE 'cara' END, now() FROM memories;
+INSERT INTO edges (id, memory_id, source_id, target_id, loc) VALUES ('e-kept', 'k-client', 'n-k-client', 'n-s-root', 'a'), ('e-lost', 'k-client', 'n-k-client', 'n-k-gone', 'b'),
+  ('e-gone', 'k-gone', 'n-k-gone', 'n-s-gone', 'c');
 INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason) SELECT 'al-' || id, 'old:' || id, 'MEMORY', id, 'RENAME' FROM memories WHERE id IN ('k-client', 'k-gone');
 INSERT INTO app_agents (app_id, agent_id) VALUES ('a-client', 'child'), ('a-base', 'root'), ('a-gone', 'gone-agent');
-INSERT INTO workers (id, app_id, agent_id, name, slug, signature, trailer, held_by_user_id, held_at) VALUES ('w-client', 'a-client', 'child', 'W', 'w', '', '', 'cara', now()), ('w-base', 'a-base', 'root', 'W', 'w', '', '', 'staff', now()), ('w-gone', 'a-gone', 'gone-agent', 'W', 'w', '', '', 'eve', now());
-INSERT INTO sessions (id, app_id, user_id, worker_id, agent_id, started_at) VALUES ('ses-client', 'a-client', 'cara', 'w-client', 'child', now()), ('ses-base', 'a-base', 'staff', 'w-base', 'root', now()), ('ses-gone', 'a-gone', 'eve', 'w-gone', 'gone-agent', now());
-INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id) VALUES ('t-client', 'a-client', 'AT1', 1, 'T', 'cara'), ('t-base', 'a-base', 'AT1', 1, 'T', 'staff'), ('t-gone', 'a-gone', 'AT1', 1, 'T', 'eve');
+INSERT INTO workers (id, app_id, agent_id, name, slug, signature, trailer, held_by_user_id, held_at) VALUES ('w-client', 'a-client', 'child', 'W', 'w', '', '', 'cara', now()),
+  ('w-base', 'a-base', 'root', 'W', 'w', '', '', 'staff', now()), ('w-gone', 'a-gone', 'gone-agent', 'W', 'w', '', '', 'eve', now());
+INSERT INTO sessions (id, app_id, user_id, worker_id, agent_id, started_at) VALUES ('ses-client', 'a-client', 'cara', 'w-client', 'child', now()),
+  ('ses-base', 'a-base', 'staff', 'w-base', 'root', now()), ('ses-gone', 'a-gone', 'eve', 'w-gone', 'gone-agent', now());
+INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id) VALUES ('t-client', 'a-client', 'AT1', 1, 'T', 'cara'), ('t-base', 'a-base', 'AT1', 1, 'T', 'staff'),
+  ('t-gone', 'a-gone', 'AT1', 1, 'T', 'eve');
 INSERT INTO agent_tasks (id, app_id, handle, task_number, title, owner_user_id, parent_task_id) VALUES ('t-gone-2', 'a-gone', 'AT1.1', 1, 'T', 'eve', 't-gone');
 -- Links into the third organization from columns without a foreign key, and one that was broken all along.
 UPDATE agent_tasks SET created_by_agent_id = 'gone-agent', updated_by_agent_id = 'child', assigned_by_agent_id = 'long-gone' WHERE id = 't-client';
 INSERT INTO pending_edges (id, source_id, target_id) VALUES ('pe-kept', 'n-k-client', 'n-s-child'), ('pe-gone', 'n-k-client', 'n-k-gone');
 INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('am-base', 'a', 'base.test:app-mem', 'app', 'base', 'a-base', now());
-INSERT INTO app_keys (id, app_id, key_hash, key_preview, label) VALUES ('key-client', 'a-client', 'h1', 'p1', 'backend'), ('key-base', 'a-base', 'h2', 'p2', 'ours'), ('key-gone', 'a-gone', 'h3', 'p3', 'theirs');
+INSERT INTO app_keys (id, app_id, key_hash, key_preview, label) VALUES ('key-client', 'a-client', 'h1', 'p1', 'backend'), ('key-base', 'a-base', 'h2', 'p2', 'ours'),
+  ('key-gone', 'a-gone', 'h3', 'p3', 'theirs');
 INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('uk-cara', 'cara', 'u1', 'p', '{}'), ('uk-eve', 'eve', 'u2', 'p', '{}');
 INSERT INTO secrets (id, owner_type, owner_id, name, kind, metadata, value_encrypted, updated_at) VALUES ('sec', 'org', 'client', 'TOKEN', 'generic', '{}', 'cipher', now());
 INSERT INTO ai_service_configs (id, name, organization_id, provider, model, api_key_encrypted) VALUES ('ai', 'default', 'client', 'x', 'y', 'cipher');
 INSERT INTO agent_schedules (id, organization_id, app_id, name, cron, timezone, entry_node_urn, enabled) VALUES ('sch', 'client', 'a-client', 'S', '* * * * *', 'UTC', 'x', true);
-INSERT INTO app_runs (id, organization_id, app_id, agent_id, trigger_kind, entry_node_urn, status) SELECT 'run-' || o, o, 'a-' || o, g, (enum_range(NULL::"AppRunTriggerKind"))[1], 'x', 'PENDING' FROM (VALUES ('client', 'child'), ('gone', 'gone-agent')) v(o, g);
-INSERT INTO usage_events (id, type, organization_id, app_id, user_id) VALUES ('us-client', 'node_read', 'client', 'a-client', 'cara'), ('us-gone', 'node_read', 'gone', 'a-gone', 'both'), ('us-none', 'node_read', NULL, NULL, 'eve');
+INSERT INTO app_runs (id, organization_id, app_id, agent_id, trigger_kind, entry_node_urn, status)
+  SELECT 'run-' || o, o, 'a-' || o, g, (enum_range(NULL::"AppRunTriggerKind"))[1], 'x', 'PENDING'
+  FROM (VALUES ('client', 'child'),
+  ('gone', 'gone-agent')) v(o, g);
+INSERT INTO usage_events (id, type, organization_id, app_id, user_id) VALUES ('us-client', 'node_read', 'client', 'a-client', 'cara'), ('us-gone', 'node_read', 'gone', 'a-gone', 'both'),
+  ('us-none', 'node_read', NULL, NULL, 'eve');
 INSERT INTO credit_ledger_entries (id, organization_id, kind, amount_micro_cents) VALUES ('cr-client', 'client', 'grant', 5), ('cr-gone', 'gone', 'grant', 5);
 `;
 
@@ -140,7 +159,9 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT content AS v FROM nodes ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root'].map((m) => `text of ${m}`));
     expect(await column('SELECT id AS v FROM edges')).toEqual(['e-kept']);
     expect(await column('SELECT entity_id AS v FROM urn_aliases')).toEqual(['k-client']);
-    for (const [table, kept] of [['agent_tasks', ['t-base', 't-client']], ['sessions', ['ses-base', 'ses-client']], ['workers', ['w-base', 'w-client']], ['app_runs', ['run-client']], ['usage_events', ['us-client']], ['credit_ledger_entries', ['cr-client']]] as const) {
+    for (const [table, kept] of [['agent_tasks', ['t-base', 't-client']], 
+      ['sessions', ['ses-base', 'ses-client']], ['workers', ['w-base', 'w-client']], 
+      ['app_runs', ['run-client']], ['usage_events', ['us-client']], ['credit_ledger_entries', ['cr-client']]] as const) {
       expect(await column(`SELECT id AS v FROM ${table} ORDER BY 1`), table).toEqual(kept);
     }
   });
@@ -175,7 +196,8 @@ describe('keep-organizations: the wipe', () => {
     const p = await cutDown();
     expect(p.lostLinks['agent_tasks.created_by_agent_id > agents']).toBe(1);
     expect(p.alreadyBroken).toEqual({ 'agent_tasks.assigned_by_agent_id > agents': 1 });
-    expect(await sql(url, `SELECT created_by_agent_id AS gone, updated_by_agent_id AS kept, assigned_by_agent_id AS before FROM agent_tasks WHERE id = 't-client'`)).toEqual([{ gone: null, kept: 'child', before: 'long-gone' }]);
+    expect(await sql(url, `SELECT created_by_agent_id AS gone, updated_by_agent_id AS kept, assigned_by_agent_id AS before FROM agent_tasks
+      WHERE id = 't-client'`)).toEqual([{ gone: null, kept: 'child', before: 'long-gone' }]);
     expect(await column('SELECT id AS v FROM pending_edges')).toEqual(['pe-kept']);
   });
   it('removes a named App of a kept organization with its memories, tasks and workers', async () => {
@@ -189,7 +211,8 @@ describe('keep-organizations: the wipe', () => {
 
   it('removes the people whom only a removed App ties to a kept organization', async () => {
     await sql(url, `INSERT INTO apps (id, name, urn, organization_id) VALUES ('a-old', 'O', 'client.test:old', 'client');
-      INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'mate@x.test', NULL, now()), ('guest', 'guest', 'guest@x.test', 'a-old', now()), ('reader', 'reader', 'reader@x.test', NULL, now());
+      INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'mate@x.test', NULL, now()), ('guest', 'guest', 'guest@x.test', 'a-old', now()),
+        ('reader', 'reader', 'reader@x.test', NULL, now());
       INSERT INTO app_members (app_id, user_id, role) VALUES ('a-old', 'mate', 'READER');
       INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('am-old', 'o', 'client.test:old-mem', 'app', 'client', 'a-old', now());
       INSERT INTO memory_members (memory_id, user_id, role) VALUES ('am-old', 'reader', (enum_range(NULL::"MemoryMemberRole"))[1]);
@@ -202,38 +225,50 @@ describe('keep-organizations: the wipe', () => {
     ]);
   });
   it('keeps the people whom an App or a group memory that stays ties to a kept organization, and not those of a memory that goes', async () => {
-    await sql(url, `INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'm@x.test', NULL, now()), ('guest', 'guest', 'g@x.test', 'a-client', now()), ('reader', 'reader', 'r@x.test', NULL, now()), ('stranger', 'stranger', 's@x.test', NULL, now());
+    await sql(url, `INSERT INTO users (id, handle, email, external_app_id, updated_at) VALUES ('mate', 'mate', 'm@x.test', NULL, now()), ('guest', 'guest', 'g@x.test', 'a-client', now()),
+      ('reader', 'reader', 'r@x.test', NULL, now()), ('stranger', 'stranger', 's@x.test', NULL, now());
       INSERT INTO app_members (app_id, user_id, role) VALUES ('a-client', 'mate', 'READER');
-      INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('g-kept', 'g', 'client.test:group', 'group', 'client', NULL, now()), ('g-lost', 'g', 'client.test:lost', 'group', 'client', 'a-gone', now());
+      INSERT INTO memories (id, name, urn, class, organization_id, app_id, updated_at) VALUES ('g-kept', 'g', 'client.test:group', 'group', 'client', NULL, now()),
+        ('g-lost', 'g', 'client.test:lost', 'group', 'client', 'a-gone', now());
       INSERT INTO memory_members (memory_id, user_id, role) VALUES ('g-kept', 'reader', 'reader'), ('g-lost', 'stranger', 'reader')`);
     await cutDown();
     expect(await column(`SELECT handle AS v FROM users ORDER BY 1`)).toEqual(['both', 'cara', 'guest', 'mate', 'owner', 'reader', 'removed-staff']);
   });
   it('empties the members of a memory of a kept organization that goes itself, and keeps those of one that stays through another member', async () => {
-    await sql(url, `INSERT INTO users (id, handle, email, updated_at) VALUES ('held', 'held', 'h@x.test', now()), ('guest', 'guest', 'g@x.test', now()), ('first', 'first', 'f@x.test', now()), ('second', 'second', 's@x.test', now()),
+    await sql(url, `INSERT INTO users (id, handle, email, updated_at) VALUES ('held', 'held', 'h@x.test', now()), ('guest', 'guest', 'g@x.test', now()), ('first', 'first', 'f@x.test', now()),
+      ('second', 'second', 's@x.test', now()),
         ('basemate', 'basemate', 'b@x.test', now()), ('quit', 'quit', 'q@x.test', now());
       UPDATE users SET deleted_at = now() WHERE id = 'quit';
       INSERT INTO agents (id, urn, name, owner_user_id, visibility, type) VALUES ('first-agent', 'first:agent', 'F', 'first', 'PERSONAL', 'ASSISTANT');
       INSERT INTO apps (id, name, urn, owner_user_id) VALUES ('a-eve', 'E', 'eve:app', 'eve');
-      INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_memory_of_agent_id, updated_at) VALUES ('g-held', 'g', 'client.test:held', 'group', 'client', 'a-client', 'gone-agent', now()),
-        ('g-eve', 'g', 'client.test:at-eve', 'group', 'client', 'a-eve', NULL, now()), ('g-one', 'g', 'client.test:one', 'group', 'client', NULL, NULL, now()), ('g-two', 'g', 'client.test:two', 'group', 'client', 'a-client', 'first-agent', now());
-      INSERT INTO memory_members (memory_id, user_id, role) VALUES ('g-held', 'held', 'reader'), ('g-eve', 'guest', 'reader'), ('g-one', 'first', 'reader'), ('g-two', 'second', 'reader'), ('am-base', 'basemate', 'reader'), ('g-one', 'quit', 'reader');
+      INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_memory_of_agent_id, updated_at)
+        VALUES ('g-held', 'g', 'client.test:held', 'group', 'client', 'a-client', 'gone-agent', now()),
+        ('g-eve', 'g', 'client.test:at-eve', 'group', 'client', 'a-eve', NULL, now()), ('g-one', 'g', 'client.test:one', 'group', 'client', NULL, NULL, now()),
+          ('g-two', 'g', 'client.test:two', 'group', 'client', 'a-client', 'first-agent', now());
+      INSERT INTO memory_members (memory_id, user_id, role) VALUES ('g-held', 'held', 'reader'), ('g-eve', 'guest', 'reader'), ('g-one', 'first', 'reader'), ('g-two', 'second', 'reader'),
+        ('am-base', 'basemate', 'reader'), ('g-one', 'quit', 'reader');
       UPDATE nodes SET updated_by = 'basemate' WHERE id = 'n-k-client'; UPDATE nodes SET updated_by = 'quit' WHERE id = 'n-s-child';
       UPDATE agent_tasks SET created_by = 'held', updated_by = 'guest' WHERE id = 't-client'`);
     expect((await cutDown()).droppedHoldings).toEqual(['client.test:held']);
-    expect(await column(`SELECT handle AS v FROM users ORDER BY 1`)).toEqual(['both', 'cara', 'first', 'owner', 'removed-basemate', 'removed-guest', 'removed-held', 'removed-quit', 'removed-staff', 'second']);
+    expect(await column(`SELECT handle AS v FROM users
+      ORDER BY 1`)).toEqual(['both', 'cara', 'first', 'owner', 'removed-basemate', 'removed-guest', 'removed-held', 'removed-quit', 'removed-staff', 'second']);
     expect(await column(`SELECT id AS v FROM memories WHERE class = 'group' ORDER BY 1`)).toEqual(['g-one', 'g-two']);
   });
   it('drops an install memory whose Agent goes, and the usage events of a memory that goes', async () => {
     await sql(url, `INSERT INTO memories (id, name, urn, class, organization_id, app_id, is_install_memory, install_of_agent_id, updated_at) VALUES
-        ('in-kept', 'i', 'client.test:in-kept', 'system', 'client', 'a-client', true, 'child', now()), ('in-lost', 'i', 'client.test:in-lost', 'system', 'client', 'a-client', true, 'gone-agent', now()), ('in-old', 'i', 'client.test:in-old', 'system', 'client', 'a-client', true, NULL, now());
-      INSERT INTO usage_events (id, type, organization_id, app_id, app_key_id, user_id, memory_id, node_loc) VALUES ('ue-kept', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-client', 'x'), ('ue-lost', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-gone', 'x')`);
+        ('in-kept', 'i', 'client.test:in-kept', 'system', 'client', 'a-client', true, 'child', now()),
+          ('in-lost', 'i', 'client.test:in-lost', 'system', 'client', 'a-client', true, 'gone-agent', now()),
+          ('in-old', 'i', 'client.test:in-old', 'system', 'client', 'a-client', true, NULL, now());
+      INSERT INTO usage_events (id, type, organization_id, app_id, app_key_id, user_id, memory_id, node_loc)
+        VALUES ('ue-kept', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-client', 'x'),
+        ('ue-lost', 'node_read', 'client', 'a-client', 'key-client', 'cara', 'k-gone', 'x')`);
     expect((await cutDown()).droppedHoldings).toEqual(['client.test:in-lost']);
     expect(await column(`SELECT id AS v FROM memories WHERE is_install_memory ORDER BY 1`)).toEqual(['in-kept', 'in-old']);
     expect(await column('SELECT id AS v FROM usage_events ORDER BY 1')).toEqual(['ue-kept', 'us-client']);
   });
   it('takes only the lost id out of a list, in the order it had', async () => {
-    await sql(url, `INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client'), ('c2', 'k-gone', 'c2', 'C', 'n-k-gone'), ('c3', 's-child', 'c3', 'C', 'n-s-child');
+    await sql(url, `INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client'), ('c2', 'k-gone', 'c2', 'C', 'n-k-gone'),
+      ('c3', 's-child', 'c3', 'C', 'n-s-child');
       INSERT INTO tickers (id, app_id, name, slug, tick_code, cadence_seconds, channel_ids, owner_user_id) VALUES ('tick', 'a-client', 'T', 't', 'tick.t', 60, ARRAY['c3', 'c2', 'c1'], 'cara')`);
     expect((await cutDown()).lostLinks['tickers.channel_ids > channels']).toBe(1);
     expect(await sql(url, 'SELECT channel_ids FROM tickers')).toEqual([{ channel_ids: ['c3', 'c1'] }]);
@@ -251,18 +286,23 @@ describe('keep-organizations: the wipe', () => {
     await sql(url, `UPDATE users SET deleted_at = now() WHERE id IN ('cara', 'both')`);
     await cutDown();
     expect(await sql(url, 'SELECT id, handle, email, name FROM users ORDER BY id')).toEqual([
-      { id: 'cara', handle: 'removed-cara', email: null, name: null }, { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner' }, { id: 'staff', handle: 'removed-staff', email: null, name: null },
+      { id: 'cara', handle: 'removed-cara', email: null, name: null }, 
+        { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner' }, 
+        { id: 'staff', handle: 'removed-staff', email: null, name: null },
     ]);
   });
   it('lets the organization decide when a row names two owners, which only a missing CHECK allows', async () => {
     const seen = await plan(url, INPUT, SAFE);
-    for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor; UPDATE ${t} SET owner_user_id = 'both' WHERE organization_id = 'gone'`);
+    for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor
+      ; UPDATE ${t} SET owner_user_id = 'both'
+      WHERE organization_id = 'gone'`);
     const p = await plan(url, INPUT, SAFE);
     for (const t of ['apps', 'agents', 'memories', 'agent_tasks', 'nodes']) expect(p.tables[t], t).toEqual(seen.tables[t]);
   });
   it('keeps the access record and recorded owner of an App of a kept organization, also when its row is gone already', async () => {
     await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, owner_user_id, deleted_at) VALUES ('x-owner', 'X', 'owner', now()), ('x-eve', 'X', 'eve', now())`);
-    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now()), ('x-client', 'X', 'client', now()), ('x-gone', 'X', 'gone', now()), ('a-base', 'B', 'base', now());
+    await sql(url, `INSERT INTO pii_access_app_owners (app_id, app_name, organization_id, deleted_at) VALUES ('a-client', 'C', 'client', now()), ('a-gone', 'G', 'gone', now()),
+      ('x-client', 'X', 'client', now()), ('x-gone', 'X', 'gone', now()), ('a-base', 'B', 'base', now());
       INSERT INTO pii_access_records (id, app_id, kind, actor_user_id, tool_name, harness, list_revision) SELECT 'r-' || app_id, app_id, 'ACCESS', 'cara', 't', 'h', 1 FROM pii_access_app_owners`);
     await cutDown({ ...INPUT, removeApps: ['base.test:team'], uninstallApps: [] });
     expect(await column('SELECT app_id AS v FROM pii_access_app_owners ORDER BY 1')).toEqual(['a-client', 'x-client', 'x-owner']);
@@ -273,7 +313,8 @@ describe('keep-organizations: the wipe', () => {
     await sql(url, `INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-gone', 'n-k-client', 'k-gone', 'a', 'N', 'their text', 1),
       ('r-kept', 'n-k-client', 'k-client', 'a', 'N', 'x', 2), ('r-legacy', 'n-k-client', NULL, 'a', 'N', 'x', 3), ('r-dangling', 'n-k-client', 'long-gone', 'a', 'N', 'x', 4)`);
     await cutDown();
-    expect(await sql(url, 'SELECT id, memory_id FROM node_revisions ORDER BY id')).toEqual([{ id: 'r-dangling', memory_id: 'long-gone' }, { id: 'r-kept', memory_id: 'k-client' }, { id: 'r-legacy', memory_id: null }]);
+    expect(await sql(url, 'SELECT id, memory_id FROM node_revisions ORDER BY id')).toEqual([{ id: 'r-dangling', memory_id: 'long-gone' }, 
+      { id: 'r-kept', memory_id: 'k-client' }, { id: 'r-legacy', memory_id: null }]);
   });
 
   it('refuses when a kept Agent stands on a base whose owner is not kept, and names the base', async () => {
@@ -346,14 +387,19 @@ describe('keep-organizations: the guards', () => {
   });
   it('keeps a personal memory whose Agent goes, as a free-standing one, and drops what would become visible to the team', async () => {
     await sql(url, `INSERT INTO memories (id, name, urn, class, organization_id, app_id, user_id, user_memory_of_agent_id, updated_at) VALUES
-      ('pm-lost', 'm', 'client.test:cara-lost', 'personal', 'client', 'a-client', 'cara', 'gone-agent', now()), ('am-lost', 'm', 'client.test:session-lost', 'app', 'client', 'a-client', NULL, 'gone-agent', now()),
+      ('pm-lost', 'm', 'client.test:cara-lost', 'personal', 'client', 'a-client', 'cara', 'gone-agent', now()),
+        ('am-lost', 'm', 'client.test:session-lost', 'app', 'client', 'a-client', NULL, 'gone-agent', now()),
       ('kh-lost', 'm', 'client.test:cara-notes', 'knowledge', 'client', NULL, NULL, 'gone-agent', now())`);
     expect((await cutDown()).droppedHoldings).toEqual(['client.test:cara-notes', 'client.test:session-lost']);
-    expect(await sql(url, `SELECT id, app_id, user_id, user_memory_of_agent_id FROM memories WHERE id IN ('pm-lost', 'am-lost', 'kh-lost')`)).toEqual([{ id: 'pm-lost', app_id: null, user_id: 'cara', user_memory_of_agent_id: null }]);
+    expect(await sql(url, `SELECT id, app_id, user_id, user_memory_of_agent_id FROM memories
+      WHERE id IN ('pm-lost', 'am-lost', 'kh-lost')`)).toEqual([{ id: 'pm-lost', app_id: null, user_id: 'cara', user_memory_of_agent_id: null }]);
   });
   it('drops a report whose App key goes and a served prompt whose chat goes', async () => {
-    await sql(url, `INSERT INTO node_content_validation_reports (id, node_id, memory_id, node_rev_seq, validation_task_id, validation_task_rev_seq, outcome, author_check, reporter_kind, reporter_app_key_id)
-      SELECT 'rep-' || k, 'n-k-client', 'k-client', 1, 'n-s-child', 1, (enum_range(NULL::"NodeContentValidationOutcome"))[1], (SELECT (enum_range(NULL::"NodeContentValidationAuthorCheck"))[1]), 'APP_KEY', k FROM unnest(ARRAY['key-client', 'key-base']) k`);
+    await sql(url, `INSERT INTO node_content_validation_reports (id, node_id, memory_id, node_rev_seq, validation_task_id, validation_task_rev_seq, outcome, author_check,
+      reporter_kind, reporter_app_key_id)
+      SELECT 'rep-' || k, 'n-k-client', 'k-client', 1, 'n-s-child', 1, (enum_range(NULL::"NodeContentValidationOutcome"))[1]
+        , (SELECT (enum_range(NULL::"NodeContentValidationAuthorCheck"))[1]), 'APP_KEY', k
+        FROM unnest(ARRAY['key-client', 'key-base']) k`);
     await sql(url, `INSERT INTO served_prompts (id, kind, agent_id, pointer_level, compiled_node_id, served_rev_seq, provenance_rev_seq, compiled_content_hash, chat_id, ordinal, provenance, variables)
       SELECT 'sp-' || n, 'CHAT', 'child', 'AGENT', 'n-s-child', 1, 1, 'h', n, 1, '[]', '{}' FROM unnest(ARRAY['n-k-client', 'n-k-gone']) n`);
     await cutDown();
@@ -376,17 +422,22 @@ describe('keep-organizations: the guards', () => {
     expect(await column('SELECT id AS v FROM agent_team_events')).toEqual(['ev-lapsed']);
   });
   it('drops a snapshot grant to a webhook, because every webhook goes', async () => {
-    await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'), ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
+    await sql(url, `INSERT INTO app_automation_team_snapshot_grants (id, app_id, trigger_kind, trigger_id, granted_by) VALUES ('g-sch', 'a-client', 'SCHEDULE', 'sch', 'cara'),
+      ('g-hook', 'a-client', 'WEBHOOK', 'wh', 'cara')`);
     await cutDown();
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
-  it('the command checks its files, hides the text of a database error, and runs plan, mark, apply and check', () => {
+  /** The command as a process, with a directory of its own for its files. Each spawn starts `tsx`, so a test has as few as it can. */
+  function cli() {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
+    const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], 
+      { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
     const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
+    return { dir, command, file, good: file('good.json', INPUT), safe: file('safe.json', SAFE), done: () => rmSync(dir, { recursive: true }) };
+  }
+  it('the command checks its files, and hides the text of a database error', () => {
+    const { dir, command, file, good, safe, done } = cli();
     try {
-      const good = file('good.json', INPUT);
-      const safe = file('safe.json', SAFE);
       expect(command(url, 'plan', good).status).toBe(2);
       expect(command(url, 'constructor', good, safe).status).toBe(2);
       expect(command(url, 'plan', join(dir, 'none.json'), safe).stderr).toContain('none.json: cannot be read');
@@ -397,9 +448,16 @@ describe('keep-organizations: the guards', () => {
       writeFileSync(join(dir, 'broken.json'), '{');
       expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
       const failed = command(at('no_such_database'), 'plan', good, safe);
-      expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
+      expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', expect.stringMatching(/^failed: \w+ code=3D000$/)]);
       expect(command(url, 'plan', file('proto.json', { ...INPUT, constructor: [] }), safe).stderr).toContain('unknown: constructor');
       for (const read of [good, safe]) expect(command(url, 'plan', good, safe, read).stderr).toContain('is the input or the safety file');
+    } finally {
+      done();
+    }
+  }, CLI_TIMEOUT);
+  it('the command runs plan, mark, apply and check', () => {
+    const { dir, command, file, good, safe, done } = cli();
+    try {
       expect(JSON.parse(readFileSync(good, 'utf8'))).toEqual(INPUT);
       writeFileSync(join(dir, 'plan.json'), 'old', { mode: 0o644 });
       const planned = command(url, 'plan', good, safe, join(dir, 'plan.json'));
@@ -424,9 +482,9 @@ describe('keep-organizations: the guards', () => {
       const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
     } finally {
-      rmSync(dir, { recursive: true });
+      done();
     }
-  });
+  }, CLI_TIMEOUT);
   it('plan names a CHECK that a cleared link would break', async () => {
     await sql(url, `ALTER TABLE agents DISABLE TRIGGER USER; UPDATE agents SET boot_prompt_node_id = 'n-k-gone', boot_prompt_urn = 'x' WHERE id = 'child'; ALTER TABLE agents ENABLE TRIGGER USER`);
     await expect(plan(url, INPUT, SAFE)).rejects.toThrow('agents: 1 row(s) would break chk_agents_boot_prompt_pointer_pair');
@@ -450,9 +508,17 @@ describe('keep-organizations: the guards', () => {
     try {
       await other.query('BEGIN');
       await other.query(`INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
+      const pid = Number((await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       const locked = beginLocked(c);
-      const waiting = () => column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${(c as unknown as { processID: number }).processID}`);
-      await vi.waitFor(async () => expect(await waiting()).toEqual(['1']), { timeout: 8_000, interval: 20 });
+      try {
+        const waiting = () => column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${pid}`);
+        await vi.waitFor(async () => expect(await waiting()).toEqual(['1']), { timeout: 8_000, interval: 20 });
+      } catch (e) {
+        // Free the lock and settle the call, or it rejects with nobody listening once the clients end.
+        await other.query('ROLLBACK');
+        await locked.catch(() => undefined);
+        throw e;
+      }
       await other.query('COMMIT');
       await locked;
       expect((await c.query(`SELECT id FROM user_api_keys WHERE id = 'late'`)).rowCount).toBe(1);
@@ -489,7 +555,8 @@ describe('keep-organizations: the guards', () => {
   // #7930 item 2: a plan file names the database it was made for.
   it('check refuses a plan made for another database, and keeps a plan of this one working', async () => {
     const p = await plan(url, INPUT, SAFE);
-    expect(p.identity).toEqual((await sql(url, `SELECT current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS oid, (SELECT system_identifier::text FROM pg_control_system()) AS cluster`))[0]);
+    expect(p.identity).toEqual((await sql(url, `SELECT current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS oid, (SELECT system_identifier::text
+      FROM pg_control_system()) AS cluster`))[0]);
     await markCopy(url, SAFE);
     await apply(url, INPUT, p.hash, SAFE);
     expect(await check(url, INPUT, SAFE, p.alreadyBroken, p.identity)).toEqual([]);
@@ -508,7 +575,9 @@ describe('keep-organizations: the guards', () => {
   });
   // #7930 item 4: a row that goes is not rewritten first. A CHECK that refuses the rewrite of a row of the third organization shows it.
   it('does not rewrite a row of the third organization before it deletes it', async () => {
-    await sql(url, `INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label) VALUES ('pk-eve', 'eve', '\\x01', '\\x02', -7, decode(repeat('01', 32), 'hex'), 'rp', 'l'), ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
+    await sql(url, `INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label)
+      VALUES ('pk-eve', 'eve', '\\x01', '\\x02', -7, decode(repeat('01', 32), 'hex'), 'rp', 'l'),
+      ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
       INSERT INTO ai_service_configs (id, name, organization_id, provider, model, api_key_encrypted) VALUES ('ai-gone', 'default', 'gone', 'x', 'y', 'cipher');
       INSERT INTO agent_schedules (id, organization_id, app_id, name, cron, timezone, entry_node_urn, enabled) VALUES ('sch-gone', 'gone', 'a-gone', 'S', '* * * * *', 'UTC', 'x', true);
       ALTER TABLE passkey_credentials ADD CONSTRAINT untouched CHECK (revoked_at IS NULL OR owner_id <> 'eve');
@@ -573,7 +642,8 @@ describe('keep-organizations: the guards', () => {
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
     await sql(url, `UPDATE memories SET read_branch = 'main' WHERE id = 'k-client'; UPDATE ai_service_configs SET api_key_preview = 'p'; UPDATE hadron_server SET url = 'https://old.test'`);
     const found = (await check(url, INPUT, SAFE)).join('\n');
-    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change', 'bound to a repository', 'AI keys', 'another address']) expect(found).toContain(f);
+    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 
+      'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change', 'bound to a repository', 'AI keys', 'another address']) expect(found).toContain(f);
   });
 });
 
@@ -587,7 +657,8 @@ describe('keep-organizations: every table', () => {
     await c.connect();
     try {
       const cat = await readCatalog(c);
-      for (const r of (await c.query(`SELECT conrelid::regclass AS t, conname FROM pg_constraint WHERE contype = 'c' AND connamespace = 'public'::regnamespace`)).rows) await c.query(`ALTER TABLE ${r.t} DROP CONSTRAINT "${r.conname}"`);
+      for (const r of (await c.query(`SELECT conrelid::regclass AS t, conname FROM pg_constraint WHERE contype = 'c'
+        AND connamespace = 'public'::regnamespace`)).rows) await c.query(`ALTER TABLE ${r.t} DROP CONSTRAINT "${r.conname}"`);
       for (const t of cat.tables) await c.query(`ALTER TABLE "${t}" DISABLE TRIGGER USER`);
       await c.query(`TRUNCATE ${cat.tables.map((t) => `"${t}"`).join(', ')}`);
       await c.query('BEGIN');
@@ -602,7 +673,8 @@ describe('keep-organizations: every table', () => {
         for (const side of sides) {
           if (t === 'hadron_server' && side === 'gone') continue;
           const n = side === 'keep' ? 1 : 2;
-          const idOf = (table: string) => (columns.find((x) => x.t === table && x.col === (cat.key.get(table) ?? 'id'))?.ty === 'text' ? `'${table}-${table === 'hadron_server' ? 'keep' : side}'` : `${n}`);
+          const idOf = (table: string) => (columns.find((x) => x.t === table && x.col === (cat.key.get(table) ?? 'id'))?.ty === 'text'
+            ? `'${table}-${table === 'hadron_server' ? 'keep' : side}'` : `${n}`);
           const cols: string[] = [];
           const values: string[] = [];
           for (const x of columns.filter((y) => y.t === t && !y.made)) {

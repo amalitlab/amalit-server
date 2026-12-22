@@ -1,10 +1,9 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, refuseInput, removeTheRest } from './engine.js';
+import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, quoteIdent, readCatalog, refuseInput, removeTheRest } from './engine.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
-const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 export type { Identity };
 export async function identity(c: Client): Promise<Identity> {
@@ -50,10 +49,10 @@ export async function refuseOtherSessions(c: Client): Promise<void> {
  * The keep sets are id lists: in memory each is one hash, beyond work_mem they are read again for every row. A time limit
  * set on the role or the database must not stop a long run half way.
  */
-const ROOM = `SET LOCAL work_mem = '1GB'; SET LOCAL statement_timeout = 0; SET LOCAL idle_in_transaction_session_timeout = 0`;
+const SESSION_LIMITS = `SET LOCAL work_mem = '1GB'; SET LOCAL statement_timeout = 0; SET LOCAL idle_in_transaction_session_timeout = 0`;
 /** Inside a transaction. PostgreSQL 17 added `transaction_timeout`, which none of the three above lifts; older servers do not know the name (#7930). */
 async function room(c: Client): Promise<void> {
-  await c.query(ROOM);
+  await c.query(SESSION_LIMITS);
   if (Number((await c.query('SHOW server_version_num')).rows[0].server_version_num) >= 170000) await c.query('SET LOCAL transaction_timeout = 0');
 }
 
@@ -62,12 +61,12 @@ async function room(c: Client): Promise<void> {
  * LOCK TABLE is not one: a row committed while a lock was waited for is therefore seen, and none can follow.
  */
 export async function beginLocked(c: Client, lockTimeout = '10s'): Promise<void> {
-  const tables = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => q(r.relname));
+  const tables = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => quoteIdent(r.relname));
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
   await c.query(`SET LOCAL lock_timeout = '${lockTimeout}'`);
   await room(c);
   await c.query(`LOCK TABLE ${tables.join(', ')} IN ACCESS EXCLUSIVE MODE`);
-  const now = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => q(r.relname));
+  const now = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => quoteIdent(r.relname));
   if (now.join() !== tables.join()) throw new KeepRefusal('a table appeared or went while the tables were being locked');
 }
 
@@ -141,14 +140,14 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       await buildKeepSets(c, cat, input);
       const now = await makePlan(c, cat, input, me);
       if (now.hash !== planHash) throw new KeepRefusal('the plan has changed: run plan again and read it');
-      for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
+      for (const t of cat.tables) await c.query(`ALTER TABLE ${quoteIdent(t)} DISABLE TRIGGER USER`);
       await removeTheRest(c, cat, now);
       // After the delete: a row that goes is not rewritten first (#7930). The passkey, schedule and run lines stay before
       // SET CONSTRAINTS ALL IMMEDIATE below, as the kept rows they change are judged there.
-      await quiet(c, input);
+      await switchOffKeptRows(c, input);
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
-      for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
+      for (const t of cat.tables) await c.query(`ALTER TABLE ${quoteIdent(t)} ENABLE TRIGGER USER`);
       const wrong = [...(await countsDiffer(c, cat, now)), ...(await newlyBroken(c, cat, now.alreadyBroken)), ...(await findings(c, cat, input))];
       if (wrong.length) throw new KeepRefusal(`the result does not pass the check, nothing was changed:\n${wrong.join('\n')}`);
       // The marker is for one run. What becomes a server must not still say that it may be cut down.
@@ -174,9 +173,9 @@ async function disabledTriggers(c: Client): Promise<string[]> {
 }
 
 /** Kept rows: nothing personal on a stub, nothing encrypted, nothing that runs or reaches outside. */
-async function quiet(c: Client, input: KeepInput): Promise<void> {
+async function switchOffKeptRows(c: Client, input: KeepInput): Promise<void> {
   const FULL = 'SELECT id FROM pg_temp.keep_full_users';
-  const empty = [`handle = 'removed-' || id`, `roles = '{}'`, 'deleted_at = COALESCE(deleted_at, now())', ...(await stubColumns(c)).map((col) => `${q(col)} = NULL`)];
+  const empty = [`handle = 'removed-' || id`, `roles = '{}'`, 'deleted_at = COALESCE(deleted_at, now())', ...(await stubColumns(c)).map((col) => `${quoteIdent(col)} = NULL`)];
   await c.query(`UPDATE users SET ${empty.join(', ')} WHERE id IN (SELECT id FROM pg_temp.keep_users) AND id NOT IN (${FULL})`);
   await c.query(`UPDATE users SET roles = CASE WHEN handle = ANY ($1::text[]) THEN '{READER,ADMIN}'::"Role"[] ELSE '{READER}'::"Role"[] END WHERE id IN (${FULL})`, [input.admins]);
   await c.query(`UPDATE workers SET held_by_user_id = NULL, held_at = NULL WHERE held_by_user_id NOT IN (${FULL})`);
@@ -201,7 +200,8 @@ async function quiet(c: Client, input: KeepInput): Promise<void> {
 const STUB_KEEPS = ['id', 'handle', 'roles', 'created_at', 'created_by', 'updated_at', 'updated_by', 'deleted_at', 'deleted_by'];
 async function stubColumns(c: Client): Promise<string[]> {
   const { rows } = await c.query(
-    `SELECT attname AS col, attnotnull AS nn FROM pg_attribute WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped AND attname <> ALL ($1::text[]) ORDER BY attnum`, [STUB_KEEPS]);
+    `SELECT attname AS col, attnotnull AS nn FROM pg_attribute WHERE attrelid = 'public.users'::regclass AND attnum > 0 AND NOT attisdropped AND attname <> ALL ($1::text[])
+      ORDER BY attnum`, [STUB_KEEPS]);
   const fixed = rows.filter((r) => r.nn).map((r) => r.col);
   if (fixed.length) throw new KeepRefusal(`nobody has decided what an empty account holds in users.${fixed.join(', users.')}, which cannot be NULL`);
   return rows.map((r) => r.col);
@@ -220,7 +220,7 @@ async function countsDiffer(c: Client, cat: Catalog, p: Plan): Promise<string[]>
   const out: string[] = [];
   for (const t of cat.tables) {
     if (REBUILT.includes(t)) continue;
-    const n = Number((await c.query(`SELECT count(*) AS n FROM ${q(t)}`)).rows[0].n);
+    const n = Number((await c.query(`SELECT count(*) AS n FROM ${quoteIdent(t)}`)).rows[0].n);
     if (n !== p.tables[t].keep) out.push(`count: ${t} has ${n} rows, the plan says ${p.tables[t].keep}`);
   }
   return out;
@@ -250,32 +250,39 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
     const n = Number((await c.query(sql, params)).rows[0].n);
     if (n) out.push(`${label}: ${n}`);
   };
-  const personal = (await stubColumns(c)).map(q).join(', ');
+  const personal = (await stubColumns(c)).map(quoteIdent).join(', ');
   await count('organizations that were not named', `SELECT count(*) AS n FROM organizations WHERE urn <> ALL ($1::text[])`, [input.keepOrganizations]);
-  await count('named organizations that are missing', `SELECT count(*) AS n FROM unnest($1::text[]) want(urn) WHERE NOT EXISTS (SELECT 1 FROM organizations o WHERE o.urn = want.urn)`, [input.keepOrganizations]);
-  for (const t of cat.tables) if (RULES[t] === 'none') await count(`rows in ${t}, which must be empty`, `SELECT count(*) AS n FROM ${q(t)}`);
+  await count('named organizations that are missing', `SELECT count(*) AS n FROM unnest($1::text[]) want(urn) WHERE NOT EXISTS (SELECT 1 FROM organizations o
+    WHERE o.urn = want.urn)`, [input.keepOrganizations]);
+  for (const t of cat.tables) if (RULES[t] === 'none') await count(`rows in ${t}, which must be empty`, `SELECT count(*) AS n FROM ${quoteIdent(t)}`);
   for (const r of cat.refs.filter((x) => x.fk && RULES[x.table] !== 'none')) {
-    await count(`${r.table}.${r.column} names a missing row of ${r.target}`, `SELECT count(*) AS n FROM ${q(r.table)} t WHERE t.${q(r.column)} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${q(r.target)} x WHERE x.${q(cat.key.get(r.target) ?? 'id')} = t.${q(r.column)})`);
+    await count(`${r.table}.${r.column} names a missing row of ${r.target}`, `SELECT count(*) AS n FROM ${quoteIdent(r.table)} t WHERE t.${quoteIdent(r.column)} IS NOT NULL AND NOT EXISTS (SELECT 1
+      FROM ${quoteIdent(r.target)} x WHERE x.${quoteIdent(cat.key.get(r.target) ?? 'id')} = t.${quoteIdent(r.column)})`);
   }
   for (const [label, sql] of [
-    ['agents whose system memory is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.system_memory_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memories m WHERE m.id = a.system_memory_id)`],
-    ['agents whose boot prompt is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.boot_prompt_node_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nodes n WHERE n.id = a.boot_prompt_node_id)`],
+    ['agents whose system memory is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.system_memory_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM memories m
+      WHERE m.id = a.system_memory_id)`],
+    ['agents whose boot prompt is missing', `SELECT count(*) AS n FROM agents a WHERE a.deleted_at IS NULL AND a.boot_prompt_node_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM nodes n
+      WHERE n.id = a.boot_prompt_node_id)`],
     ['organizations bound to GitHub', `SELECT count(*) AS n FROM organizations WHERE num_nonnulls(github_installation_id, github_app_id, github_app_private_key_encrypted) > 0`],
     ['memories bound to a repository', `SELECT count(*) AS n FROM memories WHERE num_nonnulls(source, source_token_encrypted, source_token_expires_at, read_branch, write_branch) > 0`],
     ['AI keys', `SELECT count(*) AS n FROM ai_service_configs WHERE num_nonnulls(api_key_encrypted, api_key_preview) > 0`],
     ['signature stamps of the source server', `SELECT count(*) AS n FROM node_signatures WHERE num_nonnulls(ceremony_stamp, stamp_key_id) > 0`],
     ['enabled schedules', `SELECT count(*) AS n FROM agent_schedules WHERE enabled`],
     ['open runs', `SELECT count(*) AS n FROM app_runs WHERE status IN ('PENDING', 'RUNNING')`],
-    ['memories whose node total is wrong', `SELECT count(*) AS n FROM memories m LEFT JOIN memory_node_totals s ON s.memory_id = m.id LEFT JOIN (SELECT memory_id, count(*) AS live FROM nodes WHERE deleted_at IS NULL GROUP BY 1) n ON n.memory_id = m.id WHERE COALESCE(s.live_nodes, 0) <> COALESCE(n.live, 0)`],
+    ['memories whose node total is wrong', `SELECT count(*) AS n FROM memories m LEFT JOIN memory_node_totals s ON s.memory_id = m.id LEFT JOIN (SELECT memory_id, count(*) AS live FROM nodes
+      WHERE deleted_at IS NULL GROUP BY 1) n ON n.memory_id = m.id WHERE COALESCE(s.live_nodes, 0) <> COALESCE(n.live, 0)`],
     ['usable passkeys', `SELECT count(*) AS n FROM passkey_credentials WHERE revoked_at IS NULL`],
   ] as const) await count(label, sql);
   const named = [...new Set([...input.people, ...input.admins])];
   await count('people who are not to be kept and still have personal data', `SELECT count(*) AS n FROM users
     WHERE (handle <> 'removed-' || id OR num_nonnulls(${personal}) > 0 OR cardinality(roles) > 0 OR deleted_at IS NULL) AND id NOT IN (${MAY_STAY})`, [named, input.fullPeopleOf]);
-  await count('named people who are missing', `SELECT count(*) AS n FROM unnest($1::text[]) want(handle) WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.handle = want.handle AND u.deleted_at IS NULL)`, [named]);
+  await count('named people who are missing', `SELECT count(*) AS n FROM unnest($1::text[]) want(handle) WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.handle = want.handle
+    AND u.deleted_at IS NULL)`, [named]);
   await count('App keys of an App that was not named', `SELECT count(*) AS n FROM app_keys k JOIN apps a ON a.id = k.app_id WHERE a.urn <> ALL ($1::text[])`, [input.keepCredentialsOfApps]);
   await count('administrators that were not named', `SELECT count(*) AS n FROM users WHERE 'ADMIN' = ANY (roles) AND handle <> ALL ($1::text[])`, [input.admins]);
-  await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);
+  await count('server rows with another address or organization', `SELECT count(*) AS n FROM hadron_server s WHERE s.url <> $1 OR NOT EXISTS (SELECT 1 FROM organizations o
+    WHERE o.id = s.organization_id AND o.urn = $2)`, [input.serverUrl, input.serverOrganization]);
   for (const t of await disabledTriggers(c)) out.push(`trigger is off: ${t}`);
   return out;
 }
