@@ -20,7 +20,7 @@ name: Module Boundaries
 # It listens to `merge_group` so that two pull requests that each hold are also judged together on the merged tree.
 # REQUIRED (#6868, Holger's ruling of 2026-12-05 on #6153): the `main` ruleset requires the check `module-boundaries`,
 # so a red run blocks the merge. The check context is the job id below. Renaming the job, giving it a `name:` or a
-# matrix, or a `paths:` filter leaves the required check unreported and blocks every merge. A job-level `if:` that
+# matrix, or a `paths:` filter can leave the required check unreported, which can block merges. A job-level `if:` that
 # skips the job is worse: a skipped job counts as passing, so the check stops guarding without any sign.
 # `scripts/check-merge-queue-workflows.test.ts` (REQUIRED) refuses all of these.
 #
