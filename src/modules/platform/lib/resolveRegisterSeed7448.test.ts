@@ -127,3 +127,22 @@ describe('#7448 seeding the positions of every worker', () => {
     expect(await db.channelReadState.count({ where: { channelId } })).toBe(0);
   }, 120_000);
 });
+
+describe('#7942 the cleanup of this file meets what an earlier file of the shard left behind', () => {
+  it('a served prompt of a worker session, left by another file, does not refuse the delete of the workers', async () => {
+    // servedRevisionPrune2047 leaves such a row after its last test; the files of a shard share one database per fork.
+    const [workerId] = await castWorkers(1);
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, appId, agentId, workerId, type: 'DEVELOPER' } as never });
+    const node = await db.node.create({ data: { id: generateId(), memoryId, loc: 'seed:prompt', name: 'p', content: 'c' } });
+    await db.servedPrompt.create({
+      data: {
+        id: generateId(), kind: 'BIND', sessionId, workerId, appId, agentId, compiledNodeId: node.id, servedRevSeq: 1,
+        pointerLevel: 'AGENT', provenanceRevSeq: 1, compiledContentHash: 'h',
+      } as never,
+    });
+    await deleteWorkers();
+    expect(await db.worker.count()).toBe(0);
+    expect(await db.servedPrompt.count()).toBe(0);
+  });
+});
