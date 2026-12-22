@@ -9,7 +9,7 @@
  *
  * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too,
  * and the scan of the kept rows for a removed organization's id and URN does not run (the plan file holds what they were: keep it private).
- * `allowReferences` in input.json lists `table.column` names whose hits of that scan you have read and accept.
+ * `allowReferences` in input.json lists `table.column:count` entries: that many hits of that scan, which you have read, pass; one more fails.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free text, other spellings): run the search for mentions.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
@@ -28,7 +28,7 @@
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { apply, check, type Identity, markCopy, plan, type Safety } from './keep-organizations/apply.js';
+import { apply, check, type Identity, isFailure, markCopy, plan, type Safety } from './keep-organizations/apply.js';
 import { inputDigest, type KeepInput, KeepRefusal, type Removed } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
@@ -77,9 +77,9 @@ function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<strin
     throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
   }
   // #7929: the names of the organizations that went, which the check scans the kept rows for.
-  const names = p.removed as { ids?: unknown; urns?: unknown } | undefined;
+  const names = p.removed as { ids?: unknown; urns?: unknown; handles?: unknown } | undefined;
   const list = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === 'string' && t);
-  if (!names || !list(names.ids) || !list(names.urns)) throw new KeepRefusal(`${path}: removed is not a list of ids and URNs: make the plan again`);
+  if (!names || !list(names.ids) || !list(names.urns) || !list(names.handles)) throw new KeepRefusal(`${path}: removed is not a list of ids, URNs and handles: make the plan again`);
   return { alreadyBroken: links as Record<string, number>, identity: who as Identity, removed: names as Removed };
 }
 /** What a pass of the check does not say (#7930). */
@@ -107,8 +107,11 @@ async function main(argv: string[]): Promise<number> {
     for (const f of found) console.log(f);
     // Without the plan nothing says what the removed organizations were, so that scan did not run.
     if (!planned) console.log("note: no plan file, so the scan for a removed organization's values did not run");
-    console.log(found.length ? `check FAILED: ${found.length} finding(s)` : `check passed\n${MENTIONS}`);
-    return found.length ? 1 : 0;
+    else if (!planned.removed.ids.length && !planned.removed.urns.length && !planned.removed.handles.length) console.log('note: the plan names no removed organization or person, so the scan had nothing to look for');
+    else console.log(`note: scanned the kept rows for ${planned.removed.ids.length} removed id(s), ${planned.removed.urns.length} removed URN(s) and ${planned.removed.handles.length} removed handle(s); a handle is matched only as the first part of a URN, not as a bare value`);
+    const failed = found.filter(isFailure);
+    console.log(failed.length ? `check FAILED: ${failed.length} finding(s)` : `check passed\n${MENTIONS}`);
+    return failed.length ? 1 : 0;
   }
   if (verb === 'plan' && rest[2]) {
     // An existing plan file is replaced, so it must not be one of the two files that were just read.
