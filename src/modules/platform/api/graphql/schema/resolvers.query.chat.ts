@@ -81,7 +81,13 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
   // #3464 Q4 (cor:dmo:010:04): an App of a soft-deleted org is not-found, and so are its chats: `participantAppWhere`
   // carries org liveness for org-owned Apps and keeps user-owned Apps. The AppMember requirement stays: an
   // intersection, not a widening to the contributor or owner arms. A null set means no shared contribution; personal
-  // chats above still list.
+  // chats above still list. `includeUninstalled` still matters with no Agent passed: it keeps an App that was itself
+  // uninstalled (`App.uninstalledAt`), whose chats stay history (pinned in resolvers.myChatsInventory3464.test.ts).
+  //
+  // Cost (#7884): with no installation clause, `readableMemoryIds` grows with the Apps the caller is a member of (one team
+  // space each, plus the personal memory), not with the Apps installing this Agent, and it is bound into `IN (…)` here and
+  // in the legacy query below. Named homes go through a relation clause, not the list. Every call also runs the two legacy
+  // queries below. Not measured on production-shaped data.
   const participation = await participantAppWhere(ctx.db, ctx, { includeMemberships: true, includeUninstalled: true });
   const sharedMemberships = participation ? await ctx.db.appMember.findMany({
     where: { userId: ctx.userId, app: { AND: [{ deletedAt: null }, participation] } },
@@ -135,6 +141,8 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
     select: { id: true },
   });
   const legacyChosen = await legacyChatHomeAgents(ctx.db, legacyCandidates.map((m) => m.id));
+  // Read here, used by the chat-root query the caller runs next, with no transaction between them: a link added or removed
+  // in that gap can list or drop a legacy chat for this one request, and the next request agrees with the turn again.
   const legacyMemoryIds = legacyCandidates.map((m) => m.id).filter((id) => legacyChosen.get(id)?.id === resolvedAgentId);
 
   // Top-level chat nodes live at loc "chats:<id>" (depth 2). Message
@@ -165,12 +173,12 @@ async function myChatsScope(ctx: Context, agentRef: string): Promise<Prisma.Node
       chatChosenByAgentWhere(resolvedAgentId, legacyMemoryIds),
       // A separate operand: `excludeTeamChat` carries its own `AND`, which a spread would overwrite.
       excludeTeamChat,
+      // #1196: every Channel root, whatever its address (the loc rule only knew `chats:team`).
       excludeChannelRoots,
     ],
     loc: { startsWith: 'chats:' },
     NOT: { loc: { contains: ':messages' } },
     deletedAt: null,
-    // #1196: every Channel root, whatever its address, is excluded by the `excludeChannelRoots` operand of the AND above (the loc rule only knew `chats:team`).
   };
 }
 
