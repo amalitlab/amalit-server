@@ -771,7 +771,11 @@ async function handleKnownMcpSession(
     // #2123: every principal's session-sensitive consumers receive THIS
     // request's binding result, under the same credential/request lock through
     // dispatch. Keep initialization refusal and retained actor state intact.
-    active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
+    active.auth.requestSession = {
+      sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true,
+      // #7757: a header that names no resolvable session, which refuses the request's writes.
+      headerRefused: readRenamedHeader(req, 'session') !== undefined && presented.sessionBindingRefused === true,
+    };
     await publishConnectionActor(sessionId, presented, readRenamedHeader(req, 'session') !== undefined);
     await active.transport.handleRequest(req, res, req.body);
   } finally {

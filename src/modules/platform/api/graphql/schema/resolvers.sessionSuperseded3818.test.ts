@@ -150,7 +150,9 @@ it.each(['ended', 'deleted'] as const)('names no current session once the succes
   try { await validateSessionBinding(db, ctx(), a.id); expect.fail('must refuse'); }
   catch (e) { expect((e as any).extensions).toEqual({ code: 'SESSION_SUPERSEDED' }); }
 });
-it.each([true, false])('keeps the typed refusal and gated details on the Apollo HTTP envelope (reader=%s)', async reader => {
+// #7757: only the session's OWN caller is told it was superseded; another person's header naming it is judged as an unknown
+// name (cor:api:140:02), covered by the stranger test below.
+it.each([true])('keeps the typed refusal and gated details on the Apollo HTTP envelope (reader=%s)', async reader => {
   const { a, b } = await displaced();
   const token = await signJwt({ sub: reader ? owner.id : stranger.id, roles: ['READER'] });
   const req = { headers: { authorization: `Bearer ${token}`, 'x-hadron-session': a.id } } as unknown as Request;
@@ -173,6 +175,26 @@ it.each([true, false])('keeps the typed refusal and gated details on the Apollo 
   } finally { await wire.stop(); }
 });
 
+it('answers another person naming a superseded session on the Apollo envelope as an unknown name: data, no error, no detail (#7757)', async () => {
+  const { a, b } = await displaced();
+  const token = await signJwt({ sub: stranger.id, roles: ['READER'] });
+  const req = { headers: { authorization: `Bearer ${token}`, 'x-hadron-session': a.id } } as unknown as Request;
+  const wire = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
+  await wire.start();
+  try {
+    const headers = new HeaderMap(); headers.set('content-type', 'application/json');
+    const result = await wire.executeHTTPGraphQLRequest({
+      httpGraphQLRequest: { method: 'POST', headers, search: '', body: { query: '{ __typename }' } },
+      context: async () => ({ db, ...await resolveAuthContext(req, db) }),
+    });
+    if (result.body.kind !== 'complete') throw new Error('incremental response');
+    const envelope = JSON.parse(result.body.string);
+    expect(envelope.errors).toBeUndefined();
+    expect(envelope.data).toEqual({ __typename: 'Query' });
+    expect(result.body.string).not.toContain(b.id);
+  } finally { await wire.stop(); }
+});
+
 it('keeps MCP end id as an explicit historical target, without presenting it as an execution binding', async () => {
   const { a, b } = await displaced();
   const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
@@ -188,7 +210,7 @@ it('keeps SESSION_SUPERSEDED structured on an MCP core acting-session refusal', 
   expect(result.isError).toBe(true);
   expect(result.structuredContent.error).toMatchObject({ code: 'SESSION_SUPERSEDED', sessionId: b.id, startedAt: b.startedAt.toISOString() });
 });
-it.each([true, false])('returns a typed MCP header refusal before initializing a transport (reader=%s)', async reader => {
+it.each([true])('returns a typed MCP header refusal before initializing a transport (reader=%s)', async reader => {
   const { a, b } = await displaced();
   const token = await signJwt({ sub: reader ? owner.id : stranger.id, roles: ['READER'] });
   const req = { headers: { authorization: `Bearer ${token}`, 'x-hadron-session': a.id }, method: 'POST', body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'synthetic3818', version: '1' } } } } as unknown as Request;
@@ -278,7 +300,7 @@ it('fences a newly stamped successor reference and rolls back a missing target',
   await expect(db.session.update({ where: { id: a.id }, data: { supersededBySessionId: generateId() } })).rejects.toMatchObject({ extensions: { code: 'WORKER_REFERENCE_NOT_FOUND', referenceKind: 'session', writer: 'sessions' } });
   expect((await db.session.findUniqueOrThrow({ where: { id: a.id } })).supersededBySessionId).toBeNull();
 });
-it.each([true, false])('uses a non-5xx GraphQL context refusal with read-gated details (reader=%s)', async reader => {
+it.each([true])('uses a non-5xx GraphQL context refusal with read-gated details (reader=%s)', async reader => {
   const { a, b } = await displaced();
   const token = await signJwt({ sub: reader ? owner.id : stranger.id, roles: ['READER'] });
   const reply = await wire('/graphql', token, { query: '{ __typename }' }, { 'x-hadron-session': a.id });
@@ -288,6 +310,17 @@ it.each([true, false])('uses a non-5xx GraphQL context refusal with read-gated d
   expect(result.errors[0].extensions).toEqual(reader
     ? { code: 'SESSION_SUPERSEDED', sessionId: b.id, startedAt: b.startedAt.toISOString() }
     : { code: 'SESSION_SUPERSEDED' });
+});
+
+it('answers another person naming a superseded session exactly as an unknown name: no supersession, no detail (#7757, cor:api:140:02)', async () => {
+  const { a, b } = await displaced();
+  const token = await signJwt({ sub: stranger.id, roles: ['READER'] });
+  const named = await wire('/graphql', token, { query: '{ __typename }' }, { 'x-hadron-session': a.id });
+  const unknown = await wire('/graphql', token, { query: '{ __typename }' }, { 'x-hadron-session': generateId() });
+  expect(named.status).toBe(unknown.status);
+  const result = await named.json() as any;
+  expect(result.errors).toBeUndefined();
+  expect(JSON.stringify(result)).not.toContain(b.id);
 });
 
 it.each([undefined, 'invalid-credential'])('keeps anonymous/refused credentials ahead of supersession state (%s)', async token => {

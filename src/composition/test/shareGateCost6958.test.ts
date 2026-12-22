@@ -15,7 +15,7 @@
  * calls (QueryCount3638) and as Prisma operations in a work scope for the MCP tool (#7097), which runs on the shared client.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { PrismaClient } from '../../generated/prisma/index.js';
+import { PrismaClient, type MemoryShareRole } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
@@ -23,8 +23,9 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { newWorkScope, runInWorkScope } from '../../shared/lib/telemetry/workScope.js';
 import { QueryCount3638 } from '../../shared/test/diagnostics/queryCount3638.js';
 import {
-  canReadMemory, canWriteToMemory, getAccessibleMemoryIds, readableSharedMemoryIds,
+  canReadMemory, canWriteToMemory, filterReadableMemoryIds, getAccessibleMemoryIds, readableSharedMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
+import { findLiveMemoryShares, type WholeLiveShares } from '../../modules/core/lib/memoryShareEnd.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 
 const UNITS = 3;
@@ -146,11 +147,18 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
     const hint = { memory: 'no-such-memory-6958', task: 'no-such-task-6958' };
     expect(await mcp.callToolText('amalit_run_task', hint)).toContain('No memory matches');
     // #7552: only the reads of `memories` are counted, so an unrelated added read (a node, a key, a session) does not break the pin,
-    // while a second row gate or a skipped load does. Beyond the accessible set: its rows' names and the admin's own personal and
-    // private rows, two loads, no second gate.
+    // while a second row gate or a skipped load does. #7726: every read method of the memory model is watched, so a gate that reads
+    // with `findFirst`, `findUnique` or `count` is counted too; raw SQL (`$queryRaw`), a `$transaction` client and another model's `include` are not. Beyond the accessible set: its rows' names
+    // and the admin's own personal and private rows, two loads, no second gate.
+    const readMethods = ['findMany', 'findFirst', 'findFirstOrThrow', 'findUnique', 'findUniqueOrThrow', 'count', 'aggregate', 'groupBy'] as const;
     const memoryReads = async (f: () => Promise<unknown>) => {
-      const spy = vi.spyOn(db.memory, 'findMany');
-      try { await f(); return spy.mock.calls.length; } finally { spy.mockRestore(); }
+      const spies: Array<ReturnType<typeof vi.spyOn>> = [];
+      try {
+        // The cast only satisfies spyOn's overloads: every name here is a read method of the model delegate.
+        for (const method of readMethods) spies.push(vi.spyOn(db.memory, method as 'findMany'));
+        await f();
+        return spies.reduce((n, spy) => n + spy.mock.calls.length, 0);
+      } finally { for (const spy of spies) spy.mockRestore(); }
     };
     const discovery = await memoryReads(() => mcp.callToolText('amalit_run_task', hint));
     const accessible = await memoryReads(() => getAccessibleMemoryIds(db, admin));
@@ -177,4 +185,25 @@ describe('#6958 the MCP share gates read the shares once and cost the same at an
       expect(shared).toEqual([...expected.keys()].sort());
     }, 120_000,
   );
+});
+
+// #7726: the `shareRoles` a row gate is handed must hold the caller's whole live set (a row with no entry is judged to have no
+// share). The type pins the callers: only `findLiveMemoryShares(db, userId)` yields the whole set, so a map read for chosen
+// memories, or a hand-built one, fails `tsc` where a caller passes it. `@ts-expect-error` turns red when the type admits it.
+describe('#7726 shareRoles is the whole live set, by type', () => {
+  it('a partial or hand-built map is not accepted by the row gate', () => {
+    // Never run: only the types matter, and `tsc` is the check.
+    const _types = async () => {
+      const whole: WholeLiveShares = await findLiveMemoryShares(db, grantee);
+      // @ts-expect-error a map read for chosen memories is not the whole set
+      const partial: WholeLiveShares = await findLiveMemoryShares(db, grantee, ['m1']);
+      const options = (o: NonNullable<Parameters<typeof filterReadableMemoryIds>[3]>) => o;
+      options({ shareRoles: whole });
+      const handBuilt = new Map<string, MemoryShareRole>([['m1', 'reader']]);
+      // @ts-expect-error a hand-built map is not the whole set (the map itself is valid: the brand is the only error)
+      options({ shareRoles: handBuilt });
+      return partial;
+    };
+    expect(_types).toBeTypeOf('function');
+  });
 });

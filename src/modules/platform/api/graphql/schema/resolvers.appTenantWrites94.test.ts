@@ -376,8 +376,10 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
   // #6352: amalit_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
   // gate is the one that carries the bound); #6715: amalit_list_memories asks filterWritableMemoryIds (the batch write gate)
-  // for the access labels of read-only rows. Both, so server.ts has 11.
-  'src/composition/mcp/server.ts': 11,
+  // for the access labels of read-only rows. #7499 PR 2 moved amalit_list_memories, unchanged, to core: its three calls
+  // left server.ts (11 -> 8) for memoryListTools.ts; the total is unchanged.
+  'src/composition/mcp/server.ts': 8,
+  'src/modules/core/mcp/memoryListTools.ts': 3, // #6352, #6715: amalit_list_memories, as above
   'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: amalit_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
