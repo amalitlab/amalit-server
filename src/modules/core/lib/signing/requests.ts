@@ -185,18 +185,22 @@ async function endRequest(tx: Prisma.TransactionClient, requestId: string, state
 /**
  * Withdraw (#10024, #10397): only the requester ACCOUNT, from any of its
  * sessions or workers. The caller has authorized `caller` as a reader of the
- * node's memory.
+ * node's memory. `onlyWorkerId` (#1880, QMC): a worker session's credential
+ * acts only as itself, so it withdraws only what that worker requested.
  */
 export async function withdrawSigningRequestInTransaction(
   tx: Prisma.TransactionClient,
   requestId: string,
-  opts: { memoryId: string; caller: { userId: string | null; appId: string | null } },
+  opts: { memoryId: string; caller: { userId: string | null; appId: string | null; onlyWorkerId?: string } },
 ) {
   const { row } = await lockRequest(tx, requestId, opts.memoryId);
   const mine = requesterAccount(opts.caller);
   const theirs = requesterAccount({ userId: row.requesterUserId, appId: row.requesterAppId });
   if (!mine || mine !== theirs) {
     throw new SigningRefusal('SIGNING_REQUEST_NOT_REQUESTER', 'Only the account that requested this signature may withdraw it.');
+  }
+  if (opts.caller.onlyWorkerId !== undefined && row.requesterWorkerId !== opts.caller.onlyWorkerId) {
+    throw new SigningRefusal('SIGNING_REQUEST_NOT_REQUESTER', 'Only the worker that requested this signature, or its holder with their own credential, may withdraw it.');
   }
   requireOpen(row);
   return endRequest(tx, requestId, 'withdrawn');

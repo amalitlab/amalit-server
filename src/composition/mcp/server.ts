@@ -115,6 +115,8 @@ import {
 } from '../../modules/core/lib/nodeSubtreeMove.js';
 import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
+import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
+import { carriesNoPlatformRole } from '../../modules/auth/lib/auth/platformRole.js';
 import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
@@ -897,7 +899,11 @@ export function createMcpServerInstance(
     // gets this outer boundary before the SDK can stringify a database fault.
     const registerTool = (...args: unknown[]) => {
       const cbIndex = args.length - 1;
-      const guarded = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      const toolName = args[0] as string;
+      const handler = args[cbIndex] as ToolCallback;
+      // #1880 (S3): a worker session's credential calls the tools of one closed table and names no other session. Here,
+      // before the actor is settled, so a refused call reads and writes nothing and no tool can be registered around it.
+      const guarded = withToolErrorBoundary(toolName, (input, extra) => workerCredentialToolRefusal(auth, toolName, input) ?? handler(input, extra));
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
@@ -1542,7 +1548,7 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId,
+        userId: auth.userId, workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1585,7 +1591,7 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId,
+        userId: auth.userId, workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1659,7 +1665,7 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId,
+        userId: auth.userId, workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1825,7 +1831,7 @@ export function createMcpServerInstance(
     SHAPE_HADRON_CREATE_APP_MEMORY,
     async ({ app, name, shortDescription, description, tags }) => {
       const ctx: Context = {
-        db, userId: auth.userId, clientId: auth.clientId,
+        db, userId: auth.userId, workerCredential: auth.workerCredential, clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...mcpRequestSessionContext(auth),
         apiKeyId: auth.apiKeyId, signInId: auth.signInId,
@@ -2905,7 +2911,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               if (auth.userId) {
                 const user = await tx.user.findUnique({ where: { id: auth.userId }, select: { roles: true, deletedAt: true } });
                 if (!user || user.deletedAt) throw new MemoryWriteAccessChangedDuringWriteError('[node_write_conflict] Memory write access changed while this write waited — re-read and retry.');
-                attemptAuth = { ...auth, roles: auth.impersonation ? [] : user.roles };
+                attemptAuth = { ...auth, roles: carriesNoPlatformRole(auth) ? [] : user.roles };
               }
               await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
               await assertLockedMemoryWriteAccess(tx, attemptAuth, toMemory.id);
@@ -3505,7 +3511,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
@@ -3591,7 +3597,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
@@ -3620,7 +3626,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
@@ -3732,7 +3738,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         const mcpCtx: Context = {
           db,
           clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined,
+          userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
           sessionId: auth.sessionId ?? undefined,
@@ -4135,7 +4141,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         const ctx = {
           db,
           clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined,
+          userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
           sessionId: auth.sessionId ?? undefined,
@@ -4181,7 +4187,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
   const chatCtx = (): Context => ({
     db,
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
     sessionId: auth.sessionId ?? undefined,
@@ -4712,7 +4718,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
+            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             sessionId: auth.sessionId ?? undefined,
@@ -4993,7 +4999,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
@@ -5219,7 +5225,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? (await explicitActingSessionId(session)),
@@ -5418,7 +5424,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
-        db, userId: auth.userId ?? undefined, appId: auth.appId ?? undefined,
+        db, userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         sessionId: auth.sessionId ?? undefined, organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
@@ -5474,7 +5480,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -5547,7 +5553,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -5590,7 +5596,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
+        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         sessionId: auth.sessionId ?? undefined,
@@ -5647,7 +5653,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
+            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             // #3078: carry impersonation into the resolver, whose record gate refuses it and whose heartbeat (since #3078)
             // would otherwise drive the impersonated user's session. /mcp rejects an impersonation JWT at init, so this
             // is defence in depth, as in the other delegations that pass it.
@@ -5756,7 +5762,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined,
+            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             sessionId: auth.sessionId ?? undefined,

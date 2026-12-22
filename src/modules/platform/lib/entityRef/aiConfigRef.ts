@@ -29,7 +29,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { composeUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
-import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../../shared/lib/urnScheme.js';
 import { resolveOrgRef } from '../../../auth/lib/entityRef/orgRef.js';
 import { resolveAppRef } from './appRef.js';
 import { resolveAgentRef } from './agentRef.js';
@@ -107,12 +107,15 @@ export function parseAiConfigUrn(ref: string): ParsedAiConfigUrn | null {
   return null;
 }
 
+/** A ref that starts with any scheme the server reads, in any letter case. */
+const ANY_SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
+
 /**
  * #5280: does a config ref take the URN path? The one test `aiServiceConfig(ref:)` used (#3857), shared so every config door
  * dispatches the same way: anything else is a primary key.
  */
 export function isAiConfigUrnRef(ref: string): boolean {
-  return new RegExp(`^${ANY_SCHEME}:`, 'i').test(ref.trim());
+  return ANY_SCHEME_PREFIX.test(ref.trim());
 }
 
 type AiConfigRefDb = Pick<PrismaClient, 'aiServiceConfig' | 'organization' | 'app' | 'agent' | 'urnAlias' | 'hadronServer'>;

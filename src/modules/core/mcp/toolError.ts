@@ -19,7 +19,7 @@ import { FieldNotDeclaredError } from '../lib/objectStore.js';
 import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
-import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
+import { NODE_URN_PREFIX } from '../../../shared/lib/urnScheme.js';
 import { throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 
@@ -260,9 +260,6 @@ export function withToolErrorBoundary(
 }
 
 // ── the node write tools' refusals (#7499 PR 3: moved from the composition's MCP server) ──
-
-/** A node URN's scheme and type, any scheme and any case. */
-const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
 
 /** A qualified memory address with an explicit empty node loc is a loc error,
  * rather than an unqualified-ref error. Other malformed refs retain their own
