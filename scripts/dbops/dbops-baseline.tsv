@@ -66,9 +66,9 @@ chat read	member-session	TeamChatReadPage	115	-
 event read	platform-admin	AgentTeamEventsPage	10	-
 event read	member	AgentTeamEventsPage	10	-
 event read	member-session	AgentTeamEventsPage	13	-
-team roster	platform-admin	TeamRoster	60	-
-team roster	member	TeamRoster	62	-
-team roster	member-session	TeamRoster	65	-
+team roster	platform-admin	TeamRoster	61	-
+team roster	member	TeamRoster	63	-
+team roster	member-session	TeamRoster	66	-
 wake poll	host-key	DueWakes	248	3.8
 wake poll	member-session	DueWakes	160	2
 delivery-batch read	host-key	DeliveryBatches	113	-

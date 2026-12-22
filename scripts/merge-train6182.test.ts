@@ -119,6 +119,14 @@ describe('#6182 (1) bound operator mismatch (record: `opts.operator` vs the sess
   });
 });
 
+describe('#6467 a session whose worker name is blank (record: `!session.workerName.trim()`)', () => {
+  // Removing the guard leaves the identity reads to pass (the fixture's worker read answers whatever the name), so the
+  // batch would record under a blank operator; each case below fails then.
+  it.each([['empty', ''], ['only spaces', '   '], ['only a tab and a newline', '\t\n']])('refuses a workerName that is %s, before any write', (_label, workerName) => {
+    expectRefused(record({ workerName }), 'bound operator session unavailable or mismatched');
+  });
+});
+
 describe('#6182 (2) result repository vs --repo (record: `batch.repo !== opts.repo`)', () => {
   it('refuses a result for another repository than --repo, before any external call', () => {
     const r = record({}, ['--repo', 'hadron-memory/hadron-cli']);
@@ -240,6 +248,17 @@ describe('#6182 multiline --signature', () => {
   const multiline = `${SIG}\nInjected second line`;
   it('record refuses it before any external call, the identity reads included', () => {
     const r = record({}, [], multiline);
+    expectRefused(r, 'signature does not identify the bound worker');
+    expect(r.calls).toEqual([]);
+  });
+  // #6467: a carriage return is a line break too. The LF-only case above stays green if the pattern's `[^\r\n]*` tail
+  // becomes `[^\n]*`, or its name class `[^\]\r\n]+` becomes `[^\]\n]+`; each case below kills one of those two.
+  it.each([
+    ['in the model part, after the worker link', `${SIG}\rInjected second line`],
+    ['in the worker name', SIG.replace('Maren', 'Mar\ren')],
+  ])('record refuses a carriage return %s before any external call', (_where, withCr) => {
+    expect(withCr).toContain('\r');
+    const r = record({}, [], withCr);
     expectRefused(r, 'signature does not identify the bound worker');
     expect(r.calls).toEqual([]);
   });

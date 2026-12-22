@@ -154,8 +154,9 @@ describe('nodeRevisions access control (#602)', () => {
     const mover = await db.node.create({
       data: { id: generateId(), memoryId: memory.id, loc: 'movable', name: 'Movable' },
     });
+    // hadron-internal#157: moving content out of a memory takes a read of it in the caller's own right, so the admin is a member.
     await resolvers.Mutation.moveNode(
-      null, { sourceRef: mover.id, targetMemoryRef: dest.id }, adminCtx(),
+      null, { sourceRef: mover.id, targetMemoryRef: dest.id }, { ...adminCtx(), userId: userMember.id },
     );
     // Live node now lives in dest; the pre-move snapshot records the SOURCE memory.
     const moved = await db.node.findUniqueOrThrow({ where: { id: mover.id } });

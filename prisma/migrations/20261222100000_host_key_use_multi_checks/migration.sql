@@ -9,7 +9,7 @@ ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_actions CHECK (
   (operation_ids IS NULL OR host_key_use_list_ok(operation_ids, operation_id)) AND
   (actions IS NULL OR (
     host_key_use_list_ok(actions, action) AND
-    actions <@ ARRAY['register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp']::text[] AND
+    actions <@ ARRAY['register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp', 'call']::text[] AND
     (cardinality(actions) = 1 OR (
       host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
       (count IS NULL OR count >= 0) AND

@@ -5,7 +5,7 @@
  * that code, no count, nothing created, and the answer to the caller unchanged.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
@@ -15,7 +15,9 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
-const M = resolvers.Mutation as any;
+/** The three doors this file calls, typed by what the pins read (the resolver map itself is untyped). */
+type Door = (parent: unknown, args: Record<string, unknown>, ctx: Context) => Promise<{ id: string }>;
+const M = resolvers.Mutation as unknown as Record<'cloneAgentTask' | 'createAgentTask' | 'grantAppKeyScope', Door>;
 
 let org: { id: string; urn: string };
 let app: { id: string };
@@ -34,7 +36,7 @@ const uses = (keyId: string) => db.hostKeyUse.findMany({ where: { appKeyId: keyI
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = randomInt(1, 1_000_000);
   org = await db.organization.create({ data: { name: 'Fin', urn: `fin7032-${n}.example` }, select: { id: true, urn: true } });
   manager = await db.user.create({ data: { githubId: 59 * 1_000_000 + n, githubUsername: `fin-mgr-${n}`, roles: ['READER'] }, select: { id: true } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: manager.id, role: 'ADMIN' } });
@@ -58,9 +60,18 @@ describe('#7032 a host key refused on cloneAgentTask leaves one task_write use r
     expect(await taskCount()).toBe(before);
   });
 
-  it('with an input naming overrides (title, end conditions): still one row', async () => {
-    await expect(M.cloneAgentTask({}, { taskRef: taskId, input: { title: 'Copy', endConditions: ['PR_MERGED'] } }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'TASK_NOT_FOUND' } });
+  // The refusal comes from the source's gate, before `input` is read: no override reaches a gate of its own, so these
+  // inputs end at the same TASK_NOT_FOUND and the same single row as a call with none (pinned so a change that reads
+  // the input first, and refuses with another code, shows here).
+  it.each([
+    ['a title', { title: 'Copy' }],
+    ['end conditions', { endConditions: ['PR_MERGED'] }],
+    ['a parent', { parentTaskRef: generateId() }],
+  ])('an input naming %s: the same refusal, one row, nothing created', async (_name, input) => {
+    const before = await taskCount();
+    await expect(M.cloneAgentTask({}, { taskRef: taskId, input }, keyCtx(hostKey))).rejects.toMatchObject({ extensions: { code: 'TASK_NOT_FOUND' } });
     await oneRow('TASK_NOT_FOUND');
+    expect(await taskCount()).toBe(before);
   });
 
   it('an unknown task: the same answer, one row', async () => {
@@ -81,9 +92,16 @@ describe('#7032 a host key refused on cloneAgentTask leaves one task_write use r
     await oneRow('TASK_NOT_FOUND');
   });
 
-  it('a key that never held host:operate records nothing, and neither does a person', async () => {
+  it('a key that never held host:operate: the same answer, nothing recorded', async () => {
     await expect(M.cloneAgentTask({}, { taskRef: taskId }, keyCtx(plainKey))).rejects.toMatchObject({ extensions: { code: 'TASK_NOT_FOUND' } });
-    await M.cloneAgentTask({}, { taskRef: taskId }, personCtx());
+    expect(await db.hostKeyUse.count()).toBe(0);
+  });
+
+  it('a person clones the task: a task is created, nothing is recorded', async () => {
+    const before = await taskCount();
+    const clone = await M.cloneAgentTask({}, { taskRef: taskId }, personCtx());
+    expect(clone.id).not.toBe(taskId);
+    expect(await taskCount()).toBe(before + 1);
     expect(await db.hostKeyUse.count()).toBe(0);
   });
 });

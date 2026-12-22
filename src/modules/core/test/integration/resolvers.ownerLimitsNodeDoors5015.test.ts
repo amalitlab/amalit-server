@@ -255,7 +255,7 @@ describe('#5015 mergeMemories', () => {
 
 describe('#5015 mergeMemories judges each batch once, at an exact fit', () => {
   const merge = (target: string, batchSize?: number) => mergeMemoryGraph(db, {
-    ownerLimitCaller: { userId: u }, sourceMemoryId: mO, targetMemoryId: target,
+    ownerLimitCaller: { userId: u }, authorizeSource: null, sourceMemoryId: mO, targetMemoryId: target,
     fields: new Set(['CONTENT', 'EDGES']), deleteSourceMem: false, editor: { userId: u }, batchSize,
   });
   const inMemory = (memoryId: string) => db.node.count({ where: { memoryId, deletedAt: null } });
