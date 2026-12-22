@@ -92,7 +92,7 @@ export function makeWorld(): World {
  * migration PR whose receipt, Main SHA, hash and readiness reads are simulated. `kind` names the one thing that is wrong.
  */
 export function realCollector(kind = 'valid'): World {
-  const w = makeWorld(); const old = w.run.getMockImplementation()!;
+  const w = makeWorld(); const old = w.run.getMockImplementation() as (c: string, a: string[]) => unknown;
   const url = `https://github.com/${REPO}/pull/42`, dir = '20261201000000_composition', sql = 'SELECT 1;\n';
   const build = { id: 'build', handle: 'AT1', parentTaskId: 'root', status: 'STARTED', properties: {} };
   const completion = { id: 'completion', handle: 'AT1.1', parentTaskId: build.id, status: 'STARTED', assignee: { id: 'cm', name: 'Manager' }, properties: {} };
@@ -115,7 +115,7 @@ export function realCollector(kind = 'valid'): World {
       if (args[1] === 'events') return ok({ events: [{ type: args[args.indexOf('--type') + 1], payload: { head: PR_HEAD, pullRequest: url } }], hasMore: false });
       if (args[1] === 'pr') return ok({ ready: kind !== 'not ready', head: PR_HEAD, slots: [] });
     }
-    return old(cmd, args);
+    return old(cmd, args) as never;
   });
   return w;
 }
