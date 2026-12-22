@@ -193,9 +193,8 @@ describe('#7464 6: licence answers the first four left unpinned', () => {
     // The licence judgement reads it as GONE (the grant row alone no longer lets it through) ...
     expect(await classifyOrgAgentLicense(db, org.id, gone)).toBe('GONE');
     // ... and the publish refuses it: the transaction's liveness fence on the imported Agent answers first (FORBIDDEN), so
-    // a deleted Agent never reaches MissingGrantError through this operation. Either refusal keeps the same outcome.
+    // a deleted Agent never reaches MissingGrantError through this operation. The refusal pinned here is the fence's.
     const refusal = await publishAgentImport(db, { parentAgentId: parentId, importedAgentId: gone, position: 1, actorId: admin }).catch((e: unknown) => e);
-    expect(refusal).toBeInstanceOf(Error);
     expect((refusal as { extensions?: { code?: string } }).extensions?.code).toBe('FORBIDDEN');
     expect(await db.agentImport.count()).toBe(0);
   });
@@ -207,7 +206,7 @@ describe('#7464 6: licence answers the first four left unpinned', () => {
   });
 });
 
-describe('#7464 4: an org member who is not an ADMIN or OWNER', () => {
+describe('#7464 6: an org member who is not an ADMIN or OWNER', () => {
   it('is refused by the definition gate itself when publishing an import of an own never-licensed Agent, and no grant row is written', async () => {
     const n = generateId().slice(-8);
     const member = (await db.user.create({ data: { id: generateId(), name: 'member', handle: `member-6970-${n}`, roles: ['READER'] } })).id;
@@ -230,6 +229,25 @@ describe('#7464 4: an org member who is not an ADMIN or OWNER', () => {
     expect(res.body.singleResult.data?.publishAgentImport ?? null).toBeNull();
     expect(res.body.singleResult.errors?.[0]?.extensions?.code).toBe(gate?.extensions?.code);
     expect(res.body.singleResult.errors?.[0]?.message).toBe(gate?.message);
+    expect(await grantOf(org.id, ownId)).toBeNull();
+    expect(await db.agentImport.count()).toBe(0);
+  });
+
+  // The resolver's gate refuses this caller before the operation runs, so the case above cannot tell whether the
+  // operation's own gate is there. Calling the operation with the caller's context leaves that gate alone to refuse.
+  it('is refused by the gate inside the publish transaction too, and no grant row is written', async () => {
+    const n = generateId().slice(-8);
+    const member = (await db.user.create({ data: { id: generateId(), name: 'member', handle: `member-7549-${n}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'CONTRIBUTOR' } });
+    const ctx = { db, userId: member, roles: ['READER'] } as Context;
+    const parent = await db.agent.findUniqueOrThrow({ where: { id: parentId } });
+    const gate = await requireAgentDefinitionAccess(ctx, parent).then(() => null, (e: unknown) => e as { message: string; extensions?: { code?: string } });
+    expect(gate?.extensions?.code).toBeDefined();
+
+    const refusal = await publishAgentImport(db, { parentAgentId: parentId, importedAgentId: ownId, position: 1, actorId: member }, ctx)
+      .then(() => null, (e: unknown) => e as { message: string; extensions?: { code?: string } });
+    expect(refusal?.extensions?.code).toBe(gate?.extensions?.code);
+    expect(refusal?.message).toBe(gate?.message);
     expect(await grantOf(org.id, ownId)).toBeNull();
     expect(await db.agentImport.count()).toBe(0);
   });

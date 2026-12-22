@@ -173,6 +173,7 @@ describe('#5003 — visibility rides the record gate, not the row\'s audience', 
   });
 
   it('a soft-deleted row keeps the existing behaviour: withheld, like the description', async () => {
+    let stamped = 0; // rows the proxy marked deleted: if the page read's select ever changes, nothing is stamped and the test must say so
     const page = await Q.appMemoryScope({}, { appRef: appId, limit: 200 }, {
       ...ctx('member'),
       db: new Proxy(db, {
@@ -189,7 +190,11 @@ describe('#5003 — visibility rides the record gate, not the row\'s audience', 
                 // reads. (#7243: the read gate's own row load selects `deletedAt` too, so `deletedAt` alone no longer tells
                 // the page read apart; stamping that load as well would make the gate drop the row before the page reads it.)
                 if (args?.select?.deletedAt === true && args.select.description === true) {
-                  return rows.map((r) => (r.id === mem.KnowPub ? { ...r, deletedAt: new Date() } : r));
+                  return rows.map((r) => {
+                    if (r.id !== mem.KnowPub) return r;
+                    stamped += 1;
+                    return { ...r, deletedAt: new Date() };
+                  });
                 }
                 return rows;
               };
@@ -198,6 +203,7 @@ describe('#5003 — visibility rides the record gate, not the row\'s audience', 
         },
       }) as typeof db,
     });
+    expect(stamped, 'the page read was recognised and one row stamped deleted').toBeGreaterThanOrEqual(1);
     const gone = (page.items as Row[]).find((r) => r.memoryId === mem.KnowPub)!;
     expect(gone, 'still listed').toBeDefined();
     expect(gone.description).toBeNull();

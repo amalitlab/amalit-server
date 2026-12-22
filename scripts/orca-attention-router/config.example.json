@@ -1,7 +1,7 @@
 {
   "app": "hrn:app:hadronmemory.com:hadron-dev-team",
   "channel": "01a0a702033c7099b23cbd358cd0c269",
-  "hadronCli": "/Users/holger/bin/amalit",
+  "hadronCli": "/usr/local/bin/amalit",
   "orcaCli": "/Applications/Orca.app/Contents/Resources/bin/orca",
   "stateDir": "~/Library/Application Support/hadron-orca-attention-router",
   "busyWaitMs": 60000,
