@@ -163,6 +163,8 @@ describe('extractParentNodeToMemory — class + governance preservation', () => 
     const group = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: 'ex-org:grp', name: 'grp', class: 'group', visibility: 'GROUP' },
     });
+    // hadron-internal#157: extracting takes a read of the group in the caller's own right, so the caller is a member of it.
+    await db.memoryMember.create({ data: { memoryId: group.id, userId: user.id, role: 'owner' } });
     const parent = await createDbNode(db, { loc: 'topic', memoryId: group.id, content: 'topic root' });
     await createDbNode(db, { loc: 'topic:sub', memoryId: group.id });
 
@@ -304,6 +306,8 @@ describe('extractParentNodeToMemory — guards', () => {
     const sys = await db.memory.create({
       data: { id: generateId(), organizationId: org.id, urn: 'ex-org:sys', name: 'sys', class: 'system', visibility: null },
     });
+    // The caller manages the Agent this memory belongs to, so they read it in their own right (hadron-internal#157).
+    await db.agent.create({ data: { name: 'Sys', urn: 'ex-org:sys-agent', organizationId: org.id, systemMemoryId: sys.id } });
     const parent = await createDbNode(db, { loc: 'root', memoryId: sys.id });
     await expect(
       M.extractParentNodeToMemory(null, { parentRef: parent.id, targetUrn: 'ex-org::extracted' }, asAdmin()),

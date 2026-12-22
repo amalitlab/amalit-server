@@ -17,7 +17,7 @@
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -193,7 +193,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,

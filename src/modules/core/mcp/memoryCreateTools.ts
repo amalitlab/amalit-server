@@ -14,6 +14,7 @@ import { memoryMutations } from '../api/graphql/schema/resolvers.mutation.memory
 import { SHAPE_HADRON_CREATE_MEMORY } from './coreToolShapes.js';
 import { createMemoryRefusalText, toolErrorResult } from './toolError.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
+import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
 
 export function registerMemoryCreateTools(
   server: AmalitMcpServer,
@@ -41,7 +42,7 @@ export function registerMemoryCreateTools(
         userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };

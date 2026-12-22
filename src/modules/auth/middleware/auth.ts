@@ -221,7 +221,7 @@ export type CredentialStatus = 'authenticated' | 'refused' | 'anonymous' | 'unav
 //
 // **Bearer-token-only by design.** Spec 025 FR-007 sets a server-domain
 // `amalit_token` cookie via the GitHub OAuth callback's Option-C path
-// (see src/server.ts /auth/github/callback). That cookie exists so the
+// (see api/providerSignInRoutes.ts, /auth/github/callback). That cookie exists so the
 // AS-domain /oauth/authorize consent screen (Phase 2) can authenticate
 // the user. It is **NOT** an alternative auth source for /mcp or
 // /graphql. This middleware MUST NOT learn to accept cookies — doing so

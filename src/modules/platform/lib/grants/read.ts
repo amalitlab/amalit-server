@@ -200,7 +200,7 @@ export function isManagerAudience(row: object): boolean { return managerAudience
 const useReaderAudience = new WeakSet<object>();
 /**
  * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): mark a row read by one of the grant's
- * readers under cor:acl:140:05 (whoever manages the App; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
+ * readers under cor:acl:140:05 (whoever manages the App and may read its content; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
  * its notes. A mark on the parent object, as the others are. Fails closed: a row no read marked (the plain record revokeGrant and
  * withdrawGrant hand an issuer or requester who does not manage the App, or any new surface) lists no uses.
  */

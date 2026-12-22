@@ -344,6 +344,9 @@ async function writeClone(
   const memoryCopy = await cloneMemoryGraphInTx(tx, {
     extraOwnerChecks: [{ key: 'agents', amount: 1n }],
     ownerLimitCaller: ownerLimitCaller(ctx),
+    // hadron-internal#157: the copy reads the source in the caller's own right already: the plan refuses a source Agent
+    // that is neither PUBLIC nor one the caller manages (AGENT_NOT_PUBLIC), and a PUBLIC one is read by everyone.
+    authorizeSource: null,
     sourceMemoryId: plan.systemMemoryId,
     name: `${name} System`,
     newUrn: `${urn}-system`,

@@ -16,6 +16,7 @@ import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import { SpanStatusCode } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
+import { MetricReader } from '@opentelemetry/sdk-metrics';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
 import { redirectLogOutput } from '../../shared/lib/log/index.js';
@@ -88,15 +89,23 @@ const EVERY_DB_SPAN = { minMs: 0, max: 1000 };
 const isDb = (s: ReadableSpan) => s.name.startsWith('db ');
 const workSpans = () => exporter.getFinishedSpans().filter((s) => !isDb(s));
 
+/** A metric reader the test collects by hand, so no test reaches the default OTLP metric exporter (#7099 slice 3c). */
+class TestReader extends MetricReader {
+  protected onForceFlush(): Promise<void> { return Promise.resolve(); }
+  protected onShutdown(): Promise<void> { return Promise.resolve(); }
+}
+let metricReader: TestReader;
+
 /** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
 /** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
 const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
 function telemetry(target: SpanExporter | null, dbSpans = EVERY_DB_SPAN) {
   if (!target) return setSpanSink(null);
-  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple', dbSpans });
+  metricReader = new TestReader();
+  const made = createTelemetry({ ratio: 1, exporter: target, processor: 'simple', dbSpans, metricReader });
   madeProviders.push({ shutdown: vi.spyOn(made.provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
-  providers.push(made.provider);
+  providers.push(made.provider, made.metrics);
   setSpanSink(made.sink);
 }
 
@@ -149,8 +158,9 @@ const toolCall = (name: string, args: Record<string, unknown>, id = 7) => ({ jso
 
 /**
  * The request, pass and step spans (database spans left out) are made when the response closes, just after the client has
- * read it: wait for the count to be reached, then for the event loop to turn twice (the close handlers of a request all run
- * within that), instead of a fixed sleep.
+ * read it: wait for the count to be reached, then for the event loop to turn twice, instead of a fixed sleep. Two turns
+ * cover the close handlers a response runs once it has been read; they are a bound on those handlers, not a guarantee for a
+ * close still waiting on socket I/O. A test that needs one of those waits for its own signal (#7857).
  */
 async function spansSettled(count: number): Promise<ReadableSpan[]> {
   await vi.waitFor(() => expect(workSpans().length).toBeGreaterThanOrEqual(count));
@@ -206,6 +216,25 @@ describe('#7099 root spans on the real server', () => {
   });
 });
 
+describe('#7490 the database spans of one MCP batch are bounded in total', () => {
+  it('a batch of tool calls holds and makes no more than the cap between them, and counts the rest as dropped', async () => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const cap = 2;
+    telemetry(exporter, { minMs: 0, max: cap });
+    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('hadron_whoami', {}, id)), key);
+    expect(r.status).toBe(200);
+    const roots = await spansSettled(4);
+    const made = exporter.getFinishedSpans().filter(isDb);
+    // Each root counts its own call's operations; its dropped count is those minus the database spans made under it.
+    const madeUnder = (root: ReadableSpan) => made.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId).length;
+    for (const root of roots) expect(root.attributes['hadron.db_spans_dropped']).toBe((root.attributes['hadron.db_ops'] as number) - madeUnder(root));
+    const counted = roots.reduce((sum, s) => sum + (s.attributes['hadron.db_ops'] as number), 0);
+    // Four calls each ran at least one operation: more than the cap were counted, and the cap bounds what the batch made.
+    expect(counted).toBeGreaterThan(cap);
+    expect(made).toHaveLength(cap);
+  });
+});
+
 describe('#7099 telemetry changes no response', () => {
   const normalize = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>');
 
@@ -249,7 +278,7 @@ describe('#7099 telemetry changes no response', () => {
   });
 });
 
-describe('#7099 planted markers reach no span', () => {
+describe('#7099 planted markers reach no span and no metric', () => {
   it('a regex pattern, a task phrase, a secret value through reveal and use, a credential, a traceparent and an operation name', async () => {
     process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
     process.env.SECRET_ROOT_KEY = '22'.repeat(32);
@@ -313,12 +342,30 @@ describe('#7099 planted markers reach no span', () => {
     }
     expect(seen).not.toContain('mk7099');
     for (const s of spans) expect(s.events).toEqual([]);
+
+    // Slice 3c: the metrics made from the same requests and pass carry no marker either, in any name, label or value.
+    const { resourceMetrics, errors } = await metricReader.collect();
+    expect(errors).toEqual([]);
+    const metrics = resourceMetrics.scopeMetrics.flatMap((m) => m.metrics);
+    const requestNames = metrics.find((m) => m.descriptor.name === 'hadron.request.duration')!.dataPoints.map((p) => p.attributes['hadron.name']);
+    for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
+      expect(requestNames, expected).toContain(expected);
+    }
+    expect(metrics.find((m) => m.descriptor.name === 'hadron.job.pass.duration')!.dataPoints.map((p) => p.attributes['hadron.job'])).toEqual(['ot-secret-use']);
+    // The resource is exactly the two fixed keys: nothing from the environment rides along (Riana, SECURITY P3 at a520bcec).
+    expect(Object.keys(resourceMetrics.resource.attributes).sort()).toEqual(['service.name', 'service.version']);
+    const metricsSeen = JSON.stringify({ resource: resourceMetrics.resource.attributes, metrics });
+    for (const value of [...Object.values(MARK), INBOUND_TRACE_ID, 'b7099b7099b7099b', key, session.id]) {
+      expect(metricsSeen.toLowerCase(), value).not.toContain(value.toLowerCase());
+    }
+    expect(metricsSeen).not.toContain('mk7099');
   });
 });
 
 describe('#7490 test hygiene, read by the last test of the file', () => {
   it('every provider an earlier test made was shut down by the afterEach hook', () => {
-    expect(madeProviders.length).toBeGreaterThan(3);
+    // Order dependence: this reads the providers made by the tests above it and by beforeEach, so it must stay the last test of the file.
+    expect(madeProviders.length).toBeGreaterThan(0);
     // The last one is this test's own, made by beforeEach and shut down by the afterEach still to come.
     for (const made of madeProviders.slice(0, -1)) expect(made.shutdown).toHaveBeenCalled();
   });

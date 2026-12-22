@@ -21,24 +21,24 @@ import {
   type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type WakeBudget,
 } from '../../modules/proj/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
-import { projUrnKindList } from '../../modules/proj/lib/urnKinds.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
 import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
+import { fillProjForTests } from '../../modules/proj/test/fill.js';
 
 // `platform`'s own fillers first, as they were registered first in this file: the order of a register's providers
 // is the order they are filled in (`core`'s `urnKinds` lists `platform`, then `proj`). Platform's are in `platform/test/fill.ts`.
 fillPlatformForTests();
+// `proj`'s own fillers next, in `proj/test/fill.ts`: `core`'s `urnKinds` lists `platform`, then `proj`.
+fillProjForTests();
 
 // What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
 // Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
 // a static import in that file would have bound, and a test's `vi.mock` of either module still applies.
 testCleanupNeeds.provide('writesToFinish', 'analytics', async () => (await import('../../modules/analytics/lib/usageRecorder.js')).drainNodeUsage);
 testCleanupNeeds.provide('stateToForget', 'billing', async () => (await import('../../modules/billing/lib/metering/priceCache.js')).clearPriceCache);
-
-authNeeds.provide('userMergeOpenAlarmCount', 'proj', async (db, sourceId, targetId) => (await import('../../modules/proj/lib/agentTasks/userMergeAlarmCount.js')).userMergeOpenAlarmCount(db, sourceId, targetId));
 
 // `auth`'s slots for deleting an owner, under the composition's names. Loaded on the call: tests mock what these
 // files import (the tool client, the chat tool teardown, the asset purge).
@@ -113,9 +113,6 @@ coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   }
   return recordedKeyCall(db, caller, use, call, countOf);
 });
-
-// `core`'s answer slot `urnKinds`, `proj`'s list; `platform`'s is filled first, in `platform/test/fill.ts`, so the order is `platform`, then `proj`.
-coreNeeds.provide('urnKinds', 'proj', projUrnKindList);
 
 // `core`'s required slot `appRowActs`, the composition's record under its name (`../appRowActs.ts`). Both of its parts,
 // `platform`'s and `proj`'s, import only types at load and load their bodies when a member is asked, so importing the
@@ -256,22 +253,6 @@ platformNeeds.provide('pendingChecks', 'team', async () => {
 platformNeeds.provide('hostKeys', 'team', async () => {
   const m = await import('../../modules/team/lib/hostOperations/hostKey.js');
   return Object.freeze({ keyEverHeldHostOperate: m.keyEverHeldHostOperate, recordHostKeyUseApart: m.recordHostKeyUseApart, recordedKeyCall: m.recordedKeyCall });
-});
-
-// `platform`'s three slots of `proj` (`platform/needs.ts`, "Three slots of `proj`"), the same way: `proj`'s own functions.
-platformNeeds.provide('projectZero', 'proj', async () => {
-  const m = await import('../../modules/proj/lib/agentTasks/projectZero.js');
-  return Object.freeze({ ensureProjectZero: m.ensureProjectZero });
-});
-platformNeeds.provide('modelGroups', 'proj', async () => {
-  const m = await import('../../modules/proj/lib/agentTasks/modelGroups.js');
-  return Object.freeze({ effectiveModelGroups: m.effectiveModelGroups, matchingModelGroupNames: m.matchingModelGroupNames });
-});
-
-// `platform`'s slot `taskRefs` (hadron-server#7497), the same way: `proj`'s `resolveTaskRef`, loaded on the call.
-platformNeeds.provide('taskRefs', 'proj', async () => {
-  const m = await import('../../modules/proj/api/graphql/schema/resolvers.agentTask.js');
-  return Object.freeze({ resolveTaskRef: m.resolveTaskRef });
 });
 
 // `proj`'s two slots (`proj/needs.ts`, hadron-server#6887), the same way: `team`'s steps of the matcher tick and the
