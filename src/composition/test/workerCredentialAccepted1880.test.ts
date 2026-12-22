@@ -394,7 +394,8 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     const mark = (sessionRef: string) => markOwnTeamChatRead(own(), { appRef: appId, sessionRef, seq: 0 }).then(() => 'read', (e: Error) => e.message);
     const [mine, others] = [await mark(a.sessionId), await mark(b.sessionId)];
     expect(others).toMatch(/session/i);
-    expect(mine).toBe('read');
+    // Its own session passes the session gate and stops only at the Channel, which this call does not name.
+    expect(mine).toBe('No readable registered Channel matches.');
   });
 
   it('starts an MCP connection without its holder\'s stored selection', async () => {

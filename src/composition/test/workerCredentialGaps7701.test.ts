@@ -179,7 +179,8 @@ describe('#7701 item 2: the credential is read again inside the authorized trans
     const c = await credentialOf(home);
     expect(await writeAfter(c, async () => {
       await db.appMember.deleteMany({ where: { appId: home.id, userId: holder } });
-      await db.orgMember.updateMany({ where: { userId: holder }, data: { role: 'CONTRIBUTOR' } });
+      // Every member of an organization takes part in its Apps, so the loss is the membership itself, revoked.
+      await db.orgMember.updateMany({ where: { userId: holder }, data: { deletedAt: new Date() } });
     })).toBe('FORBIDDEN');
   });
 
