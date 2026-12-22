@@ -11,6 +11,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
+import { redirectLogOutput } from '../../../../../shared/lib/log/index.js';
 import { appAdmissionOf, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
@@ -92,6 +93,15 @@ describe('an App handed along by some other authority is the App its own read an
     expect(await appAsItsOwnReadAnswers(ctxOf('orgAdmin'), row)).toBeNull();
   });
 
+  it('a deleted App through Query.app on the same row is not answered either', async () => {
+    await db.app.update({ where: { id: orgApp.id }, data: { deletedAt: new Date() } });
+    const row = await db.app.findUniqueOrThrow({ where: { id: orgApp.id } });
+    const c = ctxOf('orgAdmin');
+    const viaQuery = await ask(`{ app(ref: "${orgApp.id}") { id } }`, c);
+    expect(viaQuery.data?.app ?? null).toBeNull();
+    expect(await appAsItsOwnReadAnswers(c, row)).toBeNull();
+  });
+
   it('the admission is recorded as Query.app records it, for every kind of reader', async () => {
     const MQ = resolvers.Query as any;
     const readers: Array<[Person, typeof orgApp]> = [
@@ -140,11 +150,20 @@ describe('through the mutation: the read gate decides what the answer carries, a
   });
 
   it('a read that cannot be made (an error after the commit): the key is still answered, the App is null', async () => {
-    const answer = await rotate(afterRotation('orgAdmin', 'fail'));
+    const lines: Array<Record<string, unknown>> = [];
+    const undo = redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'error');
+    let answer: any;
+    try { answer = await rotate(afterRotation('orgAdmin', 'fail')); } finally { undo(); }
     expect(answer.errors).toBeUndefined();
     expect(answer.data.regenerateAppKey.rawKey).toMatch(/^hdr_app_[0-9a-f]{64}$/);
     expect(answer.data.regenerateAppKey.app).toBeNull();
     expect(await liveKeys()).toBe(1);
+    // the error is logged, not swallowed: a line for this App, carrying the error's name, and no key text
+    const logged = lines.filter((l) => l.event === 'app.read_undecided');
+    expect(logged).toHaveLength(1);
+    expect(logged[0]).toMatchObject({ level: 'error', appId: orgApp.id, err: { name: 'Error' } });
+    expect(JSON.stringify(lines)).not.toContain(answer.data.regenerateAppKey.rawKey);
+    expect(JSON.stringify(lines)).not.toContain('read failed'); // the message is not logged
   });
 
   it('the control: the same caller on the plain client is answered the App', async () => {
