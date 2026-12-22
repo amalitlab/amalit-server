@@ -75,6 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
+import { keepCredentialReach, credentialKeeps } from '../../../lib/auth/credentialReach.js';
 import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
@@ -819,6 +820,8 @@ export async function canReadMemoryRecord(
   memory: MemoryRecordGateRow,
   batch?: MemoryRecordReadBatch,
 ): Promise<boolean> {
+  // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record.
+  if (ctx.workerCredential && !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
@@ -1823,7 +1826,8 @@ async function accessibleMemoryIdsWithin(
       const readable = await filterReadableMemoryIds(ctx.db, ctx, privateCandidates.map(m => m.id));
       for (const m of privateCandidates) if (!readable.has(m.id)) accessibleIds.delete(m.id);
     }
-    return [...accessibleIds];
+    // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it.
+    return keepCredentialReach(ctx.db, ctx, [...accessibleIds], 'read');
   }
 
   // Unauthenticated — public memories only. #653: exclude app-scoped rows — an

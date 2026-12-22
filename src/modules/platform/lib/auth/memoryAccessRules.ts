@@ -28,6 +28,7 @@ const workingMemory = () => import('./workingMemoryReach.js');
 const appMemberRecord = () => import('./appIdMemberRecord.js');
 const keyListing = () => import('./appKeyListing.js');
 const boundSession = () => import('./boundSessionReach.js');
+const credentialReach = () => import('./sessionCredentialReach.js');
 const sessionScope = () => import('./sessionScopedMemoryIds.js');
 const readGrants = () => import('../grants/readGrant.js');
 const writeGrants = () => import('../grants/writeGrant.js');
@@ -99,6 +100,12 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     ids: async ({ db, appId, sessionId, caller }) => (await sessionScope()).sessionScopedMemoryIds(db, appId, sessionId, caller),
     reach: async ({ db, appId, sessionId, caller }) => (await boundSession()).boundSessionAccess(db, appId, sessionId, caller),
     writes: async ({ db, appId, sessionId, caller, memoryId }) => (await boundSession()).boundSessionWrites(db, appId, sessionId, caller, memoryId),
+  },
+  sessionCredentialReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'narrows',
+    allows: async ({ db, credentialId, memoryIds, operation }) => (await credentialReach()).sessionCredentialAllows(db, credentialId, memoryIds, operation),
   },
   readGrantReach: {
     kind: 'any-row',

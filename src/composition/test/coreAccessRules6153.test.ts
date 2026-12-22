@@ -268,6 +268,7 @@ const KEYS = {
   personOwnedAppIdMembers: { kind: 'app-row', operation: ['read', 'write'], effect: 'widens' },
   appIdMemberRecord: { kind: 'any-row', operation: ['record'], effect: 'widens' },
   boundSessionReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'replaces' },
+  sessionCredentialReach: { kind: 'any-row', operation: ['read', 'write', 'list', 'record'], effect: 'narrows' },
   readGrantReach: { kind: 'any-row', operation: ['read', 'list', 'record'], effect: 'widens' },
   runWriteGrant: { kind: 'any-row', operation: ['write'], effect: 'widens' },
   ownAppIdMemory: { kind: 'app-row', operation: ['read', 'list'], effect: 'widens' },
@@ -283,6 +284,7 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
+  sessionCredentialReach: ['allows'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
@@ -388,6 +390,10 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       appIdMemberRecord: {
         ...p.appIdMemberRecord,
         memberApp: (ask) => { clients.push(ask.db); return p.appIdMemberRecord.memberApp(ask); },
+      },
+      sessionCredentialReach: {
+        ...p.sessionCredentialReach,
+        allows: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.allows(ask); },
       },
       boundSessionReach: {
         ...p.boundSessionReach,
@@ -801,6 +807,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
+      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail },
       readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },

@@ -136,6 +136,13 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
     reach: async () => new Map(),
     writes: async () => false,
   },
+  // #1880 (S4): a narrowing rule refuses: a server with no `platform` has no worker session's credential to admit.
+  sessionCredentialReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'narrows',
+    allows: async () => new Set(),
+  },
   readGrantReach: {
     kind: 'any-row',
     operation: ['read', 'list', 'record'],

@@ -277,7 +277,8 @@
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
- * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
+ * | `sessionCredentialReach` | any row | read, write, list, record | narrows | for a caller with a worker session's credential (#1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP row read gate (`canReadMemoryRow`) and list (`getAccessibleMemoryIds`), and the write gate (`canWriteToMemoryRow`) |
+| `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
  * | `personalKeyReach` | a personal or private row (it names personal rows only) | read, list, record | widens | the row read gate (point and batch), the MCP list (`getAccessibleMemoryIds`), the GraphQL readable set and record gate, and the App key's `Query.memories` listing |
@@ -1186,6 +1187,17 @@ export interface MemoryAccessRules {
     reach(ask: AccessAsk & { appId: string; sessionId: string; caller: AuthContext }): Promise<ReadonlyMap<string, string>>;
     /** Write: may the session write this memory (its own, and only while the session is the App's)? */
     writes(ask: AccessAsk & { appId: string; sessionId: string; caller: AuthContext; memoryId: string }): Promise<boolean>;
+  };
+  /**
+   * #1880 (S4): what a worker session's credential may reach (QMG A): what its holder may reach in the organization or
+   * person that owns the worker's App, plus PUBLIC knowledge to read; never the holder's personal or private memories,
+   * and never a write to another worker's working memory. NARROWS: asked only for a caller with `workerCredential`,
+   * after the holder's own gates; a memory it leaves out is refused there, and it never admits one. The App and the
+   * holder come from the credential's row, never from the request.
+   */
+  sessionCredentialReach: AccessRuleKey<'any-row', readonly ['read', 'write', 'list', 'record'], 'narrows'> & {
+    /** The ids of `memoryIds` the credential may reach for `operation` (a point check asks with one id). */
+    allows(ask: AccessAsk & { credentialId: string; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
   };
   /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach

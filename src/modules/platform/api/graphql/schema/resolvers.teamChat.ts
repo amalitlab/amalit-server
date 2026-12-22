@@ -931,8 +931,14 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
   // end-user session out of the team space (Codex P1 on PR #1169); for a host
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
-  if (!(await hostMemoryReadable(ctx, channel.memoryId, app))) throw channelNotFound(ref);
-  if (mode === 'post') await requireChannelPostAccess(ctx, app, channel.memoryId);
+  // #1880 (S4, cor:agt:020:04): a worker session's credential POSTS in another team's chat while its holder may write
+  // there, in this organization or another, so for a post the host is judged as the holder alone, as the cross-App
+  // author check does (`{ db, userId, roles: [] }`). Only the post: reading that chat stays under the credential's reach.
+  const judge = mode === 'post' && ctx.workerCredential
+    ? ({ db: ctx.db, userId: ctx.userId, roles: [] } as unknown as Context)
+    : ctx;
+  if (!(await hostMemoryReadable(judge, channel.memoryId, app))) throw channelNotFound(ref);
+  if (mode === 'post') await requireChannelPostAccess(judge, app, channel.memoryId);
   return {
     channelId: channel.id,
     lastSeq: channel.lastSeq,

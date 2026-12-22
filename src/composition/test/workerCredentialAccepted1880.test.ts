@@ -343,7 +343,7 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     expect(await state(mine)).toBe('withdrawn');
   });
 
-  it('lists the memories its holder lists in that session', async () => {
+  it('lists the memories its holder lists in that session, narrowed to its reach (S4)', async () => {
     await runnable();
     const list = async (token: string, headers = {}) => {
       const r = await gql(token, '{ memories { items { id } } }', {}, headers);
@@ -352,7 +352,13 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     };
     const holders = await list(key, { 'x-amalit-session': a.sessionId });
     expect(holders.length).toBeGreaterThan(0);
-    expect(await list(a.raw)).toEqual(holders);
+    // #1880 S4 (QMG A): what the holder lists in the App's organization, without the holder's personal or private ones.
+    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true } });
+    const inReach = rows
+      .filter((m) => m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+      .map((m) => m.id).sort();
+    expect(inReach.length).toBeGreaterThan(0);
+    expect(await list(a.raw)).toEqual(inReach);
   });
 
   it('owns its own session, not another of the same holder (behind the table)', () => {
