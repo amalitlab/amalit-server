@@ -25,10 +25,13 @@
  * modules both claim. The table's module is where the field WILL be served: until its endpoint exists `/graphql` is
  * the only address.
  *
- * **A type's home** is the module of most of its fields that have a resolver, the lowest module on a tie (the gate of
- * #7910, item 3). `table-owners.tsv` owns tables, not GraphQL types, so it is not the rule; for a type that has a
- * table of its own name the inventory prints whether the two agree (report only). A type with no resolver of its own
- * is placed by the schema text that holds it today (auth, core), else by the lowest module of a field that returns it.
+ * **A type's home** is, in this order (`homeBy` in the inventory): the module whose schema text states the type today
+ * (`schema-text`: auth, core); else the module of most of its fields that have a resolver, the lowest module on a tie
+ * (`fields`; the gate of #7910, item 3); else the lowest module among the root fields and the types that return it
+ * (`returned-by`). The schema text comes first because the fields the composition adds to a type (`extend type
+ * Organization`) are the upward ones and must not outvote the module that states it. `table-owners.tsv` owns tables,
+ * not GraphQL types, so it is not the rule; for a type that has a table of its own name the inventory prints whether
+ * the two agree (report only). A type that still has no home is refused unless it is in `HOMELESS_TYPES` (#7926).
  *
  * **An upward field** is a field whose module is above its type's home: the field the type's own endpoint cannot
  * serve.
@@ -51,7 +54,20 @@ const COMPOSITION_SCHEMA = join(SRC, 'composition/api/graphql/schema');
  */
 export const MODULE_ORDER = ['auth', 'core', 'specs', 'platform', 'proj', 'team', 'chatbot', 'analytics', 'fed', 'billing', 'tools/gh'] as const;
 export type OwnerModule = (typeof MODULE_ORDER)[number];
-const rankOf = (module: string): number => MODULE_ORDER.indexOf(module as OwnerModule);
+/** The rank of a module in `MODULE_ORDER`. A name outside it is a mistake in the input, not the lowest module (#7926). */
+const rankOf = (module: string): number => {
+  const rank = MODULE_ORDER.indexOf(module as OwnerModule);
+  if (rank < 0) throw new Error(`The module "${module}" is not in MODULE_ORDER (${MODULE_ORDER.join(', ')}): it cannot be ranked.`);
+  return rank;
+};
+
+/**
+ * The types that have no home today (#7926): the schema text of no module states them, none of their fields has a
+ * resolver and nothing returns them from a field that has an owner. They are emitted with `home: null` and their fields
+ * with module `''`. Any other type without a home fails the script, and a type here that finds one fails it too, so the
+ * list cannot go stale.
+ */
+export const HOMELESS_TYPES: readonly string[] = ['AgentAIConfig', 'AppAIConfig'];
 
 export interface FieldOwner {
   module: string;
@@ -142,16 +158,19 @@ function visit(index: Index, value: unknown, module: string, depth: number, seen
 
 async function buildIndex(manifests: ReadonlyArray<{ name: string; graphql?: { resolvers: object }; composedResolvers?: object }>): Promise<Index> {
   const index: Index = new Map();
-  const seen = new Set<object>();
+  // One `seen` set per module, not one for all: an object two modules both reach (a shared map) must be recorded for
+  // each of them, or the second claim is skipped and a double claim goes unseen (#7926).
+  const seenBy = new Map<string, Set<object>>();
+  const seenOf = (module: string): Set<object> => { let set = seenBy.get(module); if (!set) seenBy.set(module, set = new Set()); return set; };
   for (const manifest of manifests) {
-    visit(index, manifest.graphql?.resolvers, manifest.name, 0, seen);
-    visit(index, manifest.composedResolvers, manifest.name, 0, seen);
+    visit(index, manifest.graphql?.resolvers, manifest.name, 0, seenOf(manifest.name));
+    visit(index, manifest.composedResolvers, manifest.name, 0, seenOf(manifest.name));
   }
   for (const file of resolverFiles()) {
     const module = folderOfPath(file);
     if (!module || module === 'shared' || module === 'composition') continue;
     const exported = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
-    for (const value of Object.values(exported)) visit(index, value, module, 0, seen);
+    for (const value of Object.values(exported)) visit(index, value, module, 0, seenOf(module));
   }
   return index;
 }
@@ -161,7 +180,17 @@ async function buildIndex(manifests: ReadonlyArray<{ name: string; graphql?: { r
 
 /** `table-owners.tsv`: model name to the owner of its table. */
 function tableOwners(): Map<string, string> {
-  const rows = readFileSync(join(REPO, 'scripts/modules/table-owners.tsv'), 'utf8').split('\n').slice(1).filter(Boolean);
+  return parseTableOwners(readFileSync(join(REPO, 'scripts/modules/table-owners.tsv'), 'utf8'));
+}
+
+/** The rows of a `table-owners.tsv` text. Exported for the test of its header check (#7926). */
+export function parseTableOwners(text: string): Map<string, string> {
+  const [header, ...rows] = text.split('\n').filter((line, at) => at === 0 || line);
+  // The columns are read by position: a file whose layout moved must fail here and not give every table a wrong owner.
+  const columns = header.split('\t');
+  if (columns[0] !== 'model' || columns[2] !== 'owner') {
+    throw new Error(`scripts/modules/table-owners.tsv must have "model" as its first column and "owner" as its third; the header is "${header}".`);
+  }
   return new Map(rows.map((row) => { const [model, , owner] = row.split('\t'); return [model, owner] as const; }));
 }
 
@@ -260,31 +289,6 @@ const highest = (modules: Iterable<string>): string | null => {
   return best;
 };
 
-/** Every `name:` property of an object literal that is a field of `type` (not inside a function), under the property `type:` if given. */
-function inlineProperties(file: SourceFile, type: string | null, field: string): ts.Node[] {
-  const out: ts.Node[] = [];
-  const reached = (node: ts.Node, stopAt: ts.Node): boolean => {
-    for (let p: ts.Node | undefined = node.parent; p && p !== stopAt; p = p.parent) if (ts.isFunctionLike(p)) return false;
-    return true;
-  };
-  const collect = (scope: ts.Node): void => {
-    const walkNode = (n: ts.Node): void => {
-      if ((ts.isPropertyAssignment(n) || ts.isMethodDeclaration(n) || ts.isShorthandPropertyAssignment(n)) && n.name && keyName(n.name as ts.PropertyName) === field && reached(n, scope)) out.push(n);
-      ts.forEachChild(n, walkNode);
-    };
-    walkNode(scope);
-  };
-  if (type === null) { collect(file.source); return out; }
-  const typeScopes: ts.Node[] = [];
-  const findType = (n: ts.Node): void => {
-    if (ts.isPropertyAssignment(n) && keyName(n.name) === type && (ts.isObjectLiteralExpression(n.initializer) || ts.isCallExpression(n.initializer))) typeScopes.push(n.initializer);
-    ts.forEachChild(n, findType);
-  };
-  findType(file.source);
-  for (const scope of typeScopes) collect(scope);
-  return out;
-}
-
 const COMPOSITION_FILES = ['resolvers.ts', 'resolvers.serverInfo.ts', 'resolvers.types.ts'];
 
 /**
@@ -310,14 +314,53 @@ async function compositionExports(): Promise<Map<unknown, { file: string; name: 
   return out;
 }
 
-/** The module a composition-written field would move to, or null when its body uses nothing a module owns. */
-function compositionOwner(type: string, field: string, isRoot: boolean, owners: Map<string, string>): { module: string | null } | undefined {
-  const hits: Array<{ file: SourceFile; node: ts.Node }> = [];
+interface Written { file: SourceFile; node: ts.Node }
+
+let writtenIndex: Map<string, Written[]> | null = null;
+
+/**
+ * Every field the composition writes as a property, by `Type.field` (#7926: indexed once, where each field used to
+ * walk the three trees). A property of an object literal belongs to the type under which it is written: the nearest
+ * enclosing property named for the type whose value is an object or a call, outside any function (`Query: { me: ... }`,
+ * `Organization: { ...build() }`). A root field is looked up under `Query` or `Mutation`, so a helper that happens to
+ * share a field's name elsewhere in the file is not read as the field.
+ */
+function writtenFields(): Map<string, Written[]> {
+  if (writtenIndex) return writtenIndex;
+  const index = new Map<string, Written[]>();
+  const add = (key: string, entry: Written): void => { const list = index.get(key); if (list) list.push(entry); else index.set(key, [entry]); };
   for (const name of COMPOSITION_FILES) {
     const file = load(join(COMPOSITION_SCHEMA, name));
-    // A root field is written beside its map, in `resolvers.ts` or the file it spreads; a type's field under the type.
-    for (const node of inlineProperties(file, isRoot ? null : type, field)) hits.push({ file, node });
+    const reached = (node: ts.Node, stopAt: ts.Node): boolean => {
+      for (let p: ts.Node | undefined = node.parent; p && p !== stopAt; p = p.parent) if (ts.isFunctionLike(p)) return false;
+      return true;
+    };
+    const collect = (type: string, scope: ts.Node): void => {
+      const walkNode = (n: ts.Node): void => {
+        if ((ts.isPropertyAssignment(n) || ts.isMethodDeclaration(n) || ts.isShorthandPropertyAssignment(n)) && n.name) {
+          const field = keyName(n.name as ts.PropertyName);
+          if (field !== null && reached(n, scope)) add(`${type}.${field}`, { file, node: n });
+        }
+        ts.forEachChild(n, walkNode);
+      };
+      walkNode(scope);
+    };
+    const findTypes = (n: ts.Node): void => {
+      if (ts.isPropertyAssignment(n) && (ts.isObjectLiteralExpression(n.initializer) || ts.isCallExpression(n.initializer))) {
+        const type = keyName(n.name);
+        if (type !== null) collect(type, n.initializer);
+      }
+      ts.forEachChild(n, findTypes);
+    };
+    findTypes(file.source);
   }
+  writtenIndex = index;
+  return index;
+}
+
+/** The module a composition-written field would move to, or null when its body uses nothing a module owns. */
+function compositionOwner(type: string, field: string, owners: Map<string, string>): { module: string | null } | undefined {
+  const hits = writtenFields().get(`${type}.${field}`) ?? [];
   if (hits.length === 0) return undefined;
   if (hits.length > 1) throw new Error(`The field ${type}.${field} is written ${hits.length} times in the composition: it cannot be attributed.`);
   const [{ file, node }] = hits;
@@ -333,6 +376,8 @@ type Resolvers = Record<string, Record<string, unknown> | undefined>;
 /** What the owners are made from. Handed in so a test can plant a field; the command passes the real server's. */
 export interface OwnerInput {
   typeDefs: string;
+  /** The types that may have no home; the command passes none and gets `HOMELESS_TYPES`. A test plants its own. */
+  homeless?: readonly string[];
   resolvers: object;
   manifests: ReadonlyArray<{ name: string; graphql?: { typeDefs: string; resolvers: object }; composedResolvers?: object }>;
 }
@@ -345,7 +390,7 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   const roots = new Map<string, string>();
   for (const root of [schema.getQueryType(), schema.getMutationType(), schema.getSubscriptionType()]) if (root) roots.set(root.name, root.name);
 
-  const attribute = (type: string, field: string, isRoot: boolean): FieldOwner | null => {
+  const attribute = (type: string, field: string): FieldOwner | null => {
     const fn = (input.resolvers as Resolvers)[type]?.[field];
     if (typeof fn !== 'function') return null;
     const composed = input.manifests.filter((m) => (m.composedResolvers as Record<string, Record<string, unknown>> | undefined)?.[type]?.[field] !== undefined);
@@ -354,7 +399,7 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
     if (modules.size > 1) throw new Error(`The field ${type}.${field} is answered by more than one module (${[...modules].sort().join(', ')}): it cannot be attributed.`);
     if (modules.size === 1) return { module: [...modules][0] };
     let module: string | null;
-    const written = compositionOwner(type, field, isRoot, tables);
+    const written = compositionOwner(type, field, tables);
     if (written) module = written.module;
     else {
       // Not written as a property: a map the composition builds in a loop and exports, read from its declaration.
@@ -373,7 +418,7 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
     if (!type || !isObjectType(type)) continue;
     rootFields[rootName] = {};
     for (const field of Object.keys(type.getFields()).sort()) {
-      const owner = attribute(rootName, field, true);
+      const owner = attribute(rootName, field);
       if (!owner) throw new Error(`The root field ${rootName}.${field} has no resolver: it cannot be attributed.`);
       // A root field of the composition that uses nothing a module owns has no module to move to; saying so beats a guess.
       if (owner.module === '') throw new Error(`The root field ${rootName}.${field} is written in the composition and uses nothing a module owns: it cannot be attributed.`);
@@ -386,7 +431,13 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   const stated = new Map<string, string>();
   for (const manifest of input.manifests) {
     if (!manifest.graphql) continue;
-    for (const match of manifest.graphql.typeDefs.matchAll(/^\s*(?:type|interface|input|enum|union|scalar)\s+([A-Za-z_]\w*)/gm)) stated.set(match[1], manifest.name);
+    // Descriptions (`"""` blocks) and comments are not declarations: a line of one that starts with `type X` is no type.
+    const text = manifest.graphql.typeDefs.replace(/"""[\s\S]*?"""/g, '').replace(/#.*$/gm, '');
+    for (const match of text.matchAll(/^\s*(?:type|interface|input|enum|union|scalar)\s+([A-Za-z_]\w*)/gm)) {
+      const before = stated.get(match[1]);
+      if (before !== undefined) throw new Error(`The type ${match[1]} is declared in the schema text of more than one place (${before} and ${manifest.name}): its home cannot be decided.`);
+      stated.set(match[1], manifest.name);
+    }
   }
 
   const types: Record<string, TypeEntry> = {};
@@ -406,7 +457,7 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
     const attributed: Record<string, FieldOwner | null> = {};
     const counts: Record<string, number> = {};
     for (const field of Object.keys(type.getFields()).sort()) {
-      const owner = attribute(type.name, field, false);
+      const owner = attribute(type.name, field);
       attributed[field] = owner;
       if (owner && owner.module) counts[owner.module] = (counts[owner.module] ?? 0) + 1;
     }
@@ -455,6 +506,14 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
       changed = true;
     }
   }
+
+  // A type with no home has fields with no module, so the table has nothing to say about it. Today two types are in that
+  // state; any other is a hole in the table, and a listed type that found a home makes the list stale (#7926).
+  const allowed = new Set(input.homeless ?? HOMELESS_TYPES);
+  const holes = Object.entries(types).filter(([name, entry]) => !entry.home && !allowed.has(name)).map(([name]) => name);
+  if (holes.length) throw new Error(`No home for ${holes.join(', ')}: no module's schema text states it, none of its fields has a resolver and no field returns it. Give it a home, or list it in HOMELESS_TYPES.`);
+  const stale = [...allowed].filter((name) => types[name]?.home);
+  if (stale.length) throw new Error(`HOMELESS_TYPES lists ${stale.join(', ')}, which now has a home: remove it from the list.`);
 
   const upward: UpwardField[] = [];
   for (const [typeName, entry] of Object.entries(types)) {
