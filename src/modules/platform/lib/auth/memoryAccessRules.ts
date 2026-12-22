@@ -153,6 +153,9 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
   writeAuthorityLocks: {
     first: async ({ tx, ctx, memoryId }) => (await installFence()).lockInstallAuthorityFirst(tx, ctx, memoryId),
     allFirst: async ({ tx, ctx, memoryIds }) => (await installFence()).lockInstallAuthoritiesFirst(tx, ctx, memoryIds),
+    definition: async ({ tx, actorUserId, memoryId }) => {
+      await (await definitions()).lockAgentDefinitionAuthority(tx, actorUserId, memoryId);
+    },
     anchors: async ({ db, caller, memoryId }) => (await installFence()).memoryAuthorityAnchors(db, caller, memoryId),
   },
 };

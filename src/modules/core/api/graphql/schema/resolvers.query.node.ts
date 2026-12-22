@@ -113,9 +113,10 @@ import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
-/** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
 /** The scheme and type word of a URN of any scheme the server reads (the type is lower-cased by the caller). */
 const SCHEME_TYPE_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:([a-z][a-z0-9-]*):`, 'i');
+
+/** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
 const NO_VECTOR_INDEX = 'no_vector_index';
 
 /**

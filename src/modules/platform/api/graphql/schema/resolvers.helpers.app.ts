@@ -5,8 +5,9 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and an App is `platform`'s. The App helpers the memory layer's own gates still call stay in that file for now.
  */
-import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, resolveRefArg, resolveRequiredRefArg, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
@@ -189,6 +190,27 @@ const appAdmissions = new WeakMap<object, AppAdmissionRecord>();
 export function recordAppAdmission<T extends object>(ctx: Context, app: T, admission: AppAdmission): T {
   appAdmissions.set(app, { ...admission, ctx });
   return app;
+}
+
+/**
+ * cor:acl:110:02: a field that returns an App answers as the App's own read does (`Query.app`: {@link requireAppRead}, and the
+ * admission it names recorded on the copy it returns, so the App's own field gates apply as they do there). The App when the
+ * caller may read it; null when that read refuses, as a missing App would answer. For an answer that was reached through some
+ * other authority (the keys' manager) and must not carry the App along with it. FAILS CLOSED: when the read itself cannot be made
+ * (a database error), the answer is null as well and the error is logged, because the caller of regenerateAppKey reaches this
+ * after the rotation committed and the new raw key is shown once; an error here must not cost them that key.
+ */
+export async function appAsItsOwnReadAnswers<T extends { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null }>(
+  ctx: Context, app: T,
+): Promise<T | null> {
+  if (app.deletedAt) return null; // as Query.app: a deleted App is not there to answer (the read gate does not look at it)
+  try {
+    const admission = await requireAppRead(ctx, app);
+    return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
+  } catch (denied) {
+    if (!isAuthorizationDenial(denied)) console.error('[app-read] could not decide the App read; the answer carries no App:', denied);
+    return null;
+  }
 }
 
 /** #5965: the admission one read recorded on this very object for this very context, or `undefined` (then today's path decides). */

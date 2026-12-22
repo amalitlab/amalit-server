@@ -359,6 +359,12 @@ export const authTypeDefs = `#graphql
     id: ID!
     adminUser: User!
     targetUser: User!
+    """
+    The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02, Proposed).
+    A caller who can no longer read it (the audit actor or the impersonated target after leaving it) gets a closed projection: id, urn, name,
+    createdAt, updatedAt and listedOnMarketplace. The audit actor named this organization when starting the session, so the record keeps
+    saying which one it was. Every other field of Organization is empty or an error for that caller (the members list is an error), never the organization's own data.
+    """
     organization: Organization!
     reason: String
     createdAt: DateTime!
@@ -960,7 +966,7 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). An organization ADMIN or OWNER who is also a platform admin may change their own role as before, except that their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). For such a caller with no membership of the organization at all, FORBIDDEN is the answer, not NOT_FOUND: the refusal comes before the membership is looked up. An organization ADMIN or OWNER who is also a platform admin may change their own role as any organization ADMIN or OWNER may, except that their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED

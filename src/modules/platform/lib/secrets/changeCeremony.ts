@@ -117,7 +117,7 @@ export async function proveSecretChange(db: PrismaClient, a: SecretAssertion) {
   const appUrn = emitEntityUrnV2('app', app.urn);
   // The pinned urn-lib version has only the former org/user secret arity; the App owner marker is
   // hrn:node:hadronmemory.com:specs:cor:urn:010:01.
-  // The prefix is cut by length, never put into a pattern.
+  // The prefix is cut by length, not matched by a pattern; only the tail after it is read by one (the owner/slug split).
   const appPrefix = urnPrefix('app');
   const appOwner = appUrn.startsWith(appPrefix) ? appUrn.slice(appPrefix.length).match(/^([^:]+):(.+)$/) : null;
   const secretUrn = (appOwner ? `${urnPrefix('secret')}${appOwner[1]}:app:${appOwner[2]}` : appUrn) + ':' + current.secret_name;

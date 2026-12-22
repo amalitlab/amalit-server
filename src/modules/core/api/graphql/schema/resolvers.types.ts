@@ -8,6 +8,7 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -989,6 +990,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.subscriptions ?? await orgSubscriptionsOf(ctx, org.id);
       const readable = await filterReadableMemoryRecords(ctx, rows.map(row => row.memory));
       const readableIds = new Set(readable.map(memory => memory.id));
@@ -1000,6 +1002,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.memories ?? await orgMemoriesOf(ctx, org.id);
       return filterReadableMemoryRecords(ctx, rows);
     },

@@ -37,8 +37,8 @@ export function findNodeUrnTokens(text: string | null | undefined): string[] {
 }
 
 /** A memory URN's scheme and type, any scheme, either type word, any case. */
-const MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:mem(?:ory)?:`, 'i');
+const ANY_CASE_MEMORY_URN_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:mem(?:ory)?:`, 'i');
 
 /** The canonical node URN naming `loc` in the memory published as `memoryUrn`. */
 export const foreignNodeUrn = (memoryUrn: string, loc: string) =>
-  `${urnPrefix('node')}${memoryUrn.replace(MEMORY_URN_PREFIX, '')}:${loc}`;
+  `${urnPrefix('node')}${memoryUrn.replace(ANY_CASE_MEMORY_URN_PREFIX, '')}:${loc}`;
