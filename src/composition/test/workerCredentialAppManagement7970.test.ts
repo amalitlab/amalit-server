@@ -190,6 +190,7 @@ const HOST_AND_TEAM: Field[] = [
   f('setWorkerAvailability', 'mutation($w:String!,$i:ActInstructionInput){setWorkerAvailability(input:{worker:$w,state:AVAILABLE},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setModelFamilyAvailability', 'mutation($a:ID!,$i:ActInstructionInput){setModelFamilyAvailability(input:{appRef:$a,family:"claude",state:AVAILABLE},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
   f('setWorkerLeaveAlone', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLeaveAlone(input:{worker:$w,leaveAlone:true},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
+  f('setWorkerLifecycle', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLifecycle(input:{worker:$w,lifecycle:SHORT_LIVED},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerWakeSettings', 'mutation($w:String!,$i:ActInstructionInput){setWorkerWakeSettings(workerRef:$w,input:{mentions:OFF},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
 ];
 const TEAM_SETTINGS: Field[] = [
