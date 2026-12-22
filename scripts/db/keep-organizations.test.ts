@@ -585,3 +585,61 @@ describe('keep-organizations: every table', () => {
     for (const t of ['organizations', 'apps', 'agents', 'memories', 'nodes', 'workers', 'agent_tasks']) expect(await column(`SELECT id AS v FROM ${t}`), t).toEqual([`${t}-keep`]);
   });
 });
+
+describe('keep-organizations: a removed organization in a kept row (#7929)', () => {
+  // Each seed is a value of the removed organization (`gone.test`, id `gone`) in a column of a kept row that no reference rule reads.
+  const LEAKS: Array<[string, string]> = [
+    ['agents.boot_prompt_urn', `UPDATE agents SET boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`],
+    ['agent_schedules.entry_node_urn', `UPDATE agent_schedules SET entry_node_urn = 'hrn:node:gone.test:docs:entry'`],
+    ['agents.surfaces', `UPDATE agents SET surfaces = ARRAY['web', 'hrn:mem:gone.test:docs'] WHERE id = 'child'`],
+    ['agents.chat_turn_limits', `UPDATE agents SET chat_turn_limits = '{"from": {"memory": "gone.test:docs"}}'::jsonb WHERE id = 'child'`],
+    ['sessions.outcome_ref', `UPDATE sessions SET outcome_ref = 'gone' WHERE id = 'ses-client'`],
+  ];
+  const cut = async () => {
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    await apply(url, INPUT, p.hash, SAFE);
+    return p;
+  };
+
+  it('the plan names what goes, and its output does not print the values', async () => {
+    const p = await plan(url, INPUT, SAFE);
+    expect(p.removedTerms).toEqual(expect.arrayContaining(['gone', 'gone.test']));
+    expect(p.removedTerms).not.toContain('client.test');
+    expect(JSON.stringify({ ...p, removedTerms: undefined })).not.toContain('gone.test');
+  });
+
+  it('the check reports each column that holds a removed value, as table.column and a count, and no value', async () => {
+    const p = await cut();
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removedTerms)).toEqual([]);
+    for (const [, seed] of LEAKS) await sql(url, seed);
+    const found = await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removedTerms);
+    for (const [col] of LEAKS) expect(found, col).toContain(`${col} holds a removed organization's value: 1`);
+    expect(found).toHaveLength(LEAKS.length);
+    expect(found.join('\n')).not.toMatch(/gone/);
+  });
+
+  it('a kept organization in the same columns is not reported', async () => {
+    const p = await cut();
+    await sql(url, `UPDATE agents SET boot_prompt_urn = 'hrn:node:client.test:docs:boot', surfaces = ARRAY['hrn:mem:base.test:docs'], chat_turn_limits = '{"m": "client.test"}'::jsonb WHERE id = 'child';
+      UPDATE agent_schedules SET entry_node_urn = 'hrn:node:base.test:docs:entry'; UPDATE sessions SET outcome_ref = 'client' WHERE id = 'ses-client'`);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removedTerms)).toEqual([]);
+  });
+
+  it('a column on the allow-list is not reported', async () => {
+    const p = await cut();
+    await sql(url, LEAKS[0][1]);
+    const allowed = { ...INPUT, allowReferences: ['agents.boot_prompt_urn'] };
+    expect(await check(url, allowed, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, p.removedTerms)).toEqual([]);
+  });
+
+  it('apply refuses a copy where such a value stays, and changes nothing', async () => {
+    // The value sits in a kept row, in a column no rule clears: a leak the wipe itself cannot see.
+    await sql(url, `UPDATE agents SET boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`);
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    const before = await fingerprint();
+    await expect(apply(url, INPUT, p.hash, SAFE)).rejects.toThrow(/agents\.boot_prompt_urn holds a removed organization's value: 1/);
+    expect(await fingerprint()).toBe(before);
+  });
+});
