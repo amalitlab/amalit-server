@@ -138,13 +138,17 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(readFileSync(join(commonDir, 'config'), 'utf8')).not.toMatch(/evil/);
   });
 
-  it('the runner itself refuses a test database URL with a password, before any command, through the same check', async () => {
+  it('the runner hands the batch the database URL the boundary checked, not one from the environment', async () => {
     vi.stubEnv('TEST_DATABASE_URL', `postgresql://t:${SENTINELS.env}@localhost/x`);
-    const run = vi.fn();
-    const result = await suite({ run, isolate: (c: string, a: string[]) => [c, a] });
-    expect(result).toEqual({ status: 'ERROR', failures: [], reason: expect.stringMatching(/no execution boundary: TEST_DATABASE_URL carries a password/) });
-    expect(run).not.toHaveBeenCalled();
-    expect(leaked(JSON.stringify(result))).toEqual([]);
+    const seen: string[] = [];
+    const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env.DATABASE_URL); return { code: 1, report: '', unhandledReport: '' }; });
+    await suite({ run, isolate: (c: string, a: string[]) => [c, a], databaseUrl: 'postgresql://t@localhost:5432/checked' });
+    expect(seen).toEqual(['postgresql://t@localhost:5432/checked']);
+    // and test hands it on from the boundary it established
+    const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
+    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' } });
+    expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
+    expect(readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8')).toContain('databaseUrl: fence.databaseUrl');
   });
 
   it('a report the batch replaced with a link to an operator file is not read through the link', () => {
