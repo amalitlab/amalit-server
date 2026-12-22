@@ -5937,7 +5937,7 @@ const restTypeDefs = `#graphql
     holderDepartedAt: DateTime
     "#4180 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): why the holder went, as a cause with no wording; null unless the holder ended the grant (state HOLDER_GONE). REASON_NOT_RECORDED for a departure stamped before causes were kept, never a guess. Every read of the grant carries it."
     holderDepartureReason: GrantHolderDepartureReason
-    "Whether the grant allows its action right now, judged on the database clock by the one live function (activated, not revoked, holder not gone, App not deleted, started, not expired, not spent). A fact about this instant, never a lifecycle name."
+    "Whether the grant allows its action right now, judged on the database clock by the one live function (activated, not revoked, holder not gone, App not deleted, started, not expired, not spent). A fact about this instant, never a lifecycle name. #7737: a headless run of the agent reads false for a grant of a described act (act.described), a production read (prod.read), staffing workers (workers.staff) or managing members (app.members), whatever its state: such a grant reaches the agent's workers, not its runs (hrn:node:hadronmemory.com:specs:cor:acl:140:06). The worker's own read answers as the live function does."
     allows: Boolean!
     "#4173: the lifecycle state (hrn:node:hadronmemory.com:specs:cor:acl:140:03), the same on every surface that returns the grant."
     state: GrantState!
