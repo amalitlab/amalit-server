@@ -9,7 +9,8 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
-import { canReadMemory, canWriteToMemory } from '../../modules/core/mcp/access-control.js';
+import type { PrismaClient } from '../../generated/prisma/index.js';
+import { canWriteToMemory, filterWritableMemoryIds } from '../../modules/core/mcp/access-control.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -26,6 +27,7 @@ const make = async (name: string, roles: string[] = ['READER']): Promise<User> =
 };
 
 let acme: { id: string };
+let teamAppId: string;
 let admin: User, owner: User, contributor: User, reader: User, ana: User, pat: User, appMember: User;
 let agentR: { id: string; systemMemoryId: string };
 let agentN: { id: string; systemMemoryId: string };
@@ -51,42 +53,78 @@ beforeEach(async () => {
   knowledge = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'acme-k', urn: `${acme.id.toLowerCase()}:acme-k`, organizationId: acme.id, visibility: 'ORGANIZATION' } });
   const app = await db.app.create({ data: { id: generateId(), organizationId: acme.id, name: 'Acme team', urn: `${acme.id.toLowerCase()}:team-6936` } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agentR.id } });
+  teamAppId = app.id;
   await db.appMember.create({ data: { appId: app.id, userId: appMember.id, role: 'member' } });
   await db.appMember.create({ data: { appId: app.id, userId: pat.id, role: 'member' } });
   await db.orgMember.create({ data: { organizationId: acme.id, userId: pat.id, role: 'READER' } });
 });
 
 const urnOf = async (id: string) => `hrn:mem:${(await db.memory.findUniqueOrThrow({ where: { id }, select: { urn: true } })).urn}`;
+type Label = 'read-write' | 'read-only' | 'absent';
 
-describe('#6936 hadron_list_memories: every label equals the write gate, for every caller', () => {
-  it.each([
-    ['Acme ADMIN', () => admin], ['Acme OWNER', () => owner], ['Acme CONTRIBUTOR', () => contributor], ['Acme READER', () => reader],
-    ['Ana (owner of the person-owned Agent N)', () => ana], ['an App member', () => appMember], ['Pat (platform ADMIN, manages nothing)', () => pat],
-  ])('%s', async (_who, pick) => {
+/** The label a caller is shown for a memory: the trimmed line's trailing level, or absent when it is not listed. */
+async function labelOf(caller: User, memoryId: string): Promise<Label> {
+  const listed = text(await mcp(authOf(caller)).callTool('hadron_list_memories', {}));
+  const urn = await urnOf(memoryId);
+  const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
+  if (!line) return 'absent';
+  return line.endsWith('(read-write)') ? 'read-write' : line.endsWith('(read-only)') ? 'read-only' : 'absent';
+}
+
+describe('#6936 hadron_list_memories: every label says what a write would do, for every caller', () => {
+  // Hard-coded expectations, so a wiring that degenerates (always ask the gate, never ask it) cannot pass by
+  // agreeing with itself. R = Acme's Agent, N = Ana's person-owned Agent, K = Acme's knowledge memory.
+  type Row = [who: string, pick: () => User, r: Label, n: Label, k: Label];
+  const ROWS: Row[] = [
+    ['Acme ADMIN (manages R)', () => admin, 'read-write', 'absent', 'read-write'],
+    ['Acme OWNER (manages R)', () => owner, 'read-write', 'absent', 'read-write'],
+    ['Acme CONTRIBUTOR', () => contributor, 'read-only', 'absent', 'read-write'],
+    ['Acme READER', () => reader, 'absent', 'absent', 'read-only'],
+    ['an App member (org READER)', () => appMember, 'read-only', 'absent', 'read-only'],
+    ['Ana (owner of the person-owned N)', () => ana, 'absent', 'read-write', 'absent'],
+    ['Pat (platform ADMIN, manages nothing)', () => pat, 'read-only', 'absent', 'read-write'],
+  ];
+
+  it.each(ROWS)('%s', async (who, pick, r, n, k) => {
     const caller = pick();
-    const auth = authOf(caller);
-    const listed = text(await mcp(auth).callTool('hadron_list_memories', {}));
-    let checked = 0;
-    for (const id of [agentR.systemMemoryId, agentN.systemMemoryId, knowledge.id]) {
-      if (!(await canReadMemory(db, auth, id))) continue;
-      const urn = await urnOf(id);
-      const line = listed.split('\n').find((l) => l.includes(`**${urn}**`));
-      expect(line, `${_who}: a readable memory is listed`).toBeTruthy();
-      const want = (await canWriteToMemory(db, auth, id)) ? 'read-write' : 'read-only';
-      expect(line, `${_who}: ${id}`).toMatch(new RegExp(`\\(${want}\\)$`));
-      checked++;
-    }
-    expect(checked, `${_who} reads at least one memory`).toBeGreaterThan(0);
+    expect(await labelOf(caller, agentR.systemMemoryId), `${who}: R's system memory`).toBe(r);
+    expect(await labelOf(caller, agentN.systemMemoryId), `${who}: N's system memory`).toBe(n);
+    expect(await labelOf(caller, knowledge.id), `${who}: the knowledge memory`).toBe(k);
   });
 
-  it('the managers are told read-write on the Agent system memory they manage (controls the write succeeds)', async () => {
-    for (const [caller, agent] of [[admin, agentR], [owner, agentR], [ana, agentN]] as const) {
-      const auth = authOf(caller);
-      expect(await canWriteToMemory(db, auth, agent.systemMemoryId)).toBe(true);
-      const listed = text(await mcp(auth).callTool('hadron_list_memories', {}));
-      const urn = await urnOf(agent.systemMemoryId);
-      const line = listed.split('\n').find((l) => l.includes(`**${urn}**`));
-      expect(line).toMatch(/\(read-write\)$/);
+  it('and each shown label agrees with the write gate (the control that a write is really allowed or refused)', async () => {
+    for (const [who, pick] of ROWS) {
+      const auth = authOf(pick());
+      for (const id of [agentR.systemMemoryId, agentN.systemMemoryId, knowledge.id]) {
+        const shown = await labelOf(pick(), id);
+        if (shown === 'absent') continue;
+        expect(shown, `${who}: ${id}`).toBe((await canWriteToMemory(db, auth, id)) ? 'read-write' : 'read-only');
+      }
     }
+  });
+
+  it('an App key is judged on its own credential, never as a person: no read-write on the Agent system memory it does not manage', async () => {
+    const key = { appId: teamAppId, roles: [] as string[], clientId: `app:${teamAppId}` } as unknown as AuthContext;
+    const listed = text(await mcp(key).callTool('hadron_list_memories', {}));
+    const urn = await urnOf(agentR.systemMemoryId);
+    const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
+    if (line) expect(line.endsWith('(read-only)'), line).toBe(true);
+    expect(await canWriteToMemory(db, key, agentR.systemMemoryId)).toBe(false);
+  });
+
+  it('the number of statements does not grow with the ordinary read-only rows an ordinary caller is asked about', async () => {
+    const ordinary = async (n: number) => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
+      id: generateId(), class: 'knowledge', name: `k${i}`, urn: `${acme.id.toLowerCase()}:k-${generateId().toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
+    } })))).map((m) => m.id);
+    let queries = 0;
+    const counted = db.$extends({ query: { $allOperations: async ({ args, query }) => { queries++; return query(args); } } }) as unknown as PrismaClient;
+    const run = async (ids: string[]) => { queries = 0; const out = await filterWritableMemoryIds(counted, authOf(reader), ids); return { out, queries }; };
+    const few = await ordinary(2);
+    const many = [...few, ...await ordinary(30)];
+    const small = await run([agentR.systemMemoryId, knowledge.id, ...few]);
+    const large = await run([agentR.systemMemoryId, knowledge.id, ...many]);
+    expect(small.queries).toBeGreaterThan(0);
+    expect(large.queries).toBe(small.queries);
+    expect([...large.out]).toEqual([]);
   });
 });
