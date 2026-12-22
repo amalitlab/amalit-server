@@ -107,13 +107,16 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // #339, #6936: the displayed level MUST equal what mutating ops enforce (cor:dmo:050:13: managing an Agent covers
       // editing its system memory, for an organization's ADMINs as for its OWNERs). getMemoryAccess, which `levels` is
       // built from, tops out at READ_ONLY for an org-readable row and never encodes the write gate's own grants (a
-      // platform ADMIN/OWNER's bypass, an Agent's manager), nor its refusals (an Agent's definition, #6715). So every
-      // non-personal row is asked of the write gate itself, for every caller on the caller's own auth context, and the
-      // label is set from its answer in both directions. One batch: filterWritableMemoryIds loads the rows and the Agent
-      // definitions once and reuses this access map, so an ordinary row costs no query of its own.
+      // platform ADMIN/OWNER's bypass, an Agent's manager), nor its refusals (an Agent's definition, #6715, an install
+      // memory). So every non-personal row below READ_WRITE is asked of the write gate itself, for every caller on the
+      // caller's own auth context, and so is every `system` row whatever its level, which is where the gate refuses what
+      // the map grants: that label is set from the answer in both directions. A knowledge or App row the map already
+      // grants READ_WRITE is not asked (the gate costs queries per such row). One batch: filterWritableMemoryIds loads
+      // the rows and the Agent definitions once and reuses this access map.
       // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER'); // the vector-index lines below
-      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private');
+      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private'
+        && (m.class === 'system' || levels.get(m.id) !== 'READ_WRITE'));
       if (asked.length > 0) {
         const writable = await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap });
         for (const m of asked) levels.set(m.id, writable.has(m.id) ? 'READ_WRITE' : 'READ_ONLY');
