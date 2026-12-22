@@ -37,6 +37,7 @@
 // (tick and dormancy are decided once, in src/modules/team/lib/tickers). NOT BUILT: the owner
 // succession of cor:agt:080:18 (Proposed).
 
+import { effectiveLifecycle } from '../../../../platform/lib/workerLifecycle.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp } from '../../../../platform/lib/auth/appManagement.js';
 import { resolveGrantManager } from '../../../../platform/api/graphql/schema/resolvers.grantManage.js';
@@ -1036,16 +1037,17 @@ async function changeSubscription(
     const selfAct = actor.kind === 'worker' && actor.workerId === w.id;
     if (op === 'subscribe') {
       if (w.retiredAt) throw taskError('WORKER_RETIRED', 'A retired worker cannot be subscribed.');
-      // #4234 (S11 of #4229): a SHORT_LIVED Agent's worker runs only while it holds a task and is handed no wake
+      // #4234 (S11 of #4229): a SHORT_LIVED worker runs only while it holds a task and is handed no wake
       // while stopped (`isStoppedShortLived`), so its ticks would mostly never fire. Refused, after authorization so
-      // the refusal discloses nothing to a caller who may not subscribe it. A plain read, no lock: a lifecycle change
-      // racing this write is covered by the delivery rule, which reads the lifecycle at every dueWakes.
-      // Unsubscribing stays allowed, for a subscription made before the Agent became short-lived.
+      // the refusal discloses nothing to a caller who may not subscribe it. A plain read of the Agent, no lock: a
+      // lifecycle change racing this write is covered by the delivery rule, which reads the lifecycle at every dueWakes.
+      // #6211: the worker's own lifecycle when it has one (read above, under this write's FOR SHARE), else its Agent's.
+      // Unsubscribing stays allowed, for a subscription made before the worker became short-lived.
       const agent = await tx.agent.findUnique({ where: { id: w.agentId }, select: { lifecycle: true } });
-      if (agent?.lifecycle === 'SHORT_LIVED') {
+      if (agent && effectiveLifecycle(w.lifecycleOverride, agent.lifecycle) === 'SHORT_LIVED') {
         throw taskError(
           'TICKER_ON_SHORT_LIVED',
-          'This worker\'s Agent is short-lived: it runs only while it holds a task, so a ticker could not wake it. ' +
+          'This worker is short-lived: it runs only while it holds a task, so a ticker could not wake it. ' +
             'Give it the work as a task instead. Nothing was changed.',
         );
       }

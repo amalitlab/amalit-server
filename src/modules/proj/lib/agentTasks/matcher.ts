@@ -1,4 +1,5 @@
 import { lockAppReportsTo } from '../../../platform/lib/workerReportsTo.js';
+import { effectiveLifecycle, effectiveLifecycleSql } from '../../../platform/lib/workerLifecycle.js';
 import { lockTaskGraph } from './blockers.js';
 /**
  * #1707 — the matcher (cor:agt:060:05, :06; plan design:agent-tasks §5).
@@ -372,8 +373,9 @@ export type WorkerWorkState = {
   free: boolean;
   lastAssignedAt: Date | null;
   /**
-   * #4291: a launch sets this worker's run settings: it is unbound, its Agent is SHORT_LIVED, and a live host can launch
-   * it. Only then does a task's own setting take part in matching ({@link launchedAs}).
+   * #4291: a launch sets this worker's run settings: it is unbound, it is SHORT_LIVED (#6211: its own lifecycle, else
+   * its Agent's), and a live host can launch it. Only then does a task's own setting take part in matching
+   * ({@link launchedAs}).
    */
   launchSets: boolean;
   /** #4291: the worker's record of what its session last reported (cor:agt:060:04); what it runs as while unbound. */
@@ -618,6 +620,7 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
     where: { appId, retiredAt: opts?.retiredOnly ? { not: null } : null },
     select: {
       id: true, appId: true, name: true, slug: true, role: true, lastUsedFamily: true, lastUsedModel: true, lastUsedEffort: true,
+      lifecycleOverride: true,
       agent: { select: { usesTasks: true, lifecycle: true, openTaskLimit: true, waitingTaskWeightHundredths: true } },
     },
     orderBy: { id: 'asc' },
@@ -673,7 +676,8 @@ export async function loadWorkerWorkStates(db: Db, appId: string, now: Date, opt
       modelReportedAt: bound ? a?.modelReportedAt ?? null : null,
       launchableFamilies, assignedModels: bound ? [] : unbound.models, lastActiveAt: a?.lastActiveAt ?? null, endingSession: ending.has(w.id),
       families: familiesOf({ bound, bindingFamily, launchableFamilies: unbound.families }),
-      launchSets: !bound && w.agent.lifecycle === 'SHORT_LIVED' && launchableFamilies.length > 0,
+      // #6211: the worker's own lifecycle when it has one, else its Agent's (the same rule `stillFreeAs` re-decides by).
+      launchSets: !bound && effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle) === 'SHORT_LIVED' && launchableFamilies.length > 0,
     };
   });
   const avail = await loadAvailabilityByFamily(db, partial.map((w) => ({ id: w.id, appId, families: w.families })), now);
@@ -710,7 +714,7 @@ async function stillFreeAs(
   // #2458: a worker with an open session is matched on that session's agent and role (it finishes under them); the
   // placement is stable here because a bind and changeWorkerAgent both take this assignment lock.
   const [owner] = await tx.$queryRaw<{ id: string; usesTasks: boolean; openTaskLimit: number; waitingTaskWeightHundredths: number; role: string | null; liveAgentId: string; lifecycle: string }[]>`
-    SELECT a.id, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit", a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", a.lifecycle::text AS lifecycle FROM workers w
+    SELECT a.id, a.uses_tasks AS "usesTasks", a.open_task_limit AS "openTaskLimit", a.waiting_task_weight_hundredths AS "waitingTaskWeightHundredths", COALESCE(os.role, w.role) AS role, w.agent_id AS "liveAgentId", ${effectiveLifecycleSql('w', 'a')} AS lifecycle FROM workers w
     ${OPEN_SESSION_PLACEMENT_JOIN}
     JOIN agents a ON a.id = COALESCE(os.agent_id, w.agent_id)
     WHERE w.id = ${workerId} FOR SHARE OF a`;

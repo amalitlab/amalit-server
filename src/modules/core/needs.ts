@@ -1101,7 +1101,9 @@ export interface MemoryAccessRules {
      * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
      * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
      *
-     * Input: memory ids, of any class. Result: the subset of them a live Agent points at; ownership and tenant play no part.
+     * Input: the ids of `system` rows (its one caller, `agentDefinitionIds`, passes no other class; the memory-only record
+     * returns every id it is given, which is only right for that reason). Result: the subset a live Agent points at;
+     * ownership and tenant play no part.
      */
     liveAgentDefinitionMemoryIds(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
