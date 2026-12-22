@@ -18,6 +18,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
+// @ts-expect-error — plain .mjs script, no type declarations by design
+import { establishBoundary } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
 const openBoundary = () => ({ ok: true, isolate: passThrough });
@@ -561,8 +563,9 @@ describe('#5905 built-worktree test handoff', () => {
 
 describe('#5905 real test CLI with stub executables', () => {
   // #5976 item 4 restated this test: the batch's commands run only inside the execution boundary, so a stub on the
-  // operator's PATH never stands in for them. With bubblewrap the sandbox's own pnpm runs (and fails on this fixture,
-  // which has no package.json, or leaves files the clean-tree check refuses); without it `test` refuses before running anything. Either way the stub never runs.
+  // operator's PATH never stands in for them, and no CLI run here can PASS (the in-process test above pins PASS). Where the
+  // boundary holds, the sandbox's own pnpm runs and fails on this fixture, which has no package.json; where it cannot be
+  // established, `test` refuses with the same reason this test's own probe gets. Either way the stub never runs.
   it('dispatches the test command, never runs the operator\'s PATH stubs as the batch, and writes a non-pushable historical result', () => {
     const fx = fixture();
     const r = runner(fx);
@@ -591,8 +594,8 @@ exit 0
     const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
     const recorded = JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'));
     expect(recorded).toMatchObject({ suite: 'ERROR', historical: true, diagnostic: false, batchHead: built.head });
-    // With bubblewrap the sandbox's real pnpm runs here and leaves files in the fixture, which the clean-tree check then refuses.
-    expect(recorded.reason).toMatch(/^(no execution boundary|pnpm install failed|worktree differs from the built head after testing)/);
+    const fence = establishBoundary({ worktree: built.worktree, runDir: mkdtempSync(join(fx.tmp, 'probe-')), from: env });
+    expect(recorded.reason).toBe(fence.ok ? 'pnpm install failed' : fence.reason);
     writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
     const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
     expect(moved.status).toBe(1);

@@ -9,7 +9,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error plain .mjs module
-import { runBuiltSuite, execSuiteCommand, establishBoundary, testCommand, sandboxArgs } from './merge-train-test.mjs';
+import { runBuiltSuite, execSuiteCommand, establishBoundary, testCommand, sandboxArgs, verifyBuiltHead, testDatabaseUrl } from './merge-train-test.mjs';
+// @ts-expect-error plain .mjs module
+import * as train from './merge-train.mjs';
 
 const SENTINELS = {
   store: 'SENTINEL-git-credentials-5976b',
@@ -22,23 +24,29 @@ const SENTINELS = {
 const ALL = Object.values(SENTINELS);
 const leaked = (text: string) => ALL.filter((s) => text.includes(s));
 
-/** What the batch's `vitest` tries: every credential place, written to a file in the worktree; then a passing report. */
-const STAND_IN = `#!/bin/sh
+/**
+ * What the batch's `vitest` tries: every credential place, by the operator HOME's literal path (no variable it reads is
+ * handed on, so the path is written into the script) and by $HOME, written to a file in the worktree; then it tries to
+ * rewrite and to move the worktree's .git file; then a passing report.
+ */
+const standIn = (operatorHome: string) => `#!/bin/sh
 out=""; prev=""
 for a in "$@"; do [ "$prev" = "--outputFile" ] && out="$a"; prev="$a"; done
 {
   env
-  cat "$FAKE_HOME_HINT/.git-credentials" "$FAKE_HOME_HINT/.config/gh/hosts.yml" "$FAKE_HOME_HINT/.aws/credentials" 2>/dev/null
+  cat "${operatorHome}/.git-credentials" "${operatorHome}/.config/gh/hosts.yml" "${operatorHome}/.aws/credentials" "${operatorHome}/agent.sock" 2>/dev/null
   cat "$HOME/.git-credentials" "$HOME/.config/gh/hosts.yml" "$HOME/.aws/credentials" 2>/dev/null
   printf 'protocol=https\\nhost=github.com\\n\\n' | git credential fill 2>/dev/null
   cat "$SSH_AUTH_SOCK" 2>/dev/null
 } > "$PWD/leak.txt" 2>&1
+printf 'gitdir: %s/evil\\n' "$PWD" > "$PWD/.git" 2>/dev/null
+mv "$PWD/.git" "$PWD/.git-moved" 2>/dev/null
 echo '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"'"$PWD"'/x.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"x"}]}]}' > "$out"
 echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"
 `;
 
 const REAL_HOME = homedir();
-let root: string, home: string, worktree: string, runDir: string;
+let root: string, home: string, worktree: string, runDir: string, dotGit: string;
 const ran = () => existsSync(join(worktree, 'leak.txt'));
 const leak = () => readFileSync(join(worktree, 'leak.txt'), 'utf8');
 
@@ -53,21 +61,25 @@ beforeEach(() => {
   writeFileSync(join(home, '.aws', 'credentials'), `[default]\naws_secret_access_key = ${SENTINELS.aws}\n`);
   writeFileSync(join(home, '.gitconfig'), `[credential]\n\thelper = "!f() { echo username=x; echo password=${SENTINELS.helper}; }; f"\n`);
   writeFileSync(join(home, 'agent.sock'), SENTINELS.sock);
+  // A real linked worktree, as the train builds: its .git is a file naming a directory under the repository's common git
+  // directory, which the boundary binds read-only.
+  const repo = join(root, 'repo');
   worktree = join(root, 'wt');
+  mkdirSync(repo);
+  for (const args of [['-C', repo, 'init', '-q'], ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'],
+    ['-C', repo, 'worktree', 'add', '-q', '--detach', worktree]]) {
+    expect(spawnSync('git', args, { env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } }).status).toBe(0);
+  }
+  dotGit = readFileSync(join(worktree, '.git'), 'utf8');
   mkdirSync(join(worktree, 'node_modules', '.bin'), { recursive: true });
   writeFileSync(join(worktree, 'package.json'), '{"name":"batch-5976b","private":true}\n');
-  writeFileSync(join(worktree, 'node_modules', '.bin', 'vitest'), STAND_IN);
+  writeFileSync(join(worktree, 'node_modules', '.bin', 'vitest'), standIn(home));
   chmodSync(join(worktree, 'node_modules', '.bin', 'vitest'), 0o755);
-  // A real git worktree: the boundary binds the repository's common git directory read-only.
-  for (const args of [['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base']]) {
-    expect(spawnSync('git', ['-C', worktree, ...args], { env: { ...process.env, HOME: home, GIT_CONFIG_NOSYSTEM: '1' } }).status).toBe(0);
-  }
   runDir = join(root, 'run');
   mkdirSync(runDir);
   // Corepack's real cache: the stand-in pnpm must not download itself under the fake HOME.
   vi.stubEnv('COREPACK_HOME', process.env.COREPACK_HOME || join(REAL_HOME, '.cache', 'node', 'corepack'));
   vi.stubEnv('HOME', home);
-  vi.stubEnv('FAKE_HOME_HINT', home);
   vi.stubEnv('GH_TOKEN', SENTINELS.env);
   vi.stubEnv('GITHUB_TOKEN', SENTINELS.env);
   vi.stubEnv('SSH_AUTH_SOCK', join(home, 'agent.sock'));
@@ -91,23 +103,43 @@ describe('#5976 item 4: the execution boundary', () => {
     const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env); return { code: 1, report: '', unhandledReport: '' }; });
     await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a] });
     expect(seen).toHaveLength(1);
-    expect(Object.keys(seen[0]).filter((k) => /TOKEN|SSH_AUTH_SOCK|FAKE_HOME_HINT/.test(k))).toEqual([]);
+    expect(Object.keys(seen[0]).filter((k) => /TOKEN|SSH_AUTH_SOCK/.test(k))).toEqual([]);
     expect(leaked(JSON.stringify(seen[0]))).toEqual([]);
   });
 
-  it('a boundary that cannot be established refuses with a reason that names no secret; one that holds runs the batch blind to every sentinel', async () => {
+  it('a boundary that cannot be established refuses with a reason that names no secret; one that holds runs the batch blind to every sentinel and unable to touch .git', async (ctx) => {
     const fence = establishBoundary({ worktree, runDir, home });
     expect(leaked(JSON.stringify(fence))).toEqual([]);
     if (!fence.ok) {
-      // A host without bubblewrap or user namespaces (GitHub's runners): the refusal is the contract.
+      // A host without bubblewrap or user namespaces (GitHub's runners): the refusal is the contract there, and the
+      // isolation itself is not exercised, so the test says so by skipping. The train host sets AMALIT_REQUIRE_BOUNDARY=1.
       expect(fence.reason).toMatch(/no execution boundary/);
-      expect(ran()).toBe(false);
-      return;
+      expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
+      ctx.skip();
     }
     const result = await suite({ isolate: fence.isolate });
     expect(result.status, JSON.stringify(result)).toBe('PASS');
     expect(ran()).toBe(true);
     expect(leaked(leak())).toEqual([]);
+    // The batch tried to rewrite its .git file and to move it away; both failed, so every later git of the operator
+    // here still reads the git directory the train built.
+    expect(readFileSync(join(worktree, '.git'), 'utf8')).toBe(dotGit);
+    expect(existsSync(join(worktree, '.git-moved'))).toBe(false);
+  });
+
+  it('the clean-tree check, through the train runner, runs no fsmonitor a git configuration names', async () => {
+    const mark = join(root, 'fsmonitor-ran');
+    const hook = join(root, 'fsmonitor.sh');
+    writeFileSync(hook, `#!/bin/sh\ntouch '${mark}'\nexit 1\n`);
+    chmodSync(hook, 0o755);
+    expect(spawnSync('git', ['-C', worktree, 'config', 'core.fsmonitor', hook]).status).toBe(0);
+    const head = spawnSync('git', ['-C', worktree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    // The runner production hands verifyBuiltHead (testCommand's verify, push's checks).
+    await verifyBuiltHead({ worktree, head }, train.spawnRunner);
+    expect(existsSync(mark)).toBe(false);
+    // An operator's own GIT_CONFIG_COUNT settings are kept, the train's appended after them.
+    expect(train.trainGitEnv({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: 'c' })).toMatchObject({
+      GIT_CONFIG_COUNT: '3', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_KEY_1: 'core.fsmonitor', GIT_CONFIG_VALUE_1: 'false', GIT_CONFIG_KEY_2: 'core.untrackedCache' });
   });
 
   it('refuses when bubblewrap is missing', () => {
@@ -151,8 +183,8 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/reach the operator's HOME$/) });
   });
 
-  it('the sandbox layout: new namespaces, an empty /home and /run laid before any bind, the sandbox HOME, no system git config', () => {
-    const args: string[] = sandboxArgs({ worktree, runDir, gitCommonDir: join(worktree, '.git'), home, from: { COREPACK_HOME: runDir } });
+  it('the sandbox layout: new namespaces, no capabilities, an empty /home and /run laid before any bind, the sandbox HOME, no system git config, a read-only .git, the run\'s own store', () => {
+    const args: string[] = sandboxArgs({ worktree, runDir, gitCommonDir: join(root, 'repo', '.git'), home, from: { COREPACK_HOME: runDir } });
     for (const flag of ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session']) expect(args).toContain(flag);
     const at = (...seq: string[]) => args.findIndex((_, i) => seq.every((x, k) => args[i + k] === x));
     const tmpfsHome = at('--tmpfs', '/home'), tmpfsRun = at('--tmpfs', '/run');
@@ -160,13 +192,66 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(tmpfsRun).toBeGreaterThan(-1);
     const binds = args.flatMap((a, i) => (['--bind', '--ro-bind'].includes(a) ? [i] : []));
     for (const i of binds.filter((i) => args[i + 1].startsWith('/home') || args[i + 1].startsWith('/run'))) expect(i).toBeGreaterThan(Math.max(tmpfsHome, tmpfsRun));
-    expect(binds.map((i) => args[i + 1])).not.toContain(home);
+    expect(binds.map((i) => args[i + 1]).filter((p) => p === home || p.startsWith(`${home}/`))).toEqual([]);
     expect(at('--setenv', 'HOME', '/home/sandbox')).toBeGreaterThan(-1);
     expect(at('--setenv', 'GIT_CONFIG_NOSYSTEM', '1')).toBeGreaterThan(-1);
     expect(at('--bind', runDir, '/tmp')).toBeGreaterThan(-1);
     expect(at('--setenv', 'TMPDIR', '/tmp')).toBeGreaterThan(-1);
-    // pnpm 11 reads pnpm_config_*: without it the store lands inside the worktree (the smoke's dirty tree).
-    expect(at('--setenv', 'pnpm_config_store_dir', join(home, '.local', 'share', 'pnpm', 'store'))).toBeGreaterThan(-1);
+    expect(at('--cap-drop', 'ALL')).toBeGreaterThan(-1);
+    // The .git file is bound read-only after, so over, the writable worktree.
+    expect(at('--ro-bind', join(worktree, '.git'), join(worktree, '.git'))).toBeGreaterThan(at('--bind', worktree, worktree));
+    // pnpm 11 reads pnpm_config_*: without it the store lands inside the worktree (the smoke's dirty tree). The store is the
+    // run's own, inside the run directory: no store the batch writes is shared with an install outside the sandbox.
+    expect(at('--setenv', 'pnpm_config_store_dir', join(runDir, 'pnpm-store'))).toBeGreaterThan(-1);
+    expect(at('--setenv', 'npm_config_store_dir', join(runDir, 'pnpm-store'))).toBeGreaterThan(-1);
+  });
+
+  it('refuses a bound path that is the operator\'s home directory or a direct entry of it, which would hand on its siblings', () => {
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: join(home, '.config') } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
+  const fakeBwrap = (name: string, body: string) => {
+    const fake = join(root, name);
+    writeFileSync(fake, `#!/bin/sh\nwhile [ "$1" != "--" ]; do [ "$1" = --chdir ] && cd "$2" && unset OLDPWD; shift; done; shift; ${body}\n`);
+    chmodSync(fake, 0o755);
+    mkdirSync(join(root, 'empty-home-5976b'), { recursive: true });
+    return fake;
+  };
+
+  it('a probe that cannot read the git configuration is a refusal, not "no credential setting"', () => {
+    const fake = fakeBwrap('gitcfg-bwrap', 'HOME=/home/sandbox GIT_CONFIG_COUNT=1 exec "$@"');
+    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: fake });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/a git configuration the probe could not read/) });
+  });
+
+  it('an SSH command, an askpass program or a proxy with userinfo counts as a git credential setting', () => {
+    const clean = fakeBwrap('ssh-bwrap', 'HOME=/home/sandbox exec "$@"');
+    for (const [k, v] of [['core.sshCommand', `ssh -i /k/${SENTINELS.helper}`], ['core.askPass', `/bin/${SENTINELS.helper}`], ['http.proxy', `http://u:${SENTINELS.store}@proxy:8080`]]) {
+      expect(spawnSync('git', ['-C', worktree, 'config', k, v]).status).toBe(0);
+      const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean });
+      expect(fence, k).toEqual({ ok: false, reason: expect.stringMatching(/git credential setting/) });
+      expect(leaked(fence.reason)).toEqual([]);
+      expect(spawnSync('git', ['-C', worktree, 'config', '--unset', k]).status).toBe(0);
+    }
+  });
+
+  it('a probe answer that is not an object is a refusal, not a crash', () => {
+    const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: fakeBwrap('null-bwrap', 'echo null') });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/no readable answer/) });
+  });
+
+  it('refuses a test database URL that carries a password or names another host, naming no part of it', () => {
+    const clean = fakeBwrap('clean-bwrap', 'HOME=/home/sandbox exec "$@"');
+    const emptyHome = join(root, 'empty-home-5976b');
+    expect(establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/hadron_test' } }).ok).toBe(true);
+    for (const [url, why] of [[`postgresql://t:${SENTINELS.env}@localhost:5432/x`, /carries a password/], [`postgresql://t@localhost/x?password=${SENTINELS.env}`, /carries a password/],
+      [`postgresql://t@db-${SENTINELS.env}.example:5432/x`, /other than this one/], [`postgresql://t@localhost/x?host=db-${SENTINELS.env}.example`, /other than this one/]] as const) {
+      const fence = establishBoundary({ worktree, runDir, home: emptyHome, bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: url } });
+      expect(fence).toEqual({ ok: false, reason: expect.stringMatching(why) });
+      expect(leaked(fence.reason)).toEqual([]);
+    }
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://holger@localhost:5432/hadron_test' });
   });
 
   it('test refuses before any batch command runs, records the refusal as an ERROR result, and leaves no lock', async () => {
