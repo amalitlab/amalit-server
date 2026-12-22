@@ -2478,12 +2478,41 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(previous)) seenList = true;
     if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
   }
-  // #7716: not where a line above may start an HTML block (the break may be a line of it): such a body is judged as before.
-  const breaks = spacedBreaks && !lines.slice(0, i).some((l) => /^ {0,3}</.test(l));
-  // #7716: whether an item above line `at` may hold a fence of its own, which can end with the item: `fenceMayBeOpenAt` pairs such a run wrongly.
+  // #7716 / #8029: a spaced break is read as the break it is only where no HTML block can be open at it (the break may be a line of the block).
+  // A `<` line above does not say so: a closed comment, a tag with its end tag, an inline tag, a block that a blank line ended hold nothing open.
+  const htmlMayBeOpenAt = (at: number): boolean => {
+    const here = blockStates().get(lineStarts()[at]!);
+    if (here === undefined || here.opened || type7Above()[at]!) return true;
+    // A `<` line in the break's own run (no blank line between): it may open a block that the break is a line of, as a block after a thematic break does.
+    for (let k = at - 1; k >= 0 && lines[k]!.trim() !== ''; k -= 1) if (/^ {0,3}</.test(lines[k]!)) return true;
+    return false;
+  };
+  // #7716 / #8029: whether a fence of an item above line `at` may still be open there, or ends with its item before its own closer
+  // (`fenceMayBeOpenAt` pairs a run with an indented closer that the item's end has already passed). A fence is SETTLED only when its bare
+  // closer stands at the opener's own column, before any line that is less indented (which ends the item). Anything else keeps the old answer.
   const itemFenceAbove = (at: number): boolean => {
     const item = lines.findIndex((l) => LIST_MARKER_LINE.test(l) && !SPACED_BREAK_LINE.test(l));
-    return item !== -1 && lines.slice(item, at).some((l) => fenceLine.test(l) && !/^[`~]/.test(l));
+    if (item === -1) return false;
+    let open: { ch: string; len: number; col: number } | null = null;
+    for (let k = item; k < at; k += 1) {
+      const l = lines[k]!.replace(/\r$/, '');
+      if (open !== null) {
+        if (l.trim() === '') continue;
+        const col = columnAfter(/^[ \t]*/.exec(l)![0]);
+        const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
+        if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) {
+          if (col === open.col) { open = null; continue; }
+          return true; // a closer further in or further out: the container's bound is not the opener's
+        }
+        if (col < open.col) return true; // the item ended before its fence closed
+        continue;
+      }
+      if (!fenceLine.test(l)) continue;
+      const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
+      if (run[2]![0] === '`' && run[3]!.includes('`')) continue; // no fence: a backtick run with a backtick after it
+      open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]) };
+    }
+    return open !== null;
   };
   let outerIndent = Infinity;
   let breakIndent = Infinity; // #7716: the least indent of a spaced thematic break below the line being read
@@ -2511,7 +2540,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     // #7716: a spaced thematic break is no item. It ends each item above whose content starts further in than the break stands. A line
     // that may itself be code of an earlier fence, any fence, is not taken for one: the body stays as written. Asked only where the break's
     // indent falls, so at most four times.
-    const spacedBreak = item && breaks ? SPACED_BREAK_LINE.exec(above) : null;
+    const spacedBreak = item && spacedBreaks && !htmlMayBeOpenAt(j) ? SPACED_BREAK_LINE.exec(above) : null;
     if (spacedBreak) {
       const breakCol = spacedBreak[1]!.length;
       if (breakCol >= breakIndent) continue;
