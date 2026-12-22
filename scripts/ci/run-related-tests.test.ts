@@ -9,15 +9,21 @@ it('passes the entire NUL-delimited list and shard to one watchdog invocation', 
   try {
     mkdirSync(join(dir, 'scripts/ci'), { recursive: true });
     const watchdog = join(dir, 'scripts/ci/vitest-watchdog.sh');
-    writeFileSync(watchdog, '#!/bin/sh\nprintf "%s\\0" "$@" > "$ARG_LOG"\n');
+    // Append, never overwrite, and close each invocation with a marker: a second invocation (even an identical one) stays visible (#6464).
+    writeFileSync(watchdog, '#!/bin/sh\nprintf "%s\\0" "$@" >> "$ARG_LOG"\nprintf "%s\\0" "<<end of invocation>>" >> "$ARG_LOG"\n');
     chmodSync(watchdog, 0o755);
     writeFileSync(join(dir, 'selected-tests.txt'), 'src/one.test.ts\0src/space name.test.ts\0');
     const script = resolve('scripts/ci/run-related-tests.mjs');
     const log = join(dir, 'args');
     execFileSync(process.execPath, [script, '2', '4', '--testTimeout=30000'], { cwd: dir, env: { ...process.env, ARG_LOG: log } });
-    expect(readFileSync(log, 'utf8').split('\0').filter(Boolean)).toEqual([
+    const END = '<<end of invocation>>';
+    const invocations = readFileSync(log, 'utf8').split('\0').filter(Boolean).reduce<string[][]>((all, arg) => {
+      if (arg === END) all.push([]); else all[all.length - 1].push(arg);
+      return all;
+    }, [[]]).filter((args) => args.length > 0);
+    expect(invocations).toEqual([[
       '--', process.execPath, 'node_modules/vitest/vitest.mjs', 'run', '--shard=2/4', '--testTimeout=30000', 'src/one.test.ts', 'src/space name.test.ts',
-    ]);
+    ]]);
     writeFileSync(join(dir, 'selected-tests.txt'), '');
     expect(spawnSync(process.execPath, [script, '1', '1'], { cwd: dir }).status).not.toBe(0);
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -32,6 +32,7 @@ import {
   requireMemoryManageAccess,
   requireMemoryWriteAccess,
 } from './resolvers.helpers.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { resolveNodeUrnField } from './resolvers.typeFields.js';
@@ -1145,7 +1146,10 @@ export function loadCommentActor(ctx: Context, kind: 'user' | 'worker' | 'agent'
       }
       if (kind === 'user') {
         const user = await ctx.db.user.findUnique({ where: { id }, select: { id: true, name: true, handle: true } });
-        return user ? { id: user.id, name: user.name, handle: user.handle, urn: null } : null;
+        if (!user) return null;
+        // hadron-internal#139 (cor:acl:070:01): a name is the person's, a platform admin's and a co-member's; null for anyone else.
+        const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [user.id]);
+        return { id: user.id, name: nameVisible.has(user.id) ? user.name : null, handle: user.handle, urn: null };
       }
       const app = await ctx.db.app.findUnique({ where: { id }, select: { id: true, name: true, urn: true } });
       return app ? { id: app.id, name: app.name, handle: null, urn: safeCanonicalUrn('app', app.urn) } : null;

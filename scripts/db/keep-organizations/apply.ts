@@ -1,12 +1,12 @@
 /** The guards, the clean-up of kept rows, the check and the two runs of the keep-organizations tool (epic #7095). */
 import { Client } from 'pg';
-import { broken, buildKeepSets, type Catalog, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, removeTheRest } from './engine.js';
+import { broken, buildKeepSets, type Catalog, type Identity, type KeepInput, KeepRefusal, makePlan, type Plan, readCatalog, refuseInput, removeTheRest } from './engine.js';
 import { RULES } from './rules.js';
 
 export const MARKER = '_keep_organizations_copy';
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
-export interface Identity { database: string; oid: string; cluster: string }
+export type { Identity };
 export async function identity(c: Client): Promise<Identity> {
   return (await c.query(
     `SELECT current_database() AS database, (SELECT oid::text FROM pg_database WHERE datname = current_database()) AS oid, (SELECT system_identifier::text FROM pg_control_system()) AS cluster`,
@@ -51,6 +51,11 @@ export async function refuseOtherSessions(c: Client): Promise<void> {
  * set on the role or the database must not stop a long run half way.
  */
 const ROOM = `SET LOCAL work_mem = '1GB'; SET LOCAL statement_timeout = 0; SET LOCAL idle_in_transaction_session_timeout = 0`;
+/** Inside a transaction. PostgreSQL 17 added `transaction_timeout`, which none of the three above lifts; older servers do not know the name (#7930). */
+async function room(c: Client): Promise<void> {
+  await c.query(ROOM);
+  if (Number((await c.query('SHOW server_version_num')).rows[0].server_version_num) >= 170000) await c.query('SET LOCAL transaction_timeout = 0');
+}
 
 /**
  * Begin with every table locked BEFORE the snapshot is taken. REPEATABLE READ fixes the snapshot at the first query, and
@@ -60,7 +65,7 @@ export async function beginLocked(c: Client, lockTimeout = '10s'): Promise<void>
   const tables = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => q(r.relname));
   await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
   await c.query(`SET LOCAL lock_timeout = '${lockTimeout}'`);
-  await c.query(ROOM);
+  await room(c);
   await c.query(`LOCK TABLE ${tables.join(', ')} IN ACCESS EXCLUSIVE MODE`);
   const now = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace ORDER BY 1`)).rows.map((r) => q(r.relname));
   if (now.join() !== tables.join()) throw new KeepRefusal('a table appeared or went while the tables were being locked');
@@ -87,11 +92,19 @@ async function refuseUnmarked(c: Client, me: Identity): Promise<void> {
   }
 }
 
-async function connected<T>(url: string, run: (c: Client) => Promise<T>): Promise<T> {
+/**
+ * A backend that ends while the client waits between two statements emits `error` on the client; with no listener Node
+ * ends the process with its own message, outside the "name and code only" rule of the command. The error is the run's.
+ */
+export async function connected<T>(url: string, run: (c: Client) => Promise<T>): Promise<T> {
   const c = new Client({ connectionString: url, application_name: 'keep-organizations' });
+  const ended = new Promise<never>((_, reject) => { c.on('error', reject); });
+  ended.catch(() => {});
   await c.connect();
   try {
-    return await run(c);
+    const work = run(c);
+    work.catch(() => {});
+    return await Promise.race([work, ended]);
   } finally {
     await c.end();
   }
@@ -99,14 +112,15 @@ async function connected<T>(url: string, run: (c: Client) => Promise<T>): Promis
 
 /** What would happen. Rolled back, so nothing stays but the answer. */
 export async function plan(url: string, input: KeepInput, safety: Safety): Promise<Plan> {
+  refuseInput(input);
   return connected(url, async (c) => {
-    await refuseServing(c, safety);
+    const me = await refuseServing(c, safety);
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     try {
-      await c.query(ROOM);
+      await room(c);
       const cat = await readCatalog(c);
       await buildKeepSets(c, cat, input);
-      return await makePlan(c, cat, input);
+      return await makePlan(c, cat, input, me);
     } finally {
       await c.query('ROLLBACK').catch(() => {});
     }
@@ -115,6 +129,7 @@ export async function plan(url: string, input: KeepInput, safety: Safety): Promi
 
 /** One transaction: all of it or none of it, the triggers included. */
 export async function apply(url: string, input: KeepInput, planHash: string, safety: Safety): Promise<Plan> {
+  refuseInput(input);
   return connected(url, async (c) => {
     const me = await refuseLive(c, safety);
     await refuseUnmarked(c, me);
@@ -124,11 +139,13 @@ export async function apply(url: string, input: KeepInput, planHash: string, saf
       const cat = await readCatalog(c);
       await refuseDisabledTriggers(c);
       await buildKeepSets(c, cat, input);
-      const now = await makePlan(c, cat, input);
+      const now = await makePlan(c, cat, input, me);
       if (now.hash !== planHash) throw new KeepRefusal('the plan has changed: run plan again and read it');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} DISABLE TRIGGER USER`);
-      await quiet(c, input);
       await removeTheRest(c, cat, now);
+      // After the delete: a row that goes is not rewritten first (#7930). The passkey, schedule and run lines stay before
+      // SET CONSTRAINTS ALL IMMEDIATE below, as the kept rows they change are judged there.
+      await quiet(c, input);
       await recount(c);
       await c.query('SET CONSTRAINTS ALL IMMEDIATE');
       for (const t of cat.tables) await c.query(`ALTER TABLE ${q(t)} ENABLE TRIGGER USER`);
@@ -267,12 +284,15 @@ export async function findings(c: Client, cat: Catalog, input: KeepInput): Promi
  * The check on its own, for a copy that was cut down earlier. `alreadyBroken` is the plan's list; without it every
  * broken link counts as a finding.
  */
-export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}): Promise<string[]> {
+export async function check(url: string, input: KeepInput, safety: Safety, alreadyBroken: Plan['alreadyBroken'] = {}, planFor?: Identity): Promise<string[]> {
+  refuseInput(input);
   return connected(url, async (c) => {
-    await refuseServing(c, safety);
+    const me = await refuseServing(c, safety);
+    // A plan of another database lists other broken links, and so would hide new ones here.
+    if (planFor && (planFor.database !== me.database || planFor.oid !== me.oid || planFor.cluster !== me.cluster)) throw new KeepRefusal('the plan was made for another database');
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
-      await c.query(ROOM);
+      await room(c);
       const cat = await readCatalog(c);
       return [...(await newlyBroken(c, cat, alreadyBroken)), ...(await findings(c, cat, input))];
     } finally {

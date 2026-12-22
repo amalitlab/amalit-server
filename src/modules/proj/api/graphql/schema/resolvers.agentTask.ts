@@ -1919,7 +1919,16 @@ export function batchPositions(named: readonly number[] | null | undefined, size
 /** #2653: one task of a createAgentTasks call. */
 type CreateBatchItem = { task: CreateInput; blockedByPositions?: number[] | null };
 
-/** #2646: the clone itself, run by `cloneAgentTask` (inside the host-key use record, #7032). */
+/**
+ * #2646: the clone itself, run by `cloneAgentTask` (inside the host-key use record, #7032).
+ *
+ * Contract: `args.taskRef` is the SOURCE task's ref (an id or a handle, as `loadReadableTask` resolves it); `args.input`
+ * holds the overrides, and a field left out is copied from the source. Answers the created task, as `createAgentTask`
+ * does. Throws TASK_NOT_FOUND for a source that is unknown, unreadable or in another App (one answer, no existence
+ * oracle), BAD_USER_INPUT for the reserved AT0, TASK_NOT_OWNER for an end-conditions override by a caller outside the
+ * source's owner chain, and whatever the create gates (`prepareTaskCreate`, `applyTaskCreate`) refuse for the copied
+ * values. The source is never changed.
+ */
 async function cloneTask({ taskRef: taskId, input }: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) {
   const readable = await loadReadableTask(ctx, taskId);
   // Unknown, unreadable and cross-App sources answer alike (#1577 posture): no existence oracle over task ids.
@@ -2330,8 +2339,11 @@ export const agentTaskMutations = {
    * priority); the source is never changed. An ended task never reopens: this makes a NEW task.
    */
   cloneAgentTask: async (_: unknown, args: { taskRef: string; input?: CloneInput | null }, ctx: Context, info?: GraphQLResolveInfo) => {
-    // #7032 (cor:agt:070:07): an App key is never admitted here (the actor needs a user), so its call is a refusal; the whole
-    // call is recorded as ONE `task_write` use with its code, as createAgentTask does (nested recording stays suppressed).
+    // #7032 (cor:agt:070:07): an App key is never admitted here, so its call is a refusal; the whole call is recorded as ONE
+    // `task_write` use with its code, as createAgentTask does (nested recording stays suppressed). What enforces the
+    // refusal is `loadReadableTask`: its `resolveTaskActor` yields no actor for a key (the actor needs a user), so the
+    // source answers TASK_NOT_FOUND before any write. The wrapper only records; it adds no gate of its own.
+    // `ctx.db as PrismaClient` is the cast `createAgentTask` and the other recorded doors use: the slot's recorder takes the root client.
     const key = appKeyCaller(ctx);
     return key
       ? recordedKeyCall(ctx.db, key, 'task_write', () => cloneTask(args, ctx, info), null)

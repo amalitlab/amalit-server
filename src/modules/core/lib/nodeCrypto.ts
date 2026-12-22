@@ -114,6 +114,18 @@ export function isAuthenticatedDataEnvelope(value: unknown, key: EncryptionKey):
   }
 }
 
+/**
+ * True when any of a node's encrypted fields (abstract, content, data: the fields `applyEncryption` and `applyDecryption`
+ * handle) is still the stored envelope under `key`. The tag is authenticated, so plaintext that only looks like an
+ * envelope is not sealed. For a caller that must never pass ciphertext on as text: keep this in step with those two when
+ * the field list or the wrapper changes.
+ */
+export function hasSealedFields<T extends Partial<EncryptedNodeFields>>(node: T, key: EncryptionKey): boolean {
+  return isAuthenticatedStringEnvelope(node.abstract, key)
+    || isAuthenticatedStringEnvelope(node.content, key)
+    || isAuthenticatedDataEnvelope(node.data, key);
+}
+
 function applyEncryption<T extends Partial<EncryptedNodeFields>>(
   payload: T,
   key: EncryptionKey,

@@ -5,7 +5,8 @@
  *
  * - the write door, `requireMemoryWriteAccess` (every node write: createNode, updateNode, …), and
  * - the record read, `canReadMemoryRecord` (`Query.memory`), and
- * - the shared-with-me list, `Query.memories(filter: { sharedWithMe: true })` (SECOND P2 on the private review).
+ * - the shared-with-me list, `Query.memories(filter: { sharedWithMe: true })`: a context the refusal names lists no share,
+ *   and neither does one `userPrincipalOnly` narrowed from it (cor:acl:010:01 "Stays out").
  *
  * D1 (the spec FIT): each door asks `ctx.shareArmRefused` as well, so a context `userPrincipalOnly` narrowed (the binding
  * dropped, the refusal kept) does not take the share back. D2: the refusal answers exactly as for someone with no share,
@@ -36,6 +37,8 @@ let probeId: string;
 const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
   ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra });
 const ctxOf = (auth: AuthContext): Context => ({ db, ...auth } as unknown as Context);
+/** The context the server builds for the person, { db, userId, roles }, typed so a field the request layer needs cannot go missing unseen. */
+const serverBuilt = (userId: string, roles: NonNullable<AuthContext['roles']>): Context => ({ db, userId, roles });
 
 beforeEach(async () => {
   await cleanDb(db);
@@ -92,16 +95,16 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
   });
 
   it.each(holders)('%s grantee in a context the server builds for the person ({ db, userId, roles }) keeps the share at both doors', async (_n, roles) => {
-    const person = ctxOf({ userId: grantee, roles: [...roles] } as AuthContext);
+    const person = serverBuilt(grantee, [...roles]);
     await expect(requireMemoryWriteAccess(person, shared.id)).resolves.toBeUndefined();
     expect(await canReadMemoryRecord(person, await recordRow())).toBe(true);
   });
 
   for (const [holder, roles] of holders) {
     it.each(refused)(`%s (${holder}): createNode is refused as for a stranger and writes no row`, async (_n, make) => {
-      const stranger_ = await failure(() => create(userKey(stranger, { roles: [...roles] }), 'by-stranger'));
-      expect(stranger_, 'the stranger is refused (control)').not.toBeNull();
-      expect(await failure(() => create(make([...roles]), 'by-refused'))).toEqual(stranger_);
+      const strangerFailure = await failure(() => create(userKey(stranger, { roles: [...roles] }), 'by-stranger'));
+      expect(strangerFailure, 'the stranger is refused (control)').not.toBeNull();
+      expect(await failure(() => create(make([...roles]), 'by-refused'))).toEqual(strangerFailure);
       expect(await rows('by-refused')).toBe(0);
     });
 
@@ -115,9 +118,9 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
 
   it('a bound session of the grantee cannot updateNode a node of the shared memory; the content is unchanged', async () => {
     const update = (auth: AuthContext) => M.updateNode({}, { input: { ref: probeId, content: 'changed' } }, ctxOf(auth));
-    const stranger_ = await failure(() => update(userKey(stranger)));
-    expect(stranger_, 'the stranger is refused (control)').not.toBeNull();
-    expect(await failure(() => update(userKey(grantee, { sessionId: generateId() })))).toEqual(stranger_);
+    const strangerFailure = await failure(() => update(userKey(stranger)));
+    expect(strangerFailure, 'the stranger is refused (control)').not.toBeNull();
+    expect(await failure(() => update(userKey(grantee, { sessionId: generateId() })))).toEqual(strangerFailure);
     expect((await db.node.findUniqueOrThrow({ where: { id: probeId }, select: { content: true } })).content).toBe('before');
     await update(userKey(grantee));
     expect((await db.node.findUniqueOrThrow({ where: { id: probeId }, select: { content: true } })).content, 'the grantee itself (control)').toBe('changed');
@@ -129,23 +132,25 @@ describe('hadron-internal#149 the write door and the record read refuse the shar
   it.each(refused)('%s, narrowed by userPrincipalOnly, is still refused at both doors, as a stranger is', async (_n, make) => {
     const narrowed = userPrincipalOnly(ctxOf(make([])));
     expect(narrowed.shareArmRefused).toBe(true);
-    const stranger_ = await failure(() => requireMemoryWriteAccess(userPrincipalOnly(ctxOf(userKey(stranger))), shared.id));
-    expect(stranger_, 'the narrowed stranger is refused (control)').not.toBeNull();
-    expect(await failure(() => requireMemoryWriteAccess(narrowed, shared.id))).toEqual(stranger_);
+    const strangerFailure = await failure(() => requireMemoryWriteAccess(userPrincipalOnly(ctxOf(userKey(stranger))), shared.id));
+    expect(strangerFailure, 'the narrowed stranger is refused (control)').not.toBeNull();
+    expect(await failure(() => requireMemoryWriteAccess(narrowed, shared.id))).toEqual(strangerFailure);
     expect(await canReadMemoryRecord(narrowed, await recordRow())).toBe(false);
   });
 
   it('the grantee acting as themselves, narrowed by userPrincipalOnly, keeps the share at both doors (control)', async () => {
     const narrowed = userPrincipalOnly(ctxOf(userKey(grantee)));
-    expect(narrowed.shareArmRefused).toBeUndefined();
+    expect(narrowed.shareArmRefused).not.toBe(true);
     await expect(requireMemoryWriteAccess(narrowed, shared.id)).resolves.toBeUndefined();
     expect(await canReadMemoryRecord(narrowed, await recordRow())).toBe(true);
   });
 });
 
+// This block relies on the file-level beforeEach above, which seeds `orgId`, `owner`, `grantee`, `stranger`, the `shared`
+// memory with its share for the grantee, and `probeId`; it seeds nothing of its own.
 describe('hadron-internal#149 the shared-with-me list refuses the share arm where the accessible set does', { timeout: CASE_TIMEOUT }, () => {
-  const listed = async (auth: AuthContext): Promise<string[]> =>
-    ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctxOf(auth))) as { items: Array<{ id: string }> }).items.map((m) => m.id);
+  const listed = async (ctx: ContextBase): Promise<string[]> =>
+    ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctx)) as { items: Array<{ id: string }> }).items.map((m) => m.id);
   // Every shape refusedShareArm names: the four above, a run for the grantee and an App key carrying the grantee.
   const everyRefused: ReadonlyArray<readonly [string, (roles: NonNullable<AuthContext['roles']>) => AuthContext]> = [
     ...refused,
@@ -154,23 +159,22 @@ describe('hadron-internal#149 the shared-with-me list refuses the share arm wher
   ];
 
   it.each(holders)('%s grantee acting as themselves, or in a context the server builds for the person, lists the share (control)', async (_n, roles) => {
-    expect(await listed(userKey(grantee, { roles: [...roles] }))).toEqual([shared.id]);
-    expect(await listed({ userId: grantee, roles: [...roles] } as AuthContext)).toEqual([shared.id]);
+    expect(await listed(ctxOf(userKey(grantee, { roles: [...roles] })))).toEqual([shared.id]);
+    expect(await listed(serverBuilt(grantee, [...roles]))).toEqual([shared.id]);
   });
 
   for (const [holder, roles] of holders) {
     it.each(everyRefused)(`%s (${holder}) lists no share`, async (_n, make) => {
-      expect(await listed(make([...roles]))).toEqual([]);
+      expect(await listed(ctxOf(make([...roles])))).toEqual([]);
     });
   }
 
-  // SECURITY P2 on the private review: a context userPrincipalOnly narrowed keeps the refusal at the list too.
-  const listedCtx = async (ctx: ContextBase): Promise<string[]> =>
-    ((await Q.memories({}, { filter: { sharedWithMe: true } }, ctx)) as { items: Array<{ id: string }> }).items.map((m) => m.id);
+  // cor:acl:010:01 "Stays out": a context `userPrincipalOnly` narrowed keeps the refusal at the list too, so narrowing a
+  // refused context does not hand the share back.
   it.each(refused)('%s, narrowed by userPrincipalOnly, lists no share', async (_n, make) => {
-    expect(await listedCtx(userPrincipalOnly(ctxOf(make([]))))).toEqual([]);
+    expect(await listed(userPrincipalOnly(ctxOf(make([]))))).toEqual([]);
   });
   it('the grantee acting as themselves, narrowed by userPrincipalOnly, lists the share (control)', async () => {
-    expect(await listedCtx(userPrincipalOnly(ctxOf(userKey(grantee))))).toEqual([shared.id]);
+    expect(await listed(userPrincipalOnly(ctxOf(userKey(grantee))))).toEqual([shared.id]);
   });
 });
