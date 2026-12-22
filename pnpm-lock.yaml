@@ -17,6 +17,9 @@ importers:
       '@ai-sdk/openai':
         specifier: ^4.0.7
         version: 4.0.7(zod@4.6.7)
+      '@amalit/urn-lib-js':
+        specifier: 0.1.0
+        version: 0.1.0
       '@apollo/server':
         specifier: ^5.5.2
         version: 5.5.2(graphql@16.13.1)
@@ -35,9 +38,6 @@ importers:
       '@hadron-memory/access-control':
         specifier: 0.3.0
         version: 0.3.0
-      '@hadron-memory/urn-lib-js':
-        specifier: 0.0.27
-        version: 0.0.27
       '@modelcontextprotocol/node':
         specifier: 2.1.2
         version: 2.1.2(@modelcontextprotocol/server@2.4.0)
@@ -237,6 +237,9 @@ packages:
   '@ai-sdk/provider@4.0.2':
     resolution: {integrity: sha512-pfPoy9J1B1xV7cqJ8MYHOsDYrMv5tR3+EMNfI249OhkD2uRakvav3Fo7XpD2luuN/YNCBY7KfEQc7vEV7KEtyw==}
     engines: {node: '>=22'}
+
+  '@amalit/urn-lib-js@0.1.0':
+    resolution: {integrity: sha512-0SCobPBRzTpr13mZiwx5PwwREz+ddGsTYJ9O2MAp7PptytPCFoZo70TNP+Hw7Ttb8Shd8pB0xOTpESUPW6wKGA==}
 
   '@apm-js-collab/code-transformer-bundler-plugins@0.7.2':
     resolution: {integrity: sha512-GvpKWDmzBFzbtVElU+tEDMDYyMY8SnMH4NNwwlUQioNHZvE6sSuHEqNkfU3iYhWL+/XO5Ej+MzhVJoqM10NYCQ==}
@@ -643,9 +646,6 @@ packages:
 
   '@hadron-memory/access-control@0.3.0':
     resolution: {integrity: sha512-rEMpsY2emeckMtrFpj9uPzJQgApnDHF+pBrNczrGmI6GYo6roahYGvPxtohtSuQzi9MSQXP3Pjnzy71WZrDzVw==}
-
-  '@hadron-memory/urn-lib-js@0.0.27':
-    resolution: {integrity: sha512-vopd0Q3IVyDkAXJHl9Z0Z+jRA/gyAQSdDSrW10Sq/StORFJVaOtq1rTbzSZvG898E8I9pj8QZ2ECqpg5ohdE6g==}
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
@@ -2601,6 +2601,8 @@ snapshots:
     dependencies:
       json-schema: 0.4.0
 
+  '@amalit/urn-lib-js@0.1.0': {}
+
   '@apm-js-collab/code-transformer-bundler-plugins@0.7.2':
     dependencies:
       '@apm-js-collab/code-transformer': 0.18.0
@@ -3067,8 +3069,6 @@ snapshots:
       graphql: 16.13.1
 
   '@hadron-memory/access-control@0.3.0': {}
-
-  '@hadron-memory/urn-lib-js@0.0.27': {}
 
   '@hexagon/base64@1.1.28': {}
 
