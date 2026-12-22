@@ -69,7 +69,7 @@ explained.
 - **Large or busy table:** add `NOT VALID`, commit, then `VALIDATE CONSTRAINT` as a separate step (a separate deploy step, or a second migration if the runner commits each migration separately), and handle failing old rows before the validation. Say in the migration notes which step takes
   which lock. Do not describe the pair as lock-free.
 - **Either way:** a waiting `ALTER TABLE` queues behind running transactions, and later queries queue behind it (general
-  PostgreSQL lock-queue behavior, not spelled out on the two cited pages), so consider a `lock_timeout` for the statement.
+  PostgreSQL lock-queue behavior, not spelled out on the ALTER TABLE and Explicit locking pages cited above), so consider a `lock_timeout` for the statement.
   Do not edit an applied migration to change its form; write a new one. A production table size or duration is read or
   measured only with a recorded authorization (`AGENTS.md`, "Production database"), never for this note.
 

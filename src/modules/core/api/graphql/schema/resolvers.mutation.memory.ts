@@ -150,6 +150,7 @@ import {
   canOpenMemoryRecordById,
   refArgNotFoundError,
   requireMemoryWriteAccess,
+  refuseShareTakeOut,
   withoutRequestCaches,
   MEMORY_INCLUDE,
   ORG_INCLUDE,
@@ -410,6 +411,8 @@ export const memoryMutations = {
       // private, org ADMIN otherwise (mirrors deleteMemory).
       await requireMemoryWriteAccess(ctx, targetMem.id);
       await requireMemoryWriteAccess(ctx, sourceMem.id);
+      // cor:dmo:060:08: write access to a shared memory is not enough to take its content out of it.
+      await refuseShareTakeOut(ctx, sourceMem.id);
       // hadron-internal#157: and the source's content lands in the target, so a read of it in the caller's own right.
       await requireOwnRead(ctx.db, ctx, sourceMem.id);
       if (deleteSourceMem) {
