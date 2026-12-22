@@ -73,7 +73,7 @@ subscriber read stops the pass, as a failed `dueWakes` read does.
   the pass stops; updating the checkout on orca1 is a separate host grant, and
   `once --dry` comes first.
 - **Nudge (#2138 §5.2).** One line that names the exact commands, checked
-  against the released CLI v0.26.0: run `amalit team chat read --mentions-me
+  against the released CLI v0.26.0 (from before the rename to `amalit`): run `amalit team chat read --mentions-me
   --limit 1` (it prints `cursor #C; channel head #H`), then `amalit team chat
   read --mentions-me --since C --all` and act on the tagged messages it
   returns; only if that read succeeded and you saw all of its output (if your
