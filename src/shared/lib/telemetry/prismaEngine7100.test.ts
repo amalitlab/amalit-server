@@ -95,3 +95,54 @@ describe('#7100 a real engine span leaves with no statement text', () => {
     expect(pass.attributes['hadron.db_spans_dropped']).toBe(0);
   });
 });
+
+describe('#7100 the helper changes no result of the real client (Judy, BLIND F1 at e360cf5d)', () => {
+  it('runInChildSpan is Prisma\'s own no-op: the callback, called with no arguments; its value, promise or throw passed through', async () => {
+    const helper = new EngineTracingHelper();
+    const seen: unknown[][] = [];
+    expect(helper.runInChildSpan('serialize', (...args: unknown[]) => { seen.push(args); return 7; })).toBe(7);
+    await expect(helper.runInChildSpan({ name: 'transaction' }, async () => 'later')).resolves.toBe('later');
+    const boom = new Error('boom');
+    expect(() => helper.runInChildSpan('connect', () => { throw boom; })).toThrow(boom);
+    expect(seen).toEqual([[]]);
+  });
+
+  it('transactions (interactive and batch), raw statements and a failing statement answer alike with it on and off', async () => {
+    undo.push(redirectLogOutput(() => undefined, 'info'));
+    const exporter = new InMemorySpanExporter();
+    const telemetry = createTelemetry({ ratio: 0, exporter, processor: 'simple', dbSpans: { minMs: 0, max: 1000 }, metricReader: new TestReader() });
+    setSpanSink(telemetry.sink);
+    undo.push(() => telemetry.metrics.shutdown(), () => telemetry.provider.shutdown());
+    const dispatched = vi.spyOn(EngineTracingHelper.prototype, 'dispatchEngineSpans');
+
+    const run = async () => {
+      const client = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+      try {
+        const out: unknown[] = [];
+        await runJobPass('t7100-engine-shapes', async () => {
+          out.push(await client.$transaction(async (tx) => [await tx.user.count({ where: { githubUsername: 'mk7100none' } }), await tx.$queryRaw<Array<{ n: number }>>`SELECT 2::int AS n`]));
+          out.push(await client.$transaction([client.user.count({ where: { githubUsername: 'mk7100none' } }), client.$queryRaw<Array<{ n: number }>>`SELECT 3::int AS n`]));
+          out.push(await client.$executeRaw`SELECT 1`);
+          out.push(await client.$queryRawUnsafe('SELECT 1/0').then(() => 'no error', (e: { code?: string; constructor: { name: string } }) => [e.constructor.name, e.code]));
+          out.push(await client.$transaction(async (tx) => { await tx.$queryRaw`SELECT 1`; throw new Error('rolled back'); }).then(() => 'no error', (e: Error) => e.message));
+        });
+        return out;
+      } finally {
+        await client.$disconnect();
+      }
+    };
+
+    const off = await run();
+    expect(dispatched).not.toHaveBeenCalled();
+    undo.push(installPrismaEngineTracing());
+    const on = await run();
+    expect(on).toEqual(off);
+    expect(off[3]).toEqual(['PrismaClientKnownRequestError', 'P2010']);
+    expect(off[4]).toBe('rolled back');
+    // The engine did trace these statements, and none of their text left.
+    expect(dispatched).toHaveBeenCalled();
+    const everything = JSON.stringify(exporter.getFinishedSpans().map((s) => [s.name, s.attributes, s.status, s.events]));
+    expect(exporter.getFinishedSpans().some((s) => s.name.startsWith('db engine.'))).toBe(true);
+    expect(everything).not.toMatch(/SELECT|1\/0|division|db\.query|db\.statement|mk7100/i);
+  });
+});
