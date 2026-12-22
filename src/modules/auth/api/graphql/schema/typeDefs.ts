@@ -906,7 +906,7 @@ export const authTypeDefs = `#graphql
     Accepts the entity's ID or URN.
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01), judged after the org-admin gate.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
@@ -923,7 +923,7 @@ export const authTypeDefs = `#graphql
     Platform invite — no org association, just onboards a new user
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01).
     """
     inviteUser(name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
