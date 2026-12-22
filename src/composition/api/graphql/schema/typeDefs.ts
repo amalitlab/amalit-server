@@ -12016,6 +12016,10 @@ const restTypeDefs = `#graphql
       chatTurnLimits: JSON
       ref: ID!
       name: String
+      """
+      A new slug for the App's URN, on an organization's App. A person's App cannot be renamed: a value that names the
+      slug it already has is ignored (#7792), and any other is refused with BAD_USER_INPUT.
+      """
       urn: String
       appType: AppType
       description: String

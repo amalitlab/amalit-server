@@ -62,7 +62,7 @@ import { leaveApp } from '../../../controller/operations/leaveApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { deriveSlugFromName } from '../../../../../shared/lib/urn.js';
+import { deriveSlugFromName, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
@@ -122,6 +122,23 @@ function assertAppPolicyShape(policy: unknown): void {
     throw new GraphQLError('policy must be { allow: string[] } or null.', {
       extensions: { code: 'BAD_USER_INPUT' },
     });
+  }
+}
+
+/**
+ * #7792: whether an updateApp `urn` argument names the slug `appUrn` already ends in, as sent or as the slug the rename
+ * path would derive from it. The raw form also covers a stored slug the derivation would change. A full URN derives to
+ * something else, so it does not match.
+ */
+function namesCurrentSlug(appUrn: string, value: string | null): boolean {
+  if (value === null) return false;
+  const slug = appUrn.slice(appUrn.lastIndexOf(':') + 1);
+  if (value === slug) return true;
+  try {
+    return deriveSlugFromName(value) === slug;
+  } catch (err) {
+    if (err instanceof UrnParseError) return false; // nothing to derive: not the current slug
+    throw err;
   }
 }
 
@@ -1038,11 +1055,17 @@ export const appMutations = {
       // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
       let newUrn: string | undefined;
       let renamedSlug: string | undefined;
+      // #7792: a person's App has no rename, but a `urn` naming the slug it already has asks for none: it is ignored.
+      let unchangedUrn = false;
       if (urn !== undefined) {
         if (!app.organizationId) {
-          throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
+          if (!namesCurrentSlug(app.urn, urn)) {
+            throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
+          }
+          unchangedUrn = true;
+        } else {
+          renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
         }
-        renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
       }
       // 036-ai-service-config: the legacy aiProvider/aiModel/aiApiKey args
       // maintain the App's 'default' registry config. Explicit null
@@ -1200,9 +1223,7 @@ export const appMutations = {
             createdBy: ctx.userId ?? ctx.clientId ?? null,
           });
         }
-        return tx.app.update({
-        where: { id: resolvedId },
-        data: {
+        const data = {
           ...(name !== undefined ? { name } : {}),
           ...(newUrn !== undefined ? { urn: newUrn } : {}),
           ...(appType !== undefined ? { appType } : {}),
@@ -1220,8 +1241,15 @@ export const appMutations = {
           ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
           ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
-          updatedBy: ctx.userId ?? null,
-        },
+        };
+        // #7792: a call whose only argument is the unchanged `urn` writes nothing, `updatedAt` and `updatedBy` included.
+        const aiArgs = [aiProvider, aiModel, aiApiKey].some((arg) => arg !== undefined);
+        if (unchangedUrn && !aiArgs && Object.keys(data).length === 0) {
+          return tx.app.findUniqueOrThrow({ where: { id: resolvedId }, include: APP_INCLUDE });
+        }
+        return tx.app.update({
+        where: { id: resolvedId },
+        data: { ...data, updatedBy: ctx.userId ?? null },
         include: APP_INCLUDE,
         });
       });

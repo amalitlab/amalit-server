@@ -243,14 +243,13 @@ describe('#6153 module boundary report', () => {
 });
 
 describe('#6962 the text scanner reads test files and test helpers as the check does', () => {
-  // The files a test or a helper imports are compared as resolved files, which is what the counts are made of. Three files
-  // differ today, each for a known reason; a new difference fails, and so does one that goes away (update the list).
+  // The files a test or a helper imports are compared as resolved files, which is what the counts are made of. Two files
+  // differ today, for a reason a line scanner cannot remove (the README's limits name it); a new difference fails, and so does one that
+  // goes away (update the list). #7547: a third, whose import list held a comment, is read now.
   const KNOWN = [
     // the text of an import statement inside a string, which the line scanner counts and the parser does not
     'src/composition/test/startServerFixture.guard3066.test.ts',
     'src/modules/platform/lib/auth/instructedActImportGraph3332.test.ts',
-    // an import list the line scanner does not read, which the parser does
-    'src/modules/platform/controller/operations/testAiServiceConfig.test.ts',
   ];
   it('resolves the same imports as the check\'s parser in every test file and test helper of this repository, but for the named files', () => {
     const all: string[] = [];
@@ -586,6 +585,38 @@ describe('#6867 module boundary report: tests that import the composition', () =
     expect(importsOf("vi.mock(import('./a.js'));\nvi.doMock( import('./b.js') );\nconst c = await import('./c.js');")).toEqual([{ spec: './c.js', typeOnly: false }]);
     // a wrapped call too, and an import on the next line that is not an argument of the mock
     expect(importsOf("vi.mock(\n  import('./a.js'),\n);\nvi.mock('./z.js');\nconst d = await import('./d.js');")).toEqual([{ spec: './d.js', typeOnly: false }]);
+  });
+
+  // #7547 item 1: how a mock's argument is written must not change what the scanner counts. Each text is read by the scanner and by the check's
+  // parser, and both must give the same imports.
+  it.each([
+    ['a block comment between the paren and the import', "vi.mock(/* c */ import('./a.js'));", []],
+    ['a line comment between them', "vi.mock(// c\n  import('./a.js'));", []],
+    ['a long comment on its own lines between them', `vi.mock(\n  /* ${'x'.repeat(200)} */\n  import('./a.js'));`, []],
+    ['several comments', "vi.doMock( /* a */ /* b */ // c\n import('./a.js'), );", []],
+    ['an awaited import, which is an argument that is no mock target', "vi.mock(await import('./a.js'));", ['./a.js']],
+    ['an import in the factory of a mock by name', "vi.mock('./z.js', () => import('./a.js'));", ['./a.js']],
+    ['an import after a comment that merely follows a mock', "vi.mock('./z.js'); /* c */ const a = import('./a.js');", ['./a.js']],
+    ['a plain mock by import', "vi.mock(import('./a.js'));", []],
+  ])('the scanner reads %s as the check\'s parser does', (_name, text, expected) => {
+    const mine = (importsOf(text) as Array<{ spec: string }>).map((i) => i.spec).sort();
+    const theirs = [...(tiesOf(text, 'x.test.ts') as { imports: string[] }).imports].sort();
+    expect(theirs).toEqual(expected);
+    expect(mine).toEqual(theirs);
+  });
+
+  // The comment forms are read in linear time: an import list of line comments with no `from`, or an unclosed block comment, ends at once.
+  it('reads a long run of comments in time linear in its length', () => {
+    const started = performance.now();
+    for (const text of [`import {\n${'a, // c\n'.repeat(4000)}}\n`, `import {\n${'/* a '.repeat(8000)}\n} nofrom`, `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`, `import { ${'//'.repeat(8000)}\n} from './x.js'`,
+      // closed block comments, in an import-less list (STATEMENT_RE) and before an import call (TRAILING_TRIVIA_RE): the lazy block pattern backtracks on these
+      `export enum E {\n${'  /** d */\n  M,\n'.repeat(30)}  Z = 'z',\n}\n`, `${'/** d */\n'.repeat(30)}foo(import('./a.js'));\n`]) importsOf(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  // #7547 item 2: an import list with a comment in it is read by the scanner as by the parser (it was an undercount: the statement was missed).
+  it('reads an import list that holds a line or a block comment', () => {
+    expect(importsOf("import {\n  a, // c\n  b, /* d */ c,\n} from './x.js';\nconst s = 1; // import y from './no.js'\n")).toEqual([{ spec: './x.js', typeOnly: false }]);
   });
 
   it('the report counts the same test files per folder as the check on this repository', () => {
