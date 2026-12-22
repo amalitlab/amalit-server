@@ -1006,7 +1006,7 @@ export async function getAccessibleMemoryIds(
 ): Promise<string[]> {
   auth = gateCaller(auth);
   if (refusedKeyBinding(auth)) return [];
-  // #7552: `isPlatformAdmin` is the one test of the platform role; `hadron_run_task`'s discovery (`listRunnableMemories`) skips
+  // #7552: `isPlatformAdmin` is the one test of the platform role; `amalit_run_task`'s discovery (`listRunnableMemories`) skips
   // its second row gate on the same test, because this branch has already judged every candidate with that gate.
   if (isPlatformAdmin(auth)) {
     const all = await db.memory.findMany({

@@ -221,7 +221,7 @@ describe('#7490 the database spans of one MCP batch are bounded in total', () =>
     process.env.MCP_SERVING_MODE = 'sessionless';
     const cap = 2;
     telemetry(exporter, { minMs: 0, max: cap });
-    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('hadron_whoami', {}, id)), key);
+    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('amalit_whoami', {}, id)), key);
     expect(r.status).toBe(200);
     const roots = await spansSettled(4);
     const made = exporter.getFinishedSpans().filter(isDb);
@@ -348,7 +348,7 @@ describe('#7099 planted markers reach no span and no metric', () => {
     expect(errors).toEqual([]);
     const metrics = resourceMetrics.scopeMetrics.flatMap((m) => m.metrics);
     const requestNames = metrics.find((m) => m.descriptor.name === 'hadron.request.duration')!.dataPoints.map((p) => p.attributes['hadron.name']);
-    for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
+    for (const expected of ['amalit_find_nodes', 'query findNodes', 'amalit_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
       expect(requestNames, expected).toContain(expected);
     }
     expect(metrics.find((m) => m.descriptor.name === 'hadron.job.pass.duration')!.dataPoints.map((p) => p.attributes['hadron.job'])).toEqual(['ot-secret-use']);
