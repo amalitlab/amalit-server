@@ -16,7 +16,7 @@
  * (connectionId, envelopeId) FIRST and drops duplicates on conflict — the
  * core half of the spec-043 delivery contract.
  *
- * Phase 2 consumers: slack.command answers the /hadron usage text via the
+ * Phase 2 consumers: slack.command answers the /amalit usage text via the
  * tool's respond op (the acceptance round-trip). The find/link handlers
  * (Phase 4), task run (Phase 5), and the bridge consumers for
  * slack.message.received / slack.gap (Phase 3) all attach inside
@@ -70,14 +70,34 @@ function isInboundSlackEvent(body: unknown): body is InboundSlackEvent {
   );
 }
 
-/** The /hadron usage text (mrkdwn) — Phase 2's one command answer. */
-const USAGE_TEXT = [
-  '*Amalit* — commands:',
-  '• `/hadron find <query>` — search your Amalit memories _(coming soon)_',
-  '• `/hadron task <query>` — find and run an Amalit task _(coming soon)_',
-  '• `/hadron link <token>` — link your Slack account to Amalit _(coming soon)_',
-  '• `/hadron help` — this message',
-].join('\n');
+/** The Slack App's slash command (QTD, Holger 2026-12-21: switch to `/amalit`, no transition period). */
+const SLASH_COMMAND = '/amalit';
+
+/**
+ * amalit-server#7947: the former command. This branch exists for deploy order only: until amatool-slack#10's
+ * manifest is live, Slack offers only `/hadron`, so a reply naming `/amalit` would name a command that does not
+ * work yet. Remove it once that manifest is live; the epic's alias window (#4534) does not apply to Slack.
+ */
+const FORMER_SLASH_COMMAND = '/hadron';
+
+/**
+ * The command to name in the reply: one of the two literals, matched exactly, else `/amalit`. Nothing else the
+ * tool sends is echoed, because the reply is Slack mrkdwn (#7947).
+ */
+function slashCommandOf(command: string | undefined): string {
+  return command === FORMER_SLASH_COMMAND ? FORMER_SLASH_COMMAND : SLASH_COMMAND;
+}
+
+/** The usage text (mrkdwn), naming `command` — Phase 2's one command answer. */
+function usageText(command: string): string {
+  return [
+    '*Amalit* — commands:',
+    `• \`${command} find <query>\` — search your Amalit memories _(coming soon)_`,
+    `• \`${command} task <query>\` — find and run an Amalit task _(coming soon)_`,
+    `• \`${command} link <token>\` — link your Slack account to Amalit _(coming soon)_`,
+    `• \`${command} help\` — this message`,
+  ].join('\n');
+}
 
 /** Prisma unique-violation check (P2002). */
 function isUniqueViolation(err: unknown): boolean {
@@ -125,7 +145,7 @@ async function handleSlackCommand(
     await runSlackOperation(connection.provider, 'respond', {
       connectionId: connection.toolConnectionId,
       responseUrl: event.responseUrl,
-      text: USAGE_TEXT,
+      text: usageText(slashCommandOf(event.command)),
     });
   } catch (err) {
     console.error(`[slack-events] usage reply failed for connection ${connection.toolConnectionId}:`, err);
@@ -180,7 +200,7 @@ async function routeSlackEvent(event: InboundSlackEvent): Promise<void> {
   switch (event.event) {
     case 'slack.command':
       console.log(
-        `[slack-events] ${event.command ?? '/hadron'} "${event.text ?? ''}" from ${event.slackUserId} in ${connection.teamName} (connection ${connection.id})`,
+        `[slack-events] ${event.command ?? SLASH_COMMAND} "${event.text ?? ''}" from ${event.slackUserId} in ${connection.teamName} (connection ${connection.id})`,
       );
       // Phase 2: every subcommand answers the usage text. The link (Phase
       // 4), find (Phase 4), and task (Phase 5) handlers replace this switch
