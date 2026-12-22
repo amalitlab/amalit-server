@@ -2711,10 +2711,14 @@ async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: s
     const txCtx = await nodeDoorTxContext(ctx, tx, [memoryId]);
     await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(nodeId), () => requireMemoryWriteAccess(txCtx, memoryId));
     await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`;
+    // #7851: the node-row wait can be long, and a membership revoked during it must still refuse. The judgment above ran
+    // before this wait, so judge write access again on the transaction's own view, without the request caches.
+    const lockedCtx = await nodeDoorTxContext(ctx, tx, [memoryId]);
+    await concealUnreadableNodeDenial(lockedCtx, memoryId, () => nodeNotFoundError(nodeId), () => requireMemoryWriteAccess(lockedCtx, memoryId));
     const current = await tx.node.findUnique({ where: { id: nodeId }, select: { memoryId: true, role: true, loc: true } });
     if (!current || current.memoryId !== memoryId) throw nodeNotFoundError(nodeId);
     assertNoKeptRecords([current], 'edit-history');
-    return work(tx, txCtx);
+    return work(tx, lockedCtx);
   });
 }
 
@@ -3754,6 +3758,10 @@ export const nodeMutations = {
 
       const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
+        return judgeReplace(tx);
+      };
+      // The judgment alone, so the write pass can run it again after the node-row waits (#7851).
+      const judgeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {
           await concealUnreadableDenial(txCtx, memoryId, memoryId, () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -3834,6 +3842,8 @@ export const nodeMutations = {
         for (const id of [...planMemory.keys()].sort()) {
           await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
         }
+        // #7851: the node-row waits can be long, and a membership revoked during them must still refuse the batch.
+        await judgeReplace(tx);
         for (const memoryId of [...plannedEncryption.keys()].sort()) await lockMemoryConfigShared(tx, memoryId);
         // #1213 S3 / cor:acl:130:02: the current governed kind is an unconditional
         // skip, even for a manager allowed through that kind's own door. Drop the
@@ -5105,13 +5115,17 @@ export const nodeMutations = {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
         await lockMemoryStructures(tx, [...authedMemories]);
-        const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
-        for (const memoryId of writeMemories) {
-          await concealUnreadableNodeDenial(txCtx, memoryId, () => nodeNotFoundError(rawTarget), () => requireMemoryWriteAccess(txCtx, memoryId));
-        }
-        for (const memoryId of authedMemories) {
-          if (!(await isMemoryReadableCached(txCtx, memoryId))) throw nodeNotFoundError(rawSource);
-        }
+        const judgeMerge = async (): Promise<Context> => {
+          const judged = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
+          for (const memoryId of writeMemories) {
+            await concealUnreadableNodeDenial(judged, memoryId, () => nodeNotFoundError(rawTarget), () => requireMemoryWriteAccess(judged, memoryId));
+          }
+          for (const memoryId of authedMemories) {
+            if (!(await isMemoryReadableCached(judged, memoryId))) throw nodeNotFoundError(rawSource);
+          }
+          return judged;
+        };
+        let txCtx = await judgeMerge();
 
         // #1187 — DECLARE the complete key set first, in the one global order.
         // A merge takes two keys and used to take them target-then-source,
@@ -5151,6 +5165,8 @@ export const nodeMutations = {
         for (const id of [source.id, target.id].sort()) {
           await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;
         }
+        // #7851: the node-row waits can be long, and a membership revoked during them must still refuse the merge.
+        txCtx = await judgeMerge();
         if (fields.has('EDGES')) {
           const currentEdgeMemories = await tx.edge.findMany({
             where: { OR: [{ sourceId: source.id }, { targetId: source.id }] },
@@ -5639,6 +5655,13 @@ export const nodeMutations = {
         // Re-read after both locks so a concurrent conversion or prune cannot
         // leave us restoring an obsolete ciphertext/plaintext view.
         await tx.$queryRaw`SELECT id FROM node_revisions WHERE id = ${revisionId} FOR UPDATE`;
+        // #7851: the node-row and revision-row waits can be long, and a membership revoked during them must still
+        // refuse the restore. The judgment at the top of this transaction ran before both waits.
+        {
+          const lockedCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
+          await concealUnreadableNodeDenial(lockedCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(lockedCtx, node.memoryId));
+          if (!(await isMemoryReadableCached(lockedCtx, node.memoryId)) || !(await isMemoryReadableCached(lockedCtx, sourceMemoryId))) throw notFound();
+        }
         const selected = await tx.nodeRevision.findUnique({ where: { id: revisionId } });
         if (!selected || !canRead(selected.memoryId ?? current.memoryId)) throw notFound();
         const selectedSourceId = selected.memoryId ?? current.memoryId;
@@ -5891,6 +5914,9 @@ export const nodeMutations = {
       await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, node.memoryId);
       return withNodeHistoryWrite(ctx, revision.nodeId, node.memoryId, notFound, async (tx, txCtx) => {
         await tx.$queryRaw`SELECT id FROM node_revisions WHERE id = ${revisionId} FOR UPDATE`;
+        // #7851: the revision-row wait can be long, and a membership revoked during it must still refuse. txCtx reads on
+        // the transaction without request caches, so this judges the live state.
+        await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         const current = await tx.nodeRevision.findUnique({ where: { id: revisionId } });
         const liveNode = await tx.node.findUnique({ where: { id: revision.nodeId } });
         if (!current || !liveNode || liveNode.deletedAt ||
