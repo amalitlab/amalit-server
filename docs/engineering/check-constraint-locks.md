@@ -11,6 +11,7 @@ Sources, PostgreSQL 17:
   `VALIDATE CONSTRAINT`.
 - [Explicit locking](https://www.postgresql.org/docs/17/explicit-locking.html): the table-level lock modes and which
   conflict.
+- [Error codes appendix](https://www.postgresql.org/docs/17/errcodes-appendix.html): SQLSTATE `23514`, `check_violation`.
 
 Check the version you deploy on: the claims below are the documented behavior of 17.
 
@@ -18,8 +19,8 @@ Check the version you deploy on: the claims below are the documented behavior of
 
 | Statement | Table lock | Scans existing rows | Notes |
 |---|---|---|---|
-| `ALTER TABLE t ADD CONSTRAINT c CHECK (...)` (validated) | `ACCESS EXCLUSIVE` | yes, during the statement | Held until the end of the transaction. `ACCESS EXCLUSIVE` conflicts with every other lock mode, including the `ACCESS SHARE` a plain `SELECT` takes, so ordinary reads and writes of the table wait for it. A row that fails the check makes the statement fail with `23514`. |
-| `ALTER TABLE t ADD CONSTRAINT c CHECK (...) NOT VALID` | `ACCESS EXCLUSIVE`, the ALTER TABLE reference's default for `ADD table_constraint` (only `ADD FOREIGN KEY` is named as lighter) | no | Short, because there is no scan. Rows inserted or updated from now on are checked; rows already there are not, and the constraint is recorded as not validated. |
+| `ALTER TABLE t ADD CONSTRAINT c CHECK (...)` (validated) | `ACCESS EXCLUSIVE` | yes, during the statement | Held until the end of the transaction. `ACCESS EXCLUSIVE` conflicts with every other lock mode, including the `ACCESS SHARE` a plain `SELECT` takes, so ordinary reads and writes of the table wait for it. A row that fails the check makes the statement fail with `23514` (`check_violation`, see the error-codes appendix above). |
+| `ALTER TABLE t ADD CONSTRAINT c CHECK (...) NOT VALID` | `ACCESS EXCLUSIVE`, by the ALTER TABLE reference's rule for most forms of `ADD table_constraint` (only `ADD FOREIGN KEY` is named as lighter); the reference gives no line for this form alone | no | Short, because there is no scan. Rows inserted or updated from now on are checked; rows already there are not, and the constraint is recorded as not validated. |
 | `ALTER TABLE t VALIDATE CONSTRAINT c` | `SHARE UPDATE EXCLUSIVE` | yes, during the statement | Ordinary reads and writes continue while it scans. It fails with `23514` if an existing row violates the check. |
 
 `NOT VALID` then `VALIDATE CONSTRAINT` therefore moves the long scan out from under the strong lock. It does not make the
