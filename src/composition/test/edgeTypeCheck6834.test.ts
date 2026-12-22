@@ -164,7 +164,7 @@ describe('#6834 item 3: the carriers keep the type', () => {
     await db.node.update({ where: { id: b.id }, data: { loc: 'a:b' } });
     await db.edge.updateMany({ where: { sourceId: a.id }, data: { loc: 'a:mentions:a:b' } });
     const result = await extractParentNodeGraph(db, {
-      ownerLimitCaller: null, sourceMemoryId: memoryId, parentLoc: 'a', name: 'extracted', rootLoc: 'extracted',
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: memoryId, parentLoc: 'a', name: 'extracted', rootLoc: 'extracted',
       newUrn: 'edgecheck6834.example:extracted', targetOrganizationId: source.organizationId!, newClass: 'knowledge',
       visibility: null, ownerUserId: null, groupOwnerUserId: null, vectorIndexEnabled: false, move: false, actorId: userId,
       copierReadableMemoryIds: null, principal: ctx() as never,
