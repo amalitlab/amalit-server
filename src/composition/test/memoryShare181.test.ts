@@ -175,6 +175,13 @@ function changedBeforeTransaction(change: () => Promise<unknown>): { database: t
 }
 
 describe('the restore decides again inside its transaction', { timeout: TIMEOUT }, () => {
+  it('refuses a grantee before it opens a transaction at all', async () => {
+    const { revId } = await movedNode(shared, pool);
+    const { database, ran } = changedBeforeTransaction(async () => undefined);
+    expect(await refusal(restore(revId, gql(writer, database)))).toEqual({ code: 'FORBIDDEN', message: REFUSAL });
+    expect(ran()).toBe(false);
+  });
+
   it('refuses a caller who owned the source when the call was checked and holds a share when it writes', async () => {
     const own = await personal('was-mine', writer);
     const node = await M.createNode({}, { input: { memoryRef: own.id, loc: 'note', name: 'note', content: 'earlier181' } }, gql(writer));
