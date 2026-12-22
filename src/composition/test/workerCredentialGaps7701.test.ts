@@ -287,6 +287,30 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     expect((await db.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).revokedReason).toBe('session-ended');
   }, 30_000);
 
+  // Blind delta P3-3 at 56e69703: a door that goes on to lock the credential's worker FOR UPDATE (the lapsed-session resume
+  // of the mentions mark, `resumeOwnLapsedSessionInTx`) must not deadlock with a second request of the same credential.
+  // Under a share lock on the worker both pass the check, both upgrade, and one fails with 40P01.
+  it('two writes of one credential that each go on to lock its worker FOR UPDATE both commit (no lock upgrade)', async () => {
+    const c = await credentialOf(home);
+    const first = gate(); const second = gate(); const go = gate();
+    const upgrading = (inside: () => void) => codeOf(withAuthorizedTx(asCredential(c), [{ kind: 'user', id: holder }], async () => {}, async (tx) => {
+      inside();
+      await go.wait;
+      await tx.$queryRaw`SELECT id FROM workers WHERE id = ${c.workerId} FOR UPDATE`;
+    }, { timeout: 30_000 }));
+    const one = upgrading(first.open);
+    await first.wait; // the first has passed the check and holds its locks
+    const two = upgrading(second.open);
+    try {
+      // The second waits at the check for the first's worker lock; it never reaches its body while the first is open.
+      expect(await within(second.wait)).toBe('waiting');
+    } finally {
+      go.open();
+      await Promise.allSettled([one, two]);
+    }
+    expect(await Promise.all([one, two])).toEqual(['OK', 'OK']);
+  }, 30_000);
+
   it('a read snapshot (no locks) refuses a credential that ended before it, and admits a live one', async () => {
     const snapshot = (c: Credential) => codeOf(db.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;

@@ -318,7 +318,7 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
  * presentation stamps it. Dormancy is not judged: it does not end the session, and the token step has just found the session
  * awake.
  *
- * With `lock`, every row an end is decided by is taken `FOR SHARE` before it is judged, not only the credential's: most ends
+ * With `lock`, every row an end is decided by is locked before it is judged (`FOR SHARE`; the worker `FOR NO KEY UPDATE`), not only the credential's: most ends
  * do not stamp the credential when they happen (a hold change writes the worker, a withdrawn key or sign-in writes its own
  * row), so a lock on the credential alone would order nothing against them. An end that writes one of these rows either
  * commits first (and is judged here, or a SERIALIZABLE snapshot that predates it fails the locking read and retries) or waits
@@ -343,7 +343,11 @@ export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClie
     const signIns = [originSignInId, row.lineageSignInId].filter((id): id is string => id !== null).sort();
     if (signIns.length > 0) await tx.$queryRaw`SELECT id FROM sign_ins WHERE id = ANY(${signIns}) ORDER BY id FOR SHARE`;
     if (row.lineageUserApiKeyId) await tx.$queryRaw`SELECT id FROM user_api_keys WHERE id = ${row.lineageUserApiKeyId} FOR SHARE`;
-    await tx.$queryRaw`SELECT id FROM workers WHERE id = ${row.workerId} FOR SHARE`;
+    // The worker row is taken FOR NO KEY UPDATE, not FOR SHARE (blind delta P3-3 at 56e69703): a door that goes on to lock
+    // its worker FOR UPDATE (the lapsed-session resume, `resumeOwnLapsedSessionInTx`) would otherwise upgrade a share lock
+    // that a second request of the same credential also holds, and the two deadlock. Credential writes of one worker queue
+    // here instead; a foreign key to the worker (KEY SHARE) does not wait.
+    await tx.$queryRaw`SELECT id FROM workers WHERE id = ${row.workerId} FOR NO KEY UPDATE`;
     await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${row.sessionId} FOR SHARE`;
   }
   const held = lock
