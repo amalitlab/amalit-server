@@ -1620,7 +1620,7 @@ export const appMutations = {
       }
       const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
       // #7970: another owner's App answers a credential as an unknown App does (`resolveAppRef`), before any refusal.
-      if (ctx.workerCredential?.id) {
+      if (ctx.workerCredential) {
         const owner = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId }, select: { organizationId: true, ownerUserId: true } });
         if (!(await credentialReachesManagedApp(ctx, owner))) throw new AppNotFoundError(appRef);
       }
