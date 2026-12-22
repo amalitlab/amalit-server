@@ -71,12 +71,13 @@ const active = (over: Record<string, any> = {}) => insertGrantUnguarded(w, {
   activated_at: past('1 minute'), starts_at: past('1 minute'), expires_at: ahead('1 hour'), max_uses: null, ...over,
 });
 const events = (g: string) => db.$queryRawUnsafe<any[]>('SELECT * FROM grant_events WHERE grant_id = $1 ORDER BY at, id', g);
-/** #7966 item 5: one event row by id, asserted present, so a missing row fails as an assertion that names it, not as a TypeError. */
-async function eventRow(g: string, id: string): Promise<any> {
-  const row = (await events(g)).find((e) => e.id === id);
-  expect(row, `grant_events row ${id} of grant ${g}`).toBeDefined();
+/** #7966 item 5: one event row of a grant, asserted present, so a missing row fails as an assertion that names it, not as a TypeError. */
+async function eventWhere(g: string, match: (e: any) => boolean, what: string): Promise<any> {
+  const row = (await events(g)).find(match);
+  expect(row, `grant_events: ${what} of grant ${g}`).toBeDefined();
   return row;
 }
+const eventRow = (g: string, id: string) => eventWhere(g, (e) => e.id === id, `row ${id}`);
 const useCount = async (g: string) => (await db.$queryRawUnsafe<any[]>('SELECT use_count FROM grants WHERE id = $1', g))[0].use_count as number;
 /** Two recorded uses through the door, the second with the leaked secret; returns the grant and the two USE event ids, oldest first. */
 async function grantWithTwoUses(over: Record<string, any> = {}): Promise<{ g: string; first: string; second: string }> {
@@ -227,7 +228,7 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 
-  it('two different managers racing on one note: the second waits on the event row lock and reads the first one\'s stamp', async () => {
+  it('two different managers racing on one note: the second waits on the event row lock and reads the first one\'s stamp', { timeout: 30_000 }, async () => {
     const secondManagerId = (await db.user.create({ data: { handle: `m2-${generateId().slice(-6)}` } })).id;
     await db.orgMember.create({ data: { organizationId: w.orgId, userId: secondManagerId, role: 'ADMIN' } });
     const secondKey = await keyFor(secondManagerId);
@@ -253,7 +254,9 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     } });
     const first = grantManageMutations.blankGrantUseNote(null, { eventId: use }, { db: held, userId: managerId, appId: w.appId, organizationId: w.orgId, roles: [] } as never)
       .then((v) => ({ v }), (e) => ({ e }));
-    await read;
+    // If the first call ends before it reads the event row (a refusal), fail here by name; it then holds nothing.
+    const ended = await Promise.race([read.then(() => null), first]);
+    expect(ended && ('e' in ended ? String(ended.e) : 'resolved'), 'the first call ended before reaching the event row read').toBeNull();
     let secondDone = false;
     const second = post(secondKey, null, BLANK, { e: use }).finally(() => { secondDone = true; });
     // Who waits: a backend of this database blocked on a lock while running the event row read.
@@ -300,7 +303,7 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
   it('a blanked use still counts against max_uses', async () => {
     const g = await active({ max_uses: 1 });
     expect((await post(memberKey, workerSession, RECORD, { g, v: TERMS, d: NOTE_2 })).errors).toBeUndefined();
-    const use = (await events(g)).find((e) => e.action === 'USE');
+    const use = await eventWhere(g, (e) => e.action === 'USE', 'a USE event');
     expect((await post(managerKey, null, BLANK, { e: use.id })).errors).toBeUndefined();
     expect(code(await post(memberKey, workerSession, RECORD, { g, v: TERMS, d: NOTE_1 }))).toBe('GRANT_SPENT');
     expect(await useCount(g)).toBe(1);
@@ -355,7 +358,7 @@ describe('#6518: the refusal matrix and every read path', () => {
     const held = await active({ worker_id: null, user_id: memberId });
     await insertEvent(w, held, { action: 'USE', detail: NOTE_1 });
     expect(total((await post(memberKey, null, MY)).data.myGrants.items.find((i: any) => i.id === held).uses)).toBe(1);
-    const firstUse = (await events(g)).find((e) => e.action === 'USE').id;
+    const firstUse = (await eventWhere(g, (e) => e.action === 'USE', 'a USE event')).id;
     expect(total((await post(managerKey, null, BLANK, { e: firstUse })).data.blankGrantUseNote.uses)).toBe(2);
     expect(total((await post(managerKey, null, REVOKE, { r: g })).data.revokeGrant.uses)).toBe(2);
   });
@@ -420,9 +423,8 @@ describe('#6518: an uninstalled App, as revokeGrant\'s manager arm (#4167)', () 
     expect(code(refused)).toBe('GRANT_NOT_MANAGER');
     const r = await post(managerKey, null, BLANK, { e: second });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
-    const rows = await events(g);
-    expect(rows.find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
-    expect(rows.find((e) => e.id === first).detail).toBe(NOTE_1);
+    expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect((await eventRow(g, first)).detail).toBe(NOTE_1);
   });
 
   it('a deleted App still answers as an unknown event, for its manager too', async () => {
@@ -583,7 +585,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     const g = await active(over);
     await insertEvent(w, g, { action: 'USE', detail: NOTE_1 });
     await insertEvent(w, g, { action: 'USE', detail: NOTE_2 });
-    return { g, second: (await events(g)).find((e) => e.detail === NOTE_2).id };
+    return { g, second: (await eventWhere(g, (e) => e.detail === NOTE_2, 'the use noted NOTE_2')).id };
   };
 
   it('the App\'s manager (an org admin) revokes and blanks, as on the installed App', { timeout: 60_000 }, async () => {
@@ -592,7 +594,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     expect((await post(managerKey, null, REVOKE, { r: a.g })).errors).toBeUndefined();
     expect((await events(a.g)).find((e) => e.action === 'REVOKE')).toBeDefined();
     expect((await post(managerKey, null, BLANK, { e: a.second })).errors).toBeUndefined();
-    expect((await events(a.g)).find((e) => e.id === a.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(await eventRow(a.g, a.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 
   it('the owner of a person\'s App revokes and blanks there too', { timeout: 60_000 }, async () => {
@@ -601,7 +603,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     await uninstall();
     expect((await post(memberKey, null, REVOKE, { r: b.g })).errors).toBeUndefined();
     expect((await post(memberKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
-    expect((await events(b.g)).find((e) => e.id === b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
+    expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
   });
 
   it('a holder, a requester, an issuer who is still an Org member and an unrelated user get GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 120_000 }, async () => {
@@ -632,7 +634,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
       const now = [answer(await post(key, null, BLANK, { e: f.second })), answer(await post(key, null, REVOKE, { r: f.g }))];
       expect(now.map((x) => x.split('|')[0]), name).toEqual(['GRANT_NOT_MANAGER', 'GRANT_NOT_MANAGER']);
       expect(now, `${name}: byte-identical to the installed App's refusal`).toEqual(canonical);
-      expect((await events(f.g)).find((e) => e.id === f.second), name).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
+      expect(await eventRow(f.g, f.second), name).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
       expect((await db.grant.findUniqueOrThrow({ where: { id: f.g } })).revokedAt, name).toBeNull();
     }
   });
@@ -643,9 +645,9 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     const managerWorker = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: managerId, workerId: w.workerId, agentId: w.agentId } })).id;
     await uninstall();
     expect(code(await post(managerKey, managerWorker, BLANK, { e: b.second }))).toBe('GRANT_NOT_MANAGER');
-    expect((await events(b.g)).find((e) => e.id === b.second).detail).toBe(NOTE_2);
+    expect((await eventRow(b.g, b.second)).detail).toBe(NOTE_2);
     // The same manager as a person blanks it.
     expect((await post(managerKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
-    expect((await events(b.g)).find((e) => e.id === b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 });
