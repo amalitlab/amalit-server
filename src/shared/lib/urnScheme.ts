@@ -38,11 +38,15 @@ const oneOf = (schemes: readonly string[]) => `(?:${schemes.join('|')})`;
 /** `abc` as `[Aa][Bb][Cc]`: matches in any case inside a pattern whose other parts are case-sensitive. */
 const inAnyCase = (word: string) => [...word].map((c) => `[${c.toUpperCase()}${c.toLowerCase()}]`).join('');
 
-/** Pattern source (a string for `new RegExp`, not a scheme to compare with `===`): one non-capturing group without the colon: any scheme the server reads, the legacy one included. */
+/*
+ * The three `*_SCHEME_PATTERN` values are pattern source for `new RegExp`, not schemes to compare with `===`: one
+ * non-capturing group, no colon.
+ */
+/** Any scheme the server reads, the legacy `urn` included. */
 export const ANY_SCHEME_PATTERN = oneOf(ANY_SCHEMES);
 /** {@link ANY_SCHEME_PATTERN} in any letter case, for a pattern that cannot take the `i` flag. */
 export const ANY_SCHEME_PATTERN_IN_ANY_CASE = oneOf(ANY_SCHEMES.map(inAnyCase));
-/** Pattern source (a string for `new RegExp`, not a scheme to compare with `===`): one non-capturing group without the colon: the current schemes, never the legacy `urn`. */
+/** The current schemes only, never the legacy `urn`. */
 export const CURRENT_SCHEME_PATTERN = oneOf(CURRENT_SCHEMES);
 
 /**
@@ -71,14 +75,31 @@ export const hasCurrentScheme = (value: string): boolean => CURRENT_SCHEMES.some
 export const hasCurrentUrnPrefix = (value: string, type: string): boolean =>
   currentUrnPrefixes(type).some((prefix) => value.startsWith(prefix));
 
+/** A pattern from the builders below is hoisted and shared; `g` and `y` make `lastIndex` state, so they are refused (#7914). */
+const refuseStatefulFlags = (flags: string): void => {
+  if (/[gy]/.test(flags)) throw new Error(`a URN prefix pattern is shared, so stateful flags are refused: "${flags}" has g or y`);
+};
+
 /**
  * `^<any scheme>:<type>:` as a pattern (case-insensitive unless `flags` says otherwise). `type` is a literal word, not
- * user input: it is put into the pattern as written.
+ * user input: it is put into the pattern as written. `g` and `y` in `flags` throw: the pattern is usually kept in a
+ * module constant, and those flags would carry `lastIndex` from one `test` to the next.
  */
-export const anyUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => new RegExp(`^${ANY_SCHEME_PATTERN}:${type}:`, flags);
+export const anyUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => {
+  refuseStatefulFlags(flags);
+  return new RegExp(`^${ANY_SCHEME_PATTERN}:${type}:`, flags);
+};
 
-/** {@link anyUrnTypePrefixPattern} for the current schemes: the legacy `urn:` does not match. */
-export const currentUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => new RegExp(`^${CURRENT_SCHEME_PATTERN}:${type}:`, flags);
+/** {@link anyUrnTypePrefixPattern} for the current schemes: the legacy `urn:` does not match. Refuses `g` and `y` the same way. */
+export const currentUrnTypePrefixPattern = (type: string, flags = 'i'): RegExp => {
+  refuseStatefulFlags(flags);
+  return new RegExp(`^${CURRENT_SCHEME_PATTERN}:${type}:`, flags);
+};
+
+const ANY_SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
+
+/** Whether `value` starts with any scheme the server reads (the legacy `urn:` included), in any letter case. Nothing after the colon is checked. */
+export const hasAnyScheme = (value: string): boolean => ANY_SCHEME_PREFIX.test(value);
 
 /** A node URN's scheme and type, any scheme and any case. The one definition: the specs reader and the MCP door share it. */
 export const NODE_URN_PREFIX = anyUrnTypePrefixPattern('node');
