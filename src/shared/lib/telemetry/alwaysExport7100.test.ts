@@ -116,7 +116,7 @@ describe('#7100 slow and failed requests are exported at any ratio', () => {
     emitRequestSpans([request('query fast', 'ok', 5)]);
     expect(setValue).not.toHaveBeenCalled();
     emitRequestSpans([request('query failed', 'NOT_FOUND', 5)]);
-    expect(setValue).toHaveBeenCalledTimes(1);
+    expect(setValue).toHaveBeenCalledWith(ALWAYS_EXPORT_KEY, { forced: true });
   });
 
   it('the threshold is the request line\'s: over AMALIT_SLOW_REQUEST_MS, not at it; any outcome but ok is failed', () => {
@@ -128,7 +128,8 @@ describe('#7100 slow and failed requests are exported at any ratio', () => {
 });
 
 describe('#7100 the root sampler', () => {
-  const traceId = 'f'.repeat(32); // above every ratio's bound: dropped by any ratio below 1
+  // The ratio sampler XORs the id's four 32-bit words: this one accumulates to 0xffffffff, dropped by any ratio below 1.
+  const traceId = `${'f'.repeat(8)}${'0'.repeat(24)}`;
   const decide = (ratio: number, mark?: AlwaysExportMark) => {
     const context = mark ? ROOT_CONTEXT.setValue(ALWAYS_EXPORT_KEY, mark) : ROOT_CONTEXT;
     return new AmalitRootSampler(ratio).shouldSample(context, traceId, 'q', SpanKind.SERVER, {}, []).decision;

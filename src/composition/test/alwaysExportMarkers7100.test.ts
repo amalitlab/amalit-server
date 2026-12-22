@@ -3,7 +3,7 @@
  *
  * Telemetry runs at ratio 0, so a request root leaves only because it failed (or was slow): exactly the path #7100 adds.
  * Each value the specs name is sent in a request that is REFUSED, on the real server over HTTP:
- * - a malformed regex pattern in a findNodes regex call, over MCP and GraphQL (cor:api:090:01);
+ * - a refused regex pattern (a backreference) in a findNodes regex call, over MCP and GraphQL (cor:api:090:01);
  * - a task-finder phrase, against an Agent the caller cannot see, over MCP and GraphQL (cor:dmo:050:24);
  * - a secret value, sent to createSecret for an owner the caller cannot reach, and held by a real secret whose reveal is
  *   refused (cor:sec:060:02);
@@ -36,7 +36,7 @@ import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const MARK = {
-  regex: 'mk7100regex(abc',
+  regex: 'mk7100regex(a)\\1', // a backreference: refused before any search runs
   phrase: 'mk7100phrase deploy failed',
   secret: 'mk7100secretvalue',
   credential: 'mk7100credential',
@@ -142,8 +142,11 @@ describe('#7100 planted markers on refused requests reach no always-exported spa
     process.env.MCP_SERVING_MODE = 'sessionless';
     await upsertPlatformActions(db);
     const nowhere = generateId();
+    // A memory the caller reads, so the regex search reaches its pattern guard (with none it returns before it).
+    const orgId = (await db.orgMember.findFirstOrThrow({ where: { userId } })).organizationId;
+    await db.memory.create({ data: { id: generateId(), name: 'ae-kb', urn: `ae-${generateId().toLowerCase()}.test:kb`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' } as never });
 
-    // cor:api:090:01 — a malformed pattern, refused, over MCP and GraphQL.
+    // cor:api:090:01 — a refused pattern, over MCP and GraphQL.
     const regexMcp = await mcp('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
     expect(refused(regexMcp.text), regexMcp.text).toBe(true);
     const regexGql = await graphql({ query: 'query($q: String) { findNodes(query: $q, mode: regex) { __typename } }', variables: { q: MARK.regex } });

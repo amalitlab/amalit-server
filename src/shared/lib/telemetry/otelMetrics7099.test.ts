@@ -82,11 +82,12 @@ function request(name: string, ops = 0, outcome = 'ok', response = done) {
 describe('#7099 3c request metrics', () => {
   it('every request counts, sampled or not: duration by surface, name and outcome class; db_ops by surface and name', async () => {
     quietLog();
-    const t = telemetryAt(0); // no request trace is kept
+    const t = telemetryAt(0); // no request trace is kept by the ratio
     request('query findNodes', 3);
     request('query findNodes', 1);
     request('mutation createNode', 0, 'FORBIDDEN');
-    expect(t.spans.getFinishedSpans()).toEqual([]);
+    // #7100: a failed request is kept at any ratio, as its root only; the two fast ok ones are not.
+    expect(t.spans.getFinishedSpans().map((s) => s.name)).toEqual(['mutation createNode']);
 
     const all = await collected(t.reader);
     const duration = metric(all, 'hadron.request.duration');

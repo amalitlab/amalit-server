@@ -128,7 +128,7 @@ describe('#7100 a loop with steps writes its line and its spans', () => {
       intervalMs: 60 * 60 * 1000,
       legs: {
         autoDelete: async () => { passes++; return 1; },
-        purgeVersions: async () => ({ purged: 2 }),
+        purgeVersions: async () => ({ purged: 2, more: false }),
         purgeEvents: async () => { throw Object.assign(new Error('gone'), { code: 'P2028' }); },
       },
     });
