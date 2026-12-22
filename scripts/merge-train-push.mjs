@@ -6,6 +6,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
 export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
 import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
@@ -115,13 +116,17 @@ function writeAtomicRecord(gitDir, name, record) {
     renameSync(join(staging, TEST_STATE_FILE), join(gitDir, name));
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
-/** The receipt already on disk when it is a verified one for exactly this batch and exactly these verified PRs; otherwise null. */
+/**
+ * The receipt already on disk when it is a verified one for exactly this batch and exactly these verified PRs; otherwise null.
+ * The PR lists are compared by value (same order, same keys and values), not by their JSON text, so the order of a PR object's
+ * keys does not decide it (#8001).
+ */
 function readKeptReceipt(gitDir, record) {
   let r;
   try { r = JSON.parse(readFileSync(join(gitDir, PUSH_STATE_FILE), 'utf8')); } catch { return null; }
   const same = r && r.version === 1 && r.verified === true && r.status === 'PUSHED' && r.repo === record.repo && r.baseMain === record.baseMain &&
     r.batchHead === record.batchHead && typeof r.pushedAt === 'string' && Number.isFinite(Date.parse(r.pushedAt)) &&
-    JSON.stringify(r.prs) === JSON.stringify(record.prs);
+    isDeepStrictEqual(r.prs, record.prs);
   return same ? r : null;
 }
 const writePushReceipt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_STATE_FILE, record);
