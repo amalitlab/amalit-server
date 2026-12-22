@@ -149,6 +149,7 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
       ['a platform ADMIN, on its team-space rows', () => pat, 'team'],
       ['the person who owns the App, on its team-space rows', () => ana, 'owned'],
       ['a member of a person-owned App, on its team-space rows', () => appMember, 'owned'],
+      ['a person outside a person-owned App, on its team-space rows', () => reader, 'owned'],
     ];
     for (const [label, who, shape] of cases) {
       it(`${label}: the same number of statements for 2 and for 32 rows, the same answers as the one-row gate`, async () => {
