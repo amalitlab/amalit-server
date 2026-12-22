@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AccessOperation } from '../../../core/needs.js';
 import { sessionCredentialAllows, sessionCredentialReachesApp } from './sessionCredentialReach.js';
+import { platformMemoryAccessRules } from './memoryAccessRules.js';
 
 type Row = { id: string; class: string; userId: string | null; organizationId: string | null; ownerUserId: string | null; visibility: string; deletedAt?: Date | null };
 
@@ -15,7 +16,8 @@ function fakeDb(app: { organizationId: string | null; ownerUserId: string | null
   return {
     counter,
     workerSessionCredential: { findUnique: async ({ where }: any) => { counter.reads += 1; return where.id === credential.id ? credential : null; } },
-    app: { findUnique: async () => { counter.reads += 1; return app; } },
+    // A copy per read, as a database gives: a cached answer must not change with the row.
+    app: { findUnique: async () => { counter.reads += 1; return app && { ...app }; } },
     memory: { findMany: async ({ where }: any) => rows.filter((r) => where.id.in.includes(r.id) && !r.deletedAt) },
     worker: { findMany: async ({ where }: any) => workers.filter((w) => where.memoryId.in.includes(w.memoryId)) },
   } as any;
@@ -93,5 +95,16 @@ describe('#1880 S4: sessionCredentialAllows', () => {
     expect(await sessionCredentialReachesApp(person, 'cred', { organizationId: null, ownerUserId: 'mia' })).toBe(false);
     expect(await sessionCredentialReachesApp(person, 'cred', { organizationId: 'home', ownerUserId: null })).toBe(false);
     expect(await sessionCredentialReachesApp(org, 'nope', { organizationId: 'home', ownerUserId: null })).toBe(false);
+  });
+
+  it('keeps nothing on the caller object between two asks: the registered rule sees a moved App (Byron, local delta P3)', async () => {
+    const app = { organizationId: 'home' as string | null, ownerUserId: null as string | null };
+    const db = fakeDb(app, orgRows);
+    // One caller object, as MCP keeps one per connection.
+    const caller = { userId: 'leo', roles: [], workerCredential: { id: 'cred', sessionId: 's', workerId: 'ann' } } as never;
+    const ask = () => platformMemoryAccessRules.sessionCredentialReach.allows({ db, caller, memoryIds: ['home'], operation: 'read' });
+    expect([...await ask()]).toEqual(['home']);
+    app.organizationId = 'away';
+    expect([...await ask()]).toEqual([]);
   });
 });

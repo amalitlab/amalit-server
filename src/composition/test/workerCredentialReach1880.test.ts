@@ -15,6 +15,7 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
+import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT, requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -30,7 +31,7 @@ let server: Server, baseUrl: string;
 let holder: string, key: string, cred: string;
 let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem, annMemory: Mem, benMemory: Mem;
 let awayChat: string, strangerChat: string, awayAppId: string, awayAgentId: string;
-let homeOrgId: string, teamAppId: string, annWorkerId: string, annSessionId: string;
+let homeOrgId: string, teamAppId: string, teamAgentId: string, annWorkerId: string, annSessionId: string;
 let s: string;
 
 beforeAll(async () => {
@@ -86,6 +87,7 @@ beforeEach(async () => {
   const agent = await db.agent.create({ data: { organizationId: homeOrg, name: 'Engineer', urn: `hrn:agent:r4-${s}:eng` } });
   await serveAgentBootPrompt(db, agent.id, 'Test boot prompt.');
   await db.appAgent.create({ data: { appId, agentId: agent.id } });
+  teamAgentId = agent.id;
 
   home = await memory('home', { organizationId: homeOrg, class: 'knowledge', visibility: 'ORGANIZATION' });
   away = await memory('away', { organizationId: awayOrg, class: 'knowledge', visibility: 'ORGANIZATION' });
@@ -269,12 +271,60 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
   }, 30_000);
 
   it("writes the first node of its own App's install memory, which the write creates (Bridget's N3)", async () => {
-    const agentId = (await db.appAgent.findFirstOrThrow({ where: { appId: teamAppId } })).agentId;
+    const agentId = teamAgentId;
+    expect(await db.memory.count({ where: { appId: teamAppId, isInstallMemory: true } })).toBe(0);
     const r = await gql(cred, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { id } }',
       { i: { install: { appRef: teamAppId, agentRef: agentId }, loc: 'prompts:lane', name: 'Lane', content: 'ours' } });
     expect(r.json?.errors).toBeUndefined();
     const { memoryId } = await db.node.findUniqueOrThrow({ where: { id: r.json.data.createNode.id } });
     expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).isInstallMemory).toBe(true);
+  });
+
+  it("manages only what it may write, and sees who may read what it may read (Bridget's D3)", async () => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: annSessionId } });
+    const ctx = { db, userId: holder, roles: [], appId: teamAppId, sessionId: annSessionId, workerCredential: { id: credential.id, sessionId: annSessionId, workerId: annWorkerId } } as unknown as Context;
+    const row = (m: Mem) => db.memory.findUniqueOrThrow({ where: { id: m.id } });
+    // Ben's working memory: read, never written (arm 4), so a READER-level ask passes and an ADMIN-level one is refused.
+    await expect(requireMemoryManageAccess(ctx, await row(benMemory), 'READER')).resolves.toBeUndefined();
+    await expect(requireMemoryManageAccess(ctx, await row(benMemory), 'ADMIN')).rejects.toBeTruthy();
+    await expect(requireMemoryManageAccess(ctx, await row(home), 'ADMIN')).resolves.toBeUndefined();
+    // Another organization's memory, at any level.
+    await expect(requireMemoryManageAccess(ctx, await row(away), 'READER')).rejects.toBeTruthy();
+  });
+
+  it("answers each MCP request afresh on one connection: a moved App's old reach is not kept (Byron's local delta P3)", async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const sessionId = await open(cred);
+    const get = async () => {
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'hadron_get_node', arguments: { urn: `hrn:node:${home.urn}:${home.loc}` } } }, { 'mcp-session-id': sessionId });
+      const result = r.json?.result;
+      return result?.isError !== true && !!result && (result.content ?? []).some((c: { text: string }) => c.text.includes(home.loc));
+    };
+    expect(await get()).toBe(true);
+    // The worker's App moves to "away": on the same connection, "home" is no longer its owner's.
+    const awayOrgId = (await db.memory.findUniqueOrThrow({ where: { id: away.id } })).organizationId!;
+    await db.app.update({ where: { id: teamAppId }, data: { organizationId: awayOrgId } });
+    expect(await get()).toBe(false);
+  });
+
+  it("deletes no comment outside its reach (Byron's local delta P3-2: deleteComment reaches the manage gate)", async () => {
+    const made = await gql(key, 'mutation($t: ID!) { createComment(targetRef: $t, body: "theirs") { id } }', { t: away.nodeId });
+    expect(made.json?.errors).toBeUndefined();
+    const id = made.json.data.createComment.id as string;
+    const { revSeq } = await db.node.findUniqueOrThrow({ where: { id } });
+    const r = await gql(cred, 'mutation($c: ID!, $e: Int!) { deleteComment(commentRef: $c, expectedRevision: $e) { id } }', { c: id, e: revSeq });
+    expect(r.json?.data ?? null).toBeNull();
+    expect((await db.node.findUniqueOrThrow({ where: { id } })).deletedAt).toBeNull();
+  });
+
+  it("narrows the batch record gate once for the list, to its reach (Bridget's blind delta P2 4)", async () => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: annSessionId } });
+    const asCredential = { db, userId: holder, roles: [], appId: teamAppId, sessionId: annSessionId, workerCredential: { id: credential.id, sessionId: annSessionId, workerId: annWorkerId } } as unknown as Context;
+    const rows = await db.memory.findMany({ where: { id: { in: [home.id, away.id, personal.id, privateMem.id] } }, select: MEMORY_RECORD_GATE_SELECT });
+    const ids = async (ctx: Context) => (await filterReadableMemoryRecords(ctx, rows)).map((r) => r.id).sort();
+    // The holder's own gates admit all four; the credential keeps "home" alone.
+    expect(await ids({ db, userId: holder, roles: [] } as unknown as Context)).toEqual([home.id, away.id, personal.id, privateMem.id].sort());
+    expect(await ids(asCredential)).toEqual([home.id]);
   });
 
   it("takes part only in its own App's owner's Apps, whatever Apps its holder takes part in", async () => {

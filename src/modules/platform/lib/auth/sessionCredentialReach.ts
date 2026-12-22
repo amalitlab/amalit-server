@@ -18,9 +18,11 @@ type CredentialOwner = {
 };
 
 /**
- * The credential's row and its App's owner, read on every call. Not memoized on the caller: MCP keeps one auth object
- * per connection across requests (`core/lib/auth/memoryAccessMemo.ts`), so a memo on it would keep a revoked credential's
- * or a moved App's answer past the request that read it (Bridget, blind delta N1 at be18ceee).
+ * The credential's row and its App's owner, read on every call. Not memoized on the caller object: MCP keeps one auth
+ * object per connection across requests, so a memo on it would keep a revoked credential's or a moved App's answer past
+ * the request that read it (Bridget, blind delta N1 at be18ceee). (`core/lib/auth/memoryAccessMemo.ts` says the same of
+ * the MCP access map, and so scopes its memo to one tool call with `AsyncLocalStorage`, never to the connection.) A list
+ * asks the rule once for all its rows instead (`filterReadableMemoryRecords`).
  */
 async function credentialOwner(db: Db, credentialId: string): Promise<CredentialOwner | null> {
   const credential = await db.workerSessionCredential.findUnique({

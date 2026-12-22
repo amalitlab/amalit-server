@@ -141,6 +141,7 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['boundSessionReach.ids, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(bound()), w['mem:session']!)],
   ['sessionCredentialReach.allows, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(credOf(w.member!)), w.team!)],
   ['sessionCredentialReach.allows, GraphQL canReadMemoryRecord (first)', async () => canReadMemoryRecord(ctxOf(credOf(w.member!)), await fullRow('k:app'))],
+  ['sessionCredentialReach.allows, GraphQL filterReadableMemoryRecords (once for the list)', async () => filterReadableMemoryRecords(ctxOf(credOf(w.member!)), [await fullRow('k:app'), await fullRow('team')])],
   ['sessionCredentialReach.allows, Query.memories', () => Q.memories!({}, { limit: 100 }, ctxOf(credOf(w.member!)))],
   ['sessionCredentialReach.allows, MCP getMemoryAccess', () => getMemoryAccess(db, credOf(w.member!))],
   ['sessionCredentialReach.allows, MCP canReadMemory', () => canReadMemory(db, credOf(w.member!), w.team!)],

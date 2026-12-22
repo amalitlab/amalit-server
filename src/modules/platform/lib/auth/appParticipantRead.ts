@@ -6,6 +6,7 @@ import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { ROLE_ORDER } from '../../../auth/lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../auth/lib/auth/requireOrgRole.js';
+// Static: sessionCredentialReach.ts imports types only, so no cycle. (memoryAccessRules.ts loads its rule bodies lazily for its own load cost.)
 import { sessionCredentialReachesApp } from './sessionCredentialReach.js';
 
 // #6153: `requireOrgRole` moved to `auth/lib/auth/requireOrgRole.ts` (all it reads is `auth`'s); re-exported so existing

@@ -75,7 +75,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { keepCredentialReach, credentialKeeps } from '../../../lib/auth/credentialReach.js';
+import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
@@ -708,6 +708,11 @@ export function nodeNotFoundError(ref: string): GraphQLError {
 
 /** Per-list read snapshots; never shared with mutations or another request. */
 export type MemoryRecordReadBatch = {
+  /**
+   * #1880 (S4): the memories of THIS list a worker session's credential keeps for `record`, asked once for the list by
+   * `filterReadableMemoryRecords` (one rule call, not one per row). Unset: the point gate asks the rule itself.
+   */
+  credentialKept?: ReadonlySet<string>;
   memberOrgIds?: Promise<string[]>;
   accessibleIds?: Promise<string[]>;
   personalAppKeyIds?: Promise<readonly string[]>;
@@ -730,6 +735,8 @@ export async function filterReadableMemoryRecords<T extends Parameters<typeof ca
   rows: T[],
 ): Promise<T[]> {
   const batch: MemoryRecordReadBatch = {};
+  // #1880 (S4): a worker session's credential is narrowed once for the whole list (Bridget, blind delta P2 4).
+  if (credentialNarrows(ctx)) batch.credentialKept = new Set(await keepCredentialReach(ctx.db, ctx, rows.map((row) => row.id), 'record'));
   const readable = await Promise.all(rows.map(row => canReadMemoryRecord(ctx, row, batch)));
   return rows.filter((_, index) => readable[index]);
 }
@@ -820,8 +827,9 @@ export async function canReadMemoryRecord(
   memory: MemoryRecordGateRow,
   batch?: MemoryRecordReadBatch,
 ): Promise<boolean> {
-  // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record.
-  if (!(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
+  // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record; a list
+  // asked the rule once for all its rows (`batch.credentialKept`).
+  if (batch?.credentialKept ? !batch.credentialKept.has(memory.id) : !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
