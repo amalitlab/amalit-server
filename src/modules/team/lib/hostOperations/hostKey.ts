@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
-import { markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type CommittedUseCounter, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyDoorRecorded, markHostKeyTxRow, holdHostKeyUse, holdsHostKeyUses, takeHeldHostKeyUses, type CommittedUseCounter, type HeldHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -138,7 +138,7 @@ const mcpCallCover = new AsyncLocalStorage<McpCallCover>();
 /**
  * Record one use of a host key, in the caller's transaction, so it commits exactly when the use does.
  *
- * #6234 (QEJ A): inside a GraphQL request that collects its uses, the use is HELD for the request's one row instead
+ * #6234 (QEJ A): inside a GraphQL request that holds its uses, the use is HELD for the request's one row instead
  * ({@link settleRequestHostKeyUses}), under this transaction's id: it counts only if the transaction committed, so a
  * rolled-back try or a retry leaves nothing of its own. The row then leaves the change's transaction, the loss QEJ accepts.
  */
@@ -148,10 +148,10 @@ export async function recordHostKeyUse(
   action: HostKeyAction,
   detail: { operationId?: string; count?: number; refusedCode?: string } = {},
 ): Promise<void> {
-  if (collectsHostKeyUses()) {
+  if (holdsHostKeyUses()) {
     const [{ xid }] = await tx.$queryRaw<[{ xid: string }]>`SELECT pg_current_xact_id()::text AS xid`;
     const use = { appKeyId: key.appKeyId, appId: key.appId, hostId: key.hostId, action, operationId: detail.operationId ?? null, count: detail.count ?? null, refusedCode: detail.refusedCode ?? null, xid };
-    if (parkHostKeyUse(use, countCommittedXids)) return;
+    if (holdHostKeyUse(use, countCommittedXids)) return;
   }
   const id = generateId();
   mcpCallCover.getStore()?.inCallTx.push({ id, refusal: detail.refusedCode != null });
@@ -175,7 +175,7 @@ export async function recordHostKeyUse(
 /** #7045: one count for every use row the request wrote in a transaction of a call (`hostKeyDoorRecorded`). */
 const countCommittedUses: CommittedUseCounter = (db, ids) => db.hostKeyUse.count({ where: { id: { in: ids } } });
 
-/** #7045: the same one question for the uses a collecting request holds, which have no row yet: by their transactions. */
+/** #7045: the same one question for the uses a holding request holds, which have no row yet: by their transactions. */
 const countCommittedXids: CommittedUseCounter = async (db, xids) => (await committedXids(db, xids)).size;
 
 /**
@@ -228,9 +228,9 @@ export async function recordHostKeyUseApart(
   try {
     const hostId = await hostOfKeyForRecord(db, key);
     if (!hostId) return mark(); // no host key: nothing is ever written for this call
-    // #6234: a GraphQL request that collects its uses writes them as its one row at its end (settleRequestHostKeyUses).
+    // #6234: a GraphQL request that holds its uses writes them as its one row at its end (settleRequestHostKeyUses).
     const held = { appKeyId: key.appKeyId, appId: key.appId, hostId, action, operationId: detail.operationId ?? null, count: detail.count ?? null, refusedCode: detail.refusedCode ?? null, xid: null };
-    if (parkHostKeyUse(held)) return mark();
+    if (holdHostKeyUse(held)) return mark();
     await db.hostKeyUse.create({
       data: {
         id: generateId(),
@@ -273,7 +273,7 @@ async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<stri
  * held, nothing written. A failed write is logged and the answer stands (the loss cor:agt:070:07 already accepts).
  */
 export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> {
-  const held = takeParkedHostKeyUses();
+  const held = takeHeldHostKeyUses();
   if (held.length === 0) return;
   const xids = [...new Set(held.flatMap((u) => (u.xid ? [u.xid] : [])))];
   let committed: Set<string>;
@@ -284,7 +284,7 @@ export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> 
     committed = new Set(xids);
   }
   const kept = held.filter((u) => u.xid === null || committed.has(u.xid)).sort((a, b) => a.root - b.root || a.seq - b.seq);
-  const byKey = new Map<string, ParkedHostKeyUse[]>();
+  const byKey = new Map<string, HeldHostKeyUse[]>();
   for (const u of kept) byKey.set(u.appKeyId, [...(byKey.get(u.appKeyId) ?? []), u]);
   for (const uses of byKey.values()) {
     const first = uses[0]!;
