@@ -101,10 +101,10 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
   });
 
   for (const known of ['team-memory-id', null] as const) {
-    it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more (#7563)`, async () => {
+    it(`the request's second read hands the team memory the first read answered (${known === null ? 'none' : 'a memory'}), and asks for it no more (#7563, #7638: a null stays null, not unknown)`, async () => {
       fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), known);
       const request = ctx() as TaskWarningsContext;
-      // Two writes of one request, each with an ungated code the other did not ask: two bounded reads.
+      // Two writes of one request, each with a code the other did not ask (neither is a fact code, so neither needs the App gate read, only the register read): two bounded reads.
       await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.create.no-source'] }));
       await asAgent(() => emitTaskWarnings(request, null, appId, { codes: ['task.finish.open-children'] }));
       expect(opened).toHaveLength(2);
@@ -115,20 +115,6 @@ describe("#6891 a task warning's register answer is the answer of the slot", () 
       expect(opened.map((o) => o.asked)).toEqual([[['task.create.no-source', agentId]], [['task.finish.open-children', agentId]]]);
     });
   }
-
-  it('a second read hands back a null team memory as null, not as unknown: an App with no team memory is not looked up again (#7638)', async () => {
-    fillSlot((code) => ({ code, state: 'UNMAPPED', taskLoc: null, taskUrn: null }), null);
-    const shared = ctx() as TaskWarningsContext;
-    await asAgent(async () => {
-      await emitTaskWarnings(shared, null, appId, { codes: ['task.create.no-source'] });
-      await emitTaskWarnings(shared, null, appId, { codes: ['task.cancel.open-children'] });
-    });
-    expect(opened).toHaveLength(2);
-    expect(opened[0]!.args[4]).toBeUndefined(); // nothing known on the first read
-    expect(opened[0]!.teamMemoryAsked).toBe(1);
-    expect(opened[1]!.args[4]).toBeNull(); // the first read found none: `null`, which `undefined` ("not looked up") must not replace
-    expect(opened[1]!.teamMemoryAsked).toBe(0);
-  });
 
   it('a failed answer withholds that code and the codes after it, and the call still answers', async () => {
     fillSlot((code) => {

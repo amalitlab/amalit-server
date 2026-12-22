@@ -6,38 +6,52 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
-import { redirectLogOutput } from '../log/index.js';
-import { createTelemetry, REQUEST_SPAN_FIELDS, startTelemetry } from './otel.js';
+import { randomBytes } from 'node:crypto';
+import type { Request, Response } from 'express';
+import { bindRequestId } from '../requestContext.js';
+import { log, redirectLogOutput } from '../log/index.js';
+import { createTelemetry, EXPORT_FAILURE_WARNING_INTERVAL_MS, FailureReportingExporter, MAX_SPAN_NAME_LENGTH, REQUEST_SPAN_FIELDS, startTelemetry } from './otel.js';
 import { DEFAULT_TRACE_RATIO, readOtelSettings } from './otelSettings.js';
 import { requestLineFields, writeRequestLines } from './requestLine.js';
 import { jobStep, runJobPass } from './jobLine.js';
-import { emitJobSpans, emitRequestSpans, setSpanSink, shutdownSpanSink, spanSinkActive } from './spans.js';
-import { addRefusedChild, nameWork, newWorkScope, noteCaller, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+import { emitJobSpans, emitRequestSpans, noteDbOperation, setSpanSink, type DbSpanLimits, shutdownSpanSink, spanSinkActive } from './spans.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
 
 const undo: Array<() => void> = [];
+/** Every provider a test made, shut down after it, so none keeps a processor alive past its test. */
+const providers: Array<{ shutdown(): Promise<void> }> = [];
+/** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
+const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
+const track = (provider: { shutdown(): Promise<void> }) => {
+  madeProviders.push({ shutdown: vi.spyOn(provider, 'shutdown') as unknown as ReturnType<typeof vi.fn> });
+  providers.push(provider);
+};
 afterEach(async () => {
   while (undo.length) undo.pop()!();
   await shutdownSpanSink();
+  await Promise.all(providers.splice(0).map((p) => p.shutdown().catch(() => undefined)));
   vi.restoreAllMocks();
 });
 const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
 
-function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter()) {
-  const t = createTelemetry({ ratio, exporter, processor: 'simple' });
+function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter(), dbSpans?: DbSpanLimits) {
+  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans });
+  track(t.provider);
   setSpanSink(t.sink);
   return { exporter: exporter as InMemorySpanExporter, ...t };
 }
+const DB_DEFAULT = { minMs: 5, max: 100 };
 const done = { statusCode: 200, writableFinished: true };
 const attrs = (span: ReadableSpan) => span.attributes;
-const ALLOWED_KEYS = REQUEST_SPAN_FIELDS.map((f) => `hadron.${f}`);
+const ALLOWED_KEYS = [...REQUEST_SPAN_FIELDS.map((f) => `hadron.${f}`), 'hadron.db_spans_dropped'];
 
 describe('#7099 settings', () => {
   it('off unless an endpoint is set; OTEL_SDK_DISABLED=true turns it off whatever else is set', () => {
     expect(readOtelSettings({})).toEqual({ on: false });
     expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: '  ' })).toEqual({ on: false });
-    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' })).toEqual({ on: true, ratio: DEFAULT_TRACE_RATIO });
+    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' })).toEqual({ on: true, ratio: DEFAULT_TRACE_RATIO, dbSpans: DB_DEFAULT });
     expect(DEFAULT_TRACE_RATIO).toBe(0.02);
-    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318', OTEL_SDK_DISABLED: 'false' })).toEqual({ on: true, ratio: 0.02 });
+    expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318', OTEL_SDK_DISABLED: 'false' })).toEqual({ on: true, ratio: 0.02, dbSpans: DB_DEFAULT });
     for (const off of ['true', 'TRUE', ' True ']) {
       expect(readOtelSettings({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_SDK_DISABLED: off, OTEL_TRACES_SAMPLER: 'mk7099bad' })).toEqual({ on: false });
     }
@@ -45,10 +59,24 @@ describe('#7099 settings', () => {
 
   it('reads the ratio and the fixed sampler', () => {
     const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
-    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '0' })).toEqual({ on: true, ratio: 0 });
-    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '1' })).toEqual({ on: true, ratio: 1 });
-    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: ' 0.25 ' })).toEqual({ on: true, ratio: 0.25 });
-    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER: 'parentbased_traceidratio', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=abc,other=d%20e' })).toEqual({ on: true, ratio: 0.02 });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '0' })).toEqual({ on: true, ratio: 0, dbSpans: DB_DEFAULT });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: '1' })).toEqual({ on: true, ratio: 1, dbSpans: DB_DEFAULT });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER_ARG: ' 0.25 ' })).toEqual({ on: true, ratio: 0.25, dbSpans: DB_DEFAULT });
+    expect(readOtelSettings({ ...on, OTEL_TRACES_SAMPLER: 'parentbased_traceidratio', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=abc,other=d%20e' })).toEqual({ on: true, ratio: 0.02, dbSpans: DB_DEFAULT });
+  });
+
+  it('reads the database span limits; 0 is a value, not unset', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '0', AMALIT_TRACE_DB_SPANS_MAX: '0' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 0, max: 0 } });
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '60000', AMALIT_TRACE_DB_SPANS_MAX: '1000' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 60_000, max: 1000 } });
+  });
+
+  it('a blank database span limit is the default, and with telemetry off a malformed one is not read', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '', AMALIT_TRACE_DB_SPANS_MAX: '  ' })).toEqual({ on: true, ratio: 0.02, dbSpans: DB_DEFAULT });
+    const malformed = { AMALIT_TRACE_DB_SPAN_MIN_MS: 'mk7099bad', AMALIT_TRACE_DB_SPANS_MAX: 'mk7099bad' };
+    expect(readOtelSettings(malformed)).toEqual({ on: false });
+    expect(readOtelSettings({ ...on, ...malformed, OTEL_SDK_DISABLED: 'true' })).toEqual({ on: false });
   });
 
   it.each([
@@ -58,7 +86,7 @@ describe('#7099 settings', () => {
     ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'mk7099marker' }],
     ['OTEL_EXPORTER_OTLP_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_HEADERS: 'x-key=' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'always_on' }],
-    // #7442 SECURITY P3-a: an exporter variable this server does not check refuses boot (a per-signal endpoint would win).
+    // An exporter variable this server does not check refuses boot (a per-signal endpoint would win).
     ['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://mk7099marker.example' }],
     ['OTEL_EXPORTER_OTLP_TRACES_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-key=mk7099marker' }],
     ['OTEL_EXPORTER_OTLP_CERTIFICATE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_CERTIFICATE: '/mk7099marker.pem' }],
@@ -67,6 +95,12 @@ describe('#7099 settings', () => {
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1.5' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '-0.1' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: '1e-2' }],
+    ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: 'mk7099marker' }],
+    ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: '60001' }],
+    ['AMALIT_TRACE_DB_SPAN_MIN_MS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPAN_MIN_MS: '1.5' }],
+    ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '+5' }],
+    ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '-7' }],
+    ['AMALIT_TRACE_DB_SPANS_MAX', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', AMALIT_TRACE_DB_SPANS_MAX: '1001' }],
   ])('a malformed %s refuses, naming the variable and not the value', (name, env) => {
     let message = '';
     try {
@@ -103,6 +137,7 @@ describe('#7099 request spans', () => {
     expect(attrs(span)).toEqual({
       'hadron.surface': 'graphql', 'hadron.name': 'query me', 'hadron.op_type': 'query', 'hadron.caller': 'user_key', 'hadron.session': 'none',
       'hadron.outcome': 'ok', 'hadron.status': 200, 'hadron.duration_ms': expect.any(Number), 'hadron.db_ops': 2, 'hadron.db_ms': line.db_ms, 'hadron.db_rows': 3,
+      'hadron.db_spans_dropped': 2,
     });
     expect(JSON.stringify(span.attributes)).not.toContain('mk7099requestid');
     // Its times are the scope's: it started when the scope opened.
@@ -143,9 +178,9 @@ describe('#7099 request spans', () => {
   it('an error status carries only a stable code, never a message, and no event', () => {
     const { exporter } = telemetryAt(1);
     emitRequestSpans([
-      { fields: { name: 'a', outcome: 'FORBIDDEN', status: 403 }, startedAt: performance.now() - 5, endedAt: performance.now() },
-      { fields: { name: 'b', outcome: 'a message, with spaces', status: 500 }, startedAt: performance.now() - 5, endedAt: performance.now() },
-      { fields: { name: 'c', outcome: 'HTTP_500', status: 500, requestId: 'mk7099rid', variables: 'mk7099var' }, startedAt: performance.now() - 5, endedAt: performance.now() },
+      { fields: { name: 'a', outcome: 'FORBIDDEN', status: 403 }, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] },
+      { fields: { name: 'b', outcome: 'a message, with spaces', status: 500 }, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] },
+      { fields: { name: 'c', outcome: 'HTTP_500', status: 500, requestId: 'mk7099rid', variables: 'mk7099var' }, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] },
     ]);
     const byName = Object.fromEntries(exporter.getFinishedSpans().map((s) => [s.name, s]));
     expect(byName.a.status).toEqual({ code: SpanStatusCode.ERROR, message: 'FORBIDDEN' });
@@ -167,6 +202,148 @@ describe('#7099 request spans', () => {
   });
 });
 
+describe('#7490 span work before the sampler', () => {
+  /** A fields object that records every key read. */
+  const watched = (fields: Record<string, unknown>) => {
+    const read = new Set<string>();
+    const proxy = new Proxy(fields, { get: (target, key) => { if (typeof key === 'string') read.add(key); return target[key as string]; } });
+    return { proxy, read };
+  };
+  const line = { name: 'query me', outcome: 'ok', status: 200, surface: 'graphql', duration_ms: 3 };
+
+  it('a request the sampler drops reads only its name: no attribute or outcome work is done for it', () => {
+    const { exporter } = telemetryAt(0);
+    const { proxy, read } = watched(line);
+    emitRequestSpans([{ fields: proxy, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] }]);
+    expect(exporter.getFinishedSpans()).toEqual([]);
+    expect([...read]).toEqual(['name']);
+  });
+
+  it('a request the sampler keeps still reads every field it carries', () => {
+    const { exporter } = telemetryAt(1);
+    const { proxy, read } = watched(line);
+    emitRequestSpans([{ fields: proxy, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] }]);
+    for (const field of REQUEST_SPAN_FIELDS) expect(read.has(field), field).toBe(true);
+    expect(exporter.getFinishedSpans()[0].attributes).toMatchObject({ 'hadron.surface': 'graphql', 'hadron.status': 200, 'hadron.outcome': 'ok' });
+    expect(exporter.getFinishedSpans()[0].status).toEqual({ code: SpanStatusCode.OK });
+  });
+
+  it('a span name is capped at MAX_SPAN_NAME_LENGTH, a shorter one is kept whole', () => {
+    const { exporter } = telemetryAt(1);
+    const long = 'n'.repeat(MAX_SPAN_NAME_LENGTH * 4);
+    const exact = 'e'.repeat(MAX_SPAN_NAME_LENGTH);
+    emitRequestSpans([
+      { fields: { name: long }, startedAt: 0, endedAt: 1, dbScopes: [] },
+      { fields: { name: exact }, startedAt: 0, endedAt: 1, dbScopes: [] },
+    ]);
+    const names = exporter.getFinishedSpans().map((s) => s.name);
+    expect(names).toEqual([long.slice(0, MAX_SPAN_NAME_LENGTH), exact]);
+  });
+
+  it('a job pass and its steps keep their attributes at ratio 0', () => {
+    const { exporter } = telemetryAt(0);
+    emitJobSpans(newWorkScope('job'), { job: 'j7490', outcome: 'ok', duration_ms: 2, steps: [{ step: 's1', outcome: 'ok', duration_ms: 1 }] }, performance.now());
+    const [step, pass] = exporter.getFinishedSpans();
+    expect(pass.attributes).toMatchObject({ 'hadron.job': 'j7490', 'hadron.outcome': 'ok', 'hadron.duration_ms': 2 });
+    expect(step.attributes).toMatchObject({ 'hadron.job': 'j7490', 'hadron.step': 's1', 'hadron.outcome': 'ok' });
+  });
+
+  it('a fractional ratio keeps about that share of many request traces', () => {
+    quietLog();
+    const { exporter } = telemetryAt(0.25);
+    // Random trace ids; 4000 traces at 0.25 keep 1000 ± 5 standard deviations (≈ 137), so this is not flaky.
+    const total = 4000;
+    for (let i = 0; i < total; i++) writeRequestLines(newWorkScope('graphql'), done, randomBytes(4).toString('hex'));
+    const kept = exporter.getFinishedSpans().length;
+    expect(kept).toBeGreaterThan(total * 0.25 - 140);
+    expect(kept).toBeLessThan(total * 0.25 + 140);
+  });
+});
+
+describe('#7490 an export failure leaves a warning with the error name only', () => {
+  const failing = (error: unknown): SpanExporter => ({
+    export: (_spans, cb) => cb({ code: 1, error: error as Error }),
+    shutdown: async () => undefined,
+  });
+  const spansOf = () => [{ name: 'x' }] as unknown as Parameters<SpanExporter['export']>[0];
+  const capture = () => {
+    const lines: string[] = [];
+    undo.push(redirectLogOutput((line) => lines.push(line), 'info'));
+    return lines;
+  };
+
+  it('a failed result and a throwing exporter each leave one line: the error name, never the message', () => {
+    const lines = capture();
+    const secret = new Error('POST https://mk7490endpoint.example/v1/traces x-key=mk7490header failed');
+    secret.name = 'ConnectTimeoutError';
+    const result = vi.fn();
+    new FailureReportingExporter(failing(secret), () => 0).export(spansOf(), result);
+    expect(result).toHaveBeenCalledWith({ code: 1, error: secret });
+    const thrown = new FailureReportingExporter({ export: () => { throw secret; }, shutdown: async () => undefined }, () => 0);
+    expect(() => thrown.export(spansOf(), result)).toThrow(secret);
+    expect(lines).toHaveLength(2);
+    const first = JSON.parse(lines[0]);
+    expect(first).toMatchObject({ event: 'telemetry.export_failed', level: 'warn', error: 'ConnectTimeoutError', failed: 1 });
+    for (const line of lines) {
+      expect(line).not.toContain('mk7490');
+      expect(line).not.toContain('https://');
+    }
+  });
+
+  it('an error whose name is not a stable code, or no error at all, is named Error', () => {
+    const lines = capture();
+    const odd = Object.assign(new Error('m'), { name: 'a name, with mk7490 spaces' });
+    new FailureReportingExporter(failing(odd), () => 0).export(spansOf(), () => undefined);
+    new FailureReportingExporter(failing(undefined), () => 0).export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).error)).toEqual(['Error', 'Error']);
+    expect(lines.join('')).not.toContain('mk7490');
+  });
+
+  it('a success leaves no line; failures inside the interval make one line, counted in the next', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = true;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    exporter.export(spansOf(), () => undefined);
+    expect(lines).toHaveLength(0);
+    ok = false;
+    exporter.export(spansOf(), () => undefined);
+    exporter.export(spansOf(), () => undefined);
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS - 1;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines).toHaveLength(1);
+    now += 1;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[0]).failed).toBe(1);
+    expect(JSON.parse(lines[1]).failed).toBe(3);
+  });
+
+  it('a logger that throws loses the warning only', () => {
+    vi.spyOn(log, 'warn').mockImplementation(() => { throw new Error('logger down'); });
+    const result = vi.fn();
+    expect(() => new FailureReportingExporter(failing(new Error('x')), () => 0).export(spansOf(), result)).not.toThrow();
+    expect(result).toHaveBeenCalledTimes(1);
+  });
+
+  it('the warning of a batch carries no request id, even when it is written inside a request context', () => {
+    const lines = capture();
+    const exporter = new FailureReportingExporter(failing(new Error('x')), () => 0);
+    bindRequestId({} as Request, { locals: { requestId: 'mk7490requestid' } } as unknown as Response, () => exporter.export(spansOf(), () => undefined));
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]).requestId).toBeNull();
+    expect(lines[0]).not.toContain('mk7490requestid');
+  });
+
+  it('createTelemetry wraps its exporter: a failing one leaves the line through a real request span', () => {
+    const lines = capture();
+    telemetryAt(1, failing(Object.assign(new Error('mk7490'), { name: 'AggregateError' })));
+    writeRequestLines(newWorkScope('graphql'), done, null);
+    expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toHaveLength(1);
+    expect(lines.join('')).not.toContain('mk7490');
+  });
+});
+
 describe('#7099 job spans', () => {
   it('a pass is a root span named by the job with a child per step, kept at ratio 0', async () => {
     const { exporter } = telemetryAt(0);
@@ -180,7 +357,7 @@ describe('#7099 job spans', () => {
     expect(pass).toBeDefined();
     expect(pass.kind).toBe(SpanKind.INTERNAL);
     expect(pass.parentSpanContext).toBeUndefined();
-    expect(pass.attributes).toEqual({ 'hadron.job': 'mk-job', 'hadron.outcome': 'ok', 'hadron.duration_ms': expect.any(Number), 'hadron.db_ops': 0, 'hadron.db_ms': 0, 'hadron.db_rows': 0 });
+    expect(pass.attributes).toEqual({ 'hadron.job': 'mk-job', 'hadron.outcome': 'ok', 'hadron.duration_ms': expect.any(Number), 'hadron.db_ops': 0, 'hadron.db_ms': 0, 'hadron.db_rows': 0, 'hadron.db_spans_dropped': 0 });
     expect(pass.status).toEqual({ code: SpanStatusCode.OK });
     const steps = spans.filter((s) => s !== pass);
     expect(steps.map((s) => s.name)).toEqual(['first', 'second']);
@@ -194,18 +371,169 @@ describe('#7099 job spans', () => {
   });
 });
 
+describe('#7099 database spans (3b)', () => {
+  /** What the database client does for one counted operation (client.ts). */
+  const op = (model: string | undefined, operation: string, ms: number, failed = false, startedAt = performance.now()) => {
+    recordDbOperation(ms, 1);
+    noteDbOperation(model, operation, startedAt, ms, failed);
+  };
+  const split = (spans: ReadableSpan[]) => ({ db: spans.filter((s) => s.name.startsWith('db ')), rest: spans.filter((s) => !s.name.startsWith('db ')) });
+  const msOf = (t: [number, number]) => t[0] * 1000 + t[1] / 1e6;
+
+  it('is an explicit child of the request span, with the model and operation only and its own times', () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const scope = newWorkScope('graphql');
+    const startedAt = performance.now();
+    runInWorkScope(scope, () => { nameWork('query me', 'query'); op('Node', 'findMany', 12, false, startedAt); op(undefined, '$queryRaw', 7, true, startedAt + 20); });
+    writeRequestLines(scope, done, null);
+    const { db, rest: [root] } = split(exporter.getFinishedSpans());
+    expect(db.map((s) => s.name)).toEqual(['db Node.findMany', 'db $queryRaw']);
+    for (const s of db) {
+      expect(s.kind).toBe(SpanKind.CLIENT);
+      expect(s.parentSpanContext?.spanId).toBe(root.spanContext().spanId);
+      expect(s.spanContext().traceId).toBe(root.spanContext().traceId);
+      expect(s.events).toEqual([]);
+    }
+    expect(db[0].attributes).toEqual({ 'hadron.model': 'Node', 'hadron.operation': 'findMany' });
+    expect(db[1].attributes).toEqual({ 'hadron.operation': '$queryRaw' });
+    expect(db[0].status).toEqual({ code: SpanStatusCode.OK });
+    expect(db[1].status).toEqual({ code: SpanStatusCode.ERROR });
+    expect(Math.abs(msOf(db[0].startTime) - (performance.timeOrigin + startedAt))).toBeLessThan(1);
+    expect(msOf(db[0].endTime) - msOf(db[0].startTime)).toBeCloseTo(12, 1);
+    expect(root.attributes).toMatchObject({ 'hadron.db_ops': 2, 'hadron.db_spans_dropped': 0 });
+  });
+
+  it('drops an operation under the minimum, keeps one at it, and counts the dropped on the root', () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const scope = newWorkScope('graphql');
+    runInWorkScope(scope, () => { op('Node', 'count', 4.9); op('Node', 'findFirst', 5); });
+    writeRequestLines(scope, done, null);
+    const { db, rest: [root] } = split(exporter.getFinishedSpans());
+    expect(db.map((s) => s.name)).toEqual(['db Node.findFirst']);
+    expect(root.attributes).toMatchObject({ 'hadron.db_ops': 2, 'hadron.db_spans_dropped': 1 });
+  });
+
+  it('a scope holds, and a trace makes, at most the cap; 0 makes none; the totals stay whole', () => {
+    quietLog();
+    const run = (max: number) => {
+      const { exporter } = telemetryAt(1, undefined, { minMs: 0, max });
+      const scope = newWorkScope('graphql');
+      runInWorkScope(scope, () => { for (let i = 0; i < 5; i++) op('Node', 'findMany', 1); });
+      writeRequestLines(scope, done, null);
+      const { db, rest: [root] } = split(exporter.getFinishedSpans());
+      return { held: scope.dbSpans?.length ?? 0, made: db.length, ops: root.attributes['hadron.db_ops'], dropped: root.attributes['hadron.db_spans_dropped'] };
+    };
+    expect(run(3)).toEqual({ held: 3, made: 3, ops: 5, dropped: 2 });
+    expect(run(0)).toEqual({ held: 0, made: 0, ops: 5, dropped: 5 });
+  });
+
+  it('an unsampled request makes none; with telemetry off nothing is held', () => {
+    const { exporter } = telemetryAt(0);
+    quietLog();
+    const scope = newWorkScope('graphql');
+    runInWorkScope(scope, () => op('Node', 'findMany', 50));
+    writeRequestLines(scope, done, null);
+    expect(exporter.getFinishedSpans()).toEqual([]);
+    setSpanSink(null);
+    const off = newWorkScope('graphql');
+    runInWorkScope(off, () => op('Node', 'findMany', 50));
+    expect(off.dbSpans).toBeNull();
+    expect(off.dbOps).toBe(1);
+  });
+
+  it('two tool calls keep their operations apart; a single call also has the request\'s own', async () => {
+    const { exporter } = telemetryAt(1);
+    quietLog();
+    const call = (name: string, model: string) => runInChildWorkScope(async () => { nameWork(name, 'tools/call'); op(model, 'findMany', 9); });
+    const batch = newWorkScope('mcp');
+    await runInWorkScope(batch, async () => { op('UserApiKey', 'findFirst', 9); await Promise.all([call('a', 'Node'), call('b', 'Edge')]); });
+    writeRequestLines(batch, done, null);
+    const two = split(exporter.getFinishedSpans());
+    const parentOf = (name: string) => two.rest.find((r) => r.spanContext().spanId === two.db.find((s) => s.name === name)?.parentSpanContext?.spanId)?.name;
+    expect([parentOf('db Node.findMany'), parentOf('db Edge.findMany'), two.db.length]).toEqual(['a', 'b', 2]);
+
+    exporter.reset();
+    const single = newWorkScope('mcp');
+    await runInWorkScope(single, async () => { op('UserApiKey', 'findFirst', 9); await call('a', 'Node'); });
+    writeRequestLines(single, done, null);
+    const one = split(exporter.getFinishedSpans());
+    expect(one.db.map((s) => s.name)).toEqual(['db UserApiKey.findFirst', 'db Node.findMany']);
+    expect(one.rest[0].attributes).toMatchObject({ 'hadron.db_ops': 2, 'hadron.db_spans_dropped': 0 });
+  });
+
+  it('a job\'s operation is a child of its step, or of the pass outside one; the cap is the whole trace\'s', async () => {
+    const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 3 });
+    quietLog();
+    await runJobPass('mk-job', async () => {
+      op('Agent', 'findMany', 6);
+      await jobStep('first', async () => { op('Node', 'findMany', 6); });
+      await jobStep('second', async () => { op('Edge', 'findMany', 6); op('Edge', 'count', 6); });
+    });
+    const { db, rest } = split(exporter.getFinishedSpans());
+    const parentOf = (s: ReadableSpan) => rest.find((r) => r.spanContext().spanId === s.parentSpanContext?.spanId)?.name;
+    expect(db.map((s) => [s.name, parentOf(s)])).toEqual([['db Agent.findMany', 'mk-job'], ['db Node.findMany', 'first'], ['db Edge.findMany', 'second']]);
+    expect(rest.find((s) => s.name === 'mk-job')!.attributes).toMatchObject({ 'hadron.db_ops': 4, 'hadron.db_spans_dropped': 1 });
+  });
+
+  it('a full scope keeps its longest operations, whenever they finish, and makes them in start order', () => {
+    const { exporter } = telemetryAt(1, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const scope = newWorkScope('graphql');
+    const t = performance.now();
+    runInWorkScope(scope, () => {
+      op('Node', 'count', 8, false, t);
+      op('Node', 'findMany', 6, false, t + 10);
+      op('Edge', 'findMany', 2000, false, t + 20); // the slow one, last: it takes the place of the 6 ms one
+      op('Edge', 'count', 7, false, t + 30); // shorter than both held
+    });
+    expect(scope.dbSpans).toHaveLength(2);
+    writeRequestLines(scope, done, null);
+    const { db, rest: [root] } = split(exporter.getFinishedSpans());
+    expect(db.map((s) => s.name)).toEqual(['db Node.count', 'db Edge.findMany']);
+    expect(root.attributes).toMatchObject({ 'hadron.db_ops': 4, 'hadron.db_spans_dropped': 2 });
+  });
+
+  it('over the cap, a trace makes the longest of what its scopes hold, in start order', async () => {
+    const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const t = performance.now();
+    await runJobPass('mk-job', async () => {
+      op('Agent', 'findMany', 6, false, t);
+      await jobStep('first', async () => { op('Node', 'findMany', 9, false, t + 20); op('Edge', 'findMany', 7, false, t + 10); });
+    });
+    expect(split(exporter.getFinishedSpans()).db.map((s) => s.name)).toEqual(['db Edge.findMany', 'db Node.findMany']);
+  });
+
+  it('a job\'s database spans are made before their step ends', async () => {
+    const { exporter } = telemetryAt(0);
+    quietLog();
+    await runJobPass('mk-job', async () => { await jobStep('first', async () => { op('Node', 'findMany', 6); }); });
+    // The simple processor exports in the order the spans end.
+    expect(exporter.getFinishedSpans().map((s) => s.name)).toEqual(['db Node.findMany', 'first', 'mk-job']);
+  });
+
+  it('a sink that fails while an operation is noted changes nothing for the operation', () => {
+    const noop = { requestLines: () => undefined, jobPass: () => undefined, shutdown: async () => undefined };
+    setSpanSink({ ...noop, get dbSpans(): DbSpanLimits { throw new Error('sink down'); } });
+    expect(() => runInWorkScope(newWorkScope('graphql'), () => op('Node', 'findMany', 50))).not.toThrow();
+  });
+});
+
 describe('#7099 nothing global, and a failing exporter changes nothing', () => {
   it('starting telemetry registers no global tracer provider, context manager or propagator', async () => {
     const provider = trace.getTracerProvider();
     const active = context.active();
     const fields = propagation.fields();
-    // #7099 gate condition 2 (issuecomment on the accepted design delta): no global registration of any kind, pinned at the API's own setters.
+    // No global registration of any kind, pinned at the API's own setters.
     const setters = [
       vi.spyOn(trace, 'setGlobalTracerProvider'),
       vi.spyOn(context, 'setGlobalContextManager'),
       vi.spyOn(propagation, 'setGlobalPropagator'),
     ];
     const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    track(ours);
     for (const setter of setters) {
       expect(setter).not.toHaveBeenCalled();
       setter.mockRestore();
@@ -218,6 +546,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     // A library's span reaches the global provider, never ours.
     const exporter = new InMemorySpanExporter();
     const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
+    track(own.provider);
     setSpanSink(own.sink);
     trace.getTracer('some-library').startSpan('library span').end();
     expect(exporter.getFinishedSpans()).toEqual([]);
@@ -225,7 +554,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
 
   it('with no sink, nothing is made and nothing throws', () => {
     expect(spanSinkActive()).toBe(false);
-    expect(() => emitRequestSpans([{ fields: {}, startedAt: 0, endedAt: 1 }])).not.toThrow();
+    expect(() => emitRequestSpans([{ fields: {}, startedAt: 0, endedAt: 1, dbScopes: [] }])).not.toThrow();
   });
 
   it('an exporter or a sink that throws loses the spans only: a pass returns and throws as before', async () => {
@@ -238,6 +567,7 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
 
     setSpanSink({
+      dbSpans: DB_DEFAULT,
       requestLines: () => { throw new Error('sink down'); },
       jobPass: () => { throw new Error('sink down'); },
       shutdown: async () => { throw new Error('sink down'); },
@@ -251,9 +581,9 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
   });
 });
 
-describe('#7442 BLIND P2-2: the shutdown flush is bounded', () => {
+describe('#7442 the shutdown flush is bounded', () => {
   it('a sink whose shutdown never settles holds shutdown only up to the limit, and the sink is gone', async () => {
-    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => new Promise<void>(() => undefined) });
+    setSpanSink({ dbSpans: DB_DEFAULT, requestLines: () => undefined, jobPass: () => undefined, shutdown: () => new Promise<void>(() => undefined) });
     const started = Date.now();
     await shutdownSpanSink(100);
     const waited = Date.now() - started;
@@ -263,9 +593,16 @@ describe('#7442 BLIND P2-2: the shutdown flush is bounded', () => {
   });
 
   it('a sink whose shutdown throws or rejects does not throw', async () => {
-    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => { throw new Error('down'); } });
+    setSpanSink({ dbSpans: DB_DEFAULT, requestLines: () => undefined, jobPass: () => undefined, shutdown: () => { throw new Error('down'); } });
     await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
-    setSpanSink({ requestLines: () => undefined, jobPass: () => undefined, shutdown: () => Promise.reject(new Error('down')) });
+    setSpanSink({ dbSpans: DB_DEFAULT, requestLines: () => undefined, jobPass: () => undefined, shutdown: () => Promise.reject(new Error('down')) });
     await expect(shutdownSpanSink(100)).resolves.toBeUndefined();
+  });
+});
+
+describe('#7490 test hygiene, read by the last test of the file', () => {
+  it('every provider an earlier test made was shut down by the afterEach hook', () => {
+    expect(madeProviders.length).toBeGreaterThan(10);
+    for (const made of madeProviders) expect(made.shutdown).toHaveBeenCalled();
   });
 });

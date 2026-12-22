@@ -22,6 +22,14 @@ const signingTypes = new Set([
 /** #1631 PR3: the owner's passkey records, a registration-switch read (#1895). */
 const registrationTypes = new Set(['PasskeyCredential', 'PasskeyWindow', 'PasskeyCancelRecord']);
 
+/*
+ * #6656, Holger's ruling on QMW (2026-12-15; cor:sec:060:02): with signing off, SEEING a secret stops and USING one carries on.
+ * `revealSecret`, `issueSecretReadClient` and the types here are removed below, and the passkey reveal page is not mounted. Rows of
+ * secret read clients signed while signing was on stay, and an active `secret.use` client still works in `web_request`:
+ * `prepareSecretUse` does not read the switch and `web_request` is not in `SIGNING_GATED_TOOLS`. That is the decision, not a gap:
+ * do not add a signing check to the use path. Pinned by secretUseWiring4775.test.ts ('#6656') and resolvers.readClientsBC3998.test.ts.
+ */
+
 /** #1918: public-reference generators consume the same per-flag field data. */
 export const capabilityFields: Readonly<Record<string, Readonly<Record<string, 'signing' | 'registration'>>>> = {
   ServerInfo: SERVER_INFO_SWITCH_FIELDS,
@@ -40,20 +48,25 @@ export function deploymentSchema() {
  * #6153 (slice Y): a module's own endpoint is pruned by the same switches as the whole schema, by this one function,
  * so a field a deployment switch removes from /graphql is not served at /<module>/<version>/graphql either.
  */
-export function moduleDeploymentSchema(graphql: ModuleGraphql) {
-  // The part is pruned first, so its bare root types are decided on what is left (#6362).
-  return moduleSchemaParts({ ...graphql, ...pruneForDeployment(graphql) });
+export function moduleDeploymentSchema(graphql: ModuleGraphql, below: readonly ModuleGraphql[] = []) {
+  // The part is pruned first, so its bare root types are decided on what is left (#6362). The parts below it are pruned
+  // by the same switches, so a type they serve here is the type /graphql serves (#6898).
+  return moduleSchemaParts({ ...graphql, ...pruneForDeployment(graphql) }, below.map((part) => ({ ...part, ...pruneForDeployment(part) })));
 }
 
 /**
- * The module endpoints this deployment serves. A module whose every root field the switches turn off gets none: GraphQL
+ * The module endpoints this deployment serves, for a list of manifests in module order, lowest first (modules.ts). A
+ * module whose every root field the switches turn off gets none: GraphQL
  * has no schema without a root field, so its endpoint is absent, as each of its fields is at /graphql (#6362).
  */
 export function moduleEndpoints(manifests: readonly ModuleManifest[]) {
-  return manifests.flatMap((manifest) => {
+  return manifests.flatMap((manifest, index) => {
     const path = moduleGraphqlPath(manifest);
     if (!path || !manifest.graphql) return [];
-    const parts = moduleDeploymentSchema(manifest.graphql);
+    // #6898 (QTT = A): the parts of the modules before it in the list, which is lowest first, are the ones below it; the
+    // endpoint serves the types of theirs that its part names (moduleSchema.ts), never their root fields.
+    const below = manifests.slice(0, index).flatMap((lower) => (lower.graphql ? [lower.graphql] : []));
+    const parts = moduleDeploymentSchema(manifest.graphql, below);
     // A part that never declared a root is a mistake, not a switch: it is mounted, and refuses the start.
     const switchedOff = extendedRootTypes(manifest.graphql.typeDefs).length > 0 && extendedRootTypes(parts.typeDefs).length === 0;
     return switchedOff ? [] : [{ path, ...parts }];
