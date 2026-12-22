@@ -225,6 +225,10 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
       const keyId = (await tx.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).lineageUserApiKeyId!;
       return tx.userApiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
     }, true],
+    // A rebind does not fire the session trigger (only an end or a delete does): the session's own lock orders it.
+    ['its session is rebound to another person', (c, other) => (tx) => tx.session.update({ where: { id: c.sessionId }, data: { userId: other } }), false],
+    // A door that ends it by stamping the credential alone (`stampMayNotHold`: a lost App, an uninstall): the credential's lock.
+    ['a door stamps it (its holder may no longer hold the worker)', (c) => (tx) => tx.workerSessionCredential.update({ where: { id: c.id }, data: { revokedAt: new Date(), revokedReason: 'holder-may-not-hold' } }), false],
   ];
   const issue = async (viaKey: boolean): Promise<Credential> => {
     if (!viaKey) return credentialOf(home);
@@ -300,7 +304,8 @@ describe('#7701 item 14: importNode(taskRef:) into a personal memory is refused 
     const c = await credentialOf(home);
     const personal = (await db.memory.create({ data: { name: 'mine', urn: `mine-${s}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } })).id;
     const refused = await codeOf(importNode(home, asCredential(c), personal));
-    expect(refused).toBe('FORBIDDEN');
+    // The personal memory reads as absent to the credential: a denial is an absence (cor:agt:020:08).
+    expect(refused).toMatch(/^MEMORY_NOT_FOUND\b/);
     expect([await db.node.count({ where: { memoryId: personal } }), await db.appRun.count()]).toEqual([0, 0]);
     // Control: the holder, as themself, imports into their own personal memory and the run starts.
     expect(await codeOf(importNode(home, person(), personal))).toBe('OK');
