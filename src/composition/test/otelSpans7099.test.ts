@@ -216,6 +216,25 @@ describe('#7099 root spans on the real server', () => {
   });
 });
 
+describe('#7490 the database spans of one MCP batch are bounded in total', () => {
+  it('a batch of tool calls holds and makes no more than the cap between them, and counts the rest as dropped', async () => {
+    process.env.MCP_SERVING_MODE = 'sessionless';
+    const cap = 2;
+    telemetry(exporter, { minMs: 0, max: cap });
+    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('hadron_whoami', {}, id)), key);
+    expect(r.status).toBe(200);
+    const roots = await spansSettled(4);
+    const made = exporter.getFinishedSpans().filter(isDb);
+    // Each root counts its own call's operations; its dropped count is those minus the database spans made under it.
+    const madeUnder = (root: ReadableSpan) => made.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId).length;
+    for (const root of roots) expect(root.attributes['hadron.db_spans_dropped']).toBe((root.attributes['hadron.db_ops'] as number) - madeUnder(root));
+    const counted = roots.reduce((sum, s) => sum + (s.attributes['hadron.db_ops'] as number), 0);
+    // Four calls each ran at least one operation: more than the cap were counted, and the cap bounds what the batch made.
+    expect(counted).toBeGreaterThan(cap);
+    expect(made).toHaveLength(cap);
+  });
+});
+
 describe('#7099 telemetry changes no response', () => {
   const normalize = (text: string) => text.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, '<uuid>');
 
