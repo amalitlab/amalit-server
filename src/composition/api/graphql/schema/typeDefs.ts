@@ -16051,11 +16051,58 @@ const restTypeDefs = `#graphql
     reason: String!
   }
 
+  """
+  #7038 — one open task of a person on the team report. Open means PENDING or STARTED (a backlog task has no assignee,
+  hrn:node:hadronmemory.com:specs:cor:agt:050:02); a blocked one is listed and says so.
+  """
+  type TeamRosterPersonTask {
+    id: ID!
+    "The task's dotted handle, e.g. AT3.405.16; null for a task that has none."
+    handle: String
+    title: String!
+    status: AgentTaskStatus!
+    blocked: Boolean!
+    "When the task was assigned to this person; reassigning it starts the count again (hrn:node:hadronmemory.com:specs:cor:agt:050:14, Exceptions)."
+    since: DateTime!
+    "Whole seconds from since to the roster's asOf; never negative."
+    ageSeconds: Int!
+  }
+
+  """
+  #7038 — a person who is the assignee of at least one open task of the App, with those tasks and their age
+  (hrn:node:hadronmemory.com:specs:cor:agt:050:14 and hrn:node:hadronmemory.com:specs:cor:agt:050:15, Exceptions). A person-assigned
+  task raises no stall alarm, so this is where a late one shows. Carries the person's id, handle and name only, never an email.
+  """
+  type TeamRosterPerson {
+    userId: ID!
+    handle: String
+    "Behind the same name gate as User.name (#384); null when the reader may not see it."
+    name: String
+    "True when the person is no longer a member of the App's organization; they are listed while their task is open."
+    formerMember: Boolean!
+    "Every open task of this person in the App, counted before the cut."
+    openTaskCount: Int!
+    "True when tasks lists fewer than openTaskCount (at most 20 per person, oldest first)."
+    tasksTruncated: Boolean!
+    "Oldest assignment first."
+    tasks: [TeamRosterPersonTask!]!
+  }
+
   "#1707 — the team roster of one App."
   type TeamRoster {
     appId: ID!
     asOf: DateTime!
     workers: [TeamRosterEntry!]!
+    """
+    #7038: the people holding open tasks of the App, the one whose oldest open task is oldest first (ties by user id), at most 50.
+    Returned only to a reader who may read the App's tasks (hrn:node:hadronmemory.com:specs:cor:agt:050:21); any other reader gets an
+    empty list and a null peopleTotal, so the answer discloses nothing.
+    """
+    people: [TeamRosterPerson!]!
+    "The number of people with an open task, counted before the cut; null for a reader who may not read the App's tasks."
+    peopleTotal: Int
+    "True when people lists fewer than peopleTotal; false for a reader who may not read the App's tasks."
+    peopleTruncated: Boolean!
   }
 
   "#3820 — a subscription account's rate-limit windows: the 5-hour and 7-day ones, or OTHER for a family's window of another length (see lengthMinutes)."
