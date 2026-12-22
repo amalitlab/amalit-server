@@ -7,6 +7,7 @@
  * crosses the bar belongs on that list.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -32,7 +33,7 @@ async function castWorkers(n: number): Promise<string[]> {
  * with the trigger off (the transaction turns it on again, also when it fails). #7942: the sessions go first, as `cleanDb` deletes
  * them, because a served prompt another file of the shard left refuses the cascade from the workers (`served_prompts_session_owner_fkey`).
  */
-async function deleteWorkers(): Promise<void> {
+async function deleteSessionsAndWorkers(): Promise<void> {
   await db.$transaction([
     db.$executeRaw`DELETE FROM sessions`,
     db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
@@ -42,7 +43,7 @@ async function deleteWorkers(): Promise<void> {
 }
 
 beforeEach(async () => {
-  await deleteWorkers();
+  await deleteSessionsAndWorkers();
   await cleanDb(db);
   const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'seed', urn: `seed-${t}` } });
@@ -129,19 +130,22 @@ describe('#7448 seeding the positions of every worker', () => {
   }, 120_000);
 
   it('a served prompt of a worker session, left by another file, does not refuse the delete of the workers', async () => {
-    // The files of a shard share one database per fork, so a served prompt another file left stands here (no leaver is known, #7959).
+    // The files of a shard share one database per fork, so a served prompt another file left stands when this file's
+    // beforeEach runs (no leaver was reproduced, #7959): this test builds that state by hand and runs the hook's own delete.
+    // `cleanDb` runs after that delete, so without the sessions going first the delete is the one refused.
     const [workerId] = await castWorkers(1);
     const sessionId = generateId();
-    await db.session.create({ data: { id: sessionId, appId, agentId, workerId, type: 'DEVELOPER' as const } });
+    await db.session.create({ data: { id: sessionId, appId, agentId, workerId, type: 'DEVELOPER' } satisfies Prisma.SessionUncheckedCreateInput });
     const node = await db.node.create({ data: { id: generateId(), memoryId, loc: 'seed:prompt', name: 'p', content: 'c' } });
     await db.servedPrompt.create({
       data: {
-        id: generateId(), kind: 'BIND' as const, sessionId, workerId, appId, agentId, compiledNodeId: node.id, servedRevSeq: 1,
-        pointerLevel: 'AGENT' as const, provenanceRevSeq: 1, compiledContentHash: 'h',
-      },
+        id: generateId(), kind: 'BIND', sessionId, workerId, appId, agentId, compiledNodeId: node.id, servedRevSeq: 1,
+        pointerLevel: 'AGENT', provenanceRevSeq: 1, compiledContentHash: 'h',
+      } satisfies Prisma.ServedPromptUncheckedCreateInput,
     });
-    await deleteWorkers();
+    await deleteSessionsAndWorkers();
     expect(await db.worker.count()).toBe(0);
+    expect(await db.session.count()).toBe(0);
     expect(await db.servedPrompt.count()).toBe(0);
   });
 });
