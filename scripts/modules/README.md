@@ -42,12 +42,15 @@ The check runs in the `Module Boundaries` workflow on pull requests and on merge
 
 # The surface export
 
-`pnpm modules:surface --out <directory>` (`export-surface.ts`, run with tsx) writes what a client of the server sees, as three files, so "the surface is unchanged" is an empty diff and not a sentence:
+`pnpm modules:surface --out <directory>` (`export-surface.ts`, run with tsx) writes what a client of the server sees, as six files, so "the surface is unchanged" is an empty diff and not a sentence:
 
 | File | What it holds |
 |---|---|
 | `graphql.sdl` | the whole GraphQL schema, exactly what `pnpm schema:export` prints |
 | `auth-v1.sdl` | the schema of auth's own endpoint, `/auth/v1/graphql` |
+| `core-v1.sdl` | the schema of core's own endpoint, `/core/v1/graphql` (core's part and the types of auth it names; #7910) |
+| `graphql-owners.json` | **the clients' table** (#7910): `{ "Query": { "<root field>": "<module>" }, "Mutation": { … } }`, sorted, the root fields of `/graphql` only |
+| `graphql-inventory.json` | the slices' inventory (#7910): the module of every field of every type, each type's home, and the upward fields. Not for clients; its shape may change |
 | `mcp-tools.json` | what `tools/list` answers over MCP for four principals (a user, a user of one App, an App key alone, an administrator acting as a user; `src/shared/test/mcpSurfacePrincipals.ts`, the same four the tool golden pins): every tool, whole as the server answers it (name, description, input schema, annotations and any other field), sorted by name |
 
 **Every pull request of hadron-server#6153 that must not change behaviour attaches the comparison**, which is empty. From the pull request's branch, with nothing uncommitted:
@@ -76,6 +79,8 @@ surface_diff
 ```
 
 The base is the commit where the branch left `main` (the merge base), not the tip of `main`: a branch that is behind would otherwise show `main`'s own changes as its own. `git switch` carries uncommitted changes along unless a changed file differs between the two commits (then it refuses), so a modified file would be exported on both sides and the diff would read empty: the recipe is a function that stops, without ending your shell, when anything is uncommitted (a new file too: `git switch` carries it to both sides), says so when the base export fails, and always switches back to your branch once it has left it. `git switch -` goes back only to a branch, so start on one. The function runs `pnpm install --frozen-lockfile` after each switch, so a branch that changes `pnpm-lock.yaml` exports with its own dependencies on both sides; an install that fails counts as a failed export (the base side switches back first), and each install writes its log into the run's own temporary directory (`mktemp -d`, so a stale file of an earlier run cannot give a false diff) and says which side failed; after a base-side failure the branch's `node_modules` may be the base's, so run `pnpm install` before going on. It ends with `surface unchanged` (diff exit 0), `surface CHANGED` (exit 1) or a failure line (any other exit, nothing compared). `--out=<directory>` works too.
+
+**The owner table (#7910, slice 1 of #7906).** `graphql-owners.ts` writes `graphql-owners.json` and `graphql-inventory.json` from the code, never by hand; they are in every #6153 diff the way the SDL is. A field's module is found by the identity of its resolver function: a module's manifest, else the module whose `api/graphql` file exports it. A field the composition writes itself (`serverInfo`, `runChatTurn`, `judgeChatReply`, `chatTurnLimitMaximums`, and the upward fields of `resolvers.types.ts`) is listed under the module it would move to (the highest module among the imports its body uses and the tables it reads, `table-owners.tsv`) and the inventory marks it `composition: true`. **The table's module is where the field WILL be served**: until its endpoint exists `/graphql` is the only address, and no client reads the table before the client-move issues. A type's home is the module whose schema text holds it today (`auth`, `core`), else the module of most of its fields that have a resolver (the lowest on a tie), else the types that return it; `table-owners.tsv` owns tables, not types, so it is only reported beside the home. An upward field is a field whose module is above its type's home. A field it cannot attribute, or that two modules both state, fails the script with its name; it never guesses. It does not publish the table at run time (`GET /modules` does not carry it).
 
 It makes no database statement and needs no environment variable; a test runs it with neither. Both schemas are the full text, before a deployment's switches remove the signing and registration surface, so they are the same in every environment. The MCP list is taken in the environment the command runs in, so run both sides the same way. A tool the server switches off for every deployment (`offTeamTool`) is not registered and is not listed. Two runs on one commit write the same bytes.
 
