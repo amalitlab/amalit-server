@@ -32,8 +32,11 @@ export interface SpanSink {
   readonly dbSpans: DbSpanLimits;
   /** A closed request and the lines it wrote: one root span per line. */
   requestLines(records: readonly RequestLineRecord[]): void;
-  /** A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. */
-  jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void;
+  /**
+   * A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. `quiet`
+   * (#7100): a pass without work, counted in the metrics and given no span.
+   */
+  jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number, quiet?: boolean): void;
   /** Flush what is buffered and stop; called once on shutdown. */
   shutdown(): Promise<void>;
 }
@@ -129,11 +132,11 @@ export function emitRequestSpans(records: readonly RequestLineRecord[]): void {
   }
 }
 
-/** Hand a finished job pass to the sink. Never throws. */
-export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, endedAt: number): void {
+/** Hand a finished job pass to the sink; a quiet one (#7100) to its metrics only. Never throws. */
+export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, endedAt: number, quiet = false): void {
   if (sink === null) return;
   try {
-    sink.jobPass(scope, fields, endedAt);
+    sink.jobPass(scope, fields, endedAt, quiet);
   } catch {
     // A failing sink loses the pass's spans only; the pass has run and its result stands.
   }

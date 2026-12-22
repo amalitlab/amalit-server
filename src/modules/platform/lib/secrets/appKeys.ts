@@ -230,7 +230,7 @@ export function startAppKeyCacheSweepLoop(intervalMs?: number): AppKeySweepLoop 
     timer = setTimeout(() => {
       if (stopped) return;
       // #7100: the sweep is synchronous; runJobPass calls it at once, so the next tick is scheduled after it as before.
-      void runJobPass(APP_KEY_CACHE_SWEEP_JOB, () => appKeyCache.sweepExpired()).catch((err: unknown) => {
+      void runJobPass(APP_KEY_CACHE_SWEEP_JOB, () => appKeyCache.sweepExpired(), { didWork: (evicted) => evicted > 0 }).catch((err: unknown) => {
         console.error('[app-keys] cache sweep failed:', err instanceof Error ? err.name : 'error');
       });
       schedule();

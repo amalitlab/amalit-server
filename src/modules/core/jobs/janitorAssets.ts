@@ -154,7 +154,7 @@ export function startAssetJanitorLoop(
 ): NodeJS.Timeout {
   const run = async () => {
     try {
-      const result = await runJobPass(ASSET_JANITOR_JOB, () => runAssetJanitorTick(db));
+      const result = await runJobPass(ASSET_JANITOR_JOB, () => runAssetJanitorTick(db), { didWork: (r) => r.ran, lockHeld: (r) => !r.ran });
       if (!result.ran) return;
       const outcome = result.value;
       if (outcome.purged > 0 || outcome.errors > 0) {

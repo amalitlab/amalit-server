@@ -269,12 +269,14 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         span.end(hrTimeOf(endedAt));
       }
     },
-    jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number) {
+    jobPass(scope: WorkScope, fields: Record<string, unknown>, endedAt: number, quiet = false) {
       try {
         metrics.recorder.jobPass(fields);
       } catch {
         // A failing recorder loses the pass's metrics only; its spans below still go.
       }
+      // #7100: a pass without work is counted above and makes no span.
+      if (quiet) return;
       const pass = tracer.startSpan(spanName(fields.job), {
         kind: SpanKind.INTERNAL,
         startTime: hrTimeOf(scope.startedAt),

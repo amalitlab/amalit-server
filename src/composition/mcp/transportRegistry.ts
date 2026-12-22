@@ -301,7 +301,7 @@ export function startMcpTransportSweepLoop(): void {
   if (mcpTransportSweepTimer) return;
   mcpTransportSweepTimer = setInterval(() => {
     // #7100: the sweep is synchronous; runJobPass calls it at once and hands a throw back as the rejection below.
-    void runJobPass(MCP_TRANSPORT_SWEEP_JOB, () => sweepIdleMcpTransports()).catch((err) => {
+    void runJobPass(MCP_TRANSPORT_SWEEP_JOB, () => sweepIdleMcpTransports(), { didWork: (closed) => closed > 0 }).catch((err) => {
       mcpLog('error', 'mcp_transport_sweep_failed', { message: err instanceof Error ? err.message : String(err) });
     });
   }, SWEEP_INTERVAL_MS);

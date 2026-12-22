@@ -2,7 +2,7 @@
  * No waiting closures: a rejected prompt's plaintext is never retained here. Postgres owns
  * overflow work. These bounds are process-local, not a tenant quota or a fleet-wide lease.
  */
-import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
+import { noteJobFailure, runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
 
 /** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
 export const EMBEDDING_WORKER_JOB = 'embedding-worker';
@@ -66,7 +66,7 @@ export class EmbeddingDispatcher {
    * drain, in a scope of its own rather than the scope of whatever nudged.
    */
   private async select(): Promise<void> {
-    const outcomes = await runJobPass(EMBEDDING_WORKER_JOB, () => this.drainWith(this.options.run));
+    const outcomes = await runJobPass(EMBEDDING_WORKER_JOB, () => this.drainWith(this.options.run), { didWork: (claimed) => claimed.length > 0 });
     if (outcomes.length) this.nudge();
   }
 
@@ -106,6 +106,8 @@ export class EmbeddingDispatcher {
       await Promise.all(running);
     } catch (error) {
       this.report(error);
+      // #7100: the drain failed, so its pass is written though it claimed nothing.
+      noteJobFailure(error);
       // No tight retry loop on a failing selector: the next external wake/sweep retries it.
       this.dirty = false;
     } finally {

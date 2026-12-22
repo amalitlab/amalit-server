@@ -38,6 +38,14 @@ export function runAnonymousCleanupTick(db: PrismaClient): Promise<SweepLockResu
 export const ANONYMOUS_MEMORY_CLEANUP_JOB = 'anonymous-memory-cleanup';
 
 /**
+ * One pass of the loop below (#7100): its `job.pass` line and span only when it ran (gate amendment), `lock_held` and
+ * counted in the metrics when another instance holds the lock.
+ */
+export function anonymousCleanupPass(db: PrismaClient) {
+  return runJobPass(ANONYMOUS_MEMORY_CLEANUP_JOB, () => runAnonymousCleanupTick(db), { didWork: (r) => r.ran, lockHeld: (r) => !r.ran });
+}
+
+/**
  * Starts a recurring cleanup loop. Returns a handle that can be cleared to
  * stop the loop (e.g. during tests or graceful shutdown).
  *
@@ -53,7 +61,7 @@ export function startAnonymousMemoryCleanupLoop(
 
   const run = async () => {
     try {
-      const result = await runJobPass(ANONYMOUS_MEMORY_CLEANUP_JOB, () => runAnonymousCleanupTick(db));
+      const result = await anonymousCleanupPass(db);
       if (result.ran && result.value > 0) {
         console.log(`[cleanup] deleted ${result.value} expired anonymous memories`);
       }

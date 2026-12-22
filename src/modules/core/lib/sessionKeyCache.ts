@@ -305,7 +305,7 @@ export function startSessionKeySweepLoop(intervalMs?: number): SessionKeySweepLo
   const tick = () => {
     if (stopped) return;
     // #7100: the sweep is synchronous; runJobPass calls it at once, so the next tick is scheduled after it as before.
-    void runJobPass(SESSION_KEY_SWEEP_JOB, () => sessionKeyCache.sweepExpired()).then((evicted) => {
+    void runJobPass(SESSION_KEY_SWEEP_JOB, () => sessionKeyCache.sweepExpired(), { didWork: (evicted) => evicted > 0 }).then((evicted) => {
       if (evicted > 0) {
         // eslint-disable-next-line no-console
         console.log(`[session-keys] evicted ${evicted} idle memory key(s)`);

@@ -25,6 +25,7 @@
 import { createHash } from 'crypto';
 import { Client } from 'pg';
 import { countRawStatement } from './telemetry/rawStatement.js';
+import { noteJobFailure } from './telemetry/jobLine.js';
 
 /** Namespace disjoint from 'hadron:git-mirror:'. `name` must be a source constant, never tenant input. */
 export function sweepLockKey(name: string): string {
@@ -64,6 +65,8 @@ export async function withSweepLock<T>(
       locked = res.rows[0]?.got === true;
     } catch (error) {
       console.error(`[sweep-lock] ${name}: could not take the lock, skipping this tick:`, error);
+      // #7100: a failure, not a lock held elsewhere: the pass is written with the error's outcome.
+      noteJobFailure(error);
       return { ran: false };
     }
     if (!locked) return { ran: false };

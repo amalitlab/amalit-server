@@ -1,5 +1,7 @@
 /**
- * hadron-server#7100 (Scope 2): every background loop the server starts writes a `job.pass` line and a pass span.
+ * hadron-server#7100 (Scope 2): every background loop the server starts runs its passes through `runJobPass`. Since the
+ * gate amendment on Judy's BLIND F2, a loop that passes often writes its `job.pass` line and pass span only for a pass that
+ * did work or failed; every pass counts in the job metrics (the last describe, one test per loop kind).
  *
  * The inventory reads the source: every `start…Loop`/`…Listener`/`…Subscriber`/`…Line` the composition calls (in
  * `server.ts` and in the modules' job registries, `src/modules/<m>/jobs/<m>Jobs.ts`) must be in the closed lists below,
@@ -19,6 +21,12 @@ import { redirectLogOutput } from '../../shared/lib/log/index.js';
 import { createTelemetry } from '../../shared/lib/telemetry/otel.js';
 import { setSpanSink, shutdownSpanSink } from '../../shared/lib/telemetry/spans.js';
 import { SECRET_SWEEP_JOB, startSecretSweepLoop } from '../../modules/platform/jobs/secretSweep.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { withSweepLock } from '../../shared/lib/sweepLock.js';
+import { RATE_BUCKET_CLEANUP_JOB, startRateBucketCleanupLoop } from '../../modules/auth/lib/rateLimit/maintenance.js';
+import { APP_KEY_CACHE_SWEEP_JOB, appKeyCache, startAppKeyCacheSweepLoop } from '../../modules/platform/lib/secrets/appKeys.js';
+import { ANONYMOUS_MEMORY_CLEANUP_JOB, anonymousCleanupPass } from '../../modules/core/jobs/cleanupAnonymousMemories.js';
+import { EMBEDDING_WORKER_JOB, EmbeddingDispatcher } from '../../modules/core/services/embedding/dispatcher.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -152,5 +160,104 @@ describe('#7100 a loop with steps writes its line and its spans', () => {
       .toEqual(['auto-delete', 'purge-events', 'purge-versions']);
     await telemetry.metrics.shutdown();
     await telemetry.provider.shutdown();
+  });
+});
+
+describe('#7100 gate amendment: per loop kind, an empty pass is counted but not written; work and failure are written', () => {
+  type Seen = { lines: Array<Record<string, unknown>>; spans: () => string[]; counts: (job: string) => Promise<Record<string, number>> };
+  const observe = (): Seen => {
+    const lines: Array<Record<string, unknown>> = [];
+    undo.push(redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'info'));
+    const exporter = new InMemorySpanExporter();
+    const reader = new TestReader();
+    const telemetry = createTelemetry({ ratio: 0, exporter, processor: 'simple', metricReader: reader });
+    setSpanSink(telemetry.sink);
+    undo.push(() => { void telemetry.metrics.shutdown(); void telemetry.provider.shutdown(); });
+    return {
+      lines,
+      spans: () => exporter.getFinishedSpans().map((s) => s.name),
+      counts: async (job) => {
+        const { resourceMetrics } = await reader.collect();
+        const pass = resourceMetrics.scopeMetrics.flatMap((m) => m.metrics).find((m) => m.descriptor.name === 'hadron.job.pass.duration');
+        const out: Record<string, number> = {};
+        for (const p of (pass?.dataPoints ?? []) as Array<{ attributes: Record<string, unknown>; value: { count: number } }>) {
+          if (p.attributes['hadron.job'] === job) out[p.attributes['hadron.outcome_class'] as string] = p.value.count;
+        }
+        return out;
+      },
+    };
+  };
+  const written = (seen: Seen, job: string) => seen.lines.filter((l) => l.event === 'job.pass' && l.job === job).map((l) => l.outcome);
+
+  it('rate-bucket cleanup (did work: deleted rows)', async () => {
+    const seen = observe();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const results: Array<() => Promise<{ count: number }>> = [async () => ({ count: 0 }), async () => ({ count: 5 }), async () => { throw Object.assign(new Error('gone'), { code: 'P1001' }); }];
+    const errors: unknown[] = [];
+    const stop = startRateBucketCleanupLoop(() => results.shift()!(), (e) => errors.push(e));
+    try {
+      for (let i = 0; i < 3; i++) await vi.advanceTimersByTimeAsync(60_000);
+    } finally {
+      stop();
+    }
+    expect(errors).toHaveLength(1);
+    expect(written(seen, RATE_BUCKET_CLEANUP_JOB)).toEqual(['ok', 'P1001']);
+    expect(seen.spans().filter((n) => n === RATE_BUCKET_CLEANUP_JOB)).toHaveLength(2);
+    expect(await seen.counts(RATE_BUCKET_CLEANUP_JOB)).toEqual({ ok: 2, server_error: 1 });
+  });
+
+  it('an in-memory sweep, the app key cache (did work: evicted an entry)', async () => {
+    const seen = observe();
+    appKeyCache.clear();
+    undo.push(() => appKeyCache.clear());
+    const loop = startAppKeyCacheSweepLoop(10);
+    try {
+      await vi.waitFor(async () => expect((await seen.counts(APP_KEY_CACHE_SWEEP_JOB)).ok).toBeGreaterThanOrEqual(1));
+      expect(written(seen, APP_KEY_CACHE_SWEEP_JOB)).toEqual([]); // empty passes: counted, not written
+      appKeyCache.set('mk7100app', 1, Buffer.alloc(32), 0, 'mk7100binding'); // stored at time 0: long expired
+      await vi.waitFor(() => expect(written(seen, APP_KEY_CACHE_SWEEP_JOB)).toEqual(['ok']));
+    } finally {
+      loop.stop();
+    }
+    expect(seen.spans().filter((n) => n === APP_KEY_CACHE_SWEEP_JOB)).toHaveLength(1);
+  });
+
+  it('a lock job, anonymous-memory cleanup (did work: it ran; another instance\'s lock is lock_held)', async () => {
+    const seen = observe();
+    let release!: () => void;
+    let held!: () => void;
+    const isHeld = new Promise<void>((resolve) => { held = resolve; });
+    const holder = withSweepLock('anonymous-memory-cleanup', () => new Promise<void>((resolve) => { release = resolve; held(); }));
+    await isHeld;
+    const blocked = await anonymousCleanupPass(db as unknown as PrismaClient);
+    release();
+    await holder;
+    expect(blocked.ran).toBe(false);
+    expect(written(seen, ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual([]);
+    expect(await seen.counts(ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual({ lock_held: 1 });
+    const ran = await anonymousCleanupPass(db as unknown as PrismaClient);
+    expect(ran.ran).toBe(true);
+    expect(written(seen, ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual(['ok']);
+    expect(seen.spans().filter((n) => n === ANONYMOUS_MEMORY_CLEANUP_JOB)).toHaveLength(1);
+    expect(await seen.counts(ANONYMOUS_MEMORY_CLEANUP_JOB)).toEqual({ lock_held: 1, ok: 1 });
+  });
+
+  it('the embedding dispatcher (did work: claimed a job; a failing selector is written)', async () => {
+    const seen = observe();
+    const batches: Array<() => Promise<string[]>> = [async () => [], async () => ['mk7100a'], async () => [], async () => { throw Object.assign(new Error('down'), { code: 'P1001' }); }];
+    const ran: string[] = [];
+    const errors: unknown[] = [];
+    const dispatcher = new EmbeddingDispatcher({ select: () => (batches.shift() ?? (async () => []))(), run: async (id) => { ran.push(id); }, onError: (e) => errors.push(e) });
+    dispatcher.nudge();
+    await vi.waitFor(async () => expect((await seen.counts(EMBEDDING_WORKER_JOB)).ok).toBe(1));
+    expect(written(seen, EMBEDDING_WORKER_JOB)).toEqual([]);
+    dispatcher.nudge(); // claims one job; a pass that claimed work nudges itself once more, and that pass finds nothing
+    await vi.waitFor(async () => expect((await seen.counts(EMBEDDING_WORKER_JOB)).ok).toBe(3));
+    expect(ran).toEqual(['mk7100a']);
+    dispatcher.nudge();
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+    await vi.waitFor(() => expect(written(seen, EMBEDDING_WORKER_JOB)).toEqual(['ok', 'P1001']));
+    expect(seen.spans().filter((n) => n === EMBEDDING_WORKER_JOB)).toHaveLength(2);
+    expect(await seen.counts(EMBEDDING_WORKER_JOB)).toEqual({ ok: 3, server_error: 1 });
   });
 });
