@@ -276,7 +276,13 @@ export type AnsweredRoots = { key: { appKeyId: string; appId: string } | null; r
 async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: ParkedHostKeyUse[]): Promise<ParkedHostKeyUse[]> {
   try {
     if (!answer.key) return [];
-    const open = startedRootFields().filter((r) => !answer.refused.has(r.key) && !held.some((u) => u.root === r.ordinal));
+    const roots = startedRootFields();
+    // A use a NESTED field parked (a signing field, `AgentTask.clonedFrom`) runs outside its root's async context, so it names no root
+    // (`root` is MAX_SAFE_INTEGER). With ONE root in the request that root is the one it belongs to, so it is covered; with several the
+    // use cannot be placed, and every root it might belong to stays uncovered: the row may then list `call` beside it (an extra
+    // action in the one row, never a missing use).
+    const unplaced = roots.length === 1 && held.some((u) => u.root === Number.MAX_SAFE_INTEGER);
+    const open = roots.filter((r) => !answer.refused.has(r.key) && !unplaced && !held.some((u) => u.root === r.ordinal));
     if (open.length === 0) return [];
     const hostId = await hostOfKeyForRecord(db, answer.key);
     if (!hostId) return [];
