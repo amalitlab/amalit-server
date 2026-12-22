@@ -151,21 +151,21 @@ describe('#4534: parseUrn reports a legacy scheme only for urn:', () => {
 // #7955 F4: the door's error classes answer `instanceof` for the library's errors (and the reverse), so a catch written for either catches both.
 describe('#4534: the door\'s error classes and the library\'s match each other under instanceof', () => {
   it('an error the library threw is an instance of the local class', () => {
-    const parse = new lib.UrnParseError('x');
+    const parse = new lib.UrnParseError('x', 'malformed-grammar');
     const notQualified = new lib.UrnNotQualifiedError('x', undefined, 'memory');
     expect(parse instanceof urn.UrnParseError).toBe(true);
     expect(notQualified instanceof urn.UrnNotQualifiedError).toBe(true);
   });
 
   it('an error the door raises is an instance of both', () => {
-    const parse = new urn.UrnParseError('x');
+    const parse = new urn.UrnParseError('x', 'malformed-grammar');
     const notQualified = new urn.UrnNotQualifiedError('x', undefined, 'memory');
     expect(parse instanceof urn.UrnParseError && parse instanceof lib.UrnParseError).toBe(true);
     expect(notQualified instanceof urn.UrnNotQualifiedError && notQualified instanceof lib.UrnNotQualifiedError).toBe(true);
   });
 
   it('the two classes are not confused with each other, nor with an ordinary error', () => {
-    expect(new lib.UrnParseError('x') instanceof urn.UrnNotQualifiedError).toBe(false);
+    expect(new lib.UrnParseError('x', 'malformed-grammar') instanceof urn.UrnNotQualifiedError).toBe(false);
     expect(new lib.UrnNotQualifiedError('x', undefined, 'memory') instanceof urn.UrnParseError).toBe(false);
     expect(new Error('x') instanceof urn.UrnParseError).toBe(false);
     expect(new Error('x') instanceof urn.UrnNotQualifiedError).toBe(false);
