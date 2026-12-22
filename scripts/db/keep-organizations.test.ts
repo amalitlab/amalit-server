@@ -508,7 +508,7 @@ describe('keep-organizations: the guards', () => {
   });
   // #7930 item 4: a row that goes is not rewritten first. A CHECK that refuses the rewrite of a row of the third organization shows it.
   it('does not rewrite a row of the third organization before it deletes it', async () => {
-    await sql(url, `INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label) VALUES ('pk-eve', 'eve', '\\x01', '\\x02', -7, '\\x03', 'rp', 'l'), ('pk-cara', 'cara', '\\x04', '\\x05', -7, '\\x06', 'rp', 'l');
+    await sql(url, `INSERT INTO passkey_credentials (id, owner_id, credential_id, public_key, algorithm, user_handle, enrollment_rp_id, label) VALUES ('pk-eve', 'eve', '\\x01', '\\x02', -7, decode(repeat('01', 32), 'hex'), 'rp', 'l'), ('pk-cara', 'cara', '\\x04', '\\x05', -7, decode(repeat('02', 32), 'hex'), 'rp', 'l');
       INSERT INTO ai_service_configs (id, name, organization_id, provider, model, api_key_encrypted) VALUES ('ai-gone', 'default', 'gone', 'x', 'y', 'cipher');
       INSERT INTO agent_schedules (id, organization_id, app_id, name, cron, timezone, entry_node_urn, enabled) VALUES ('sch-gone', 'gone', 'a-gone', 'S', '* * * * *', 'UTC', 'x', true);
       ALTER TABLE passkey_credentials ADD CONSTRAINT untouched CHECK (revoked_at IS NULL OR owner_id <> 'eve');
@@ -517,8 +517,7 @@ describe('keep-organizations: the guards', () => {
       ALTER TABLE agent_schedules ADD CONSTRAINT untouched CHECK (organization_id <> 'gone' OR enabled);
       ALTER TABLE app_runs ADD CONSTRAINT untouched CHECK (organization_id <> 'gone' OR status = 'PENDING')`);
     await cutDown();
-    expect(await column(`SELECT id AS v FROM passkey_credentials WHERE revoked_at IS NULL`)).toEqual([]);
-    expect(await column(`SELECT id AS v FROM passkey_credentials ORDER BY 1`)).toEqual(['pk-cara']);
+    expect(await column(`SELECT id AS v FROM passkey_credentials`)).toEqual([]); // no kept signature names either
     expect(await column(`SELECT status AS v FROM app_runs`)).toEqual(['CANCELLED']);
   });
   // #7930 item 5: the address is judged in the tool, not in its command alone.

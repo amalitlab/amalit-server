@@ -49,6 +49,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   chat_root_counters: 'need chat_root_node_id>nodes',
   chat_root_engine_states: 'need chat_root_node_id>nodes',
   chat_turns: 'need chat_root_node_id>nodes',
+  // Partly redundant: `required()` (engine.ts) already takes the row along with a NOT NULL reference. The rule says it again, in one place.
   chat_message_mention_keys: 'need channel_id>channels, node_id>nodes',
 
   // Memories
@@ -182,7 +183,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
-  // An open confirmation of a key mint, an account deletion or an owner grant: it must not complete on the copy.
+  // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the rows already
+  // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
   pending_email_sign_ins: 'none',
