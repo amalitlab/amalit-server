@@ -460,20 +460,28 @@ describe('#5839 the blind seat on #6449', () => {
   });
 
   // #6631: the persisted audit of the F3 case, and the sentence that explains it to a reader of the report contract.
-  it('F3b (#6631): the audit names the shared system memory under both Agents; only the first carries its counts', async () => {
-    const t = await tombstone();
-    const u = await tombstone();
-    await db.agent.update({ where: { id: u.id }, data: { systemMemoryId: t.systemMemoryId } });
-    const report = await purge([t.urn, u.urn], true);
-    const [audit] = await db.$queryRaw<Array<{ removed: any[] }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
-    expect(audit.removed.map((r: any) => r.agentId)).toEqual([t.id, u.id]);
-    expect(audit.removed.map((r: any) => r.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
-    expect(audit.removed.map((r: any) => r.systemMemoryUrn)).toEqual([t.systemMemoryUrn, t.systemMemoryUrn]);
-    const memoryCounts = audit.removed.map((r: any) => kinds(r.removed).SYSTEM_MEMORY ?? 0);
-    expect(memoryCounts).toEqual([1, 0]);
-    // The report's targets say the same: both name the memory, the second counts none of it.
-    expect(report.targets.map((x: any) => x.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
-  });
+  it.each([['in creation order', false], ['in reverse creation order', true]])(
+    'F3b (#6631): named %s, the audit names the shared system memory under both Agents; only the first NAMED carries its counts',
+    async (_label, reversed) => {
+      const t = await tombstone();
+      const u = await tombstone();
+      await db.agent.update({ where: { id: u.id }, data: { systemMemoryId: t.systemMemoryId } });
+      // "First named" is the order of the input, not the order of the ids: the reversed call names u first.
+      const [first, second] = reversed ? [u, t] : [t, u];
+      const refs = [first.urn, second.urn];
+      const dry = await purge(refs);
+      expect(dry.targets.map((x: any) => kinds(x.removes).SYSTEM_MEMORY ?? 0)).toEqual([1, 0]);
+      const report = await purge(refs, true);
+      const [audit] = await db.$queryRaw<Array<{ removed: any[] }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
+      expect(audit.removed.map((r: any) => r.agentId)).toEqual([first.id, second.id]);
+      expect(audit.removed.map((r: any) => r.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
+      expect(audit.removed.map((r: any) => r.systemMemoryUrn)).toEqual([t.systemMemoryUrn, t.systemMemoryUrn]);
+      expect(audit.removed.map((r: any) => kinds(r.removed).SYSTEM_MEMORY ?? 0)).toEqual([1, 0]);
+      // The report's targets say the same: both name the memory by id and URN, the second counts none of it.
+      expect(report.targets.map((x: any) => x.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
+      expect(report.targets.map((x: any) => x.systemMemoryUrn)).toEqual([t.systemMemoryUrn, t.systemMemoryUrn]);
+    },
+  );
 
   it('F3c (#6631): the contract of purgeDeletedAgents says a shared system memory is counted once, under the first named Agent', () => {
     const field = buildSchema(typeDefs).getMutationType()!.getFields().purgeDeletedAgents;
