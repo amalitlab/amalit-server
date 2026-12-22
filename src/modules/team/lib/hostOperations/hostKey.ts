@@ -175,8 +175,18 @@ export async function recordHostKeyUse(
 /** #7045: one count for every use row the request wrote in a transaction of a call (`hostKeyDoorRecorded`). */
 const countCommittedUses: CommittedUseCounter = (db, ids) => db.hostKeyUse.count({ where: { id: { in: ids } } });
 
-/** #7045: the same one question for the uses a holding request holds, which have no row yet: by their transactions. */
-const countCommittedXids: CommittedUseCounter = async (db, xids) => (await standingXids(db, xids)).size;
+/**
+ * #7045: the same one question for the uses a holding request holds, which have no row yet: by their transactions. STRICT
+ * (#7479, BLIND F1): the door decides from this whether to write a row of its own, so only a transaction the database says
+ * COMMITTED counts as recorded; an unplaceable or still-open one does not. The lenient {@link standingXids} is the
+ * settlement's alone, where a use too many is better than a use lost.
+ */
+const countCommittedXids: CommittedUseCounter = async (db, xids) => {
+  if (xids.length === 0) return 0;
+  const rows = await db.$queryRaw<Array<{ xid: string }>>`
+    SELECT x AS xid FROM unnest(${xids}::text[]) AS x WHERE pg_xact_status(x::xid8) = 'committed'`;
+  return rows.length;
+};
 
 /**
  * #1881 (cor:agt:070:07, Holger #10849) — the host a key is recorded under when its use is not a live host's write: its
@@ -254,7 +264,8 @@ export async function recordHostKeyUseApart(
  * The transactions among `xids` whose use STANDS (#7479 item 4): every one the database does not say ABORTED, read from the
  * outer client after they ended. `pg_xact_status` answers 'committed', 'aborted' or 'in progress', and NULL for an id too old
  * to place; only 'aborted' drops a use, so NULL keeps it, as a check that could not be read at all keeps every use
- * ({@link settleRequestHostKeyUses}): the record prefers a use too many to a use lost. The status is the TOP-LEVEL
+ * ({@link settleRequestHostKeyUses}): the record prefers a use too many to a use lost. A transaction still 'in progress' (a
+ * sibling root still running past the bound) keeps its use too; if it rolls back later, the row holds one use too many. The status is the TOP-LEVEL
  * transaction's: a use held inside a savepoint that was rolled back, in a transaction that committed, counts (it has no row
  * to roll back; a pin in `resolvers.hostKeyUseFollowups7479.test.ts` says so).
  */
@@ -318,7 +329,8 @@ export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> 
       // #7479 item 5: one use the table refuses must not take the others with it. The request's one row is refused as a whole,
       // so each use is written as a row of its own (the same shape a one-action request leaves), and the one that cannot be
       // stored alone is logged and left out. A request then leaves several rows only when its one row could not be written.
-      if (uses.length > 1) for (const u of uses) await recordOneUse(db, u);
+      // Only a refusal by the table's own CHECKs (a use the row cannot hold): a dropped connection may have committed the row, and a retry would duplicate it.
+      if (uses.length > 1 && String((err as { message?: unknown })?.message ?? err).includes('chk_host_key_uses')) for (const u of uses) await recordOneUse(db, u);
     }
   }
 }

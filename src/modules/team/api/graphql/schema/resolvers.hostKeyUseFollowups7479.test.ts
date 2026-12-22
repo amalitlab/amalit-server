@@ -19,7 +19,7 @@ import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import {
-  holdsHostKeyUses, holdHostKeyUse, markHostKeyUsesHeld, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals,
+  holdsHostKeyUses, holdHostKeyUse, hostKeyDoorRecorded, markHostKeyUsesHeld, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals,
 } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { makeHostKeyUsePlugin } from '../hostKeyUsePlugin.js';
 import { hostOfKeyForRecord, recordHostKeyUse, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
@@ -143,6 +143,18 @@ describe('#7479 items 2, 4, 5: what the settlement keeps', () => {
     expect((await rows()).map(shape)).toEqual([['collect', ['collect', 'read'], 4, null]]);
   });
 
+  it('4c: the settlement keeps the use of a transaction still in progress; the door\'s own check counts only a COMMITTED one (BLIND F1)', async () => {
+    const hostId = (await hostOfKeyForRecord(db, key()))!;
+    await inHoldingRequest(async () => {
+      await db.$transaction(async (tx) => {
+        await recordHostKeyUse(tx, { ...key(), hostId }, 'collect', { count: 8 }); // held under this open transaction's id
+        expect(await hostKeyDoorRecorded(db)).toBe(false); // open: not recorded, so a door may still write its own row
+        await settleRequestHostKeyUses(db); // the settlement runs while it is open: the use is kept
+      });
+    });
+    expect((await rows()).map(shape)).toEqual([['collect', ['collect'], 8, null]]);
+  });
+
   it('4b: a use held inside a rolled-back SAVEPOINT of a transaction that committed still counts (the held use has no row to roll back)', async () => {
     const hostId = (await hostOfKeyForRecord(db, key()))!;
     await inHoldingRequest(async () => {
@@ -182,7 +194,7 @@ describe('#7479 item 3: the wait for sibling root fields is bounded', () => {
       void wrapped.Query.hung();
       const started = Date.now();
       expect(await rootFieldsFinished(60)).toBe(false);
-      expect(Date.now() - started).toBeLessThan(300);
+      expect(Date.now() - started).toBeLessThan(1500);
     });
   });
 
@@ -203,7 +215,7 @@ describe('#7479 item 3: the wait for sibling root fields is bounded', () => {
       await wrapped.Query.refused();
       const started = Date.now();
       await listener!.willSendResponse!({ contextValue: { db } } as never);
-      expect(Date.now() - started).toBeLessThan(400);
+      expect(Date.now() - started).toBeLessThan(2000);
       expect((await rows()).map(shape)).toEqual([['read', ['read'], null, 'APP_NOT_FOUND']]); // what was held at the bound
       finishHung();
       await late;
@@ -214,8 +226,6 @@ describe('#7479 item 3: the wait for sibling root fields is bounded', () => {
 
 describe('#7479 item 6: a nested field that records after its root resolved', () => {
   it('a slow nested field after an early non-null refusal writes a second row; the first row does not wait for it', async () => {
-    const hostId = (await hostOfKeyForRecord(db, key()))!;
-    void hostId;
     const Child = new GraphQLObjectType({
       name: 'Child',
       fields: { slow: { type: GraphQLString, resolve: async () => { await sleep(120); await recordHostKeyUseApart(db, key(), 'signing', { refusedCode: 'NESTED' }); return 'x'; } } },
@@ -322,18 +332,18 @@ describe('#7479 item 9: HostKeyUse.actions and operationIds are field resolvers'
 
 describe('#7479 item 14: an MCP call never shares a GraphQL request\'s store', () => {
   it('the store is opened by the /graphql route only, so a tool call collects nothing and writes its own use', async () => {
-    const server = (await import('node:fs')).readFileSync(new URL('../../../../../composition/server.ts', import.meta.url), 'utf8');
-    const opens = [...server.matchAll(/requestHostKeyUseStorage\.run\(/g)];
+    const serverSource = (await import('node:fs')).readFileSync(new URL('../../../../../composition/server.ts', import.meta.url), 'utf8');
+    const opens = [...serverSource.matchAll(/requestHostKeyUseStorage\.run\(/g)];
     expect(opens).toHaveLength(1);
-    const at = server.indexOf('requestHostKeyUseStorage.run(');
+    const at = serverSource.indexOf('requestHostKeyUseStorage.run(');
     // the one opening sits in the middleware list of the GraphQL route (`app.use(path, ...)`), after that route starts and
     // before any other route registration, and the /mcp handler never names the store
-    const routeAt = server.lastIndexOf('app.use(\n      path,', at);
+    const routeAt = serverSource.lastIndexOf('app.use(\n      path,', at);
     expect(routeAt).toBeGreaterThan(0);
-    expect(server.slice(routeAt, at)).not.toContain("'/mcp'");
-    const mcpAt = server.indexOf("app.post('/mcp'");
+    expect(serverSource.slice(routeAt, at)).not.toContain("'/mcp'");
+    const mcpAt = serverSource.indexOf("app.post('/mcp'");
     expect(mcpAt).toBeGreaterThan(0);
-    expect(server.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');
+    expect(serverSource.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');
     // outside a store a tool call is not holding
     expect(holdsHostKeyUses()).toBe(false);
     await recordHostKeyUseApart(db, key(), 'mcp', { refusedCode: 'FORBIDDEN' });

@@ -5,6 +5,9 @@ import { signingFieldUsePlugin } from '../../../core/api/graphql/signingFieldUse
 import { markHostKeyUsesHeld, rootFieldsFinished } from '../../../../shared/lib/requestHostKeyUse.js';
 import { settleRequestHostKeyUses } from '../../lib/hostOperations/hostKey.js';
 
+/** How long the request's row waits for root fields still running when the answer is ready (#7479 item 3). */
+export const ROOT_FIELDS_WAIT_MS = 5000;
+
 /**
  * #6234 (cor:agt:070:07; QEG-QEJ, all A): one GraphQL request leaves ONE host-key use row, however many root fields it
  * selects, mutations included. From the start of the request the use writers hold their uses ({@link markHostKeyUsesHeld});
@@ -23,9 +26,6 @@ import { settleRequestHostKeyUses } from '../../lib/hostOperations/hostKey.js';
  * one store per request, so enabling batching would give the first operation every use. Only the GraphQL route opens the
  * store (#7479 item 14): an MCP tool call runs outside it, holds nothing, and its recorders write (and mark `mcpCallCover`).
  */
-/** How long the request's row waits for root fields still running when the answer is ready (#7479 item 3). */
-export const ROOT_FIELDS_WAIT_MS = 5000;
-
 export function makeHostKeyUsePlugin(rootWaitMs: number): ApolloServerPlugin<Context> {
   return {
     async requestDidStart(requestContext) {
@@ -49,4 +49,5 @@ export function makeHostKeyUsePlugin(rootWaitMs: number): ApolloServerPlugin<Con
   };
 }
 
+/** The plugin the server runs: the wait bounded by {@link ROOT_FIELDS_WAIT_MS}. */
 export const hostKeyUsePlugin = makeHostKeyUsePlugin(ROOT_FIELDS_WAIT_MS);
