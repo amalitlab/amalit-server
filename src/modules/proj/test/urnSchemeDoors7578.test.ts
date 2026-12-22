@@ -5,6 +5,7 @@
  * change touches.
  */
 import { describe, expect, it } from 'vitest';
+import { EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE } from '../../core/mcp/eventCodeRef.js';
 import { parseIncludeTags } from '../../core/lib/includes/parseIncludeTags.js';
 import { InvalidParentRelError, validateParentRel } from '../../core/lib/parentRel.js';
 import { bodyNodeUrns } from '../../platform/lib/roleTaskLint.js';
@@ -40,5 +41,28 @@ describe('#7578 the lenient door: parentRel takes the legacy `urn:` as it takes 
 
   it('an empty value after either prefix is refused as such', () => {
     for (const prefix of [urnPrefix('memory'), 'urn:memory:']) expect(() => validateParentRel(prefix)).toThrow(InvalidParentRelError);
+  });
+});
+
+describe('#7578 the event code and retired action patterns keep what the hand-written ones matched', () => {
+  // The patterns as they were written before they came from the builder: both schemes, case-sensitive, no flags.
+  const oldEventCode = /^(?:hrn|urn):eventcode:/;
+  const oldAction = /^(?:hrn|urn):action:/;
+  const refs = [
+    'hrn:eventcode:acme.com:agent:CODE', 'urn:eventcode:acme.com:agent:CODE', 'hrn:eventcode:', 'hrn:eventcode', 'hrn:eventcode:a',
+    'HRN:eventcode:a', 'hrn:EVENTCODE:a', ' hrn:eventcode:a', 'xhrn:eventcode:a',
+    'hrn:action:acme.com:agent:CODE', 'urn:action:acme.com:agent:CODE', 'hrn:action:', 'hrn:action', 'hrn:actions:a', 'hrn:node:a:b:c', 'a:b', '',
+  ];
+
+  it('matches the same refs as the old patterns, with and without a type segment', () => {
+    expect(refs.map((r) => EVENT_CODE_REF_RE.test(r))).toEqual(refs.map((r) => oldEventCode.test(r)));
+    expect(refs.map((r) => RETIRED_ACTION_REF_RE.test(r))).toEqual(refs.map((r) => oldAction.test(r)));
+  });
+
+  it('is case-sensitive and holds no state across calls', () => {
+    expect(EVENT_CODE_REF_RE.flags).toBe('');
+    expect(RETIRED_ACTION_REF_RE.flags).toBe('');
+    expect([EVENT_CODE_REF_RE.test('hrn:eventcode:a'), EVENT_CODE_REF_RE.test('hrn:eventcode:a'), EVENT_CODE_REF_RE.test('HRN:eventcode:a')]).toEqual([true, true, false]);
+    expect([RETIRED_ACTION_REF_RE.test('urn:action:a'), RETIRED_ACTION_REF_RE.test('hrn:eventcode:a')]).toEqual([true, false]);
   });
 });
