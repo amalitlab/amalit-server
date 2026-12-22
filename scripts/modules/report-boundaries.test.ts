@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { countTree, tiesOf } from './check-boundaries.mjs';
 import { ALLOWED, FOLDERS, HELPER_DIR_RE, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
@@ -605,13 +605,67 @@ describe('#6867 module boundary report: tests that import the composition', () =
     expect(mine).toEqual(theirs);
   });
 
-  // The comment forms are read in linear time: an import list of line comments with no `from`, or an unclosed block comment, ends at once.
-  it('reads a long run of comments in time linear in its length', () => {
+  // The comment patterns are read in time linear in the text. The texts run in a child process that is killed at its time limit, so a pattern that
+  // backtracks fails this test by its exit status and does not hang the worker; the child times each text itself, and the bound (a second for
+  // texts that take milliseconds) is a hundred times what a linear scan needs, so only a change in kind fails it (#7849).
+  const timeTexts = (texts: Record<string, string>): { status: number | null; ms: Record<string, number> } => {
+    const program = `import { importsOf } from ${JSON.stringify(pathToFileURL(SCRIPT).href)};
+      const texts = JSON.parse(await new Promise((done) => { let d = ''; process.stdin.on('data', (c) => { d += c; }); process.stdin.on('end', () => done(d)); })); const ms = {};
+      for (const [name, text] of Object.entries(texts)) { const t = performance.now(); importsOf(text); ms[name] = performance.now() - t; }
+      console.log(JSON.stringify(ms));`;
+    const run = spawnSync('node', ['--input-type=module', '-e', program], { input: JSON.stringify(texts), encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
+    return { status: run.status, ms: run.status === 0 ? JSON.parse(run.stdout) : {} };
+  };
+  it('reads long runs of comments in every place a comment may sit in time linear in their length', () => {
+    const run = timeTexts({
+      'line comments in an import list, no from': `import {\n${'a, // c\n'.repeat(6000)}}\n`,
+      'unclosed block comments in an import list': `import {\n${'/* a '.repeat(8000)}\n} nofrom`,
+      'unclosed block comments before an import call': `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`,
+      'slashes in an import list': `import { ${'//'.repeat(8000)}\n} from './x.js'`,
+      'doc comments between enum members (the statement pattern)': `export enum E {\n${'  /** d */\n  M,\n'.repeat(5000)}  Z = 'z',\n}\n`,
+      'adjacent doc comments before an import call (the trivia pattern)': `${'/** d */\n'.repeat(6000)}foo(import('./a.js'));\n`,
+      'comments after the keyword, around from and before a bare string': `import${' /* c */'.repeat(4000)} a from${' /* c */'.repeat(4000)} './x.js';\nimport${' // c\n'.repeat(4000)} './y.js';\n`,
+    });
+    expect(run.status, 'the child was killed or failed').toBe(0);
+    for (const [name, ms] of Object.entries(run.ms)) expect(ms, name).toBeLessThan(1000);
+    expect(Object.keys(run.ms)).toHaveLength(7);
+  }, SPAWNING_CASE_TIMEOUT_MS);
+
+  it('scans every source file of this repository in time linear in its size', () => {
+    const all: string[] = [];
+    walk(REPO_ROOT, 'src', all);
+    const files = all.filter((f) => f.endsWith('.ts') && !f.endsWith('.d.ts'));
+    expect(files.length).toBeGreaterThan(3000);
+    const texts = files.map((f) => readFileSync(join(REPO_ROOT, f), 'utf8'));
     const started = performance.now();
-    for (const text of [`import {\n${'a, // c\n'.repeat(4000)}}\n`, `import {\n${'/* a '.repeat(8000)}\n} nofrom`, `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`, `import { ${'//'.repeat(8000)}\n} from './x.js'`,
-      // closed block comments, in an import-less list (STATEMENT_RE) and before an import call (TRAILING_TRIVIA_RE): the lazy block pattern backtracks on these
-      `export enum E {\n${'  /** d */\n  M,\n'.repeat(30)}  Z = 'z',\n}\n`, `${'/** d */\n'.repeat(30)}foo(import('./a.js'));\n`]) importsOf(text);
+    for (const text of texts) importsOf(text);
+    // about 0.2 s here; a pattern that backtracks on ordinary comments took 3 s (#7832, Billie) and worse on the next comment
     expect(performance.now() - started).toBeLessThan(2000);
+  }, 60_000);
+
+  // #7849: a comment where the parser reads trivia, in a statement. Each text is read by the scanner and by the check's parser, and both give the one import.
+  it.each([
+    ['between from and the string', "import a from /* c */ './x.js';"],
+    ['after from, as a line comment', "import { a } from // c\n  './x.js';"],
+    ['before the string of a bare import', "import /* c */ './x.js';"],
+    ['after export', "export /* c */ * from './x.js';"],
+    ['around the list and from', "import /* c */ a /* d */ from /* e */ './x.js';"],
+    ['between type and the list', "import type /* c */ { A } from './x.js';"],
+    ['in an export list', "export {\n  a, // c\n} from './x.js';"],
+    ['quoted after the statement', "import a from './x.js'; // from './no.js'"],
+  ])('the scanner reads a comment %s as the check\'s parser does', (_name, text) => {
+    const mine = (importsOf(text) as Array<{ spec: string }>).map((i) => i.spec);
+    expect((tiesOf(text, 'x.test.ts') as { imports: string[] }).imports).toEqual(['./x.js']);
+    expect(mine).toEqual(['./x.js']);
+  });
+
+  // #7849: how far back a mock's opening is looked for is a limit (README, MOCK_LOOKBACK): a comment under it is read through, one over it is not.
+  it('reads a comment between vi.mock( and import( up to 2000 characters, and counts the mock as an import beyond that, as the README says', () => {
+    const mocked = (n: number) => `vi.mock(/*${'x'.repeat(n)}*/ import('./a.js'));`;
+    expect(importsOf(mocked(1900))).toEqual([]);
+    expect((tiesOf(mocked(1900), 'x.test.ts') as { mocks: string[] }).mocks).toEqual(['./a.js']);
+    expect(importsOf(mocked(2100))).toEqual([{ spec: './a.js', typeOnly: false }]);
+    expect((tiesOf(mocked(2100), 'x.test.ts') as { mocks: string[] }).mocks).toEqual(['./a.js']);
   });
 
   // #7547 item 2: an import list with a comment in it is read by the scanner as by the parser (it was an undercount: the statement was missed).

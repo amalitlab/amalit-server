@@ -7,7 +7,7 @@
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { mcpReadsTask } from './taskReadGate.js';
 
@@ -28,6 +28,13 @@ export const mcpScopeCtx = (auth: AuthContext): Context => ({
 /** #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate. */
 export const mcpRecoveryCtx = (auth: AuthContext): Context => ({ ...mcpScopeCtx(auth), appKeyId: auth.appKeyId ?? undefined,
   impersonation: auth.impersonation ?? undefined });
+
+/**
+ * #3659: Node.validationTasks reads as the recorder does, so it needs what the recorder's context
+ * carries and scopeCtx() does not: an impersonator would otherwise read as a writer.
+ */
+export const mcpValidationReadCtx = (auth: AuthContext): Context => ({ ...mcpScopeCtx(auth), appKeyId: auth.appKeyId ?? undefined,
+  ...mcpRequestSessionContext(auth), impersonation: auth.impersonation ?? undefined });
 
 /** The GraphQL context for a delegated door call (the governed doors, `retireSpec`). */
 export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanReplay']): Context => ({
