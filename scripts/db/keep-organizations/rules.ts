@@ -6,7 +6,8 @@
  *
  * - `all`            keep every row
  * - `none`           delete every row
- * - `need a, b?`     keep a row when the target of every listed foreign key is kept. `b?` may also be NULL. Written as `need({ a: 'set', 'b?': 'set' })`.
+ * - `need a, b?` keep a row when the target of every listed foreign key is kept. `b?` may also be NULL. Written as
+ * `need({ a: 'set', 'b?': 'set' })`.
  *                    `column>set` names the keep set when the column has no foreign key.
  * - `sql <where>`    keep the rows matching the condition over alias `t`. `{set}` is the id list of a keep set.
  *
@@ -16,18 +17,41 @@
  */
 export type Rule = 'all' | 'none' | `need ${string}` | `sql ${string}`;
 
-/** The keep sets a `need` rule may name: tables and `full_users`, `credential_apps`. A misnamed set is a compile error; the column names are still only checked when the tool runs (#7931). */
+/** The keep sets a `need` rule may name: tables and `full_users`, `credential_apps`. A misnamed set is a compile error;
+ * the column names are still only checked when the tool runs (#7931). */
 export type KeepSetName =
-  | 'agent_tasks' | 'agent_team_events' | 'agents' | 'app_keys' | 'app_runs' | 'apps' | 'assets' | 'channels' | 'credential_apps' | 'full_users'
-  | 'grant_signing_requests' | 'grant_signing_selections' | 'grants' | 'host_registrations' | 'memories' | 'memory_config_templates' | 'memory_configs'
-  | 'nodes' | 'organizations' | 'scopes' | 'sessions' | 'tickers' | 'usage_events' | 'workers';
+  | 'agent_tasks'
+  | 'agent_team_events'
+  | 'agents'
+  | 'app_keys'
+  | 'app_runs'
+  | 'apps'
+  | 'assets'
+  | 'channels'
+  | 'credential_apps'
+  | 'full_users'
+  | 'grant_signing_requests'
+  | 'grant_signing_selections'
+  | 'grants'
+  | 'host_registrations'
+  | 'memories'
+  | 'memory_config_templates'
+  | 'memory_configs'
+  | 'nodes'
+  | 'organizations'
+  | 'scopes'
+  | 'sessions'
+  | 'tickers'
+  | 'usage_events'
+  | 'workers';
 
 /** A `sql` rule written in pieces that are joined as they are, so a long condition can be broken at its clauses. */
 export function sql(...pieces: string[]): Rule {
   return `sql ${pieces.join('')}`;
 }
 
-/** `need({ app_id: 'apps', 'worker_id?': 'workers' })` is the rule `need app_id>apps, worker_id?>workers`; a key ending in `?` may also be NULL. */
+/** `need({ app_id: 'apps', 'worker_id?': 'workers' })` is the rule `need app_id>apps, worker_id?>workers`; a key ending
+ * in `?` may also be NULL. */
 export function need(columns: Readonly<Record<string, KeepSetName>>): Rule {
   const parts = Object.entries(columns).map(([column, set]) => `${column}>${set}`);
   if (!parts.length) throw new Error('need() names no column');
@@ -67,7 +91,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   chat_root_counters: need({ chat_root_node_id: 'nodes' }),
   chat_root_engine_states: need({ chat_root_node_id: 'nodes' }),
   chat_turns: need({ chat_root_node_id: 'nodes' }),
-  // Partly redundant: `required()` (engine.ts) already takes the row along with a NOT NULL reference. The rule says it again, in one place.
+  // Partly redundant: `required()` (engine.ts) already takes the row along with a NOT NULL reference. The rule says it
+  // again, in one place.
   chat_message_mention_keys: need({ channel_id: 'channels', node_id: 'nodes' }),
 
   // Memories
@@ -80,7 +105,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
   memory_node_pending: MEMORY,
   memory_configs: MEMORY,
   node_role_rules: need({ config_id: 'memory_configs' }),
-  memory_config_templates: need({ 'organization_id?': 'organizations', 'owner_user_id?': 'full_users', 'app_id?': 'apps' }),
+  memory_config_templates: need({
+    'organization_id?': 'organizations',
+    'owner_user_id?': 'full_users',
+    'app_id?': 'apps',
+  }),
   memory_config_template_rules: need({ template_id: 'memory_config_templates' }),
   memory_config_default_skips: MEMORY,
   app_memory_links: need({ app_id: 'apps', memory_id: 'memories' }),
@@ -88,15 +117,28 @@ export const RULES: Readonly<Record<string, Rule>> = {
   scopes: need({ 'organization_id?': 'organizations', 'agent_id?': 'agents', 'app_id?': 'apps' }),
   scope_memories: need({ scope_id: 'scopes', memory_id: 'memories' }),
   channels: need({ memory_id: 'memories', chat_root_node_id: 'nodes' }),
-  register_entries:
-    need({ channel_id: 'channels', 'organization_id?': 'organizations', 'app_id?': 'apps', 'attendee_worker_id?': 'workers', 'attendee_agent_id?': 'agents' }),
-  channel_read_states: need({ channel_id: 'channels', 'worker_id?': 'workers', 'agent_id?': 'agents', 'app_id?': 'apps' }),
+  register_entries: need({
+    channel_id: 'channels',
+    'organization_id?': 'organizations',
+    'app_id?': 'apps',
+    'attendee_worker_id?': 'workers',
+    'attendee_agent_id?': 'agents',
+  }),
+  channel_read_states: need({
+    channel_id: 'channels',
+    'worker_id?': 'workers',
+    'agent_id?': 'agents',
+    'app_id?': 'apps',
+  }),
 
   // Organizations and people
   org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
   app_members: need({ app_id: 'apps', user_id: 'full_users' }),
   principals:
-    "sql t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))",
+    sql(
+      "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
+      'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
+    ),
   dashboard_widgets: PERSON,
   dashboard_widget_presets: PERSON,
   principal_grants: need({ principal_id: 'full_users', organization_id: 'organizations' }),
@@ -104,16 +146,19 @@ export const RULES: Readonly<Record<string, Rule>> = {
   credit_ledger_entries: need({ 'organization_id?': 'organizations', 'owner_user_id?': 'full_users' }),
   // The proof an existing signature names. Every passkey that stays is revoked by the engine, a full person's too:
   // it is bound to the source server's address.
-  passkey_credentials:
-    sql(
-      't.id IN (SELECT passkey_credential_id FROM node_signatures WHERE id IN ({node_signatures}) ',
-      'UNION SELECT passkey_credential_id FROM grant_signatures WHERE id IN ({grant_signatures}) ',
-      'UNION SELECT passkey_credential_id FROM grant_selection_signatures WHERE id IN ({grant_selection_signatures}))',
-    ),
+  passkey_credentials: sql(
+    't.id IN (SELECT passkey_credential_id FROM node_signatures WHERE id IN ({node_signatures}) ',
+    'UNION SELECT passkey_credential_id FROM grant_signatures WHERE id IN ({grant_signatures}) ',
+    'UNION SELECT passkey_credential_id FROM grant_selection_signatures WHERE id IN ({grant_selection_signatures}))',
+  ),
 
   // Agents, installs, workers
   agent_org_grants: need({ org_id: 'organizations', agent_id: 'agents' }),
-  agent_imports: need({ parent_agent_id: 'agents', imported_agent_id: 'agents', agent_org_grant_org_id: 'organizations' }),
+  agent_imports: need({
+    parent_agent_id: 'agents',
+    imported_agent_id: 'agents',
+    agent_org_grant_org_id: 'organizations',
+  }),
   agent_subscriptions: need({ user_id: 'full_users', agent_id: 'agents' }),
   agent_ticker_templates: AGENT,
   agent_ticker_subscriptions: AGENT,
@@ -132,7 +177,11 @@ export const RULES: Readonly<Record<string, Rule>> = {
   app_runs: need({ app_id: 'apps', agent_id: 'agents', 'organization_id?': 'organizations' }),
   manual_automation_pins: need({ run_id: 'app_runs' }),
   usage_events:
-    'sql t.organization_id IN ({organizations}) OR t.app_id IN ({apps}) OR (t.organization_id IS NULL AND t.app_id IS NULL AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
+    sql(
+      't.organization_id IN ({organizations}) OR t.app_id IN ({apps}) ',
+      'OR (t.organization_id IS NULL AND t.app_id IS NULL ',
+      'AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
+    ),
   usage_cost_corrections: need({ usage_event_id: 'usage_events' }),
   usage_node_read_days: MEMORY,
   usage_activity_rollup_state: 'all',
@@ -174,7 +223,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   grant_events: APP,
   app_pii_access_lists: APP,
   app_security_reviewers: need({ app_id: 'apps', user_id: 'full_users' }),
-  // Both outlive their App, whose row may be gone already: then the recorded owner decides. An App the wipe removes takes
+  // Both outlive their App, whose row may be gone already: then the recorded owner decides. An App the wipe removes
+  // takes
   // them along (`app_id` is required).
   pii_access_records: 'sql t.app_id IN ({apps}) OR t.app_id IN ({pii_access_app_owners})',
   pii_access_app_owners: 'sql t.organization_id IN ({organizations}) OR t.owner_user_id IN ({full_users})',
@@ -187,19 +237,18 @@ export const RULES: Readonly<Record<string, Rule>> = {
   installed_modules: 'all',
   ai_service_configs: need({ 'organization_id?': 'organizations', 'app_id?': 'apps', 'agent_id?': 'agents' }),
   rate_limit_policies: 'all',
-  urn_aliases:
-    sql(
-      "CASE t.entity_type::text WHEN 'ORGANIZATION' THEN t.entity_id IN ({organizations}) ",
-      "WHEN 'MEMORY' THEN t.entity_id IN ({memories}) WHEN 'AGENT' THEN t.entity_id IN ({agents}) ",
-      "WHEN 'APP' THEN t.entity_id IN ({apps}) WHEN 'NODE' THEN t.entity_id IN ({nodes}) ",
-      "WHEN 'EDGE' THEN t.entity_id IN ({edges}) ELSE false END",
-    ),
-  usage_activity_cells:
-    sql(
-      't.scope_id IN (SELECT id FROM organizations WHERE id IN ({organizations}) ',
-      'UNION ALL SELECT id FROM apps WHERE id IN ({apps}) UNION ALL SELECT id FROM agents WHERE id IN ({agents}) ',
-      'UNION ALL SELECT id FROM memories WHERE id IN ({memories}) UNION ALL SELECT id FROM users WHERE id IN ({full_users}))',
-    ),
+  urn_aliases: sql(
+    "CASE t.entity_type::text WHEN 'ORGANIZATION' THEN t.entity_id IN ({organizations}) ",
+    "WHEN 'MEMORY' THEN t.entity_id IN ({memories}) WHEN 'AGENT' THEN t.entity_id IN ({agents}) ",
+    "WHEN 'APP' THEN t.entity_id IN ({apps}) WHEN 'NODE' THEN t.entity_id IN ({nodes}) ",
+    "WHEN 'EDGE' THEN t.entity_id IN ({edges}) ELSE false END",
+  ),
+  usage_activity_cells: sql(
+    't.scope_id IN (SELECT id FROM organizations WHERE id IN ({organizations}) ',
+    'UNION ALL SELECT id FROM apps WHERE id IN ({apps}) UNION ALL SELECT id FROM agents WHERE id IN ({agents}) ',
+    'UNION ALL SELECT id FROM memories WHERE id IN ({memories}) ',
+    'UNION ALL SELECT id FROM users WHERE id IN ({full_users}))',
+  ),
 
   // Credentials, sign-ins, secrets and connections: gone before the copy is ever started. The one exception is the
   // App keys and host registration of the Apps the operator names (`credential_apps`, empty by
@@ -211,13 +260,14 @@ export const RULES: Readonly<Record<string, Rule>> = {
   app_key_wake_reads: 'none',
   // A credential ends when the user key or sign-in it was issued from is gone, and those all go: workers bind again.
   worker_session_credentials: 'none',
-  // When this server first accepted those credentials (#1880 S3). With none of them left, the copy records its own first
-  // switch-on, which then has nothing older to end.
+  // When this server first accepted those credentials (#1880 S3). With none of them left, the copy records its
+  // own first switch-on, which then has nothing older to end.
   worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
-  // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the rows already
+  // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the
+  // rows already
   // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
