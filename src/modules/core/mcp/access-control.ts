@@ -878,9 +878,9 @@ export async function filterReadableMemoryIds(
   // #6715 fix forward: a platform admin's batch needs the access map only for an Agent's instructions the caller does not
   // manage. `managed(userId)` is inside every map built for a caller with a user (getOrgReadableMemoryIds carries it), so a
   // managed row is admitted here exactly as the map would admit it; the map, when needed, is the call's one map.
-  const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin(auth) && definitionIds!.size > 0
+  const managedDefinitionIds = !sessionBoundKey && !opts.access && isPlatformAdmin(auth) && definitionIds !== undefined && definitionIds.size > 0
     ? new Set(auth.userId
-      ? await memoryAccessRules().definitionManagers.managed({ db, userId: auth.userId, onlyMemoryId: [...definitionIds!] })
+      ? await memoryAccessRules().definitionManagers.managed({ db, userId: auth.userId, onlyMemoryId: [...definitionIds] })
       : [])
     : undefined;
   const access = sessionBoundKey
