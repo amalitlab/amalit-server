@@ -1,6 +1,6 @@
 /**
  * amalit-server#6898, pull request 3: core's own schema, as /core/v1/graphql serves it (decision D-2026-12-05-006, an
- * endpoint per module; QTT = A, Holger 2026-12-21: core's address also has the types of the modules below it, with their
+ * endpoint per module; types of the modules below, never their roots: core's address also has the types of the modules below it, with their
  * field resolvers and gates, and none of their queries or mutations).
  *
  * What must hold for core's endpoint to be safe beside /graphql (the issue's acceptance, Xenophon's CHECKED):
@@ -20,6 +20,7 @@ import { moduleManifests, modules } from '../../../modules.js';
 import { moduleGraphqlPath, moduleGraphqlPaths, type ModuleGraphql, type ModuleManifest } from '../../../../shared/lib/moduleManifest.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
+import { coreResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.js';
 import { coreTypeResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.types.js';
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { deploymentSchema, moduleEndpoints } from './deploymentSchema.js';
@@ -65,7 +66,7 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
 }
 
 /**
- * auth's types that core's part reaches, and so its endpoint serves (QTT = A): the three it names (Organization, Role,
+ * auth's types that core's part reaches, and so its endpoint serves (the types of the modules below): the three it names (Organization, Role,
  * User) and the four those name in turn, without which their fields would not stand (Organization.members is
  * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
  */
@@ -183,8 +184,10 @@ describe('one resolver for a field, at both endpoints', () => {
         if (mine[type.name]?.[field]) withResolver += 1;
       }
     }
-    // 42 queries, 78 mutations, core's type fields (Node's 33 among them) and auth's: a count that fell would mean the loop read nothing.
-    expect(withResolver).toBeGreaterThan(42 + 78 + 150);
+    // Every resolver core's own map holds (its queries, its mutations, the fields of its types) is served here, with auth's on
+    // top: a count below core's own would mean the loop read nothing (#7871: counted from the map, not written down).
+    const coreCount = Object.values(coreResolvers as unknown as ResolverMap).reduce((sum, fields) => sum + Object.keys(fields ?? {}).length, 0);
+    expect(withResolver).toBeGreaterThanOrEqual(coreCount);
   });
 
   it("every Node field core serves is the guarded function /graphql serves (core's map, wrapped)", () => {
@@ -245,5 +248,26 @@ describe("the deployment switches prune core's endpoint as they prune /graphql",
     const signingOn = signing === 'true';
     expect(buildSchema(part.typeDefs).getType('SigningRequest') !== undefined).toBe(signingOn);
     expect(buildSchema(all.typeDefs).getType('SigningRequest') !== undefined).toBe(signingOn);
+  });
+});
+
+describe('one list of core\'s resolvers in the composition (#7871)', () => {
+  const core = coreResolvers as unknown as ResolverMap;
+
+  it("holds every field core's own map holds, as the same function, under the same type", () => {
+    for (const [type, fields] of Object.entries(core)) {
+      for (const [field, fn] of Object.entries(fields ?? {})) {
+        expect(full[type]?.[field], `${type}.${field}`).toBe(fn);
+      }
+    }
+  });
+
+  it("has a resolver in the composed map for every query and mutation core's schema declares, none of them hidden by a field of the same name", () => {
+    for (const root of ['Query', 'Mutation'] as const) {
+      for (const field of Object.keys((own().getType(root) as { getFields(): object }).getFields())) {
+        expect(typeof full[root]?.[field], `${root}.${field}`).toBe('function');
+        expect(full[root]![field], `${root}.${field}`).toBe(core[root]![field]);
+      }
+    }
   });
 });

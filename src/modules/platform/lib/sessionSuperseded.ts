@@ -28,14 +28,14 @@ export async function readableSupersedingSessionId(
  */
 export async function supersededRefusalOf(
   ctx: Context, sessionId: string,
-  owns?: (row: { appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
+  owns?: (row: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
 ): Promise<GraphQLError | null> {
   // #3818 review P2: classify an execution binding only for its accepted principal shapes, never a credential failure.
   if (!(ctx.appId && !ctx.userId) && !(ctx.userId && !ctx.impersonation)) return null;
   // V66: V24 names the worker's current open session, independently of V25's immediate successor.
   const old = await ctx.db.session.findUnique({
     where: { id: sessionId },
-    select: { endedAt: true, endReason: true, workerId: true, appId: true, userId: true, launchOperationId: true },
+    select: { id: true, endedAt: true, endReason: true, workerId: true, appId: true, userId: true, launchOperationId: true },
   });
   if (!old?.endedAt || old.endReason !== 'superseded') return null;
   // `owns`: ownership judged on the SAME row read as the lifecycle state, so a session that changed hands and ended
@@ -71,7 +71,18 @@ export function sessionSupersededEnvelope(error: GraphQLError) {
     ...(typeof sessionId === 'string' && typeof startedAt === 'string' ? { sessionId, startedAt } : {}) };
 }
 
+/** The codes `bindCredentialSession` (`./requestSessionBinding.ts`) refuses with, and their HTTP status. */
+const CREDENTIAL_BINDING_STATUS: Record<string, number | undefined> = { WORKER_CREDENTIAL_OTHER_SESSION: 403, UNAUTHENTICATED: 401 };
+
 export function respondSessionSuperseded(res: import('express').Response, error: unknown): boolean {
+  // #1880 (S3): the other typed refusal of a session binding, a worker session's credential that named another session or
+  // whose own stopped binding. Same answer on every transport that has no GraphQL envelope.
+  const status = error instanceof GraphQLError ? CREDENTIAL_BINDING_STATUS[String(error.extensions?.code)] : undefined;
+  if (status && !res.headersSent) {
+    noteSessionRefused();
+    res.status(status).json({ error: (error as GraphQLError).message, code: (error as GraphQLError).extensions.code });
+    return true;
+  }
   if (!isSessionSupersededError(error)) return false;
   if (res.headersSent) return false; // Let Express's final handler delegate/close a response already started.
   const { message, ...details } = sessionSupersededEnvelope(error);

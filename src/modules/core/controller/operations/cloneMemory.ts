@@ -19,7 +19,7 @@ import {
   pendingEdgeStableTargetId,
   pendingEdgeStableTargetKey,
 } from '../../lib/pendingEdgePromotion.js';
-import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../../shared/lib/urnScheme.js';
 
 /**
  * Clone a Memory: copy the Memory row plus its live graph (Nodes, Edges,
@@ -105,7 +105,7 @@ export function rewriteMemoryUrnRefs(
     [oldForms.legacy, newForms.legacy],
   ] as const) {
     const re = new RegExp(
-      `(?<!${ANY_SCHEME}:asset:)(?<![${LEFT_BOUNDARY}])${escapeRegExp(from)}(?![${RIGHT_BOUNDARY}])(?!\\.[${SLUG_ATOM}])`,
+      `(?<!${ANY_SCHEME_PATTERN}:asset:)(?<![${LEFT_BOUNDARY}])${escapeRegExp(from)}(?![${RIGHT_BOUNDARY}])(?!\\.[${SLUG_ATOM}])`,
       'g',
     );
     out = out.replace(re, to);

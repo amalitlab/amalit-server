@@ -9,6 +9,7 @@ export interface PersonGateContext {
   clientId?: string | null;
   sessionId?: string;
   sessionBindingRefused?: unknown;
+  workerCredential?: unknown;
   db: { session: { findFirst(args: { where: { id: string; workerId: { not: null } }; select: { id: true } }): Promise<unknown> } };
 }
 
@@ -36,6 +37,8 @@ export type NotPersonShape = 'IMPERSONATION' | 'RUN' | 'WORKER_SESSION';
 export async function notPersonShape(ctx: PersonGateContext): Promise<NotPersonShape | null> {
   if (ctx.impersonation) return 'IMPERSONATION';
   if (isRunPrincipal(ctx)) return 'RUN';
+  // #1880: a worker session's own credential is never the person, whatever actor was published.
+  if (ctx.workerCredential) return 'WORKER_SESSION';
   if (boundWorkerId() || currentActorAmbiguity() !== null || ctx.sessionBindingRefused) return 'WORKER_SESSION';
   if (ctx.sessionId && await ctx.db.session.findFirst({ where: { id: ctx.sessionId, workerId: { not: null } }, select: { id: true } })) return 'WORKER_SESSION';
   return null;
