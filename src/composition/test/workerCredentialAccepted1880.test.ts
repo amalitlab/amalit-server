@@ -32,8 +32,8 @@ const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP
 
 let server: Server, baseUrl: string;
 let holder: string, key: string, orgId: string, appId: string;
-let a: { sessionId: string; workerId: string; raw: string };
-let b: { sessionId: string; workerId: string; raw: string };
+let a: { sessionId: string; workerId: string; raw: string; credentialId: string };
+let b: { sessionId: string; workerId: string; raw: string; credentialId: string };
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -49,7 +49,9 @@ afterEach(() => {
 async function bind(name: string, agentId: string) {
   const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId, name, slug: name.toLowerCase(), role: 'engineer' } })).id;
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
-  return { sessionId: session.id as string, workerId, raw: S.credential(session) as string };
+  // #1880 S4: the credential's row, which the reach rule reads the App and the holder from.
+  const credentialId = (await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session.id } })).id;
+  return { sessionId: session.id as string, workerId, raw: S.credential(session) as string, credentialId };
 }
 
 beforeEach(async () => {
@@ -266,7 +268,7 @@ describe('#1880 S3: only what a worker may do (deny by default)', () => {
 });
 
 describe('#1880 S3: a listed door gives the credential no more than its worker has (Ralion\'s security seat)', () => {
-  const own = () => ({ db, userId: holder, roles: [], appId, sessionId: a.sessionId, workerCredential: { id: 'c', sessionId: a.sessionId, workerId: a.workerId } }) as unknown as Context;
+  const own = () => ({ db, userId: holder, roles: [], appId, sessionId: a.sessionId, workerCredential: { id: a.credentialId, sessionId: a.sessionId, workerId: a.workerId } }) as unknown as Context;
   const person = () => ({ db, userId: holder, roles: [] }) as unknown as Context;
   const runnable = async () => {
     const memory = await M.createMemory(null, { orgRef: orgId, name: `m-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());

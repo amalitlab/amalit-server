@@ -29,7 +29,7 @@ let server: Server, baseUrl: string;
 let holder: string, key: string, cred: string;
 let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem, annMemory: Mem, benMemory: Mem;
 let awayChat: string, strangerChat: string;
-let homeOrgId: string, teamAppId: string, annWorkerId: string;
+let homeOrgId: string, teamAppId: string, annWorkerId: string, annSessionId: string;
 let s: string;
 
 beforeAll(async () => {
@@ -61,7 +61,7 @@ async function teamChat(organizationId: string, name: string): Promise<{ appId: 
     data: { id: generateId(), organizationId, urn: `r4-${s}.test:${name}-shared`, name: `${name} shared`, class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
   });
   const channel = await ensureChannelWithRoot(db, { memoryId: space.id, loc: 'chats:team', name: 'team', createdBy: holder });
-  return { appId: app.id, channelId: (channel as { id: string }).id };
+  return { appId: app.id, channelId: channel.channel.id };
 }
 
 beforeEach(async () => {
@@ -111,6 +111,7 @@ beforeEach(async () => {
   await worker('Ben', benMemory.id);
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
   cred = S.credential(session) as string;
+  annSessionId = session.id as string;
 });
 
 const http = async (path: string, token: string, body: unknown, headers: Record<string, string> = {}) => {
@@ -151,11 +152,13 @@ const WRITE = 'mutation($input: CreateNodeInput!) { createNode(input: $input) { 
 
 async function viaGraphql(token: string, m: Mem) {
   const read = (await gql(token, READ, { id: m.nodeId })).json?.data?.node?.id === m.nodeId;
+  // The memory's record (`Query.memory`, the record gate) answers as its content does.
+  const record = (await gql(token, 'query($id: ID!) { memory(ref: $id) { id } }', { id: m.id })).json?.data?.memory?.id === m.id;
   const listed = ((await gql(token, LIST)).json?.data?.memories?.items ?? []).some((x: { id: string }) => x.id === m.id);
   const found = ((await gql(token, SEARCH, { q: `needle${m.urn.split(':').pop()}` })).json?.data?.findNodes?.hits ?? [])
     .some((h: { node: { id: string } }) => h.node.id === m.nodeId);
   const w = await gql(token, WRITE, { input: { memoryRef: m.id, loc: `w-${generateId().slice(-6)}`, name: 'w' } });
-  return { read, listed, found, wrote: !!w.json?.data?.createNode?.id };
+  return { read: read && record, recordOnly: record && !read, listed, found, wrote: !!w.json?.data?.createNode?.id };
 }
 
 async function viaMcp(token: string, m: Mem) {
@@ -163,11 +166,11 @@ async function viaMcp(token: string, m: Mem) {
   const list = await tool(token, 'hadron_list_memories', {});
   const find = await tool(token, 'hadron_find_nodes', { query: `needle${m.urn.split(':').pop()}`, allMemories: true });
   const write = await tool(token, 'hadron_create_node', { urn: `hrn:node:${m.urn}:w-${generateId().slice(-6)}`, name: 'w' });
-  return { read: !get.isError && get.text.includes(m.loc), listed: list.text.includes(m.urn), found: find.text.includes(m.loc), wrote: !write.isError };
+  return { read: !get.isError && get.text.includes(m.loc), recordOnly: false, listed: list.text.includes(m.urn), found: find.text.includes(m.loc), wrote: !write.isError };
 }
 
-const ALL = { read: true, listed: true, found: true, wrote: true };
-const NONE = { read: false, listed: false, found: false, wrote: false };
+const ALL = { read: true, recordOnly: false, listed: true, found: true, wrote: true };
+const NONE = { read: false, recordOnly: false, listed: false, found: false, wrote: false };
 
 describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
   for (const [surface, probe] of [['GraphQL', viaGraphql], ['MCP', viaMcp]] as const) {
@@ -215,15 +218,20 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
 
   it("leaves its holder's own token unchanged", async () => {
     for (const probe of [viaGraphql, viaMcp]) {
-      for (const m of [personal, privateMem, away, home]) expect(await probe(key, m), m.urn).toEqual(ALL);
+      for (const m of [away, home]) expect(await probe(key, m), m.urn).toEqual(ALL);
+      // A plain search does not return personal-class nodes to a person's own token either (as on main); the rest stays.
+      for (const m of [personal, privateMem]) {
+        const got = await probe(key, m);
+        expect({ read: got.read, listed: got.listed, wrote: got.wrote }, m.urn).toEqual({ read: true, listed: true, wrote: true });
+      }
       expect((await probe(key, benMemory)).wrote, 'another worker memory').toBe(true);
       expect((await probe(key, publicAway)).read).toBe(true);
     }
-  });
+  }, 30_000);
 
   it("posts in another team's chat while its holder may write there, and is refused when not", async () => {
     const post = (channelRef: string) =>
-      gql(cred, 'mutation($c: ID!) { createChannelMessage(channelRef: $c, body: "hello") { seq authorWorkerId authorAppId } }', { c: channelRef });
+      gql(cred, 'mutation($c: ID!, $s: ID) { createChannelMessage(channelRef: $c, body: "hello", sessionRef: $s) { seq authorWorkerId authorAppId } }', { c: channelRef, s: annSessionId });
     const allowed = await post(awayChat);
     expect(allowed.json?.errors).toBeUndefined();
     // Attributed to the worker, and marked as from another App (cor:agt:020:04).

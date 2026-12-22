@@ -293,7 +293,7 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
-  sessionCredentialReach: ['allows'],
+  sessionCredentialReach: ['appliesTo', 'allows'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
