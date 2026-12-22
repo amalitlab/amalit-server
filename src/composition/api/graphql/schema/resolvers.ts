@@ -1,21 +1,13 @@
 import { CHAT_LIMIT_MAXIMUMS } from '../../../../modules/platform/lib/chatTurnLimits.js';
-
 // The hooks between modules are registered with the resolver map, the one way a request reaches a door that runs one (#6153).
 import '../../../hooks.js';
 import { utilizationQueries } from '../../../../modules/team/api/graphql/schema/resolvers.utilization.js';
-
 import { teamMetricsQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamMetrics.js';
-
 import { runTeamSnapshotMutations, runTeamSnapshotQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.runTeamSnapshot.js';
-
 import { registerRolePickQueries } from '../../../../modules/team/api/graphql/schema/resolvers.registerRolePick.js';
-
 import { registerRoleCandidateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.registerRoleCandidates.js';
-
 import { actionRegisterIndexFieldResolvers, actionRegisterIndexQueries } from '../../../../modules/team/api/graphql/schema/resolvers.actionRegisterIndex.js';
-
 import { automationPinQueries, automationPinMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.automationPin.js';
-
 // GraphQL resolver map — thin assembler.
 //
 // The implementation was split out of this file (originally ~11k lines) into
@@ -29,222 +21,119 @@ import { automationPinQueries, automationPinMutations } from '../../../../module
 // `Context` is re-exported so existing importers (mcp/server.ts + the resolver
 // test suite, ~80 files) keep importing it from './resolvers.js' unchanged.
 import { type Context } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
-
 import { prProtocolMutations, prProtocolQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.prProtocol.js';
-
 export type { Context };
 
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
-
 import { typeResolvers } from './resolvers.types.js';
-
 import { coreResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.js';
-
 import { moduleManifests } from '../../../modules.js';
-
 import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
-
 import { typeDefs } from './typeDefs.js';
-
 
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
 
 import { skillQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.skill.js';
-
 import { installMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.installMemory.js';
-
 import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
-
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
-
 import { agentQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.agent.js';
-
 import { appQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.app.js';
-
 import { serverInfoQueries } from './resolvers.serverInfo.js';
-
 import { chatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.chat.js';
-
 import { sessionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.session.js';
-
 import { sessionRecoveryMutations, sessionRecoveryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRecovery5532.js';
-
 import { slackQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.slack.js';
-
 import { telegramQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.telegram.js';
-
 import { mcpQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.mcp.js';
-
 import { webPollMutations, webPollQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.webPoll.js';
-
 import { homeAssistantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.homeAssistant.js';
-
 import { resendSenderQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.resendSender.js';
-
 import { secretChangeQueries, secretChangeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.secretChanges.js';
-
 import { piiAccessMutations, piiAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.piiAccess.js';
-
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
-
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
-
 import { appRunMutations, appRunQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
-
 import { meteringMutations, meteringQueries, meteringTypeResolvers } from '../../../../modules/billing/api/graphql/schema/resolvers.metering.js';
-
 import { connectionGrantMutations, connectionGrantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.connectionGrant.js';
-
 import { grantFieldResolvers, grantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grant.js';
-
 import { grantCreateMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantCreate.js';
-
 import { grantManageMutations, grantManageQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantManage.js';
-
 import { grantUseMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.grantUse.js';
-
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
-
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
-
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
-
 import { appMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.appMemory.js';
-
 import { agentMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agent.js';
-
 import { agentCloneMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentClone.js';
-
 import { installGrantReportMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.installGrantReport5525.js';
-
 import { workerMutations, workerQueries, workerFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.worker.js';
-
 import { agentServedBootPromptQueries, bootPromptPointerFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.bootPromptPointer.js';
-
 import { bootPromptPointerMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.bootPromptPointer.js';
-
 import { orgBootPromptSigningMutations, orgBootPromptSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.orgBootPromptSigning.js';
-
 import { compileBootPromptMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.compileBootPrompt.js';
-
 import { teamRoleMutations, teamRoleQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamRole.js';
-
 import { teamSpecQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamSpec.js';
-
 import { teamChatMutations, teamChatQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
-
 import { ownWorkerSessionsMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.ownWorkerSessions.js';
-
 import { teamWorkMutations, teamWorkQueries } from '../../../../modules/team/api/graphql/schema/resolvers.teamWork.js';
-
 import { workerHistoryQueries } from '../../../../modules/team/api/graphql/schema/resolvers.workerHistoryCounts.js';
-
 import { agentTaskMutations, agentTaskQueries, agentTaskFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
-
 import { tickerMutations, tickerQueries, tickerFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.ticker.js';
-
 import { modelGroupMutations, modelGroupQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.modelGroup.js';
-
 import { agentTickerTemplateFieldResolvers, agentTickerTemplateMutations, agentTickerTemplateQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerTemplate.js';
-
 import { agentTickerSubscriptionMutations, agentTickerSubscriptionQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTickerSubscription.js';
-
 import { agentPurgeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentPurge.js';
-
 import { deliverySettingsQueries, deliverySettingsMutations } from '../../../../modules/team/api/graphql/schema/resolvers.deliverySettings.js';
-
 import { appPropertiesMutations, appPropertiesTypeResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.appProperties.js';
-
 import { chatbotAiConfigMutations, chatbotAiConfigQueries, chatbotAiConfigTypeResolvers } from '../../../../modules/chatbot/api/graphql/schema/resolvers.chatbotAiConfig.js';
-
 import { wakeMutations, wakeQueries } from '../../../../modules/team/api/graphql/schema/resolvers.wake.js';
-
 import { stopSignalMutations, stopSignalQueries } from '../../../../modules/team/api/graphql/schema/resolvers.stopSignal.js';
-
 import { deliveryBatchMutations, deliveryBatchQueries } from '../../../../modules/team/api/graphql/schema/resolvers.deliveryBatch.js';
-
 import { appKeyScopeMutations, appKeyScopeFieldResolvers, appKeyScopeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appKeyScope.js';
-
 import { hostOperationMutations, hostOperationQueries, hostOperationFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostOperation.js';
-
 import { sessionRestartMutations } from '../../../../modules/team/api/graphql/schema/resolvers.sessionRestart4855.js';
-
 import { hostSweepRunMutations, hostSweepRunQueries } from '../../../../modules/team/api/graphql/schema/resolvers.hostSweepRuns.js';
-
 import { desiredStateMutations, desiredStateQueries, desiredStateWorkerFields } from '../../../../modules/team/api/graphql/schema/resolvers.desiredState.js';
-
 import { accountLoginMutations, accountLoginQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountLogin.js';
-
 import { hostAssignmentMutations, hostAssignmentQueries, hostAssignmentFieldResolvers } from '../../../../modules/team/api/graphql/schema/resolvers.hostAssignment.js';
-
 import { agentTeamHostMutations, agentTeamHostQueries } from '../../../../modules/team/api/graphql/schema/resolvers.agentTeamHost.js';
-
 import {
   agentTaskAlarmMutations,
   agentTaskAlarmQueries,
   agentTaskAlarmFieldResolvers,
 } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskAlarms.js';
-
 import { agentTaskMatchPreviewQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatchPreview.js';
-
 import { agentTaskMatchingQueries, agentTaskMatchingFieldResolvers } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTaskMatching.js';
-
 import { accountUsageQueries } from '../../../../modules/team/api/graphql/schema/resolvers.accountUsage.js';
-
 import { usageQueries } from '../../../../modules/analytics/api/graphql/schema/resolvers.query.usage.js';
-
 import { runNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.runNode.js';
-
 import { compiledPromptQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.compiledPrompt.js';
-
 import { appMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appMemory.js';
-
 import { appNodeQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.appNodes.js';
-
 import { agentMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentMemory.js';
-
 import { agentAssetQueries, agentAssetMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.agentAsset.js';
-
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
-
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
-
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
-
 import { nodeApprovalMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.nodeApproval.js';
-
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
-
 import { agentOfferReadinessFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentOfferReadiness.js';
-
 import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentClonedFrom.js';
-
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
-
 import { channelMutations, channelQueries, channelFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channel.js';
-
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
-
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
-
 import { chatMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.chat.js';
-
 import { judgeChatReply, runChatTurn } from '../../../../modules/platform/controller/operations/chatTurn.js';
-
 import { sessionMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
-
 import { slackMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.slack.js';
-
 import { telegramMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.telegram.js';
-
 import { mcpMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.mcp.js';
-
 import { homeAssistantMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.homeAssistant.js';
-
 import { resendSenderMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.resendSender.js';
-
 
 const ownResolvers = {
   // Issue #205: every date field is declared `DateTime`, so serialization is a

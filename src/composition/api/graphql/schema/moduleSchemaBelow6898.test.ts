@@ -93,7 +93,7 @@ describe('the types from below (#6898)', () => {
   });
 
   // #7871: the rules the table of today's modules does not reach, on made-up modules.
-  it('take the members of a union a taken type names, and the interfaces it implements, but not the implementers of a taken interface', () => {
+  it('take the members of a union and the interface a taken type names by a field, but not the implementers of a taken interface', () => {
     const shapes = defineModule({
       name: 'shapes',
       graphql: {
@@ -119,7 +119,7 @@ describe('the types from below (#6898)', () => {
     expect(typesFromBelow('extend type Query { square: Square }', [shapes.graphql!]).typeDefs).toContain('interface Shape');
   });
 
-  it('take an enum, a union and an interface a module below extends, with the extension', () => {
+  it('take an enum a module below extends, with the extension', () => {
     const base = defineModule({
       name: 'base',
       graphql: { version: 'v1', typeDefs: 'enum Colour { RED }\ntype Pen { colour: Colour }', resolvers: {} },
@@ -141,6 +141,11 @@ describe('the types from below (#6898)', () => {
     expect(typesFromBelow('extend type Query { audited: Int }', [marked.graphql!]).typeDefs).toBe('');
     const twin = defineModule({ name: 'twin', graphql: { version: 'v1', typeDefs: 'directive @audited on FIELD_DEFINITION', resolvers: {} } });
     expect(() => typesFromBelow('extend type Query { person: Person }', [marked.graphql!, twin.graphql!])).not.toThrow();
+    // A directive that shares its name with a taken type is not that type: nothing of it is emitted, and it is no second definer.
+    const same = defineModule({ name: 'same', graphql: { version: 'v1', typeDefs: 'directive @Person on FIELD_DEFINITION', resolvers: {} } });
+    const { typeDefs } = typesFromBelow('extend type Query { person: Person }', [marked.graphql!, same.graphql!]);
+    expect(typeDefs).toContain('type Person');
+    expect(typeDefs).not.toContain('directive');
   });
 
   it('take the resolvers of a type a module states twice (its definition and its own extension) once, and refuse no field', () => {
@@ -156,7 +161,7 @@ describe('the types from below (#6898)', () => {
   it('refuse a field that two modules below both resolve', () => {
     const one = defineModule({ name: 'one', graphql: { version: 'v1', typeDefs: 'type Person { id: ID! }', resolvers: { Person: { id: () => 1 } } } });
     const two = defineModule({ name: 'two', graphql: { version: 'v1', typeDefs: 'extend type Person { id2: ID }', resolvers: { Person: { id: () => 2 } } } });
-    expect(() => typesFromBelow('extend type Query { person: Person }', [one.graphql!, two.graphql!])).toThrow(/Person/);
+    expect(() => typesFromBelow('extend type Query { person: Person }', [one.graphql!, two.graphql!])).toThrow(/Person: the field id is defined by/);
   });
 
   it('leave out a resolver entry that is undefined or null, below and in the part itself', () => {

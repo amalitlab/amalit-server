@@ -1,6 +1,6 @@
 /**
  * amalit-server#6898, pull request 3: core's own schema, as /core/v1/graphql serves it (decision D-2026-12-05-006, an
- * endpoint per module; Holger's decision of 2026-12-21: core's address also has the types of the modules below it, with their
+ * endpoint per module; types of the modules below, never their roots: core's address also has the types of the modules below it, with their
  * field resolvers and gates, and none of their queries or mutations).
  *
  * What must hold for core's endpoint to be safe beside /graphql (the issue's acceptance, Xenophon's CHECKED):
@@ -13,7 +13,6 @@
  *   (User.email) and core's own gates travel with the fields;
  * - a deployment switch prunes it as it prunes /graphql.
  */
-import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildSchema, isInputObjectType, isObjectType, isTypeExtensionNode, parse, type GraphQLNamedType, type GraphQLSchema } from 'graphql';
 import { ApolloServer } from '@apollo/server';
@@ -67,7 +66,7 @@ function fieldLines(type: GraphQLNamedType): Map<string, string> {
 }
 
 /**
- * auth's types that core's part reaches, and so its endpoint serves (the 2026-12-21 decision): the three it names (Organization, Role,
+ * auth's types that core's part reaches, and so its endpoint serves (the types of the modules below): the three it names (Organization, Role,
  * User) and the four those name in turn, without which their fields would not stand (Organization.members is
  * [OrgMember!]!, and so on). Written out: a type that joined or left shows here.
  */
@@ -263,17 +262,12 @@ describe('one list of core\'s resolvers in the composition (#7871)', () => {
     }
   });
 
-  it("spreads core's map once: no type of it is written again by name in the composition's own map, except where it adds fields", () => {
-    const source = readFileSync(new URL('./resolvers.ts', import.meta.url), 'utf8');
-    const block = source.slice(source.indexOf('const ownResolvers = {'), source.indexOf('\n};', source.indexOf('const ownResolvers = {')));
-    // The keys written at the first level of the map: `Name: ...` (a spread `...x` is not a key).
-    const keys = [...block.matchAll(/^ {2}([A-Z]\w*):/gm)].map((match) => match[1]!);
-    const twice = keys.filter((key) => key in core && key !== 'Query' && key !== 'Mutation');
-    // Each of these is a type core's map answers and the composition answers again by name: its block must start from core's
-    // fields (`...typeResolvers.X`, which holds `...coreTypeResolvers.X`), or it silently drops core's.
-    for (const key of twice) {
-      for (const field of Object.keys(core[key] ?? {})) expect(full[key]?.[field], `${key}.${field}`).toBe(core[key]![field]);
+  it("has a resolver in the composed map for every query and mutation core's schema declares, none of them hidden by a field of the same name", () => {
+    for (const root of ['Query', 'Mutation'] as const) {
+      for (const field of Object.keys((own().getType(root) as { getFields(): object }).getFields())) {
+        expect(typeof full[root]?.[field], `${root}.${field}`).toBe('function');
+        expect(full[root]![field], `${root}.${field}`).toBe(core[root]![field]);
+      }
     }
-    expect(keys.filter((key, index) => keys.indexOf(key) !== index), 'a type named twice in the map').toEqual([]);
   });
 });

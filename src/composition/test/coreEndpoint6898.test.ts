@@ -1,7 +1,7 @@
 /**
  * amalit-server#6898, pull request 3: core's own endpoint, /core/v1/graphql, on the real server (decision
- * D-2026-12-05-006: an endpoint per module, versioned, beside /graphql, which keeps serving everything; Holger's
- * decision of 2026-12-21: core's address also has auth's types with their field resolvers, not auth's queries or mutations).
+ * D-2026-12-05-006: an endpoint per module, versioned, beside /graphql, which keeps serving everything; #6898:
+ * core's address also has auth's types with their field resolvers, not auth's queries or mutations).
  *
  * The endpoint serves core's part through the same mount as /graphql. So for an operation both can answer, the two
  * answers are the same bytes, gates included (a memory the caller cannot read, a co-member's address); the refusals
