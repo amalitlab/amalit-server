@@ -41,6 +41,8 @@ export type RequestHostKeyUse = {
   roots?: number;
   /** #6234: the root fields still running (settled, never rejected), which the request's row waits for. */
   running?: Array<Promise<unknown>>;
+  /** #7866: every root field that started, by its ordinal and its response key (the alias if it has one). */
+  rootFields?: Array<{ ordinal: number; key: string }>;
 };
 export const requestHostKeyUseStorage = new AsyncLocalStorage<RequestHostKeyUse>();
 
@@ -161,6 +163,11 @@ export function takeParkedHostKeyUses(): ParkedHostKeyUse[] {
   return store.uses;
 }
 
+/** #7866: the root fields that started in this request, in order, each with the key it answers under in the response. */
+export function startedRootFields(): ReadonlyArray<{ ordinal: number; key: string }> {
+  return requestHostKeyUseStorage.getStore()?.rootFields ?? [];
+}
+
 /** The root field (its position among the operation's root fields) the current code runs under. */
 const rootFieldOrdinal = new AsyncLocalStorage<number>();
 
@@ -196,6 +203,8 @@ function atRootOrdinal(resolve: FieldResolver): FieldResolver {
     if (!store) return resolve.apply(this, args);
     const ordinal = store.roots ?? 0;
     store.roots = ordinal + 1;
+    const key = (args[3] as { path?: { key?: unknown } } | undefined)?.path?.key;
+    if (typeof key === 'string') (store.rootFields ??= []).push({ ordinal, key });
     const out = rootFieldOrdinal.run(ordinal, () => resolve.apply(this, args));
     if (out && typeof (out as { then?: unknown }).then === 'function') {
       (store.running ??= []).push(Promise.resolve(out).then(() => undefined, () => undefined));

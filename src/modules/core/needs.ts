@@ -1098,8 +1098,10 @@ export interface MemoryAccessRules {
      * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these
      * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
      * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
+     *
+     * Input: memory ids, of any class. Result: the subset of them a live Agent points at; ownership and tenant play no part.
      */
-    definitions(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
+    liveAgentDefinitionMemoryIds(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under
