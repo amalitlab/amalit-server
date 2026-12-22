@@ -218,18 +218,53 @@ describe('include parse budgets in a killed child (hadron-internal#41)', () => {
     expect({ outcome: r.outcome, result: r.result }, describeChildOutcome(r)).toEqual({ outcome: 'done', result: { mismatches: 0 } });
   }, 90_000);
 
-  it('the scan stays lazy: a cap of one over five million tags refuses without materializing them', async () => {
-    const r = await runKilledChild(`
-      const { locateIncludeTags, locateLiteralIncludeTags } = await import('${PARSER}');
+  /*
+   * The lazy-scan pins run in a child capped at LAZY_HEAP_MB (#7949). Measured on main before this change: the 30 MB
+   * string is flat at ready() with ~38 MB of heap in use, and both scans peak near 52 MB, so the parser stays flat; the
+   * old 96 MB cap sat just over that and died (heap out of memory, before the scan) on a loaded host, where GC timing
+   * decides how much garbage is still counted. Materializing the five million tags takes ~350 MB (it dies at 192 MB
+   * too), so 192 MB leaves the lazy scan a margin of about 3.5x and still turns a materializing parser red. #6515's fix
+   * only reported the exit code and signal of such a crash; it left the margin as it was.
+   */
+  const LAZY_HEAP_MB = 192;
+  // `scan` must define `out` (the result the child reports); `locate` names the locateIncludeTags to use.
+  const lazyChild = (locateSrc: string) => `
+      const parser = await import('${PARSER}');
+      const { locateLiteralIncludeTags, scanIncludeTags } = parser;
+      const locateIncludeTags = ${locateSrc};
       const s = '{{>a}}'.repeat(5_000_000);
       s.indexOf('x');
+      const heapMb = () => Math.round(process.memoryUsage().heapUsed / 1048576);
+      const atReady = heapMb();
       ready();
       let err = null;
       try { locateIncludeTags(s, 1, s); } catch (e) { err = e.name; }
-      const literal = locateLiteralIncludeTags(s, s).length;
-      done({ err, literal });
-    `, { budgetMs: LAZY_BUDGET_MS, maxOldSpaceMb: 96 });
-    expect({ outcome: r.outcome, result: r.result }, describeChildOutcome(r)).toEqual({ outcome: 'done', result: { err: 'TooManyIncludeTags', literal: 0 } });
+      const out = { err, literal: locateLiteralIncludeTags(s, s).length };
+      done({ ...out, atReady, grewMb: heapMb() - atReady });
+    `;
+
+  it('the scan stays lazy: a cap of one over five million tags refuses without materializing them', async () => {
+    const r = await runKilledChild(lazyChild('parser.locateIncludeTags'), { budgetMs: LAZY_BUDGET_MS, maxOldSpaceMb: LAZY_HEAP_MB });
+    expect({ outcome: r.outcome, result: r.result }, describeChildOutcome(r)).toMatchObject({
+      outcome: 'done', result: { err: 'TooManyIncludeTags', literal: 0 },
+    });
+    // The scans themselves grow the heap by ~14 MB; materialized tags would add hundreds.
+    expect((r.result as { grewMb: number }).grewMb, describeChildOutcome(r)).toBeLessThan(64);
+  }, 90_000);
+
+  it('the same pin goes red for a locateIncludeTags that materializes before its cap check (control, #7949)', async () => {
+    // A stand-in with the cap check AFTER collecting every tag: the order the pin exists to forbid.
+    const materializing = `(text, maxTags) => {
+        const all = [...scanIncludeTags(text)];
+        if (all.length > maxTags) { const e = new Error('too many'); e.name = 'TooManyIncludeTags'; throw e; }
+        return all;
+      }`;
+    const r = await runKilledChild(lazyChild(materializing), { budgetMs: LAZY_BUDGET_MS, maxOldSpaceMb: LAZY_HEAP_MB });
+    // Red the way the pin sees it: the child dies of the heap cap before it reports done (never a lazy pass).
+    expect(r.outcome, describeChildOutcome(r)).toBe('crashed');
+    expect(r.stderr, describeChildOutcome(r)).toMatch(/heap out of memory/i);
+    // The crash arrives well inside the budget, so it cannot be a timeout kill.
+    expect(r.ms, describeChildOutcome(r)).toBeLessThan(LAZY_BUDGET_MS);
   }, 90_000);
 });
 

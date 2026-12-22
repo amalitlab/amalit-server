@@ -1,4 +1,4 @@
-import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
+import { isPureAppKeyShape, isRefusedPureAppKeyBinding } from '../../auth/lib/auth/pureAppKeyShape.js';
 /**
  * MCP access-control: which memories can the caller read/write?
  *
@@ -35,7 +35,7 @@ import { LIVE_ORG_MEMBERSHIP } from '../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
 import { isPlatformAdmin } from '../../auth/lib/auth/platformRole.js';
 import { isForeignUserHolding, isUserHolding } from '../lib/auth/userHolding.js';
-import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
+import { mcpGateSessionBinding, mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/auth/publicKnowledgeRead.js';
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
@@ -49,10 +49,54 @@ import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.j
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
 
+/** The normalized callers, one per credential context and binding, so the per-call access memo (keyed by caller) still hits. */
+const gateCallers = new WeakMap<AuthContext, { sessionId: string | undefined; refused: boolean; caller: AuthContext }>();
+
+/**
+ * hadron-internal#122 (cor:acl:010:04, cor:aut:020:02): the caller every gate in this file judges. For a principal with no
+ * user (a pure App key), the session it is bound to, or the refusal of the binding it named, is read through
+ * {@link mcpGateSessionBinding}: the session a request names counts as one named on `initialize`, and a request that names
+ * none keeps the connection's binding. The result is written onto `sessionId` and `sessionBindingRefused` (and the
+ * request projection), so every arm below and every rule it asks reads one binding. A caller with a user is returned as
+ * it is: its own floor is `mcpRequestSessionContext`'s, read where each arm needs it (#2123).
+ */
+export function gateCaller(auth: AuthContext): AuthContext {
+  if (auth.userId || !auth.appId) return auth;
+  const binding = mcpGateSessionBinding(auth);
+  const sessionId = binding.sessionId ?? undefined;
+  const refused = binding.sessionBindingRefused === true;
+  if (auth.sessionId === sessionId && (auth.sessionBindingRefused === true) === refused &&
+    (!auth.requestSession || (auth.requestSession.sessionId === sessionId && auth.requestSession.refused === refused))) return auth;
+  // The connection's context is refreshed in place on each request (roles, the request projection), so a copy is reused
+  // only while every other field is still the very value it was copied from.
+  const known = gateCallers.get(auth);
+  if (known && known.sessionId === sessionId && known.refused === refused && sameOtherFields(auth, known.caller)) return known.caller;
+  const caller: AuthContext = { ...auth, sessionId, sessionBindingRefused: refused, requestSession: { sessionId, refused } };
+  gateCallers.set(auth, { sessionId, refused, caller });
+  return caller;
+}
+
+const NORMALIZED_FIELDS = new Set(['sessionId', 'sessionBindingRefused', 'requestSession']);
+function sameOtherFields(auth: AuthContext, copy: AuthContext): boolean {
+  const a = auth as Record<string, unknown>, c = copy as Record<string, unknown>;
+  const keys = new Set([...Object.keys(a), ...Object.keys(c)]);
+  for (const key of keys) if (!NORMALIZED_FIELDS.has(key) && a[key] !== c[key]) return false;
+  return true;
+}
+
+/** hadron-internal#122: a pure App key whose binding was refused: it is bound to no session, and reaches nothing. */
+export function refusedKeyBinding(auth: AuthContext): boolean {
+  return isRefusedPureAppKeyBinding(auth);
+}
+
 export async function getMemoryAccess(
   db: PrismaClient,
   auth: AuthContext,
 ): Promise<Map<string, string>> {
+  auth = gateCaller(auth);
+  // hadron-internal#122 (cor:aut:020:02): a narrowing that cannot be honoured is refused, never dropped: a key whose binding
+  // was refused reaches nothing, not what the key reaches bound to no session.
+  if (refusedKeyBinding(auth)) return new Map();
   // This map is only the session's verified reach. Point reads separately
   // admit named PUBLIC knowledge (0114 B), without putting it in discovery. The ordinary App
   // fold may include sibling AgentMemoryItems, so it cannot answer this shape.
@@ -350,6 +394,7 @@ export async function readableSharedMemoryIds(
   auth: AuthContext,
   opts: { access?: Map<string, string>; personalAppKeyIds?: ReadonlySet<string> } = {},
 ): Promise<string[]> {
+  auth = gateCaller(auth);
   if (!actsAsThemselves(auth)) return [];
   const roles = await findLiveMemoryShares(db, auth.userId);
   if (roles.size === 0) return [];
@@ -379,6 +424,7 @@ export async function canWriteToMemory(
   memoryId: string,
   opts: MemoryGateOptions = {},
 ): Promise<boolean> {
+  auth = gateCaller(auth);
   const memory = await db.memory.findUnique({ where: { id: memoryId }, select: MEMORY_WRITE_ROW_SELECT });
   if (!memory) return false;
   return canWriteToMemoryRow(db, auth, memory, opts);
@@ -429,6 +475,8 @@ async function canWriteToMemoryRowAsHolder(
   // still hold, so this is judged before every arm below (a platform role, the owner, an org role, an App key, a run's signed
   // grant). The GraphQL half is `requireMemoryWriteAccess` (#6383).
   if (memory.deletedAt) return false;
+  // hadron-internal#122: a key whose binding was refused writes nothing (see getMemoryAccess).
+  if (refusedKeyBinding(auth)) return false;
   // #2044: an install memory has its own audience (installMemory.ts) and no
   // role shortcut below reaches it: not a platform role, not the owner arm.
   // Writes to it go through the GraphQL door (`install: { app, agent }`), which holds the
@@ -587,6 +635,7 @@ export async function filterWritableMemoryIds(
   memoryIds: Iterable<string>,
   opts: { access?: Map<string, string> } = {},
 ): Promise<Set<string>> {
+  auth = gateCaller(auth);
   const ids = [...new Set(memoryIds)];
   if (ids.length === 0) return new Set();
   const memories = await db.memory.findMany({ where: { id: { in: ids } }, select: MEMORY_WRITE_ROW_SELECT });
@@ -614,6 +663,7 @@ export async function isWriteBeyondRead(
   auth: AuthContext,
   memoryId: string,
 ): Promise<boolean> {
+  auth = gateCaller(auth);
   const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { class: true, ownerUserId: true, isInstallMemory: true } });
   if (!memory || memory.class !== 'system' || memory.isInstallMemory || memory.ownerUserId === null) return false;
   if (auth.userId === memory.ownerUserId) return false;
@@ -709,6 +759,8 @@ async function canReadMemoryRowAsHolder(
   // (a purge, an account merge's re-rooting, an address takeover) reads it with its own query, never through this gate.
   // The write half is #6778 (`canWriteToMemoryRow`).
   if (memory.deletedAt) return false;
+  // hadron-internal#122: a key whose binding was refused reads nothing (see getMemoryAccess), named PUBLIC knowledge included.
+  if (refusedKeyBinding(auth)) return false;
   // #2044: an install memory's content is its live App's participants alone.
   if (isInstallMemoryRow(memory)) {
     return opts.installedReadIds
@@ -860,6 +912,7 @@ export async function canReadMemory(
   memoryId: string,
   opts: { access?: Map<string, string> } & MemoryGateOptions = {},
 ): Promise<boolean> {
+  auth = gateCaller(auth);
   const memory = await db.memory.findUnique({
     where: { id: memoryId },
     select: MEMORY_READ_ROW_SELECT,
@@ -893,6 +946,7 @@ export async function filterReadableMemoryIds(
     shareRoles?: WholeLiveShares;
   } = {},
 ): Promise<Set<string>> {
+  auth = gateCaller(auth);
   const ids = [...new Set(memoryIds)];
   if (ids.length === 0) return new Set();
 
@@ -982,6 +1036,8 @@ export async function getAccessibleMemoryIds(
   db: PrismaClient,
   auth: AuthContext,
 ): Promise<string[]> {
+  auth = gateCaller(auth);
+  if (refusedKeyBinding(auth)) return [];
   // #7552: `isPlatformAdmin` is the one test of the platform role; `hadron_run_task`'s discovery (`listRunnableMemories`) skips
   // its second row gate on the same test, because this branch has already judged every candidate with that gate.
   if (isPlatformAdmin(auth)) {
@@ -1030,6 +1086,7 @@ export async function explainWriteRefusal(
   auth: AuthContext,
   memoryId: string,
 ): Promise<string> {
+  auth = gateCaller(auth);
   if (!(await canReadMemory(db, auth, memoryId, EXPLICIT_REF))) return '';
   const memory = await db.memory.findUnique({
     where: { id: memoryId },
@@ -1040,6 +1097,8 @@ export async function explainWriteRefusal(
   // lock or a transfer in flight). A caller who can write now is owed no cause.
   if (await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF)) return '';
 
+  // hadron-internal#122: a refused binding names no cause; the tool already answered it as an unbound session.
+  if (refusedKeyBinding(auth)) return '';
   if (auth.impersonation) return ' An impersonation session is a read-only support view.';
   if (isRunPrincipal(auth)) return ' An App run writes only within its own App\'s scope.';
   if (auth.appId && auth.sessionId && !auth.userId) {

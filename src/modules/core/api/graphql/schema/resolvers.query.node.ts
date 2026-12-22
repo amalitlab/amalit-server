@@ -69,7 +69,7 @@ import {
   UrnNotQualifiedError,
   UrnParseError,
 } from '../../../../../shared/lib/urn.js';
-import { ANY_SCHEME } from '../../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../../../shared/lib/urnScheme.js';
 import { resolveNodeContent } from '../../../lib/includes/resolveNodeContent.js';
 // Spec 049 Phase 3 — the search ladder's GraphQL entry + disclosure envelope.
 import { resolveNamedScopeForQuery, scopeInfoOf, mergeDegraded as mergeDegradedCodes, SCOPE_NARROWED } from '../../../lib/scopes.js';
@@ -116,6 +116,8 @@ import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
 /** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
+/** The scheme and type word of a URN of any scheme the server reads (the type is lower-cased by the caller). */
+const SCHEME_TYPE_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:([a-z][a-z0-9-]*):`, 'i');
 const NO_VECTOR_INDEX = 'no_vector_index';
 
 /**
@@ -576,7 +578,7 @@ export const nodeQueries = {
       // only recognizes the fixed v1 type list, so the v2-only apprun/noderev
       // types (#696) would fall through to 'unknown'. Fall back to parseUrnInput
       // for unprefixed / loc: inputs.
-      const schemeType = baseUrn.match(new RegExp(`^${ANY_SCHEME}:([a-z][a-z0-9-]*):`, 'i'))?.[1]?.toLowerCase();
+      const schemeType = baseUrn.match(SCHEME_TYPE_PREFIX)?.[1]?.toLowerCase();
       const type = schemeType ?? (parseUrnInput(baseUrn).type as string);
       if (fragment && type !== 'node' && !urnKindFor(type)?.acceptsDataFragment) return null;
       switch (type) {
@@ -1331,8 +1333,8 @@ export const nodeQueries = {
       // malformed entry is a bug in the internal caller, and dropping it would widen the search to what it meant to leave
       // out, so it throws instead.
       const subtrees = (excludeSubtrees ?? []).map((t) => {
-        if (t == null || typeof t.memoryId !== 'string' || typeof t.loc !== 'string' || t.loc === '') {
-          throw new Error('findNodes excludeSubtrees: every entry needs a memoryId and a non-empty loc (an internal argument).');
+        if (t == null || typeof t.memoryId !== 'string' || t.memoryId === '' || typeof t.loc !== 'string' || t.loc === '') {
+          throw new Error('findNodes excludeSubtrees: every entry needs a non-empty memoryId and loc (an internal argument).');
         }
         return t;
       });

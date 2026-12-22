@@ -21,7 +21,7 @@
  * Anything else returns null and searches exactly as before. Regex mode never calls this.
  */
 import { parseUrnV2, splitNodeUrn, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
-import { ANY_SCHEME } from '../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN } from '../../../../shared/lib/urnScheme.js';
 
 export interface IdentifierQuery {
   /** The text to search: the loc of a node URN, the fragment after a memory URN, or the loc-shaped query itself. */
@@ -34,7 +34,7 @@ export interface IdentifierQuery {
 const GRAMMAR_CHARS = /["()]/;
 
 /** The URN schemes the server reads, the legacy one included, in any letter case. */
-const URN_SCHEME = new RegExp(`^${ANY_SCHEME}:`, 'i');
+const URN_SCHEME = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
 
 function parsedType(token: string): { type: string; segments: string[] } | null {
   try {

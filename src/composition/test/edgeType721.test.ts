@@ -168,7 +168,7 @@ describe('#721 the type travels (pin 5)', () => {
     await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, type: 'mentions' }, ctx());
     await M.createEdge(null, { sourceRef: a.id, targetRef: c.id, name: 'uses' }, ctx());
     const result = await db.$transaction((tx) => cloneMemoryGraphInTx(tx, {
-      ownerLimitCaller: null, sourceMemoryId: memoryId, name: 'copy', newUrn: 'edgetype721.example:copy', targetOrganizationId: orgId,
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: memoryId, name: 'copy', newUrn: 'edgetype721.example:copy', targetOrganizationId: orgId,
       ownerUserId: null, groupOwnerUserId: null, actorId: null, copierReadableMemoryIds: null,
     }));
     const copied = await db.edge.findMany({ where: { memoryId: result.memoryId }, orderBy: { loc: 'asc' } });
