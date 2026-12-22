@@ -4,8 +4,9 @@
  * nothing global; spans are read from an in-memory exporter.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, context, metrics, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
+import { MetricReader } from '@opentelemetry/sdk-metrics';
 import type { Request, Response } from 'express';
 import { bindRequestId } from '../requestContext.js';
 import { log, redirectLogOutput } from '../log/index.js';
@@ -33,8 +34,15 @@ afterEach(async () => {
 });
 const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
 
+/** A metric reader collected by hand (#7099 slice 3c), so no test here reaches the default OTLP metric exporter. */
+class TestReader extends MetricReader {
+  protected onForceFlush(): Promise<void> { return Promise.resolve(); }
+  protected onShutdown(): Promise<void> { return Promise.resolve(); }
+}
+
 function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter(), dbSpans?: DbSpanLimits) {
-  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans });
+  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans, metricReader: new TestReader() });
+  providers.push(t.metrics);
   track(t.provider);
   setSpanSink(t.sink);
   return { exporter: exporter as InMemorySpanExporter, ...t };
@@ -88,6 +96,10 @@ describe('#7099 settings', () => {
     // An exporter variable this server does not check refuses boot (a per-signal endpoint would win).
     ['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://mk7099marker.example' }],
     ['OTEL_EXPORTER_OTLP_TRACES_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-key=mk7099marker' }],
+    // Slice 3c: the metric exporter's per-signal variables are refused the same way (Joost, LOCAL F2 at a520bcec).
+    ['OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://mk7099marker.example' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_HEADERS: 'x-key=mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }],
     ['OTEL_EXPORTER_OTLP_CERTIFICATE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_CERTIFICATE: '/mk7099marker.pem' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'mk7099marker' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: 'mk7099marker' }],
@@ -210,12 +222,15 @@ describe('#7490 span work before the sampler', () => {
   };
   const line = { name: 'query me', outcome: 'ok', status: 200, surface: 'graphql', duration_ms: 3 };
 
-  it('a request the sampler drops reads only its name: no attribute or outcome work is done for it', () => {
+  it('a request the sampler drops reads only its name and the metrics\' fields: no span attribute or outcome work is done for it', () => {
     const { exporter } = telemetryAt(0);
     const { proxy, read } = watched(line);
     emitRequestSpans([{ fields: proxy, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] }]);
     expect(exporter.getFinishedSpans()).toEqual([]);
-    expect([...read]).toEqual(['name']);
+    // Slice 3c: every request counts in the metrics (otelMetrics.ts), sampled or not, so their fields are read; the span
+    // reads its name only. None of the other span attributes is read for a dropped request.
+    expect([...read].sort()).toEqual(['db_ops', 'duration_ms', 'name', 'outcome', 'status', 'surface']);
+    for (const spanOnly of ['op_type', 'caller', 'session', 'db_ms', 'db_rows']) expect(read.has(spanOnly), spanOnly).toBe(false);
   });
 
   it('a request the sampler keeps still reads every field it carries', () => {
@@ -432,8 +447,10 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
       forceFlush: vi.fn(async () => undefined),
       shutdown: vi.fn(async () => undefined),
     };
-    const t = createTelemetry({ ratio: 1, exporter: inner }); // processor omitted: the batch default
+    // processor omitted: the batch default. A test reader, so no default OTLP metric pipeline is built (Judy, BLIND F1 at 4d63e4b4).
+    const t = createTelemetry({ ratio: 1, exporter: inner, metricReader: new TestReader() });
     track(t.provider);
+    track(t.metrics);
     setSpanSink(t.sink);
     writeRequestLines(newWorkScope('graphql'), done, null);
     expect(exports).toHaveLength(0); // buffered, not exported on span end
@@ -443,6 +460,18 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toMatchObject([{ code: 'ECONNREFUSED', failedExports: 1 }]);
     expect(lines.join('')).not.toContain('mk7857');
     await t.provider.shutdown();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown reaches the wrapped exporter even when reporting the held-back failures throws (Judy, BLIND F6 at 4d63e4b4)', async () => {
+    capture();
+    let clockThrows = false;
+    const inner = { export: (_s: unknown, cb: (r: { code: number; error?: unknown }) => void) => cb({ code: 1, error: new Error('x') }), shutdown: vi.fn(async () => undefined) } as unknown as SpanExporter;
+    const exporter = new FailureReportingExporter(inner, () => { if (clockThrows) throw new Error('clock'); return 0; });
+    exporter.export(spansOf(), () => undefined); // warned
+    exporter.export(spansOf(), () => undefined); // held back: one failure pending
+    clockThrows = true;
+    await expect(exporter.shutdown()).resolves.toBeUndefined();
     expect(inner.shutdown).toHaveBeenCalledTimes(1);
   });
 
@@ -649,9 +678,11 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
       vi.spyOn(trace, 'setGlobalTracerProvider'),
       vi.spyOn(context, 'setGlobalContextManager'),
       vi.spyOn(propagation, 'setGlobalPropagator'),
+      vi.spyOn(metrics, 'setGlobalMeterProvider'),
     ];
-    const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    const { provider: ours, metrics: ourMetrics } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple', metricReader: new TestReader() });
     track(ours);
+    providers.push(ourMetrics);
     for (const setter of setters) {
       expect(setter).not.toHaveBeenCalled();
       setter.mockRestore();
@@ -663,8 +694,9 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     expect(propagation.fields()).toEqual(fields);
     // A library's span reaches the global provider, never ours.
     const exporter = new InMemorySpanExporter();
-    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
+    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple', metricReader: new TestReader() });
     track(own.provider);
+    providers.push(own.metrics);
     setSpanSink(own.sink);
     trace.getTracer('some-library').startSpan('library span').end();
     expect(exporter.getFinishedSpans()).toEqual([]);

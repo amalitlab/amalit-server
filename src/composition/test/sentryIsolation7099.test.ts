@@ -8,7 +8,7 @@
  * (a) an unexpected GraphQL fault is still captured and sent, with its request-scoped data intact: two concurrent
  *     requests each set a tag and a breadcrumb on their isolation scope, and each event carries its own only;
  * (b) the collector receives only our spans (scope `hadron-server`, the request lines' names), none of Sentry's or a
- *     library's;
+ *     library's; since slice 3c also our metrics (at /v1/metrics, same key), which carry nothing of the library's;
  * (c) Sentry's envelopes hold no span or transaction at all (its tracing is null) and none of our trace ids.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -225,8 +225,13 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     }
 
     // (b) the collector holds only our spans, sent with the key from the environment.
-    expect(exports.every((e) => e.path === '/v1/traces' && e.key === OTLP_KEY)).toBe(true);
-    const ours = exports.flatMap((e) => spansOf(e.body));
+    // Since slice 3c the shutdown also flushes the metrics, to /v1/metrics with the same key; nothing goes anywhere else.
+    expect(exports.every((e) => (e.path === '/v1/traces' || e.path === '/v1/metrics') && e.key === OTLP_KEY)).toBe(true);
+    const metricExports = exports.filter((e) => e.path === '/v1/metrics');
+    expect(metricExports.length).toBeGreaterThan(0);
+    // The library's span went to Sentry's provider: neither its tracer nor its span reaches our metrics.
+    for (const e of metricExports) expect(e.body.toString('latin1')).not.toMatch(/some-library|library span/);
+    const ours = exports.filter((e) => e.path === '/v1/traces').flatMap((e) => spansOf(e.body));
     const dbSpans = ours.filter((s) => s.name.startsWith('db '));
     const roots = ours.filter((s) => !s.name.startsWith('db '));
     expect(roots.map((s) => s.name)).toEqual(['query me', 'query me']);
