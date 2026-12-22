@@ -54,7 +54,7 @@ describe('proj registers its own test fillers (#6897)', () => {
     expect(coreNeeds.providers().urnKinds).toEqual(['proj']);
     expect(Object.keys(await resolveSlot('projectZero'))).toEqual(['ensureProjectZero']);
     expect(Object.keys(await resolveSlot('modelGroups'))).toEqual(['effectiveModelGroups', 'matchingModelGroupNames']);
-    expect((await resolveSlot('taskRefs')).resolveTaskRef).toBe(projTask.resolveTaskRef);
+    expect(((await resolveSlot('taskRefs')) as { resolveTaskRef: unknown }).resolveTaskRef).toBe(projTask.resolveTaskRef);
   });
 
   it("in the test setup, core's urnKinds lists platform, then proj, as the composition does", () => {
