@@ -26,9 +26,26 @@ break together fail in the queue and not on `main`.
   another run. Intended, and pinned by the test above.
 - **When a queue entry fails,** the queue removes it and the entries behind it rebuild without it. Read the failing check and fix
   it on the PR branch. A new push means the reviewers who approved the old head must read the new one (or confirm that their
-  approval still holds when only comments or tests changed), and then you enqueue the PR again. Do not re-run a red required
-  check hoping it turns green: a shard that fails for a reason unrelated to your change is a known-flaky finding to record on
-  its issue, and one re-run of just that shard, with the evidence posted, is the most you do.
+  approval still holds when only comments or tests changed), and then you enqueue the PR again.
+- **No second chances for a failed test** (Holger, 2026-12-15, "No second chances for flakey tests."; the rule is
+  `hrn:node:hadronmemory.com:hadron-server:conventions:no-second-chances-for-flaky-tests`). Never re-run a failed test, diagnosed
+  or not, and never push an empty commit to get a new run: a diagnosis justifies the fix, not a re-run. A test that fails outside
+  your change is a finding to record, and it is fixed first in its own test-only PR on `main`, which boards ahead of the PR it
+  blocked. Then either take `main` into the PR, freeze the new head on green CI, bind new seats (every new head needs them: a
+  verdict counts only at the head its seat was bound to) and board it, or board it at its red head under the exception below.
+  Cancel a re-run already started with `gh run cancel <run>`; the cancelled attempt counts for nothing.
+  - **Boarding at a red head** (Holger, 2026-12-17, standing). All of these must hold: the cause is found, in code the PR does not
+    touch; the repair is already on `main`; the merge train's full suite passes on the merged tree; no job is re-run. A merge that
+    is clean as text can still fail to compile, so run `tsc` on the merge result before you say yes.
+  - **In a merge train** (Holger, 2026-12-17, standing, every train; same node as above). The train operator, who pushes the
+    train's merged result to `main`, follows it: a failed test in the train's suite means **no push**. There is no "passed alone
+    twice, so push" check. Post the failure in the team chat, and hold the train until the cause is fixed in its own test-only PR
+    on `main`; then restart it. It does not override the two exceptions around it: a test failure never counts as a job that
+    failed before any repository code ran, and a red PR head boards only when the train's full suite passes on the merged tree.
+  - **A job that failed before any repository code ran** (Holger, 2026-12-18, question QQI, standing). One re-run of that job, once,
+    and only if its log shows that no step after checkout or runner setup ran (for example a failed connection to github.com at
+    `actions/checkout`). Cite the failed step, with the run and job links, on the PR before the re-run. If the same job fails
+    again, or any step after checkout ran, no re-run. A test failure is never covered by this, however sure the diagnosis.
 - **Unit Tests runs (#5765):** on a pull request that is ready for review (related tests, or the full suite for harness changes) and the full suite on every queue entry. A draft pull request
   skips them (a skipped `test` is not a pass: nothing ran), and marking it ready starts a run. A push to `main` starts
   none. After a merge through the queue, the queue entry's run is on the same commit, so look for `main`'s result under

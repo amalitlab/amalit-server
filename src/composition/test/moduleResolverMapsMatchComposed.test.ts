@@ -15,6 +15,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
+import { commentFieldResolvers } from '../../modules/core/api/graphql/schema/resolvers.comments.js';
+import { recoveryFieldResolvers } from '../../modules/core/api/graphql/schema/resolvers.recovery.js';
+import { scopeFieldResolvers } from '../../modules/core/api/graphql/schema/resolvers.scope.js';
+import { signingFieldResolvers } from '../../modules/core/api/graphql/schema/resolvers.signing.js';
+import { coreTypeResolvers } from '../../modules/core/api/graphql/schema/resolvers.types.js';
 
 /** Each file, and how many resolver maps it imports today (a floor: the scan must not silently find nothing). */
 const FILES: Array<[file: string, maps: number]> = [
@@ -31,6 +36,15 @@ const FILES: Array<[file: string, maps: number]> = [
   ['src/modules/platform/mcp/webPollTools.ts', 2],
   ['src/modules/platform/test/encryptMemoryWithSecret.ts', 1],
   ['src/modules/platform/test/startWorkerSessionGql.ts', 1],
+  // #7499
+  ['src/modules/core/mcp/commentTools.ts', 2],
+  ['src/modules/core/mcp/edgeTools.ts', 1],
+  ['src/modules/core/mcp/matchPathsTools.ts', 1],
+  ['src/modules/core/mcp/nodeFindTools.ts', 1],
+  ['src/modules/core/mcp/objectTools.ts', 2],
+  ['src/modules/core/mcp/recoveryTools.ts', 2],
+  ['src/modules/core/mcp/scopeTools.ts', 2],
+  ['src/modules/core/mcp/signingTools.ts', 2],
 ];
 
 const ROOT = new URL('../../../', import.meta.url);
@@ -66,5 +80,19 @@ describe('#6870, #6877: the module maps these files call are what the composed G
       }
     }
     expect(pinned).toBeGreaterThan(0);
+  });
+
+  // #7499: core's tools also call these field resolvers (a comment's author, an asset's link, a scope's owner kind).
+  it.each([
+    ['Asset', coreTypeResolvers.Asset],
+    ['Comment', commentFieldResolvers.Comment],
+    ['NodeSignature', signingFieldResolvers.NodeSignature],
+    ['RecoveryNode', recoveryFieldResolvers.RecoveryNode],
+    ['Scope', scopeFieldResolvers.Scope],
+    ['SigningRequest', signingFieldResolvers.SigningRequest],
+  ] as Array<[string, Record<string, unknown>]>)('the composition serves core\'s own %s fields', (type, own) => {
+    const served = (resolvers as unknown as Record<string, Record<string, unknown>>)[type];
+    expect(Object.keys(own).length).toBeGreaterThan(0);
+    for (const [field, fn] of Object.entries(own)) expect(served[field] === fn, `${type}.${field}`).toBe(true);
   });
 });

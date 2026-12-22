@@ -4,8 +4,9 @@
  * (`judgeBodyEnd`), so the two agree about what "unterminated" means.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { BODY_END_MAX_CHARS, BODY_END_REQUEST_BUDGET_MS, SPEC_LINT_MAX_FINDINGS, lintSpec, type SpecLintFinding } from './specLint.js';
-import { anchorOf, renderSpecDocument, type DocPart } from './specDocument/render.js';
+import { BODY_END_MAX_CHARS, BODY_END_REQUEST_BUDGET_MS, SPEC_LINT_MAX_FINDINGS, lintSpec, newBodyEndBudget, useBodyEndClock, type SpecLintFinding } from './specLint.js';
+import { retirementBanner } from './retireSpecText.js';
+import { anchorOf, renderSpecDocument, type DocPart, type LinkResolution } from './specDocument/render.js';
 
 const spec = (content: string, extra: Record<string, unknown> = {}) =>
   ({ loc: 'cor:api:120:03', name: 'Format: X [cor:api:120:03]', role: 'spec.format', content, ...extra });
@@ -13,12 +14,12 @@ const open = (content: string, extra: Record<string, unknown> = {}): SpecLintFin
   lintSpec(spec(content, extra)).filter((f) => f.rule === 'BODY_END_UNTERMINATED');
 
 /** What the assembled document shows as this body (the part's own block, without its heading and state line). */
-const shown = (body: string): string => {
+const shown = (body: string, links: ReadonlyMap<string, LinkResolution> = new Map()): string => {
   const part = (loc: string, name: string, b: string): DocPart =>
     ({ loc, name, body: b, isPlaceholder: false, superseded: false, supersededBy: [], approval: { state: 'NOT_APPROVED' } });
   const doc = renderSpecDocument({
     memory: 'a:b', renderedAt: new Date(0), feature: part('cor:api:120', 'Feature: F', 'F.'),
-    parts: [part('cor:api:120:03', 'Format: X', body)], links: new Map(),
+    parts: [part('cor:api:120:03', 'Format: X', body)], links,
   });
   return doc.slice(doc.indexOf('Approval: NOT_APPROVED', doc.indexOf(anchorOf('cor:api:120:03'))) + 'Approval: NOT_APPROVED\n\n'.length, -1);
 };
@@ -75,6 +76,18 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     expect(open(body)).toHaveLength(isOpen ? 1 : 0);
   });
 
+  // The document shows a resolved link as Markdown, the lint reads it as text.
+  it.each([
+    ['before the construct', 'See [[cor:api:120:04|the rule]].\n\n<pre x=', true],
+    ['inside the construct', '<pre title="[[cor:api:120:04]]', true],
+    ['inside a closed construct', '<pre title="1">[[cor:api:120:04]]</pre>', false],
+  ])('a link the reader can follow, %s: the lint and the document agree', (_name, body, isOpen) => {
+    const doc = shown(body, new Map([['cor:api:120:04', { kind: 'external', url: 'https://example.com/n', label: 'N' }]]));
+    expect(doc).toContain('](https://example.com/n)');
+    expect(doc.includes('&lt;')).toBe(isOpen);
+    expect(open(body)).toHaveLength(isOpen ? 1 : 0);
+  });
+
   it('an open code fence is reported without a line or a quoted construct', () => {
     const [f] = open('Text.\n\n```js\ncode');
     expect(f).toMatchObject({ line: null });
@@ -91,8 +104,8 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     const [f] = open('# X\n\n\n\nText.\n\n<pre x=\n');
     expect(f).toMatchObject({ line: 7 });
     expect(f!.message).toContain('"<pre x="');
-    // the same line twice cannot be told apart, so no line is guessed
-    expect(open('```\n<pre x=\n```\n\n<pre x=')).toEqual([expect.objectContaining({ line: null })]);
+    // the same line twice (the first inside a fence) is told apart by where the pass found it
+    expect(open('```\n<pre x=\n```\n\n<pre x=')).toEqual([expect.objectContaining({ line: 5 })]);
   });
 
   it('judges the part above the closing rule, as the document shows it', () => {
@@ -111,10 +124,78 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
     expect(open('p\n~~~\n')).toHaveLength(1);
   });
 
-  it('a Rule can carry this finding beside a missing Why; a retired spec, and a node that is no spec, have none', () => {
+  it('a Rule can carry this finding beside a missing Why; a node that is no spec has none', () => {
     expect(lintSpec(spec('# R\n\n<pre x=', { role: 'spec.rule' })).map((f) => f.rule)).toEqual(['RULE_WHY_MISSING', 'BODY_END_UNTERMINATED']);
-    expect(open('Text.\n\n<pre x=', { tags: ['superseded'] })).toEqual([]);
     expect(lintSpec({ loc: 'notes:todo', name: 'Todo', content: '<pre x=' })).toEqual([]);
+  });
+
+  // #7719 item 6 (cor:spc:030:02): the document shows a retired Feature's body first, so its open end swallows the next part like any other.
+  describe('a retired spec', () => {
+    const banner = retirementBanner({ form: 'RESCIND', withdrawn: false, date: '2026-12-21', reason: 'old', successor: null });
+    it.each([
+      ['tagged superseded, a Feature', 'Text.\n\n<pre x=', { tags: ['superseded'], role: 'spec.feature' }],
+      ['tagged superseded, a part with an open fence', 'Text.\n\n```js\ncode', { tags: ['superseded'] }],
+    ])('%s: its open end is reported, as for a spec that is not retired', (_name, body, extra) => {
+      const [found] = open(body, extra);
+      expect(found).toMatchObject({ rule: 'BODY_END_UNTERMINATED', severity: 'ERROR' });
+      const [alike] = open(body, { ...extra, tags: [] });
+      expect(found).toEqual(alike);
+    });
+
+    it('carrying the retirement banner is the same; a closed body has no finding', () => {
+      expect(lintSpec(spec(`# F\n\n${banner}\n\n<pre x=`)).map((f) => f.rule)).toEqual(['BODY_END_UNTERMINATED']);
+      expect(lintSpec(spec('Text.\n\n<pre x="1">a</pre>', { tags: ['superseded'] }))).toEqual([]);
+    });
+
+    it('its Why section and its restricting sentences are still not judged', () => {
+      const body = '# Rule Spec: A\n\nX is excluded from the list.\n\n<pre x=';
+      expect(lintSpec(spec(body, { role: 'spec.rule' })).map((f) => f.rule)).toEqual(['RULE_WHY_MISSING', 'BODY_END_UNTERMINATED', 'LIMIT_WITHOUT_REASON']);
+      expect(lintSpec(spec(body, { role: 'spec.rule', tags: ['superseded'] })).map((f) => f.rule)).toEqual(['BODY_END_UNTERMINATED']);
+    });
+
+    it('is charged to the request budget and can be reported as not checked', () => {
+      const spent = { spentMs: BODY_END_REQUEST_BUDGET_MS, now: () => 0 };
+      expect(lintSpec(spec('Text.\n\n<pre x=', { tags: ['superseded'] }), spent).map((f) => f.rule)).toEqual(['BODY_END_NOT_CHECKED']);
+    });
+  });
+
+  // #7719 item 5: only the construct is quoted, never the text before it on its line.
+  it('quotes the construct from where it opens, not the whole line', () => {
+    const [f] = open('Text.\n\nSome text <pre x=');
+    expect(f!.message).toContain('It opens at "<pre x=".');
+    expect(f!.message).not.toContain('Some text');
+  });
+
+  // #7719 item 3: the line is the stored line, mapped back from the one the document shows.
+  it.each([
+    ['a heading the document moves down a level, with the same text in a fence above', '# T\n\n```\n### Z <pre x=\n```\n\n## Z <pre x=', 7],
+    ['the title and blank runs the document drops', '# Title\n\n\n\nText.\n\n\n\n<pre x=', 9],
+    ['a spec-core divider line the document drops', '<div class="spec-core"></div>\nText.\n<pre x=', 3],
+    ['CRLF line ends', 'Text.\r\n\r\n<pre x=', 3],
+    ['a bare CR above counts as a line end, as in the other findings', 'a\rb\n\n<pre x=', 4],
+    ['a NUL on the line', 'Text.\n\n<pre\u0000 x=', 3],
+    ['the construct on the first line', '<pre x=', 1],
+    ['text below the closing rule', 'Text.\n\n<pre x=\n\n---\n\n<pre x=', 3],
+  ])('names the stored line: %s', (_name, body, line) => {
+    expect(open(body)).toEqual([expect.objectContaining({ line })]);
+  });
+
+  it('a body at the length limit, of each hard shape, is judged within a small part of the request budget', () => {
+    for (const unit of ['<a ', '<pre x=', '<!-- ', '```\n<x', '<div title="', 'text [[a:b:1]] more\n', '- i\n  ```\ncode\n```\n</x>\n', '<p>x</p>\n<!--', '&#x2d;<a id=', '<']) {
+      const body = `T.\n\n${unit.repeat(Math.ceil(BODY_END_MAX_CHARS / unit.length))}`.slice(0, BODY_END_MAX_CHARS - 7) + '<pre x=';
+      expect(body.length, JSON.stringify(unit)).toBe(BODY_END_MAX_CHARS);
+      const budget = newBodyEndBudget();
+      expect(lintSpec(spec(body), budget).map((f) => f.rule), JSON.stringify(unit)).toContain('BODY_END_UNTERMINATED');
+      // measured at about 14 ms at most; the bound is a hundred times that, so only a change in kind breaks it
+      expect(budget.spentMs, JSON.stringify(unit)).toBeLessThan(BODY_END_REQUEST_BUDGET_MS);
+    }
+  });
+
+  it('the clock of a new budget can be replaced without touching performance.now, and is put back', () => {
+    const real = performance.now;
+    const restore = useBodyEndClock(() => 5);
+    try { expect(newBodyEndBudget().now()).toBe(5); expect(performance.now).toBe(real); } finally { restore(); }
+    expect(newBodyEndBudget().now()).not.toBe(5);
   });
 
   it('a body too long to judge says so in a WARNING of its own; text below the closing rule does not count', () => {
@@ -135,6 +216,11 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
       [['BODY_END_UNTERMINATED', 'ERROR']], [['BODY_END_UNTERMINATED', 'ERROR']],
       [['BODY_END_NOT_CHECKED', 'WARNING']], [['BODY_END_NOT_CHECKED', 'WARNING']],
     ]);
+    // a judgement that throws is charged too
+    const thrown = { spentMs: 0, now: budget.now };
+    const broken = vi.spyOn(String.prototype, 'lastIndexOf').mockImplementation(() => { throw new Error('judging failed'); });
+    try { expect(() => lintSpec(spec('Text.\n\n<pre x='), thrown)).toThrow('judging failed'); } finally { broken.mockRestore(); }
+    expect(thrown.spentMs).toBe(BODY_END_REQUEST_BUDGET_MS / 2);
     // a spec read without a shared budget has its own
     expect(open('Text.\n\n<pre x=')).toHaveLength(1);
   });

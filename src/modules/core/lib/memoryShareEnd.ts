@@ -33,17 +33,29 @@ export async function findLiveMemoryShare(
   return rows[0] ?? null;
 }
 
+declare const wholeLiveShares: unique symbol;
+/**
+ * #7726: a grantee's whole live set (every live share on a live personal memory), the only map a batch row gate may be
+ * handed as `shareRoles`, since a memory with no entry is judged to have no share. Only the no-`memoryIds` form of
+ * {@link findLiveMemoryShares} yields one; a map read for chosen memories is a plain `Map` and does not type-check there.
+ */
+export type WholeLiveShares = ReadonlyMap<string, MemoryShareRole> & { readonly [wholeLiveShares]: true };
+
 /**
  * #6958: a grantee's live shares, read for a batch in one statement, with the end time judged in it as
  * {@link findLiveMemoryShare} judges one: memory id to role. With `memoryIds`, only those memories; without, every live
  * personal memory shared with the grantee (the candidates of a share listing). An ended share is left out here, so a batch
  * that passes this map on admits exactly what a point read of each share admits.
  */
+/** The grantee's whole live set (every live share on a live personal memory): the brand is compile-time only, and says the set was read for this call. */
+export async function findLiveMemoryShares(db: Db, granteeId: string): Promise<WholeLiveShares>;
+/** The grantee's live shares among the given memories only: a plain map, never a `shareRoles` for a row gate. */
+export async function findLiveMemoryShares(db: Db, granteeId: string, memoryIds: readonly string[]): Promise<Map<string, MemoryShareRole>>;
 export async function findLiveMemoryShares(
   db: Db,
   granteeId: string,
   memoryIds?: readonly string[],
-): Promise<Map<string, MemoryShareRole>> {
+): Promise<ReadonlyMap<string, MemoryShareRole>> {
   if (memoryIds !== undefined && memoryIds.length === 0) return new Map();
   const rows = await db.$queryRaw<Array<{ memory_id: string; role: MemoryShareRole }>>(memoryIds !== undefined
     ? Prisma.sql`

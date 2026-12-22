@@ -37,6 +37,7 @@ import { type AuthContext } from '../../auth/middleware/auth.js';
 import { validateSessionBinding } from '../../platform/lib/requestSessionBinding.js';
 import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
+import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
@@ -232,7 +233,7 @@ export function renderRosterEntry(r: RosterRow, asOf: Date): string {
     // #2138 §3.4
     r.checkStatus ? renderCheckStatusShort(r.checkStatus) : null,
     // #2223: already behind the working-state and name gates by the time it reaches a row.
-    r.heldBy ? `held by ${r.heldBy.handle ? `@${r.heldBy.handle} (hrn:user:${r.heldBy.handle})` : `user ${r.heldBy.id}`}${r.heldBy.name ? ` ${r.heldBy.name}` : ''}` : null,
+    r.heldBy ? `held by ${r.heldBy.handle ? `@${r.heldBy.handle} (${urnPrefix('user')}${r.heldBy.handle})` : `user ${r.heldBy.id}`}${r.heldBy.name ? ` ${r.heldBy.name}` : ''}` : null,
     r.modelGroups === null ? 'model groups unavailable' : r.modelGroups ? `model groups ${r.modelGroups.length ? r.modelGroups.join('/') : 'none'}` : null,
   ].filter(Boolean);
   return `${r.name} — ${r.state}: ${facts.join('; ')}`;
@@ -378,7 +379,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     // #1868: the presented hdr_user_ key, so the shared authorized transaction
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,

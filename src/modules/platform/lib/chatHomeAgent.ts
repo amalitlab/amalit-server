@@ -1,4 +1,4 @@
-import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
+import type { Agent, PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { canManageAgentSystemMemory } from './auth/managedSystemMemory.js';
 import { isAgentInstalledAndLicensed } from './appAgent.js';
 import { AgentNotFoundError } from '../../../shared/lib/entityRef/errors.js';
@@ -93,11 +93,75 @@ export async function resolveChatHomeAgent(
     if (found?.deletedAt) deletedAgentId = found.id;
     else agent = found;
   } else {
-    const legacy = await db.agent.findMany({
-      where: { deletedAt: null, memoryItems: { some: { memoryId: memory.id, deletedAt: null } } },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
-    agent = legacy.find((a) => (a as any).systemMemoryId) ?? null;
+    agent = (await legacyChatHomeAgents(db, [memory.id])).get(memory.id) ?? null;
   }
   return { agent: await chatHomeAgentIfReachable(db, memory, agent, caller), deletedAgentId };
+}
+
+/**
+ * #3464 slice C: the legacy arm of the chat-home choice, batched. For each memory, the first non-deleted Agent that has a
+ * system memory and is linked to it by a LIVE (not soft-deleted) memory item, in the documented order (createdAt, id).
+ * A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
+ * Only a memory with neither a recorded Agent nor a pointer reaches this arm.
+ *
+ * "Has a system memory" refuses NULL and '' alike, as the JS check this replaced did (#7884): the column has no foreign
+ * key, so '' is storable, and {@link callerReachesAgent} reads '' as no definition too.
+ */
+export async function legacyChatHomeAgents(
+  db: PrismaClient | Prisma.TransactionClient,
+  memoryIds: readonly string[],
+): Promise<Map<string, Agent>> {
+  const chosen = new Map<string, Agent>();
+  if (memoryIds.length === 0) return chosen;
+  const where: Prisma.AgentWhereInput = {
+    deletedAt: null,
+    // Spelled as two operands for the reader; `<> ''` alone would drop NULL too.
+    AND: [{ systemMemoryId: { not: null } }, { NOT: { systemMemoryId: '' } }],
+    memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } },
+  };
+  const order: Prisma.AgentOrderByWithRelationInput[] = [{ createdAt: 'asc' }, { id: 'asc' }];
+  // One memory (the turn): every Agent the query finds is linked to it, so the first is the choice and the links need not
+  // be read back.
+  if (memoryIds.length === 1) {
+    const first = await db.agent.findFirst({ where, orderBy: order });
+    if (first) chosen.set(memoryIds[0], first);
+    return chosen;
+  }
+  const agents = await db.agent.findMany({
+    where,
+    orderBy: order,
+    include: { memoryItems: { where: { memoryId: { in: [...memoryIds] }, deletedAt: null }, select: { memoryId: true } } },
+  });
+  for (const { memoryItems, ...agent } of agents) {
+    for (const item of memoryItems) if (!chosen.has(item.memoryId)) chosen.set(item.memoryId, agent);
+  }
+  return chosen;
+}
+
+/**
+ * #3464 slice C (design amendment 3): the chat roots whose chosen Agent is `agentId`, as a `where` over chat-root nodes,
+ * so `myChats` lists exactly the chats {@link resolveChatHomeAgent} would answer with that Agent. The same order as the
+ * turn: the chat's recorded Agent (only while its home memory has an App), else the memory's `sharedMemoryOfAgentId`,
+ * else its `userMemoryOfAgentId`, else the legacy link. The legacy arm cannot be a clause (it is a first-by-order over
+ * links), so the caller resolves it once with {@link legacyChatHomeAgents} and passes the memories whose choice is
+ * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
+ */
+export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
+  const recordedWins: Prisma.NodeWhereInput = {
+    chatRootCounter: { is: { agentId: { not: null } } },
+    memory: { appId: { not: null } },
+  };
+  return {
+    OR: [
+      { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } },
+      {
+        NOT: recordedWins,
+        memory: { OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
+      },
+      {
+        NOT: recordedWins,
+        memory: { sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
+      },
+    ],
+  };
 }

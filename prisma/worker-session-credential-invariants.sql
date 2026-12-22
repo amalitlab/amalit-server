@@ -1,7 +1,9 @@
--- #1880 (S1): a worker session's credential. One source, shared verbatim with migration
--- 20261215150000_worker_session_credentials (pinned by src/modules/platform/lib/workerSessionCredential1880.test.ts).
+-- #1880 (S1, S3): a worker session's credential. One source, shared verbatim with two migrations (pinned by
+-- src/modules/platform/lib/workerSessionCredential1880.test.ts): 20261221100000_worker_session_credential_switch_on has
+-- the part between the S3 markers, and 20261215150000_worker_session_credentials has everything after it.
 -- After worker-reference-invariants.sql, whose fence function the last trigger uses.
 
+-- S3 begin
 -- The closed sets, and a revocation that is set whole or not at all.
 ALTER TABLE worker_session_credentials DROP CONSTRAINT IF EXISTS chk_worker_session_credential_shape;
 ALTER TABLE worker_session_credentials ADD CONSTRAINT chk_worker_session_credential_shape CHECK (
@@ -14,10 +16,15 @@ ALTER TABLE worker_session_credentials ADD CONSTRAINT chk_worker_session_credent
   AND (revoked_at IS NULL) = (revoked_reason IS NULL)
   AND (revoked_reason IS NULL OR revoked_reason IN (
     'session-ended', 'session-deleted', 'session-expired', 'session-rebound', 'worker-retired', 'hold-changed',
-    'holder-deleted', 'holder-may-not-hold', 'lineage-withdrawn'))
+    'holder-deleted', 'holder-may-not-hold', 'lineage-withdrawn', 'issued-before-switch-on'))
   AND key_hash ~ '^[0-9a-f]{64}$'
   AND length(key_preview) = 4
 );
+
+-- The first switch-on is one row, written once: a changed or removed one would end every live credential again.
+ALTER TABLE worker_session_credential_switch_on DROP CONSTRAINT IF EXISTS chk_worker_session_credential_switch_on_single;
+ALTER TABLE worker_session_credential_switch_on ADD CONSTRAINT chk_worker_session_credential_switch_on_single CHECK (id = 'platform');
+-- S3 end
 
 -- One live credential per session.
 CREATE UNIQUE INDEX IF NOT EXISTS worker_session_credentials_live_session_uniq

@@ -139,7 +139,7 @@ describe('/graphql serves the functions core states', () => {
     expect(Object.keys(guardNodeFieldsFromAbove(all)).sort()).toEqual([...NODE_FIELDS_FROM_ABOVE].sort());
     const { specLint: _left, ...less } = all;
     expect(() => guardNodeFieldsFromAbove(less as typeof all)).toThrow(/missing: \[specLint\]/);
-    expect(() => guardNodeFieldsFromAbove({ ...all, content: () => null })).toThrow(/not in the list: \[content\]/);
+    expect(() => guardNodeFieldsFromAbove({ ...all, content: () => null })).toThrow(/edit that list in src\/modules\/core\/api\/graphql\/schema\/nodeFieldGuards\.ts\): not in the list: \[content\]/);
   });
 });
 
@@ -201,6 +201,7 @@ describe('what the slot memoryInheritance answers the projection', () => {
     await expect(inheritedEdges(db, { ...ask('out'), ends: 'identity', maxResults: 2, onLimit })).rejects.toBeInstanceOf(TooMany);
     await expect(inheritedEdges(db, { ...ask('out'), ends: 'identity', maxResults: 2 })).rejects.toThrow('Inherited edge result limit exceeded.');
     expect(await inheritedEdges(db, { ...ask('out'), ends: 'identity', maxResults: 3, onLimit })).toHaveLength(3);
+    // @ts-expect-error The type requires the limit too (#7664).
     await expect(inheritedEdges(db, { ...ask('out'), ends: 'identity' })).rejects.toThrow(/needs `maxResults`/);
   });
 

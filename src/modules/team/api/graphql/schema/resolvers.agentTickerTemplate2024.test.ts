@@ -65,6 +65,60 @@ describe('#2024 template CRUD', () => {
     expect(await db.agentTickerTemplate.count({ where: { agentId } })).toBe(1);
   });
 
+  // #7776: the name clash is the unique index's rule, lower(name) = lower($1); `_` and `%` are characters, not wildcards.
+  it('create: a name with _ or % clashes only with the same name, ignoring case', async () => {
+    await declare('Run-once');
+    const underscore = await declare('Run_once');
+    expect(underscore).toMatchObject({ name: 'Run_once' });
+    expect(await refusal(declare('RUN-ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    expect(await refusal(declare('run_ONCE'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    // The wildcard goes in the NEW name: with Pctx live, ILIKE 'Pct%' matches it, so the old check refused this create.
+    await declare('Pctx');
+    await declare('Pct%');
+    expect(await refusal(declare('PCT%'))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    // A backslash is a character too (ILIKE's escape).
+    await declare('Back\\slash');
+    await declare('Back\\\\slash');
+    expect(await db.agentTickerTemplate.count({ where: { agentId, deletedAt: null } })).toBe(6);
+  });
+
+  it('a soft-deleted template holds no name: the same name, and a wildcard match, are free', async () => {
+    const gone = await declare('Run-once');
+    await M.deleteAgentTickerTemplate({}, { id: gone.id, expectedRevision: 1 }, ctx);
+    expect(await declare('RUN-ONCE')).toMatchObject({ name: 'RUN-ONCE' });
+  });
+
+  it('rename: a name with _ or % clashes only with the same name, ignoring case', async () => {
+    await declare('Run-once');
+    const other = await declare('Other');
+    const renamed = await M.updateAgentTickerTemplate({}, { id: other.id, expectedRevision: 1, input: { name: 'Run_once' } }, ctx);
+    expect(renamed).toMatchObject({ name: 'Run_once', revision: 2 });
+    const third = await declare('Third');
+    expect(await refusal(M.updateAgentTickerTemplate({}, { id: third.id, expectedRevision: 1, input: { name: 'run-ONCE' } }, ctx))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    expect(await refusal(M.updateAgentTickerTemplate({}, { id: third.id, expectedRevision: 1, input: { name: 'RUN_ONCE' } }, ctx))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    // A template renamed to its own name in another case is not a clash with itself.
+    const self = await M.updateAgentTickerTemplate({}, { id: other.id, expectedRevision: 2, input: { name: 'RUN_ONCE' } }, ctx);
+    expect(self.name).toBe('RUN_ONCE');
+    // The wildcard goes in the NEW name here too: with Pctx live, ILIKE 'Pct%' matched it and refused this rename.
+    await declare('Pctx');
+    const pct = await declare('Plain');
+    const toPct = await M.updateAgentTickerTemplate({}, { id: pct.id, expectedRevision: 1, input: { name: 'Pct%' } }, ctx);
+    expect(toPct.name).toBe('Pct%');
+  });
+
+  it('a template name is compared as written, on create and on update', async () => {
+    await declare('Daily run');
+    for (const name of ['Daily_run', 'Daily%', 'Daily run\\']) {
+      expect((await declare(name)).name).toBe(name);
+      expect(await refusal(declare(name.toUpperCase()))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+    }
+    const t = await declare('Other');
+    const rename = (name: string, expectedRevision: number) => M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision, input: { name } }, ctx);
+    expect((await rename('Dail_ run', 1)).name).toBe('Dail_ run');
+    expect((await rename('Daily ru\\', 2)).name).toBe('Daily ru\\');
+    expect(await refusal(rename('DAILY_RUN', 3))).toBe('TICKER_TEMPLATE_NAME_TAKEN');
+  });
+
   it('update: omitted fields preserved, revision increments, a stale revision refuses and writes nothing', async () => {
     const t = await declare('Beat', { reasons: ['EVERY_TICK'], relevance: 'MENTIONS' });
     const u = await M.updateAgentTickerTemplate({}, { id: t.id, expectedRevision: 1, input: { cadenceSeconds: 3600 } }, ctx);
@@ -217,6 +271,16 @@ describe('#2024 cast instantiation', () => {
     await db.ticker.create({ data: { tickCode: 'tick.fixture', appId, name: 'base tick · iris', slug: 'taken', cadenceSeconds: 600, ownerUserId: ctx.userId } });
     expect(await refusal(cast('Iris'))).toBe('TICKER_NAME_TAKEN');
     expect(await db.worker.count({ where: { appId } })).toBe(0);
+  });
+
+  it('a generated name is compared as written with the live tickers', async () => {
+    await declare('Base%');
+    const live = (name: string, slug: string) =>
+      db.ticker.create({ data: { tickCode: 'tick.fixture', appId, name, slug, cadenceSeconds: 600, ownerUserId: ctx.userId } });
+    await live('Base tick · Iris', 'look-alike');
+    await expect(cast('Iris')).resolves.toMatchObject({ name: 'Iris' });
+    await live('base% · anne', 'same-name');
+    expect(await refusal(cast('Anne'))).toBe('TICKER_NAME_TAKEN');
   });
 
   it('a later template edit or removal reaches only future casts', async () => {

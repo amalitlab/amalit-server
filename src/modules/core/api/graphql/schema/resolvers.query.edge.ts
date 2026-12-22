@@ -17,6 +17,21 @@ export interface EdgeFilterInput {
   includeDeleted?: boolean | null;
 }
 
+/**
+ * The memory half of the single-edge read gate: the edge's own memory and the memory of each end must be readable
+ * (hadron-internal#79). Shared with the reverse-link advice, which asks it about a link a write has since replaced
+ * (hadron-internal#152), so the two cannot drift.
+ */
+export async function edgeMemoriesReadable(ctx: Context, memories: { edge: string; source: string; target: string }): Promise<boolean> {
+  const access = await memoryAccessFilter(ctx);
+  if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
+    if (!(access.memoryId.in as string[]).includes(memories.edge)) return false;
+  }
+  const touched = [memories.edge, memories.source, memories.target];
+  const listable = await listableMemories(null, ctx, touched);
+  return touched.every((memoryId) => listable.has(memoryId));
+}
+
 export const edgeQueries = {
   // Uniform single-edge read: ref = PK | hrn:edge:<memory-urn>::<loc>.
   // Access: the edge's (denormalized, source-side) memory and the memory of each end must be readable (hadron-internal#79).
@@ -34,13 +49,7 @@ export const edgeQueries = {
     const row = await ctx.db.edge.findUnique({ where: { id }, include: { source: { select: { memoryId: true } }, target: { select: { memoryId: true } } } });
     if (!row || row.deletedAt) return null;
     const { source, target, ...edge } = row;
-    const access = await memoryAccessFilter(ctx);
-    if (access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId) {
-      if (!(access.memoryId.in as string[]).includes(edge.memoryId)) return null;
-    }
-    const touched = [edge.memoryId, source.memoryId, target.memoryId];
-    const listable = await listableMemories(null, ctx, touched);
-    if (!touched.every((memoryId) => listable.has(memoryId))) return null;
+    if (!await edgeMemoriesReadable(ctx, { edge: edge.memoryId, source: source.memoryId, target: target.memoryId })) return null;
     return edge;
   },
 

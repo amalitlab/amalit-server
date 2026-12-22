@@ -81,6 +81,7 @@ import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
@@ -697,7 +698,7 @@ async function resolveMentionTokens(
   // not fully qualified, so retry with the user URN prefix.
   const userCandidates = mentionsRef.includes(':')
     ? [mentionsRef]
-    : [mentionsRef, `hrn:user:${mentionsRef}`];
+    : [mentionsRef, `${urnPrefix('user')}${mentionsRef}`];
   for (const candidate of userCandidates) {
     try {
       const { id } = await resolveUserRef(ctx.db, candidate);
@@ -2152,9 +2153,12 @@ export const teamChatQueries = {
   },
 };
 
+/** The current schemes' `node:` prefix, in any letter case (a refusal of the legacy `urn:` is deliberate). */
+const CURRENT_NODE_URN_PREFIX = currentUrnTypePrefixPattern('node');
+
 /** #3307: a message instruction uses the SAME Channel read gate as channelMessages, with no cursor write. */
 export async function readableInstructionMessageApp(ctx: Context, ref: string): Promise<string | null> {
-  if (!/^hrn:node:/i.test(ref)) return null;
+  if (!CURRENT_NODE_URN_PREFIX.test(ref)) return null;
   let nodeId: string;
   try { nodeId = (await resolveNodeRef(ctx.db, ref)).id; }
   catch (e) { if (e instanceof NodeNotFoundError || e instanceof AmbiguousLegacyUrnError || e instanceof UrnNotQualifiedError) return null; throw e; }
