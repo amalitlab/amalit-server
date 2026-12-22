@@ -104,18 +104,43 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
     await db.organization.update({ where: { id: org.id }, data: { githubAppPrivateKeyEncrypted: 'sealed' } });
     const { sessionId } = await start();
-    await leave(admin.id);
-    const fields = (await ask(asUser(admin), '{ __type(name: "Organization") { fields { name type { kind ofType { kind ofType { kind ofType { kind } } } } } } }')).data.__type.fields as Array<{ name: string; type: { kind: string; ofType?: { kind: string; ofType?: { kind: string; ofType?: { kind: string } } } } }>;
-    const kinds = (t: { kind: string; ofType?: unknown }): string[] => (t ? [t.kind, ...kinds((t as { ofType?: { kind: string } }).ofType as { kind: string })] : []);
+    type T = { kind: string; ofType?: T };
+    const fields = (await ask(asUser(admin), '{ __type(name: "Organization") { fields { name args { name } type { kind ofType { kind ofType { kind ofType { kind } } } } } } }')).data.__type.fields as Array<{ name: string; args: unknown[]; type: T }>;
+    const kinds = (t?: T): string[] => (t ? [t.kind, ...kinds(t.ofType)] : []);
+    const read = async (as: Context, f: { name: string; type: T }) => {
+      const sub = kinds(f.type).some((k) => k === 'OBJECT' || k === 'INTERFACE' || k === 'UNION') ? ' { __typename }' : '';
+      return ask(as, `query($r: ID!) { impersonationSession(ref: $r) { organization { ${f.name}${sub} } } }`, { r: sessionId });
+    };
     const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
-    expect(fields.length).toBeGreaterThan(10);
+    // Not seeded here: each judges the caller on its own and has its own pins (App access gate, exchange connections, subscriptions).
+    const UNSEEDED = new Set(['apps', 'exchangeConnections', 'subscriptions']);
+    // The members list has no resolver: an error for the member too, never data.
+    const ERRORS = new Set(['members']);
+    const names = fields.map((f) => f.name);
+    expect(names.length).toBeGreaterThan(10);
+    for (const u of UNSEEDED) expect(names, u).toContain(u);
+    for (const f of fields) expect(f.args, `${f.name} takes arguments: supply them here`).toEqual([]);
+    const emptyOf = (v: unknown) => v === null || v === false || (Array.isArray(v) && v.length === 0);
+    const memberCtx = asUser(admin);
+    const asMember = new Map<string, unknown>();
     for (const f of fields) {
-      const isObject = kinds(f.type).includes('OBJECT');
-      const { data, errors } = await ask(asUser(admin), `query($r: ID!) { impersonationSession(ref: $r) { organization { ${f.name}${isObject ? ' { __typename }' : ''} } } }`, { r: sessionId });
-      if (errors.length) continue; // an error carries no data
+      if (UNSEEDED.has(f.name)) continue;
+      const { data, errors } = await read(memberCtx, f);
+      if (ERRORS.has(f.name)) { expect(errors, `${f.name} as a member`).not.toEqual([]); continue; }
+      expect(errors, `${f.name} as a member`).toEqual([]);
+      asMember.set(f.name, data.impersonationSession.organization[f.name]);
+      // The field has data for a member, so an empty answer for the former member below says something.
+      if (!CLOSED_SCALARS.has(f.name) && f.name !== 'hasGithubAppPrivateKey') expect(emptyOf(asMember.get(f.name)), `${f.name} is seeded for the member`).toBe(false);
+    }
+    await leave(admin.id);
+    for (const f of fields) {
+      if (UNSEEDED.has(f.name)) continue;
+      const { data, errors } = await read(memberCtx, f);
+      if (ERRORS.has(f.name)) { expect(errors, `${f.name} as a former member`).not.toEqual([]); continue; }
+      expect(errors, `${f.name} as a former member`).toEqual([]);
       const value = data.impersonationSession.organization[f.name];
-      if (CLOSED_SCALARS.has(f.name)) expect(value, f.name).not.toBeNull();
-      else expect([null, false, []], f.name).toContainEqual(value);
+      if (CLOSED_SCALARS.has(f.name)) expect(value, f.name).toEqual(asMember.get(f.name));
+      else expect(emptyOf(value), `${f.name} for a former member`).toBe(true);
     }
   });
 
