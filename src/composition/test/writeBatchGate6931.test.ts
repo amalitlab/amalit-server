@@ -45,6 +45,22 @@ const differences = async (opts: (auth: (typeof callers)[string]) => Promise<{ a
 };
 
 describe('#6931 item 9: the batch write gate is the single gate over the access world', { timeout: CASE_TIMEOUT }, () => {
+  // #7981 item 6: the callers with no user id are compared above like the rest, but an equality with the point gate cannot see a
+  // change to the rows both answer from. Their answers are few, so they are pinned: a bound session writes its own session
+  // row, no other App key and no AppRun without a user writes anything in this world.
+  it('the callers with no user id write exactly these rows', async () => {
+    const nameOf = new Map(Object.entries(memories).map(([n, m]) => [m.id, n]));
+    const wrote: Record<string, string[]> = {};
+    for (const [caller, auth] of Object.entries(callers)) {
+      if (auth.userId || caller === 'anon') continue;
+      wrote[caller] = [...await filterWritableMemoryIds(db, auth, memoryIds())].map((id) => nameOf.get(id)!).sort();
+    }
+    expect(wrote).toEqual({
+      'key:app1': [], 'key:app1+session': ['app:session:app1'], 'key:app2': [], 'key:app-gone': [],
+      'key:solo-app': [], 'key:app-x': [], 'key:po-app': [], 'run:app1:userless': [],
+    });
+  });
+
   it('with its own access map, it writes exactly what canWriteToMemory writes, for every caller and memory', async () => {
     expect(Object.keys(callers).length).toBeGreaterThan(10);
     expect(await differences(async () => ({}))).toEqual([]);
