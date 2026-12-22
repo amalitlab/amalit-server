@@ -3506,9 +3506,12 @@ export const coreTypeDefs = `#graphql
     partial-access caller's file — full: true included — omits those edges.
     The round trip is additive: "amalit node import --with-edges" wires the
     edges the file carries and never deletes an edge the file lacks, so an
-    omitted edge survives a restore into a memory that still has it. The
-    PDF's Edges section applies the same readability rule and additionally
-    drops soft-deleted targets (it prints locs, so it keeps only live ones).
+    omitted edge survives a restore into a memory that still has it.
+    An edge to a soft-deleted target is exported in MD and JSON only to a
+    caller who may recover deleted nodes in the target's memory
+    (hrn:node:hadronmemory.com:specs:cor:dmo:010:04); it is left out for
+    everyone else. The PDF's Edges section applies the same readability rule
+    and leaves out soft-deleted targets for every caller.
     ref: the node's PK or URN (hrn:node:hadronmemory.com:specs:cor:api:140). Auth: the same node-read gate as
     node(ref:), including read-only PUBLIC knowledge for an App key or userless
     run (hrn:node:hadronmemory.com:specs:cor:acl:010:01). A node the caller can't read, a missing ref and a
