@@ -13,10 +13,11 @@ import { generateId } from '../../shared/lib/id.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { acceptWorkerSessionCredential, bindLineageOf, recordCredentialSwitchOn } from '../../modules/platform/lib/workerSessionCredential.js';
-import { mintUserApiKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
+import { USER_API_KEY_PREFIX, hashUserApiKey, mintUserApiKey, resolveCredentialContextWithStatus } from '../../modules/auth/middleware/auth.js';
 import { liveReadSnapshotContext, withAuthorizedTx } from '../../modules/auth/api/graphql/schema/authorizedTx.js';
 import { Prisma } from '../../generated/prisma/index.js';
 import { isOrgAdminFor } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { memoryAccessRules } from '../../modules/core/lib/auth/memoryAccessRules.js';
 import { loadViewerManages } from '../../modules/platform/api/graphql/schema/resolvers.appViewerManages.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -102,6 +103,12 @@ describe('#7701 item 15: the credential starts a run only on an App of its own A
     // A credential with a blank id is still a credential: refused, never read as the holder (blind P3 at 98212232).
     const blank = { ...asCredential(c), workerCredential: { id: '', sessionId: c.sessionId, workerId: c.workerId } } as unknown as Context;
     expect(await codeOf(runTask(sibling, blank))).toBe('FORBIDDEN');
+    // And on the participation predicate (local delta P3 at 56e69703): a blank id takes part in nothing, where the real
+    // credential and its holder take part in their own App.
+    const homeRow = await db.app.findUniqueOrThrow({ where: { id: home.id }, select: { id: true, organizationId: true, ownerUserId: true } });
+    expect(await isAppParticipant(person(), homeRow)).toBe(true);
+    expect(await isAppParticipant(asCredential(c), homeRow)).toBe(true);
+    expect(await isAppParticipant(blank, homeRow)).toBe(false);
   });
 
   it('organization: importNode into another organization\'s App writes no node and starts no run', async () => {
@@ -201,6 +208,21 @@ describe('#7701 item 2: the credential is read again inside the authorized trans
 const within = (p: Promise<unknown>, ms = 400): Promise<'done' | 'waiting'> =>
   Promise.race([p.then(() => 'done' as const, () => 'done' as const), new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), ms))]);
 
+/**
+ * Whether a transaction of this test's database waits for a row lock now (blind delta P3 at 56e69703): seen in pg_locks,
+ * so a slow statement that waits for nothing is not taken for contention. Polls for up to 2 s.
+ */
+async function waitsOnARow(): Promise<boolean> {
+  for (let tries = 0; tries < 40; tries++) {
+    const [{ waiting }] = await db.$queryRaw<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE a.datname = current_database() AND NOT l.granted AND l.locktype IN ('transactionid', 'tuple')`;
+    if (waiting > 0) return true;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
 /** A gate: `open()` releases every `wait`. */
 function gate(): { wait: Promise<void>; open: () => void } {
   let open!: () => void;
@@ -219,26 +241,44 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
   const revoker = (change: (tx: Prisma.TransactionClient) => Promise<unknown>, held: () => void, release: Promise<void>) =>
     db.$transaction(async (tx) => { await change(tx); held(); await release; }, { timeout: 30_000 });
 
-  const ends: Array<[string, (c: Credential, other: string) => (tx: Prisma.TransactionClient) => Promise<unknown>, boolean]> = [
-    ['its worker changes hands', (c, other) => (tx) => tx.worker.update({ where: { id: c.workerId }, data: { heldByUserId: other, heldAt: new Date() } }), false],
+  /** What the credential was issued from: the person's token, a login key, a sign-in, or a login key minted in a sign-in. */
+  type Lineage = 'token' | 'key' | 'sign-in' | 'key-of-sign-in';
+  /** The sign-in the credential descends from, directly or through its key (blind delta P3 at 56e69703: the sign-in lock). */
+  const signInOf = async (tx: Prisma.TransactionClient, c: Credential): Promise<string> => {
+    const row = await tx.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } });
+    if (row.lineageSignInId) return row.lineageSignInId;
+    return (await tx.userApiKey.findUniqueOrThrow({ where: { id: row.lineageUserApiKeyId! } })).originSignInId!;
+  };
+  const endSignIn = (c: Credential) => async (tx: Prisma.TransactionClient) =>
+    tx.signIn.update({ where: { id: await signInOf(tx, c) }, data: { endedAt: new Date(), endReason: 'signout' } });
+  const ends: Array<[string, (c: Credential, other: string) => (tx: Prisma.TransactionClient) => Promise<unknown>, Lineage]> = [
+    ['its worker changes hands', (c, other) => (tx) => tx.worker.update({ where: { id: c.workerId }, data: { heldByUserId: other, heldAt: new Date() } }), 'token'],
     ['the key it was issued from is revoked', (c) => async (tx) => {
       const keyId = (await tx.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).lineageUserApiKeyId!;
       return tx.userApiKey.update({ where: { id: keyId }, data: { revokedAt: new Date() } });
-    }, true],
+    }, 'key'],
+    ['the sign-in it was issued from ends', endSignIn, 'sign-in'],
+    ['the sign-in its key was minted in ends', endSignIn, 'key-of-sign-in'],
     // A rebind does not fire the session trigger (only an end or a delete does): the session's own lock orders it.
-    ['its session is rebound to another person', (c, other) => (tx) => tx.session.update({ where: { id: c.sessionId }, data: { userId: other } }), false],
+    ['its session is rebound to another person', (c, other) => (tx) => tx.session.update({ where: { id: c.sessionId }, data: { userId: other } }), 'token'],
     // A door that ends it by stamping the credential alone (`stampMayNotHold`: a lost App, an uninstall): the credential's lock.
-    ['a door stamps it (its holder may no longer hold the worker)', (c) => (tx) => tx.workerSessionCredential.update({ where: { id: c.id }, data: { revokedAt: new Date(), revokedReason: 'holder-may-not-hold' } }), false],
+    ['a door stamps it (its holder may no longer hold the worker)', (c) => (tx) => tx.workerSessionCredential.update({ where: { id: c.id }, data: { revokedAt: new Date(), revokedReason: 'holder-may-not-hold' } }), 'token'],
   ];
-  const issue = async (viaKey: boolean): Promise<Credential> => {
-    if (!viaKey) return credentialOf(home);
-    await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' });
-    const keyId = (await db.userApiKey.findFirstOrThrow({ where: { userId: holder } })).id;
+  const issue = async (lineage: Lineage): Promise<Credential> => {
+    if (lineage === 'token') return credentialOf(home);
+    const signInId = lineage === 'key' ? null
+      : (await db.signIn.create({ data: { userId: holder, method: 'email', expiresAt: new Date(Date.now() + 3_600_000) } })).id;
+    if (lineage === 'sign-in') return credentialOf(home, person(holder, { signInId }));
+    // A key's sign-in root is set when it is minted and never changes (`user_api_keys_sign_in_root`).
+    const keyId = signInId
+      ? (await db.userApiKey.create({ data: { userId: holder, keyHash: hashUserApiKey(`${USER_API_KEY_PREFIX}${generateId()}`), keyPreview: 'test', oauthScopes: [], originSignInId: signInId } })).id
+      : (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' }), (await db.userApiKey.findFirstOrThrow({ where: { userId: holder } })).id);
+    // The key's own sign-in only: the request carries no sign-in of its own, so the credential's lineageSignInId is null.
     return credentialOf(home, person(holder, { apiKeyId: keyId }));
   };
 
-  it.each(ends)('a revoker that has not committed when the check runs: the check waits, then refuses (%s)', async (_, end, viaKey) => {
-    const c = await issue(viaKey);
+  it.each(ends)('a revoker that has not committed when the check runs: the check waits, then refuses (%s)', async (_, end, lineage) => {
+    const c = await issue(lineage);
     const other = (await db.user.create({ data: { handle: `new-${s}`, roles: ['READER'] } })).id;
     const held = gate(); const release = gate();
     const revoking = revoker(end(c, other), held.open, release.wait);
@@ -255,20 +295,22 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     expect(wrote).toBe(false);
   }, 30_000);
 
-  it.each(ends)('a revocation that starts after the check waits until the write commits (%s)', async (_, end, viaKey) => {
-    const c = await issue(viaKey);
+  it.each(ends)('a revocation that starts after the check waits until the write commits (%s)', async (_, end, lineage) => {
+    const c = await issue(lineage);
     const other = (await db.user.create({ data: { handle: `new-${s}`, roles: ['READER'] } })).id;
     const inside = gate(); const release = gate();
     const writing = write(c, inside.open, release.wait);
     await inside.wait; // the check has passed and the write is open
     const revoking = db.$transaction(async (tx) => end(c, other)(tx), { timeout: 30_000 });
     try {
-      expect(await within(revoking)).toBe('waiting'); // ordered after the write
+      expect(await waitsOnARow()).toBe(true); // ordered after the write: it waits on a row the write holds
+      expect(await within(revoking)).toBe('waiting');
     } finally {
       release.open();
       await Promise.allSettled([revoking, writing]);
     }
     expect(await writing).toBe('OK');
+    await expect(revoking).resolves.toBeDefined(); // and the revocation then commits
   }, 30_000);
 
   it('a session end that starts after the check waits until the write commits', async () => {
@@ -276,14 +318,17 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     const inside = gate(); const release = gate();
     const writing = write(c, inside.open, release.wait);
     await inside.wait;
-    const ending = db.session.update({ where: { id: c.sessionId }, data: { endedAt: new Date() } });
+    // Prisma sends a query only when it is awaited: started here, so the poll below sees it wait.
+    const ending = Promise.resolve(db.session.update({ where: { id: c.sessionId }, data: { endedAt: new Date() } }));
     try {
+      expect(await waitsOnARow()).toBe(true);
       expect(await within(ending)).toBe('waiting');
     } finally {
       release.open();
       await Promise.allSettled([ending, writing]);
     }
     expect(await writing).toBe('OK');
+    await expect(ending).resolves.toBeDefined();
     expect((await db.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).revokedReason).toBe('session-ended');
   }, 30_000);
 
@@ -303,6 +348,7 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     const two = upgrading(second.open);
     try {
       // The second waits at the check for the first's worker lock; it never reaches its body while the first is open.
+      expect(await waitsOnARow()).toBe(true);
       expect(await within(second.wait)).toBe('waiting');
     } finally {
       go.open();

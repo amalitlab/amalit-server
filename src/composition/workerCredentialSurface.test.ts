@@ -84,12 +84,17 @@ describe('#1880 S3: the closed table', () => {
     await client.close();
     await server.close();
     type Schema = { properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] };
-    // A union, a nullable or an intersection is opened too (blind P3 at 98212232); a `$ref` would hide a path, so none may appear.
-    const branches = (schema: Schema): Schema[] => [schema, ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])].flatMap(branches)];
+    // A union, a nullable or an intersection is opened too (blind P3 at 98212232), and an array's items wherever they sit, in a
+    // union's branch or in another array (blind delta P3 at 56e69703); a `$ref` would hide a path, so none may appear.
+    const branches = (schema: Schema): Schema[] => [schema, ...[...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? []), ...(schema.items ? [schema.items] : [])].flatMap(branches)];
     const walk = (schema: Schema | undefined, prefix = ''): string[] => [...new Set((schema ? branches(schema) : []).flatMap((branch) =>
-      Object.entries(branch.properties ?? {}).flatMap(([key, value]) => [prefix + key, ...walk(value.items ?? value, `${prefix}${key}.`)])))];
-    expect(walk({ properties: { a: { anyOf: [{ properties: { actingSessionId: {} } }, {}] }, b: { items: { oneOf: [{ properties: { sessionRef: {} } }] } } } }))
-      .toEqual(['a', 'a.actingSessionId', 'b', 'b.sessionRef']);
+      Object.entries(branch.properties ?? {}).flatMap(([key, value]) => [prefix + key, ...walk(value, `${prefix}${key}.`)])))];
+    expect(walk({ properties: {
+      a: { anyOf: [{ properties: { actingSessionId: {} } }, {}] },
+      b: { items: { oneOf: [{ properties: { sessionRef: {} } }] } },
+      c: { anyOf: [{ items: { properties: { sessionIds: {} } } }, {}] },
+      d: { items: { items: { properties: { sessionUrn: {} } } } },
+    } })).toEqual(['a', 'a.actingSessionId', 'b', 'b.sessionRef', 'c', 'c.sessionIds', 'd', 'd.sessionUrn']);
     const listed = tools.filter((tool) => Object.hasOwn(table.tool, tool.name));
     expect(listed.filter((tool) => JSON.stringify(tool.inputSchema).includes('"$ref"')).map((tool) => tool.name)).toEqual([]);
     expect(listed.map((tool) => tool.name).sort()).toEqual(Object.keys(table.tool).sort());

@@ -325,8 +325,10 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
  * for this transaction. The order is the one a revoker writes in, the cause before the credential (an ended sign-in, then a
  * key, then the worker, then the session, whose end the trigger stamps on the credential; `stampMayNotHold` takes the
  * credential last), so the two cannot wait on each other. A person's deletion deletes their sessions in its own transaction,
- * so the session's lock orders it. The rows' ids are immutable (`worker_session_credential_immutable`), so the unlocked read
- * that finds them is safe.
+ * so the session's lock orders it. The ends that write none of these rows (the holder's loss of the App, an uninstall) stamp
+ * the credential in their own transaction (`stampMayNotHold`), so the credential's lock orders them. The credential's ids are
+ * immutable (`worker_session_credential_immutable`), and so is a key's `originSignInId` (`user_api_keys_sign_in_root`,
+ * `prisma/signin-invariants.sql`), so the unlocked reads that find them are safe.
  */
 export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClient, credentialId: string, lock: boolean): Promise<boolean> {
   // Why it is refused here is logged as the token step logs it (#7701 item 10; blind P3 at 98212232): a closed word, never
