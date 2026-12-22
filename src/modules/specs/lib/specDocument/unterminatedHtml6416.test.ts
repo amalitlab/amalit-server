@@ -101,8 +101,11 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
   });
 
   // A run indented four or more past the opener is code, not its closer: the answer stays the conservative one.
+  // #7593: the item's fence (two spaces) ends with the item, so the run after it opens a fence of its own: the anchor was lost in all three readers, and is kept now.
   it('an over-indented run is not a closer', () => {
-    expect(neutraliseBodyEnd('- a\n  ```\n      ```\n- b\n ~~~')).toBe('- a\n  ```\n      ```\n- b\n ~~~');
+    const body = '- a\n  ```\n      ```\n- b\n ~~~';
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 
   // QA delta at d3c8cce1: main kept this anchor (its marker regex missed `-\r`, so its fallback did not fire). The new checks only relax the fallback.
@@ -123,7 +126,9 @@ describe('#6713 review: exact output, CRLF and parent-green preservation', () =>
   // BLIND delta: a run further in than the opener is not taken as its closer (the container's bound is unknown), so the answer stays conservative.
   it('a closer further in than its opener is not trusted', () => {
     const body = '- a\n  ```\n     ```\n- b\n ~~~';
-    expect(neutraliseBodyEnd(body)).toBe(body);
+    // #7593: the anchor was lost in all three readers; the pass now closes the fence the run after the item opens.
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
 
   // BLIND delta at 2309f7bd: a genuine final closer after each original boundary (empty item and blank line; a run further in than the opener):

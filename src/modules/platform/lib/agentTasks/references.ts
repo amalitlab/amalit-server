@@ -6,7 +6,7 @@
  * interprets a target, so a reader learns the stored string and nothing else: not the target's content and not
  * whether it exists. Over a cap or a malformed target refuses the whole write (nothing is written).
  */
-import { parseUrnV2 } from '@hadron-memory/urn-lib-js';
+import { parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 export const TASK_REFERENCE_KINDS = ['issue', 'pull_request', 'node', 'task', 'url'] as const;

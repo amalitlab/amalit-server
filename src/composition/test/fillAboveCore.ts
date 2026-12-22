@@ -10,6 +10,7 @@
  * writer in `core/lib/urnAlias.js`, for one) would silently get the real one.
  */
 import { beforeAll } from 'vitest';
+import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { coreNeeds, type CoreNeeds } from '../../modules/core/needs.js';
 import type { SlotFunction } from '../../shared/lib/needs.js';
@@ -57,12 +58,12 @@ let recordNodeUsage: SlotFunction<CoreNeeds['nodesUsed']> | null = null;
 
 beforeAll(async () => {
   recordNodeUsage = (await import('../../modules/analytics/lib/usageRecorder.js')).recordNodeUsage;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
   if (recordNodeUsage === null) {
     throw new Error(
-      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/registerHooks.ts " +
+      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -77,12 +78,12 @@ let mirrorMovedNodes: SlotFunction<CoreNeeds['nodesMoved']> | null = null;
 
 beforeAll(async () => {
   mirrorMovedNodes = (await import('../../tools/gh/integrations/github/nodesMovedFiller.js')).mirrorMovedNodes;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
   if (mirrorMovedNodes === null) {
     throw new Error(
-      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/registerHooks.ts " +
+      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -102,12 +103,12 @@ let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
 
 beforeAll(async () => {
   recordedKeyCall = (await import('../../modules/team/lib/hostOperations/hostKey.js')).recordedKeyCall;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   if (recordedKeyCall === null) {
     throw new Error(
-      "core's slot recordedCall was called before the test setup loaded team's recorder (src/composition/test/registerHooks.ts " +
+      "core's slot recordedCall was called before the test setup loaded team's recorder (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
     );
   }
@@ -143,12 +144,12 @@ beforeAll(async () => {
   const list = (await import('../api/graphql/clientErrorMappings.js')).CLIENT_ERROR_MAPPINGS;
   clientErrorMappings = () => list;
   moduleToolRefusal = (await import('../mcp/toolRefusals.js')).moduleToolRefusal;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('clientErrorMappings', 'composition', () => {
   if (clientErrorMappings === null) {
     throw new Error(
-      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/registerHooks.ts " +
+      "core's slot clientErrorMappings was read before the test setup loaded the list (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Format the error from a test or a hook, not while the file is collected.',
     );
   }
@@ -158,7 +159,7 @@ coreNeeds.provide('clientErrorMappings', 'composition', () => {
 coreNeeds.provide('toolRefusal', 'composition', (error) => {
   if (moduleToolRefusal === null) {
     throw new Error(
-      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/registerHooks.ts " +
+      "core's slot toolRefusal was read before the test setup loaded its filler (src/composition/test/fillAboveCore.ts " +
         'loads it before the first test of a file). Answer the error from a test or a hook, not while the file is collected.',
     );
   }
