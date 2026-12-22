@@ -30,6 +30,7 @@ import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requirePersonAsThemselves } from '../../../lib/auth/personAsThemselves.js';
 import { lockAuthorityAnchors } from '../../../lib/auth/authorityAnchors.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../lib/auth/liveOrgMembership.js';
+import { closeOrganization } from '../../../lib/auth/closedOrganization.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 
 const forbidden = () =>
@@ -339,14 +340,18 @@ export const impersonationTypeResolvers = {
       ctx.db.user.findUnique({ where: { id: s.targetUserId } }),
     // cor:acl:110:02 S3 (hadron-internal#179): the Organization answers as its own read does, judged for THIS caller on every
     // producer of the session (point read, stop, list, start). A caller who may read it gets the row; one who may not gets the closed
-    // projection `id`, `urn`, `name`, which is the organization the session's audit actor named when starting it. Only a refusal
-    // reads as "not readable"; any other error (a database fault) propagates.
+    // projection `id`, `urn`, `name` plus the three non-null scalars the type cannot go without (`createdAt`, `updatedAt`,
+    // `listedOnMarketplace`: a public flag, not a credential or a setting), so a selection of any non-null field never errors the
+    // whole session. The organization is the one the session's audit actor named when starting it. Only a refusal reads as "not
+    // readable"; any other error (a database fault) propagates. One extra gate read and one row read per session on a list.
+    // `adminUser` and `targetUser` below are User rows, governed field by field by cor:acl:070 (not by this rule); whether they meet
+    // it for a caller who has left the organization is checked separately (hadron-internal#180).
     organization: async (s: { organizationId: string }, _: unknown, ctx: AuthRequest) => {
       try {
         await requireOrgRole(ctx, s.organizationId, 'READER');
       } catch (error) {
         if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
-          return ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true } });
+          return closeOrganization(await ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true, createdAt: true, updatedAt: true, listedOnMarketplace: true } }));
         }
         throw error;
       }

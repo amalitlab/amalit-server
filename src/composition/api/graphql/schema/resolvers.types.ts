@@ -1,4 +1,5 @@
 import { moduleManifests } from '../../../modules.js';
+import { isClosedOrganization } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
 import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
 import { guardNodeFieldsFromAbove } from '../../../../modules/core/api/graphql/schema/nodeFieldGuards.js';
@@ -1653,7 +1654,8 @@ export const typeResolvers = {
       }>);
     },
     // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
-    agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
+    // The filter reads the caller, not the parent: an organization closed to this caller (cor:acl:110:02 S3) lists none.
+    agents: (org: { id: string }, _: unknown, ctx: Context) => (isClosedOrganization(org) ? [] : orgAgentsOf(ctx, org.id)),
     // 008-agent-installation: list grants for this Org. Resolvable only to
     // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
     // than erroring — same shape as User.appMemberships).

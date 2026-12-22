@@ -360,9 +360,10 @@ export const authTypeDefs = `#graphql
     adminUser: User!
     targetUser: User!
     """
-    The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02). A caller
-    who can no longer read it gets id, urn and name only: the audit actor named this organization when starting the session,
-    so the record keeps saying which one it was; every other field is empty for that caller.
+    The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02, Proposed).
+    A caller who can no longer read it (the audit actor or the impersonated target after leaving it) gets a closed projection: id, urn, name,
+    createdAt, updatedAt and listedOnMarketplace. The audit actor named this organization when starting the session, so the record keeps
+    saying which one it was. Every other field of Organization is empty or an error for that caller, never the organization's own data.
     """
     organization: Organization!
     reason: String

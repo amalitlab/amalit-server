@@ -20,6 +20,7 @@ afterAll(() => server.stop());
 
 const FIELDS = 'id urn name';
 const WIDE = 'id urn name policy githubInstallationId githubAppId';
+const NON_NULL = 'createdAt updatedAt listedOnMarketplace hasGithubAppPrivateKey';
 
 let org: { id: string; urn: string };
 let admin: { id: string };
@@ -71,11 +72,40 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
   });
 
   it('point read: the nested fields that read the organization by id answer for the caller, not for the session', async () => {
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent 179', urn: 'org-179:agent', visibility: 'ORGANIZATION', createdBy: admin.id } });
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date() } });
+    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
     const { sessionId } = await start();
+    const read = `query($r: ID!) { impersonationSession(ref: $r) { organization { id agents { id } agentOrgGrants { agentId } memories { id } } } }`;
+    const member = await ask(asUser(admin), read, { r: sessionId });
+    expect(member.errors).toEqual([]);
+    expect(member.data.impersonationSession.organization).toEqual({ id: org.id, agents: [{ id: agent.id }], agentOrgGrants: [{ agentId: agent.id }], memories: [expect.objectContaining({})] });
     await leave(admin.id);
-    const { data, errors } = await ask(asUser(admin), `query($r: ID!) { impersonationSession(ref: $r) { organization { id agents { id } agentOrgGrants { agentId } memories { id } } } }`, { r: sessionId });
+    const { data, errors } = await ask(asUser(admin), read, { r: sessionId });
     expect(errors).toEqual([]);
     expect(data.impersonationSession.organization).toEqual({ id: org.id, agents: [], agentOrgGrants: [], memories: [] });
+  });
+
+  it('point read: every non-null scalar of Organization answers for a former member without an error, and a credential flag reads false', async () => {
+    await db.organization.update({ where: { id: org.id }, data: { githubAppPrivateKeyEncrypted: 'sealed' } });
+    const { sessionId } = await start();
+    const read = `query($r: ID!) { impersonationSession(ref: $r) { id organization { ${NON_NULL} } } }`;
+    expect((await ask(asUser(admin), read, { r: sessionId })).data.impersonationSession.organization.hasGithubAppPrivateKey).toBe(true);
+    await leave(admin.id);
+    const after = await ask(asUser(admin), read, { r: sessionId });
+    expect(after.errors).toEqual([]);
+    expect(after.data.impersonationSession.organization).toMatchObject({ listedOnMarketplace: false, hasGithubAppPrivateKey: false });
+    expect(after.data.impersonationSession.organization.createdAt).toBeTruthy();
+  });
+
+  it('point read: a plain READER who started the session reads the organization, one who left does not', async () => {
+    const reader = await db.user.create({ data: { id: generateId(), handle: 'i179reader', name: 'r', email: 'r@x.io', roles: ['READER'] as never } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: reader.id, role: 'READER' } });
+    const row = await db.impersonationSession.create({ data: { id: generateId(), adminUserId: reader.id, targetUserId: target.id, organizationId: org.id, expiresAt: new Date(Date.now() + 600_000) } });
+    const read = `query($r: ID!) { impersonationSession(ref: $r) { organization { ${WIDE} } } }`;
+    expect((await ask(asUser(reader), read, { r: row.id })).data.impersonationSession.organization).toEqual(OPEN(org));
+    await leave(reader.id);
+    expect((await ask(asUser(reader), read, { r: row.id })).data.impersonationSession.organization).toEqual(CLOSED(org));
   });
 
   it('stopImpersonation by id: the former member gets the closed projection, a platform admin the organization', async () => {
@@ -101,13 +131,16 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     expect(gone.data.stopImpersonation.organization).toEqual(CLOSED(org));
   });
 
-  it('the list and the start payload are unaffected: the organization stays whole for an admitted reader', async () => {
+  it('the list and the start payload are unaffected for an admitted reader; a former member is refused both', async () => {
     const started = await ask(asUser(admin), `mutation($o: String!, $u: String!) { startImpersonation(orgRef: $o, userRef: $u) { session { organization { ${WIDE} } } } }`, { o: org.id, u: target.id });
     expect(started.data.startImpersonation.session.organization).toEqual(OPEN(org));
     const listed = await ask(asUser(admin), `query($o: String) { impersonationSessions(orgRef: $o) { items { organization { ${WIDE} } } } }`, { o: org.id });
     expect(listed.errors).toEqual([]);
     for (const item of listed.data.impersonationSessions.items) expect(item.organization).toEqual(OPEN(org));
     expect(listed.data.impersonationSessions.items.length).toBeGreaterThan(0);
+    await leave(admin.id);
+    expect((await ask(asUser(admin), `query($o: String) { impersonationSessions(orgRef: $o) { items { id } } }`, { o: org.id })).errors).toEqual(['Forbidden']);
+    expect((await ask(asUser(admin), `mutation($o: String!, $u: String!) { startImpersonation(orgRef: $o, userRef: $u) { token } }`, { o: org.id, u: target.id })).errors).toEqual(['Forbidden']);
   });
 
   it('a database fault stays an error, never the projection', async () => {
