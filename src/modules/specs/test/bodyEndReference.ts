@@ -1,6 +1,7 @@
 /**
  * hadron-internal#153 — TEST SUPPORT ONLY: the body-end pass as it is on main at acc095395c, unchanged but for its one import, whose file is inlined. `bodyEndLookups153.test.ts`
  * compares the pass with it. Nothing in production imports it. A change that means to alter the pass's output drops this file and that comparison. #7593 alters it for one shape (a fence on an item's continuation line), and carries that change here, unchanged, so the comparison still holds for every other body.
+ * #7716 (PR #7768: a spaced thematic break is no list item to `lastFenceInContainer`) is brought in the same way, as e88b32e9 brought #7583's.
  */
 /**
  * #5033 (cor:spc:030:02, ruling 0206; option (b), Decided by Holger 2026-11-25): authored text that ends in an UNTERMINATED raw-HTML construct
@@ -727,6 +728,8 @@ function walkBlocks(text: string, s0: number, state: BlockState, at: number, ste
 }
 /** #6427 — a line that starts a list item: a marker and a blank or the line's end. */
 const LIST_MARKER_LINE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+/** #7716 — a thematic break with blanks after its first character (`- - -`, `* * *`): it looks like a list marker and is none (CommonMark 4.1). */
+const SPACED_BREAK_LINE = /^( {0,3})([-*])[ \t]+\2[ \t]*\2(?:[ \t]*\2)*[ \t]*\r?$/;
 /** HTML blocks of types 1 to 5 (CommonMark): the line start that opens one, where its closer is searched from, the closer, and whether marked keeps the rest of the closer's line in the block. */
 // The `close` patterns are global for a positioned `exec`: their one user sets `lastIndex` before each call (#5388 BLIND P3).
 const TYPE15: ReadonlyArray<{ open: RegExp; from: number; close: RegExp; wholeLine: boolean }> = [
@@ -2352,8 +2355,9 @@ function fenceMayBeOpenAt(lines: string[], fenceLine: RegExp, at: number, anyFen
  * or list marker, or it is indented under a list item (the nearest line above it with no indent starts with a list marker). A column-0 closer after
  * such a fence would open a fence once the container ends. A fence indented one to three spaces under no list item is a top-level fence.
  * An earlier container fence says nothing about the end of the text.
+ * #7716: `spacedBreaks` reads a spaced thematic break as the break it is, not as an item (see the walk below).
  */
-function lastFenceInContainer(text: string, legacy = false): boolean | 'marked-item' {
+function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !legacy): boolean | 'marked-item' {
   const lines = text.split('\n');
   let starts: number[] | undefined;
   const lineStarts = (): number[] => (starts ??= ((): number[] => { let o = 0; return lines.map((l) => { const at = o; o += l.length + 1; return at; }); })());
@@ -2389,7 +2393,15 @@ function lastFenceInContainer(text: string, legacy = false): boolean | 'marked-i
     if (/^[ ]{0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/.test(previous)) seenList = true;
     if (seenList && fenceLine.test(previous)) { earlierListFence = true; break; }
   }
+  // #7716: not where a line above may start an HTML block (the break may be a line of it): such a body is judged as before.
+  const breaks = spacedBreaks && !lines.slice(0, i).some((l) => /^ {0,3}</.test(l));
+  // #7716: whether an item above line `at` may hold a fence of its own, which can end with the item: `fenceMayBeOpenAt` pairs such a run wrongly.
+  const itemFenceAbove = (at: number): boolean => {
+    const item = lines.findIndex((l) => LIST_MARKER_LINE.test(l) && !SPACED_BREAK_LINE.test(l));
+    return item !== -1 && lines.slice(item, at).some((l) => fenceLine.test(l) && !/^[`~]/.test(l));
+  };
   let outerIndent = Infinity;
+  let breakIndent = Infinity; // #7716: the least indent of a spaced thematic break below the line being read
   let markedItem = false;
   // cleanBelow[j]: every line between line j and the fence is blank or a marker line (#6427).
   const cleanBelow: boolean[] = new Array<boolean>(lines.length).fill(false);
@@ -2407,6 +2419,18 @@ function lastFenceInContainer(text: string, legacy = false): boolean | 'marked-i
       if (htmlType === 7) markedItem = true;
       continue;
     }
+    // #7716: a spaced thematic break is no item. It ends each item above whose content starts further in than the break stands. A line
+    // that may itself be code of an earlier fence, any fence, is not taken for one: the body stays as written. Asked only where the break's
+    // indent falls, so at most four times.
+    const spacedBreak = item && breaks ? SPACED_BREAK_LINE.exec(above) : null;
+    if (spacedBreak) {
+      const breakCol = spacedBreak[1]!.length;
+      if (breakCol >= breakIndent) continue;
+      if (itemFenceAbove(j) || fenceMayBeOpenAt(lines, fenceLine, j, true)) return true;
+      breakIndent = breakCol;
+      if (breakIndent === 0) return markedItem ? 'marked-item' : false;
+      continue;
+    }
     if (item) {
       const blankItem = above.slice(item[0].length).trim() === '';
       // #6416: an item that starts with a blank line and has a blank line next is empty and ends there (CommonMark 5.2): it holds nothing below it.
@@ -2421,7 +2445,7 @@ function lastFenceInContainer(text: string, legacy = false): boolean | 'marked-i
       const markerEnd = item[1]!.length + item[2]!.length;
       const padding = columnAfter(item[3]!, markerEnd) - markerEnd;
       const contentCol = markerEnd + (!blankItem && padding >= 1 && padding <= 4 ? padding : 1);
-      if (!emptyItem && columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
+      if (!emptyItem && contentCol <= breakIndent && columnAfter(/^[ \t]*/.exec(line)![0]) >= contentCol) return true;
       outerIndent = indent;
       if (indent === 0) return markedItem ? 'marked-item' : false;
       continue;
@@ -2722,8 +2746,9 @@ function escapeHashInterruptedListFence(text: string): string {
   const above = text.slice(0, start - 1);
   // A fence already open above makes this line code, which must stay as written.
   if (fenceHides(above, 'commonmark') || fenceHides(above, 'marked')) return text;
+  // #7716: a spaced break counts as an item here, as before: the escape already keeps the anchor of such a body, which must not change.
   // #7241: the opener is judged on the text up to its own line, as the last fence line there (a bare run after it is no part of its container).
-  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(lines.slice(0, k + 1).join('\n'))) return text;
+  if (fenceRunBeforeMayClose(text, at, start) || !lastFenceInContainer(lines.slice(0, k + 1).join('\n'), false, false)) return text;
   const run = fence[2]!;
   return `${text.slice(0, at)}${(ESCAPES[run[0]!]!).repeat(run.length)}${text.slice(at + run.length)}`;
 }
