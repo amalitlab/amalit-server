@@ -2343,7 +2343,7 @@ export const agentTaskMutations = {
     // `task_write` use with its code, as createAgentTask does (nested recording stays suppressed). What enforces the
     // refusal is `loadReadableTask`: its `resolveTaskActor` yields no actor for a key (the actor needs a user), so the
     // source answers TASK_NOT_FOUND before any write. The wrapper only records; it adds no gate of its own.
-    // `ctx.db as PrismaClient` is the cast `createAgentTask` and the other recorded doors use: the slot's recorder takes the root client.
+    // The slot's recorder takes the database client, as `createAgentTask` and the other recorded doors pass it.
     const key = appKeyCaller(ctx);
     return key
       ? recordedKeyCall(ctx.db, key, 'task_write', () => cloneTask(args, ctx, info), null)
