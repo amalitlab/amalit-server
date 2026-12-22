@@ -11,6 +11,11 @@
  * - the credential on its own Team App is admitted past the App, as before.
  * A worker session without the credential (Leo's key with the session header) answers as before (pinned on the
  * member doors, whose answer #7970 changes for the credential only).
+ *
+ * MCP: the team tools are switched off (#3082), so the App-management tools on the credential's surface are
+ * `hadron_revoke_automation_team_snapshot_grant` and the two App secret reads, `hadron_list_secrets` and
+ * `hadron_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
+ * pinned here or a list of what is not App management, so a new field is not left out silently.
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -25,6 +30,8 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSign
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
 import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
+import { WORKER_CREDENTIAL_SURFACE } from '../workerCredentialSurface.js';
+import { admitAppManagement } from '../../modules/platform/api/graphql/schema/resolvers.instruction.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -33,7 +40,7 @@ const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP
 const INSTRUCTION = { kind: 'LIVE_CHAT', ref: 'chat-7970' };
 
 /** One App's targets: the App, a key, an App-held grant, a snapshot grant, a member, and a fresh worker per call. */
-type Target = { appId: string; agentId: string; keyId: string; grantId: string; snapshotId: string; worker: () => Promise<string>; workers: Array<{ id: string; name: string }> };
+type Target = { appId: string; agentId: string; keyId: string; grantId: string; snapshotId: string; secretId: string; tickerId: string; worker: () => Promise<string>; workers: Array<{ id: string; name: string }> };
 
 let server: Server, baseUrl: string;
 let s: string, holder: string, zoe: string, key: string, cred: string, sessionId: string;
@@ -63,6 +70,8 @@ async function app(organizationId: string, name: string): Promise<Target> {
   const memory = await db.memory.create({ data: { id: generateId(), organizationId, urn: `m7970-${s}.test:${name}-k`, name: `${name} k`, class: 'knowledge', visibility: 'ORGANIZATION' } });
   const grantId = await activeMemoryReadGrant(appId, memory.id, { issuerUserId: holder });
   const snapshotId = (await db.appAutomationTeamSnapshotGrant.create({ data: { appId, triggerKind: 'SCHEDULE', triggerId: generateId(), grantedBy: holder } })).id;
+  const secretId = (await db.secret.create({ data: { ownerType: 'app', ownerId: appId, name: 'key', kind: 'generic', metadata: {}, valueEncrypted: null } })).id;
+  const tickerId = (await db.ticker.create({ data: { tickCode: `tick.${name}-${s}`, appId, name: `${name} tick`, slug: `${name}-tick`, cadenceSeconds: 600, ownerUserId: holder } })).id;
   const workers: Target['workers'] = [];
   const worker = async () => {
     const n = workers.length + 1;
@@ -72,12 +81,13 @@ async function app(organizationId: string, name: string): Promise<Target> {
     workers.push({ id, name: `W${name}${n}` });
     return id;
   };
-  return { appId, agentId: agent.id, keyId, grantId, snapshotId, worker, workers };
+  return { appId, agentId: agent.id, keyId, grantId, snapshotId, secretId, tickerId, worker, workers };
 }
 
 /** Nothing of these exists. */
 const unknown = (): Target => ({
   appId: generateId(), agentId: generateId(), keyId: generateId(), grantId: generateId(), snapshotId: generateId(),
+  secretId: generateId(), tickerId: generateId(),
   worker: async () => generateId(), workers: [],
 });
 
@@ -123,16 +133,18 @@ type Answer = string;
 const answer = (r: any): Answer => r?.errors?.length ? `${r.errors[0].extensions?.code}: ${r.errors[0].message}` : r?.data ? 'OK' : `?? ${JSON.stringify(r)}`;
 
 /** One call of a field on a target. `as` picks the caller: the credential, Leo's key, or Leo's key in Ann's session. */
-type Field = { name: string; call: (t: Target) => Promise<{ query: string; variables: Record<string, unknown> }> };
+type Field = { name: string; call: (t: Target) => Promise<{ query: string; variables: Record<string, unknown> }>; full?: true };
 type Caller = 'credential' | 'person' | 'session';
 async function run(field: Field, t: Target, as: Caller): Promise<Answer> {
   const { query, variables } = await field.call(t);
   const token = as === 'credential' ? cred : key;
   const headers: Record<string, string> = as === 'session' ? { 'x-amalit-session': sessionId } : {};
-  return answer(await http('/graphql', token, { query, variables: as === 'person' ? variables : { ...variables, i: INSTRUCTION } }, headers));
+  const r = await http('/graphql', token, { query, variables: as === 'person' ? variables : { ...variables, i: INSTRUCTION } }, headers);
+  // A read is told apart by what it returns, not only by whether it answered.
+  return field.full && !r?.errors?.length && r?.data ? `OK ${JSON.stringify(r.data)}` : answer(r);
 }
-const f = (name: string, query: string, vars: (t: Target) => Promise<Record<string, unknown>> | Record<string, unknown>): Field =>
-  ({ name, call: async (t) => ({ query, variables: await vars(t) }) });
+const f = (name: string, query: string, vars: (t: Target) => Promise<Record<string, unknown>> | Record<string, unknown>, full?: true): Field =>
+  ({ name, call: async (t) => ({ query, variables: await vars(t) }), ...(full ? { full } : {}) });
 
 const WORKERS: Field[] = [
   f('castWorker', 'mutation($a:ID!,$i:ActInstructionInput){castWorker(appRef:$a,name:"New",role:"engineer",instruction:$i){id}}', (t) => ({ a: t.appId })),
@@ -180,6 +192,24 @@ const HOST_AND_TEAM: Field[] = [
   f('setWorkerLeaveAlone', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLeaveAlone(input:{worker:$w,leaveAlone:true},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerWakeSettings', 'mutation($w:String!,$i:ActInstructionInput){setWorkerWakeSettings(workerRef:$w,input:{mentions:OFF},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
 ];
+const TEAM_SETTINGS: Field[] = [
+  f('createTicker', 'mutation($a:String!){createTicker(appRef:$a,input:{name:"New",cadenceSeconds:600}){id}}', (t) => ({ a: t.appId })),
+  f('updateTicker', 'mutation($r:String!,$i:ActInstructionInput){updateTicker(ref:$r,input:{name:"Renamed"},instruction:$i){id}}', (t) => ({ r: t.tickerId })),
+  f('subscribeWorker', 'mutation($r:String!,$w:String!,$i:ActInstructionInput){subscribeWorker(tickerRef:$r,workerRef:$w,instruction:$i){__typename}}', async (t) => ({ r: t.tickerId, w: await t.worker() })),
+  f('unsubscribeWorker', 'mutation($r:String!,$w:String!,$i:ActInstructionInput){unsubscribeWorker(tickerRef:$r,workerRef:$w,instruction:$i){__typename}}', async (t) => ({ r: t.tickerId, w: await t.worker() })),
+  f('applyAgentTickerTemplates', 'mutation($w:String!,$i:ActInstructionInput){applyAgentTickerTemplates(workerRef:$w,instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
+  f('setAgentTaskStallSchedule', 'mutation($a:ID!,$i:ActInstructionInput){setAgentTaskStallSchedule(appRef:$a,input:{noProgressMinutes:90},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
+  f('setSaturationAlarmWakeRoles', 'mutation($a:ID!,$i:ActInstructionInput){setSaturationAlarmWakeRoles(appRef:$a,roles:["engineer"],instruction:$i){__typename}}', (t) => ({ a: t.appId })),
+  // Last: it removes the ticker the others name.
+  f('deleteTicker', 'mutation($r:String!,$i:ActInstructionInput){deleteTicker(ref:$r,instruction:$i)}', (t) => ({ r: t.tickerId })),
+];
+/** #7970 security F1, F2: the manager-right reads; told apart by what they return. */
+const READS: Field[] = [
+  f('appKeys', 'query($a:ID!,$i:ActInstructionInput){appKeys(appRef:$a,instruction:$i){id}}', (t) => ({ a: t.appId }), true),
+  f('appKeysPage', 'query($a:ID!,$i:ActInstructionInput){appKeysPage(appRef:$a,instruction:$i){items{id}}}', (t) => ({ a: t.appId }), true),
+  f('secret', 'query($r:ID!){secret(ref:$r){id name}}', (t) => ({ r: t.secretId }), true),
+  f('secrets', 'query($a:ID!){secrets(ownerType:"app",ownerRef:$a){items{id name} total}}', (t) => ({ a: t.appId }), true),
+];
 /** Last: on the Team App it takes Leo out of the App his credential is for. */
 const LEAVE: Field[] = [f('leaveApp', 'mutation($a:ID!,$i:ActInstructionInput){leaveApp(appRef:$a,instruction:$i){__typename}}', (t) => ({ a: t.appId }))];
 
@@ -196,6 +226,7 @@ async function awayState() {
       .map((w) => `${w.id}:${w.name}:${w.retiredAt}:${w.agentId}:${w.reportsToWorkerId}`),
     app: await db.app.findUniqueOrThrow({ where: { id: away.appId } }),
     pauses: await db.teamStopSignal.count({ where: { appId: away.appId } }),
+    tickers: await db.ticker.findMany({ where: { appId: away.appId }, orderBy: { id: 'asc' } }),
   };
 }
 
@@ -229,6 +260,8 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
   it('keys and grants (key, key scope, grant, App grant, team snapshot grant)', () => family(KEYS_AND_GRANTS), 60_000);
   it('properties and settings (properties, model groups, ticker, delivery, sweep, role lists)', () => family(SETTINGS), 60_000);
   it('host and team fields', () => family(HOST_AND_TEAM), 60_000);
+  it('team settings (tickers, subscriptions, templates, stall schedule, wake roles)', () => family(TEAM_SETTINGS), 60_000);
+  it('manager reads (App keys, App secrets)', () => family(READS), 60_000);
   it('leaving an App', () => family(LEAVE), 60_000);
 
   it('the member doors answer another owner\'s App as an unknown App, not as a refusal that confirms it', async () => {
@@ -279,4 +312,65 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     expect((await tool(team.snapshotId)).isError).toBe(false);
     expect((await db.appAutomationTeamSnapshotGrant.findUniqueOrThrow({ where: { id: team.snapshotId } })).revokedAt).not.toBeNull();
   }, 60_000);
+
+  it('MCP: hadron_list_secrets and hadron_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const init = await fetch(baseUrl + '/mcp', {
+        method: 'POST',
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${cred}` },
+      });
+      await init.text();
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+      return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
+    };
+    expect(await tool('hadron_list_secrets', { app: away.appId })).toEqual(await tool('hadron_list_secrets', { app: generateId() }));
+    expect(await tool('hadron_get_secret', { ref: away.secretId })).toEqual(await tool('hadron_get_secret', { ref: generateId() }));
+    // On its own App the credential reads the secret's metadata, as before.
+    expect(await tool('hadron_list_secrets', { app: team.appId })).toContain(team.secretId);
+    expect(await tool('hadron_get_secret', { ref: team.secretId })).toContain(team.secretId);
+  }, 60_000);
+
+  it('admitAppManagement asks the bound itself: a credential with no worker session behind it is refused on another owner\'s App', async () => {
+    // With no session the admission takes the person path, where the holder's manager right alone would admit; only the
+    // bound refuses (the session-App check of `requireInstructedAct` is not on this path).
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId }, select: { id: true, workerId: true } });
+    const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: credential.id, sessionId, workerId: credential.workerId } } as unknown as Context;
+    const app = (id: string) => db.app.findUniqueOrThrow({ where: { id } });
+    const refuse = () => new Error('refused');
+    await expect(admitAppManagement(ctx, await app(away.appId), refuse)).rejects.toThrow('refused');
+    expect((await admitAppManagement(ctx, await app(team.appId), refuse)).kind).toBe('person');
+    expect((await admitAppManagement({ ...ctx, workerCredential: undefined } as Context, await app(away.appId), refuse)).kind).toBe('person');
+  }, 60_000);
+
+  it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
+    const pinned = [...WORKERS, ...MEMBERS, ...KEYS_AND_GRANTS, ...SETTINGS, ...HOST_AND_TEAM, ...TEAM_SETTINGS, ...LEAVE].map((x) => x.name);
+    const pinnedTools = ['hadron_revoke_automation_team_snapshot_grant', 'hadron_list_secrets', 'hadron_get_secret'];
+    const words = (text: string) => text.trim().split(/\s+/);
+    // Judged per task, node, comment, question, register entry, asset, session or chat message, not by managing the App.
+    const notManagement = words(`
+      __typename
+      setReviewSchedule freezePullRequestHead assignReviewSeat recordReviewVerdict withdrawReviewVerdict recordReadyCall linkDefectToPullRequest
+      createAgentTask createAgentTasks setAgentTaskPriority addAgentTaskBlocker removeAgentTaskBlocker updateAgentTask assignAgentTask
+      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
+      cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
+      acknowledgeAlarm reportExternalTasks recordAppAction acknowledgeWakes acknowledgeDeliveryBatches recordGrantUse setAssetPublicLink
+      createNode createSpecNode reserveSpecCitation allocateSpecNode retireSpec renumberSpec updateSpecNode createReviewNode updateReviewNode
+      createTaskNode updateTaskNode updateNode updateNodes updateNodeData updateNodeProperties createObject updateObject deleteObject
+      searchReplaceInNodes searchReplaceInSpecNodes deleteNode restoreNode restoreNodeRevision moveNode planNodeMove cloneNode mergeNodes
+      replaceSubtree createEdge updateEdge deleteEdge removeEdge importNode recordNodeContentValidationReport
+      requestNodeSignature withdrawSigningRequest
+      createComment replyToComment editComment deleteComment resolveCommentThread reopenCommentThread
+      askQuestion amendQuestion withdrawQuestion createRegisterEntry updateRegisterEntry
+      beginAssetUploadV2 completeAssetUpload createAssetReferenceNode
+      runTask updateSession endSession recordSessionOutcome registerSessionCheckpoint takeSessionCheckpoint registerContextResetRecovery recordUsage
+      createTeamChatMessage createChannelMessage markOwnTeamChatRead recordTeamWork
+    `);
+    const notManagementTools = Object.keys(WORKER_CREDENTIAL_SURFACE.tool).filter((t) => !pinnedTools.includes(t));
+    const sorted = (names: string[]) => [...names].sort();
+    expect(sorted(Object.keys(WORKER_CREDENTIAL_SURFACE.mutation))).toEqual(sorted([...pinned, ...notManagement]));
+    // Every tool left is a read or write of nodes, objects, comments, questions, runs, tasks or the caller's own session.
+    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps', 'hadron_get_automation_team_snapshot_grant', 'hadron_list_automation_team_snapshot_grants']);
+  });
 });

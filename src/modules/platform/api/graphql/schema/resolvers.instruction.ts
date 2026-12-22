@@ -86,14 +86,15 @@ export async function admitAppManagement(
  * #7970 (QWK A, cor:dmo:050:12): a worker session's credential manages only Apps of the organization (or person) that
  * owns its own App, even when its holder manages another one; the holder does that as themselves. The bound is
  * `isAppParticipant`'s (`sessionCredentialReachesApp`, #1880 S4), asked of the credential's own row. A caller without a
- * credential is not judged here. Every door that admits through this answers a refused worker session as it answers a
- * missing entity, so another owner's App is not confirmed to exist.
+ * credential is not judged here. Inside `admitAppManagement` a refusal is the door's own `refuse()`; a door whose unknown
+ * App answers otherwise asks this first, after its ref resolves, and answers as for an unknown App (`admitMemberAct`,
+ * `leaveApp`, `appKeyInventoryScope`).
  */
 export async function credentialReachesManagedApp(
   ctx: Context,
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
-  return !ctx.workerCredential?.id || sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app);
+  return !ctx.workerCredential || sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app);
 }
 
 /** Lock actor and subject in canonical assignment/row order; a hold release cannot pass the final check. */
