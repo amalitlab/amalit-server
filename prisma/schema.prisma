@@ -2755,9 +2755,10 @@ model AgentMemoryItem {
   /// the Agent can write to this memory.
   role      String    @default("read")
   /// #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09, hrn:node:hadronmemory.com:specs:cor:cht:020:01): the
-  /// retrieval mark. A server-owned chat turn of this Agent searches the marked memory as well as the chat's home
-  /// memory, read as the turn's principal. Set on attach or re-role, under the item's own gate; it limits and never
-  /// grants.
+  /// retrieval mark, false by default. When true, a chat turn that the server runs for this Agent searches this memory
+  /// too, besides the chat's home memory, and reads it as the person or key behind that turn. The mark only adds a
+  /// memory to the search; it never gives the turn access to a memory its principal cannot read. It is set when the
+  /// memory is attached or its role changes, under the item's own gate.
   retrieval Boolean   @default(false)
   createdAt DateTime  @default(now()) @map("created_at")
   createdBy String?   @map("created_by")
@@ -9692,14 +9693,17 @@ model HostKeyUse {
   /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null). |
   /// `call` (#7866: an answered root field of a GraphQL request that no door recorded, written by the central recorder at the request settle; `count` null, never refused).
   action       String
-  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every distinct action one GraphQL request took, first
-  /// use first; `action` is the first of them. Null on a row written before #6234, or outside a GraphQL request (an MCP
-  /// tool call, a direct call): such a row reads as its one `action`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every distinct action one GraphQL request took, first use
+  /// first; `action` is the first of them. The column is a nullable list of text (`text[]`); Prisma has no optional list,
+  /// so this line reads `String[]`. It is NULL on a row written before #6234 and on a use outside a GraphQL request (an
+  /// MCP tool call, a direct call); an empty list is never stored. A reader takes a NULL list as the row's one `action`.
   actions      String[]
   operationId  String?  @map("operation_id")
-  /// #6234 (Peter, team chat #193317, on QEG A): every operation one GraphQL request's root fields named, in root-field
-  /// order, no repeats; `operationId` is the first. Null when the use named none, on a row written before #6234, or outside
-  /// a GraphQL request: such a row reads as its one `operationId`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every operation one GraphQL request's root fields named, in
+  /// root-field order, no repeats; `operationId` is the first. Like `actions`, a nullable list of text (`text[]`) that
+  /// this line reads as `String[]`. It is NULL when the use named no operation, on a row written before #6234, and on a
+  /// use outside a GraphQL request; an empty list is never stored. A reader takes a NULL list as the row's one
+  /// `operationId`, or as no operation when that is NULL too.
   operationIds String[] @map("operation_ids")
   count        Int?
   /// #1881 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Holger #10849): the refusal's code when the call
@@ -11590,13 +11594,17 @@ model GrantEvent {
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
   /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
-  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event, on a use no door described,
+  /// and on a USE event whose note a manager blanked (then `detail_blanked_at` and `detail_blanked_by_user_id` are set).
   detail       String?
-  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHB and QHM answer A): when whoever manages the App blanked this USE
-  /// event's note (database clock), and who. Both NULL, or both set on a USE event whose detail is NULL (chk_grant_events_shape);
-  /// set once, by the one UPDATE hadron_append_only_grant_event admits, and never changed again. The blanker carries no foreign
-  /// key, like the other actor ids of this sealed history.
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): when whoever manages the App blanked this USE event's note, by
+  /// the database clock; NULL while the note stands. Set together with `detail_blanked_by_user_id` (both NULL, or both set
+  /// on a USE event whose `detail` is NULL: chk_grant_events_shape), by the one UPDATE hadron_append_only_grant_event
+  /// admits, and never changed again.
   detailBlankedAt       DateTime? @map("detail_blanked_at") @db.Timestamp(3)
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): the id of the person who blanked this USE event's note; NULL
+  /// while the note stands. It carries no foreign key, like the other actor ids of this sealed history, and the API shows
+  /// it to a manager of the App only.
   detailBlankedByUserId String?   @map("detail_blanked_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -11787,11 +11795,16 @@ model WakeCeilingEpisode {
   @@map("wake_ceiling_episodes")
 }
 
-/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, a server that lacks a
-/// recorded module refuses, and one that has a module not recorded yet adds it. Nothing removes a row today: removing a
-/// module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
+/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, before any route or
+/// job exists, a server compares the names of the modules it has with these rows. If a row names a module this server does
+/// not have, it refuses to start and changes nothing (MissingInstalledModulesError, src/modules/auth/lib/installedModules.ts):
+/// that module's data would be unprotected. Otherwise it adds a row for each of its modules not recorded yet. Nothing removes
+/// a row today: removing a module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in
+/// `src/composition/modules.ts`.
 model InstalledModule {
+  /// The module's name, one of `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
   name        String   @id
+  /// When the row was added: the first start of a server that has this module.
   installedAt DateTime @default(now()) @map("installed_at")
 
   @@map("installed_modules")

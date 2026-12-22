@@ -15,7 +15,9 @@ on:
   # running never reports, so every PR touching no .ts/lock/schema file would wait on it forever, and a merge queue
   # entry the same way. A type error also does not stay in the files that changed (#4706 with #4696). The job takes
   # about 3 minutes, so running it always costs less than reasoning about when it can be skipped.
+  # #7859: ready_for_review, so marking a draft ready starts the run; a DRAFT pull request skips the job (see `if:` below).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
     branches: [main]
@@ -27,6 +29,10 @@ concurrency:
 
 jobs:
   tsc:
+    # #7859 (QVX, cut private-mirror CI spend): skipped on a draft pull request only, like the test shards (#5765). A skipped job
+    # reports as passing, so the required `tsc` check is never absent; a ready pull request, a merge queue entry and a push to
+    # main always run it, and so does the run that marking a draft ready starts.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     env:
       # prisma.config.ts loader requires DATABASE_URL even though
