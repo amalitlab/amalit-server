@@ -1,11 +1,133 @@
 /** Test/bisect decisions for #5905. Side effects are injected: a suite runs on a built worktree, and rebuild creates a fresh subset on the same base. */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
+
+/*
+ * #5976 item 4: the execution boundary. Every command the batch controls (pnpm install with its lifecycle scripts, prisma
+ * generate, the typecheck and Vitest, which load the batch's own config and code) runs inside bubblewrap, never with the
+ * operator's identity around it:
+ * - a new user, PID, IPC and UTS namespace, killed with the train process;
+ * - an empty tmpfs over /home and /run, so the operator's HOME (the git credential helper and gh token, ~/.aws, the
+ *   agent account directories, every dotfile), the runtime sockets under /run/user and the SSH agent are not there to read;
+ * - read-only: /usr and /etc, the Node runtime, Corepack's package-manager cache, this script (the side reporter) and the
+ *   repository's common git directory (the worktree's .git file points into it);
+ * - writable: the worktree under test, the run's own temporary directory (also its /tmp and TMPDIR) and the pnpm store;
+ * - an allow-listed environment (SUITE_ENV_PASSED plus what the runner sets), GIT_CONFIG_NOSYSTEM, and HOME set to the
+ *   empty sandbox home, so no inherited token, socket or credential helper reaches the batch.
+ * Before any of it runs, `establishBoundary` probes the sandbox from the inside and refuses when the boundary cannot be
+ * shown to hold (no bwrap, user namespaces refused, or the probe can still see the operator's HOME, environment or a git
+ * credential helper). What stays reachable is the residual access, stated in scripts/merge-train.md: the network (the
+ * test Postgres as its trusted local role, the package registry, any other local TCP service), /etc and /usr read-only,
+ * and the shared pnpm store, which the batch can write.
+ */
+export const DEFAULT_BWRAP = '/usr/bin/bwrap';
+const SANDBOX_HOME = '/home/sandbox';
+/** Operator variables passed into the sandbox by name: locale and time zone only. Everything else is set by the runner. */
+const SUITE_ENV_PASSED = ['LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'];
+/** Set by the slot wrappers outside the sandbox (test-slot clamps the fork count, hadron-server#7573). */
+const SLOT_ENV = ['AMALIT_TEST_MAX_WORKERS', 'HADRON_TEST_MAX_WORKERS'];
+
+/** The allow-listed environment of a suite command: only names from SUITE_ENV_PASSED come from the operator. */
+export function suiteEnv(extra, from = process.env) {
+  const env = {};
+  for (const k of SUITE_ENV_PASSED) if (typeof from[k] === 'string') env[k] = from[k];
+  // PATH and HOME stay the operator's for the slot wrappers, which run outside; the sandbox replaces both (sandboxArgs).
+  for (const k of ['PATH', 'HOME']) if (typeof from[k] === 'string') env[k] = from[k];
+  return { ...env, ...extra };
+}
+
+/** The pnpm store the sandbox may write: the configured one, else pnpm's default under XDG_DATA_HOME or ~/.local/share. */
+function pnpmStoreDir(from, home) {
+  if (from.pnpm_config_store_dir) return from.pnpm_config_store_dir;
+  if (from.npm_config_store_dir) return from.npm_config_store_dir;
+  return join(from.XDG_DATA_HOME || join(home, '.local', 'share'), 'pnpm', 'store');
+}
+
+/**
+ * The bwrap arguments for one worktree. Mount order matters: the tmpfs over /home is laid first and the binds inside it
+ * after, so a bind is never hidden by a later tmpfs (or the reverse). `ro` and `rw` are absolute host paths, bound at the
+ * same path; a path that does not exist is skipped (bwrap would refuse it), except the worktree and the run directory.
+ */
+export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), from = process.env, nodeDir = dirname(dirname(realpathSync(process.execPath))) }) {
+  const corepack = from.COREPACK_HOME || join(home, '.cache', 'node', 'corepack');
+  const store = pnpmStoreDir(from, home);
+  const ro = [nodeDir, corepack, dirname(fileURLToPath(import.meta.url)), gitCommonDir].filter((p) => p && existsSync(p));
+  const rw = [store].filter((p) => existsSync(p));
+  const args = [
+    '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session',
+    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin',
+    '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--ro-bind', '/etc', '/etc',
+    '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/home', '--tmpfs', '/run', '--dir', SANDBOX_HOME,
+  ];
+  for (const p of ro) args.push('--ro-bind', p, p);
+  for (const p of rw) args.push('--bind', p, p);
+  // The run directory is also the sandbox's /tmp and TMPDIR: a short path keeps the suite's Postgres socket paths within
+  // their limit (merge-train.mjs SOCKET_PATH_MAX_BYTES), and nothing else of the train's TMPDIR is visible.
+  args.push('--bind', worktree, worktree, '--bind', runDir, runDir, '--bind', runDir, '/tmp', '--setenv', 'TMPDIR', '/tmp', '--chdir', worktree,
+    '--setenv', 'HOME', SANDBOX_HOME, '--setenv', 'PATH', [join(nodeDir, 'bin'), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    // pnpm 11 reads pnpm_config_*; without it pnpm puts a store at the root of the worktree's mount, which is the worktree
+    // itself inside the sandbox (seen in the #5976 smoke: the clean-tree check then refused the run).
+    '--setenv', 'COREPACK_HOME', corepack, '--setenv', 'pnpm_config_store_dir', store, '--setenv', 'npm_config_store_dir', store,
+    '--setenv', 'GIT_CONFIG_NOSYSTEM', '1');
+  return args;
+}
+
+/** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
+const PROBE = `
+const fs = require('node:fs'), cp = require('node:child_process');
+const [paths, allowed] = [JSON.parse(process.argv[1]), new Set(JSON.parse(process.argv[2]))];
+// Every git setting the batch can read that carries or fetches a credential: a helper, an extra header, a URL with userinfo.
+const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*extraheader$|remote\\\\..*url$|url\\\\.)'], { encoding: 'utf8' });
+const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
+process.stdout.write(JSON.stringify({
+  visible: paths.filter((p) => { try { fs.lstatSync(p); return true; } catch { return false; } }).length,
+  env: Object.keys(process.env).filter((k) => !allowed.has(k)).sort(),
+  helper: lines.some((l) => /^(credential\\.|http\\..*extraheader )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
+  home: process.env.HOME,
+}));
+`;
+
+/**
+ * Establish the boundary for this run, or say why it cannot be. Returns `{ ok: true, isolate }`, where `isolate(command,
+ * args, worktree)` gives the [command, args] that run `command` inside the sandbox for that worktree, or `{ ok: false,
+ * reason }`. The reason names files and variables by count or name only, never a value.
+ */
+export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
+  if (!existsSync(bwrap)) return { ok: false, reason: `no execution boundary: bubblewrap is not installed at ${bwrap}` };
+  const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+  const gitCommonDir = common.status === 0 ? common.stdout.trim() : '';
+  if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
+  const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
+  const bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [a] : []));
+  // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
+  let entries;
+  try { entries = readdirSync(home).map((e) => join(home, e)); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot list the operator\'s home directory to probe it' }; }
+  const passedThrough = (p) => bound.some((b) => b === p || b.startsWith(`${p}${sep}`));
+  const hidden = entries.filter((p) => !passedThrough(p));
+  const allowed = [...new Set([...SUITE_ENV_PASSED, 'PATH', 'HOME', 'TMPDIR', 'PWD', 'COREPACK_HOME', 'pnpm_config_store_dir', 'npm_config_store_dir', 'GIT_CONFIG_NOSYSTEM', ...SLOT_ENV])];
+  const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE, JSON.stringify(hidden), JSON.stringify(allowed)],
+    { encoding: 'utf8', env: suiteEnv({}, from), timeout: 60_000 });
+  if (probe.status !== 0) return { ok: false, reason: `no execution boundary: the bubblewrap probe did not run (exit ${probe.status ?? probe.signal ?? 'unknown'}); user namespaces may be refused on this host` };
+  let seen;
+  try { seen = JSON.parse(probe.stdout); } catch { return { ok: false, reason: 'no execution boundary: the bubblewrap probe gave no readable answer' }; }
+  const leaks = [
+    seen.visible > 0 && `${seen.visible} entr${seen.visible === 1 ? 'y' : 'ies'} of the operator's home directory`,
+    seen.env?.length > 0 && `environment variables ${seen.env.join(', ')}`,
+    seen.helper === true && 'a git credential setting (a helper, an extra header or a URL with userinfo)',
+    seen.home !== SANDBOX_HOME && 'the operator\'s HOME',
+  ].filter(Boolean);
+  if (!Array.isArray(seen.env) || typeof seen.visible !== 'number' || leaks.length) {
+    return { ok: false, reason: `no execution boundary: inside the sandbox the batch could still reach ${leaks.join('; ') || 'an unknown part of the operator'}` };
+  }
+  return { ok: true, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
+}
 
 /** A command owns only its direct child and never signals any other process. */
 export function execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }) {
@@ -154,7 +276,9 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
 }
 
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate }) {
+  // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
+  if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // Match vitest.config.ts: a fresh worktree has no .env, and Prisma's config requires DATABASE_URL even for generate.
   if (!Number.isInteger(workers) || workers < 1 || workers > 12 || (useTestSlot && workers > 4)) {
     return { status: 'ERROR', failures: [], reason: 'workers must be 1–12, or 1–4 with test-slot' };
@@ -162,27 +286,30 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // AMALIT_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
-  const env = { ...process.env, AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' };
+  // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
   const opts = { cwd: batch.worktree, env };
+  /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
+  const inside = (command, args) => isolate(command, args, batch.worktree);
+  const slotted = (slot, command, args) => { const [c, a] = inside(command, args); return [slot, ['run', '--', c, ...a]]; };
   if (files === null) {
-    for (const [command, args] of [
-      ['pnpm', ['install', '--frozen-lockfile']],
-      ['pnpm', ['prisma', 'generate']],
-      ['tsc-slot', ['run', '--', 'pnpm', 'tsc', '--noEmit']],
+    for (const [label, [command, args]] of [
+      ['pnpm install', inside('pnpm', ['install', '--frozen-lockfile'])],
+      ['pnpm prisma', inside('pnpm', ['prisma', 'generate'])],
+      ['tsc-slot run', slotted('tsc-slot', 'pnpm', ['tsc', '--noEmit'])],
     ]) {
       // The server typecheck exceeds Node's default heap on this host; the slot still bounds concurrency.
-      const stepOpts = command === 'tsc-slot' ? { ...opts, env: { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, '--max-old-space-size=8192'].filter(Boolean).join(' ') } } : opts;
+      const stepOpts = label === 'tsc-slot run' ? { ...opts, env: { ...env, NODE_OPTIONS: '--max-old-space-size=8192' } } : opts;
       const r = await run(command, args, stepOpts);
-      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${command} ${args[0]} failed` };
+      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${label} failed` };
     }
   }
   if (files && (!Array.isArray(files) || files.some((p) => typeof p !== 'string' || !p || p.startsWith('-') || p.startsWith('/') || p.split('/').includes('..')))) {
     return { status: 'ERROR', failures: [], reason: 'unsafe failing-file path' };
   }
   const args = ['vitest', 'run', '--reporter=json', `--reporter=${UNHANDLED_REPORTER}`, '--outputFile', reportPath, ...(files ?? [])];
-  const r = useTestSlot
-    ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath, unhandledReportPath: unhandledPath })
-    : await run('pnpm', args, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
+  const [suiteCommand, suiteArgs] = useTestSlot ? slotted('test-slot', 'pnpm', args) : inside('pnpm', args);
+  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
   if (!Number.isInteger(r.code)) {
     const why = [r.signal && `signal ${r.signal}`, r.error && `error: ${r.error}`].filter(Boolean).join(', ');
     return { status: 'ERROR', failures: [], reason: `suite command exit status unknown${why ? ` (${why})` : ''}` };
@@ -346,7 +473,7 @@ function pushEvidence(gitDir, state) {
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
 export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
-  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }) }) {
+  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }), boundary = establishBoundary }) {
   let dir;
   let ownedLock;
   const diagnostics = [];
@@ -377,6 +504,15 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     const reportDir = mkdtempSync(join(tmpdir, 'mtr-'));
     dir = reportDir;
     const reportPath = join(reportDir, 'vitest.json');
+    // #5976 item 4: the boundary is established, or the run refuses, before any command of the batch runs. The run directory
+    // is the one temporary directory the sandbox can write (its TMPDIR), and it is removed with the run.
+    const fence = await boundary({ worktree: state.worktree, runDir: reportDir });
+    if (!fence?.ok || typeof fence.isolate !== 'function') {
+      const reason = typeof fence?.reason === 'string' ? fence.reason : 'no execution boundary';
+      writeTestState(gitDir, { version: 1, repo: state.repo, baseMain: state.base, batchHead: state.head,
+        historical: state.historical, diagnostic: state.diagnostic === true, suite: 'ERROR', reason });
+      throw new Error(`refusing to run the batch's commands: ${reason}. See "The execution boundary" in scripts/merge-train.md.`);
+    }
     const verify = async (b) => {
       if (!await verifyBuiltHead(b, train.spawnRunner)) return false;
       if (b.historical) return true;
@@ -392,7 +528,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir, reportPath, workers, useTestSlot }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));
