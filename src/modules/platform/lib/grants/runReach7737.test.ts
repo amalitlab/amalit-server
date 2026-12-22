@@ -67,4 +67,14 @@ describe('a run reads a grant of an action that never reaches runs as allowing n
     const out = await amalitListGrants.execute(toolCtx(await mintRun()), {}) as { grants: Array<{ id: string; allows: boolean }> };
     for (const [name, id] of Object.entries(ids)) expect(out.grants.find((g) => g.id === id)?.allows, name).toBe(false);
   });
+
+  it('the exception is stated where a run reads it (hadron_list_grants) and on Grant.allows, naming each action', async () => {
+    const { typeDefs } = await import('../../../../composition/api/graphql/schema/typeDefs.js');
+    const sdl = Array.isArray(typeDefs) ? typeDefs.join('\n') : String(typeDefs);
+    const allowsDescription = /"([^"\n]*)"\n\s*allows: Boolean!/.exec(sdl)?.[1] ?? '';
+    for (const name of RUN_UNREACHED_ACTIONS) {
+      expect(amalitListGrants.description, `hadron_list_grants names ${name}`).toContain(name);
+      expect(allowsDescription, `Grant.allows names ${name}`).toContain(name);
+    }
+  });
 });
