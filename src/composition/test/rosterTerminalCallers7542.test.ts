@@ -110,7 +110,7 @@ describe("#7542 the roster's terminal field and platform's workerTerminalView ha
     const importers = holding('workerTerminalView')
       .filter((file) => imports(file.name, file.body, TEAM_VIEW, codeOf(file)) && /\bworkerTerminalView\b/.test(codeOf(file)))
       .map(({ name }) => name);
-    expect(importers.sort()).toEqual(['composition/hooks.ts', 'composition/test/fillAboveCore.ts']);
+    expect(importers.sort()).toEqual(['composition/hooks.ts', 'modules/team/test/fill.ts']);
   }, SCAN_TIMEOUT_MS);
 
   it('the resolver map\'s TeamRosterEntry is named in code only where it is defined', () => {
