@@ -11,7 +11,11 @@ import { mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContex
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { mcpReadsTask } from './taskReadGate.js';
 
-/** GraphQL Context for the scope tools — appId + sessionId are load-bearing (#206). */
+/**
+ * GraphQL Context for the scope tools — appId + sessionId are load-bearing (#206). `sessionId` is set twice on purpose: by
+ * `mcpContextSessionFields` and again by the last spread, `mcpDelegatedPrincipal`, which copies the projected principal (#7770).
+ * Either alone delivers it, so dropping one changes no value; `callContext7770.test.ts` pins the values and fails only when both go.
+ */
 export const mcpScopeCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
@@ -25,7 +29,12 @@ export const mcpScopeCtx = (auth: AuthContext): Context => ({
   ...mcpDelegatedPrincipal(auth),
 });
 
-/** #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate. */
+/**
+ * #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate. The recovery writer refuses an
+ * impersonating caller by reading `ctx.impersonation` (`recoveryPrincipal`, resolvers.recovery.ts). The field arrives twice, from the
+ * line below and from `mcpScopeCtx`'s last spread (`mcpDelegatedPrincipal`); `platform/mcp/server.recoveryImpersonation7770.test.ts` pins `hadron_restore_node`
+ * and the recovery reads under impersonation and fails only when both sources go (#7770).
+ */
 export const mcpRecoveryCtx = (auth: AuthContext): Context => ({ ...mcpScopeCtx(auth), appKeyId: auth.appKeyId ?? undefined,
   impersonation: auth.impersonation ?? undefined });
 
