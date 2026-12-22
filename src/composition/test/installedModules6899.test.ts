@@ -15,6 +15,12 @@ import { createServer } from '../server.js';
 
 const MIGRATION = readFileSync(new URL('../../../prisma/migrations/20261221090000_installed_modules/migration.sql', import.meta.url), 'utf8');
 const names: string[] = [...INSTALLED_MODULE_NAMES].sort();
+/**
+ * The eleven modules the migration `20261221090000_installed_modules` writes, as the literal it holds. A merged migration never
+ * changes, so the migration tests compare with this list and not with the live one: a module added later is recorded by the
+ * start check, not by the migration (#7717).
+ */
+const MIGRATION_NAMES = ['analytics', 'auth', 'billing', 'chatbot', 'core', 'fed', 'gh', 'platform', 'proj', 'specs', 'team'];
 const recorded = async () => (await db.installedModule.findMany({ orderBy: { name: 'asc' } })).map((r) => r.name);
 
 beforeEach(async () => { await cleanDb(db); });
@@ -25,6 +31,11 @@ describe('#6899 the one list of module names', () => {
     const folders = readdirSync(new URL('../../modules/', import.meta.url), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
     expect(existsSync(new URL('../../tools/gh/', import.meta.url))).toBe(true);
     expect(names).toEqual([...folders, 'gh'].sort());
+  });
+
+  it('holds each name once, and every name of the migration (a removed or renamed one makes every database refuse the server)', () => {
+    expect(new Set(INSTALLED_MODULE_NAMES).size).toBe(INSTALLED_MODULE_NAMES.length);
+    expect(MIGRATION_NAMES.filter((n) => !names.includes(n))).toEqual([]);
   });
 
   it('holds every manifest the server is composed from', () => {
@@ -53,6 +64,14 @@ describe('#6899 the start check', () => {
     expect(await recorded()).toEqual(['auth', 'gh', 'team']);
   });
 
+  it('says the way back: start a build with the module, or delete its row once the module and its data are gone (#7717 F3)', async () => {
+    await db.installedModule.createMany({ data: [{ name: 'auth' }, { name: 'gh' }, { name: 'team' }] });
+    const message = await recordInstalledModules(db, ['auth', 'core']).then(() => '', (e: Error) => e.message);
+    expect(message).toMatch(/Start a server that has every recorded module/);
+    expect(message).toContain("DELETE FROM installed_modules WHERE name IN ('gh', 'team')");
+    expect(message).toMatch(/only when the module is removed for good, with its data: the row is what protects that data/);
+  });
+
   it('two servers that start at the same time both start', async () => {
     await Promise.all(Array.from({ length: 6 }, () => recordInstalledModules(db, INSTALLED_MODULE_NAMES)));
     expect(await recorded()).toEqual(names);
@@ -79,6 +98,15 @@ describe('#6899 the start check', () => {
 });
 
 describe('#6899 the server asks it when it starts', () => {
+  it('createServer leaves no listener and no new timer open: there is nothing to close (#7717 F6)', async () => {
+    const open = () => process.getActiveResourcesInfo().filter((r) => r !== 'Timeout');
+    await createServer();
+    const before = open();
+    await createServer();
+    expect(open()).toEqual(before);
+    expect(open()).not.toContain('TCPServerWrap');
+  });
+
   it('createServer records this build\'s modules', async () => {
     await createServer();
     expect(await recorded()).toEqual(names);
@@ -97,7 +125,19 @@ describe('#6899 the server asks it when it starts', () => {
 
 describe('#6899 the migration', () => {
   let pg: Client;
-  beforeAll(async () => { pg = new Client({ connectionString: process.env.DATABASE_URL }); await pg.connect(); });
+  /**
+   * This file drops `installed_modules` inside a transaction, so it needs a database no other test file uses at that moment.
+   * It has one: a parallel run gives each worker its own clone of the test template (`DATABASE_URL` is the worker's), and a
+   * serial run (`AMALIT_TEST_PARALLEL=0`) runs the files one after the other. `pg` ignores Prisma's `?schema=` parameter, so it is
+   * taken out of the URL and set as the search path, as Prisma does (#7717 F5).
+   */
+  function clientConfig() {
+    const url = new URL(process.env.DATABASE_URL!);
+    const schema = url.searchParams.get('schema');
+    url.searchParams.delete('schema');
+    return { connectionString: url.toString(), ...(schema ? { options: `-c search_path=${schema}` } : {}) };
+  }
+  beforeAll(async () => { pg = new Client(clientConfig()); await pg.connect(); });
   afterAll(async () => { await pg.end(); });
 
   /** Runs the migration on this database without the table, and rolls everything back. */
@@ -117,14 +157,13 @@ describe('#6899 the migration', () => {
     expect(await migrated()).toEqual([]);
   });
 
-  // A module added after this migration is not in it (the start check records it): this test then compares with the names of 2026-12-21.
-  it('records every module on a database that has a user, by the names in modules.ts', async () => {
+  it('records every module of 2026-12-21 on a database that has a user, and none added since (#7717 F1)', async () => {
     await db.user.create({ data: { id: generateId(), githubId: 689900, githubUsername: 'installed-modules' } });
-    expect(await migrated()).toEqual(names);
+    expect(await migrated()).toEqual(MIGRATION_NAMES);
   });
 
   it('counts a deleted user too: the database was in use', async () => {
     await db.user.create({ data: { id: generateId(), githubId: 689901, githubUsername: 'installed-modules-deleted', deletedAt: new Date() } });
-    expect(await migrated()).toEqual(names);
+    expect(await migrated()).toEqual(MIGRATION_NAMES);
   });
 });
