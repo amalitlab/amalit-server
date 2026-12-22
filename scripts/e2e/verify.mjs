@@ -5,6 +5,8 @@ import '../../src/composition/hooks.js';
 const base = process.env.E2E_VERIFY_URL || 'http://127.0.0.1:4100';
 const keys = JSON.parse(readFileSync('/fixtures/credentials.json', 'utf8'));
 const principals = JSON.parse(readFileSync('/fixtures/principals.json', 'utf8'));
+/** #4534: a URN without its scheme. The server under test writes `ama:` from the switch on, an older one `hrn:`. */
+const bare = (urn) => urn.replace(/^(?:ama|hrn):/, '');
 const { users } = await import('./catalog.ts');
 async function graphql(token, query) {
   const res = await fetch(`${base}/graphql`, { method: 'POST',
@@ -23,9 +25,9 @@ for (const [handle, fixture] of Object.entries(users)) {
   assert.equal(data.me.email, `${handle}@e2e.test`);
   assert.equal(data.me.identityProvider, fixture.provider ?? 'EMAIL');
   assert.deepEqual([...data.me.roles].sort(), [...fixture.roles ?? ['READER']].sort());
-  assert.deepEqual(data.me.appMemberships.map(row => row.app.urn.replace(/^hrn:app:/, '')).sort(), [...fixture.apps ?? []].sort());
-  assert.deepEqual(data.organizations.items.map(o => o.urn.replace(/^hrn:org:/, '')).sort(), expected);
-  const memories = data.memories.items.map(m => m.urn.replace(/^hrn:mem:/, '')).sort();
+  assert.deepEqual(data.me.appMemberships.map(row => row.app.urn.replace(/^(?:ama|hrn):app:/, '')).sort(), [...fixture.apps ?? []].sort());
+  assert.deepEqual(data.organizations.items.map(o => o.urn.replace(/^(?:ama|hrn):org:/, '')).sort(), expected);
+  const memories = data.memories.items.map(m => m.urn.replace(/^(?:ama|hrn):mem:/, '')).sort();
   assert.deepEqual(memories, [...fixture.memories].sort(), `${handle}: unexpected or missing memory records`);
   // Exercise the same handoff used by a local portal callback, with no IdP/mail.
   const login = await fetch(`${base}/auth/dev/login?email=${handle}@e2e.test`, { redirect: 'manual' });
@@ -51,8 +53,8 @@ for (const cls of ['personal', 'private']) {
     assert.equal((await graphql(keys[principal], query)).memory, null, `${principal} must not read ${urn}`);
   }
 }
-assert.equal((await graphql(keys['platform-admin'], '{ memory(ref: "hrn:mem:e2e-alpha:knowledge") { urn } }')).memory.urn,
-  'hrn:mem:e2e-alpha:knowledge', 'Platform admin direct-read reach is distinct from its empty default list');
+assert.equal(bare((await graphql(keys['platform-admin'], '{ memory(ref: "hrn:mem:e2e-alpha:knowledge") { urn } }')).memory.urn),
+  'mem:e2e-alpha:knowledge', 'Platform admin direct-read reach is distinct from its empty default list');
 console.log('Free-standing strict-owner memory controls and org-less platform admin PASS');
 // The App credential resolves its own seeded memory and installed role agents.
 for (const root of ['e2e-alpha', 'e2e-beta']) {
@@ -60,7 +62,7 @@ for (const root of ['e2e-alpha', 'e2e-beta']) {
   assert.equal(data.me, null, 'App key must not acquire a User identity');
   assert.equal(data.authContext.principalType, 'APP');
   assert.equal(data.authContext.user, null);
-  assert.equal(data.memory.urn, `hrn:mem:${root}:app`);
+  assert.equal(bare(data.memory.urn), `mem:${root}:app`);
 }
 console.log('Authenticated fixture journeys PASS (browser rendering checked independently by QA)');
 
@@ -78,14 +80,14 @@ for (const principal of ['alpha-admin', 'multi-app', 'e2e-alpha:team']) {
       const text = listed.content.filter(item => item.type === 'text').map(item => item.text).join('\n');
       assert(!listed.isError);
       // Match the App URNs, not the tool's prose, so a copy edit is not a failure.
-      assert.deepEqual([...new Set(text.match(/hrn:app:[\w.-]+:[\w.-]+/g))].sort(), ['hrn:app:e2e-alpha:team', 'hrn:app:e2e-beta:team']);
+      assert.deepEqual([...new Set(text.match(/\b(?:ama|hrn):app:[\w.-]+:[\w.-]+/g)?.map(bare))].sort(), ['app:e2e-alpha:team', 'app:e2e-beta:team']);
       for (const root of ['e2e-alpha', 'e2e-beta']) {
         const selected = await client.callTool({ name: 'hadron_set_active_app', arguments: { app: `hrn:app:${root}:team` } });
         assert(!selected.isError);
         const after = await client.callTool({ name: 'hadron_list_memories', arguments: {} });
         assert(!after.isError);
         const scopeLine = after.content.filter(item => item.type === 'text').map(item => item.text).join('\n').split('\n')[0];
-        assert(scopeLine.includes(`active App hrn:app:${root}:team`), scopeLine);
+        assert(new RegExp(`active App (?:ama|hrn):app:${root}:team\\b`).test(scopeLine), scopeLine);
       }
       console.log('multi-app: MCP App enumeration and switching between both Apps PASS');
     }

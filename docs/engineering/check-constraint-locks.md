@@ -12,6 +12,8 @@ Sources, PostgreSQL 17:
 - [Explicit locking](https://www.postgresql.org/docs/17/explicit-locking.html): the table-level lock modes and which
   conflict.
 - [Error codes appendix](https://www.postgresql.org/docs/17/errcodes-appendix.html): SQLSTATE `23514`, `check_violation`.
+- [Client connection defaults](https://www.postgresql.org/docs/17/runtime-config-client.html): `lock_timeout`, the setting named
+  under "Either way" below.
 
 Check the version you deploy on: the claims below are the documented behavior of 17.
 
