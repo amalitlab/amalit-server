@@ -175,7 +175,7 @@ export function registerParentNodeTools(
       try {
         sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
-          await memoryAccessRules().writeAuthorityLocks.definition({ tx, actorUserId: auth.userId ?? null, memoryId: memoryId });
+          await memoryAccessRules().writeAuthorityLocks.definition({ tx, actorUserId: auth.userId ?? null, memoryId });
           await lockAncestorsForCreate(tx, memoryId, loc);
           // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
           // an authoring write of name/description/content/tags, so it takes

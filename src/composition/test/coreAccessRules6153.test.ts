@@ -288,7 +288,7 @@ const MEMBERS = {
   ownAppIdMemory: ['mayBe', 'reach'],
   personalKeyReach: ['reach'],
   systemRecordAudience: ['opens', 'batch'],
-  writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
+  writeAuthorityLocks: ['first', 'allFirst', 'definition', 'anchors'],
 };
 /** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
 const keysOf = (rules: MemoryAccessRules) => Object.fromEntries(Object.entries(rules).filter(([, rule]) => 'kind' in rule).map(([name, rule]) => {
