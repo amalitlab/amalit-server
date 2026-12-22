@@ -14,6 +14,30 @@ function takesCitations(field: z.core.$ZodType): boolean {
   return s instanceof z.ZodArray && z.safeParse(s.element, { spec: 'cor:api:260' }).success;
 }
 
+/**
+ * #7648: the finder must not depend on a bare `{ spec }` parsing. A list whose items also need another field still carries a
+ * `spec` the guard has to check, so the walk above has to find it; otherwise the `is checked` pins below never run for it.
+ */
+describe('#7648 takesCitations finds a reference list by its items, not by a bare { spec } parse', () => {
+  const spec = z.string();
+  it.each([
+    ['items that need a field besides spec', z.array(z.strictObject({ spec, note: z.string() }))],
+    ['a union variant that needs a field besides spec', z.array(z.union([z.strictObject({ ref: spec }), z.strictObject({ spec, at: z.number() })]))],
+    ['a discriminated union variant', z.array(z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('spec'), spec }), z.strictObject({ kind: z.literal('ref'), ref: spec })]))],
+    ['items that need a field besides spec, under nullish()', z.array(z.strictObject({ spec, note: z.string() })).max(3).nullish()],
+  ])('finds %s', (_name, field) => {
+    expect(takesCitations(field)).toBe(true);
+  });
+
+  it.each([
+    ['a list of strings', z.array(z.string()).nullish()],
+    ['a list of objects with no spec key', z.array(z.strictObject({ key: z.string(), label: z.string() })).nullish()],
+    ['an object (not a list) with a spec key', z.strictObject({ spec }).nullish()],
+  ])('does not take %s for a reference list', (_name, field) => {
+    expect(takesCitations(field)).toBe(false);
+  });
+});
+
 describe.each([
   ['askInputSchema', askInputSchema],
   ['amendInputSchema', amendInputSchema],
