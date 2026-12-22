@@ -8,7 +8,7 @@ import { isPrismaClientError } from '../../../shared/lib/prismaErrors.js';
 import { isTrustedRefusal } from '../api/graphql/formatError.js';
 import { faultRequestId, internalFaultEnvelope, internalFaultText, logInternalFault } from '../../../shared/lib/internalFault.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
-import { attestationRefusalResult } from '../lib/authoringAttestation.js';
+import { attestationRefusalResult } from '../lib/attestationRefusal.js';
 import { isContentResolutionLimitError, type ContentResolutionLimitError } from '../lib/includes/resolutionBudget.js';
 import { OwnerLimitReachedError } from '../../auth/lib/ownerLimits/errors.js';
 import { NodeContentTooLargeError } from '../lib/nodeContentLimit.js';
