@@ -10912,6 +10912,10 @@ const restTypeDefs = `#graphql
     extensions.refused lists each refused ref with its blockers by kind and count, and nothing is removed. An App's
     install memory is never removed. The edges that nodes outside the removed memories held into them leave a
     NodeEdgeRemoval on their source, and an apply writes one audit row in the same transaction. No MCP tool.
+
+    When named Agents share a system memory, the memory and its dependent rows are counted once, under the first named
+    Agent (in the dry run and in the audit row an apply writes), and each target still names that memory by its id and
+    URN.
     """
     purgeDeletedAgents(input: PurgeDeletedAgentsInput!): AgentPurgeReport!
 
