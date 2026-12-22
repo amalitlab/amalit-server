@@ -194,8 +194,10 @@ export function recordAppAdmission<T extends object>(ctx: Context, app: T, admis
 /**
  * cor:acl:110:02: a field that returns an App answers as the App's own read does (`Query.app`: {@link requireAppRead}, and the
  * admission it names recorded on the copy it returns, so the App's own field gates apply as they do there). The App when the
- * caller may read it; null when that read refuses, as a missing App would answer. Any other failure propagates. For an answer
- * that was reached through some other authority (the keys' manager) and must not carry the App along with it.
+ * caller may read it; null when that read refuses, as a missing App would answer. For an answer that was reached through some
+ * other authority (the keys' manager) and must not carry the App along with it. FAILS CLOSED: when the read itself cannot be made
+ * (a database error), the answer is null as well and the error is logged, because the caller of regenerateAppKey reaches this
+ * after the rotation committed and the new raw key is shown once; an error here must not cost them that key.
  */
 export async function appAsItsOwnReadAnswers<T extends { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null }>(
   ctx: Context, app: T,
@@ -204,8 +206,8 @@ export async function appAsItsOwnReadAnswers<T extends { id: string; organizatio
     const admission = await requireAppRead(ctx, app);
     return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
   } catch (denied) {
-    if (isAuthorizationDenial(denied)) return null;
-    throw denied;
+    if (!isAuthorizationDenial(denied)) console.error('[app-read] could not decide the App read; the answer carries no App:', denied);
+    return null;
   }
 }
 

@@ -90,3 +90,45 @@ describe('an App handed along by some other authority is the App its own read an
     expect((await appAsItsOwnReadAnswers(ctxOf('userAppOwner'), userApp))?.id).toBe(userApp.id);
   });
 });
+
+describe('through the mutation: the read gate decides what the answer carries, after the rotation has committed', () => {
+  // A person who may rotate is, today, always one who may read; to reach the gate's other arms end to end, the membership reads
+  // made AFTER the rotation's transaction committed are refused (or fail) on a wrapper of the client. Nothing else changes.
+  const afterRotation = (p: Person, mode: 'refuse' | 'fail'): Context => {
+    let committed = false;
+    const wrapped = new Proxy(db, {
+      get(target, prop) {
+        const v = (target as any)[prop];
+        if (prop === '$transaction') return async (...a: unknown[]) => { const out = await v.apply(target, a); committed = true; return out; };
+        if (committed && (prop === 'orgMember' || prop === 'appMember')) {
+          return new Proxy({}, { get: () => async () => { if (mode === 'fail') throw new Error('read failed'); return null; } });
+        }
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    return { db: wrapped, userId: who[p], roles: ['READER'] } as unknown as Context;
+  };
+  const rotate = (c: Context) => ask(`mutation { regenerateAppKey(appRef: "${orgApp.id}") { rawKey app { id } } }`, c);
+  const liveKeys = () => db.appKey.count({ where: { appId: orgApp.id, revokedAt: null } as never });
+
+  it('a read the gate refuses: the key is answered and the App is null', async () => {
+    const answer = await rotate(afterRotation('orgAdmin', 'refuse'));
+    expect(answer.errors).toBeUndefined();
+    expect(answer.data.regenerateAppKey.rawKey).toMatch(/^hdr_app_[0-9a-f]{64}$/);
+    expect(answer.data.regenerateAppKey.app).toBeNull();
+    expect(await liveKeys()).toBe(1);
+  });
+
+  it('a read that cannot be made (an error after the commit): the key is still answered, the App is null', async () => {
+    const answer = await rotate(afterRotation('orgAdmin', 'fail'));
+    expect(answer.errors).toBeUndefined();
+    expect(answer.data.regenerateAppKey.rawKey).toMatch(/^hdr_app_[0-9a-f]{64}$/);
+    expect(answer.data.regenerateAppKey.app).toBeNull();
+    expect(await liveKeys()).toBe(1);
+  });
+
+  it('the control: the same caller on the plain client is answered the App', async () => {
+    const answer = await rotate(ctxOf('orgAdmin'));
+    expect(answer.data.regenerateAppKey.app).toEqual({ id: orgApp.id });
+  });
+});

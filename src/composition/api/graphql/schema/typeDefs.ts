@@ -2924,8 +2924,10 @@ const restTypeDefs = `#graphql
   """
   The answer to regenerateAppKey: the new raw key, returned once (it is never stored), and the App it belongs to.
   app is the App as its own read answers this caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02): the App
-  when the caller may read it, null when not. Managing an App's keys is authority over the keys, not a read of the
-  App, so a caller who may rotate the key but not read the App still gets rawKey, and app is null.
+  when the caller may read it, null when not, or when that read could not be made (the rotation has committed by then
+  and rawKey is shown once, so the answer keeps rawKey). Managing an App's keys is authority over the keys, not a read
+  of the App, so a caller who may rotate the key but not read the App still gets rawKey, and app is null. Today every
+  caller who may rotate a key can also read the App; this keeps the two from drifting if that changes.
   """
   type AppKeyRegenerated {
     app: App
@@ -10713,6 +10715,7 @@ const restTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. The replacement key holds no scopes.
     Not a platform admin by that role alone, as for createAppKey (#7044).
+    The answer's app is the App as its own read answers the caller, and may be null (see AppKeyRegenerated); rawKey is always there.
 
     Accepts the entity's ID or URN.
     """
