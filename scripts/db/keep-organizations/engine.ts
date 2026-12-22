@@ -26,6 +26,8 @@ export interface KeepInput {
   serverOrganization: string;
   /** The address of the new server. */
   serverUrl: string;
+  /** `table.column` names whose hits for a removed organization's value the operator has read and accepts (the check's scan, #7929). */
+  allowReferences?: string[];
 }
 
 export class KeepRefusal extends Error {}
@@ -46,7 +48,15 @@ export interface Plan {
   alsoOpensTheSource: string[];
   /** Memories of a kept owner that go because the Agent they are held for, or customise, goes: without it more people could read them. */
   droppedHoldings: string[];
+  /**
+   * The ids and URNs (and former URNs) of the organizations that go, taken BEFORE the delete: the check scans the kept rows for
+   * them (#7929), and after the wipe nothing else says what they were. They are real names: the plan file is the one place
+   * they are written, and no command prints them.
+   */
+  removed: Removed;
 }
+/** What names an organization that goes: its id (matched as a whole value) and its URNs, now and former (matched anywhere in a value). */
+export interface Removed { ids: string[]; urns: string[] }
 
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -389,7 +399,14 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
         AND class NOT IN ('personal', 'private') AND COALESCE(user_memory_of_agent_id, install_of_agent_id) IS NOT NULL AND id NOT IN (${set('memories')}) ORDER BY 1`,
   )).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
-  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
+  const gone = `SELECT id, urn FROM organizations WHERE id NOT IN (${set('organizations')})`;
+  const removed: Removed = {
+    ids: (await c.query(`SELECT id AS term FROM (${gone}) g ORDER BY 1`)).rows.map((r) => r.term as string),
+    urns: (await c.query(
+      `SELECT urn AS term FROM (${gone}) g UNION SELECT a.urn FROM urn_aliases a WHERE a.entity_type = 'ORGANIZATION' AND a.entity_id IN (SELECT id FROM (${gone}) g) ORDER BY 1`,
+    )).rows.map((r) => r.term as string),
+  };
+  const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings, removed };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
   return { hash: digest.digest('hex'), input: inputDigest(input), ...body };
