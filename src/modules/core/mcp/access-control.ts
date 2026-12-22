@@ -736,8 +736,10 @@ function readsOwnNoAppHolding(auth: AuthContext, memory: MemoryReadRow): boolean
   return !binding.sessionId && binding.sessionBindingRefused !== true;
 }
 
-/** Apply the canonical MCP memory-read gate to a row that is already loaded. */
-/** The row read gate: the holder's gates ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4). */
+/**
+ * Apply the canonical MCP memory-read gate to a row that is already loaded: the holder's gates
+ * ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4).
+ */
 async function canReadMemoryRow(
   db: PrismaClient,
   auth: AuthContext,
