@@ -114,7 +114,8 @@ describe('#1880 S3: who the credential is', () => {
   });
 
   it('gets no platform role back where the user row is read again', async () => {
-    const ctx = { db, userId: holder, roles: [], workerCredential: { id: 'c', sessionId: a.sessionId, workerId: a.workerId } } as unknown as Context;
+    // #7701 item 2: the credential is judged again inside the transaction, so this is a's real one (a made-up id is refused there).
+    const ctx = { db, userId: holder, roles: [], workerCredential: { id: a.credentialId, sessionId: a.sessionId, workerId: a.workerId } } as unknown as Context;
     expect((await liveCaller(ctx))!.roles).toEqual([]);
     let inside: unknown;
     await withAuthorizedTx(ctx, [{ kind: 'user', id: holder }], async (txCtx) => { inside = txCtx.roles; }, async () => {});
@@ -347,6 +348,12 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
 
   it('lists the memories its holder lists in that session, narrowed to its reach (S4)', async () => {
     await runnable();
+    // #7701 item 13 (N2): memories that tell the two callers apart, which the holder lists and the credential must not: one
+    // of another organization the holder belongs to, and the holder's own personal memory.
+    const otherOrg = (await db.organization.create({ data: { name: 'elsewhere', urn: `wca-else-${generateId().slice(-6)}.test` } })).id;
+    await db.orgMember.create({ data: { organizationId: otherOrg, userId: holder, role: 'ADMIN' } });
+    const away = await M.createMemory(null, { orgRef: otherOrg, name: `away-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
+    const mine = await db.memory.create({ data: { name: 'mine', urn: `wca-mine-${generateId().slice(-6)}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } });
     const list = async (token: string, headers = {}) => {
       const r = await gql(token, '{ memories { items { id } } }', {}, headers);
       expect(r.json.errors).toBeUndefined();
@@ -360,7 +367,11 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
       .filter((m) => m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
       .map((m) => m.id).sort();
     expect(inReach.length).toBeGreaterThan(0);
-    expect(await list(a.raw)).toEqual(inReach);
+    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id]));
+    const credentials = await list(a.raw);
+    expect(credentials).toEqual(inReach);
+    expect(credentials).not.toContain(away.id);
+    expect(credentials).not.toContain(mine.id);
   });
 
   it('owns its own session, not another of the same holder (behind the table)', () => {
@@ -378,11 +389,12 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
 
   it('resumes and drives its own session, not another of its holder\'s', async () => {
     expect(await lapsedResumeDecision(own(), b.sessionId)).toEqual({ verdict: 'REFUSED', reason: 'NOT_OWNER' });
-    expect(await lapsedResumeDecision(own(), a.sessionId)).not.toMatchObject({ reason: 'NOT_OWNER' });
+    // #7701 item 13 (N2): the exact answer for its own session, which is live and the only one of its worker.
+    expect(await lapsedResumeDecision(own(), a.sessionId)).toEqual({ verdict: 'OK' });
     const mark = (sessionRef: string) => markOwnTeamChatRead(own(), { appRef: appId, sessionRef, seq: 0 }).then(() => 'read', (e: Error) => e.message);
     const [mine, others] = [await mark(a.sessionId), await mark(b.sessionId)];
     expect(others).toMatch(/session/i);
-    expect(mine).not.toBe(others);
+    expect(mine).toBe('read');
   });
 
   it('starts an MCP connection without its holder\'s stored selection', async () => {
