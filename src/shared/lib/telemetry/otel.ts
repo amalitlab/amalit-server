@@ -51,6 +51,9 @@ export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'ses
 /** The job line fields a pass span carries; a step span carries these with `step` and the step's own values. */
 export const JOB_SPAN_FIELDS = ['job', 'outcome', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;
 
+/** The job fields set once a span records: every one but `job`, which the sampler has already read, found by name. */
+const JOB_ATTRIBUTES_AFTER_SAMPLING = JOB_SPAN_FIELDS.filter((field) => field !== 'job');
+
 /** The attribute that marks a root span as a job pass, which the sampler always keeps. */
 const JOB_ATTRIBUTE = 'hadron.job';
 
@@ -96,24 +99,36 @@ const EXPORT_SUCCESS = 0;
 
 /**
  * Wraps the exporter so a failed export leaves one rate-limited warning (#7490). The warning carries the error's NAME
- * only (a stable code, else `Error`) and a count of the failures since the last warning. Never the message, which can
- * hold the endpoint or a header, and never an attribute. A failing logger loses the warning only; the result and a throw
- * pass through unchanged.
+ * only (a stable code, else `Error`), its `code` when that is a stable string (`ECONNREFUSED`) or a number (an HTTP
+ * status), and a count of the failures since the last warning. Never the message, which can hold the endpoint or a
+ * header, and never an attribute. Failures suppressed by the interval are reported by the first success after them and
+ * by `shutdown()`, so a count is not lost when no later failure comes (#7857). A failing logger loses the warning only;
+ * the result and a throw pass through unchanged, and a throwing result callback is the caller's error, not a failure.
  */
 export class FailureReportingExporter implements SpanExporter {
   private lastWarnedAt = Number.NEGATIVE_INFINITY;
   private failures = 0;
+  private lastError: unknown = undefined;
 
-  constructor(private readonly inner: SpanExporter, private readonly now: () => number = Date.now) {}
+  /** `now` is monotonic by default: a wall-clock step backwards would mute the warnings (#7857). */
+  constructor(private readonly inner: SpanExporter, private readonly now: () => number = () => performance.now()) {}
 
   export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {
+    let callbackThrew: { error: unknown } | null = null;
     try {
       this.inner.export(spans, (result) => {
         if (result.code !== EXPORT_SUCCESS) this.note(result.error);
-        resultCallback(result);
+        else this.reportPendingIfDue();
+        try {
+          resultCallback(result);
+        } catch (error) {
+          callbackThrew = { error };
+          throw error;
+        }
       });
     } catch (err) {
-      this.note(err);
+      // An error the result callback threw is not an export failure: it was counted, or not, by the result it was given.
+      if (callbackThrew === null || (callbackThrew as { error: unknown }).error !== err) this.note(err);
       throw err;
     }
   }
@@ -123,19 +138,43 @@ export class FailureReportingExporter implements SpanExporter {
   }
 
   shutdown(): Promise<void> {
+    this.reportPending();
     return this.inner.shutdown();
   }
 
   private note(error: unknown): void {
     this.failures += 1;
+    this.lastError = error;
     const at = this.now();
     if (at - this.lastWarnedAt < EXPORT_FAILURE_WARNING_INTERVAL_MS) return;
-    this.lastWarnedAt = at;
-    const failed = this.failures;
+    this.warn();
+  }
+
+  /** At shutdown: the failures the interval held back, reported whatever the clock says; nothing when none are pending. */
+  private reportPending(): void {
+    if (this.failures > 0) this.warn();
+  }
+
+  /**
+   * On a success: the held-back failures are reported only once the interval has passed since the last warning, so a
+   * flapping exporter (fail, success, fail, success) is limited like any other. Otherwise the count stays pending for a
+   * later success or for `shutdown()`.
+   */
+  private reportPendingIfDue(): void {
+    if (this.failures > 0 && this.now() - this.lastWarnedAt >= EXPORT_FAILURE_WARNING_INTERVAL_MS) this.warn();
+  }
+
+  private warn(): void {
+    const failedExports = this.failures;
+    const error = this.lastError as { name?: unknown; code?: unknown } | null | undefined;
     this.failures = 0;
+    this.lastError = undefined;
+    this.lastWarnedAt = this.now();
     try {
+      // Read inside the try: a getter on an odd error object can throw, and that loses the warning only.
+      const code = typeof error?.code === 'number' && Number.isFinite(error.code) ? error.code : stableCode(error?.code);
       // requestId is null on purpose: the batch timer inherits the context of whichever request armed it, and a failed batch is nobody's request.
-      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode((error as { name?: unknown } | null | undefined)?.name) ?? 'Error', failed }, 'a span export failed; those spans are lost');
+      log.warn({ event: 'telemetry.export_failed', requestId: null, error: stableCode(error?.name) ?? 'Error', ...(code === null || code === undefined ? {} : { code }), failedExports }, 'a span export failed; those spans are lost');
     } catch {
       // A failing logger loses the warning only.
     }
@@ -238,7 +277,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         startTime: hrTimeOf(scope.startedAt),
         attributes: attributesOf(fields, ['job']), // the sampler reads the job attribute; the rest is set once it records
       }, ROOT_CONTEXT);
-      if (pass.isRecording()) pass.setAttributes(attributesOf(fields, JOB_SPAN_FIELDS.slice(1)));
+      if (pass.isRecording()) pass.setAttributes(attributesOf(fields, JOB_ATTRIBUTES_AFTER_SAMPLING));
       setOutcome(pass, fields.outcome);
       const parent = trace.setSpan(ROOT_CONTEXT, pass);
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
@@ -252,7 +291,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
           startTime: hrTimeOf(startedAt),
         }, parent);
         if (span.isRecording()) {
-          span.setAttributes(attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_SPAN_FIELDS.slice(1)]));
+          span.setAttributes(attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_ATTRIBUTES_AFTER_SAMPLING]));
           setOutcome(span, step.outcome);
         }
         if (work) sources.push({ scope: work, parent: span });

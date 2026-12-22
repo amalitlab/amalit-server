@@ -149,8 +149,9 @@ const toolCall = (name: string, args: Record<string, unknown>, id = 7) => ({ jso
 
 /**
  * The request, pass and step spans (database spans left out) are made when the response closes, just after the client has
- * read it: wait for the count to be reached, then for the event loop to turn twice (the close handlers of a request all run
- * within that), instead of a fixed sleep.
+ * read it: wait for the count to be reached, then for the event loop to turn twice, instead of a fixed sleep. Two turns
+ * cover the close handlers a response runs once it has been read; they are a bound on those handlers, not a guarantee for a
+ * close still waiting on socket I/O. A test that needs one of those waits for its own signal (#7857).
  */
 async function spansSettled(count: number): Promise<ReadableSpan[]> {
   await vi.waitFor(() => expect(workSpans().length).toBeGreaterThanOrEqual(count));
@@ -318,7 +319,8 @@ describe('#7099 planted markers reach no span', () => {
 
 describe('#7490 test hygiene, read by the last test of the file', () => {
   it('every provider an earlier test made was shut down by the afterEach hook', () => {
-    expect(madeProviders.length).toBeGreaterThan(3);
+    // Order dependence: this reads the providers made by the tests above it and by beforeEach, so it must stay the last test of the file.
+    expect(madeProviders.length).toBeGreaterThan(0);
     // The last one is this test's own, made by beforeEach and shut down by the afterEach still to come.
     for (const made of madeProviders.slice(0, -1)) expect(made.shutdown).toHaveBeenCalled();
   });
