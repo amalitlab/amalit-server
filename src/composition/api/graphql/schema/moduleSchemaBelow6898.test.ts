@@ -164,25 +164,31 @@ describe('the types from below (#6898)', () => {
     expect(() => typesFromBelow('extend type Query { person: Person }', [one.graphql!, two.graphql!])).toThrow(/Person: the field id is defined by/);
   });
 
-  it('leave out a resolver entry that is undefined or null, below and in the part itself', () => {
-    const holey = defineModule({
-      name: 'holey',
+  it('leave out a resolver entry that is undefined, and refuse one that is null, below and in the part itself', () => {
+    const nulled = defineModule({
+      name: 'nulled',
       graphql: { version: 'v1', typeDefs: 'type Person { id: ID! }', resolvers: { Person: null as unknown as object } },
     });
     const filler = defineModule({ name: 'filler', graphql: { version: 'v1', typeDefs: 'extend type Person { badge: String }', resolvers: { Person: { badge: () => 'b' } } } });
-    // Below: a null map is no map. It must neither reach the merge nor displace the module that does resolve the type.
+    const holey = defineModule({ name: 'holey', graphql: { version: 'v1', typeDefs: 'type Person { id: ID! }', resolvers: { Person: undefined as unknown as object } } });
+    // Below: a null map is refused, whichever module holds it; an undefined one is no map and displaces nothing.
+    expect(() => typesFromBelow('extend type Query { person: Person }', [nulled.graphql!, filler.graphql!])).toThrow(/null resolver map for the type Person/);
+    expect(() => typesFromBelow('extend type Query { person: Person }', [filler.graphql!, nulled.graphql!])).toThrow(/null resolver map for the type Person/);
     const below = typesFromBelow('extend type Query { person: Person }', [holey.graphql!, filler.graphql!]);
     expect(below.resolvers.Person).toBe(filler.graphql!.resolvers.Person);
-    expect(() => typesFromBelow('extend type Query { person: Person }', [holey.graphql!])).not.toThrow();
     expect(typesFromBelow('extend type Query { person: Person }', [holey.graphql!]).resolvers).not.toHaveProperty('Person');
-    // The part's own map: an entry that is undefined or null is dropped before Apollo sees it.
+    // The part's own map: undefined is dropped before Apollo sees it, null stops the start.
     const own = defineModule({
       name: 'own',
-      graphql: { version: 'v1', typeDefs: 'extend type Query { ownRoot: Int }\ntype Thing { id: ID! }', resolvers: { Query: { ownRoot: () => 1 }, Thing: null as unknown as object, Gone: undefined as unknown as object } },
+      graphql: { version: 'v1', typeDefs: 'extend type Query { ownRoot: Int }\ntype Thing { id: ID! }', resolvers: { Query: { ownRoot: () => 1 }, Thing: undefined as unknown as object } },
     });
     const parts = moduleEndpoints([own]).find((e) => e.path === '/own/v1/graphql')!;
     expect(Object.keys(parts.resolvers)).toEqual(expect.arrayContaining(['Query', 'DateTime']));
     expect(parts.resolvers).not.toHaveProperty('Thing');
-    expect(parts.resolvers).not.toHaveProperty('Gone');
+    const ownNull = defineModule({
+      name: 'ownnull',
+      graphql: { version: 'v1', typeDefs: 'extend type Query { ownRoot: Int }\ntype Thing { id: ID! }', resolvers: { Query: { ownRoot: () => 1 }, Thing: null as unknown as object } },
+    });
+    expect(() => moduleEndpoints([ownNull])).toThrow(/null resolver map for the type Thing/);
   });
 });

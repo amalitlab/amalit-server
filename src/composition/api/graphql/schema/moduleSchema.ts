@@ -93,9 +93,15 @@ export function typesFromBelow(part: string, below: readonly ModuleGraphql[]): {
     if (!entry?.definer) throw new Error(`The module's part names the type ${name}, which neither it nor a module below it defines.`);
     taken.push(...entry.definitions);
     // Every module that states the type gives the resolvers of its own fields; a field two of them resolve is refused.
+    // A module that has no map for the type gives `undefined`. A `null` is a module's mistake (a map spread out of nothing): the
+    // type would be served on default resolvers, its gates gone, so it stops the start (#7871).
     const maps = entry.modules
-      .map((module) => (module.resolvers as Record<string, unknown>)[name])
-      .filter((fields) => fields !== undefined && fields !== null);
+      .map((module) => {
+        const fields = (module.resolvers as Record<string, unknown>)[name];
+        if (fields === null) throw new Error(`A module below has a null resolver map for the type ${name}.`);
+        return fields;
+      })
+      .filter((fields) => fields !== undefined);
     if (maps.length === 1) resolvers[name] = maps[0];
     else if (maps.length > 1) resolvers[name] = mergeResolverMaps(name, ...(maps as object[]));
     queue.push(...namedTypesIn(entry.definitions));
@@ -109,10 +115,13 @@ export function moduleSchemaParts<R extends Readonly<Record<string, unknown>>>(
 ): { typeDefs: string; resolvers: R & { DateTime: typeof dateTimeScalar } } {
   const roots = extendedRootTypes(graphql.typeDefs);
   // A root map that pruning emptied goes with its type. A map that still names a field stays, so a stray resolver is refused.
-  // An entry that is `undefined` or `null` (a map a module spread out of something it did not have) is no resolver map, and
-  // would reach Apollo as one (#7871).
+  // An entry that is `undefined` is no resolver map and is left out; one that is `null` (a map a module spread out of
+  // nothing) stops the start: its type would be served on default resolvers, without the gates it meant to have (#7871).
+  for (const [name, fields] of Object.entries(graphql.resolvers)) {
+    if (fields === null) throw new Error(`The module's part has a null resolver map for the type ${name}.`);
+  }
   const ownResolvers = Object.fromEntries(Object.entries(graphql.resolvers)
-    .filter(([, fields]) => fields !== undefined && fields !== null)
+    .filter(([, fields]) => fields !== undefined)
     .filter(([name, fields]) => !ROOT_TYPES.includes(name) || roots.includes(name) || Object.keys(fields as object).length > 0));
   const fromBelow = typesFromBelow(graphql.typeDefs, below);
   // A type of a module below that the part extends gets the part's resolvers for its added fields beside its own; a
