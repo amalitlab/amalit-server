@@ -872,6 +872,10 @@ CREATE INDEX IF NOT EXISTS "nodes_msg_channel_seq_loc_c_idx"
 -- src/modules/proj/lib/agentTasks/stallWaiting6207.test.ts).
 \ir agent-task-waiting-invariants.sql
 
+-- #6834: an edge's type is never blank. Built validated here; migration 20261222120000_edge_type_not_blank carries the same text
+-- with both CHECKs NOT VALID and 20261222120100 validates them (pinned by src/composition/test/edgeTypeCheck6834.test.ts).
+\ir edge-type-invariants.sql
+
 -- #1706: stall alarms (one per episode), alarm wakes, availability for work and
 -- per-App stall windows. One source, shared verbatim with migration
 -- 20261024100200_context_reset_availability (the newest to carry it) (pinned by src/lib/agentTasks/invariants.test.ts).

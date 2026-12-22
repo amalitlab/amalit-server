@@ -1296,7 +1296,7 @@ async function writeNodeCoreRaw(
           // Both inline writers must refuse a skipped edge and roll back the
           // enclosing node mutation instead of reporting a partial save.
           if (count !== resolvedEdges.length) {
-            throw new GraphQLError('An edge loc is already occupied; choose unique edge locs.', {
+            throw new GraphQLError('An edge loc is already occupied; give each edge a name or a loc of its own.', {
               extensions: { code: 'EDGE_LOC_CONFLICT' },
             });
           }
@@ -4492,7 +4492,7 @@ export const nodeMutations = {
           });
         } catch (e) {
           if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-            throw new GraphQLError(`Edge loc "${edgeLoc}" is already occupied; choose a unique loc.`, {
+            throw new GraphQLError(`Edge loc "${edgeLoc}" is already occupied; give the edge a name or a loc of its own.`, {
               extensions: { code: 'EDGE_LOC_CONFLICT' },
             });
           }
