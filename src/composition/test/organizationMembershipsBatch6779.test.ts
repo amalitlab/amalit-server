@@ -34,8 +34,10 @@ beforeEach(async () => {
   await cleanDb(db);
   [admin, person, other, third] = await Promise.all([mkUser('admin'), mkUser('person'), mkUser('other'), mkUser('third')]);
   orgs = await Promise.all([mkOrg(), mkOrg(), mkOrg(), mkOrg(true)]);
-  await join(person.id, orgs[0].id);
-  await join(person.id, orgs[1].id, { role: 'ADMIN' });
+  // Distinct `createdAt`: the read orders by `createdAt, id`, and two rows created in the same instant would tie, leaving the
+  // order to the random `id` (#7811). The assertions below rest on `orgs[0]` coming before `orgs[1]`.
+  await join(person.id, orgs[0].id, { createdAt: new Date('2026-01-01T00:00:00Z') });
+  await join(person.id, orgs[1].id, { role: 'ADMIN', createdAt: new Date('2026-01-02T00:00:00Z') });
   await join(other.id, orgs[2].id);
 });
 
