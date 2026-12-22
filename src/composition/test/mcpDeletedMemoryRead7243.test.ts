@@ -18,12 +18,15 @@ import { generateId } from '../../shared/lib/id.js';
 import { addEdge } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { canReadMemory, filterReadableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { upsertPlatformActions } from '../../modules/platform/lib/grants/actions.js';
+import { DB_NOW, raw, insertGrantUnguarded, type World } from '../../modules/platform/lib/grants/grantFixtures3668.js';
 
 const EXPLICIT = { explicitRef: true } as const;
 
 let adminId: string; // platform ADMIN, no membership
 let ownerId: string; // owns the user-owned memories
 let orgAdminId: string; // org ADMIN member, no platform role
+let orgId: string;
 let orgMemoryId: string;
 let orgSourceId: string; // a node in a LIVE org memory: the edge source for the admin and the org admin
 let doomedOrgMemoryId: string;
@@ -65,7 +68,7 @@ beforeEach(async () => {
   adminId = await makeUser('padmin', ['ADMIN']);
   ownerId = await makeUser('owner', ['READER']);
   orgAdminId = await makeUser('orgadmin', ['READER']);
-  const orgId = (await db.organization.create({ data: { id: generateId(), name: 'o7243', urn: `o7243-${generateId()}` } })).id;
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'o7243', urn: `o7243-${generateId()}` } })).id;
   await db.orgMember.create({ data: { organizationId: orgId, userId: orgAdminId, role: 'ADMIN' } });
   const orgMemory = (name: string) =>
     db.memory.create({ data: { id: generateId(), class: 'knowledge', name, urn: `o7243:${generateId()}`, organizationId: orgId } });
@@ -138,6 +141,41 @@ describe('#7243 hadron_create_edge: a target in a soft-deleted memory answers as
       expect(missing).toEqual({ error: 'Edge target not found' });
       expect(await run(pair.caller(), pair.source(), pair.target())).toEqual(missing);
       expect(await db.edge.count({ where: { sourceId: pair.source() } }), 'no edge written').toBe(0);
+    });
+  }
+});
+
+// The read-grant arms (#5321): an App that acts with no person behind it (a pure App key, a userless run) reads a memory
+// outside its own through a live `memory.read` grant. The gate judges the tombstone before that arm too (#7243), so a deleted
+// memory the grant still names is refused. The install-memory arm is not pinned here: the gate's comment no longer names it,
+// and an install memory has no soft-deleted form of its own to reach (its audience is the live App's participants).
+describe('#7243 the read-grant arms refuse a soft-deleted memory the grant still names', () => {
+  let keyAuth: AuthContext;
+  let runAuth: AuthContext;
+
+  beforeEach(async () => {
+    await upsertPlatformActions(db);
+    const app = await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'App', urn: `o7243-app-${generateId()}` } as never });
+    const keyId = (await db.appKey.create({ data: { appId: app.id, keyHash: generateId(), keyPreview: 'k7243' } })).id;
+    await db.$executeRawUnsafe(
+      `INSERT INTO app_key_scopes (id, app_key_id, scope, granted_by_user_id) VALUES ($1, $2, $3, $4)`, generateId(), keyId, 'grant:read', orgAdminId);
+    await insertGrantUnguarded({ appId: app.id, userId: orgAdminId } as World, {
+      user_id: null, grantee_app_id: app.id, issuer_user_id: orgAdminId, action: 'memory.read', action_values: { memory: doomedOrgMemoryId },
+      activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: orgAdminId,
+    } as never);
+    keyAuth = { appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext;
+    runAuth = { appId: app.id, roles: [], clientId: 'run:r7243' } as AuthContext;
+  });
+
+  for (const [who, caller] of [['a pure App key', () => keyAuth], ['a userless run', () => runAuth]] as const) {
+    it(`${who}: reads the granted memory while it is live, is refused once it is soft-deleted (point and batch)`, async () => {
+      expect(await canReadMemory(db, caller(), doomedOrgMemoryId, EXPLICIT), 'live control').toBe(true);
+      expect(await canReadMemory(db, caller(), doomedOrgMemoryId), 'live control, no explicit ref').toBe(true);
+      expect([...await filterReadableMemoryIds(db, caller(), [doomedOrgMemoryId])], 'live control, batch').toEqual([doomedOrgMemoryId]);
+      await softDelete(doomedOrgMemoryId);
+      expect(await canReadMemory(db, caller(), doomedOrgMemoryId, EXPLICIT)).toBe(false);
+      expect(await canReadMemory(db, caller(), doomedOrgMemoryId)).toBe(false);
+      expect([...await filterReadableMemoryIds(db, caller(), [doomedOrgMemoryId])]).toEqual([]);
     });
   }
 });
