@@ -1207,8 +1207,9 @@ export async function requireMemoryManageAccess(
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
-  // #1880 (S4): managing a memory is judged as writing it for a worker session's credential (its reach).
-  if (!(await credentialKeeps(ctx.db, ctx, memory.id, 'write'))) throw authorizationDenied();
+  // #1880 (S4): for a worker session's credential, managing a memory is judged as writing it (its reach); a READER-level
+  // ask (seeing who may read it) as reading it.
+  if (!(await credentialKeeps(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();

@@ -18,26 +18,18 @@ type CredentialOwner = {
 };
 
 /**
- * The credential's row and its App's owner, read once per request: `memo` is the request's caller object, which lives as
- * long as the request, so a gate asked many times in one request (a list, a batch record gate) reads them once.
+ * The credential's row and its App's owner, read on every call. Not memoized on the caller: MCP keeps one auth object
+ * per connection across requests (`core/lib/auth/memoryAccessMemo.ts`), so a memo on it would keep a revoked credential's
+ * or a moved App's answer past the request that read it (Bridget, blind delta N1 at be18ceee).
  */
-const owners = new WeakMap<object, Promise<CredentialOwner | null>>();
-function credentialOwner(db: Db, credentialId: string, memo?: object): Promise<CredentialOwner | null> {
-  const read = async (): Promise<CredentialOwner | null> => {
-    const credential = await db.workerSessionCredential.findUnique({
-      where: { id: credentialId },
-      select: { appId: true, holderUserId: true, workerId: true },
-    });
-    if (!credential) return null;
-    const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
-    return app ? { credential, app } : null;
-  };
-  if (!memo) return read();
-  const known = owners.get(memo);
-  if (known) return known;
-  const pending = read();
-  owners.set(memo, pending);
-  return pending;
+async function credentialOwner(db: Db, credentialId: string): Promise<CredentialOwner | null> {
+  const credential = await db.workerSessionCredential.findUnique({
+    where: { id: credentialId },
+    select: { appId: true, holderUserId: true, workerId: true },
+  });
+  if (!credential) return null;
+  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
+  return app ? { credential, app } : null;
 }
 
 /**
@@ -49,11 +41,10 @@ export async function sessionCredentialAllows(
   credentialId: string,
   memoryIds: readonly string[],
   operation: AccessOperation,
-  memo?: object,
 ): Promise<ReadonlySet<string>> {
   const ids = [...new Set(memoryIds)].filter(Boolean);
   if (ids.length === 0) return new Set();
-  const owner = await credentialOwner(db, credentialId, memo);
+  const owner = await credentialOwner(db, credentialId);
   if (!owner) return new Set();
   const { credential, app } = owner;
   const writes = operation === 'write' || operation === 'delete';
@@ -100,9 +91,8 @@ export async function sessionCredentialReachesApp(
   db: Db,
   credentialId: string,
   app: { organizationId: string | null; ownerUserId: string | null },
-  memo?: object,
 ): Promise<boolean> {
-  const owner = await credentialOwner(db, credentialId, memo);
+  const owner = await credentialOwner(db, credentialId);
   if (!owner) return false;
   return owner.app.organizationId
     ? app.organizationId === owner.app.organizationId

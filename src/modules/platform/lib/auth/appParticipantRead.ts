@@ -6,6 +6,7 @@ import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { ROLE_ORDER } from '../../../auth/lib/auth/orgRole.js';
 import { requireOrgRole } from '../../../auth/lib/auth/requireOrgRole.js';
+import { sessionCredentialReachesApp } from './sessionCredentialReach.js';
 
 // #6153: `requireOrgRole` moved to `auth/lib/auth/requireOrgRole.ts` (all it reads is `auth`'s); re-exported so existing
 // importers are unchanged.
@@ -45,8 +46,7 @@ export async function isAppParticipant(
   // takes part in; the bound is the credential's, as the one below is impersonation's. (A post in another team's chat
   // is judged as the holder alone by the team-chat path, cor:agt:020:04.)
   if (ctx.workerCredential?.id) {
-    const { sessionCredentialReachesApp } = await import('./sessionCredentialReach.js');
-    if (!(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app, ctx))) return false;
+    if (!(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
   }
   if (app.ownerUserId !== null) {
     // spec 047 + cor:acl:010:01 (Holger "A", #8151/#8155, #1764): a user-owned App admits its owner and every

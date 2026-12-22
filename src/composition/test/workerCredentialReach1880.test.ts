@@ -268,6 +268,15 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).content).toBe('theirs');
   }, 30_000);
 
+  it("writes the first node of its own App's install memory, which the write creates (Bridget's N3)", async () => {
+    const agentId = (await db.appAgent.findFirstOrThrow({ where: { appId: teamAppId } })).agentId;
+    const r = await gql(cred, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { id } }',
+      { i: { install: { appRef: teamAppId, agentRef: agentId }, loc: 'prompts:lane', name: 'Lane', content: 'ours' } });
+    expect(r.json?.errors).toBeUndefined();
+    const { memoryId } = await db.node.findUniqueOrThrow({ where: { id: r.json.data.createNode.id } });
+    expect((await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).isInstallMemory).toBe(true);
+  });
+
   it("takes part only in its own App's owner's Apps, whatever Apps its holder takes part in", async () => {
     const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: annSessionId } });
     const ctx = (over: object) => ({ db, userId: holder, roles: [], ...over }) as unknown as Context;
@@ -289,7 +298,9 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
       gql(cred, 'mutation($c: ID!, $s: ID) { createChannelMessage(channelRef: $c, body: "hello", sessionRef: $s) { seq } }', { c: channelRef, s: annSessionId });
     for (const host of [personal, benMemory]) {
       const chat = (await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:side', name: 'side', createdBy: holder })).channel.id;
-      expect((await post(chat)).json?.data?.createChannelMessage ?? null, host.urn).toBeNull();
+      const r = await post(chat);
+      expect(r.json?.data?.createChannelMessage ?? null, host.urn).toBeNull();
+      expect(r.json?.errors?.[0]?.extensions?.code, host.urn).toBe(host === personal ? 'CHANNEL_NOT_FOUND' : 'FORBIDDEN');
     }
   });
 
@@ -303,6 +314,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     expect(allowed.json?.data?.createChannelMessage?.seq).toBeGreaterThan(0);
     const refused = await post(strangerChat);
     expect(refused.json?.data?.createChannelMessage ?? null).toBeNull();
+    expect(refused.json?.errors?.[0]?.extensions?.code).toBe('CHANNEL_NOT_FOUND');
     // Reading that other organization's chat is not posting: it stays refused.
     const read = await gql(cred, 'query($c: ID!) { channelMessages(channelRef: $c) { items { seq } } }', { c: awayChat });
     expect(read.json?.data?.channelMessages ?? null).toBeNull();

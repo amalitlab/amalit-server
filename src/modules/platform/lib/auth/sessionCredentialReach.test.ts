@@ -48,7 +48,7 @@ describe('#1880 S4: sessionCredentialAllows', () => {
     for (const op of ['write', 'delete'] as const) expect(await sorted(op), op).toEqual(['ann-wm', 'home', 'other-personal']);
   });
 
-  it("never reaches its holder's personal or private memories, nor a deleted row", async () => {
+  it("never reaches its holder's personal or private memories, a deleted row, or another organization's", async () => {
     for (const op of ['read', 'write', 'list', 'record', 'delete'] as const) {
       const got = await sorted(op);
       for (const id of ['personal', 'private', 'gone', 'away']) expect(got, `${op} ${id}`).not.toContain(id);
@@ -74,14 +74,13 @@ describe('#1880 S4: sessionCredentialAllows', () => {
     expect([...await sessionCredentialAllows(fakeDb(null, orgRows), 'cred', ids, 'read')]).toEqual([]);
   });
 
-  it('reads the credential and its App once per request', async () => {
-    const counter = { reads: 0 };
-    const db = fakeDb({ organizationId: 'home', ownerUserId: null }, orgRows, counter);
-    const request = {};
-    for (let i = 0; i < 5; i += 1) await sessionCredentialAllows(db, 'cred', ['home'], 'record', request);
-    expect(counter.reads).toBe(2);
-    await sessionCredentialAllows(db, 'cred', ['home'], 'record', {});
-    expect(counter.reads).toBe(4);
+  it("reads the credential's App on every call, so a change of owner is seen at once (no memo across requests)", async () => {
+    const app = { organizationId: 'home' as string | null, ownerUserId: null as string | null };
+    const db = fakeDb(app, orgRows);
+    expect([...await sessionCredentialAllows(db, 'cred', ['home'], 'read')]).toEqual(['home']);
+    app.organizationId = 'away';
+    expect([...await sessionCredentialAllows(db, 'cred', ['home'], 'read')]).toEqual([]);
+    expect(await sessionCredentialReachesApp(db, 'cred', { organizationId: 'home', ownerUserId: null })).toBe(false);
   });
 
   it('acts only in Apps of its own App\'s owner', async () => {
