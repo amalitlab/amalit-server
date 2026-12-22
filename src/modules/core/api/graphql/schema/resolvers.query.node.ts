@@ -80,7 +80,7 @@ import { urnKindFor } from '../../../lib/urnKinds.js';
 import { isConcealedMemoryRefAmbiguity, resolveMemoryRef, resolveReadableMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import { MemoryNotFoundError } from '../../../lib/asset/gate.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
-import { recoveryMemoryIds } from './resolvers.recovery.js';
+import { canRecoverMemory, recoveryMemoryIds } from './resolvers.recovery.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError, NodeRevisionNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
@@ -115,9 +115,10 @@ import { INDEXED_MEMORY_WHERE } from '../../../lib/embedding/indexing.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 
-/** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
 /** The scheme and type word of a URN of any scheme the server reads (the type is lower-cased by the caller). */
 const SCHEME_TYPE_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:([a-z][a-z0-9-]*):`, 'i');
+
+/** The degraded code a hybrid search carries for a memory it matched by keyword alone (see `declareUnindexedScope`). */
 const NO_VECTOR_INDEX = 'no_vector_index';
 
 /**
@@ -1017,6 +1018,8 @@ export const nodeQueries = {
       // caller can read that memory (the Edge.target rule, denied ≡ absent). The export rendered raw
       // rows, so without this a userless caller reading PUBLIC knowledge would learn the targetId and
       // targetLoc of an edge into a memory it cannot read.
+      // cor:dmo:010:04 (hadron-internal#68): a soft-deleted target is shown only to a caller who passes the recovery
+      // gate on the target's memory; for anyone else the edge is left out (cor:dmo:060:03).
       // This makes a partial-access export LOSSY by design: the file omits such edges (and an
       // edge with no target row — the required, cascading FK makes that shape impossible, so that
       // guard is defensive). The omission is not destructive on restore: `amalit node import
@@ -1024,6 +1027,7 @@ export const nodeQueries = {
       // the file lacks — cli internal/cmd/node/import_edges.go wireEdges), so an omitted edge
       // survives a restore into a memory that still has it.
       const edgeTargetReadable = new Map<string, boolean>([[node.memoryId, true]]);
+      const targetMemoryRecoverable = new Map<string, boolean>();
       const exportEdges = [];
       for (const edge of node.outgoingEdges) {
         const targetMemoryId = edge.target?.memoryId;
@@ -1031,7 +1035,14 @@ export const nodeQueries = {
         if (!edgeTargetReadable.has(targetMemoryId)) {
           edgeTargetReadable.set(targetMemoryId, await nodeReadMemoryAllowed(ctx, access, targetMemoryId));
         }
-        if (edgeTargetReadable.get(targetMemoryId)) exportEdges.push(edge);
+        if (!edgeTargetReadable.get(targetMemoryId)) continue;
+        if (edge.target!.deletedAt) {
+          if (!targetMemoryRecoverable.has(targetMemoryId)) {
+            targetMemoryRecoverable.set(targetMemoryId, await canRecoverMemory(ctx, targetMemoryId));
+          }
+          if (!targetMemoryRecoverable.get(targetMemoryId)) continue;
+        }
+        exportEdges.push(edge);
       }
       await decryptNodesBatch(ctx.db, [node]);
       // #1061 — an export hands the caller the node's full content, so it is a
@@ -1074,7 +1085,7 @@ export const nodeQueries = {
         isRunnable: node.isRunnable,
         data: node.data,
         properties: node.properties,
-        // #4763: the MD/JSON renders carry the READABILITY-filtered edges (the loop
+        // #4763: the MD/JSON renders carry the caller-filtered edges (the loop
         // above); the PDF branch below overrides with its own live-and-readable set.
         edges: exportEdges as unknown as EdgeForGit[],
       };
@@ -1088,8 +1099,8 @@ export const nodeQueries = {
         // §10 (#395): the Edges section prints a target's loc, so it keeps only targets that are live and in a
         // memory this caller can read (the same readable set the node gate used; #781 gates an edge endpoint on
         // its own memory). The MD/JSON export (#4763) applies the same #781 readability rule through the edge
-        // loop above, with one deliberate difference: it keeps a SOFT-DELETED target in a readable memory
-        // (the file is a restore artifact), while this presentation section drops it with the dead ones.
+        // loop above, with one difference: it keeps a soft-deleted target for a caller who passes the recovery
+        // gate (the file is a restore artifact), while this presentation section drops it for everyone.
         const readableMemoryIds =
           access.memoryId && typeof access.memoryId === 'object' && 'in' in access.memoryId
             ? new Set(access.memoryId.in as string[])

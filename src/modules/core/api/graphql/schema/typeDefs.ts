@@ -2671,7 +2671,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Optional. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     tags: [String!]
@@ -2802,7 +2802,7 @@ export const coreTypeDefs = `#graphql
     "Paragraph-length summary of this node — see Node.abstract for the surfacing contract. Omit to preserve; null to clear; string to replace. Empty + whitespace-only normalize to null. Cap is 2000 characters; for the long form use \`content\`."
     abstract: String
     content: String
-    "MIME type of content (#476/#488, spec cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected."
+    "MIME type of content (#476/#488, spec hrn:node:hadronmemory.com:specs:cor:cnv:010:01): 'text/markdown' (default) stores as-is; 'text/html' converts captured DOM to Markdown; 'application/pdf' extracts a PDF's text layer to Markdown (send 'content' as raw base64 — a PDF is binary; scanned/image-only PDFs error). The conversion runs before storage and fills properties.title from the extracted title when not supplied. Consumed at write time — never persisted. Any other value is rejected. A page nested more than 1000 elements deep is refused whole with HTML_TOO_DEEP (extensions.max is the limit) and nothing is stored: past this depth the converter cannot convert the page, so the platform refuses it with a typed error instead of failing, and 1000 leaves a margin. HTML_TOO_LARGE refuses a page over the size cap."
     contentType: String
     seq: Int
     "Omit to preserve existing tags (issue #235); supply to replace the set."
@@ -3506,9 +3506,12 @@ export const coreTypeDefs = `#graphql
     partial-access caller's file — full: true included — omits those edges.
     The round trip is additive: "amalit node import --with-edges" wires the
     edges the file carries and never deletes an edge the file lacks, so an
-    omitted edge survives a restore into a memory that still has it. The
-    PDF's Edges section applies the same readability rule and additionally
-    drops soft-deleted targets (it prints locs, so it keeps only live ones).
+    omitted edge survives a restore into a memory that still has it.
+    An edge to a soft-deleted target is exported in MD and JSON only to a
+    caller who may recover deleted nodes in the target's memory
+    (hrn:node:hadronmemory.com:specs:cor:dmo:010:04); it is left out for
+    everyone else. The PDF's Edges section applies the same readability rule
+    and leaves out soft-deleted targets for every caller.
     ref: the node's PK or URN (hrn:node:hadronmemory.com:specs:cor:api:140). Auth: the same node-read gate as
     node(ref:), including read-only PUBLIC knowledge for an App key or userless
     run (hrn:node:hadronmemory.com:specs:cor:acl:010:01). A node the caller can't read, a missing ref and a
@@ -4323,6 +4326,10 @@ export const coreTypeDefs = `#graphql
     (the most-recent snapshot afterward); its era and older survive. The live
     revision counter still advances monotonically for the restore itself.
     Restore + truncate run in one transaction (atomic).
+
+    A revision kept from a shared personal memory the node has since left is
+    restored by that memory's owner alone: a share grantee, reader or writer,
+    is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     restoreNodeRevision(nodeRevRef: String!, truncate: Boolean = false): Node!
 
@@ -4411,7 +4418,10 @@ export const coreTypeDefs = `#graphql
     keeps its id, so all incoming/outgoing edge references stay valid. Fails
     loudly with NODE_ALREADY_EXISTS if a live node already occupies the
     destination. Requires write access to both the source and destination
-    memories. On a cross-memory move, select Node.moveLinkWarnings to see
+    memories. Moving out of a shared personal memory is its owner's: a share
+    grantee is refused FORBIDDEN, writer included
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    On a cross-memory move, select Node.moveLinkWarnings to see
     raw relative content links that now miss or resolve to another node.
     A move also keeps the edges that touch the moved subtree in step: a DERIVED
     edge loc follows its endpoints, an authored loc is left as written, and
@@ -4419,7 +4429,7 @@ export const coreTypeDefs = `#graphql
     Node.moveEdgeUrnChanges to see them.
     """
     moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
-    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root, so impersonation sessions are refused even though planning writes nothing. hrn:node:hadronmemory.com:specs:cor:api:190:03."
+    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root, so impersonation sessions are refused even though planning writes nothing. A share grantee planning a move out of a shared personal memory is refused FORBIDDEN, as the move is (hrn:node:hadronmemory.com:specs:cor:dmo:060:08). hrn:node:hadronmemory.com:specs:cor:api:190:03."
     planNodeMove(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, limit: Int = 100): NodeMovePlan!
 
 
@@ -4430,7 +4440,9 @@ export const coreTypeDefs = `#graphql
     edges are copied only where they naturally resolve — a live node exists at
     the target's loc in the destination memory. Incoming edges are not copied.
     Fails loudly if the destination loc is already occupied. Requires read
-    access to the source memory and write access to the destination.
+    access to the source memory and write access to the destination. Copying
+    out of a shared personal memory is its owner's: a share grantee is refused
+    FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     cloneNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
 
@@ -4443,6 +4455,9 @@ export const coreTypeDefs = `#graphql
     (omitted = all). 'deleteSource: true' hard-deletes the source afterward.
     Honors per-memory write auth, encryption, revision history, abstract
     staleness, and re-embedding (same invariants as createNode/updateNode).
+    A share grantee cannot merge a node of a shared personal memory into
+    another memory, by any 'include' or 'deleteSource': that is the owner's,
+    and it is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     mergeNodes(input: MergeNodesInput!): Node!
 
@@ -4480,6 +4495,10 @@ export const coreTypeDefs = `#graphql
     carries partialMerge too, with remainingSourceNodes 0 and sourceIntact
     false when deleteSourceMem had removed the source. A refusal with no
     partialMerge applied nothing.
+
+    A share grantee cannot merge a shared personal memory into another memory,
+    writer included: that is the owner's, and it is refused FORBIDDEN
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
@@ -4543,6 +4562,13 @@ export const coreTypeDefs = `#graphql
     beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
+    """
+    Create a reference node for an existing asset. Requires read access to the
+    asset's memory and write access to the node's memory. A reference in
+    another memory to an asset of a shared personal memory is the owner's
+    alone: a share grantee is refused PERMISSION_DENIED
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    """
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
 
 

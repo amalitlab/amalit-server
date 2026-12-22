@@ -220,7 +220,10 @@ describe('nodeBatch — the SDL description states the contract (#6116)', () => 
   it('names the first bad ref of any kind by its zero-based index', async () => {
     const { coreTypeDefs: sdl } = await import('./typeDefs.js');
     const at = sdl.indexOf('Batch read (spec cor:api:040)');
-    const doc = sdl.slice(at, sdl.indexOf('"""', at));
+    expect(at, 'the nodeBatch description is in the SDL').toBeGreaterThanOrEqual(0);
+    const end = sdl.indexOf('"""', at);
+    expect(end, 'the description ends').toBeGreaterThan(at);
+    const doc = sdl.slice(at, end);
     expect(doc).toMatch(/first bad ref/i);
     expect(doc).toMatch(/malformed/i);
     expect(doc).not.toMatch(/first wrong-type/i);

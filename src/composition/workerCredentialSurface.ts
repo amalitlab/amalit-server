@@ -62,7 +62,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
       acknowledgeAlarm setAgentTaskStallSchedule setSaturationAlarmWakeRoles reportExternalTasks setAppRoleList recordAppAction
       createTicker updateTicker deleteTicker subscribeWorker unsubscribeWorker applyAgentTickerTemplates setAppTickerSettings setAppDeliverySettings
-      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setAppProperties
+      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setAppProperties
       setTeamStopSignal liftTeamStopSignal setWorkerAvailability setModelFamilyAvailability setAppModelGroup deleteAppModelGroup
       assignHostWorker unassignHostWorker updateAgentTeamHost setHostSetupSource issueHostOperation
       castWorker retireWorker updateWorker renameWorker changeWorkerAgent deleteWorker setWorkerReportsTo

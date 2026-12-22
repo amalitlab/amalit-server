@@ -15,6 +15,7 @@
  * above `platform`.
  */
 import { beforeAll } from 'vitest';
+import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../../shared/test/coldImportHookTimeout.js';
 import { registerOwnerRootRenamedHandler, registerUsersMergedHandler } from '../../auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../auth/needs.js';
 import { coreNeeds, type CoreNeeds, type OwnedNodeFamily } from '../../core/needs.js';
@@ -85,12 +86,12 @@ export function fillPlatformForTests(): void {
 
   beforeAll(async () => {
     nodeFamilies = (await import('../lib/ownedNodeFamilies.js')).platformNodeFamilies;
-  });
+  }, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
   coreNeeds.provide('ownedNodeFamilies', 'platform', () => {
     if (nodeFamilies === null) {
       throw new Error(
-        "core's slot ownedNodeFamilies was read before the test setup loaded the families (src/composition/test/registerHooks.ts " +
+        "core's slot ownedNodeFamilies was read before the test setup loaded the families (src/modules/platform/test/fill.ts " +
           'loads them before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
       );
     }
@@ -132,14 +133,14 @@ export function fillPlatformForTests(): void {
 
   beforeAll(async () => {
     encryptionHeldBack = (await chatEncryption()).chatEncryptionHeldBack;
-  });
+  }, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
   coreNeeds.provide('memoryEncryptedOnPromotion', 'platform', async (tx, promotion) => (await chatEncryption()).chatsEncryptedOnPromotion(tx, promotion));
   coreNeeds.provide('memoryNodeEncrypted', 'platform', async (tx, node) => (await chatEncryption()).chatOfNodeEncrypted(tx, node));
   coreNeeds.provide('memoryEncryptionHeldBack', 'platform', (report) => {
     if (encryptionHeldBack === null) {
       throw new Error(
-        "core's slot memoryEncryptionHeldBack was asked before the test setup loaded platform's filler (src/composition/test/registerHooks.ts " +
+        "core's slot memoryEncryptionHeldBack was asked before the test setup loaded platform's filler (src/modules/platform/test/fill.ts " +
           'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
       );
     }
