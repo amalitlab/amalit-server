@@ -34,12 +34,25 @@ describe('unit test scope (#5787)', () => {
   it('reports none when no tests are selected', () => {
     expect(classify('pull_request', [{ status: 'M', path: 'docs/a.md' }], [])).toBe('none');
   });
-  it('sizes shards by the selection relative to the whole suite', () => {
-    expect(shardList(1, 2000, 4)).toEqual([1]);
-    expect(shardList(2000, 2000, 4)).toEqual([1, 2, 3, 4]);
-    expect(shardList(2, 2, 4)).toEqual([1, 2]);
-    expect(shardList(5, 5, 4)).toEqual([1, 2, 3, 4]);
-    expect(shardList(1001, 2000, 4)).toEqual([1, 2, 3]);
+  it('gives a related set a file budget per shard, capped at the maximum', () => {
+    expect(shardList(1, 2000, 12)).toEqual([1]);
+    expect(shardList(180, 2900, 12)).toEqual([1]);
+    expect(shardList(181, 2900, 12)).toEqual([1, 2]);
+    expect(shardList(300, 2900, 12)).toEqual([1, 2]);
+    expect(shardList(2167, 2900, 12)).toHaveLength(12);
+    expect(shardList(5000, 2900, 12)).toHaveLength(12);
+    expect(shardList(2, 2, 4)).toEqual([1]);
+    for (let count = 1; count <= 12 * 180; count++) {
+      const shards = shardList(count, 2900, 12).length;
+      expect(Math.ceil(count / shards), String(count)).toBeLessThanOrEqual(180);
+      expect(shards).toBeLessThanOrEqual(count);
+    }
+  });
+  it('never gives a related shard more files than a full shard', () => {
+    for (const [count, total] of [[100, 2900], [2167, 2900], [2900, 2900], [1, 1]]) {
+      const related = Math.ceil(count / shardList(count, total, 12).length);
+      expect(related, `${count}/${total}`).toBeLessThanOrEqual(Math.max(180, Math.ceil(total / 12)));
+    }
   });
 });
 

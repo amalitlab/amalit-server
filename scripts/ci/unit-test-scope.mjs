@@ -17,9 +17,11 @@ export function classify(event, changes, selected) {
   }
   return selected.length ? 'related' : 'none';
 }
+// A related set gets a file budget per shard (at most RELATED_FILES_PER_SHARD files each) up to the cap, not a share of the suite (#8020).
+export const RELATED_FILES_PER_SHARD = 180;
 export function shardList(count, total, maximum) {
   if (!Number.isInteger(maximum) || maximum < 1 || total < 1 || count < 1) throw new Error('invalid shard counts');
-  const n = Math.min(maximum, count, Math.max(1, Math.ceil(count * maximum / total)));
+  const n = Math.min(maximum, count, Math.ceil(count / RELATED_FILES_PER_SHARD));
   return Array.from({ length: n }, (_, i) => i + 1);
 }
 function run(command, args) { return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }); }
