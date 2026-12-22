@@ -153,3 +153,16 @@ describe('#7942 the cleanup of this file meets what an earlier file of the shard
     expect(await db.servedPrompt.count()).toBe(0);
   });
 });
+
+describe('#7991 the cleanup of this file meets agent tasks an earlier file of the shard left behind', () => {
+  it('a task owned by and assigned to a worker, with a child task, does not refuse the delete of the workers', async () => {
+    // agent_tasks_owner_worker_id_fkey and agent_tasks_assignee_worker_id_fkey are NO ACTION: a task left by another file of
+    // the shard (the files of a shard share one database per fork) refused deleteWorkers with 23503 before cleanDb ran.
+    const [workerId] = await castWorkers(1);
+    const parent = await db.agentTask.create({ data: { id: generateId(), appId, title: 'left', ownerWorkerId: workerId, assigneeWorkerId: workerId, assignedAt: new Date() } });
+    await db.agentTask.create({ data: { id: generateId(), appId, title: 'child', ownerWorkerId: workerId, parentTaskId: parent.id } });
+    await deleteWorkers();
+    expect(await db.worker.count()).toBe(0);
+    expect(await db.agentTask.count()).toBe(0);
+  });
+});
