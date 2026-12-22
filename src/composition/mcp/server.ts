@@ -100,7 +100,7 @@ import {
   safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
-import { ANY_SCHEME, urnPrefix } from '../../shared/lib/urnScheme.js';
+import { NODE_URN_PREFIX, anyUrnTypePrefixPattern, urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
 import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
@@ -779,9 +779,6 @@ export function createTestableMcpServer(
     },
   };
 }
-
-/** A node URN's scheme and type, any scheme and any case. */
-const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
 
 /** A qualified memory address with an explicit empty node loc is a loc error,
  * rather than an unqualified-ref error. Other malformed refs retain their own
@@ -3548,14 +3545,14 @@ export function createMcpServerInstance(
   // ── hadron_get_node ──────────────────────────────────────────────────────────
 
   /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
-  const EVENT_CODE_REF_RE = new RegExp(`^${ANY_SCHEME}:eventcode:`);
+  const EVENT_CODE_REF_RE = anyUrnTypePrefixPattern('eventcode', '');
   /**
    * #3669 (ruling 0251): the retired `hrn:action` register spelling. It answers exactly as a URN that names
    * nothing, here the same `Node not found.` a missing code gets, for as long as no grant-action URN can take that
    * shape; it is never normalized to `eventcode` and never reaches the node-qualification refusal, which would name
    * the type.
    */
-  const RETIRED_ACTION_REF_RE = new RegExp(`^${ANY_SCHEME}:action:`);
+  const RETIRED_ACTION_REF_RE = anyUrnTypePrefixPattern('action', '');
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
