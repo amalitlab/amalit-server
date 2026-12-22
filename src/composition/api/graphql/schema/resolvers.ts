@@ -26,6 +26,7 @@ export type { Context };
 
 import { dateTimeScalar } from '../../../../shared/api/graphql/schema/dateTimeScalar.js';
 import { typeResolvers } from './resolvers.types.js';
+import { coreResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.js';
 import { moduleManifests } from '../../../modules.js';
 import { objectTypeNames, withComposedResolvers } from './composedResolvers.js';
 import { typeDefs } from './typeDefs.js';
@@ -33,14 +34,7 @@ import { typeDefs } from './typeDefs.js';
 // #6153: auth is reached through its manifest. Its map holds the resolvers of its own types, queries and mutations.
 const auth = moduleManifests.auth.graphql.resolvers;
 
-import { nodeAuthoringCheckQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeAuthoringCheck.js';
-import { nodeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.node.js';
-import { matchPathsQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.matchPaths.js';
-import { recoveryQueries, recoveryMutations, recoveryFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.recovery.js';
 import { skillQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.skill.js';
-import { edgeQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.edge.js';
-import { assetQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.asset.js';
-import { memoryQueries } from '../../../../modules/core/api/graphql/schema/resolvers.query.memory.js';
 import { installMemoryQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.installMemory.js';
 import { effectiveAccessQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.effectiveAccess.js';
 import { globalSearchQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.query.globalSearch.js';
@@ -61,8 +55,6 @@ import { piiAccessMutations, piiAccessQueries } from '../../../../modules/platfo
 import { secretMutations, secretQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.secret.js';
 import { dashboardQueries, dashboardMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.dashboard.js';
 
-import { nodeMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
-import { objectQueries, objectMutations } from '../../../../modules/core/api/graphql/schema/resolvers.object.js';
 import { appRunMutations, appRunQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 import { meteringMutations, meteringQueries, meteringTypeResolvers } from '../../../../modules/billing/api/graphql/schema/resolvers.metering.js';
 import { connectionGrantMutations, connectionGrantQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.connectionGrant.js';
@@ -73,9 +65,6 @@ import { grantUseMutations } from '../../../../modules/platform/api/graphql/sche
 import { grantActionParameterResolvers, grantActionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantActions.js';
 import { grantSigningFieldResolvers, grantSigningMutations, grantSigningQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.grantSigning.js';
 import { importNodeMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.importNode.js';
-import { assetMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.asset.js';
-import { memoryMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.memory.js';
-import { memoryTransferMutations } from '../../../../modules/core/api/graphql/schema/resolvers.mutation.memoryTransfer.js';
 import { appMemoryMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.appMemory.js';
 import { agentMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agent.js';
 import { agentCloneMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.agentClone.js';
@@ -129,23 +118,11 @@ import { agentAssetQueries, agentAssetMutations } from '../../../../modules/plat
 import { googleDocMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.googleDoc.js';
 import { gitMirrorMutations } from '../../../../tools/gh/api/graphql/schema/resolvers.mutation.gitMirror.js';
 import { reviewQualityQueries } from '../../../../modules/proj/api/graphql/schema/resolvers.reviewQuality.js';
-import { memoryConfigMutations, memoryConfigQueries, memoryConfigFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfig.js';
-import { memoryConfigApplyMutations } from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigApply.js';
-import { nodeApprovalFieldResolvers, nodeApprovalQueries } from '../../../../modules/core/api/graphql/schema/resolvers.nodeApproval.js';
 import { nodeApprovalMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.nodeApproval.js';
-import { contentValidationReportMutations } from '../../../../modules/core/api/graphql/schema/resolvers.contentValidationReport.js';
 import { agentExtendedByFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentExtendedBy.js';
 import { agentOfferReadinessFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentOfferReadiness.js';
 import { agentClonedFromFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.agentClonedFrom.js';
-import { signingFieldResolvers, signingMutations, signingQueries } from '../../../../modules/core/api/graphql/schema/resolvers.signing.js';
-import { commentFieldResolvers, commentMutations, commentQueries } from '../../../../modules/core/api/graphql/schema/resolvers.comments.js';
 import { questionFieldResolvers, questionMutations, questionQueries } from '../../../../modules/platform/api/graphql/schema/resolvers.questions.js';
-import {
-  memoryConfigTemplateFieldResolvers,
-  memoryConfigTemplateMutations,
-  memoryConfigTemplateQueries,
-} from '../../../../modules/core/api/graphql/schema/resolvers.memoryConfigTemplate.js';
-import { scopeMutations, scopeQueries, scopeFieldResolvers } from '../../../../modules/core/api/graphql/schema/resolvers.scope.js';
 import { channelMutations, channelQueries, channelFieldResolvers } from '../../../../modules/platform/api/graphql/schema/resolvers.channel.js';
 import { registerMutations, registerQueries, registerFieldResolvers, readStateQueries, readStateMutations } from '../../../../modules/team/api/graphql/schema/resolvers.register.js';
 import { appMutations } from '../../../../modules/platform/api/graphql/schema/resolvers.mutation.app.js';
@@ -165,8 +142,10 @@ const ownResolvers = {
   // auth's types first: User and Organization in typeResolvers hold auth's fields and add the ones that point to
   // the modules above; Query and Mutation below do the same for the root fields.
   ...auth,
+  // core's maps as its endpoint serves them, once (#7871): core's field resolvers; its queries and mutations join the roots below.
+  // typeResolvers comes after and holds core's type maps (it spreads coreTypeResolvers) with the fields a module above adds.
+  ...coreResolvers,
   ...typeResolvers,
-  ...recoveryFieldResolvers,
   ...workerFieldResolvers,
   ...agentTaskFieldResolvers,
   ...tickerFieldResolvers,
@@ -179,7 +158,6 @@ const ownResolvers = {
   ...agentTaskAlarmFieldResolvers,
   ...agentTaskMatchingFieldResolvers,
   AgentTeamEvent: { ...agentTaskFieldResolvers.AgentTeamEvent, ...agentTaskAlarmFieldResolvers.AgentTeamEvent },
-  ...scopeFieldResolvers,
   ...channelFieldResolvers,
   ...registerFieldResolvers,
   // `Agent` already has a block in typeResolvers; the register's field joins
@@ -196,8 +174,6 @@ const ownResolvers = {
   // write response reads empty (#2064). core's nodeFieldGuards.ts applies the three; never spread an unguarded map over it.
   // #1632: signing requests and signatures.
   CreditBalance: meteringTypeResolvers.CreditBalance,
-  SigningRequest: signingFieldResolvers.SigningRequest,
-  NodeSignature: signingFieldResolvers.NodeSignature,
   GrantSigningRequest: grantSigningFieldResolvers.GrantSigningRequest,
   GrantSigningSelection: grantSigningFieldResolvers.GrantSigningSelection,
   Grant: grantFieldResolvers.Grant,
@@ -206,38 +182,19 @@ const ownResolvers = {
   GrantActionParameter: grantActionParameterResolvers,
   GrantSignature: grantFieldResolvers.GrantSignature,
   GrantUse: grantFieldResolvers.GrantUse,
-  Comment: commentFieldResolvers.Comment,
   Question: questionFieldResolvers.Question,
   QuestionLog: questionFieldResolvers.QuestionLog,
-  UnresolvedFeedback: commentFieldResolvers.UnresolvedFeedback,
-  GraphNode: commentFieldResolvers.GraphNode,
-  NodeApproval: nodeApprovalFieldResolvers.NodeApproval,
-  MemoryConfig: memoryConfigFieldResolvers.MemoryConfig,
-  MemoryConfigDefaultSkip: memoryConfigFieldResolvers.MemoryConfigDefaultSkip,
-  NodeRoleRule: memoryConfigFieldResolvers.NodeRoleRule,
-  MemoryConfigTemplate: memoryConfigTemplateFieldResolvers.MemoryConfigTemplate,
-  MemoryConfigTemplateRule: memoryConfigTemplateFieldResolvers.MemoryConfigTemplateRule,
   Query: {
     chatTurnLimitMaximums: async () => CHAT_LIMIT_MAXIMUMS,
     ...auth.Query,
     ...accountLoginQueries,
     ...chatbotAiConfigQueries,
-    ...recoveryQueries,
-    ...nodeQueries,
-    ...matchPathsQueries,
+    ...coreResolvers.Query,
     ...runNodeQueries,
     ...compiledPromptQueries,
-    ...nodeAuthoringCheckQueries,
-    ...nodeApprovalQueries,
-    ...signingQueries,
-    ...commentQueries,
     ...questionQueries,
     ...skillQueries,
-    ...objectQueries,
-    ...edgeQueries,
-    ...assetQueries,
     ...agentAssetQueries,
-    ...memoryQueries,
     ...installMemoryQueries,
     ...appMemoryQueries,
     ...appNodeQueries,
@@ -279,9 +236,6 @@ const ownResolvers = {
     ...registerRoleCandidateQueries,
     ...registerRolePickQueries,
     ...actionRegisterIndexQueries,
-    ...memoryConfigQueries,
-    ...memoryConfigTemplateQueries,
-    ...scopeQueries,
     ...channelQueries,
     ...registerQueries,
     ...readStateQueries,
@@ -312,22 +266,17 @@ const ownResolvers = {
   },
   Mutation: {
     ...auth.Mutation,
-    ...recoveryMutations,
-    ...nodeMutations,
+    ...coreResolvers.Mutation,
     ...googleDocMutations,
-    ...objectMutations,
     ...dashboardMutations,
     ...appRunMutations,
     ...automationPinMutations,
     ...meteringMutations,
     ...connectionGrantMutations,
     ...importNodeMutations,
-    ...assetMutations,
     ...agentAssetMutations,
-    ...memoryMutations,
     ...agentMemoryMutations,
     ...gitMirrorMutations,
-    ...memoryTransferMutations,
     ...appMemoryMutations,
     ...agentMutations,
     ...agentCloneMutations,
@@ -363,19 +312,12 @@ const ownResolvers = {
     ...accountLoginMutations,
     ...agentTeamHostMutations,
     ...agentTaskAlarmMutations,
-    ...memoryConfigMutations,
-    ...memoryConfigTemplateMutations,
-    ...memoryConfigApplyMutations,
     ...nodeApprovalMutations,
-    ...contentValidationReportMutations,
-    ...signingMutations,
     ...grantSigningMutations,
     ...grantCreateMutations,
     ...grantManageMutations,
     ...grantUseMutations,
-    ...commentMutations,
     ...questionMutations,
-    ...scopeMutations,
     ...channelMutations,
     ...registerMutations,
     ...readStateMutations,

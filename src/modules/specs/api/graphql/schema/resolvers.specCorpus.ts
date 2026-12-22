@@ -53,8 +53,8 @@ import {
   rewriteWikilinkTargets,
   type ScannedField,
   foreignNodeUrn,
-  NODE_URN_PREFIX,
 } from '../../../lib/specReferences.js';
+import { NODE_URN_PREFIX } from '../../../../../shared/lib/urnScheme.js';
 
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //

@@ -266,7 +266,7 @@ describe('#7099 3c export', () => {
     expect(names).toContain('hadron.request.duration');
   });
 
-  it('a failed metric export leaves one rate-limited warning with the error name only', () => {
+  it('a failed metric export leaves one rate-limited warning with the error name only; shutdown reports what the interval held back (#7857)', async () => {
     const lines: string[] = [];
     undo.push(redirectLogOutput((line) => lines.push(line), 'info'));
     let now = 1_000_000;
@@ -285,8 +285,15 @@ describe('#7099 3c export', () => {
     expect(results).toEqual([1, 1, 1]);
     const warnings = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed');
     expect(warnings).toHaveLength(2);
-    expect(warnings[0]).toMatchObject({ level: 'warn', signal: 'metrics', error: 'ConnectTimeoutError', failed: 1 });
-    expect(warnings[1]).toMatchObject({ signal: 'metrics', failed: 2 });
+    expect(warnings[0]).toMatchObject({ level: 'warn', signal: 'metrics', error: 'ConnectTimeoutError', failedExports: 1 });
+    expect(warnings[1]).toMatchObject({ signal: 'metrics', failedExports: 2 });
+    // Inside the interval the next failure is held back; shutdown reports it whatever the clock says.
+    wrapped.export(empty, (r) => results.push(r.code));
+    expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toHaveLength(2);
+    await wrapped.shutdown();
+    const after = lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed');
+    expect(after).toHaveLength(3);
+    expect(after[2]).toMatchObject({ signal: 'metrics', failedExports: 1 });
     expect(lines.join('')).not.toContain('mk7099');
     expect(lines.join('')).not.toContain('otlp.example');
   });

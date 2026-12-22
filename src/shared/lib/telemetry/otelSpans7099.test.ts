@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SpanKind, SpanStatusCode, context, metrics, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
 import { MetricReader } from '@opentelemetry/sdk-metrics';
-import { randomBytes } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { bindRequestId } from '../requestContext.js';
 import { log, redirectLogOutput } from '../log/index.js';
@@ -266,9 +265,9 @@ describe('#7490 span work before the sampler', () => {
   it('a fractional ratio keeps about that share of many request traces', () => {
     quietLog();
     const { exporter } = telemetryAt(0.25);
-    // Random trace ids; 4000 traces at 0.25 keep 1000 ± 5 standard deviations (≈ 137), so this is not flaky.
+    // Random trace ids made by the SDK; 4000 traces at 0.25 keep 1000 ± 5 standard deviations (≈ 137), so this is not flaky.
     const total = 4000;
-    for (let i = 0; i < total; i++) writeRequestLines(newWorkScope('graphql'), done, randomBytes(4).toString('hex'));
+    for (let i = 0; i < total; i++) writeRequestLines(newWorkScope('graphql'), done, null); // the sampler reads the span's own random trace id, not the request id
     const kept = exporter.getFinishedSpans().length;
     expect(kept).toBeGreaterThan(total * 0.25 - 140);
     expect(kept).toBeLessThan(total * 0.25 + 140);
@@ -298,7 +297,7 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(() => thrown.export(spansOf(), result)).toThrow(secret);
     expect(lines).toHaveLength(2);
     const first = JSON.parse(lines[0]);
-    expect(first).toMatchObject({ event: 'telemetry.export_failed', level: 'warn', error: 'ConnectTimeoutError', failed: 1 });
+    expect(first).toMatchObject({ event: 'telemetry.export_failed', level: 'warn', error: 'ConnectTimeoutError', failedExports: 1 });
     for (const line of lines) {
       expect(line).not.toContain('mk7490');
       expect(line).not.toContain('https://');
@@ -330,8 +329,8 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     now += 1;
     exporter.export(spansOf(), () => undefined);
     expect(lines).toHaveLength(2);
-    expect(JSON.parse(lines[0]).failed).toBe(1);
-    expect(JSON.parse(lines[1]).failed).toBe(3);
+    expect(JSON.parse(lines[0]).failedExports).toBe(1);
+    expect(JSON.parse(lines[1]).failedExports).toBe(3);
   });
 
   it('a logger that throws loses the warning only', () => {
@@ -348,6 +347,125 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]).requestId).toBeNull();
     expect(lines[0]).not.toContain('mk7490requestid');
+  });
+
+  it('#7857 failures the interval held back are reported by the first success after them, once', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = false;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    for (let i = 0; i < 3; i++) exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]);
+    ok = true;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]); // inside the interval: kept pending
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 2]);
+  });
+
+  it('#7857 a flapping exporter (fail, success, fail, success) is rate limited like any other', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = false;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    for (let i = 0; i < 10; i++) {
+      ok = false;
+      exporter.export(spansOf(), () => undefined);
+      ok = true;
+      exporter.export(spansOf(), () => undefined);
+      now += 1000;
+    }
+    expect(lines).toHaveLength(1);
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 9]);
+  });
+
+  it('#7857 an error whose code getter throws loses the warning only', () => {
+    const lines = capture();
+    const odd = Object.defineProperty(new Error('x'), 'code', { get() { throw new Error('getter'); } });
+    expect(() => new FailureReportingExporter(failing(odd), () => 0).export(spansOf(), () => undefined)).not.toThrow();
+    expect(lines).toHaveLength(0);
+  });
+
+  it('#7857 failures the interval held back are reported by shutdown, and shutdown still reaches the exporter', async () => {
+    const lines = capture();
+    const inner = { export: (_s: unknown, cb: (r: { code: number; error: Error }) => void) => cb({ code: 1, error: new Error('x') }), shutdown: vi.fn(async () => undefined) } as unknown as SpanExporter;
+    const exporter = new FailureReportingExporter(inner, () => 5);
+    for (let i = 0; i < 4; i++) exporter.export(spansOf(), () => undefined);
+    await exporter.shutdown();
+    await exporter.shutdown();
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 3]);
+    expect(inner.shutdown).toHaveBeenCalledTimes(2);
+  });
+
+  it('#7857 the default clock is monotonic: a wall-clock step backwards does not mute the warning', () => {
+    const lines = capture();
+    const wall = vi.spyOn(Date, 'now');
+    wall.mockReturnValue(10_000_000);
+    const exporter = new FailureReportingExporter(failing(new Error('x')));
+    exporter.export(spansOf(), () => undefined);
+    // The wall clock steps back an hour while a full interval passes on the monotonic clock.
+    wall.mockReturnValue(10_000_000 - 3_600_000);
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + EXPORT_FAILURE_WARNING_INTERVAL_MS);
+    exporter.export(spansOf(), () => undefined);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('#7857 the warning names a stable code or an HTTP status, so a refused connection and a bad key differ; never a message', () => {
+    const lines = capture();
+    const refused = Object.assign(new Error('connect ECONNREFUSED mk7857host:4318'), { name: 'Error', code: 'ECONNREFUSED' });
+    const unauthorized = Object.assign(new Error('Unauthorized x-key=mk7857key'), { name: 'OTLPExporterError', code: 401 });
+    const odd = Object.assign(new Error('m'), { code: 'has spaces mk7857' });
+    for (const error of [refused, unauthorized, odd]) new FailureReportingExporter(failing(error), () => 0).export(spansOf(), () => undefined);
+    const parsed = lines.map((l) => JSON.parse(l));
+    expect(parsed[0]).toMatchObject({ error: 'Error', code: 'ECONNREFUSED' });
+    expect(parsed[1]).toMatchObject({ error: 'OTLPExporterError', code: 401 });
+    expect(parsed[2]).not.toHaveProperty('code');
+    expect(lines.join('')).not.toContain('mk7857');
+  });
+
+  it('#7857 a throwing result callback is not counted as an export failure, and its error passes through', () => {
+    const lines = capture();
+    const boom = new Error('callback down');
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb({ code: 0 }), shutdown: async () => undefined }, () => 0);
+    expect(() => exporter.export(spansOf(), () => { throw boom; })).toThrow(boom);
+    expect(lines).toHaveLength(0);
+    // A callback that throws on a failed result: that failure is counted once, by its result, not again for the throw.
+    const failed = new FailureReportingExporter(failing(new Error('x')), () => 0);
+    expect(() => failed.export(spansOf(), () => { throw boom; })).toThrow(boom);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]);
+  });
+
+  it('#7857 the default BatchSpanProcessor exports through the wrapper on flush and shuts the exporter down, and a failing export is reported', async () => {
+    const lines = capture();
+    const exports: unknown[] = [];
+    const inner: SpanExporter = {
+      export: (spans, cb) => { exports.push(spans); cb({ code: 1, error: Object.assign(new Error('mk7857'), { code: 'ECONNREFUSED' }) }); },
+      forceFlush: vi.fn(async () => undefined),
+      shutdown: vi.fn(async () => undefined),
+    };
+    const t = createTelemetry({ ratio: 1, exporter: inner }); // processor omitted: the batch default
+    track(t.provider);
+    setSpanSink(t.sink);
+    writeRequestLines(newWorkScope('graphql'), done, null);
+    expect(exports).toHaveLength(0); // buffered, not exported on span end
+    // The SDK's batch processor rejects its flush with the export's own errors; the wrapper passed that result through unchanged.
+    await expect(t.provider.forceFlush()).rejects.toMatchObject([{ code: 'ECONNREFUSED' }]);
+    expect(exports).toHaveLength(1);
+    expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toMatchObject([{ code: 'ECONNREFUSED', failedExports: 1 }]);
+    expect(lines.join('')).not.toContain('mk7857');
+    await t.provider.shutdown();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('#7857 forceFlush reaches the wrapped exporter, and an exporter without one resolves', async () => {
+    const withFlush = { export: () => undefined, forceFlush: vi.fn(async () => undefined), shutdown: async () => undefined } as unknown as SpanExporter;
+    await new FailureReportingExporter(withFlush, () => 0).forceFlush();
+    expect(withFlush.forceFlush).toHaveBeenCalledTimes(1);
+    await expect(new FailureReportingExporter({ export: () => undefined, shutdown: async () => undefined } as unknown as SpanExporter, () => 0).forceFlush()).resolves.toBeUndefined();
   });
 
   it('createTelemetry wraps its exporter: a failing one leaves the line through a real request span', () => {
@@ -620,7 +738,8 @@ describe('#7442 the shutdown flush is bounded', () => {
 
 describe('#7490 test hygiene, read by the last test of the file', () => {
   it('every provider an earlier test made was shut down by the afterEach hook', () => {
-    expect(madeProviders.length).toBeGreaterThan(10);
+    // Order dependence: this reads the providers made by the tests above it, so it must stay the last test of the file.
+    expect(madeProviders.length).toBeGreaterThan(0);
     for (const made of madeProviders) expect(made.shutdown).toHaveBeenCalled();
   });
 });

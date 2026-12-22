@@ -55,6 +55,9 @@ export const REQUEST_SPAN_FIELDS = ['surface', 'name', 'op_type', 'caller', 'ses
 /** The job line fields a pass span carries; a step span carries these with `step` and the step's own values. */
 export const JOB_SPAN_FIELDS = ['job', 'outcome', 'duration_ms', 'db_ops', 'db_ms', 'db_rows'] as const;
 
+/** The job fields set once a span records: every one but `job`, which the sampler has already read, found by name. */
+const JOB_ATTRIBUTES_AFTER_SAMPLING = JOB_SPAN_FIELDS.filter((field) => field !== 'job');
+
 /** The attribute that marks a root span as a job pass, which the sampler always keeps. */
 const JOB_ATTRIBUTE = 'hadron.job';
 
@@ -96,27 +99,21 @@ const spanName = (value: unknown): string => {
 export { EXPORT_FAILURE_WARNING_INTERVAL_MS } from './otelExportFailure.js';
 
 /**
- * Wraps the exporter so a failed export leaves one rate-limited warning (#7490, otelExportFailure.ts): the error's name
- * and a count, never the message or an attribute. A failing logger loses the warning only; the result and a throw pass
- * through unchanged.
+ * Wraps the exporter so a failed export leaves one rate-limited warning (#7490, #7857, otelExportFailure.ts): the
+ * error's name, a stable code or HTTP status, and a count, never the message or an attribute. Held-back failures are
+ * reported by the first success after the interval and by `shutdown()`. A failing logger loses the warning only; the
+ * result and a throw pass through unchanged, and a throwing result callback is not counted as a failure.
  */
 export class FailureReportingExporter implements SpanExporter {
   private readonly warning: ExportFailureWarning;
 
-  constructor(private readonly inner: SpanExporter, now: () => number = Date.now) {
+  /** `now` is monotonic by default (#7857). */
+  constructor(private readonly inner: SpanExporter, now?: () => number) {
     this.warning = new ExportFailureWarning('a span export failed; those spans are lost', 'traces', now);
   }
 
   export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {
-    try {
-      this.inner.export(spans, (result) => {
-        this.warning.noteResult(result);
-        resultCallback(result);
-      });
-    } catch (err) {
-      this.warning.note(err);
-      throw err;
-    }
+    this.warning.exportThrough((callback) => this.inner.export(spans, callback), resultCallback);
   }
 
   forceFlush(): Promise<void> {
@@ -124,6 +121,7 @@ export class FailureReportingExporter implements SpanExporter {
   }
 
   shutdown(): Promise<void> {
+    this.warning.reportPending();
     return this.inner.shutdown();
   }
 }
@@ -245,7 +243,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
         startTime: hrTimeOf(scope.startedAt),
         attributes: attributesOf(fields, ['job']), // the sampler reads the job attribute; the rest is set once it records
       }, ROOT_CONTEXT);
-      if (pass.isRecording()) pass.setAttributes(attributesOf(fields, JOB_SPAN_FIELDS.slice(1)));
+      if (pass.isRecording()) pass.setAttributes(attributesOf(fields, JOB_ATTRIBUTES_AFTER_SAMPLING));
       setOutcome(pass, fields.outcome);
       const parent = trace.setSpan(ROOT_CONTEXT, pass);
       const steps = Array.isArray(fields.steps) ? (fields.steps as Array<Record<string, unknown>>) : [];
@@ -259,7 +257,7 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
           startTime: hrTimeOf(startedAt),
         }, parent);
         if (span.isRecording()) {
-          span.setAttributes(attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_SPAN_FIELDS.slice(1)]));
+          span.setAttributes(attributesOf({ ...step, job: fields.job }, ['job', 'step', ...JOB_ATTRIBUTES_AFTER_SAMPLING]));
           setOutcome(span, step.outcome);
         }
         if (work) sources.push({ scope: work, parent: span });

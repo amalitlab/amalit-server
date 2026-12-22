@@ -8,7 +8,7 @@
  * (`resolveCredentialContextWithStatus`); every transport already calls that and then the binding here, in turn.
  * `resolveAuthContext` and `resolveAuthContextWithStatus` are the two steps as one call.
  */
-import type { GraphQLError } from 'graphql';
+import { GraphQLError } from 'graphql';
 import type { Request } from 'express';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { publishActor, publishUser } from '../../../shared/lib/requestActor.js';
@@ -40,10 +40,35 @@ export async function resolveAuthContextWithStatus(
 export async function bindPresentedSession(req: Request, db: PrismaClient, ctx: AuthContext): Promise<void> {
   const header = readRenamedHeader(req, 'session');
   const sessionId = Array.isArray(header) ? header[0] : header;
-  if (sessionId) await bindSession(db, ctx, sessionId);
+  if (ctx.workerCredential) await bindCredentialSession(db, ctx, ctx.workerCredential.sessionId, sessionId);
+  else if (sessionId) await bindSession(db, ctx, sessionId);
   // #2176: the validated user behind this request's writes, from the SAME resolved context
   // `editorFromAuth` reads for the revision, never from anything the client asserts.
   publishUser(ctx.userId ?? null);
+}
+
+/** #1880 (S3): a worker session's credential named another session. Typed and never dropped; says nothing about that session. */
+export const WORKER_CREDENTIAL_OTHER_SESSION = 'WORKER_CREDENTIAL_OTHER_SESSION';
+
+export function otherSessionRefusal(): GraphQLError {
+  return new GraphQLError(
+    'This credential belongs to one worker session, and the request names another. Leave the session out, or name its own.',
+    { extensions: { code: WORKER_CREDENTIAL_OTHER_SESSION, http: { status: 403 } } },
+  );
+}
+
+/**
+ * #1880 (S3): the credential IS the binding. Its session comes from the credential, so a request needs no header; one that
+ * names the same session changes nothing, and one that names another is refused ({@link otherSessionRefusal}). A session that
+ * stopped binding since the token step (it ended, or went dormant, in between) refuses the request as unauthenticated:
+ * without this it would go on unbound, as the holder.
+ */
+async function bindCredentialSession(db: PrismaClient, ctx: AuthContext, own: string, named: string | undefined): Promise<void> {
+  if (named && named.trim() !== own) throw otherSessionRefusal();
+  const { binding } = await loadSessionBinding(db, ctx, own);
+  if (!binding) throw new GraphQLError('Authentication required', { extensions: { code: 'UNAUTHENTICATED', http: { status: 401 } } });
+  ctx.sessionId = binding.sessionId;
+  publishActor(binding.actor);
 }
 
 /**
@@ -107,7 +132,7 @@ export async function resolveNamedSessionOutcome(db: PrismaClient, ctx: AuthCont
   const { binding, ended } = await loadSessionBinding(db, ctx, name);
   if (binding) return { binding, supersededRefusal: null };
   if (!ended && !ctx.userId) return { binding: null, supersededRefusal: null };
-  const own = await db.session.findUnique({ where: { id: name }, select: { appId: true, userId: true, launchOperationId: true } });
+  const own = await db.session.findUnique({ where: { id: name }, select: { id: true, appId: true, userId: true, launchOperationId: true } });
   if (own && ownsSession(ctx, own)) return { binding: null, ...(ended ? await refusalOf(name) : { supersededRefusal: null }) };
   if (!ctx.userId) return { binding: null, supersededRefusal: null };
   const row = await db.session.findFirst({

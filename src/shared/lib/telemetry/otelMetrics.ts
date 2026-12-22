@@ -97,21 +97,14 @@ export class FailureReportingMetricExporter implements PushMetricExporter {
   /** The inner exporter's, when it has one; absent otherwise, so the SDK's default aggregation applies. */
   readonly selectAggregation?: PushMetricExporter['selectAggregation'];
 
-  constructor(private readonly inner: PushMetricExporter, now: () => number = Date.now) {
+  /** `now` is monotonic by default (#7857). */
+  constructor(private readonly inner: PushMetricExporter, now?: () => number) {
     this.warning = new ExportFailureWarning('a metric export failed; those metrics are lost', 'metrics', now);
     if (inner.selectAggregation) this.selectAggregation = inner.selectAggregation.bind(inner);
   }
 
   export(metrics: ResourceMetrics, resultCallback: Parameters<PushMetricExporter['export']>[1]): void {
-    try {
-      this.inner.export(metrics, (result) => {
-        this.warning.noteResult(result);
-        resultCallback(result);
-      });
-    } catch (err) {
-      this.warning.note(err);
-      throw err;
-    }
+    this.warning.exportThrough((callback) => this.inner.export(metrics, callback), resultCallback);
   }
 
   forceFlush(): Promise<void> {
@@ -123,6 +116,7 @@ export class FailureReportingMetricExporter implements PushMetricExporter {
   }
 
   shutdown(): Promise<void> {
+    this.warning.reportPending();
     return this.inner.shutdown();
   }
 }
