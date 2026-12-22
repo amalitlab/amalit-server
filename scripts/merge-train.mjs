@@ -406,7 +406,7 @@ export function recordInputs(result, receipt, signature) {
       !validSha(result.batchHead) || result.batchHead !== receipt.batchHead || !validSha(result.baseMain) ||
       result.baseMain !== receipt.baseMain ||
       result.suite !== 'PASS' || result.historical !== false || result.diagnostic !== false || !Array.isArray(result.prs) || !result.prs.length ||
-      !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
+      receipt.diagnostic === true || receipt.historical === true || !Array.isArray(receipt.prs) || result.prs.some((p) => !validPr(p)) || receipt.prs.some((p) => !validPr(p)) ||
       !Array.isArray(result.dropped) || result.dropped.some((p) => !p || !Number.isSafeInteger(p.number) || p.number < 1))
     throw new DataError('invalid test result or push receipt');
   const key = (p) => `${p.number}:${p.head}`;
@@ -1297,8 +1297,9 @@ const COMMANDS = {
         throw new DataError('bound operator session unavailable or mismatched');
       // #6179: the session supplies the worker ID; the server's worker read supplies
       // its canonical URN and portal URL. Do not derive identity from the display name.
+      // #4534: a server writes `ama:` from the switch on, an older one `hrn:`; the train takes either.
       const worker = runJson(run, 'amalit', ['team', 'worker', 'get', session.workerId, '--json']).value;
-      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
+      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !/^(?:ama|hrn):worker:/.test(worker.urn) ||
           typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
         throw new DataError('signature does not identify the bound worker');
       let target;
@@ -1352,6 +1353,10 @@ export const HELP = [
   '(PREFLIGHT_MAIN_SHA_INVALID), and so is one whose SHA was committed after the receipt was posted. Whether a newer',
   'migration on main touches the same tables is the operator\'s call. Residual: the Main: line is what the receipt',
   'says; an edit that moves it to another main commit made before the receipt was posted is not detected.',
+  '',
+  'push judges a PR\'s readiness by that same list verdict, not by a rule of its own: before it pushes it reads each PR again through',
+  'list and refuses unless the row is ELIGIBLE at the head that was tested, twice (the second time after its slow reads). Its other',
+  'checks (the migration receipts, fresh main, the clock window) are separate.',
 
 ].join('\n');
 

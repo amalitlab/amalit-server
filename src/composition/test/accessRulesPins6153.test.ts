@@ -172,9 +172,9 @@ describe('inside a transaction, each check reads that transaction\'s rows', () =
   });
 
   // #6715 (QMT A, QMX A): turned round. A platform admin no longer writes a person-owned definition at all (the pin that
-  // stood here); what reads the transaction's rows for a platform admin now is `definitionManagers.definitions`: an
-  // org-owned system row no live Agent points at is nobody's instructions and the platform role writes it, until an Agent
-  // is pointed at it in the same transaction.
+  // stood here); what reads the transaction's rows for a platform admin now is
+  // `definitionManagers.liveAgentDefinitionMemoryIds`: an org-owned system row no live Agent points at is nobody's
+  // instructions and the platform role writes it, until an Agent is pointed at it in the same transaction.
   it('an org-owned row no Agent points at: an Agent pointed at it in the transaction takes the platform admin\'s write away (MCP and GraphQL)', async () => {
     const id = w['sys:org']!;
     const padmin = userAuth(w.padmin!, ['ADMIN']);

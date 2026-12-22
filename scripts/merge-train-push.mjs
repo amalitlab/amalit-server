@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
 export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
 import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
+import { safeDiagnostic } from './merge-train-diagnostic.mjs';
 
 // PUSH_STATE_FILE and PUSH_ATTEMPT_FILE are defined once in merge-train-test.mjs (`test` reads them too) and re-exported above.
 // #6206: the attempt marker is written just before the irreversible push and never removed by this code. The verified receipt
@@ -18,17 +19,10 @@ export const VERIFICATION_DELAYS_MS = Object.freeze([1000, 2000, 4000, 8000]);
 const sha = value => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const fail = message => { throw new Error(message); };
 class PendingVerification extends Error {}
+/** #5976: a fresh, successful read of origin/main showed the tested head is not on it. Definitive, unlike a failed or lagging read. */
+class NotPublished extends Error {}
 
-/** Keep actionable git/gh diagnostics, scrub credential-bearing URL/header/token forms, and bound printed output. */
-export function safeDiagnostic(value) {
-  return String(value ?? '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\b(https?|ssh):\/\/[^\s/]*@/gi, '$1://[REDACTED]@')
-    .replace(/\bAuthorization:\s*(?:Basic|Bearer)\s+\S+/gi, 'Authorization: [REDACTED]')
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|hdr_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)/g, '[REDACTED]')
-    .replace(/\b((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)[^\s&'"<>]+/gi, '$1[REDACTED]')
-    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 1000);
-}
+export { safeDiagnostic };
 const diagnostic = r => { const s = safeDiagnostic(r.stderr); return s ? `: ${s}` : ''; };
 function readJson(run, command, args) {
   const r = run(command, args);
@@ -73,11 +67,16 @@ function remoteHead(run, batch, label) {
 const pendingRead = fn => { try { return fn(); } catch (e) { throw new PendingVerification(e.message); } };
 
 /** Retry only read/verification operations. A pending GitHub merge/issue update never repeats git push. */
-async function verifyPublished(run, batch, closures, wait) {
+async function verifyPublished(run, batch, closures, wait, { nothingPushed = false } = {}) {
   for (let attempt = 0; ; attempt++) {
     try {
       const remote = pendingRead(() => remoteHead(run, batch, 'post-push'));
-      pendingRead(() => gitValue(run, batch.worktree, ['merge-base', '--is-ancestor', batch.head, remote], 'verifying pushed batch on remote main'));
+      const ancestry = pendingRead(() => run('git', ['-C', batch.worktree, 'merge-base', '--is-ancestor', batch.head, remote]));
+      // #5976: exit 1 is git's answer "not an ancestor", read from a fetch that just succeeded. With nothing pushed by this run there
+      // is no lagging write to wait for, so say so at once; after our own push a lagging remote still gets the bounded retries.
+      // Any other nonzero exit is a failed read and is always waited for, never taken for "unpublished".
+      if (ancestry.code === 1 && nothingPushed) throw new NotPublished(`the batch head is not on origin/main (${remote}): this batch was never published, so there is nothing to verify; if a push of it was just attempted, read origin/main again later`);
+      if (ancestry.code !== 0) throw new PendingVerification(`verifying pushed batch on remote main failed (exit ${ancestry.code})${diagnostic(ancestry)}`);
       const prs = [];
       for (const p of batch.merged) {
         const pr = pendingRead(() => readJson(run, 'gh', ['api', `repos/${batch.repo}/pulls/${p.number}`]));
@@ -107,6 +106,15 @@ function writeAtomicRecord(gitDir, name, record) {
     writeTestState(staging, record);
     renameSync(join(staging, TEST_STATE_FILE), join(gitDir, name));
   } finally { rmSync(staging, { recursive: true, force: true }); }
+}
+/** The receipt already on disk when it is a verified one for exactly this batch and exactly these verified PRs; otherwise null. */
+function readKeptReceipt(gitDir, record) {
+  let r;
+  try { r = JSON.parse(readFileSync(join(gitDir, PUSH_STATE_FILE), 'utf8')); } catch { return null; }
+  const same = r && r.version === 1 && r.verified === true && r.status === 'PUSHED' && r.repo === record.repo && r.baseMain === record.baseMain &&
+    r.batchHead === record.batchHead && typeof r.pushedAt === 'string' && Number.isFinite(Date.parse(r.pushedAt)) &&
+    JSON.stringify(r.prs) === JSON.stringify(record.prs);
+  return same ? r : null;
 }
 const writePushReceipt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_STATE_FILE, record);
 const writePushAttempt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_ATTEMPT_FILE, record);
@@ -173,12 +181,16 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
         try {
           const remote = remoteHead(run, batch, 'ambiguous push');
           const ancestry = run('git', ['-C', worktree, 'merge-base', '--is-ancestor', batch.head, remote]);
+          if (ancestry.code === 1) throw new NotPublished(`a fresh read of origin main (${remote}) does not contain the tested head`);
           if (ancestry.code !== 0) fail(`remote does not confirm the pushed head (ancestry exit ${ancestry.code})${diagnostic(ancestry)}`);
           published = true; record.pushWarning = detail;
-        } catch (e) { fail(`${detail}; ${e.message}`); }
+        } catch (e) {
+          if (e instanceof NotPublished) throw new NotPublished(`${detail}; ${e.message}`);
+          fail(`${detail}; ${e.message}`);
+        }
       }
     }
-    const verified = await verifyPublished(run, batch, closures, wait);
+    const verified = await verifyPublished(run, batch, closures, wait, { nothingPushed: verifyOnly });
     if (verifyOnly) {
       // GitHub's last merge timestamp is the recoverable publication evidence; never invent a fresh push time.
       const times = verified.map(p => Date.parse(p.mergedAt ?? ''));
@@ -187,10 +199,17 @@ export async function pushTrain({ worktree, operator, push = false, verifyOnly =
       record.pushedAtSource = 'github-merged-at';
     }
     record.prs = verified.map(({ mergedAt, ...pr }) => pr);
+    // #5976: a valid receipt of this very batch (same repo, base, head, verified PRs) is the better evidence, because it keeps the real
+    // pushedAt and the push's exit code and warning; --verify-only returns it unchanged instead of rebuilding it from GitHub.
+    if (verifyOnly) {
+      const kept = readKeptReceipt(gitDir, record);
+      if (kept) return { ...kept, receiptFile: join(gitDir, PUSH_STATE_FILE) };
+    }
     record.verified = true; record.verifiedAt = clock().toISOString(); record.status = 'PUSHED';
     writePushReceipt(gitDir, record);
     return { ...record, receiptFile: join(gitDir, PUSH_STATE_FILE) };
   } catch (e) {
+    if (e instanceof NotPublished && attempted) throw new Error(`PUSH NOT PUBLISHED; no receipt was written and the attempt marker stays: ${e.message}`);
     if (published) throw new Error(`PUSH SUCCEEDED but verification/receipt failed; use --verify-only to recover without pushing: ${e.message}`);
     if (attempted) throw new Error(`PUSH OUTCOME UNCONFIRMED; inspect remote main, use --verify-only to recover, do not blindly retry: ${e.message}`);
     throw e;

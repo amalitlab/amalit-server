@@ -1,4 +1,4 @@
-import { splitNodeUrn } from '@hadron-memory/urn-lib-js';
+import { splitNodeUrn } from '../../../../shared/lib/urn.js';
 import { IncludeSyntaxError, locateIncludeTags } from './parseIncludeTags.js';
 import { includeRefusal } from './writeIncludes.js';
 import { urnPrefix } from '../../../../shared/lib/urnScheme.js';

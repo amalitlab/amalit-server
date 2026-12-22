@@ -162,7 +162,7 @@ ALTER TABLE host_key_uses DROP CONSTRAINT IF EXISTS chk_host_key_uses_shape;
 ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_shape CHECK (
   -- #6234: a row of several actions (one GraphQL request, QEG-QEJ) is judged by chk_host_key_uses_actions instead.
   COALESCE(cardinality(actions), 1) > 1 OR (
-  action IN ('register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp') AND
+  action IN ('register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp', 'call') AND
   -- #5810: a task write is recorded only when it is REFUSED (no host key is admitted at those doors), so it carries a code and no count.
   (action <> 'task_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND
   -- #5815: a signing use (a request or withdrawal of a node, grant or selection signature), admitted or refused, is never counted.
@@ -171,6 +171,8 @@ ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_shape CHECK (
   (action <> 'app_write' OR (refused_code IS NOT NULL AND count IS NULL)) AND
   -- #5814: an MCP tool call by an App key, answered or refused, is never counted (a tool's answer has no uniform row count).
   (action <> 'mcp' OR count IS NULL) AND
+  -- #7866: an answered root field no door recorded (the central recorder at the request settle) is never counted and never refused.
+  (action <> 'call' OR (count IS NULL AND refused_code IS NULL)) AND
   host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
   (count IS NULL OR count >= 0) AND
   -- A refused report may name no operation it could see; an accepted one always names its own. #2162: so does a
@@ -198,7 +200,7 @@ ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_actions CHECK (
   (operation_ids IS NULL OR host_key_use_list_ok(operation_ids, operation_id)) AND
   (actions IS NULL OR (
     host_key_use_list_ok(actions, action) AND
-    actions <@ ARRAY['register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp']::text[] AND
+    actions <@ ARRAY['register', 'collect', 'report', 'availability', 'read', 'session', 'issue', 'deliver', 'stop', 'reset', 'terminal', 'checkpoint', 'sweep', 'wake_ack', 'task_write', 'signing', 'app_write', 'mcp', 'call']::text[] AND
     (cardinality(actions) = 1 OR (
       host_id ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' AND
       (count IS NULL OR count >= 0) AND
@@ -251,7 +253,7 @@ ALTER TABLE task_session_end_requests ADD CONSTRAINT chk_task_session_end_reques
 -- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
 -- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
--- Mirrors migration 20261221060000_worker_terminal_draft_held.
+-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (

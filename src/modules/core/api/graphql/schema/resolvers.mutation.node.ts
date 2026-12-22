@@ -69,6 +69,7 @@ import {
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
 import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { SHARE_TAKE_OUT_REFUSAL } from '../../../lib/auth/granteeShareAccess.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -154,6 +155,7 @@ import {
   throwOnReservedExtractionSpec,
   throwOnInvalidEntryCondition,
   requireMemoryWriteAccess,
+  refuseShareTakeOut,
   memoryWriteForbidden,
   isMemoryReadableCached,
   concealUnreadableDenial,
@@ -2656,21 +2658,6 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
- * #6352: a MemoryShare lets its grantee read, and a writer write, the owner's personal memory in place. Whether a grantee
- * may also take content into another memory over MCP (`hadron_move_node`, `cloneNode`'s and `mergeNodes`' copy) is not
- * decided yet, so those doors stay refused to a grantee, as before MCP honoured shares. GraphQL `moveNode` asks write
- * access to both memories and admits a writer grantee (cor:api:190:02). Only a share admits a person other than the owner
- * to write a personal memory (canWriteToMemory), so "not the owner" here means "admitted by a share".
- */
-export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
-export const SHARE_COPY_OUT_REFUSAL = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
-export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
-  if (!userId) return false;
-  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
-  return memory?.class === 'personal' && memory.userId !== userId;
-}
-
-/**
  * The pre-lock write check of the merge and history doors, answering by cor:api:140:03: `notFound` is the door's own
  * missing-node answer. This permission is provisional: only the door's own fenced transaction makes its write decision.
  */
@@ -2766,6 +2753,7 @@ export const nodeMoveOps = {
       await assertLocWritable(ctx.db, source.memoryId, source.loc, 'move');
       const crossMemory = destMemoryId !== source.memoryId;
       if (crossMemory) {
+        await refuseShareTakeOut(ctx, source.memoryId);
         await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, destMemoryId);
       }
 
@@ -2803,6 +2791,7 @@ export const nodeMoveOps = {
             // #3031: moving content requires the source read reach again after the authority wait.
             // Match resolveExistingNode's refusal; install-memory audiences remain in their own gate.
             if (await isWriteBeyondRead(tx as never, txCtx, source.memoryId)) throw nodeNotFoundError(sourceRef);
+            if (crossMemory) await refuseShareTakeOut(txCtx, source.memoryId);
             // #5128 (cor:api:190:01): an over-limit subtree is refused here, after every gate above (so the count tells a
             // caller nothing about a subtree they could not move) and before any lock or write.
             if (!isSameSlot) await assertMoveWithinSizeLimit(tx, source);
@@ -4744,12 +4733,12 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
-      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in place. A copy into
-      // another memory is not yet open to a grantee (as before MCP honoured shares), so it must be readable without the
-      // share arm; a clone inside the shared memory is an ordinary write there.
+      // #6352, cor:dmo:060:08: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in
+      // place. Copying into another memory is the owner's, so the source must be readable without the share arm; a clone
+      // inside the shared memory is an ordinary write there.
       if (destMemoryId !== selectedSource.memoryId &&
         !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
-        throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+        throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
       }
       if (destMemoryId !== selectedSource.memoryId) await requireOwnRead(ctx.db, ctx, selectedSource.memoryId); // hadron-internal#157
       const effects: Array<() => void> = [];
@@ -4955,11 +4944,12 @@ export const nodeMutations = {
         if (touchesSource) {
           writeMemories.add(source.memoryId);
           await nodeDoorWritePreflight(ctx, source.memoryId, sourceNotFound);
+          await refuseShareTakeOut(ctx, source.memoryId);
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
-          // #6352: a share admits reading the source; copying it into another memory is not yet open (cloneNode parity).
-          throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+          // cor:dmo:060:08: a share admits reading the source; copying it into another memory is the owner's.
+          throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
         }
         await requireOwnRead(ctx.db, ctx, source.memoryId); // hadron-internal#157
       }
@@ -5118,6 +5108,7 @@ export const nodeMutations = {
         for (const memoryId of authedMemories) {
           if (!(await isMemoryReadableCached(txCtx, memoryId))) throw nodeNotFoundError(rawSource);
         }
+        if (source.memoryId !== target.memoryId) await refuseShareTakeOut(txCtx, source.memoryId);
         if (source.memoryId !== target.memoryId) await requireOwnRead(tx, txCtx, source.memoryId);
 
         // #1187 — DECLARE the complete key set first, in the one global order.
