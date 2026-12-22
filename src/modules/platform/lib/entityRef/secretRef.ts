@@ -33,6 +33,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { assertFullyQualifiedUrn, validateAtomShape, UrnParseError } from '../../../../shared/lib/urn.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import {
   SecretNotFoundError,
   AppNotFoundError,
@@ -73,6 +74,9 @@ export type ParsedSecretUrn =
       name: string;
     };
 
+/** A secret URN of any scheme the server reads, in any letter case; the capture is what follows the type. */
+const SECRET_URN_PREFIXED = new RegExp(`^${ANY_SCHEME_PATTERN}:secret:(.+)$`, 'i');
+
 /**
  * Decompose an `hrn:secret:…` URN into its owner root + name. Accepts the
  * canonical v2 flat form (`<root>:<name>`), the legacy `::`-separated form, and
@@ -85,7 +89,7 @@ export type ParsedSecretUrn =
  */
 export function parseSecretUrn(ref: string): ParsedSecretUrn {
   // Strip the optional `hrn:secret:` / legacy `urn:secret:` prefix.
-  const prefixMatch = ref.match(/^(?:hrn|urn):secret:(.+)$/i);
+  const prefixMatch = ref.match(SECRET_URN_PREFIXED);
   const body = prefixMatch ? prefixMatch[1] : ref;
   // No whitespace trimming: a segment with surrounding space is malformed, not
   // silently canonicalized (parity with the other resolve*Ref helpers).
@@ -148,7 +152,7 @@ async function resolveSecretOwnerCandidates(
   parsed: Extract<ParsedSecretUrn, { kind: 'principal' }>,
 ): Promise<Array<{ ownerType: SecretOwnerType; ownerId: string }>> {
   if (parsed.rootType === 'user') {
-    const user = await resolveUserRef(db, `hrn:user:${parsed.root}`); // throws UserNotFoundError
+    const user = await resolveUserRef(db, `${urnPrefix('user')}${parsed.root}`); // throws UserNotFoundError
     return [{ ownerType: 'user', ownerId: user.id }];
   }
   // Bare v2 root — resolve the org and user namespaces in PARALLEL (independent
@@ -157,7 +161,7 @@ async function resolveSecretOwnerCandidates(
   // (never guessed — that would be a cross-tenant leak).
   const [orgRes, userRes] = await Promise.allSettled([
     resolveOrgRef(db, parsed.root),
-    resolveUserRef(db, `hrn:user:${parsed.root}`),
+    resolveUserRef(db, `${urnPrefix('user')}${parsed.root}`),
   ]);
   const candidates: Array<{ ownerType: SecretOwnerType; ownerId: string }> = [];
   if (orgRes.status === 'fulfilled') candidates.push({ ownerType: 'org', ownerId: orgRes.value.id });
@@ -189,7 +193,7 @@ export async function resolveSecretRef(
     // on the loaded secret's own owner after this resolves; a new caller must do the same.
     let appId: string;
     try {
-      appId = (await resolveAppRef(db, `hrn:app:${parsed.root}:${parsed.appSlug}`)).id;
+      appId = (await resolveAppRef(db, `${urnPrefix('app')}${parsed.root}:${parsed.appSlug}`)).id;
     } catch (err) {
       // Unknown / uninstalled / deleted App, or an alias that names more than one live App: all the same answer as a
       // missing secret. Only these typed outcomes are masked; operational/DB errors propagate.

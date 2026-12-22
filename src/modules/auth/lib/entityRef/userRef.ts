@@ -20,6 +20,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId as isIdFunc } from '../../../../shared/lib/entityRef/shape.js';
 import { parseUrnInput, assertFullyQualifiedUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../../../shared/lib/urn.js';
+import { ANY_SCHEME_PATTERN } from '../../../../shared/lib/urnScheme.js';
 import { UserNotFoundError, AmbiguousUserRefError } from '../../../../shared/lib/entityRef/errors.js';
 import { refHasUnstorableChars } from '../../../../shared/lib/entityRef/refNamesNothing.js';
 import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
@@ -58,6 +59,28 @@ export async function resolveUserRef(
   return { id: user.id };
 }
 
+/** Any scheme, in any letter case. */
+const SCHEME_PREFIX = new RegExp(`^${ANY_SCHEME_PATTERN}:`, 'i');
+
+/**
+ * Whether `resolveUserRefOrEmail` would read `ref` as an EMAIL — the one
+ * precedence rule, exported so a caller that must treat an email lookup
+ * differently (an email is a personal field) cannot restate it and drift.
+ */
+export function isEmailUserRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  return trimmed.includes('@') && !SCHEME_PREFIX.test(trimmed);
+}
+
+/**
+ * hadron-internal#117 (cor:api:140:00): an argument outside that rule's exception names a person by id or
+ * `hrn:user:` URN. Call it before anything is looked up, so the refusal is by shape alone and the same whether or not
+ * an account exists. A bare handle is left to `resolveUserRef`.
+ */
+export function assertUserRefIsNotEmail(ref: string): void {
+  if (isEmailUserRef(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
+}
+
 /**
  * Superset of {@link resolveUserRef} that ALSO accepts an **email address**
  * (#769). Email is the natural way to name a grantee who is outside your org —
@@ -78,25 +101,6 @@ export async function resolveUserRef(
  * `AmbiguousUserRefError` rather than resolving to an arbitrary one (wrong-grantee
  * hazard on a share).
  */
-/**
- * Whether `resolveUserRefOrEmail` would read `ref` as an EMAIL — the one
- * precedence rule, exported so a caller that must treat an email lookup
- * differently (an email is a personal field) cannot restate it and drift.
- */
-export function isEmailUserRef(ref: string): boolean {
-  const trimmed = ref.trim();
-  return trimmed.includes('@') && !/^(hrn|urn):/i.test(trimmed);
-}
-
-/**
- * hadron-internal#117 (cor:api:140:00): an argument outside that rule's exception names a person by id or
- * `hrn:user:` URN. Call it before anything is looked up, so the refusal is by shape alone and the same whether or not
- * an account exists. A bare handle is left to `resolveUserRef`.
- */
-export function assertUserRefIsNotEmail(ref: string): void {
-  if (isEmailUserRef(ref)) throw new UrnNotQualifiedError(ref, undefined, 'user');
-}
-
 export async function resolveUserRefOrEmail(
   db: Pick<PrismaClient, 'user'>,
   ref: string,

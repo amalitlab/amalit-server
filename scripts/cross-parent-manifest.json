@@ -329,6 +329,8 @@
     "AgentTaskRunSettings": "value",
     "AgentTaskAppliedRunSettings": "value",
     "TeamRosterTaskSummary": "value",
+    "TeamRosterPerson": "value",
+    "TeamRosterPersonTask": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
@@ -625,6 +627,12 @@
       "class": "self-gated",
       "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::App.agent",
       "gate": "readableNestedAgent"
+    },
+    "App.agentInstallation": {
+      "target": "AgentInstallationStatus",
+      "class": "self-gated",
+      "resolver": "src/composition/api/graphql/schema/resolvers.types.ts::agentInstallationOf",
+      "gate": "keepInstallListAudience"
     },
     "App.agents": {
       "target": "Agent",
@@ -1943,7 +1951,7 @@
     "GrantUsesPage.items": {
       "target": "GrantUse",
       "class": "child-gated",
-      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::R3: an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
+      "test": "src/modules/platform/api/graphql/schema/resolvers.grantUseNote6518.test.ts::an issuer who does not manage the App is handed the grant by revokeGrant, but not its notes"
     },
     "GrantsPage.items": {
       "class": "parent-implies-child",
@@ -2363,7 +2371,7 @@
     "Ticker.owner": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
-      "target": "ActorRef"
+      "target": "TickerActorRef"
     },
     "TickerPage.items": {
       "class": "parent-implies-child",
@@ -2387,7 +2395,7 @@
     "TickerSubscription.createdBy": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
-      "target": "ActorRef"
+      "target": "TickerActorRef"
     },
     "TickerSubscription.ticker": {
       "class": "parent-implies-child",

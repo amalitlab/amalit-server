@@ -54,7 +54,7 @@ export const subscribeText = (verb: string, r: { subscription: Row | null; exclu
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 // The team's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   appDeliverySettings: Resolver<{ appRef: string }, Row>;
   tickers: Resolver<{ appRef: string }, Row[]>;
@@ -139,7 +139,15 @@ function refusal(e: unknown) {
 
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null);
 
-async function renderTicker(t: Row, ctx: Context): Promise<string> {
+/**
+ * hadron-internal#139: the owner as the list line names it. A person's name is null for a reader who may not see it
+ * (cor:acl:070:01), so the line falls back to the owner's URN, then to 'someone', never to the word "null".
+ */
+export function ownerLabel(owner: { name?: string | null; urn?: string | null } | null | undefined): string {
+  return owner ? (owner.name ?? owner.urn ?? 'someone') : 'unknown';
+}
+
+export async function renderTicker(t: Row, ctx: Context): Promise<string> {
   // Only channels the reader can read: the list is not a grant (the GraphQL field filters the same way).
   const [urn, owner, subs, readable, registerLoc] = await Promise.all([
     FT.urn(t as never, {}, ctx),
@@ -159,7 +167,7 @@ async function renderTicker(t: Row, ctx: Context): Promise<string> {
     `  code ${t.tickCode} · ${registerLoc ? 'register task loc ' + registerLoc : 'no register entry you can read'}`,
     ...(t.eventReasons?.length ? [`  event reasons ${(t.eventReasons as string[]).join(', ')}${t.eventTag ? ` · tag ${t.eventTag}` : ''}${t.eventAssigneeRole ? ` · assignee role ${t.eventAssigneeRole}` : ''}`] : []),
     `  anchor ${iso(t.anchorAt)}${quiet ? ` · ${quiet}` : ''}${readable.length ? ` · ${readable.length} channel(s)` : ''}`,
-    `  owner ${owner ? owner.name : 'unknown'} · subscribers: ${names.length ? names.join(', ') : 'none'}${subs.hasNextPage ? ' (more)' : ''}`,
+    `  owner ${ownerLabel(owner)} · subscribers: ${names.length ? names.join(', ') : 'none'}${subs.hasNextPage ? ' (more)' : ''}`,
   ].join('\n');
 }
 
@@ -188,7 +196,7 @@ export function registerTickerTools(server: McpServer, deps: { db: PrismaClient;
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     // #1868: the presented hdr_user_ key, so the shared authorized transaction
     // re-checks it is still unrevoked at the write (as #1864's signing tools do).
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,

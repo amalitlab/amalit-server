@@ -33,7 +33,7 @@ describe("the test setup fills platform's slots projectZero and modelGroups", ()
   });
 });
 
-describe("platform's calls through the two slots (platform/lib/projNeedsCalls.ts)", () => {
+describe("platform's calls through the three slots (platform/lib/projNeedsCalls.ts)", () => {
   const tx = { tx: 'the caller' };
   const owner = { userId: 'u1' };
   const db = { db: 'the caller' };
@@ -60,14 +60,14 @@ describe("platform's calls through the two slots (platform/lib/projNeedsCalls.ts
   });
 });
 
-describe('where the two slots are asked', () => {
+describe('where the three slots are asked', () => {
   const src = join(import.meta.dirname, '..', '..');
   const CALLS = 'modules/platform/lib/projNeedsCalls.ts';
   const SELF = 'composition/test/platformProjSlots6882.test.ts';
   const files = (dir: string): string[] =>
     readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? (e.name === 'generated' ? [] : files(join(dir, e.name))) : e.name.endsWith('.ts') ? [join(dir, e.name)] : []));
 
-  it("are read in platform's calls file and nowhere else; two files import the calls", () => {
+  it("are read in platform's calls file and nowhere else; four files import the calls (#7497 added the instruction and question-task doors, which ask `taskRefs` through it)", () => {
     const readers: string[] = [];
     const importers: string[] = [];
     for (const file of files(src)) {
@@ -79,7 +79,10 @@ describe('where the two slots are asked', () => {
     expect(readers).toEqual([CALLS]);
     expect(importers.sort()).toEqual([
       SELF,
+      'composition/test/platformTaskRefsSlot7497.test.ts',
+      'modules/platform/api/graphql/schema/resolvers.instruction.ts',
       'modules/platform/api/graphql/schema/resolvers.mutation.app.ts',
+      'modules/platform/api/graphql/schema/resolvers.questions.ts',
       'modules/platform/api/graphql/schema/resolvers.worker.ts',
     ]);
   });

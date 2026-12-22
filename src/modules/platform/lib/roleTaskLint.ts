@@ -8,6 +8,7 @@ import { UrnNotQualifiedError } from '../../../shared/lib/urn.js';
 import { maskCode } from '../../core/lib/includes/parseIncludeTags.js';
 import { isAbstractUnverified } from '../../core/lib/contentHash.js';
 import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
+import { CURRENT_SCHEME_PATTERN, currentUrnPrefixes } from '../../../shared/lib/urnScheme.js';
 import { lintCollisions, type SkillNode } from './skilldoc/lint.js';
 import { SKILL_HOSTS } from './skilldoc/hosts.js';
 
@@ -94,11 +95,14 @@ const normLabel = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase();
 const SEVERITY_RANK: Record<RoleTaskSeverity, number> = { error: 0, warning: 1, info: 2 };
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** `hrn:node:` URNs written in a body, outside code, as authored and without trailing prose punctuation. */
+/** A node URN of a current scheme in text, up to the first character that cannot be part of one. */
+const NODE_URN_IN_TEXT = new RegExp(`${CURRENT_SCHEME_PATTERN}:node:[^\\s)\\]>"'\`,<]+`, 'g');
+
+/** Node URNs written in a body, outside code, as authored and without trailing prose punctuation. */
 export function bodyNodeUrns(content: string | null): string[] {
-  if (!content || !content.includes('hrn:node:')) return [];
+  if (!content || !currentUrnPrefixes('node').some((prefix) => content.includes(prefix))) return [];
   const found = new Set<string>();
-  for (const m of maskCode(content).matchAll(/hrn:node:[^\s)\]>"'`,<]+/g)) found.add(m[0].replace(/[.;:!?]+$/, ''));
+  for (const m of maskCode(content).matchAll(NODE_URN_IN_TEXT)) found.add(m[0].replace(/[.;:!?]+$/, ''));
   return [...found].sort(cmp);
 }
 

@@ -367,6 +367,19 @@ describe('#3951 hits: framed, whole nodes, cut never refused, never stored', () 
     expect(hitTexts().map((t) => [...t].length)).toEqual([1_500, 1_500, 1_500, 1_500, 1_500, 500]);
   });
 
+  it('a short node arrives whole beside long ones that are cut (#7385 F8)', async () => {
+    fakeTurn();
+    const chatId = await startChat(alice.id);
+    const home = await homeOf(chatId);
+    await addNode(home.memoryId, 'long1', `ibis ${'z'.repeat(3_000)}`);
+    await addNode(home.memoryId, 'long2', `ibis ${'z'.repeat(3_000)}`);
+    await addNode(home.memoryId, 'short', 'ibis whole short node, every word of it');
+    const out = await turn(alice.id, chatId, 'ibis', 'k-t4');
+    expect(out.retrieval.hits).toBe(3);
+    expect(hitTexts()).toContain('ibis whole short node, every word of it');
+    expect(hitTexts().filter((t) => [...t].length === 2_000)).toHaveLength(2);
+  });
+
   it('a result past the 8 hits is cut in rank order and never refused (#7385 F8)', async () => {
     fakeTurn();
     const chatId = await startChat(alice.id);
@@ -849,9 +862,9 @@ describe('#7385 security F2 on #7373: neither role nor retrieval is refused afte
     });
     await db.memoryMember.create({ data: { memoryId: group.id, userId: admin.id, role: 'reader' } });
     await db.agentMemoryItem.create({ data: { agentId: agent.id, memoryId: group.id, role: 'read-write' } });
-    const outsider = await db.user.create({ data: { githubId: 39515, githubUsername: 'admin3-3951', roles: ['READER'] } });
-    await db.orgMember.create({ data: { organizationId: org.id, userId: outsider.id, role: 'ADMIN' } });
-    for (const who of [carol, outsider]) {
+    const notMember = await db.user.create({ data: { githubId: 39515, githubUsername: 'admin3-3951', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: notMember.id, role: 'ADMIN' } });
+    for (const who of [carol, notMember]) {
       const withMark = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id, retrieval: true }, ctxFor(who.id)));
       const bare = await refusal(() => M.updateAgentMemoryRole({}, { agentRef: agent.id, memoryRef: group.id }, ctxFor(who.id)));
       expect(withMark, who.id).not.toBeNull();
@@ -868,8 +881,11 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     const kb = await orgKnowledge(org.id, 'sealed-n1');
     await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
     const key = generateDataKey();
-    const stored = encryptNodeFieldsWithKey({ content: 'the secret plaintext of the sealed node' }, key).content as string;
-    await addNode(kb.id, 'sealed:manatee', stored);
+    // Every encrypted field sealed, as the platform writes them: abstract, content and data.
+    const sealed = encryptNodeFieldsWithKey({ abstract: 'sealed abstract', content: 'the secret plaintext of the sealed node', data: { k: 'sealed data' } }, key);
+    const stored = sealed.content as string;
+    const node = await addNode(kb.id, 'sealed:manatee', stored);
+    await db.node.update({ where: { id: node.id }, data: { abstract: sealed.abstract, data: sealed.data as never } });
     await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
     return { kb, key, stored };
   }
@@ -888,12 +904,13 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
       unlock(kb.id, key);
       return found;
     }) as typeof search;
-    restore.push(() => { nodeQueries.findNodes = search; });
     const calls = turnCalls.length;
-    const r = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-n1'));
+    let r: Awaited<ReturnType<typeof refusal>>;
+    try { r = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-n1')); } finally { nodeQueries.findNodes = search; }
     expect(r?.code).toBe('SESSION_EXPIRED');
     expect(turnCalls).toHaveLength(calls);
     expect(JSON.stringify(turnCalls)).not.toContain(stored);
+    expect(JSON.stringify(turnCalls)).not.toContain('enc:v1:');
     expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
   });
 
@@ -915,10 +932,29 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     expect(context()).toContain('the secret plaintext of the sealed node');
     expect(context()).not.toContain(stored);
   });
+
+  it('N1 (#7551): a plaintext that only looks like an envelope, in every encrypted field, does not fail the turn once the key is cached; it reaches the model as text', async () => {
+    fakeTurn();
+    const kb = await orgKnowledge(org.id, 'lookalike-n1');
+    await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
+    const key = generateDataKey();
+    // Real text that happens to start with the envelope marker, in all three fields: it is sealed on write like any
+    // text, so it decrypts back to itself, and the old marker check refused that for ever (a turn unlocking never fixed).
+    const lookalike = { abstract: 'enc:v1:looks-sealed-abstract', content: 'enc:v1:looks-sealed-content manatee', data: { __enc: 'looks-sealed-data' } };
+    const sealed = encryptNodeFieldsWithKey({ ...lookalike }, key);
+    const node = await addNode(kb.id, 'sealed:manatee', sealed.content as string);
+    await db.node.update({ where: { id: node.id }, data: { abstract: sealed.abstract, data: sealed.data as never } });
+    await db.memory.update({ where: { id: kb.id }, data: { isEncrypted: true } });
+    unlock(kb.id, key);
+    const chatId = await startChat(alice.id);
+    const out = await turn(alice.id, chatId, 'manatee', 'k-n1-lookalike');
+    expect(out.state).toBe('APPLIED');
+    expect(context()).toContain('enc:v1:looks-sealed-content manatee');
+  });
 });
 
 describe('#7385 F13: a malformed excludeSubtrees entry throws, it is not dropped', () => {
-  it('an entry with no loc, an empty loc, no memoryId or no value refuses the search; a well-formed one runs', async () => {
+  it('an entry with no loc, an empty loc, no or an empty memoryId, or no value refuses the search; a well-formed one runs', async () => {
     const chatId = await startChat(alice.id);
     const home = await homeOf(chatId);
     await addNode(home.memoryId, 'notes:ibex', 'ibex in an info note');
@@ -928,7 +964,7 @@ describe('#7385 F13: a malformed excludeSubtrees entry throws, it is not dropped
     } as Any, ctxFor(alice.id)) as Promise<Any>;
     const ok = await search([{ memoryId: home.memoryId, loc: home.rootLoc }]);
     expect(ok.hits.map((h: Any) => h.node.loc)).toEqual(['notes:ibex']);
-    for (const bad of [[{ memoryId: home.memoryId }], [{ memoryId: home.memoryId, loc: '' }], [{ loc: home.rootLoc }], [null], [{ memoryId: home.memoryId, loc: 7 }]]) {
+    for (const bad of [[{ memoryId: home.memoryId }], [{ memoryId: home.memoryId, loc: '' }], [{ memoryId: '', loc: home.rootLoc }], [{ loc: home.rootLoc }], [null], [{ memoryId: home.memoryId, loc: 7 }]]) {
       const r = await refusal(() => search(bad));
       expect(r?.message, JSON.stringify(bad)).toContain('excludeSubtrees');
     }

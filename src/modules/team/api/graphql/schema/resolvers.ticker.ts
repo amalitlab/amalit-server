@@ -52,6 +52,7 @@ import { lockAppTickers } from '../../../lib/tickers/appTickerLock.js';
 import { alarmReasonsOf, enumReasons } from '../../../lib/tickers/reasonViews.js';
 import { EVENT_REASONS, FILTER_VALUE_MAX, eventReasonsOf } from '../../../lib/tickers/eventReasons.js';
 import { tickCodeOfSlug } from '../../../lib/tickers/tickCode.js';
+import { liveTickerNameTaken } from '../../../lib/tickers/nameClash.js';
 import { loadDeliverySettings, parseDeliverySettingsPatch, validateDeliverySettings, type DeliverySettings } from '../../../lib/tickers/deliverySettings.js';
 import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
 import { launchAfterTeamResume } from '../../../lib/hostOperations/launch.js';
@@ -60,11 +61,9 @@ import {
   type TaskApp,
   type TaskActor,
   actorManagesApp,
-  inTaskWriteTx,
   loadApp,
   managerArmAfterOwn,
   recordInstructedManagerAct,
-  requireWritable,
   resolveParticipatedApp,
   resolveTaskActor,
   taskError,
@@ -72,6 +71,7 @@ import {
   inHostKeyTickerReadTx,
   withHostKeyTickerApp,
 } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { writeInApp } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
 import { recordingRefusal } from './resolvers.hostOperation.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { recordHostKeyUseApart } from '../../../lib/hostOperations/hostKey.js';
@@ -80,6 +80,7 @@ import { resolveWorkerRef } from '../../../../platform/lib/entityRef/workerRef.j
 import { composeWorkerUrn } from '../../../../../shared/lib/entityRef/workerUrn.js';
 import { WorkerNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveChannelRefId } from '../../../../platform/lib/entityRef/channelRef.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import { mentionTokenOf } from '../../../../platform/lib/mentionToken.js';
 import { normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
@@ -107,6 +108,7 @@ import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js'
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { userUrn } from '../../../../auth/lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
@@ -143,19 +145,6 @@ function createdStamp(ctx: Context) {
 function updatedStamp(ctx: Context) {
   const s = stamp(ctx);
   return { updatedBy: s.by, updatedByWorkerId: s.byWorkerId, updatedByAgentId: s.byAgentId };
-}
-
-/** Run a write on an App under the shared transaction gate; a refusal is concealed as `refused()`. */
-export async function writeInApp<T>(
-  ctx: Context,
-  app: TaskApp,
-  actor: TaskActor,
-  refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
-  options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
-): Promise<T> {
-  requireWritable(ctx, app);
-  return inTaskWriteTx(ctx, app, actor, refused, (tx, txCtx, fresh) => write(tx, txCtx, fresh, actor), options);
 }
 
 // ── Validation ────────────────────────────────────────────────────────────
@@ -373,10 +362,7 @@ async function liveGrantFor(tx: Prisma.TransactionClient, appId: string, actor: 
 }
 
 export async function assertNameFree(tx: Prisma.TransactionClient, appId: string, name: string, exceptId?: string): Promise<void> {
-  const clash = await tx.ticker.findFirst({
-    where: { appId, deletedAt: null, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) },
-    select: { id: true },
-  });
+  const clash = await liveTickerNameTaken(tx, appId, name, exceptId);
   if (clash) throw taskError('TICKER_NAME_TAKEN', `This App already has a live ticker named "${name}" (names ignore case).`);
 }
 
@@ -1375,9 +1361,13 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
   }
   if (userId) {
     const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
+    if (!u) return null;
+    // hadron-internal#139 (cor:acl:070:01): a person's name is the person's, a platform admin's and a co-member's; null for
+    // anyone else, with no handle in its place (the field is TickerActorRef.name, nullable).
+    const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [u.id]);
     // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
     // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
-    return u ? { id: u.id, name: u.name ?? u.handle, handle: u.handle, urn: userUrn(u.handle) } : null;
+    return { id: u.id, name: nameVisible.has(u.id) ? (u.name ?? u.handle) : null, handle: u.handle, urn: userUrn(u.handle) };
   }
   return null;
 }

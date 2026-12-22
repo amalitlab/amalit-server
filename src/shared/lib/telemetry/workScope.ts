@@ -21,6 +21,17 @@ export type WorkSurface = 'graphql' | 'mcp' | 'job';
 /** Whether the request presented a session that bound, one that was refused, or none. */
 export type WorkSession = 'bound' | 'refused' | 'none';
 
+/** #7099 (3b): one database operation kept for a span. The model and operation are Prisma's own names, never a value. */
+export interface DbSpanRecord {
+  /** The Prisma model, or null for a raw query. */
+  readonly model: string | null;
+  readonly operation: string;
+  /** `performance.now()` when the operation started. */
+  readonly startedAt: number;
+  readonly ms: number;
+  readonly failed: boolean;
+}
+
 export interface WorkScope {
   readonly surface: WorkSurface;
   readonly parent: WorkScope | null;
@@ -36,6 +47,10 @@ export interface WorkScope {
   dbOps: number;
   dbMs: number;
   dbRows: number;
+  /** #7099 (3b): the operations run directly in this scope that may become spans; null until the first (spans.ts). */
+  dbSpans: DbSpanRecord[] | null;
+  /** #7490: on a root scope, how many records its whole tree holds in `dbSpans`; the total is bounded (spans.ts). */
+  dbSpansHeld: number;
   readonly children: WorkScope[];
 }
 
@@ -44,7 +59,7 @@ const storage = new AsyncLocalStorage<WorkScope>();
 function newScope(surface: WorkSurface, parent: WorkScope | null): WorkScope {
   return {
     surface, parent, startedAt: performance.now(), durationMs: null, name: null, operationType: null, callerKind: null,
-    session: null, outcome: null, dbOps: 0, dbMs: 0, dbRows: 0, children: [],
+    session: null, outcome: null, dbOps: 0, dbMs: 0, dbRows: 0, dbSpans: null, dbSpansHeld: 0, children: [],
   };
 }
 

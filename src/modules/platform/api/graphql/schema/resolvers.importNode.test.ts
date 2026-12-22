@@ -268,7 +268,7 @@ describe('importNode — url path (sync v1)', () => {
   });
 
   it('falls back to the whole page when Readability finds no article', async () => {
-    vi.mocked(extractArticle).mockReturnValueOnce(null);
+    vi.mocked(extractArticle).mockResolvedValueOnce(null);
     const res = await importNode({ memoryRef: memoryId, loc: 'clips:raw', url: 'https://example.com/x' });
     expect(res.node.content).toBe('md:<html><body><p>fetched from https://example.com/x</p></body></html>');
     // No article title → leaf fallback on a fresh node.

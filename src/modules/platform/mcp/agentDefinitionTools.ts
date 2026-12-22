@@ -20,7 +20,7 @@ import { z } from 'zod';
 import { toolErrorResult } from '../../core/mcp/toolError.js';
 import { GraphQLError } from 'graphql';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
@@ -80,7 +80,7 @@ type AgentRow = { id: string; urn: string; extendsAgentId: string | null; tasksI
 type Resolver<A> = (parent: unknown, args: A, ctx: Context) => Promise<AgentRow>;
 type ServedRead = { decision: { pointerLevel: string; compiledNodeId: string; servedRevSeq: number }; text: string };
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   agentTaskLint: (parent: unknown, args: { ref: string }, ctx: Context) => Promise<{ taskCount: number; errorCount: number; findings: Array<{ severity: string; rule: string; taskUrns: string[]; quote: string | null; message: string }> }>;
   agentInstructions: (parent: unknown, args: { agentRef: string | null; appRef: string | null; phrase: string | null; eventCode: string | null }, ctx: Context) => Promise<InstructionsAnswer>;
@@ -97,11 +97,11 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,

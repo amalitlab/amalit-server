@@ -17,7 +17,7 @@
 import { z } from 'zod';
 import { GraphQLError } from 'graphql';
 import type { AmalitMcpServer as McpServer } from '../../../shared/mcp/amalitMcpServer.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { resolverView } from '../../../shared/mcp/resolverView.js';
 import { type Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
@@ -33,7 +33,7 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 type Input = Record<string, unknown>;
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{
   questionLogs: Resolver<{ appRef?: string | null; memoryRef?: string | null }, QuestionLogView[]>;
   question: Resolver<{ ref?: string | null; code?: string | null; logRef?: string | null }, QuestionView | null>;
@@ -189,11 +189,11 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,

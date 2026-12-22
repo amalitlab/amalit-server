@@ -24,7 +24,7 @@ import { refusalText } from '../../../shared/lib/refEcho.js';
 
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 // Platform's own resolver maps: the same functions the composed GraphQL map serves (#6153, pinned in
-// src/composition/test/mcpToolsOwnResolvers6870.test.ts).
+// src/composition/test/moduleResolverMapsMatchComposed.test.ts).
 const Q = resolverView<{ webPollsPage: Resolver<{ orgRef: string } & ListPageArgs, ListPage<OrgWebPoll>> }>()(webPollQueries);
 const M = resolverView<{
   cancelWebPoll: Resolver<{ orgRef: string; jobId: string }, { jobId: string; cancelled: true; alreadyCancelled: boolean }>;
@@ -68,7 +68,7 @@ export function registerWebPollTools(server: McpServer, deps: { db: PrismaClient
     db,
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
+    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined,

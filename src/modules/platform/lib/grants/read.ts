@@ -17,6 +17,7 @@
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { DESCRIBED_ACT_ACTION } from './actText.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
@@ -186,7 +187,9 @@ async function readRunAgentGrants(db: Db, reader: GrantRunReader, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  return { items: rows.map((r) => view(r)), total };
+  // #6406 (cor:acl:140:06): a described act held by the run's agent reaches that agent's live workers, never its headless runs (only a
+  // worker session can record a use), so the run sees the row but reads that it allows nothing.
+  return { items: rows.map((r) => { const v = view(r); return v.action === DESCRIBED_ACT_ACTION ? { ...v, allows: false } : v; }), total };
 }
 
 const managerAudience = new WeakSet<object>();
@@ -196,8 +199,8 @@ export function isManagerAudience(row: object): boolean { return managerAudience
 
 const useReaderAudience = new WeakSet<object>();
 /**
- * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A: "Whoever may read the grant"): mark a row read by one of the grant's
- * readers under cor:acl:140:05 (whoever manages the App; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
+ * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): mark a row read by one of the grant's
+ * readers under cor:acl:140:05 (whoever manages the App and may read its content; a holder, its own, a worker also through its role agent), so `Grant.uses` shows
  * its notes. A mark on the parent object, as the others are. Fails closed: a row no read marked (the plain record revokeGrant and
  * withdrawGrant hand an issuer or requester who does not manage the App, or any new surface) lists no uses.
  */

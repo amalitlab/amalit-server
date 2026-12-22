@@ -43,6 +43,7 @@ import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
+import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -445,13 +446,8 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
   return new Map(rows.map((r) => [r.id, r.at.getTime()]));
 }
 
-/**
- * The App's wake-budget lock: wake issuance takes it and THEN the worker rows, so any writer that needs both (a worker
- * ending its own subscription, #5899) takes it first, before the worker row, or the two can wait on each other.
- */
-export async function lockWakeBudget(tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string): Promise<void> {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'wakebudget:' + appId}, 0))`;
-}
+// #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
+export { lockWakeBudget };
 
 export async function computeDueWakes(args: {
   ctx: Context;

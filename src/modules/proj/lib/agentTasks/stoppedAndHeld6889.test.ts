@@ -95,9 +95,8 @@ beforeEach(async () => {
   original = await setupFiller();
   restore = () => projNeeds.provide('stoppedAndHeld', 'team', setupFiller);
   // Fixed ids: `cleanDb` empties the tables above, so nothing else holds them.
-  const n = 6889;
-  const org = await db.organization.create({ data: { name: 'Slot', urn: `slot6889-${n}.example` } });
-  mia = await db.user.create({ data: { githubId: 700_000 + n, githubUsername: `s25-mia-${n}`, roles: ['READER'] } });
+  const org = await db.organization.create({ data: { name: 'Slot', urn: 'slot6889.example' } });
+  mia = await db.user.create({ data: { githubId: 706_889, githubUsername: 's25-mia-6889', roles: ['READER'] } });
   agent = await db.agent.create({ data: { organizationId: org.id, name: 'Team Agent', urn: `${org.urn}:agent` }, select: { id: true } });
   app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: `${org.urn}:team` }, select: { id: true } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });

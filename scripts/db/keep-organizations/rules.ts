@@ -49,6 +49,7 @@ export const RULES: Readonly<Record<string, Rule>> = {
   chat_root_counters: 'need chat_root_node_id>nodes',
   chat_root_engine_states: 'need chat_root_node_id>nodes',
   chat_turns: 'need chat_root_node_id>nodes',
+  // Partly redundant: `required()` (engine.ts) already takes the row along with a NOT NULL reference. The rule says it again, in one place.
   chat_message_mention_keys: 'need channel_id>channels, node_id>nodes',
 
   // Memories
@@ -160,6 +161,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   actions: 'all',
   ai_model_prices: 'all',
   hadron_server: 'all',
+  // The copy still holds what these modules wrote, so a server without one of them must refuse it too.
+  installed_modules: 'all',
   ai_service_configs: 'need organization_id?>organizations, app_id?>apps, agent_id?>agents',
   rate_limit_policies: 'all',
   urn_aliases:
@@ -177,10 +180,14 @@ export const RULES: Readonly<Record<string, Rule>> = {
   app_key_wake_reads: 'none',
   // A credential ends when the user key or sign-in it was issued from is gone, and those all go: workers bind again.
   worker_session_credentials: 'none',
+  // When this server first accepted those credentials (#1880 S3). With none of them left, the copy records its own first
+  // switch-on, which then has nothing older to end.
+  worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
-  // An open confirmation of a key mint, an account deletion or an owner grant: it must not complete on the copy.
+  // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the rows already
+  // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
   pending_email_sign_ins: 'none',

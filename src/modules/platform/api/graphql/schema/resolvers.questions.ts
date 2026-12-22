@@ -64,7 +64,7 @@ import { EntityNotFoundError } from '../../../../../shared/lib/entityRef/errors.
 import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import { currentActor, currentActorAmbiguity } from '../../../../../shared/lib/requestActor.js';
 import { appendTaskEvent, eventActor } from '../../../lib/agentTasks/events.js';
-import { resolveTaskRef } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
+import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { validateLocOrThrow } from '../../../../core/lib/validateLocOrThrow.js';
 import { acquireLockSet, ancestorLocs } from '../../../../core/lib/nodeSubtreeLock.js';
@@ -400,6 +400,8 @@ function askerNeedsIdentities(ctx: Context, d: Pick<QuestionData, 'askedBy'>): b
 function isAskerWith(ctx: Context, identities: ReadonlySet<string>, d: Pick<QuestionData, 'askedBy'>): boolean {
   const actor = actorOf(ctx);
   if (ctx.userId && d.askedBy.workerId && d.askedBy.workerId === actor.workerId) return true;
+  // #1880 (QMC): all workers of one holder share the user, so for a worker session's credential only the worker arm counts.
+  if (ctx.workerCredential) return false;
   if (d.askedBy.userId && ctx.userId && identities.has(d.askedBy.userId)) return true;
   return !d.askedBy.userId && !ctx.userId && !!d.askedBy.appId && d.askedBy.appId === ctx.appId;
 }
