@@ -6,7 +6,7 @@
  *
  * Its `graphql` part is its own endpoint, /core/v1/graphql (#6898, pull request 3; decision D-2026-12-05-006): core's part
  * of the schema with its resolvers. The endpoint also serves the types of auth that the part names, with auth's field
- * resolvers and none of auth's queries or mutations (QTT = A, Holger 2026-12-21; `moduleSchema.ts`). Its MCP tools move
+ * resolvers and none of auth's queries or mutations (#6898: the lower modules' types its part names, never their roots; `moduleSchema.ts`). Its MCP tools move
  * here with slice 36 (#7499): the groups below are the ones moved so far; its node and memory tools are still in
  * `src/composition/mcp/server.ts`.
  */
