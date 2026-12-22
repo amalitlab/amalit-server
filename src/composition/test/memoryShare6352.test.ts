@@ -343,7 +343,7 @@ describe('#6352 LOCAL on #6774: a share does not copy or move content out of the
     expect(out.memoryId).toBe(ownerMine.id);
   });
 
-  it('moveNode and hadron_move_node keep a reader and a writer grantee inside the shared memory', async () => {
+  it('moveNode and amalit_move_node keep a reader and a writer grantee inside the shared memory', async () => {
     const moveOut = 'Forbidden: only the owner may take content out of a shared memory';
     // MCP (cor:dmo:060:08).
     const mcp = createTestableMcpServer(signIn(grantee));
