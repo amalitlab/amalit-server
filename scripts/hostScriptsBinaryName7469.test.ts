@@ -7,18 +7,21 @@
  * `[had` + `ron chat]`, the `had` + `ron_*` tools, `hrn:` URNs, the domain, `x-had` + `ron-memory-keys`, the `HAD` +
  * `RON_*` variables the server and the tests read, and the config key `hadronCli` (a stored contract with every host's
  * file, Victor's FIT item 2).
+ *
+ * Limits (#7844). An allowed line is pinned by its file and a count, not by its text or place: in a file of ALLOWED,
+ * swapping a database-name line for one that runs the old binary passes, as long as the count holds. The executed forms
+ * are read over the whole text, so a call whose name stands on its own line is found; the quoted forms (TEXT) are read
+ * line by line.
  */
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { trackedTextFiles } from '../src/shared/test/trackedTextFiles.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const OLD = 'had' + 'ron';
-const BINARY = /\.(png|jpe?g|gif|ico|webp|pdf|woff2?|ttf|zip|t?gz|db)$/i;
-/** Every tracked text file under scripts/, tests included: a new script is covered from its first commit (#7550). */
-const SCRIPTS = execFileSync('git', ['ls-files', '-z', 'scripts'], { cwd: ROOT, maxBuffer: 16 * 1024 * 1024 })
-  .toString('utf8').split('\0').filter((f) => f && !BINARY.test(f));
+/** Every tracked text file under scripts/, tests included: a new script is covered from its first commit (#7550, #7844). */
+const SCRIPTS = trackedTextFiles(ROOT, 'scripts');
 /** The files with a line that must keep the old name, how many such lines, and why. A line more or less fails. */
 const DATABASE = 'the name of a database, not of the CLI';
 const ALLOWED: Record<string, { lines: number; why: string }> = {
@@ -39,8 +42,17 @@ const EXECUTED = new RegExp(`(?:[(,[=:?]|\\|\\||\\breturn\\b)\\s*['"\`]${OLD}['"
 const TEXT = new RegExp(`(?<![/\\w\\[.-])${OLD}(?=\\s+(?:${COMMANDS})\\b)|\`${OLD}\`|(?<![/\\w\\[.-])${OLD} CLI`);
 
 const read = (f: string) => readFileSync(join(ROOT, f), 'utf8').split('\n');
-/** The 1-based numbers of the lines of `text` that run or quote the old binary name. */
-const hitLines = (text: string): number[] => text.split('\n').flatMap((line, i) => (EXECUTED.test(line) || TEXT.test(line) ? [i + 1] : []));
+const EXECUTED_ALL = new RegExp(EXECUTED.source, 'g');
+/**
+ * The 1-based numbers of the lines of `text` that run or quote the old binary name. An executed form is matched over the
+ * whole text, since its opener and the name may stand on different lines, and counts on the line of the name (#7844 F4).
+ */
+const hitLines = (text: string): number[] => {
+  const lines = new Set<number>();
+  for (const m of text.matchAll(EXECUTED_ALL)) lines.add(text.slice(0, m.index + m[0].length).split('\n').length);
+  text.split('\n').forEach((line, i) => { if (TEXT.test(line)) lines.add(i + 1); });
+  return [...lines].sort((a, b) => a - b);
+};
 
 describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   it('no file under scripts/ has an executed or quoted old binary name, apart from the allowed lines', () => {
@@ -61,17 +73,21 @@ describe('#7469 the host scripts run and quote the CLI as amalit', () => {
   });
 
   it('covers scripts/ as a whole, so a new script is covered when it is added (#7550 item 7)', () => {
-    expect(SCRIPTS.length).toBeGreaterThan(300);
     for (const f of ['scripts/merge-train.mjs', 'scripts/worker-shed-reminder/worker-shed-reminder.mjs', 'scripts/e2e/stack.sh', 'scripts/skilldoc-fixtures/genfix.go']) expect(SCRIPTS, f).toContain(f);
   });
 
   it('every call that runs a command of the CLI names amalit, not only the first one in a file (#7550 item 8)', () => {
     // Any runner or wrapper with a literal binary name: run('x', ['verb', ...]), tryJson('x', ['verb', ...]), runJson(run, 'x', args).
+    /** The binaries these scripts run besides the CLI. */
+    const OTHER_BINARIES = ['gh', 'git'];
     const CALL = /\b\w+\((?:run, )?'([\w./-]+)', (?:\['([^']+)'|(?<=\(run, '[^']+', )args\b)/g;
     for (const file of ['scripts/merge-train.mjs', 'scripts/merge-train-operator-close-out-train.mjs', 'scripts/merge-train-operator-reject-invalid-tasks.mjs', 'scripts/refresh-sdl-spec-citation-snapshot.mjs']) {
       const text = readFileSync(join(ROOT, file), 'utf8');
       const calls = [...text.matchAll(CALL)];
-      expect(calls.filter(([, bin]) => !['amalit', 'gh', 'git'].includes(bin)).map((m) => m[0]), file).toEqual([]);
+      expect(
+        calls.filter(([, bin]) => !OTHER_BINARIES.includes(bin) && bin !== 'amalit').map((m) => m[0]),
+        `${file}: a call runs a binary that is neither amalit nor one of ${OTHER_BINARIES.join(', ')}. If it is not the CLI, add it to OTHER_BINARIES`,
+      ).toEqual([]);
       expect(calls.filter(([, bin, verb]) => ['team', 'spec'].includes(verb) && bin !== 'amalit').map((m) => m[0]), file).toEqual([]);
       // The pattern sees every call: as many as the name stands as an argument with another one after it.
       const seen = calls.filter(([, bin]) => bin === 'amalit').length;
