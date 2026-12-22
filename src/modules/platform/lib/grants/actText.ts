@@ -15,8 +15,9 @@ export const ACT_TEXT_TYPE = 'act-text';
 export const ACT_TEXT_MAX_CHARACTERS = 2000;
 /**
  * What {@link isActText} refuses, in words, for the two texts that tell a caller (GraphQL `CreateGrantInput.values`, the MCP
- * `amalit_create_grant` `values`; #7742 item 3). One sentence, so the texts cannot drift from each other; typeDefs.actTextWords7742.test.ts
- * pins that it names every group of {@link REFUSED}. Never the bare "no invisible character": some characters that can show nothing are
+ * `amalit_create_grant` `values`; #7742 item 3). One sentence for both texts; the MCP text interpolates it, and the SDL text repeats it as a literal (typeDefs.ts must not import
+ * this file: the SDL export's import closure, scripts/sdl-export-files.txt, is what hadron-cli builds from). typeDefs.actTextWords7742.test.ts
+ * pins that both contain it and that it names every group of {@link REFUSED}. Never the bare "no invisible character": some characters that can show nothing are
  * admitted and shown to the signer as escapes.
  */
 export const ACT_TEXT_REFUSED_WORDS =
