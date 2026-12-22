@@ -75,12 +75,14 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
+import {
+  granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
+} from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
-import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -1909,6 +1911,14 @@ export async function resolveReadableNodeByLoc(
  */
 function isForeignTenantAppRow(memory: { class: string; organizationId: string | null; app: { organizationId: string | null } | null }): boolean {
   return memory.class === 'app' && memory.app !== null && !isAppTenantRow(memory, memory.app);
+}
+
+/**
+ * The GraphQL form of {@link isShareTakeOut}: every door that moves or merges content from one memory into another asks
+ * it for the source, after the source's write check, and again inside its transaction where the write check is repeated.
+ */
+export async function refuseShareTakeOut(ctx: Pick<Context, 'db' | 'userId'>, sourceMemoryId: string): Promise<void> {
+  if (await isShareTakeOut(ctx.db, ctx.userId, sourceMemoryId)) throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
 }
 
 /**

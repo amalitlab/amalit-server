@@ -147,6 +147,7 @@ import {
   canOpenMemoryRecordById,
   refArgNotFoundError,
   requireMemoryWriteAccess,
+  refuseShareTakeOut,
   withoutRequestCaches,
   MEMORY_INCLUDE,
   ORG_INCLUDE,
@@ -391,6 +392,8 @@ export const memoryMutations = {
       // private, org ADMIN otherwise (mirrors deleteMemory).
       await requireMemoryWriteAccess(ctx, targetMem.id);
       await requireMemoryWriteAccess(ctx, sourceMem.id);
+      // cor:dmo:060:08: write access to a shared memory is not enough to take its content out of it.
+      await refuseShareTakeOut(ctx, sourceMem.id);
       if (deleteSourceMem) {
         if (sourceMem.class === 'personal' || sourceMem.class === 'private') {
           if (!ctx.userId || sourceMem.userId !== ctx.userId) {
