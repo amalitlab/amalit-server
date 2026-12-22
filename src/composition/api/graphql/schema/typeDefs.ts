@@ -2914,10 +2914,21 @@ const restTypeDefs = `#graphql
 
 
   """
-  Returned once at App creation / regenerateAppKey — the raw key is never stored
+  Returned once at App creation — the raw key is never stored
   """
   type AppCreated {
     app: App!
+    rawKey: String!
+  }
+
+  """
+  The answer to regenerateAppKey: the new raw key, returned once (it is never stored), and the App it belongs to.
+  app is the App as its own read answers this caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02): the App
+  when the caller may read it, null when not. Managing an App's keys is authority over the keys, not a read of the
+  App, so a caller who may rotate the key but not read the App still gets rawKey, and app is null.
+  """
+  type AppKeyRegenerated {
+    app: App
     rawKey: String!
   }
 
@@ -10705,7 +10716,7 @@ const restTypeDefs = `#graphql
 
     Accepts the entity's ID or URN.
     """
-    regenerateAppKey(appRef: ID!): AppCreated!
+    regenerateAppKey(appRef: ID!): AppKeyRegenerated!
 
     """
     Create a NEW free-standing app-class memory in an App with at
