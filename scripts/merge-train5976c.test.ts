@@ -483,10 +483,11 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
       await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
       for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe(stated);
     });
-    await withTestDatabase('postgresql://synthetic@example.test:5999/other', async () => {
+    // #5976 item 4: the URL must stay passwordless and on this host (another host is refused, boundary test).
+    await withTestDatabase('postgresql://synthetic@localhost:5999/other', async () => {
       const run = okRun();
       await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
-      for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe('postgresql://synthetic@example.test:5999/other');
+      for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe('postgresql://synthetic@localhost:5999/other');
     });
     expect(row('Test database')).toContain('TEST_DATABASE_URL');
   });
