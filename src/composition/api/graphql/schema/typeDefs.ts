@@ -1,5 +1,6 @@
 import { authTypeDefs } from '../../../../modules/auth/api/graphql/schema/typeDefs.js';
 import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDefs.js';
+import { ACT_TEXT_REFUSED_WORDS } from '../../../../modules/platform/lib/grants/actText.js';
 import { baseTypeDefs } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
@@ -6073,7 +6074,7 @@ const restTypeDefs = `#graphql
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
-    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with no control character but a line feed and no invisible or direction-changing character; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
+    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with ${ACT_TEXT_REFUSED_WORDS}; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
     values: JSON!
     "Who holds the grant, with the limits on each kind. WORKER: a live worker of the App, never for secret.use. AGENT: an agent installed and licensed in the App. APP: the App itself (holderRef is its id), only for memory.read, memory.write and secret.use, and only on the person arm (appRef; a bound worker session cannot name it); memory.read and memory.write are held by APP and by nothing else. USER: a live person, only for secret.reveal. These limit the holder and the action; they do not let every caller name every kind. For a WORKER or AGENT holder, a bound worker session may name only itself (WORKER) or its own role agent (AGENT); a person who manages the App (appRef) may name any holder that passes these limits. Any other holder is refused (GRANT_HOLDER_NOT_ALLOWED)."
     holderKind: GrantHolderKind!

@@ -177,10 +177,11 @@ describe('acceptance 1 and 5: asked for, read, signed and used', () => {
     expect((await record(g, WORDS)).data.recordGrantUse).toEqual({ grantId: g, uses: 1, usesRemaining: 1 });
   });
 
-  it('the longest words (2,000 astral characters, line feeds and quotes among them) are asked for, signed, and used through both the GraphQL and the MCP door', async () => {
+  it('the longest words (2,000 code points, 803 of them outside the basic plane, line feeds and quotes among them) are asked for, signed, and used through both the GraphQL and the MCP door', async () => {
     const unit = '\u{1F512}\u{20000}"\\\n';
     const act = unit.repeat(399) + '\u{1F512}'.repeat(5);
     expect(Array.from(act).length).toBe(2000);
+    expect(Array.from(act).filter((c) => c.codePointAt(0)! > 0xffff).length).toBe(803);
     expect(act.length).toBeGreaterThan(2000);
     expect(codeOf(await ask(`${act}\u{1F512}`))).toBe('GRANT_VALUES_INVALID');
 
