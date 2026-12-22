@@ -11,7 +11,7 @@
  */
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
 import { noteMcpCaller } from './requestWorkName.js';
-import { respondSessionSuperseded } from '../../modules/platform/lib/sessionSuperseded.js';
+import { respondSessionRefused } from '../../modules/platform/lib/sessionSuperseded.js';
 import { randomUUID } from 'crypto';
 import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
@@ -638,7 +638,7 @@ export async function authenticateBoundMcpSession(
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
-    if (!respondSessionSuperseded(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    if (!respondSessionRefused(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;
   }
   return presented;
@@ -670,7 +670,7 @@ function unregisterMcpTransport(
  */
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   try { await dispatchMcpRequest(req, res); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
 }
 
 async function dispatchMcpRequest(req: Request, res: Response): Promise<void> {
@@ -1217,7 +1217,7 @@ export async function handleMcpSessionlessRequest(req: Request, res: Response): 
     }
   }
   try { await dispatchMcpSessionlessRequest(req, res, slot); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
   finally { slot?.releaseIfEnded(); }
 }
 
@@ -1336,7 +1336,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
-    if (respondSessionSuperseded(res, error)) return;
+    if (respondSessionRefused(res, error)) return;
     const kind = sessionlessFaultKind(error);
     mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
     // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code

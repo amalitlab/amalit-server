@@ -121,10 +121,16 @@ export type UserMergeCollisionRow = { kind: string; resourceId: string; rule: st
  */
 export type UserMergeCollision = Omit<UserMergeCollisionRow, 'appId'> & { appId?: string };
 
+/** Why a presented worker session credential is not live: the closed set, for a log. Never sent to the caller (#7702). */
+export type WorkerSessionCredentialNotLiveReason =
+  | 'unknown' | 'not-accepted-here' | 'session-dormant'
+  | 'session-ended' | 'session-deleted' | 'session-expired' | 'session-rebound' | 'worker-retired' | 'hold-changed'
+  | 'holder-deleted' | 'holder-may-not-hold' | 'lineage-withdrawn' | 'issued-before-switch-on';
+
 /** What the module above answers about a presented worker session credential. `reason` never reaches the caller. */
 export type WorkerSessionCredentialAnswer =
   | { live: true; credential: { id: string; sessionId: string; workerId: string; appId: string; organizationId: string | null; holderUserId: string } }
-  | { live: false; reason: string };
+  | { live: false; reason: WorkerSessionCredentialNotLiveReason };
 
 export interface AuthNeeds {
   /** QOJ / #838: platform returns only collision rows the requester may read. Read-only; no locks. */

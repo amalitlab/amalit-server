@@ -12,12 +12,11 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { isAuthStoreBusyError } from '../../auth/lib/authStoreBusy.js';
 import * as credential from './workerSessionCredential.js';
-import { respondSessionSuperseded } from './sessionSuperseded.js';
+import { respondSessionRefused } from './sessionSuperseded.js';
 
 const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
 const saved = process.env[SWITCH];
-/** Present only once the memo exists (#7702 item 3). */
-const resetMemo = () => (credential as Record<string, unknown> & { resetCredentialSwitchOnMemo?: () => void }).resetCredentialSwitchOnMemo?.();
+const resetMemo = credential.resetCredentialSwitchOnMemo;
 
 beforeEach(async () => {
   process.env[SWITCH] = 'true';
@@ -40,7 +39,7 @@ describe('#7702 item 1: only the credential binding\'s own refusal is a refused 
   it('another UNAUTHENTICATED error falls through (not reported as a refused session)', () => {
     const res = fakeRes();
     const other = new GraphQLError('deleteUserApiKey requires a user-scoped credential', { extensions: { code: 'UNAUTHENTICATED' } });
-    expect(respondSessionSuperseded(res as never, other)).toBe(false);
+    expect(respondSessionRefused(res as never, other)).toBe(false);
     expect(res.statusCode).toBe(0);
   });
 });
@@ -94,6 +93,12 @@ describe('#7702 item 5: a switch-on that times out waiting for the table lock', 
 
   it('another fault of the transaction keeps its own error', async () => {
     const other = new Error('syntax');
+    vi.spyOn(db, '$transaction').mockRejectedValueOnce(other as never);
+    await expect(credential.recordCredentialSwitchOn(db)).rejects.toBe(other);
+  });
+
+  it('a known request fault that is not an expired transaction keeps its own error', async () => {
+    const other = new Prisma.PrismaClientKnownRequestError('unique constraint', { code: 'P2002', clientVersion: 'test' });
     vi.spyOn(db, '$transaction').mockRejectedValueOnce(other as never);
     await expect(credential.recordCredentialSwitchOn(db)).rejects.toBe(other);
   });

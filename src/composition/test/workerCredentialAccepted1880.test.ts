@@ -18,7 +18,7 @@ import { liveCaller } from '../../modules/auth/lib/auth/liveCaller.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { lapsedResumeDecision, markOwnTeamChatRead } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { ownsSession } from '../../modules/platform/lib/sessionOwnership.js';
-import { acceptWorkerSessionCredential } from '../../modules/platform/lib/workerSessionCredential.js';
+import { acceptWorkerSessionCredential, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -57,6 +57,7 @@ async function bind(name: string, agentId: string) {
 beforeEach(async () => {
   process.env[SWITCH] = 'true';
   await cleanDb(db);
+  resetCredentialSwitchOnMemo();
   const s = generateId().slice(-8);
   holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER', 'ADMIN'] } })).id;
   orgId = (await db.organization.create({ data: { name: 'wca', urn: `wca-${s}.test` } })).id;
