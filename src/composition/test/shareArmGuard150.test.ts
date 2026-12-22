@@ -2,11 +2,13 @@
  * hadron-internal#150 (cor:acl:010:01 "Stays out", cor:acl:100:03): the share arm's refusal is structural at every GraphQL
  * door, not a convention each door keeps.
  *
- * - G1: no non-MCP source file calls the raw `granteeShareAccess`. Its callers are its own file, MCP's gate (behind
- *   `actsAsThemselves`) and `granteeShareAccessFor`, the one GraphQL way, which carries the refusal. A new door that asks
- *   the raw predicate fails here.
- * - G2 (F8 of the #84 review): the rows below name every branch of `refusedShareArm` as the source states it. A branch
- *   added to the predicate without a refused-context row fails, and so does a row for a branch no longer there.
+ * - G1: no non-MCP source file names the raw `granteeShareAccess` (a call, an import, an alias of it, a member access). Its
+ *   users are its own file, MCP's gate (behind `actsAsThemselves`) and `granteeShareAccessFor`, the one GraphQL way, which
+ *   carries the refusal. A new door that asks the raw predicate fails here. It guards that function, not the idea: a door
+ *   that reads `memoryShare` rows itself is for review and for the door tests of memoryShareDoors149.
+ * - G2 (F8 of the #84 review): the rows below name every branch of `refusedShareArm` as the source states it. The body
+ *   is exactly the `binding` declaration and one `return` of `||` branches; a branch added to that return without a row
+ *   fails, a row for a branch no longer there fails, and so does any other statement in the body (an early return).
  * - G3: each row is refused by `refusedShareArm` and by `granteeShareAccessFor`, which still admits the grantee acting
  *   as themselves and a context the server builds for the person.
  */
@@ -39,7 +41,8 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   }
   return out;
 }
-const parse = (rel: string) => ts.createSourceFile(rel, readFileSync(join(ROOT, rel), 'utf8'), ts.ScriptTarget.Latest, true);
+const parseText = (rel: string, text: string) => ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+const parse = (rel: string) => parseText(rel, readFileSync(join(ROOT, rel), 'utf8'));
 
 /** The name of the function, method or arrow-bound constant a node sits in, or null at module level. */
 function enclosingFunction(node: ts.Node): string | null {
@@ -50,28 +53,45 @@ function enclosingFunction(node: ts.Node): string | null {
   return null;
 }
 
+/** Where a file other than the allowed ones names the raw predicate: `file:line`. The wrapper in the helpers is allowed. */
+function rawPredicateUses(sf: ts.SourceFile, rel: string): string[] {
+  const uses: string[] = [];
+  const visit = (n: ts.Node): void => {
+    // Identifiers only (a comment is not code); an import specifier, an export, a call and a reference all count.
+    if (ts.isIdentifier(n) && n.text === 'granteeShareAccess') {
+      const fn = enclosingFunction(n);
+      const inImport = ts.findAncestor(n, ts.isImportDeclaration) !== undefined;
+      // An import of it under another name (`import { granteeShareAccess as raw }`) hides the later calls from this scan.
+      const aliased = ts.isImportSpecifier(n.parent) && n.parent.propertyName === n && n.parent.name !== n;
+      const inWrapper = rel === HELPERS && !aliased && (fn === 'granteeShareAccessFor' || inImport);
+      // A type-only lookup of its signature (Parameters<typeof granteeShareAccess>) is no call.
+      const inTypeof = ts.findAncestor(n, ts.isTypeQueryNode) !== undefined;
+      if (!inWrapper && !inTypeof) uses.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return uses;
+}
+
 describe('hadron-internal#150 G1: the raw share predicate has no GraphQL caller', () => {
   it('names granteeShareAccess only in its own file, in MCP\'s gate and inside granteeShareAccessFor', () => {
     const uses: string[] = [];
     for (const full of sourceFiles(join(ROOT, 'src'))) {
       const rel = relative(ROOT, full);
       if (rel === LIB || rel === MCP_GATE) continue;
-      const sf = parse(rel);
-      const visit = (n: ts.Node): void => {
-        // Identifiers only (a comment is not code); an import specifier, an export, a call and a reference all count.
-        if (ts.isIdentifier(n) && n.text === 'granteeShareAccess') {
-          const fn = enclosingFunction(n);
-          const inImport = ts.findAncestor(n, ts.isImportDeclaration) !== undefined;
-          const inWrapper = rel === HELPERS && (fn === 'granteeShareAccessFor' || inImport);
-          // A type-only lookup of its signature (Parameters<typeof granteeShareAccess>) is no call.
-          const inTypeof = ts.findAncestor(n, ts.isTypeQueryNode) !== undefined;
-          if (!inWrapper && !inTypeof) uses.push(`${rel}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`);
-        }
-        ts.forEachChild(n, visit);
-      };
-      visit(sf);
+      uses.push(...rawPredicateUses(parse(rel), rel));
     }
     expect(uses, 'ask granteeShareAccessFor(ctx, memory, opts) instead').toEqual([]);
+  });
+
+  it('the scan sees an aliased import in the helpers, a call through a namespace and a new export (mutants of the guard)', () => {
+    const at = (text: string) => rawPredicateUses(parseText(HELPERS, text), HELPERS);
+    expect(at(`import { granteeShareAccess, refusedShareArm } from './x.js';`)).toEqual([]);
+    expect(at(`import { granteeShareAccess as raw } from './x.js';`)).toHaveLength(1);
+    expect(at(`import * as g from './x.js'; export const f = () => g.granteeShareAccess();`)).toHaveLength(1);
+    expect(at(`import { granteeShareAccess } from './x.js'; export { granteeShareAccess };`)).toHaveLength(1);
+    expect(at(`import { granteeShareAccess } from './x.js'; export const door = () => granteeShareAccess();`)).toHaveLength(1);
   });
 
   it('the wrapper is the only caller in resolvers.helpers.ts, and it asks the refusal itself', () => {
@@ -109,21 +129,36 @@ const rows: Readonly<Record<string, readonly [string, () => AuthContext]>> = {
     impersonation: { sessionId: generateId(), actorUserId: owner, orgId, expiresAt: new Date(Date.now() + 3_600_000) },
   })],
   'isRunPrincipal(auth)': ['a run for the grantee', () => runAuthContext({ id: generateId(), appId: generateId(), userId: grantee, organizationId: orgId })],
-  '!!binding.sessionId': ['a bound session (at init, or per request)', () => userKey(grantee, { sessionId: generateId() })],
+  '!!binding.sessionId': ['a session bound at init', () => userKey(grantee, { sessionId: generateId() })],
   'binding.sessionBindingRefused===true': ['a refused binding', () => userKey(grantee, { sessionBindingRefused: true })],
 };
 
+/** Other shapes `refusedShareArm` refuses through the same binding branches (`mcpRequestSessionContext` derives them). */
+const bindingShapes: ReadonlyArray<readonly [string, () => AuthContext]> = [
+  ['a session bound per request', () => userKey(grantee, { requestSession: { sessionId: generateId(), refused: false } } as Partial<AuthContext>)],
+  ['a binding refused per request', () => userKey(grantee, { requestSession: { sessionId: undefined, refused: true } } as unknown as Partial<AuthContext>)],
+];
+
 /** The operands of `refusedShareArm`'s return, as the source writes them. */
-function refusedShareArmBranches(): string[] {
-  const sf = parse(LIB);
+function refusedShareArmBranches(text?: string): string[] {
+  const sf = text === undefined ? parse(LIB) : parseText(LIB, text);
   let ret: ts.Expression | undefined;
+  const others: string[] = [];
   const visit = (n: ts.Node): void => {
     if (ts.isFunctionDeclaration(n) && n.name?.text === 'refusedShareArm') {
-      for (const s of n.body!.statements) if (ts.isReturnStatement(s)) ret = s.expression;
+      for (const st of n.body!.statements) {
+        if (ts.isReturnStatement(st)) ret = st.expression;
+        else others.push(st.getText(sf).replace(/\s+/g, ''));
+      }
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  // The one statement besides the return reads the session binding; any other (an `if (...) return`) is a branch this
+  // test cannot enumerate, so it fails instead of passing unseen.
+  if (others.length !== 1 || others[0] !== 'constbinding=mcpRequestSessionContext(auth);') {
+    throw new Error(`refusedShareArm's body is no longer the binding declaration and one return: ${others.join(' | ')}`);
+  }
   const out: string[] = [];
   const flatten = (e: ts.Expression): void => {
     if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.BarBarToken) { flatten(e.left); flatten(e.right); }
@@ -136,6 +171,15 @@ function refusedShareArmBranches(): string[] {
 describe('hadron-internal#150 G2: every branch of refusedShareArm has a refused-context row', () => {
   it('the rows name exactly the branches the predicate states', () => {
     expect(refusedShareArmBranches().sort(), 'a branch added to refusedShareArm needs a row in `rows` and a test below').toEqual(Object.keys(rows).sort());
+  });
+
+  it('fails on a branch added as an early return, true or false, which the final return does not show (mutants of the guard)', () => {
+    const live = readFileSync(join(ROOT, LIB), 'utf8');
+    const decl = 'const binding = mcpRequestSessionContext(auth);';
+    expect(live).toContain(decl);
+    expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  if (auth.clientId) return true;`))).toThrow(/no longer the binding declaration and one return/);
+    expect(() => refusedShareArmBranches(live.replace(decl, `${decl}\n  if (auth.apiKeyId) return false;`))).toThrow(/no longer the binding declaration and one return/);
+    expect(() => refusedShareArmBranches(live)).not.toThrow();
   });
 });
 
@@ -152,7 +196,11 @@ describe('hadron-internal#150 G3: the wrapper refuses each refused shape and adm
     await db.memoryShare.create({ data: { memoryId: shared.id, granteeId: grantee, grantorId: owner, role: 'writer' } });
   });
 
-  for (const [branch, [what, make]] of Object.entries(rows)) {
+  const everyShape: Array<[string, string, () => AuthContext]> = [
+    ...Object.entries(rows).map(([branch, [what, make]]) => [what, branch, make] as [string, string, () => AuthContext]),
+    ...bindingShapes.map(([what, make]) => [what, 'binding', make] as [string, string, () => AuthContext]),
+  ];
+  for (const [what, branch, make] of everyShape) {
     it(`${what} (${branch}) is refused by the predicate and holds no share, read or write`, async () => {
       const auth = make();
       expect(refusedShareArm(auth)).toBe(true);
