@@ -15,10 +15,11 @@ export const ACT_TEXT_TYPE = 'act-text';
 export const ACT_TEXT_MAX_CHARACTERS = 2000;
 /**
  * What {@link isActText} refuses, in words, for the two texts that tell a caller (GraphQL `CreateGrantInput.values`, the MCP
- * `amalit_create_grant` `values`; #7742 item 3). One sentence for both texts; the MCP text interpolates it, and the SDL text repeats it as a literal (typeDefs.ts must not import
- * this file: the SDL export's import closure, scripts/sdl-export-files.txt, is what hadron-cli builds from). typeDefs.actTextWords7742.test.ts
- * pins that both contain it and that it names every group of {@link REFUSED}. Never the bare "no invisible character": some characters that can show nothing are
- * admitted and shown to the signer as escapes.
+ * `hadron_create_grant` `values`; #7742 item 3). The MCP text interpolates this sentence; the SDL text repeats it as a literal, because
+ * typeDefs.ts must not import this file (the SDL export's import closure, scripts/sdl-export-files.txt, is what hadron-cli builds from).
+ * typeDefs.actTextWords7742.test.ts pins that BOTH texts contain it character for character, and that each group it names is refused by
+ * {@link isActText} while the characters next to those groups are not. Never the bare "no invisible character": some characters that
+ * can show nothing are admitted and shown to the signer as escapes.
  */
 export const ACT_TEXT_REFUSED_WORDS =
   'no control character but a line feed (so no tab), no lone surrogate, no line or paragraph separator (U+2028, U+2029), no interlinear annotation mark (U+FFF9 to U+FFFB), no default-ignorable character (an invisible or direction-changing one), and no private-use or unassigned code point';

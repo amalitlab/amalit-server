@@ -28,7 +28,7 @@ import { ACT_TEXT_REFUSED_WORDS } from '../lib/grants/actText.js';
 export const SHAPE_CREATE_GRANT = {
   app: z.string().min(1).describe('The App the grant is for: its id or fully-qualified URN. You must manage it.'),
   action: z.string().min(1).describe('A registered action\'s dotted name, such as schedule.create.'),
-  values: jsonObjectInput().describe(`Exactly the action's declared parameters, each a string or a list of distinct strings (an id, never a URN). For act.described: {"act": the words of the act}, one string of 1 to 2,000 characters, not blank and not only *, with ${ACT_TEXT_REFUSED_WORDS}; refused, never repaired. The grant must then state expiresAt or maxUses. Never put a secret here.`),
+  values: jsonObjectInput().describe(`Exactly the action's declared parameters, each a string or a list of distinct strings (an id, never a URN). For act.described: {"act": the words of the act}, one string of 1 to 2,000 Unicode code points, not blank and not only *, with ${ACT_TEXT_REFUSED_WORDS}; refused, never repaired. The grant must then state expiresAt or maxUses. Never put a secret here.`),
   holderKind: z.enum(['WORKER', 'AGENT', 'APP']).describe('WORKER (a worker of the App), AGENT (an agent installed in it) or APP (the App itself, for memory.read, memory.write and secret.use only).'),
   holderRef: z.string().min(1).describe('The holder\'s id (not a URN); for an APP holder, the App\'s own id.'),
   startsAt: z.string().optional().describe('ISO time before which the signed grant is not usable.'),
