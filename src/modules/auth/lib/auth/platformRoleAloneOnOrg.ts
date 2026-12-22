@@ -11,8 +11,8 @@
  * role is what lets them manage, and raising their own role would hand them access they did not have. False for everyone
  * else: an organization ADMIN or OWNER (who may also be a platform admin) keeps today's behaviour, with one exception that
  * lives in `updateOrgMember`, not here: their own change to or from OWNER is judged on their organization role alone, so an
- * ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner (#7261 P2-1). A caller without the platform role
- * is decided by the role gate as before.
+ * ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner (#7261 P2-1). A caller
+ * without the platform role is decided by the role gate as before.
  *
  * Pass a transaction context (`txCtx`) to decide on the live roles and memberships; the request's roles come from the token.
  */

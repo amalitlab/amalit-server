@@ -22,6 +22,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { coreNeeds, type MemoryAccessRules } from '../../modules/core/needs.js';
 import { withoutRequestCaches, type Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { platformMemoryAccessRules } from '../../modules/platform/lib/auth/memoryAccessRules.js';
+import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers } from '../api/graphql/schema/resolvers.js';
 
 const tag = `walpin6153-${generateId().slice(-8).toLowerCase()}`;
@@ -30,7 +31,7 @@ const M = resolvers.Mutation as unknown as Record<string, (parent: unknown, args
 const ctxOf = (userId: string, roles: string[] = ['READER']) => ({ db, userId, roles, clientId: `user:${userId}` }) as unknown as Context;
 const writer = () => ctxOf(w.writer!);
 
-type Call = { member: string; inTx: boolean; ids: string[] };
+type Call = { member: string; inTx: boolean; ids: string[]; actor?: string | null };
 let calls: Call[] = [];
 let restore: (() => void) | null = null;
 
@@ -43,6 +44,7 @@ function recording(anchorsFault?: Error): MemoryAccessRules {
     writeAuthorityLocks: {
       first: (ask) => { calls.push({ member: 'first', inTx: inTx(ask.tx), ids: [ask.memoryId] }); return p.first(ask); },
       allFirst: (ask) => { calls.push({ member: 'allFirst', inTx: inTx(ask.tx), ids: [...ask.memoryIds] }); return p.allFirst(ask); },
+      definition: (ask) => { calls.push({ member: 'definition', inTx: inTx(ask.tx), ids: [ask.memoryId], actor: ask.actorUserId }); return p.definition(ask); },
       anchors: (ask) => {
         calls.push({ member: 'anchors', inTx: inTx(ask.db), ids: [ask.memoryId] });
         return anchorsFault ? Promise.reject(anchorsFault) : p.anchors(ask);
@@ -221,6 +223,34 @@ describe('each door asks the fence inside its own transaction, for the memories 
       nodeRef: doc, nodeRevision: 1, validationTaskRef: w.validation, validationTaskRevision: 1, outcome: 'PASS',
     }, writer())).rejects.toBe(fault);
     expect(calls).toEqual([{ member: 'anchors', inTx: false, ids: [w.memory] }]);
+  });
+});
+
+describe('core\'s MCP node writes ask the fence where the composition\'s tools took its locks (#7499 PR 3)', () => {
+  const mcp = (tool: string, args: Record<string, unknown>) =>
+    createTestableMcpServer({ userId: w.writer!, roles: ['READER'], clientId: `user:${w.writer}` }).callToolText(tool, args);
+  const urn = (loc: string) => `${tag}-o::k::${loc}`;
+  /** The members asked, in order, with whether each ran in a transaction, for which memories and as whom. */
+  const trail = () => calls.map((c) => `${c.member}${c.inTx ? '' : ':outside'}:${c.ids.join(',')}${c.actor !== undefined ? `:${c.actor}` : ''}`);
+
+  it('hadron_create_parent_node, hadron_create_node and hadron_update_node ask `definition`, as the caller, for the memory they write', async () => {
+    swap(recording());
+    expect(await mcp('hadron_create_parent_node', { urn: urn('mcp-section'), name: 'Section' })).toMatch(/^Node saved: /);
+    expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
+    calls = [];
+    expect(await mcp('hadron_create_node', { urn: urn('mcp-section:leaf'), name: 'Leaf', content: 'one' })).toMatch(/^Node saved: /);
+    expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
+    calls = [];
+    expect(await mcp('hadron_update_node', { urn: urn('mcp-section:leaf'), content: 'two' })).toMatch(/^Node updated: /);
+    expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
+  });
+
+  it('hadron_update_node with removeEdges asks `allFirst` before `definition`, in the same transaction', async () => {
+    const [from, to] = [await node('mcp-edge-from'), await node('mcp-edge-to')];
+    const edge = await db.edge.create({ data: { id: generateId(), memoryId: w.memory!, sourceId: from, targetId: to, name: 'related', loc: `mcp-edge-from:related:${to.slice(0, 6)}` } });
+    swap(recording());
+    expect(await mcp('hadron_update_node', { urn: urn('mcp-edge-from'), removeEdges: [edge.id] })).toMatch(/^Node updated: /);
+    expect(trail().filter((c) => !c.startsWith('anchors'))).toEqual([`allFirst:${w.memory}`, `definition:${w.memory}:${w.writer}`]);
   });
 });
 

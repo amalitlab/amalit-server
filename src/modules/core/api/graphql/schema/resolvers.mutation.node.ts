@@ -5506,7 +5506,11 @@ export const nodeMutations = {
       const sourceMemoryId = revision.memoryId ?? node.memoryId;
       if (!canRead(sourceMemoryId)) throw notFound();
       // hadron-internal#157: a revision kept from the memory the node left brings that memory's content into this one.
-      if (sourceMemoryId !== node.memoryId) await requireOwnRead(ctx.db, ctx, sourceMemoryId);
+      // cor:dmo:060:08: so a share grantee of that memory is refused.
+      if (sourceMemoryId !== node.memoryId) {
+        await refuseShareTakeOut(ctx, sourceMemoryId);
+        await requireOwnRead(ctx.db, ctx, sourceMemoryId);
+      }
       const [sourceEncryption, destinationEncryption] = await Promise.all([
         getMemoryEncryptionInfo(ctx.db, sourceMemoryId),
         getMemoryEncryptionInfo(ctx.db, node.memoryId),
@@ -5606,7 +5610,10 @@ export const nodeMutations = {
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
         await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         if (!(await isMemoryReadableCached(txCtx, node.memoryId)) || !(await isMemoryReadableCached(txCtx, sourceMemoryId))) throw notFound();
-        if (sourceMemoryId !== node.memoryId) await requireOwnRead(tx, txCtx, sourceMemoryId);
+        if (sourceMemoryId !== node.memoryId) {
+          await refuseShareTakeOut(txCtx, sourceMemoryId);
+          await requireOwnRead(tx, txCtx, sourceMemoryId);
+        }
 
         // Spec 049 S4: lock-then-gate — the check above is the fast refusal.
         await lockLocForWrite(tx, node.memoryId, node.loc);

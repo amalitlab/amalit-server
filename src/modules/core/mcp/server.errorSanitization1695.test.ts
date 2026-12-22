@@ -8,7 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { nodeMutations } from '../api/graphql/schema/resolvers.mutation.node.js';
 import { objectMutations, objectQueries } from '../api/graphql/schema/resolvers.object.js';
 import * as locValidation from '../lib/validateLoc.js';
 import * as urnValidation from '../../../shared/lib/urn.js';
@@ -25,7 +25,9 @@ const privateDetail = 'Invalid `prisma.node.upsert()` at /srv/hadron/src/private
 const failure = () => new Prisma.PrismaClientValidationError(privateDetail, { clientVersion: Prisma.prismaVersion.client });
 // Resolver maps include heterogeneous GraphQL signatures; the spies only
 // replace an async failure at the delegation boundary.
-const mutations = resolvers.Mutation as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+// #7499 PR 3: the node write tools call core's own `nodeMutations` (the composed map serves the same functions, pinned by
+// `moduleResolverMapsMatchComposed.test.ts`), so the spies sit there.
+const mutations = nodeMutations as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 // The object tools call core's own maps (#7499), so a spy on the composed copy would not reach them.
 const ownMutations = objectMutations as unknown as typeof mutations;
 const ownQueries = objectQueries as unknown as typeof mutations;

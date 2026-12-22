@@ -4326,6 +4326,10 @@ export const coreTypeDefs = `#graphql
     (the most-recent snapshot afterward); its era and older survive. The live
     revision counter still advances monotonically for the restore itself.
     Restore + truncate run in one transaction (atomic).
+
+    A revision kept from a shared personal memory the node has since left is
+    restored by that memory's owner alone: a share grantee, reader or writer,
+    is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     restoreNodeRevision(nodeRevRef: String!, truncate: Boolean = false): Node!
 
@@ -4558,6 +4562,13 @@ export const coreTypeDefs = `#graphql
     beginAssetUpload it replaced was removed (#6153).
     """
     beginAssetUploadV2(input: BeginAssetUploadV2Input!): BeginAssetUploadResult!
+    """
+    Create a reference node for an existing asset. Requires read access to the
+    asset's memory and write access to the node's memory. A reference in
+    another memory to an asset of a shared personal memory is the owner's
+    alone: a share grantee is refused PERMISSION_DENIED
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    """
     createAssetReferenceNode(input: CreateAssetReferenceNodeInput!): Node!
 
 

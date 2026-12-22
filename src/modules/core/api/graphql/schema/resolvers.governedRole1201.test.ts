@@ -341,8 +341,10 @@ describe('the MCP surface — the threat this exists for', () => {
     // What still protects all three is unchanged and asserted elsewhere in this
     // file: the GENERIC surface refuses, so producing a governed node takes a
     // deliberate switch of tool.
-    const mcpSource = await import('node:fs/promises').then((fs) =>
-      fs.readFile(new URL('../../../../../composition/mcp/server.ts', import.meta.url), 'utf8'),
+    // #7499 PR 3: the door tools are core's (`core/mcp/governedDoorTools.ts`), registered by the composition's server.
+    const mcpSource = await import('node:fs/promises').then(async (fs) =>
+      (await Promise.all(['../../../../../composition/mcp/server.ts', '../../../mcp/governedDoorTools.ts']
+        .map((f) => fs.readFile(new URL(f, import.meta.url), 'utf8')))).join('\n'),
     );
     const spec = GOVERNED_KINDS.find((k) => k.kind === 'spec')!;
     expect(mcpSource).not.toContain(spec.doors.create);
@@ -361,9 +363,11 @@ describe('the MCP surface — the threat this exists for', () => {
     // The tool IS the statement of intent, so accepting `role` or `isRunnable`
     // as an argument would let the two disagree — a node authored as one kind
     // and labelled another. The signal is derived from the register entry.
+    // #7499 PR 3: the doors' shapes moved beside their tools, into `core/mcp/coreToolShapes.ts`.
     const mcpSource = await import('node:fs/promises').then((fs) =>
-      fs.readFile(new URL('../../../../../composition/mcp/server.ts', import.meta.url), 'utf8'),
+      fs.readFile(new URL('../../../mcp/coreToolShapes.ts', import.meta.url), 'utf8'),
     );
+    expect(mcpSource).toContain('const governedDoorArgs = {');
     const args = mcpSource.slice(
       mcpSource.indexOf('const governedDoorArgs = {'),
       mcpSource.indexOf('};', mcpSource.indexOf('const governedDoorArgs = {')),
