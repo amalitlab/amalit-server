@@ -1654,7 +1654,8 @@ export const typeResolvers = {
       }>);
     },
     // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
-    // The filter reads the caller, not the parent: an organization closed to this caller (cor:acl:110:02 S3) lists none.
+    // The marker is on the row `ImpersonationSession.organization` returns; a layer that copies the row drops it and this fails open,
+    // which impersonationOrganization179.test.ts (every field as a former member) pins. The filter reads the caller, not the parent: an organization closed to this caller (cor:acl:110:02 S3) lists none.
     agents: (org: { id: string }, _: unknown, ctx: Context) => (isClosedOrganization(org) ? [] : orgAgentsOf(ctx, org.id)),
     // 008-agent-installation: list grants for this Org. Resolvable only to
     // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather

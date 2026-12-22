@@ -74,12 +74,12 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
   it('point read: the nested fields that read the organization by id answer for the caller, not for the session', async () => {
     const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent 179', urn: 'org-179:agent', visibility: 'ORGANIZATION', createdBy: admin.id } });
     await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date() } });
-    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
     const { sessionId } = await start();
     const read = `query($r: ID!) { impersonationSession(ref: $r) { organization { id agents { id } agentOrgGrants { agentId } memories { id } } } }`;
     const member = await ask(asUser(admin), read, { r: sessionId });
     expect(member.errors).toEqual([]);
-    expect(member.data.impersonationSession.organization).toEqual({ id: org.id, agents: [{ id: agent.id }], agentOrgGrants: [{ agentId: agent.id }], memories: [expect.objectContaining({})] });
+    expect(member.data.impersonationSession.organization).toEqual({ id: org.id, agents: [{ id: agent.id }], agentOrgGrants: [{ agentId: agent.id }], memories: [{ id: memory.id }] });
     await leave(admin.id);
     const { data, errors } = await ask(asUser(admin), read, { r: sessionId });
     expect(errors).toEqual([]);
@@ -96,6 +96,27 @@ describe('ImpersonationSession.organization, per producer (cor:acl:110:02 S3)', 
     expect(after.errors).toEqual([]);
     expect(after.data.impersonationSession.organization).toMatchObject({ listedOnMarketplace: false, hasGithubAppPrivateKey: false });
     expect(after.data.impersonationSession.organization.createdAt).toBeTruthy();
+  });
+
+  it('every field of Organization, selected on its own as a former member, carries nothing beyond the closed projection', async () => {
+    const agent = await db.agent.create({ data: { id: generateId(), organizationId: org.id, name: 'agent 179', urn: 'org-179:agent', visibility: 'ORGANIZATION', createdBy: admin.id } });
+    await db.agentOrgGrant.create({ data: { orgId: org.id, agentId: agent.id, activatedAt: new Date() } });
+    await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'memory 179', urn: 'org-179:memory', class: 'knowledge', visibility: 'ORGANIZATION' } });
+    await db.organization.update({ where: { id: org.id }, data: { githubAppPrivateKeyEncrypted: 'sealed' } });
+    const { sessionId } = await start();
+    await leave(admin.id);
+    const fields = (await ask(asUser(admin), '{ __type(name: "Organization") { fields { name type { kind ofType { kind ofType { kind ofType { kind } } } } } } }')).data.__type.fields as Array<{ name: string; type: { kind: string; ofType?: { kind: string; ofType?: { kind: string; ofType?: { kind: string } } } } }>;
+    const kinds = (t: { kind: string; ofType?: unknown }): string[] => (t ? [t.kind, ...kinds((t as { ofType?: { kind: string } }).ofType as { kind: string })] : []);
+    const CLOSED_SCALARS = new Set(['id', 'urn', 'name', 'createdAt', 'updatedAt', 'listedOnMarketplace']);
+    expect(fields.length).toBeGreaterThan(10);
+    for (const f of fields) {
+      const isObject = kinds(f.type).includes('OBJECT');
+      const { data, errors } = await ask(asUser(admin), `query($r: ID!) { impersonationSession(ref: $r) { organization { ${f.name}${isObject ? ' { __typename }' : ''} } } }`, { r: sessionId });
+      if (errors.length) continue; // an error carries no data
+      const value = data.impersonationSession.organization[f.name];
+      if (CLOSED_SCALARS.has(f.name)) expect(value, f.name).not.toBeNull();
+      else expect([null, false, []], f.name).toContainEqual(value);
+    }
   });
 
   it('point read: a plain READER who started the session reads the organization, one who left does not', async () => {

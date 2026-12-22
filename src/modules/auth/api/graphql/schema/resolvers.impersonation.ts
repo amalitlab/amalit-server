@@ -351,6 +351,7 @@ export const impersonationTypeResolvers = {
         await requireOrgRole(ctx, s.organizationId, 'READER');
       } catch (error) {
         if (error instanceof GraphQLError && error.extensions.code === 'FORBIDDEN') {
+          // The marker lives on this row: a layer that copies the row drops it (see Organization.agents).
           return closeOrganization(await ctx.db.organization.findUnique({ where: { id: s.organizationId }, select: { id: true, urn: true, name: true, createdAt: true, updatedAt: true, listedOnMarketplace: true } }));
         }
         throw error;
