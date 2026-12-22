@@ -13,8 +13,18 @@ export const SIGNED_TABLES: readonly string[] = [
   'signing_requests', 'node_signatures', 'automation_versions', 'user_merges', 'user_merge_consents',
 ];
 
-/** Secret or opaque values, by name: a mention inside one cannot be rewritten correctly. A mention here refuses at `plan`. */
-export const SECRET_COLUMN = /(_encrypted|_ciphertext|_hash|_key)$|_nonce|^wrapped_key$|^fingerprint/;
+/**
+ * Columns that pin what a person approved, by name (an automation pin carries its own hash of the approved version): a
+ * rewrite would leave a pin that no longer matches. A mention here refuses at `plan`, as in a signed table.
+ */
+export const SIGNED_COLUMN = /(^|_)pin$/;
+
+/**
+ * Secret or opaque values, by name: a mention inside one cannot be rewritten correctly. A mention here refuses at `plan`.
+ * Wide on purpose: a refusal names the column, and a wrong one costs a question; a rewrite of an opaque value is silent.
+ * `keep-organizations.test.ts` lists every column whose name looks opaque and that this does not catch.
+ */
+export const SECRET_COLUMN = /(_encrypted|_ciphertext|_hash|_key|_keys|_enc|_preview)$|_nonce|^wrapped_key$|fingerprint|verifier|(^|_)(token|secret|password|salt|jwt|signature)$/;
 /** Secret or opaque values whose name the pattern does not catch. */
 export const SECRET_COLUMNS: readonly string[] = ['assets.storage_key'];
 
@@ -37,8 +47,29 @@ export type MentionClass = 'rewrite' | 'signed' | 'secret' | 'key';
 export function mentionClass(table: string, column: string, isKey: boolean): MentionClass {
   const name = `${table}.${column}`;
   if (IDENTITY_COLUMNS.includes(name)) return 'rewrite';
-  if (SIGNED_TABLES.includes(table)) return 'signed';
+  if (SIGNED_TABLES.includes(table) || SIGNED_COLUMN.test(column)) return 'signed';
   if (SECRET_COLUMNS.includes(name) || SECRET_COLUMN.test(column)) return 'secret';
   if (isKey) return 'key';
   return 'rewrite';
 }
+
+/**
+ * What an UPDATE trigger of a rewritten table does when the rename writes a column it watches (#7862, blind F1). The rename
+ * runs with user triggers off; a trigger that would fire and is not named here refuses at `plan`, so a new one is judged
+ * before it can be skipped. A trigger whose column list names no column the rename writes in that table cannot fire.
+ * - `run`: switched on for the rename's own updates, so the database keeps its value in step.
+ * - `replayed`: `applyRename` does what it does to a rewritten node, by the database's own functions.
+ * - `unaffected`: what it guards or writes does not change in the copy (the reason says why).
+ */
+export const REWRITE_TRIGGERS: Readonly<Record<string, 'run' | 'replayed' | `unaffected: ${string}`>> = {
+  'nodes.nodes_record_stored_bytes': 'run',
+  'node_revisions.node_revisions_record_bytes_update': 'run',
+  'nodes.nodes_initialize_revision_content_hash': 'replayed',
+  'nodes.node_content_change': 'replayed',
+  'nodes.git_mirror_node_write_update': 'unaffected: git_mirror_obligations are not kept and quiet clears every memory source',
+  'nodes.git_mirror_root_page_restore_update': 'unaffected: it clears a git mirror removal, and git_mirror_obligations are not kept',
+  'nodes.boot_prompt_part_type': 'unaffected: it checks role and node_type, which the rename does not write',
+  'nodes.worker_reference_fence_1162': 'unaffected: it checks worker and session ids, which the rename does not write',
+  'node_revisions.worker_reference_fence_1162': 'unaffected: it checks worker and session ids, which the rename does not write',
+  'workers.worker_reference_fence_1162': 'unaffected: it checks worker and session ids, which the rename does not write',
+};

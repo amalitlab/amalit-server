@@ -6,7 +6,13 @@
  * SUPERSEDED (cor:dmo:120:04, cor:dmo:130:05).
  *
  * Runs inside the transaction of the caller: `planRename` reads and fills one keep set (`rewritten_nodes`), `applyRename`
- * writes after the wipe, with the user triggers off, and does what those triggers would have done to a rewritten node.
+ * writes after the wipe, with the user triggers off. Each trigger that would fire on a rewritten column is named in
+ * `REWRITE_TRIGGERS` (mentions.ts): switched on for the rename, replayed here, or shown to be unaffected; any other
+ * refuses at `plan`.
+ *
+ * Memory and time: every row with a mention is read into this process with the value before and after the rewrite, and
+ * each text and JSON column of a kept table is scanned with a regular expression up to four times (plan, apply, its
+ * recount and the check). That is meant for a one-off cut on a host that serves nobody.
  */
 import type { Client } from 'pg';
 import { computeContentHash } from '../../../src/modules/core/lib/contentHash.js';
@@ -15,7 +21,7 @@ import { FRESH_PLAINTEXT_REQUIRED } from '../../../src/modules/core/services/emb
 import { RAW_CHAT_TURN_LOC_PATTERN } from '../../../src/modules/core/services/embedding/rawChat.js';
 import { sha256Hex } from '../../../src/modules/platform/lib/bootCompile/provenance.js';
 import { type Catalog, KeepRefusal, keepWhere } from './engine.js';
-import { ENCRYPTED_NODE_COLUMNS, ENCRYPTED_NODE_TABLES, IDENTITY_COLUMNS, mentionClass, type MentionClass, SECRET_COLUMNS, SIGNED_TABLES } from './mentions.js';
+import { ENCRYPTED_NODE_COLUMNS, ENCRYPTED_NODE_TABLES, IDENTITY_COLUMNS, mentionClass, type MentionClass, REWRITE_TRIGGERS, SECRET_COLUMNS, SIGNED_TABLES } from './mentions.js';
 import { RULES } from './rules.js';
 
 /** One Agent or memory that moves to `serverOrganization`, and its URN before and after. */
@@ -37,21 +43,26 @@ export interface RenamePlan {
   embeddingsDropped: number;
 }
 
-export const NO_RENAME: Omit<RenamePlan, 'moved'> = {
+/** A plan without a rename: fresh lists each time, so no caller can change another's. */
+export const noRename = (): Omit<RenamePlan, 'moved'> => ({
   rewrites: {}, approvalsSuperseded: [], approvalSnapshotRewritten: [], recompileOnTarget: [], notScanned: [], embeddingsDropped: 0,
-};
+});
 
 const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const MOVED_AGENTS = 'SELECT id FROM pg_temp.keep_moved_agents';
 const MOVED_MEMORIES = 'SELECT id FROM pg_temp.keep_moved_memories';
 const REWRITTEN = 'SELECT id FROM pg_temp.keep_rewritten_nodes';
 /** The approval-hashed fields (approvalHash.ts): a rewrite of one of them supersedes an approval. */
-const TEXT = ['name', 'abstract', 'content'];
+const APPROVED_FIELDS = ['name', 'abstract', 'content'];
 
 /** The moved rows, from the keep sets `buildKeepSets` filled, with their new URNs. */
 export async function movedUrns(c: Client, serverOrganization: string): Promise<Moved[]> {
   const { rows } = await c.query(
-    `SELECT 'agent' AS kind, urn FROM agents WHERE id IN (${MOVED_AGENTS}) UNION ALL SELECT 'memory', urn FROM memories WHERE id IN (${MOVED_MEMORIES}) ORDER BY 1, 2`);
+    `SELECT 'agent' AS kind, urn, owner_user_id IS NOT NULL AS personal FROM agents WHERE id IN (${MOVED_AGENTS})
+     UNION ALL SELECT 'memory', urn, owner_user_id IS NOT NULL FROM memories WHERE id IN (${MOVED_MEMORIES}) ORDER BY 1, 2`);
+  // A person's Agent would become the server organization's, readable by its members: nobody has decided that.
+  const personal = rows.filter((r) => r.personal).map((r) => `${r.kind} ${r.urn}`);
+  if (personal.length) throw new KeepRefusal(`keepAgents would move what a person owns to the server organization, which nobody has decided: ${personal.join(', ')}`);
   return rows.map((r) => {
     const cut = (r.urn as string).indexOf(':');
     if (cut < 1) throw new KeepRefusal(`${r.kind} ${r.urn}: the URN has no owner part to rename`);
@@ -69,15 +80,30 @@ export function matcher(moved: Moved[]): { source: string; rewrite: (s: string) 
   const olds = [...byOld.keys()].sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
   const escaped = olds.map((o) => o.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const source = `(?<![A-Za-z0-9._-])(${escaped.join('|')})(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])`;
-  return { source, rewrite: (s) => s.replace(new RegExp(source, 'gi'), (m) => byOld.get(m.toLowerCase())!) };
+  const pattern = new RegExp(source, 'gi');
+  const to = (m: string) => {
+    const found = byOld.get(m.toLowerCase());
+    if (found === undefined) throw new KeepRefusal(`the matcher found ${JSON.stringify(m)}, which is not a renamed URN in any letter case it knows`);
+    return found;
+  };
+  return { source, rewrite: (s) => s.replace(pattern, to) };
 }
 
-interface Column { table: string; column: string; type: string; array: boolean; json: boolean; klass: MentionClass }
+/** A JSON value with every string and every object key rewritten: a mention is matched in the decoded text, never in its escapes. */
+export function rewriteJson(value: unknown, rewrite: (s: string) => string): unknown {
+  if (typeof value === 'string') return rewrite(value);
+  if (Array.isArray(value)) return value.map((v) => rewriteJson(v, rewrite));
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [rewrite(k), rewriteJson(v, rewrite)]));
+}
+
+interface Column { table: string; column: string; type: string; array: boolean; json: boolean; klass: MentionClass; length: number | null }
 
 /** Every text, character, text-array and JSON column of a table whose rows can stay, with its class. */
 export async function scannable(c: Client, cat: Catalog): Promise<Column[]> {
   const { rows } = await c.query(
     `SELECT c.relname AS t, a.attname AS col, format_type(a.atttypid, a.atttypmod) AS ty, y.typcategory = 'A' AS arr, COALESCE(e.typname, y.typname) AS base,
+            CASE WHEN COALESCE(e.typname, y.typname) IN ('varchar', 'bpchar') AND a.atttypmod > 4 THEN a.atttypmod - 4 END AS len,
             EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = c.oid AND k.contype IN ('p', 'f') AND a.attnum = ANY (k.conkey)) AS in_key
        FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped AND a.attgenerated = ''
        JOIN pg_type y ON y.oid = a.atttypid LEFT JOIN pg_type e ON e.oid = y.typelem AND y.typcategory = 'A'
@@ -94,12 +120,22 @@ export async function scannable(c: Client, cat: Catalog): Promise<Column[]> {
   // A key: a primary or foreign key column, or an id column without a foreign key that the engine follows (references.ts).
   const isKey = (r: { t: string; col: string; in_key: boolean }) => r.in_key || cat.refs.some((x) => x.table === r.t && x.column === r.col);
   return rows.filter((r) => cat.tables.includes(r.t) && RULES[r.t] !== 'none').map((r) => ({
-    table: r.t, column: r.col, type: r.ty, array: r.arr, json: !r.arr && ['json', 'jsonb'].includes(r.base), klass: mentionClass(r.t, r.col, isKey(r)),
+    table: r.t, column: r.col, type: r.ty, array: r.arr, json: !r.arr && ['json', 'jsonb'].includes(r.base), klass: mentionClass(r.t, r.col, isKey(r)), length: r.len,
   }));
 }
 
-/** The column of the row aliased `a` as text for the match: an array element by element, JSON as its text. */
-const asText = (x: Column, a = 't') => (x.array ? `array_to_string(${a}.${q(x.column)}, ' ')` : x.json ? `${a}.${q(x.column)}::text` : `${a}.${q(x.column)}`);
+/**
+ * The column of the row aliased `a` as text for the match: an array element by element, JSON as its decoded strings and
+ * object keys (its text would show `\\n` before a mention as part of a longer name), each on its own line.
+ */
+const asText = (x: Column, a = 't') => {
+  const col = `${a}.${q(x.column)}`;
+  if (x.array) return `array_to_string(${col}, E'\\n')`;
+  if (!x.json) return col;
+  const all = `jsonb_path_query(${col}::jsonb, 'strict $.**')`;
+  return `(SELECT string_agg(s, E'\\n') FROM (SELECT e #>> '{}' AS s FROM ${all} e WHERE jsonb_typeof(e) = 'string'
+    UNION ALL SELECT k FROM ${all} o, jsonb_object_keys(CASE WHEN jsonb_typeof(o) = 'object' THEN o ELSE '{}' END) k) z)`;
+};
 const ENCRYPTED_MEMORY = (memory: string) => `COALESCE((SELECT m.is_encrypted FROM memories m WHERE m.id = ${memory}), false)`;
 /** Rows whose column is ciphertext: never matched, neither by the rewrite nor by the check. */
 function readable(x: Column, a = 't'): string {
@@ -108,9 +144,9 @@ function readable(x: Column, a = 't'): string {
   return `NOT ${ENCRYPTED_MEMORY(`${a}.memory_id`)} AND NOT ${ENCRYPTED_MEMORY(`(SELECT n.memory_id FROM nodes n WHERE n.id = ${a}.node_id)`)}`;
 }
 /** Whether the row aliased `a` holds a mention in `x`: $1 is the pattern. */
-const mentions = (x: Column, a = 't') => `(${readable(x, a)} AND ${asText(x, a)} ~* $1)`;
-/** The rows of `x` that hold a mention. */
-const hits = (x: Column, rows: string) => `FROM ${q(x.table)} t WHERE ${rows} AND ${mentions(x)}`;
+const holdsMention = (x: Column, a = 't') => `(${readable(x, a)} AND ${asText(x, a)} ~* $1)`;
+/** The rows of `x`, among `rows`, that hold a mention. */
+const rowsWithMention = (x: Column, rows: string) => `FROM ${q(x.table)} t WHERE ${rows} AND ${holdsMention(x)}`;
 
 /** A JSON value whose object would hold the same key twice after the rewrite. */
 function keyCollides(value: unknown, rewrite: (s: string) => string): boolean {
@@ -120,13 +156,18 @@ function keyCollides(value: unknown, rewrite: (s: string) => string): boolean {
   return new Set(keys.map(rewrite)).size !== keys.length || Object.values(value).some((v) => keyCollides(v, rewrite));
 }
 
-/** Each new URN must be free: of every Agent, memory and App of the copy, of every kept alias, and of the other moved rows. */
+/**
+ * Each new URN must be free: of every Agent, memory and App that stays, of every kept alias, and of the other moved rows.
+ * The only unique keys a move touches are the URNs (`agents_urn_key`, `memories_urn_key`): no other key names an owner.
+ */
 async function refuseCollisions(c: Client, cat: Catalog, moved: Moved[]): Promise<void> {
   const out: string[] = [];
   for (const m of moved) {
     const { rows } = await c.query(
-      `SELECT 'agent ' || urn AS n FROM agents WHERE lower(urn) = lower($1) UNION ALL SELECT 'memory ' || urn FROM memories WHERE lower(urn) = lower($1)
-       UNION ALL SELECT 'App ' || urn FROM apps WHERE lower(urn) = lower($1) UNION ALL SELECT 'alias ' || t.urn FROM urn_aliases t WHERE lower(t.urn) = lower($1) AND ${keepWhere(cat, 'urn_aliases')} ORDER BY 1`, [m.new]);
+      `SELECT 'agent ' || urn AS n FROM agents WHERE lower(urn) = lower($1) AND id IN (SELECT id FROM pg_temp.keep_agents)
+       UNION ALL SELECT 'memory ' || urn FROM memories WHERE lower(urn) = lower($1) AND id IN (SELECT id FROM pg_temp.keep_memories)
+       UNION ALL SELECT 'App ' || urn FROM apps WHERE lower(urn) = lower($1) AND id IN (SELECT id FROM pg_temp.keep_apps)
+       UNION ALL SELECT 'alias ' || t.urn FROM urn_aliases t WHERE lower(t.urn) = lower($1) AND ${keepWhere(cat, 'urn_aliases')} ORDER BY 1`, [m.new]);
     for (const r of rows) out.push(`${m.kind} ${m.old} would become ${m.new}, which ${r.n} holds`);
   }
   const seen = new Map<string, Moved>();
@@ -149,8 +190,9 @@ async function nodeUrns(c: Client, rewrite: (s: string) => string, sql: string, 
  */
 export async function planRename(c: Client, cat: Catalog, serverOrganization: string): Promise<RenamePlan> {
   await c.query('CREATE TEMP TABLE IF NOT EXISTS keep_rewritten_nodes (id text PRIMARY KEY)');
+  await c.query('TRUNCATE keep_rewritten_nodes');
   const moved = await movedUrns(c, serverOrganization);
-  if (!moved.length) return { moved, ...NO_RENAME };
+  if (!moved.length) return { moved, ...noRename() };
   await refuseCollisions(c, cat, moved);
   const { source, rewrite } = matcher(moved);
   const columns = await scannable(c, cat);
@@ -158,7 +200,7 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
   const refused: string[] = [];
   for (const x of columns) {
     const kept = keepWhere(cat, x.table);
-    const n = Number((await c.query(`SELECT count(*) AS n ${hits(x, kept)}`, [source])).rows[0].n);
+    const n = Number((await c.query(`SELECT count(*) AS n ${rowsWithMention(x, kept)}`, [source])).rows[0].n);
     if (!n) continue;
     const name = `${x.table}.${x.column}`;
     if (x.klass !== 'rewrite') {
@@ -166,32 +208,38 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
       continue;
     }
     rewrites[name] = n;
+    const values = (await c.query(`SELECT t.${q(x.column)}${x.array ? '::text[]' : '::text'} AS v ${rowsWithMention(x, kept)}`, [source])).rows.map((r) => r.v);
     if (x.json) {
-      const values = (await c.query(`SELECT t.${q(x.column)}::text AS v ${hits(x, kept)}`, [source])).rows;
-      const clash = values.filter((r) => keyCollides(JSON.parse(r.v), rewrite)).length;
+      const clash = values.filter((v) => keyCollides(JSON.parse(v), rewrite)).length;
       if (clash) refused.push(`${name}: ${clash} row(s) would hold one key twice`);
     }
+    if (x.length !== null) {
+      const long = values.filter((v) => (x.array ? (v as (string | null)[]) : [v]).some((e) => e !== null && [...rewrite(e)].length > x.length!)).length;
+      if (long) refused.push(`${name}: ${long} row(s) would no longer fit ${x.type}`);
+    }
   }
+  refused.push(...await refuseTriggers(c, columns.filter((x) => rewrites[`${x.table}.${x.column}`])));
   // A legacy URN of a moved row that still names its old owner after the rewrite is in a form the matcher cannot map.
   for (const kind of ['agents', 'memories']) {
     const { rows } = await c.query(`SELECT urn, legacy_urn FROM ${kind} WHERE id IN (${kind === 'agents' ? MOVED_AGENTS : MOVED_MEMORIES}) AND legacy_urn IS NOT NULL`);
     for (const r of rows) {
-      const root = (r.urn as string).slice(0, (r.urn as string).indexOf(':')).toLowerCase();
-      if (rewrite(r.legacy_urn).toLowerCase().includes(root)) refused.push(`${kind}.legacy_urn of ${r.urn}: a form the rename cannot map`);
+      const root = (r.urn as string).slice(0, (r.urn as string).indexOf(':')).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // The old owner as a whole name, bounded as the matcher bounds one: not inside a longer domain.
+      if (new RegExp(`(?<![A-Za-z0-9._-])${root}(?![A-Za-z0-9_-])(?!\\.[A-Za-z0-9])`, 'i').test(rewrite(r.legacy_urn))) refused.push(`${kind}.legacy_urn of ${r.urn}: a form the rename cannot map`);
     }
   }
   if (refused.length) throw new KeepRefusal(`a renamed URN is named where it cannot be rewritten:\n${refused.join('\n')}`);
 
   const nodeColumns = columns.filter((x) => x.table === 'nodes' && x.klass === 'rewrite');
-  const nodeHit = (cols: Column[], a = 't') => cols.map((x) => mentions(x, a)).join(' OR ') || 'false';
+  const nodeHit = (cols: Column[], a = 't') => cols.map((x) => holdsMention(x, a)).join(' OR ') || 'false';
   await c.query(`INSERT INTO keep_rewritten_nodes SELECT t.id FROM nodes t WHERE ${keepWhere(cat, 'nodes')} AND (${nodeHit(nodeColumns)})`, [source]);
   await c.query('ANALYZE keep_rewritten_nodes');
-  const textColumns = nodeColumns.filter((x) => TEXT.includes(x.column));
+  const textColumns = nodeColumns.filter((x) => APPROVED_FIELDS.includes(x.column));
   const textHit = nodeHit(textColumns);
   const node = `SELECT m.urn AS mem, t.loc FROM nodes t JOIN memories m ON m.id = t.memory_id WHERE t.id IN (${REWRITTEN}) AND (${textHit})`;
   const approvalsSuperseded = await nodeUrns(c, rewrite, `${node} AND t.approval_hash IS NOT NULL AND t.approved_rev_no >= t.content_rev_seq`, [source]);
   const recompileOnTarget = await nodeUrns(c, rewrite, `${node} AND EXISTS (SELECT 1 FROM compiled_prompt_revisions r WHERE r.compiled_node_id = t.id)`, [source]);
-  const revisionText = nodeHit(columns.filter((x) => x.table === 'node_revisions' && TEXT.includes(x.column)));
+  const revisionText = nodeHit(columns.filter((x) => x.table === 'node_revisions' && APPROVED_FIELDS.includes(x.column)));
   const approvalSnapshotRewritten = await nodeUrns(c, rewrite,
     `SELECT m.urn AS mem, n.loc FROM node_revisions t JOIN nodes n ON n.id = t.node_id JOIN memories m ON m.id = n.memory_id
       WHERE ${keepWhere(cat, 'node_revisions')} AND n.approval_hash IS NOT NULL AND t.rev_no = n.approved_rev_no AND (${revisionText})`, [source]);
@@ -201,19 +249,41 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
         AND EXISTS (SELECT 1 FROM nodes s WHERE s.memory_id = t.source_memory_id AND s.loc = t.source_loc AND s.id IN (${REWRITTEN}) AND (${nodeHit(textColumns, 's')}))`, [source])).rows[0].n);
   if (covered) throw new KeepRefusal(`include_source_coverage: ${covered} row(s) fingerprint a source whose text the rename changes`);
   const notScanned = (await c.query(
-    `SELECT m.urn, count(n.id) AS n FROM memories m JOIN nodes n ON n.memory_id = m.id WHERE m.is_encrypted AND m.id IN (SELECT id FROM pg_temp.keep_memories) GROUP BY 1 ORDER BY 1`,
-  )).rows.map((r) => `${rewrite(r.urn)}: ${r.n} node(s)`);
+    `SELECT m.urn, count(t.id) AS n FROM memories m JOIN nodes t ON t.memory_id = m.id
+      WHERE m.is_encrypted AND m.id IN (SELECT id FROM pg_temp.keep_memories) AND ${keepWhere(cat, 'nodes')} GROUP BY 1 ORDER BY 1`,
+  )).rows.map((r) => `${rewrite(r.urn)}: ${r.n} kept node(s)`);
   const embeddingsDropped = Number((await c.query(`SELECT count(*) AS n FROM node_embeddings t WHERE ${keepWhere(cat, 'node_embeddings')} AND t.node_id IN (${REWRITTEN})`)).rows[0].n);
   return { moved, rewrites, approvalsSuperseded, approvalSnapshotRewritten, recompileOnTarget, notScanned, embeddingsDropped };
 }
+
+/**
+ * The UPDATE triggers a rewrite would fire, each named in `REWRITE_TRIGGERS` or refused: a trigger whose column list names
+ * no rewritten column of its table cannot fire.
+ */
+async function refuseTriggers(c: Client, rewritten: Column[]): Promise<string[]> {
+  const tables = [...new Set(rewritten.map((x) => x.table))];
+  if (!tables.length) return [];
+  const { rows } = await c.query(
+    `SELECT c.relname AS t, g.tgname AS name, ARRAY(SELECT a.attname FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum = ANY (g.tgattr))::text[] AS cols
+       FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid
+      WHERE NOT g.tgisinternal AND (g.tgtype & 16) = 16 AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY ($1::text[]) ORDER BY 1, 2`, [tables]);
+  return rows
+    .filter((r) => !(r.cols as string[]).length || (r.cols as string[]).some((col) => rewritten.some((x) => x.table === r.t && x.column === col)))
+    .filter((r) => !REWRITE_TRIGGERS[`${r.t}.${r.name}`])
+    .map((r) => `${r.t}: the trigger ${r.name} would fire on the rewrite, and nobody has said what the rename does about it (mentions.ts, REWRITE_TRIGGERS)`);
+}
+
+/** The triggers the rename switches on for its own updates. */
+const RUN_TRIGGERS = Object.entries(REWRITE_TRIGGERS).filter(([, how]) => how === 'run').map(([name]) => name.split('.') as [string, string]);
 
 /** Rows to write per statement. */
 const BATCH = 2000;
 
 /**
- * The rename, after the wipe: every row left is kept. User triggers are off, so what the node triggers would do to a
- * rewritten node is done here, by the database's own functions: a new revision, the content boundary and the
- * signing marker of a text change (signing-invariants.sql), the revision fingerprint, and a fresh embedding obligation.
+ * The rename, after the wipe: every row left is kept. User triggers are off. The ones `REWRITE_TRIGGERS` says to run
+ * (the byte counts) are on for the rewrite; what the other node triggers would do to a rewritten node is done here, by
+ * the database's own functions: a new revision, the content boundary and the signing marker of a text change
+ * (signing-invariants.sql), the revision fingerprint, and a fresh embedding obligation.
  */
 export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promise<void> {
   if (!p.moved.length) return;
@@ -225,24 +295,26 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
   const textChanged = new Set<string>();
   /** Revisions whose content changed: compiled and served hashes over that text are made again. */
   const revisions: { node: string; rev: number; before: string; after: string }[] = [];
+  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${q(table)} ENABLE TRIGGER ${q(trigger)}`);
   for (const x of (await scannable(c, cat)).filter((y) => y.klass === 'rewrite')) {
     const key = `ROW(${cat.primary.get(x.table)!.map((k) => `t.${q(k)}`).join(', ')})::text`;
     const extra = x.table === 'nodes' ? ', t.id, t.abstract_origin_hash AS origin'
       : x.table === 'node_revisions' ? ', t.node_id, t.rev_no, t.abstract_origin_hash AS origin' : '';
     const value = x.array ? `t.${q(x.column)}::text[]` : `t.${q(x.column)}::text`;
-    const rows = (await c.query(`SELECT ${key} AS k, ${value} AS v${extra} ${hits(x, 'true')}`, [source])).rows;
+    const rows = (await c.query(`SELECT ${key} AS k, ${value} AS v${extra} ${rowsWithMention(x, 'true')}`, [source])).rows;
     if (!rows.length) continue;
     done[`${x.table}.${x.column}`] = rows.length;
-    const after = rows.map((r) => (x.array ? JSON.stringify((r.v as (string | null)[]).map((e) => (e === null ? null : rewrite(e)))) : rewrite(r.v)));
-    const set = x.array
+    const after = rows.map((r) => (x.array ? JSON.stringify((r.v as (string | null)[]).map((e) => (e === null ? null : rewrite(e))))
+      : x.json ? JSON.stringify(rewriteJson(JSON.parse(r.v), rewrite)) : rewrite(r.v)));
+    const assign = x.array
       ? `(SELECT array_agg(e ORDER BY n) FROM jsonb_array_elements_text(v.val::jsonb) WITH ORDINALITY AS a(e, n))::${x.type}`
       : `v.val::${x.type}`;
     for (let i = 0; i < rows.length; i += BATCH) {
-      await c.query(`UPDATE ${q(x.table)} t SET ${q(x.column)} = ${set} FROM unnest($1::text[], $2::text[]) AS v(k, val) WHERE ${key} = v.k`,
+      await c.query(`UPDATE ${q(x.table)} t SET ${q(x.column)} = ${assign} FROM unnest($1::text[], $2::text[]) AS v(k, val) WHERE ${key} = v.k`,
         [rows.slice(i, i + BATCH).map((r) => r.k), after.slice(i, i + BATCH)]);
     }
     if (x.table === 'nodes') for (const r of rows) nodes.add(r.id);
-    if (x.table === 'nodes' && TEXT.includes(x.column)) for (const r of rows) textChanged.add(r.id);
+    if (x.table === 'nodes' && APPROVED_FIELDS.includes(x.column)) for (const r of rows) textChanged.add(r.id);
     // The abstract was written for the old content: it still describes the new one, which differs only in the URN.
     if (x.column === 'content' && (x.table === 'nodes' || x.table === 'node_revisions')) {
       const origins = rows.map((r, i) => ({ k: r.k, origin: r.origin === computeContentHash(r.v) ? computeContentHash(after[i]) : r.origin }));
@@ -251,6 +323,7 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
       if (x.table === 'node_revisions') rows.forEach((r, i) => revisions.push({ node: r.node_id, rev: r.rev_no, before: r.v ?? '', after: after[i] ?? '' }));
     }
   }
+  for (const [table, trigger] of RUN_TRIGGERS) await c.query(`ALTER TABLE ${q(table)} DISABLE TRIGGER ${q(trigger)}`);
   const wrong = [...new Set([...Object.keys(done), ...Object.keys(p.rewrites)])].filter((k) => done[k] !== p.rewrites[k]).map((k) => `${k}: ${done[k] ?? 0}, the plan says ${p.rewrites[k] ?? 0}`);
   if (wrong.length) throw new KeepRefusal(`the rename found other rows than the plan:\n${wrong.join('\n')}`);
   const planned = Number((await c.query(`SELECT count(*) AS n FROM pg_temp.keep_rewritten_nodes`)).rows[0].n);
@@ -295,7 +368,7 @@ export async function renameFindings(c: Client, cat: Catalog, olds: string[]): P
   const { source } = matcher(olds.map((old) => ({ kind: 'agent', old, new: old })));
   const out: string[] = [];
   for (const x of await scannable(c, cat)) {
-    const n = Number((await c.query(`SELECT count(*) AS n ${hits(x, 'true')}`, [source])).rows[0].n);
+    const n = Number((await c.query(`SELECT count(*) AS n ${rowsWithMention(x, 'true')}`, [source])).rows[0].n);
     if (n) out.push(`${x.table}.${x.column} names a renamed URN: ${n}`);
   }
   return out;

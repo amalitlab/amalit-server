@@ -7,8 +7,8 @@
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
  *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> <safety.json> [plan.json]
  *
- * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too,
- * and of the renamed URNs (#7862) only those of the Agents named in `keepAgents` are looked for.
+ * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before the wipe count as findings too;
+ * with `keepAgents` set (#7862) it refuses to run without it, as only the plan names every renamed URN.
  * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization: run the search for mentions.
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
@@ -19,7 +19,8 @@
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
  * Both name real organizations and clusters: keep them out of this public repository.
  *
- * The queries may use several GB of memory (work_mem is 1 GB per step): run it on a host that serves nobody.
+ * The queries may use several GB of memory (work_mem is 1 GB per step), and the rename of #7862 reads every row with a
+ * mention into this process: run it on a host that serves nobody.
  * Output and refusals name organizations, Apps, Agents and handles: keep them out of public places too.
  *
  * Deleted rows stay in free space and WAL. Hand over a fresh dump of the result, not this database's files.
@@ -45,22 +46,30 @@ function readJson(path: string): unknown {
 }
 
 /** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
-function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>): T {
+function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>, optional: string[] = []): T {
   const value = readJson(path) as Record<string, unknown>;
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new KeepRefusal(`${path}: not a JSON object`);
   const wrong = [
-    ...Object.entries<string>(shape).filter(([k, kind]) =>
+    ...Object.entries<string>(shape).filter(([k]) => !optional.includes(k)).filter(([k, kind]) =>
       kind === 'text' ? typeof value[k] !== 'string' || !value[k] : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string')).map(([k]) => k),
     ...Object.keys(value).filter((k) => !Object.hasOwn(shape, k)),
   ];
   if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
   return value as T;
 }
-/** The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot skip it. */
-const readInput = (path: string): KeepInput => read<KeepInput>(path, {
-  keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
-  keepAgents: 'list', serverOrganization: 'text', serverUrl: 'text',
-});
+/**
+ * The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot skip it.
+ * `keepAgents` (#7862) may be left out: an input written before it means none.
+ */
+function readInput(path: string): KeepInput {
+  const raw = readJson(path) as Record<string, unknown> | null;
+  const keepAgents = raw !== null && typeof raw === 'object' && !Array.isArray(raw) && !Object.hasOwn(raw, 'keepAgents');
+  const input = read<KeepInput>(path, {
+    keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
+    keepAgents: 'list', serverOrganization: 'text', serverUrl: 'text',
+  }, keepAgents ? ['keepAgents'] : []);
+  return keepAgents ? { ...input, keepAgents: [] } : input;
+}
 /** The links `plan` found broken, from a plan made for this same input and, in `check`, this same database: any other file could hide a new one. */
 function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<string, number>; identity: Identity; renamed: string[] } {
   const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown; identity?: unknown; moved?: unknown } | null;
@@ -74,7 +83,7 @@ function readPlan(path: string, input: KeepInput): { alreadyBroken: Record<strin
     throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
   }
   // The old URNs of the rename (#7862): the check looks for every one of them.
-  const moved = p.moved;
+  const moved = p.moved === undefined && !input.keepAgents.length ? [] : p.moved;
   if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string')) throw new KeepRefusal(`${path}: moved is not a list of renames: run plan again`);
   return { alreadyBroken: links as Record<string, number>, identity: who as Identity, renamed: moved.map((m) => m.old as string) };
 }
@@ -98,6 +107,8 @@ async function main(argv: string[]): Promise<number> {
   const input = readInput(rest[0]);
   const safety = readSafety(rest[1]);
   if (verb === 'check') {
+    // Without the plan, only the named Agents' old URNs could be looked for, not those of what they extend or import.
+    if (input.keepAgents.length && !rest[2]) throw new KeepRefusal('keepAgents is set: give check the plan file, which names every renamed URN');
     const planned = rest[2] ? readPlan(rest[2], input) : undefined;
     const found = await check(url, input, safety, planned?.alreadyBroken, planned?.identity, planned?.renamed);
     for (const f of found) console.log(f);

@@ -67,7 +67,8 @@ const q = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const lit = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const set = (name: string) => `SELECT id FROM pg_temp.${q(`keep_${name}`)}`;
 
-export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSON.stringify(Object.entries(input).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
+/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest. */
+export const inputDigest = (input: KeepInput) => createHash('sha256').update(JSON.stringify(Object.entries(input).filter(([k, v]) => !(k === 'keepAgents' && Array.isArray(v) && !v.length)).map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v]).sort(([a], [b]) => (a < b ? -1 : 1)))).digest('hex');
 
 /**
  * A row of `apps`, `agents` or `memories` whose owner stays. A CHECK on each of the three allows exactly one owner
@@ -321,6 +322,12 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
         SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
         UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
     ) SELECT id FROM agents WHERE id IN (SELECT id FROM need) AND NOT ${OWNER_STAYS}`);
+  // An import's grant belongs to the importing Agent's organization (agent_imports.agent_org_grant_org_id): with that
+  // organization gone, the import would be deleted while what it imports moves. Nobody has decided whether a grant moves.
+  const imports = (await c.query(
+    `SELECT p.urn || ' imports ' || i.urn AS n FROM agent_imports x JOIN agents p ON p.id = x.parent_agent_id JOIN agents i ON i.id = x.imported_agent_id
+      WHERE x.parent_agent_id IN (${set('moved_agents')}) AND x.agent_org_grant_org_id NOT IN (${set('organizations')}) ORDER BY 1`)).rows.map((r) => r.n);
+  if (imports.length) throw new KeepRefusal(`keepAgents: an import of a moved Agent stands on a grant of an organization that is not kept, so it would be deleted while the Agent it imports moves: ${imports.join(', ')}`);
   await fill(c, 'moved_memories', `SELECT system_memory_id FROM agents WHERE id IN (${set('moved_agents')}) AND system_memory_id IN (SELECT id FROM memories WHERE NOT ${OWNER_STAYS})`);
 
   const foreign = (await c.query(
@@ -444,6 +451,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
 
 /** The moved Agents and memories get `serverOrganization` as their owner, before their old owner goes (#7862). Triggers are off. */
 export async function moveToServer(c: Client, input: KeepInput): Promise<void> {
+  if (!(await c.query('SELECT 1 FROM organizations WHERE urn = $1', [input.serverOrganization])).rowCount) throw new KeepRefusal('serverOrganization does not exist');
   for (const [table, moved] of [['agents', 'moved_agents'], ['memories', 'moved_memories']]) {
     await c.query(`UPDATE ${table} SET organization_id = (SELECT id FROM organizations WHERE urn = $1), owner_user_id = NULL WHERE id IN (${set(moved)})`, [input.serverOrganization]);
   }
