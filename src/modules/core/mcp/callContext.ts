@@ -3,9 +3,10 @@
  * from `createMcpServerInstance` with no change). Each reads `auth` when it is called, not when the tool is registered:
  * a connection's caller may select an App or bind a session between two calls.
  *
- * One base, {@link callerCtx}, holds what every one of them carries. The scope tools and the object and edge tools take it as it is
- * (their builders are separate names so that a change for one does not reach the other); the recovery, validation and door
- * contexts add what only they need. What a context leaves out decides what the resolver may do with it.
+ * One base, {@link callerCtx}, holds what the scope tools and the object and edge tools carry; each takes it as it is (their
+ * builders are separate names so that a change for one does not reach the other). The recovery and validation contexts add
+ * to the scope context what only they need; the door context is its own, with its transport and replay. What a context
+ * leaves out decides what the resolver may do with it.
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
