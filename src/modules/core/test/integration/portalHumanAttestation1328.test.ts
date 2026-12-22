@@ -65,9 +65,13 @@ describe('#1328 the portal path over HTTP', () => {
     expect(await db.node.count({ where: { memoryId, loc: 'a' } })).toBe(0);
   });
 
-  it('a JWT naming a worker session, even an invalid one, attests', async () => {
-    const res = await send(jwt, input('a'), { 'x-hadron-session': generateId() });
+  it('a JWT naming a worker session attests, and one naming a session that cannot be resolved is refused (#7757)', async () => {
+    const sessionId = generateId();
+    await db.session.create({ data: { id: sessionId, userId, type: 'DEVELOPER' } as never });
+    const res = await send(jwt, input('a'), { 'x-hadron-session': sessionId });
     expect(res.errors?.[0]?.extensions?.code).toBe('AUTHORING_ATTESTATION_MISSING');
+    const unresolvable = await send(jwt, input('b'), { 'x-hadron-session': generateId() });
+    expect(unresolvable.errors?.[0]?.extensions?.code).toBe('SESSION_NOT_BOUND');
   });
 
   it('a client-supplied human field is refused by the schema', async () => {
