@@ -14,7 +14,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { diagnosticErrorClass } from '../../../core/lib/diagnosticErrorClass.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { EntityNotFoundError } from '../../../../shared/lib/entityRef/entityNotFound.js';
-import { markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type CommittedUseCounter, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
+import { startedRootFields, markHostKeyDoorRecorded, markHostKeyTxRow, parkHostKeyUse, collectsHostKeyUses, takeParkedHostKeyUses, type CommittedUseCounter, type ParkedHostKeyUse } from '../../../../shared/lib/requestHostKeyUse.js';
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -22,7 +22,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
 /** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. #6716: every tool call by a host key is now refused before any tool, recorded `mcp` with HOST_KEY_MCP_REFUSED. */
-export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp';
+export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp' | 'call';
 
 /**
  * The host this key operates as RIGHT NOW: the host id on its live
@@ -259,6 +259,38 @@ async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<stri
 }
 
 /**
+ * #7866 (cor:agt:070:07; QVZ answered, Holger, 2026-12-21): what the request's response says about its root fields, for the
+ * central recorder. `key` is the request's App key (null for anyone else: nothing is recorded centrally); `refused` holds the
+ * response keys (aliases included) of the root fields the response answered with an error at their own path.
+ */
+export type AnsweredRoots = { key: { appKeyId: string; appId: string } | null; refused: ReadonlySet<string> };
+
+/**
+ * #7866: the `call` uses of the root fields the request ANSWERED and no door recorded. A root counts when the credential is a
+ * host key ({@link hostOfKeyForRecord}: a key that never held `host:operate` records nothing), the response did not refuse it
+ * (`refused`, by its response key), and no held use sits under its ordinal (a door that records covers its root, so one call
+ * stays one use and no existing row changes). A refused root no door recorded still leaves nothing (QVZ: refusals stay each
+ * door's job). A nested field is not a root and writes nothing (#5989). Never throws: a failure is logged and the held
+ * uses are written as before.
+ */
+async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: ParkedHostKeyUse[]): Promise<ParkedHostKeyUse[]> {
+  try {
+    if (!answer.key) return [];
+    const open = startedRootFields().filter((r) => !answer.refused.has(r.key) && !held.some((u) => u.root === r.ordinal));
+    if (open.length === 0) return [];
+    const hostId = await hostOfKeyForRecord(db, answer.key);
+    if (!hostId) return [];
+    return open.map((r, i) => ({
+      root: r.ordinal, seq: held.length + i, appKeyId: answer.key!.appKeyId, appId: answer.key!.appId, hostId,
+      action: 'call', operationId: null, count: null, refusedCode: null, xid: null,
+    }));
+  } catch (err) {
+    console.error('[host-key] could not work out the answered root fields; none is recorded centrally:', err);
+    return [];
+  }
+}
+
+/**
  * #6234 (cor:agt:070:07; Holger, 2026-12-08, QEG-QEJ, all A): the ONE use row of a GraphQL request, written at the
  * operation's end from the OUTER client, apart from every transaction of the request, so no rollback erases it. It holds
  * what the request's root fields recorded, in root-field order (then in the order they recorded):
@@ -272,8 +304,9 @@ async function committedXids(db: PrismaClient, xids: string[]): Promise<Set<stri
  * keeps the use rather than lose it). One row per key: a request has one credential, so in practice one row. Nothing
  * held, nothing written. A failed write is logged and the answer stands (the loss cor:agt:070:07 already accepts).
  */
-export async function settleRequestHostKeyUses(db: PrismaClient): Promise<void> {
+export async function settleRequestHostKeyUses(db: PrismaClient, answer?: AnsweredRoots): Promise<void> {
   const held = takeParkedHostKeyUses();
+  if (answer) held.push(...(await centralUses(db, answer, held)));
   if (held.length === 0) return;
   const xids = [...new Set(held.flatMap((u) => (u.xid ? [u.xid] : [])))];
   let committed: Set<string>;

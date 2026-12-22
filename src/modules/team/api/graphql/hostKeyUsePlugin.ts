@@ -3,7 +3,8 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldUsePlugin } from '../../../core/api/graphql/signingFieldUsePlugin.js';
 import { markHostKeyUsesCollected, rootFieldsFinished } from '../../../../shared/lib/requestHostKeyUse.js';
-import { settleRequestHostKeyUses } from '../../lib/hostOperations/hostKey.js';
+import { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';
+import { settleRequestHostKeyUses, type AnsweredRoots } from '../../lib/hostOperations/hostKey.js';
 
 /**
  * #6234 (cor:agt:070:07; QEG-QEJ, all A): one GraphQL request leaves ONE host-key use row, however many root fields it
@@ -12,6 +13,7 @@ import { settleRequestHostKeyUses } from '../../lib/hostOperations/hostKey.js';
  * request's one row is written ({@link settleRequestHostKeyUses}). It wraps `signingFieldUsePlugin` rather than sitting beside
  * it, because Apollo runs the plugins' `willSendResponse` hooks together and the row must wait for the signing settlement.
  * `willSendResponse` runs before the response is sent, so a client that reads its key's uses after the answer finds the row.
+ * #7866: the settle also records, centrally, the root fields the response answered and no door recorded (action `call`).
  * It first waits for every root field that started ({@link rootFieldsFinished}): a refused non-null root field ends the
  * execution while its siblings still run, and their uses belong to the same row.
  */
@@ -28,9 +30,22 @@ export const hostKeyUsePlugin: ApolloServerPlugin<Context> = {
           await signing?.willSendResponse?.(ctx);
         } finally {
           // A failure above must not drop the uses the request holds: the row is written whatever the signing step did.
-          await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient);
+          await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient, answeredRoots(ctx));
         }
       },
     };
   },
 };
+
+/**
+ * #7866 (QVZ): the request's root fields the response ANSWERED, for the central recorder. A root is refused when the response
+ * holds an error whose path starts at its response key; anything else that started is answered, a null or empty answer too.
+ * A response that is not a single result (incremental delivery) has no errors to read, so nothing is recorded centrally.
+ */
+function answeredRoots(ctx: { contextValue: Context; response: { body: { kind: string; singleResult?: { errors?: ReadonlyArray<{ path?: ReadonlyArray<string | number> }> } } } }): AnsweredRoots | undefined {
+  const body = ctx.response?.body;
+  if (body?.kind !== 'single') return undefined; // never throws: this runs in the `finally` that writes the request's row
+  const refused = new Set<string>();
+  for (const e of body.singleResult?.errors ?? []) if (typeof e.path?.[0] === 'string') refused.add(e.path[0]);
+  return { key: appKeyCaller(ctx.contextValue), refused };
+}
