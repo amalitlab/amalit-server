@@ -10,3 +10,16 @@ export function closeOrganization<T extends object>(row: T | null): T | null {
 }
 
 export const isClosedOrganization = (row: object): boolean => (row as { [CLOSED]?: boolean })[CLOSED] === true;
+
+/**
+ * An organization closed to this caller lists nothing: every Organization field that reads its contents by id judges the caller by
+ * the contents' own visibility, not by the organization's, and relies on the parent having been gated. Wrap the resolver map of
+ * such fields (each a non-null list in the SDL) so closed is the default for each of them. `urn` and `hasGithubAppPrivateKey`
+ * read the row alone and are not wrapped; a resolver in a map given here must be a list field.
+ */
+export function closedByDefault<T extends Record<string, (org: never, ...rest: never[]) => unknown>>(fields: T): T {
+  return Object.fromEntries(Object.entries(fields).map(([name, fn]) => [
+    name,
+    (org: object, ...rest: unknown[]) => (isClosedOrganization(org) ? [] : (fn as (...a: unknown[]) => unknown)(org, ...rest)),
+  ])) as unknown as T;
+}
