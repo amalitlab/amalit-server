@@ -283,15 +283,18 @@ describe('#6049 concurrency', () => {
     }, { timeout: 30_000 });
     await holding;
     const saves = [b, a].map((target, i) => M.createEdge(null, { sourceRef: source.id, targetRef: target.id, name: `race-${i}` }, ctx()));
+    // Settled at once, so a failure of the wait below is not masked by a rejection nobody is awaiting yet.
+    const settled = Promise.allSettled(saves);
     try {
       await waitForLockWaiters(db, 2);
     } finally {
       release();
     }
     await holder;
+    await settled;
     const results = await Promise.all(saves);
     const values = await Promise.all(results.map((e) => R.Edge.sourceEdgeSetSeq(e, {}, ctx())));
-    expect([...values].sort()).toEqual([2, 3]);
+    expect([...values].sort((x, y) => x - y)).toEqual([2, 3]);
     expect(await mark(source)).toBe(3);
   });
 

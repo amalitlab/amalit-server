@@ -211,6 +211,7 @@ describe('item 3: two transactions that write the edges of two nodes in opposite
     }
     await holder;
     expect((await Promise.allSettled(writers)).map((s) => s.status)).toEqual(['fulfilled', 'fulfilled']);
+    // One seeded edge each (1), plus the two writers' one step each per node (2): 3 apiece.
     expect([await mark(source), await mark(other)]).toEqual([3, 3]);
   });
 });
@@ -257,8 +258,15 @@ describe('item 2: the marker stays monotonic per node id across a hard delete an
 });
 
 describe('#6996 item 7: the marker fold locks a memory total only for a memory whose count the transaction changes', () => {
-  it('a transaction whose node writes in one memory net to zero does not wait for that memory\'s total', async () => {
+  /**
+   * Holds `memoryId`'s total row in a third transaction, then commits a transaction that writes an edge in the sibling memory
+   * and either nets zero nodes in `memoryId` (create + hard delete) or adds one. The deferred folds run at COMMIT, so
+   * `lock_timeout` makes a wait for the held total fail fast, by name, instead of hanging.
+   */
+  async function commitWhileTotalHeld(netZero: boolean) {
+    // The seed gives `memoryId` a memory_node_totals row to hold (a memory with no row has nothing to lock).
     await node('seed', memoryId);
+    expect(await db.memoryNodeTotal.count({ where: { memoryId } })).toBe(1);
     const sibSource = await node('sib-source', siblingMemoryId);
     const sibTarget = await node('sib-target', siblingMemoryId);
     const held = gate();
@@ -271,20 +279,29 @@ describe('#6996 item 7: the marker fold locks a memory total only for a memory w
     await held.opened;
     try {
       await db.$transaction(async (tx) => {
-        // The deferred folds run at COMMIT: a wait for the held total fails fast, by name, instead of hanging.
         await tx.$executeRaw`SET LOCAL lock_timeout = '1s'`;
         // The edge first, so the marker fold's event is queued before the total's and it is the marker fold that judges the
         // memory: the total's own fold would skip a net-zero change and leave the marker fold nothing to take.
         await edge(tx, sibSource, sibTarget, siblingMemoryId);
         const id = generateId();
-        await tx.node.create({ data: { id, memoryId, loc: 'net-zero', name: 'net-zero' } as never });
-        await tx.node.delete({ where: { id } });
+        await tx.node.create({ data: { id, memoryId, loc: 'item-7', name: 'item-7' } as never });
+        if (netZero) await tx.node.delete({ where: { id } });
       }, { timeout: 30_000 });
     } finally {
       release.open();
       await holder;
     }
+    return sibSource;
+  }
+
+  it('a transaction whose node writes in one memory net to zero does not wait for that memory\'s total', async () => {
+    const sibSource = await commitWhileTotalHeld(true);
     expect(await mark(sibSource)).toBe(1);
+  });
+
+  // The positive control: the same setup with a count that changes does wait, so the test above cannot pass for want of a lock.
+  it('control: a transaction that changes that memory\'s count does wait for it', async () => {
+    await expect(commitWhileTotalHeld(false)).rejects.toThrow(/lock timeout/);
   });
 });
 
@@ -402,7 +419,8 @@ describe('item 5: the re-read after the marker is the loaders\' query, batched',
     const input = (loc: string) => ({ memoryRef: memoryId, loc, name: loc, edges: ['z', 'm', 'a'].map((name) => ({ targetRef: a, name })) });
     const withSeq = await run(CREATE('edgeSetSeq'), { input: input('made-1') });
     const without = await run(CREATE(''), { input: input('made-2') });
-    // #6996 item 6: both against the list itself, so two creates that agree on a wrong order fail.
+    // #6996 item 6: both against the list itself, so two creates that agree on a wrong order fail. The order is the display order
+    // (edge loc, then id), so it is alphabetical here, where the edges' locs follow their names.
     const names = ['a', 'm', 'z'].map((name) => ({ name }));
     expect(withSeq.createNode.outgoingEdges).toEqual(names);
     expect(without.createNode.outgoingEdges).toEqual(names);
