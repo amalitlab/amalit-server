@@ -447,8 +447,10 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
       forceFlush: vi.fn(async () => undefined),
       shutdown: vi.fn(async () => undefined),
     };
-    const t = createTelemetry({ ratio: 1, exporter: inner }); // processor omitted: the batch default
+    // processor omitted: the batch default. A test reader, so no default OTLP metric pipeline is built (Judy, BLIND F1 at 4d63e4b4).
+    const t = createTelemetry({ ratio: 1, exporter: inner, metricReader: new TestReader() });
     track(t.provider);
+    track(t.metrics);
     setSpanSink(t.sink);
     writeRequestLines(newWorkScope('graphql'), done, null);
     expect(exports).toHaveLength(0); // buffered, not exported on span end
@@ -458,6 +460,18 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toMatchObject([{ code: 'ECONNREFUSED', failedExports: 1 }]);
     expect(lines.join('')).not.toContain('mk7857');
     await t.provider.shutdown();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown reaches the wrapped exporter even when reporting the held-back failures throws (Judy, BLIND F6 at 4d63e4b4)', async () => {
+    capture();
+    let clockThrows = false;
+    const inner = { export: (_s: unknown, cb: (r: { code: number; error?: unknown }) => void) => cb({ code: 1, error: new Error('x') }), shutdown: vi.fn(async () => undefined) } as unknown as SpanExporter;
+    const exporter = new FailureReportingExporter(inner, () => { if (clockThrows) throw new Error('clock'); return 0; });
+    exporter.export(spansOf(), () => undefined); // warned
+    exporter.export(spansOf(), () => undefined); // held back: one failure pending
+    clockThrows = true;
+    await expect(exporter.shutdown()).resolves.toBeUndefined();
     expect(inner.shutdown).toHaveBeenCalledTimes(1);
   });
 

@@ -68,9 +68,16 @@ export class ExportFailureWarning {
     this.warn();
   }
 
-  /** At shutdown: the failures the interval held back, reported whatever the clock says; nothing when none are pending. */
+  /**
+   * At shutdown: the failures the interval held back, reported whatever the clock says; nothing when none are pending.
+   * Never throws (a throwing clock loses the warning only), so the caller's shutdown of the inner exporter always runs.
+   */
   reportPending(): void {
-    if (this.failures > 0) this.warn();
+    try {
+      if (this.failures > 0) this.warn();
+    } catch {
+      // The warning is lost; shutdown goes on.
+    }
   }
 
   /**
