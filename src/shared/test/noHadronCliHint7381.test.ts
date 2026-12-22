@@ -2,7 +2,8 @@
  * #7381, #7439: amalit-cli v2 renamed the binary `hadron` to `amalit`, so a hint that tells a person or an agent to run
  * the old binary with a command names one that is not installed on a fresh host. This holds the rewrite: no tracked file
  * of the repository may quote the old binary followed by a CLI command. The scan reads the whole repository, every kind of
- * file except the binary and generated ones named in BINARY and SKIP, so a new kind of text file is read from the start.
+ * file except the binary ones (`trackedTextFiles`, shared with the host-scripts guard, #7844) and the generated ones in
+ * SKIP, so a new kind of text file is read from the start.
  *
  * What does not match, by construction: `[hadron chat]` (the chat line prefix, cor:agt:080:26), the `hadron_*` MCP tool
  * names (cor:api:020:01), `hrn:` and `hadronmemory.com` (cor:urn:010:01), `x-hadron-memory-keys` and a slash command such
@@ -24,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { trackedTextFiles } from './trackedTextFiles.js';
 
 const ROOT = join(import.meta.dirname, '..', '..', '..');
 const TABLE_FILE = join(import.meta.dirname, 'fixtures', 'amalitCliCommands.json');
@@ -39,7 +41,6 @@ const OLD = 'had' + 'ron';
 const FLAG = '-[\\w-]+';
 const CLI_HINT = new RegExp(`(?<![/\\w\\[.-])${OLD}(?:\\s+${FLAG}(?:=\\S+| (?!${FLAG}(?:[\\s=]|$))\\S+)?)*\\s+(?:${VERBS})(?![\\w-])`);
 const CLI_HINT_ALL = new RegExp(CLI_HINT.source, 'g');
-const BINARY = /\.(png|jpe?g|gif|ico|webp|pdf|woff2?|ttf|zip|t?gz|db)$/i;
 const SKIP = (path: string) => path.startsWith('src/generated/') || path === 'pnpm-lock.yaml';
 
 /** `text` is what the old binary's name is followed by on the line (up to and including the command), so this file never quotes it. */
@@ -66,8 +67,7 @@ const KEEPS: Keep[] = [
 ];
 
 function tracked(): string[] {
-  const out = execFileSync('git', ['ls-files', '-z'], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024 }).toString('utf8');
-  return out.split('\0').filter((p) => p && !BINARY.test(p) && !SKIP(p));
+  return trackedTextFiles(ROOT).filter((p) => !SKIP(p));
 }
 
 /** Every line that quotes the old binary with a command: `file\tmatched text` -> the lines that carry it. */
