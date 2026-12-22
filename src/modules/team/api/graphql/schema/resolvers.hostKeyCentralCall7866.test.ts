@@ -16,8 +16,8 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { hostOfKeyForRecord, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
-import { requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { hostOfKeyForRecord, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
+import { markHostKeyUsesHeld, requestHostKeyUseStorage, withRootFieldOrdinals } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { answeredRoots } from '../hostKeyUsePlugin.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
@@ -287,5 +287,47 @@ describe('#7866 answeredRoots reads the response and never throws', () => {
     const boom = { get appKeyId(): string { throw new Error('boom'); } };
     expect(answeredRoots({ contextValue: boom, response: { body: { kind: 'single', singleResult: { errors: [] } } } } as never)).toBeUndefined();
     spy.mockRestore();
+  });
+});
+
+describe('#7956 an answered MUTATION root no door records is recorded as `call` too', () => {
+  // No mutation a host key can have answered lacks a door (probed: createAgentTask, recordAgentTaskProgress, setAgentTaskPriority and
+  // acknowledgeDeliveryBatches refuse it; the rest record their own use), so these run the real root wrapper and the real settle over a
+  // stub Mutation type, in a request store, exactly as the plugin does. Kills: a central pass that reads only Query roots, or one that
+  // covers a mutation root by its position instead of by a use held under it.
+  const key = () => ({ appKeyId: hostKeyId, appId: w.appId });
+  const info = (field: string) => [{}, {}, {}, { path: { key: field } }] as const;
+  const wrapped = () => withRootFieldOrdinals({
+    Mutation: {
+      bare: async () => ({ ok: true }),
+      covered: async () => { await recordHostKeyUseApart(db, key(), 'wake_ack', { count: 1 }); return { ok: true }; },
+    },
+  }) as { Mutation: Record<'bare' | 'covered', (...a: readonly unknown[]) => Promise<unknown>> };
+  const request = async (fields: Array<'bare' | 'covered'>, refused: string[] = []) => {
+    const m = wrapped().Mutation;
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, async () => {
+      markHostKeyUsesHeld();
+      for (const f of fields) await m[f](...info(f)); // a mutation's root fields run in series
+      await settleRequestHostKeyUses(db, { key: key(), refused: new Set(refused) });
+    });
+  };
+  it('a lone answered mutation root with no door leaves one `call` row', async () => {
+    await request(['bare']);
+    expect((await rows()).map(shape)).toEqual([['call', ['call'], null, null]]);
+  });
+  it('beside a covered mutation root: one row, actions in root order, the count only the door\'s', async () => {
+    await request(['covered', 'bare']);
+    expect((await rows()).map(shape)).toEqual([['wake_ack', ['wake_ack', 'call'], 1, null]]);
+    await rebase();
+    await request(['bare', 'covered']);
+    expect((await rows()).map(shape)).toEqual([['call', ['call', 'wake_ack'], 1, null]]);
+  });
+  it('a covered mutation root alone gets no `call`', async () => {
+    await request(['covered']);
+    expect((await rows()).map(shape)).toEqual([['wake_ack', ['wake_ack'], 1, null]]);
+  });
+  it('a REFUSED mutation root with no door leaves nothing (a refusal is not recorded centrally)', async () => {
+    await request(['bare'], ['bare']);
+    expect(await rows()).toEqual([]);
   });
 });
