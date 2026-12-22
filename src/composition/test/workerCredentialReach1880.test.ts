@@ -27,7 +27,7 @@ const saved = { [SWITCH]: process.env[SWITCH], MCP_SERVING_MODE: process.env.MCP
 type Mem = { id: string; urn: string; nodeId: string; loc: string };
 let server: Server, baseUrl: string;
 let holder: string, key: string, cred: string;
-let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem;
+let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem, annMemory: Mem, benMemory: Mem;
 let awayChat: string, strangerChat: string;
 let s: string;
 
@@ -97,7 +97,14 @@ beforeEach(async () => {
   key = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
   const { recordCredentialSwitchOn } = await import('../../modules/platform/lib/workerSessionCredential.js');
   await recordCredentialSwitchOn(db);
-  const workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name: 'Ann', slug: 'ann', role: 'engineer' } })).id;
+  // Two workers of the App, each with its own working memory; Leo holds both.
+  annMemory = await memory('ann-wm', { organizationId: homeOrg, class: 'app', appId });
+  benMemory = await memory('ben-wm', { organizationId: homeOrg, class: 'app', appId });
+  const worker = (name: string, memoryId: string) => db.worker.create({
+    data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: agent.id, name, slug: name.toLowerCase(), role: 'engineer', memoryId, heldByUserId: holder },
+  });
+  const workerId = (await worker('Ann', annMemory.id)).id;
+  await worker('Ben', benMemory.id);
   const session = await M.startSession({}, { input: { id: generateId(), workerRef: workerId, appRef: appId } }, { db, userId: holder, roles: ['READER'] } as Context);
   cred = S.credential(session) as string;
 });
@@ -174,6 +181,13 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
         expect(await probe(cred, home)).toEqual(ALL);
       });
 
+      it("writes its own worker's working memory, and only reads another worker's (arm 4)", async () => {
+        const own = await probe(cred, annMemory);
+        const other = await probe(cred, benMemory);
+        expect({ read: own.read, wrote: own.wrote }).toEqual({ read: true, wrote: true });
+        expect({ read: other.read, wrote: other.wrote }).toEqual({ read: true, wrote: false });
+      });
+
       it('reads PUBLIC knowledge, and never writes it', async () => {
         const got = await probe(cred, publicAway);
         // Listing PUBLIC knowledge is not a reach line; only reading and searching are, and writing is refused.
@@ -185,6 +199,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
   it("leaves its holder's own token unchanged", async () => {
     for (const probe of [viaGraphql, viaMcp]) {
       for (const m of [personal, privateMem, away, home]) expect(await probe(key, m), m.urn).toEqual(ALL);
+      expect((await probe(key, benMemory)).wrote, 'another worker memory').toBe(true);
       expect((await probe(key, publicAway)).read).toBe(true);
     }
   });
