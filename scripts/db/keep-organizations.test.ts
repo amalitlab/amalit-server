@@ -31,7 +31,7 @@ import {
   type Safety,
 } from './keep-organizations/apply.js';
 import { inputDigest, type KeepInput, readCatalog } from './keep-organizations/engine.js';
-import { mentionClass } from './keep-organizations/mentions.js';
+import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
 import { scannable } from './keep-organizations/rename.js';
 import { RULES } from './keep-organizations/rules.js';
 
@@ -855,6 +855,41 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     await expect(plan(url, SHARED, SAFE)).rejects.toThrow(
       'include_source_coverage: 1 row(s) fingerprint a source whose text the rename changes',
     );
+  });
+
+  it('rebuilds the mention keys of a chat message whose data is rewritten (security delta F6)', async () => {
+    // Seeded with triggers off, so the keys are written here as the insert trigger would have written them.
+    await seed(`${TOP};
+      INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client');
+      UPDATE nodes SET node_type = 'chat-message', message_channel_id = 'c1', seq = 1,
+        data = '{"mentions": ["gone.test:agent"]}' WHERE id = 'n-k-client';
+      INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+        SELECT 'c1', k, 1, 'n-k-client' FROM nodes, hadron_chat_message_mention_keys_of(data) k WHERE id = 'n-k-client'`);
+    expect(await column(`SELECT key AS v FROM chat_message_mention_keys`)).toEqual(['t:gone.test:agent']);
+    await cutDown(SHARED);
+    // chat_message_mention_keys_update runs on the rewrite: the keys are those of the new data, not of the old.
+    expect(await column(`SELECT key AS v FROM chat_message_mention_keys ORDER BY 1`)).toEqual(['t:client.test:agent']);
+  });
+  it('fails apply on a mention key the trigger does not rebuild, and changes nothing (security delta F6)', async () => {
+    // A key the message's data does not hold: out of step before the cut.
+    await seed(`${TOP};
+      INSERT INTO channels (id, memory_id, loc, name, chat_root_node_id) VALUES ('c1', 'k-client', 'c1', 'C', 'n-k-client');
+      UPDATE nodes SET node_type = 'chat-message', message_channel_id = 'c1', seq = 1,
+        data = '{"mentions": ["gone.test:agent"]}' WHERE id = 'n-k-client';
+      INSERT INTO chat_message_mention_keys (channel_id, key, seq, node_id)
+        VALUES ('c1', 't:gone.test:agent', 1, 'n-k-client'), ('c1', 't:gone.test:top', 1, 'n-k-client')`);
+    const p = await plan(url, SHARED, SAFE);
+    await markCopy(url, SAFE);
+    // The trigger rebuilds all of a message's keys from its data, so the stale one goes, and the count misses the plan.
+    await expect(apply(url, SHARED, p.hash, SAFE)).rejects.toThrow('chat_message_mention_keys has 1 rows, the plan says 2');
+    expect(await column(`SELECT key AS v FROM chat_message_mention_keys ORDER BY 1`)).toEqual([
+      't:gone.test:agent',
+      't:gone.test:top',
+    ]);
+  });
+  it('names, for every derived column, a trigger the rename runs', () => {
+    for (const [column, trigger] of Object.entries(DERIVED_COLUMNS))
+      expect([column, REWRITE_TRIGGERS[trigger]]).toEqual([column, 'run']);
   });
 
   it('reads a mention inside a JSON string after an escape, and a key, and rewrites them decoded (security F1)', async () => {

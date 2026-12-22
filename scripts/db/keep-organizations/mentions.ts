@@ -58,11 +58,22 @@ export const ENCRYPTED_NODE_TABLES: readonly string[] = ['nodes', 'node_revision
 export const ENCRYPTED_NODE_COLUMNS: readonly string[] = ['abstract', 'content', 'data'];
 
 /** The class of a column for the rename: what a mention in it does. `key` is any primary or foreign key column. */
-export type MentionClass = 'rewrite' | 'signed' | 'secret' | 'key';
+export type MentionClass = 'rewrite' | 'signed' | 'secret' | 'key' | 'derived';
+
+/**
+ * Columns the database rebuilds from a rewritten column, by a trigger `REWRITE_TRIGGERS` runs (column -> trigger). The
+ * rename neither rewrites nor refuses them. A row out of step with its source changes the count when the trigger
+ * rebuilds it, and one the trigger leaves still names the old URN: either fails the check after `apply`, which then
+ * changes nothing (security delta F6).
+ */
+export const DERIVED_COLUMNS: Readonly<Record<string, string>> = {
+  'chat_message_mention_keys.key': 'nodes.chat_message_mention_keys_update',
+};
 
 export function mentionClass(table: string, column: string, isKey: boolean): MentionClass {
   const name = `${table}.${column}`;
   if (IDENTITY_COLUMNS.includes(name)) return 'rewrite';
+  if (DERIVED_COLUMNS[name]) return 'derived';
   if (SIGNED_TABLES.includes(table) || SIGNED_COLUMN.test(column)) return 'signed';
   if (SECRET_COLUMNS.includes(name) || SECRET_COLUMN.test(column)) return 'secret';
   if (isKey) return 'key';

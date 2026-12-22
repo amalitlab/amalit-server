@@ -23,11 +23,12 @@ import { RAW_CHAT_TURN_LOC_PATTERN } from '../../../src/modules/core/services/em
 import { sha256Hex } from '../../../src/modules/platform/lib/bootCompile/provenance.js';
 import { type Catalog, KeepRefusal, keepWhere, quoteIdent } from './engine.js';
 import {
+  DERIVED_COLUMNS,
   ENCRYPTED_NODE_COLUMNS,
   ENCRYPTED_NODE_TABLES,
   IDENTITY_COLUMNS,
-  mentionClass,
   type MentionClass,
+  mentionClass,
   REWRITE_TRIGGERS,
   SECRET_COLUMNS,
   SIGNED_TABLES,
@@ -270,6 +271,12 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
     const n = Number((await c.query(`SELECT count(*) AS n ${rowsWithMention(x, kept)}`, [source])).rows[0].n);
     if (!n) continue;
     const name = `${x.table}.${x.column}`;
+    // Rebuilt by its trigger from the rewritten source row (mentions.ts, DERIVED_COLUMNS); the check reads it after.
+    if (x.klass === 'derived') {
+      if (REWRITE_TRIGGERS[DERIVED_COLUMNS[name]] !== 'run')
+        refused.push(`${name}: rebuilt by ${DERIVED_COLUMNS[name]}, which the rename does not run (mentions.ts)`);
+      continue;
+    }
     if (x.klass !== 'rewrite') {
       refused.push(
         `${name} (${x.klass === 'key' ? 'a key' : x.klass === 'signed' ? 'signed or approved by a person' : 'secret or opaque'}): ${n} row(s)`,
