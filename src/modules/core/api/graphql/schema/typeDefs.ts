@@ -1277,6 +1277,17 @@ export const coreTypeDefs = `#graphql
     urn: String
   }
 
+  "hadron-internal#139 (hrn:node:hadronmemory.com:specs:cor:acl:070:01) — public identity of a Ticker's owner or a subscription's creator. Same as ActorRef, except that a person's name is null unless the reader is that person, a platform admin or someone who shares an organization with them; the id, handle and urn are always returned."
+  type TickerActorRef {
+    id: ID!
+    "A person's name, or null when the reader may not see it: the handle is not put in its place. When the reader may see it but it is unset, the handle is returned. A Worker's name is never withheld."
+    name: String
+    "The person's handle. Null for a Worker, and for a person with no handle."
+    handle: String
+    "The canonical hrn:worker: URN, or hrn:user:<handle> for a person. Null when it cannot be composed, and for a person with no handle."
+    urn: String
+  }
+
   "#1606 — a comment thread's state (hrn:node:hadronmemory.com:specs:cor:dmo:110:05). Top-level comments only."
   enum CommentThreadState {
     OPEN

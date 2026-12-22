@@ -13965,7 +13965,7 @@ const restTypeDefs = `#graphql
     "#6311: with eventReasons, only a task whose current assignee holds this role wakes (case-insensitive); null = any task."
     eventAssigneeRole: String
     enabled: Boolean!
-    owner: ActorRef
+    owner: TickerActorRef
     "The next moment this ticker ticks, quiet hours skipped; null when disabled."
     nextTickAt: DateTime
     "The moment of the current tick; null when none has fired or it cannot tick."
@@ -13988,7 +13988,7 @@ const restTypeDefs = `#graphql
     ticker: Ticker!
     worker: Worker!
     "Who subscribed the worker."
-    createdBy: ActorRef
+    createdBy: TickerActorRef
     "True when made through the may-subscribe-workers grant."
     viaGrant: Boolean!
     createdAt: DateTime!
