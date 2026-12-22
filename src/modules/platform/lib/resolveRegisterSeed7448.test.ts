@@ -7,6 +7,7 @@
  * crosses the bar belongs on that list.
  */
 import { describe, it, expect, beforeEach } from 'vitest';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -28,27 +29,21 @@ async function castWorkers(n: number): Promise<string[]> {
 }
 
 /**
- * #7837: cleanDb deletes the workers of the test before, and `workers_grant_holder_gone` plans two statements for each deleted row.
- * After the 5,000-worker case that is most of the delete, which passed the hook's 10 s limit on CI. No test here has a grant, so the
- * trigger has nothing to end: delete them with it off. The transaction turns it on again, also when it fails.
- *
- * #7942: the delete of the workers reaches their sessions through a cascade that `served_prompts_session_owner_fkey` refuses while a
- * served prompt still names one: the guard on `served_prompts` lets a row go only with its owner, and a delete that cascades from the
- * workers is not that. `cleanDb` deletes the sessions themselves (their served prompts go with them), but only after this delete, and
- * the files of a shard share one database per fork: a file that leaves a served prompt (servedRevisionPrune2047 does) made every
- * test here fail. The sessions go first, in the same transaction, as `cleanDb` deletes them.
+ * #7837: `workers_grant_holder_gone` plans two statements for each deleted worker and no test here has a grant, so the workers go
+ * with the trigger off (the transaction turns it on again, also when it fails). #7942: the sessions go first, as `cleanDb` deletes
+ * them, because a served prompt another file of the shard left refuses the cascade from the workers (`served_prompts_session_owner_fkey`).
  */
-async function deleteWorkers(): Promise<void> {
+async function deleteSessionsAndWorkers(): Promise<void> {
   await db.$transaction([
-    db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
     db.$executeRaw`DELETE FROM sessions`,
+    db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
     db.$executeRaw`DELETE FROM workers`,
     db.$executeRaw`ALTER TABLE workers ENABLE TRIGGER workers_grant_holder_gone`,
   ]);
 }
 
 beforeEach(async () => {
-  await deleteWorkers();
+  await deleteSessionsAndWorkers();
   await cleanDb(db);
   const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'seed', urn: `seed-${t}` } });
@@ -133,23 +128,24 @@ describe('#7448 seeding the positions of every worker', () => {
     await db.$transaction(tx => initializeNewRegisterHeads(tx, everyone(channelId)), { timeout: 60_000 });
     expect(await db.channelReadState.count({ where: { channelId } })).toBe(0);
   }, 120_000);
-});
 
-describe('#7942 the cleanup of this file meets what an earlier file of the shard left behind', () => {
   it('a served prompt of a worker session, left by another file, does not refuse the delete of the workers', async () => {
-    // servedRevisionPrune2047 leaves such a row after its last test; the files of a shard share one database per fork.
+    // The files of a shard share one database per fork, so a served prompt another file left stands when this file's
+    // beforeEach runs (no leaver was reproduced, #7959): this test builds that state by hand and runs the hook's own delete.
+    // `cleanDb` runs after that delete, so without the sessions going first the delete is the one refused.
     const [workerId] = await castWorkers(1);
     const sessionId = generateId();
-    await db.session.create({ data: { id: sessionId, appId, agentId, workerId, type: 'DEVELOPER' } as never });
+    await db.session.create({ data: { id: sessionId, appId, agentId, workerId, type: 'DEVELOPER' } satisfies Prisma.SessionUncheckedCreateInput });
     const node = await db.node.create({ data: { id: generateId(), memoryId, loc: 'seed:prompt', name: 'p', content: 'c' } });
     await db.servedPrompt.create({
       data: {
         id: generateId(), kind: 'BIND', sessionId, workerId, appId, agentId, compiledNodeId: node.id, servedRevSeq: 1,
         pointerLevel: 'AGENT', provenanceRevSeq: 1, compiledContentHash: 'h',
-      } as never,
+      } satisfies Prisma.ServedPromptUncheckedCreateInput,
     });
-    await deleteWorkers();
+    await deleteSessionsAndWorkers();
     expect(await db.worker.count()).toBe(0);
+    expect(await db.session.count()).toBe(0);
     expect(await db.servedPrompt.count()).toBe(0);
   });
 });
