@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -25,6 +25,16 @@ beforeEach(async () => {
   ownerId = (await db.user.create({ data: { id: generateId(), name: 'Owner', handle: 'syntheticowner' } })).id;
   appId = (await db.app.create({ data: { id: generateId(), ownerUserId: ownerId, name: 'Synthetic', urn: 'syntheticowner:app' } })).id;
 });
+
+/** The stop fence's modes on this backend: its key is `hashtext('stop-signals:'+appId)`, one 32-bit hash widened to the lock's bigint. */
+async function heldStopFence(tx: { $queryRaw: typeof db.$queryRaw }, appId: string): Promise<string[]> {
+  const rows = await tx.$queryRaw<Array<{ mode: string }>>`
+    SELECT mode FROM pg_locks
+    WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted
+      AND classid::text::bigint = ((hashtext(${'stop-signals:' + appId})::bigint >> 32) & 4294967295)
+      AND objid::text::bigint = (hashtext(${'stop-signals:' + appId})::bigint & 4294967295)`;
+  return rows.map((r) => r.mode);
+}
 
 /** The advisory locks this backend holds on `key`, as lock modes (the key is hashed as the App locks are). */
 async function held(tx: { $queryRaw: typeof db.$queryRaw }, key: string): Promise<string[]> {
@@ -62,31 +72,43 @@ describe('inTaskWriteTx in platform', () => {
     const app = (await loadApp(c, appId))!;
     const actor = (await resolveTaskActor(c, app))!;
     const seen = await inTaskWriteTx(c, app, actor, () => new Error('refused') as never, async (tx) => ({
+      fence: await heldStopFence(tx, appId),
       graph: await held(tx, 'task-blockers:' + appId),
       budget: await held(tx, 'wakebudget:' + appId),
     }), { wakeBudgetLock: true });
-    expect(seen).toEqual({ graph: ['ShareLock'], budget: ['ExclusiveLock'] });
+    expect(seen).toEqual({ fence: ['ShareLock'], graph: ['ShareLock'], budget: ['ExclusiveLock'] });
     const without = await inTaskWriteTx(c, app, actor, () => new Error('refused') as never, async (tx) => held(tx, 'wakebudget:' + appId));
     expect(without).toEqual([]);
   });
 
-  it('takes the locks in the order the write always took them', () => {
-    const body = readFileSync(join(import.meta.dirname, '../api/graphql/schema/taskWriteTx.ts'), 'utf8');
-    const at = (s: string) => {
-      const i = body.indexOf(s);
-      expect(i, s).toBeGreaterThan(-1);
-      return i;
+  it('takes the locks in the order the write always took them, observed as the calls happen', async () => {
+    const calls: string[] = [];
+    const appLocks = await import('../lib/agentTasks/appLocks.js');
+    const reportsTo = await import('../lib/workerReportsTo.js');
+    const writeNeeds = await import('../lib/workerWriteNeeds.js');
+    const workerLock = await import('../lib/agentTasks/workerLock.js');
+    /** Each lock still runs as it did; the spy only writes down that it was called. */
+    const record = <M extends object>(mod: M, name: keyof M & string, label: string) => {
+      const original = mod[name] as unknown as (...a: unknown[]) => unknown;
+      (vi.spyOn(mod as Record<string, never>, name as never) as unknown as { mockImplementation(f: (...a: unknown[]) => unknown): void })
+        .mockImplementation((...args: unknown[]) => { calls.push(label); return original(...args); });
     };
-    const order = [
-      'await lockStopFence(tx, app.id',
-      'await lockTaskGraph(tx, app.id',
-      'await lockAppReportsTo(tx, app.id',
-      'await lockWorkersForAssignment(tx, workers)',
-      'FROM app_members WHERE app_id',
-      'await lockWakeBudget(tx, app.id)',
-      'FROM workers WHERE id = ${workerId}',
-    ].map(at);
-    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    try {
+      record(writeNeeds, 'lockStopFence', 'stop fence');
+      record(appLocks, 'lockTaskGraph', 'task graph');
+      record(reportsTo, 'lockAppReportsTo', 'reportsTo');
+      record(workerLock, 'lockWorkersForAssignment', 'worker locks');
+      record(appLocks, 'lockWakeBudget', 'wake budget');
+      const c = ctx();
+      const app = (await loadApp(c, appId))!;
+      const actor = (await resolveTaskActor(c, app))!;
+      await inTaskWriteTx(c, app, actor, () => new Error('refused') as never, async () => {
+        calls.push('write');
+      }, { wakeBudgetLock: true, lockWorkerIds: [generateId()] });
+      expect(calls).toEqual(['stop fence', 'task graph', 'reportsTo', 'worker locks', 'wake budget', 'write']);
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 
   it('reaches the stop fence through platform\'s own slot, never through proj', () => {
