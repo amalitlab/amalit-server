@@ -296,12 +296,12 @@ describe('the grant (Holger\'s ruling A, Rook #10734)', () => {
     for (const k of [orca1, plainKey]) {
       const principal = { appId: app.id, appKeyId: k.id } as AuthContext;
       expect(await validateSessionBinding(db, principal, s.id)).toBeNull();
-      expect(ownsSession(principal, { userId: holder.id, appId: app.id, launchOperationId: s.launchOperationId })).toBe(false);
+      expect(ownsSession(principal, { id: s.id, userId: holder.id, appId: app.id, launchOperationId: s.launchOperationId })).toBe(false);
     }
     // The holder binds it as usual.
     expect(await validateSessionBinding(db, { userId: holder.id } as AuthContext, s.id)).not.toBeNull();
     // A key still owns an ordinary person-less session of its App (unchanged).
-    expect(ownsSession({ appId: app.id }, { userId: null, appId: app.id, launchOperationId: null })).toBe(true);
+    expect(ownsSession({ appId: app.id }, { id: 'any', userId: null, appId: app.id, launchOperationId: null })).toBe(true);
   });
 });
 

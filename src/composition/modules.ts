@@ -11,7 +11,12 @@ import { specsModule } from '../modules/specs/module.js';
 /** Each manifest under its module's name, with its exact types. */
 export const moduleManifests = { auth: authModule, core: coreModule, specs: specsModule } as const;
 
-/** The same manifests as a list, lowest module first. */
+/**
+ * The same manifests as a list, lowest module first. The ORDER is the meaning of "below" for the module endpoints: a module's
+ * endpoint serves the types of the modules before it in this list (`moduleEndpoints`, `typesFromBelow`), and nothing checks
+ * that a module's lower modules (`ALLOWED` in scripts/modules/report-boundaries.mjs) come first. A module added here goes after
+ * every module it may import, and before every module that may import it.
+ */
 export const modules: readonly ModuleManifest[] = Object.values(moduleManifests);
 
 /**
