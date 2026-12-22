@@ -20,7 +20,7 @@ import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
 import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
 import { NODE_URN_PREFIX } from '../../../shared/lib/urnScheme.js';
-import { throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
+import { throwOnInvalidEntryCondition } from '../lib/edge-conditions/throwOnInvalidEntryCondition.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
