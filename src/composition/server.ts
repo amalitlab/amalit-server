@@ -86,8 +86,10 @@ import './hooks.js';
 import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
 import { mountOAuthRoutes } from '../modules/auth/auth/oauth.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { staleSessionHeaderPlugin } from '../modules/platform/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/billing/api/graphql/billingOnlyPlugin.js';
+import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
@@ -97,7 +99,8 @@ import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/pe
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
-import { moduleManifests, modules } from './modules.js';
+import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
+import { recordInstalledModules } from '../modules/auth/lib/installedModules.js';
 import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
 import {
   formatGraphQLError,
@@ -305,6 +308,10 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // the non-writing trust-proxy validation above and BEFORE assertRateReadiness, which seeds missing rate metadata.
   // The check only reads. Restores go through scripts/ops/restore-with-rebase, whose output passes.
   await assertEventKeysLocal(db);
+
+  // #6899 (decision D-2026-12-05-005): refuse when the database records a module this server lacks, before the first write
+  // of the start and before any route or job; otherwise record the modules that are new to this database.
+  await recordInstalledModules(db, INSTALLED_MODULE_NAMES);
 
   // Preserve trust-proxy boot validation before the first DB-writing readiness check (rate metadata seeding).
   // Both prerequisites still complete before this app can listen.
@@ -1341,7 +1348,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       typeDefs,
       // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
       resolvers: withRootFieldOrdinals(deploymentResolvers),
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,

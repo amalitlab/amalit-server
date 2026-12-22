@@ -307,6 +307,8 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.urnAlias.deleteMany();
   // #3775 A — the stall evaluator's single bookkeeping row is FK-free, so nothing cascades it away.
   await db.stallEvaluatorState.deleteMany();
+  // #6899 — the record of installed modules is FK-free; a name a test planted would make every later server refuse to start.
+  await db.installedModule.deleteMany();
   // #4003 — the secrets root's key-check value is FK-free (one row), so nothing cascades it away.
   await db.secretRootCheck.deleteMany();
   // #1667 — the public-link audit is FK-free (it outlives the asset), so nothing cascades it away.
@@ -372,7 +374,7 @@ export async function cleanDb(db: PrismaClient): Promise<void> {
   await db.worker.deleteMany();
   await db.node.deleteMany();
   // #6483: an edge marker has no foreign key to its node and outlives it, so the node deletes leave it.
-  await db.$executeRawUnsafe(truncateRowsSql(['node_edge_marks']));
+  await db.$executeRawUnsafe(truncateRowsSql(['node_edge_marks', 'worker_session_credential_switch_on']));
   await db.agentMemoryItem.deleteMany();
   await db.appLogEntry.deleteMany();
   await db.appKey.deleteMany();

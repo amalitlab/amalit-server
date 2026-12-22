@@ -152,7 +152,7 @@ export const grantFieldResolvers = {
     revokedByUserId: (g: { revokedBy?: string | null }) => (isManagerAudience(g) ? g.revokedBy ?? null : null),
     holderDepartedAt: (g: { holderDepartedAt?: Date | null }) => (isManagerAudience(g) ? g.holderDepartedAt ?? null : null),
     /**
-     * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA and QHL answer A): the grant's recorded uses and their notes, newest
+     * #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): the grant's recorded uses and their notes, newest
      * first, for the grant's holder and whoever manages the App and may read its content (cor:acl:140:05; a note is content, #1734,
      * cor:dmo:050:12): the parent's reader mark, set by the reads that are theirs, never judged again here. Any other parent (the plain
      * record handed to an issuer or requester who does not manage the App, or a platform admin's read of a person's App) lists nothing,
@@ -172,7 +172,7 @@ export const grantFieldResolvers = {
     },
   },
   GrantUse: {
-    /** #6518 (QHL answer A): who blanked the note is the manager's alone, as `Grant.revokedByUserId` is; every other reader reads null. */
+    /** #6518 (cor:acl:140:03): who blanked the note is the manager's alone, as `Grant.revokedByUserId` is; every other reader reads null. */
     detailBlankedByUserId: (u: GrantUseView) => (isManagerAudience(u) ? u.detailBlankedByUserId : null),
   },
   GrantSignature: {

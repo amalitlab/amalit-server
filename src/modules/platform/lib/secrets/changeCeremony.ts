@@ -17,6 +17,7 @@ import { unwrapAppKey, stagedValueAad } from './appKeys.js';
 import { changeSnapshotFor, type ChangeRequest } from './changeRequests.js';
 import { signingSurfacePolicy } from '../../../auth/lib/signing/surface.js';
 import { emitEntityUrnV2 } from '../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
 
 export class SecretCeremonyRefused extends Error { constructor() { super('Secret ceremony refused.'); } }
@@ -116,7 +117,10 @@ export async function proveSecretChange(db: PrismaClient, a: SecretAssertion) {
   const appUrn = emitEntityUrnV2('app', app.urn);
   // The pinned urn-lib version has only the former org/user secret arity; the App owner marker is
   // hrn:node:hadronmemory.com:specs:cor:urn:010:01.
-  const secretUrn = appUrn.replace(/^hrn:app:([^:]+):(.+)$/, 'hrn:secret:$1:app:$2') + ':' + current.secret_name;
+  // The prefix is cut by length, never put into a pattern.
+  const appPrefix = urnPrefix('app');
+  const appOwner = appUrn.startsWith(appPrefix) ? appUrn.slice(appPrefix.length).match(/^([^:]+):(.+)$/) : null;
+  const secretUrn = (appOwner ? `${urnPrefix('secret')}${appOwner[1]}:app:${appOwner[2]}` : appUrn) + ':' + current.secret_name;
   // #4626 item 17: a STORE that stages neither a value nor a metadata change is a protection-flag-only change. Its text
   // names the flag alone and its summary carries no metadata, so the page never claims a metadata change. The live row is
   // read under the secret lock `authorized` already took, so the comparison cannot race a concurrent edit. #5299 item 2: it is

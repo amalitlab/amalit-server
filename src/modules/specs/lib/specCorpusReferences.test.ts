@@ -1483,10 +1483,54 @@ describe('#1618 wikilinks in read-side corpus references', () => {
     expect(rows.map(r => [r.kind, r.text])).toEqual([['WIKILINK', '[[pas:010]]'], ['URN', u], ['WIKILINK', '[[pas:010|again]]'], ['URN', u]]);
   });
 
-  it('leaves bare wikilinks unchanged and reported as text citations when renumbering', async () => {
-    const source = await spec('cor:z:013', 'Source', '[[pas:010|pas:010]]');
-    const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
-    expect((await db.node.findUniqueOrThrow({ where: { id: source.id } })).content).toBe('[[pas:010|pas:010]]');
-    expect(result.textCitations.filter((r: any) => r.sourceNodeId === source.id).length).toBeGreaterThan(0);
+  // #1618 slice 2 (cor:spc:020:05): renumber rewrites a bare wikilink's TARGET and never its label.
+  describe('renumber rewrites bare wikilink targets', () => {
+    const textOf = (id: string) => db.node.findUniqueOrThrow({ where: { id } }).then((n) => n.content);
+
+    it('rewrites the target, keeps the bare form and the label, and reports the label as a bare-text citation', async () => {
+      const source = await spec('cor:z:013', 'Source', '[[pas:010|pas:010]] and [[pas:010]]');
+      const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      expect(await textOf(source.id)).toBe('[[pas:040|pas:010]] and [[pas:040]]');
+      expect(result.rewrites.filter((r: any) => r.loc === 'cor:z:013').map((r: any) => [r.count, r.status])).toEqual([[2, 'REWRITTEN']]);
+      expect(result.textCitations.filter((r: any) => r.sourceNodeId === source.id).map((r: any) => r.citation)).toEqual(['pas:010']);
+    });
+
+    it('rewrites a subtree target, and a dry run plans it and writes nothing', async () => {
+      const source = await spec('cor:z:020', 'Source', '[[pas:010:01]] [[pas:010:01|rule]]');
+      const plan = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040', dryRun: true }, as());
+      expect(plan.rewrites.filter((r: any) => r.loc === 'cor:z:020').map((r: any) => [r.count, r.status])).toEqual([[2, 'PLANNED']]);
+      expect(plan.textCitations.filter((r: any) => r.sourceNodeId === source.id)).toEqual([]);
+      expect(await textOf(source.id)).toBe('[[pas:010:01]] [[pas:010:01|rule]]');
+      await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      expect(await textOf(source.id)).toBe('[[pas:040:01]] [[pas:040:01|rule]]');
+    });
+
+    it('rewrites every scanned field, not only content', async () => {
+      const source = await spec('cor:z:021', 'See [[pas:010]]', null);
+      await db.node.update({ where: { id: source.id }, data: { description: '[[pas:010|d]]', abstract: '[[pas:010:01]]' } });
+      await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      const n = await db.node.findUniqueOrThrow({ where: { id: source.id } });
+      expect([n.name, n.description, n.abstract]).toEqual(['See [[pas:040]]', '[[pas:040|d]]', '[[pas:040:01]]']);
+    });
+
+    it('leaves what is not a bare target of the moved subtree alone', async () => {
+      const text = '`[[pas:010]]` [[pas:0101]] [[pas:020]] [[pas:010x]] [[some prose|pas:010]]\n```\n[[pas:010]]\n```';
+      const source = await spec('cor:z:022', 'Source', text);
+      await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      expect(await textOf(source.id)).toBe(text);
+    });
+
+    it('does not rewrite a bare wikilink in another memory', async () => {
+      const foreign = await db.node.create({ data: { id: generateId(), memoryId: minted.id, loc: 'cor:z:030', name: 'Foreign', content: '[[pas:010]]', role: 'spec', nodeType: 'info' } });
+      await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      expect(await textOf(foreign.id)).toBe('[[pas:010]]');
+    });
+
+    it('a qualified wikilink is rewritten once, by the URN rewrite, with its prefix kept', async () => {
+      const source = await spec('cor:z:023', 'Source', `[[hrn:node:${draft.urn}:pas:010|q]]`);
+      const result = await specCorpusRenumberMutations.renumberSpec(null, { memoryRef: draft.id, fromLoc: 'pas:010', toLoc: 'pas:040' }, as());
+      expect(await textOf(source.id)).toBe(`[[hrn:node:${draft.urn}:pas:040|q]]`);
+      expect(result.rewrites.filter((r: any) => r.loc === 'cor:z:023').map((r: any) => r.count)).toEqual([1]);
+    });
   });
 });

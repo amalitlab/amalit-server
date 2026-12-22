@@ -160,6 +160,8 @@ export const RULES: Readonly<Record<string, Rule>> = {
   actions: 'all',
   ai_model_prices: 'all',
   hadron_server: 'all',
+  // The copy still holds what these modules wrote, so a server without one of them must refuse it too.
+  installed_modules: 'all',
   ai_service_configs: 'need organization_id?>organizations, app_id?>apps, agent_id?>agents',
   rate_limit_policies: 'all',
   urn_aliases:
@@ -177,6 +179,9 @@ export const RULES: Readonly<Record<string, Rule>> = {
   app_key_wake_reads: 'none',
   // A credential ends when the user key or sign-in it was issued from is gone, and those all go: workers bind again.
   worker_session_credentials: 'none',
+  // When this server first accepted those credentials (#1880 S3). With none of them left, the copy records its own first
+  // switch-on, which then has nothing older to end.
+  worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',

@@ -74,6 +74,12 @@ beforeEach(async () => {
 const ADMINS = ['orgadmin', 'orgowner', 'platformadmin', 'platformowner'] as const;
 
 describe('an admin may switch a holding\'s public link OFF, never ON (hadron-internal#90)', () => {
+  it('a worker session\'s credential does not have its holder\'s platform role here (#1880)', async () => {
+    const asset = await assetOn(holdingId, true);
+    const worker = { ...as('platformadmin'), roles: [], workerCredential: { id: 'c', sessionId: 's', workerId: 'w' } } as unknown as Context;
+    expect(await sw(worker, asset, false)).not.toHaveProperty('ok');
+    expect(await flag(asset)).toBe(true);
+  });
   for (const who of ADMINS) {
     it(`${who}: switches a live link off (the flag the public hotlink reads is false) and one audit row records the admin`, async () => {
       const asset = await assetOn(holdingId, true);

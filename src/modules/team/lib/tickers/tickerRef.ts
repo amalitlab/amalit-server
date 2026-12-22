@@ -17,6 +17,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isId } from '../../../../shared/lib/entityRef/shape.js';
 import { composeUrnV2 } from '../../../../shared/lib/urn.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../shared/lib/urnScheme.js';
 import { AppNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { resolveAppRef } from '../../../platform/lib/entityRef/appRef.js';
 
@@ -27,13 +28,13 @@ export class TickerNotFoundError extends Error {
   }
 }
 
-const TICKER_URN = /^(?:hrn|urn):ticker:([^:\s]+):([^:\s]+):([^:\s]+)$/;
+const TICKER_URN = new RegExp(`^${ANY_SCHEME_PATTERN}:ticker:([^:\\s]+):([^:\\s]+):([^:\\s]+)$`);
 
 /** `hrn:ticker:<root>:<app-slug>:<slug>` from the App's stored `<root>:<slug>` URN. */
 export function composeTickerUrn(appUrn: string, tickerSlug: string): string {
   const i = appUrn.indexOf(':');
   if (i === -1) throw new Error(`Malformed app URN (no root:slug): ${appUrn}`);
-  return `hrn:ticker:${appUrn.slice(0, i)}:${appUrn.slice(i + 1)}:${tickerSlug}`;
+  return `${urnPrefix('ticker')}${appUrn.slice(0, i)}:${appUrn.slice(i + 1)}:${tickerSlug}`;
 }
 
 export async function resolveTickerRef(

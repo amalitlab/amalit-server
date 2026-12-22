@@ -27,7 +27,8 @@ export function stepFence(rawLine: string, open: OpenFence | null, closer: Fence
     return { open: null, fenceLine: false };
   }
   if (closer === 'marked') {
-    const run = /^ {0,3}(`{3,}|~{3,})[~`]* *$/.exec(line);
+    // The run is taken whole (the lookahead gives none of it back), so a long line that is no closer is read once.
+    const run = /^ {0,3}(?=(`{3,}|~{3,}))\1[~`]* *$/.exec(line);
     // The opener's run (`\1`), at least as long, of its own character; the greedy run here may be longer and still close.
     if (run && run[1][0] === open.ch && run[1].length >= open.len) return { open: null, fenceLine: true };
     return { open, fenceLine: false };
