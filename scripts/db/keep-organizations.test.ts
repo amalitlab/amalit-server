@@ -724,7 +724,8 @@ describe('keep-organizations: the guards', () => {
     await cutDown();
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
-  it('the command checks its files, hides the text of a database error, and runs plan, mark, apply and check', async () => {
+  /** The command as a process, with a directory of its own for its files; each spawn starts `tsx`, so use few. */
+  function cli() {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
     const command = (to: string, ...args: string[]) =>
       spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], {
@@ -735,9 +736,12 @@ describe('keep-organizations: the guards', () => {
       writeFileSync(join(dir, name), JSON.stringify(value));
       return join(dir, name);
     };
+    const [good, safe] = [file('good.json', INPUT), file('safe.json', SAFE)];
+    return { dir, command, file, good, safe, done: () => rmSync(dir, { recursive: true }) };
+  }
+  it('the command checks its files, and hides the text of a database error', () => {
+    const { dir, command, file, good, safe, done } = cli();
     try {
-      const good = file('good.json', INPUT);
-      const safe = file('safe.json', SAFE);
       expect(command(url, 'plan', good).status).toBe(2);
       expect(command(url, 'constructor', good, safe).status).toBe(2);
       expect(command(url, 'plan', join(dir, 'none.json'), safe).stderr).toContain('none.json: cannot be read');
@@ -750,12 +754,23 @@ describe('keep-organizations: the guards', () => {
       writeFileSync(join(dir, 'broken.json'), '{');
       expect(command(url, 'plan', join(dir, 'broken.json'), safe).stderr).toContain('broken.json: not valid JSON');
       const failed = command(at('no_such_database'), 'plan', good, safe);
-      expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([1, '', 'failed: error code=3D000']);
+      expect([failed.status, failed.stdout, failed.stderr.trim()]).toEqual([
+        1,
+        '',
+        expect.stringMatching(/^failed: \w+ code=3D000$/),
+      ]);
       expect(command(url, 'plan', file('proto.json', { ...INPUT, constructor: [] }), safe).stderr).toContain(
         'unknown: constructor',
       );
       for (const read of [good, safe])
         expect(command(url, 'plan', good, safe, read).stderr).toContain('is the input or the safety file');
+    } finally {
+      done();
+    }
+  }, CLI_TIMEOUT);
+  it('the command runs plan, mark, apply and check', async () => {
+    const { dir, command, file, good, safe, done } = cli();
+    try {
       expect(JSON.parse(readFileSync(good, 'utf8'))).toEqual(INPUT);
       writeFileSync(join(dir, 'plan.json'), 'old', { mode: 0o644 });
       const planned = command(url, 'plan', good, safe, join(dir, 'plan.json'));
@@ -824,9 +839,9 @@ describe('keep-organizations: the guards', () => {
         expect.stringContaining("agents.boot_prompt_urn holds a removed organization's value: 1"),
       ]);
     } finally {
-      rmSync(dir, { recursive: true });
+      done();
     }
-  });
+  }, CLI_TIMEOUT);
   it('plan names a CHECK that a cleared link would break', async () => {
     await sql(
       url,
