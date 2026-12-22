@@ -66,6 +66,10 @@ describe('#7648 takesCitations finds a reference list by its items, not by a bar
     ['a union variant that needs a field besides spec', z.array(z.union([z.strictObject({ ref: spec }), z.strictObject({ spec, at: z.number() })]))],
     ['a discriminated union variant', z.array(z.discriminatedUnion('kind', [z.strictObject({ kind: z.literal('spec'), spec }), z.strictObject({ kind: z.literal('ref'), ref: spec })]))],
     ['items that need a field besides spec, under nullish()', z.array(z.strictObject({ spec, note: z.string() })).max(3).nullish()],
+    // Anne's LOCAL P2 at 558ef0cb: one case per branch of the finder that no case reached.
+    ['an intersection whose right side declares spec', z.array(z.intersection(z.object({ note: z.string() }), z.object({ spec })))],
+    ['an item behind a pipe', z.array(z.object({ spec, note: z.string() }).pipe(z.object({ spec, note: z.string() })))],
+    ['an item behind a lazy', z.array(z.lazy(() => z.object({ spec, note: z.string() })))],
   ])('finds %s', (_name, field) => {
     expect(takesCitations(field)).toBe(true);
   });
