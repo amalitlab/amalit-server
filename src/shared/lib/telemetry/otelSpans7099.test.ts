@@ -655,7 +655,7 @@ describe('#7099 database spans (3b)', () => {
       expect(rest.map((r) => [r.name, r.attributes['hadron.db_ops']]).sort()).toEqual([['a', 3], ['b', 2]]);
     });
 
-    it('#8003 every held record of a batch is made when the cap is not reached: none is held in a scope no line emits', async () => {
+    it('#8003 every held record of a batch is made when the cap is not reached: the root still holds records and the first line emits them', async () => {
       const { exporter } = telemetryAt(1, undefined, { minMs: 0, max: 100 });
       quietLog();
       const batch = newWorkScope('mcp');

@@ -32,6 +32,7 @@
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { canReadMemory, canWriteToMemory } from '../../mcp/access-control.js';
 import { OWN_READ_REFUSAL, readsInOwnRight } from '../../lib/auth/ownRead.js';
+import { isShareTakeOut, SHARE_TAKE_OUT_REFUSAL } from '../../lib/auth/granteeShareAccess.js';
 import { resolveMemoryRef } from '../../lib/entityRef/memoryRef.js';
 import { writeNodeCore } from '../../api/graphql/schema/resolvers.mutation.node.js';
 import { attestedAuthoring } from '../../lib/authoringAttestation.js';
@@ -129,6 +130,12 @@ export async function createAssetReferenceNode(
       'PERMISSION_DENIED',
       `memory not writable for "${input.nodeUrn}"`,
     );
+  }
+
+  // cor:dmo:060:08: the node carries the asset's name and description into another memory, which a share does not
+  // admit. Same answer as the other doors; this door's error type is AssetUploadError.
+  if (targetMemoryId !== asset.memoryId && await isShareTakeOut(db, callerAuth.userId, asset.memoryId)) {
+    throw new AssetUploadError('PERMISSION_DENIED', SHARE_TAKE_OUT_REFUSAL);
   }
 
   // hadron-internal#157: the node carries the asset's name and description into another memory.
