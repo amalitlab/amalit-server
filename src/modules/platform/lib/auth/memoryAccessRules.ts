@@ -107,7 +107,10 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     effect: 'narrows',
     appliesTo: (caller) => !!caller.workerCredential?.id,
     allows: async ({ db, caller, memoryIds, operation }) =>
-      caller.workerCredential?.id ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation) : new Set(memoryIds),
+      // Asked only where appliesTo says yes; a caller with no credential id here reaches nothing (fails closed).
+      caller.workerCredential?.id
+        ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation, caller)
+        : new Set<string>(),
   },
   readGrantReach: {
     kind: 'any-row',

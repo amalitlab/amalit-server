@@ -26,7 +26,7 @@ import {
   getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryWriteAccess,
+  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryManageAccess, requireMemoryWriteAccess,
   withoutRequestCaches, type Context,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
@@ -66,7 +66,7 @@ const fullRow = (name: string) => db.memory.findUniqueOrThrow({ where: { id: w[n
 // The callers with no user (#6153 S5).
 /** The organization's App's key bound to a session of its Agent (an App and a session, no user). */
 const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.app}` }) as AuthContext;
-/** #1880 (S4): a worker session's credential of `userId` (the holder): the rule is asked only after the holder's gates admit. */
+/** #1880 (S4): a worker session's credential of `userId` (the holder). The rule narrows after the holder's gates, except at the record gate and the write and manage gates' entry, where it is asked first. */
 const credOf = (userId: string) =>
   ({ ...userAuth(userId), roles: [], appId: w.app!, sessionId: w.session!, workerCredential: { id: 'credential', sessionId: w.session!, workerId: 'worker' } }) as AuthContext;
 /** A run of the organization's App with no user: holds the App's read grants and its write grant. */
@@ -145,6 +145,8 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['sessionCredentialReach.allows, MCP getMemoryAccess', () => getMemoryAccess(db, credOf(w.member!))],
   ['sessionCredentialReach.allows, MCP canReadMemory', () => canReadMemory(db, credOf(w.member!), w.team!)],
   ['sessionCredentialReach.allows, MCP canWriteToMemory', () => canWriteToMemory(db, credOf(w.owner!), w.team!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryWriteAccess (entry, before the install memory\'s own audience)', () => requireMemoryWriteAccess(ctxOf(credOf(w.owner!)), w.install!)],
+  ['sessionCredentialReach.allows, GraphQL requireMemoryManageAccess (entry)', async () => requireMemoryManageAccess(ctxOf(credOf(w.owner!)), await fullRow('team'))],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],

@@ -41,6 +41,13 @@ export async function isAppParticipant(
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   if (!ctx.userId) return false;
+  // #1880 (S4, QMG A): a worker session's credential takes part only in Apps of its own App's owner, whatever its holder
+  // takes part in; the bound is the credential's, as the one below is impersonation's. (A post in another team's chat
+  // is judged as the holder alone by the team-chat path, cor:agt:020:04.)
+  if (ctx.workerCredential?.id) {
+    const { sessionCredentialReachesApp } = await import('./sessionCredentialReach.js');
+    if (!(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app, ctx))) return false;
+  }
   if (app.ownerUserId !== null) {
     // spec 047 + cor:acl:010:01 (Holger "A", #8151/#8155, #1764): a user-owned App admits its owner and every
     // AppMember at any role, and nobody else. The App has no org, so no org arm exists and no platform-admin arm either

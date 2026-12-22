@@ -14,6 +14,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
+import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -28,7 +29,7 @@ type Mem = { id: string; urn: string; nodeId: string; loc: string };
 let server: Server, baseUrl: string;
 let holder: string, key: string, cred: string;
 let home: Mem, away: Mem, personal: Mem, privateMem: Mem, publicAway: Mem, annMemory: Mem, benMemory: Mem;
-let awayChat: string, strangerChat: string;
+let awayChat: string, strangerChat: string, awayAppId: string, awayAgentId: string;
 let homeOrgId: string, teamAppId: string, annWorkerId: string, annSessionId: string;
 let s: string;
 
@@ -53,7 +54,7 @@ async function memory(slug: string, data: Record<string, unknown>): Promise<Mem>
 }
 
 /** A team App of `organizationId` with its team space and a chat in it. */
-async function teamChat(organizationId: string, name: string): Promise<{ appId: string; channelId: string }> {
+async function teamChat(organizationId: string, name: string): Promise<{ appId: string; agentId: string; channelId: string }> {
   const app = await db.app.create({ data: { organizationId, name, urn: `r4-${s}.test:${name}` } });
   const agent = await db.agent.create({ data: { organizationId, name: `${name} agent`, urn: `hrn:agent:r4-${s}:${name}`, visibility: 'ORGANIZATION' } });
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
@@ -61,7 +62,7 @@ async function teamChat(organizationId: string, name: string): Promise<{ appId: 
     data: { id: generateId(), organizationId, urn: `r4-${s}.test:${name}-shared`, name: `${name} shared`, class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
   });
   const channel = await ensureChannelWithRoot(db, { memoryId: space.id, loc: 'chats:team', name: 'team', createdBy: holder });
-  return { appId: app.id, channelId: channel.channel.id };
+  return { appId: app.id, agentId: agent.id, channelId: channel.channel.id };
 }
 
 beforeEach(async () => {
@@ -95,6 +96,8 @@ beforeEach(async () => {
   const awayTeam = await teamChat(awayOrg, 'awayteam');
   await db.appMember.create({ data: { appId: awayTeam.appId, userId: holder, role: 'member' } });
   awayChat = awayTeam.channelId;
+  awayAppId = awayTeam.appId;
+  awayAgentId = awayTeam.agentId;
   strangerChat = (await teamChat(strangerOrg, 'strangerteam')).channelId;
 
   key = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
@@ -228,6 +231,67 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
       expect((await probe(key, publicAway)).read).toBe(true);
     }
   }, 30_000);
+
+  it('deletes only within its reach, on both transports', async () => {
+    const alive = async (m: Mem) => (await db.node.findUniqueOrThrow({ where: { id: m.nodeId } })).deletedAt === null;
+    for (const m of [away, publicAway, personal, benMemory]) {
+      const g = await gql(cred, 'mutation($n: ID!) { deleteNode(nodeRef: $n) }', { n: m.nodeId });
+      expect(g.json?.data?.deleteNode ?? null, `GraphQL ${m.urn}`).toBeNull();
+      const t = await tool(cred, 'hadron_delete_node', { urn: `hrn:node:${m.urn}:${m.loc}` });
+      expect(t.isError, `MCP ${m.urn}`).toBe(true);
+      expect(await alive(m), m.urn).toBe(true);
+    }
+    expect((await gql(cred, 'mutation($n: ID!) { deleteNode(nodeRef: $n) }', { n: home.nodeId })).json?.data?.deleteNode).toBe(true);
+    expect(await alive(home)).toBe(false);
+  }, 30_000);
+
+  it("never writes another organization's App's install memory, on either transport (Liam's probe)", async () => {
+    // Leo administers "away" and is a member of its App: his own token writes the install memory's first node.
+    const made = await gql(key, 'mutation($i: CreateNodeInput!) { createNode(input: $i) { id } }',
+      { i: { install: { appRef: awayAppId, agentRef: awayAgentId }, loc: 'prompts:lane', name: 'Lane', content: 'theirs' } });
+    expect(made.json?.errors).toBeUndefined();
+    const nodeId = made.json.data.createNode.id as string;
+    const { memoryId } = await db.node.findUniqueOrThrow({ where: { id: nodeId } });
+    const installUrn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
+    const nodes = () => db.node.count({ where: { memoryId, deletedAt: null } });
+    const before = await nodes();
+    const create = 'mutation($i: CreateNodeInput!) { createNode(input: $i) { id } }';
+    const refused = [
+      await gql(cred, create, { i: { memoryRef: memoryId, loc: 'prompts:mine', name: 'x' } }),
+      await gql(cred, 'mutation($i: UpdateNodeInput!) { updateNode(input: $i) { id } }', { i: { ref: nodeId, content: 'ours' } }),
+      await gql(cred, create, { i: { install: { appRef: awayAppId, agentRef: awayAgentId }, loc: 'prompts:other', name: 'x' } }),
+    ];
+    for (const [i, r] of refused.entries()) expect(r.json?.data ?? null, `GraphQL write ${i}`).toBeNull();
+    expect((await tool(cred, 'hadron_create_node', { urn: `hrn:node:${installUrn}:prompts:mcp`, name: 'x' })).isError).toBe(true);
+    expect((await tool(cred, 'hadron_update_node', { urn: `hrn:node:${installUrn}:prompts:lane`, content: 'ours' })).isError).toBe(true);
+    expect(await nodes()).toBe(before);
+    expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).content).toBe('theirs');
+  }, 30_000);
+
+  it("takes part only in its own App's owner's Apps, whatever Apps its holder takes part in", async () => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: annSessionId } });
+    const ctx = (over: object) => ({ db, userId: holder, roles: [], ...over }) as unknown as Context;
+    const asCredential = ctx({ appId: teamAppId, sessionId: annSessionId, workerCredential: { id: credential.id, sessionId: annSessionId, workerId: annWorkerId } });
+    const away = await db.app.findUniqueOrThrow({ where: { id: awayAppId } });
+    const own = await db.app.findUniqueOrThrow({ where: { id: teamAppId } });
+    expect(await isAppParticipant(ctx({}), away)).toBe(true);
+    expect(await isAppParticipant(asCredential, away)).toBe(false);
+    expect(await isAppParticipant(asCredential, own)).toBe(true);
+    // Over HTTP, an App-participation read of the other organization's App (its team work).
+    const work = (token: string, appRef: string) => gql(token, 'query($a: ID!) { teamWorkItems(appRef: $a) { total } }', { a: appRef });
+    expect((await work(key, awayAppId)).json?.errors).toBeUndefined();
+    expect((await work(cred, awayAppId)).json?.data?.teamWorkItems ?? null).toBeNull();
+    expect((await work(cred, teamAppId)).json?.errors).toBeUndefined();
+  });
+
+  it("posts nowhere but a team space on its holder's word alone: a chat in its holder's personal memory or another worker's is refused", async () => {
+    const post = (channelRef: string) =>
+      gql(cred, 'mutation($c: ID!, $s: ID) { createChannelMessage(channelRef: $c, body: "hello", sessionRef: $s) { seq } }', { c: channelRef, s: annSessionId });
+    for (const host of [personal, benMemory]) {
+      const chat = (await ensureChannelWithRoot(db, { memoryId: host.id, loc: 'chats:side', name: 'side', createdBy: holder })).channel.id;
+      expect((await post(chat)).json?.data?.createChannelMessage ?? null, host.urn).toBeNull();
+    }
+  });
 
   it("posts in another team's chat while its holder may write there, and is refused when not", async () => {
     const post = (channelRef: string) =>

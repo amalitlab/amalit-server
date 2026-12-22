@@ -12,22 +12,51 @@ import type { AccessOperation } from '../../../core/needs.js';
 
 type Db = Pick<PrismaClient, 'workerSessionCredential' | 'app' | 'memory' | 'worker'>;
 
-/** The memory ids of `memoryIds` a worker session's credential may reach for `operation`. */
+type CredentialOwner = {
+  credential: { appId: string; holderUserId: string; workerId: string };
+  app: { organizationId: string | null; ownerUserId: string | null };
+};
+
+/**
+ * The credential's row and its App's owner, read once per request: `memo` is the request's caller object, which lives as
+ * long as the request, so a gate asked many times in one request (a list, a batch record gate) reads them once.
+ */
+const owners = new WeakMap<object, Promise<CredentialOwner | null>>();
+function credentialOwner(db: Db, credentialId: string, memo?: object): Promise<CredentialOwner | null> {
+  const read = async (): Promise<CredentialOwner | null> => {
+    const credential = await db.workerSessionCredential.findUnique({
+      where: { id: credentialId },
+      select: { appId: true, holderUserId: true, workerId: true },
+    });
+    if (!credential) return null;
+    const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
+    return app ? { credential, app } : null;
+  };
+  if (!memo) return read();
+  const known = owners.get(memo);
+  if (known) return known;
+  const pending = read();
+  owners.set(memo, pending);
+  return pending;
+}
+
+/**
+ * The memory ids of `memoryIds` a worker session's credential may reach for `operation`. A credential it cannot find, or
+ * whose App is gone, reaches nothing. `delete` is judged as a write.
+ */
 export async function sessionCredentialAllows(
   db: Db,
   credentialId: string,
   memoryIds: readonly string[],
   operation: AccessOperation,
+  memo?: object,
 ): Promise<ReadonlySet<string>> {
   const ids = [...new Set(memoryIds)].filter(Boolean);
   if (ids.length === 0) return new Set();
-  const credential = await db.workerSessionCredential.findUnique({
-    where: { id: credentialId },
-    select: { appId: true, holderUserId: true, workerId: true },
-  });
-  if (!credential) return new Set();
-  const app = await db.app.findUnique({ where: { id: credential.appId }, select: { organizationId: true, ownerUserId: true } });
-  if (!app) return new Set();
+  const owner = await credentialOwner(db, credentialId, memo);
+  if (!owner) return new Set();
+  const { credential, app } = owner;
+  const writes = operation === 'write' || operation === 'delete';
   const rows = await db.memory.findMany({
     where: { id: { in: ids }, deletedAt: null },
     select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, visibility: true },
@@ -36,7 +65,7 @@ export async function sessionCredentialAllows(
   // A write may not reach another worker's own working memory; it may still read it (the drafted rule, QMG A).
   let workerMemories = new Set<string>();
   let ownWorkingMemory: string | null = null;
-  if (operation === 'write') {
+  if (writes) {
     const workers = await db.worker.findMany({ where: { memoryId: { in: rows.map((r) => r.id) } }, select: { id: true, memoryId: true } });
     workerMemories = new Set(workers.map((w) => w.memoryId).filter((id): id is string => !!id));
     ownWorkingMemory = workers.find((w) => w.id === credential.workerId)?.memoryId ?? null;
@@ -47,15 +76,35 @@ export async function sessionCredentialAllows(
 
   const allowed = new Set<string>();
   for (const row of rows) {
-    // The holder's own personal and private memories, also on the holder's own person App.
+    // The holder's own personal and private memories, also on the holder's own person App. `userId` names the owner of
+    // every personal and private row (chk_personal_visibility_user; a free-standing private row has ownerUserId too).
     if ((row.class === 'personal' || row.class === 'private') && row.userId === credential.holderUserId) continue;
     if (ofAppOwner(row)) {
-      if (operation === 'write' && workerMemories.has(row.id) && row.id !== ownWorkingMemory) continue;
+      if (writes && workerMemories.has(row.id) && row.id !== ownWorkingMemory) continue;
       allowed.add(row.id);
       continue;
     }
-    // Public knowledge of any owner: read, list and record; never written.
-    if (row.class === 'knowledge' && row.visibility === 'PUBLIC' && operation !== 'write' && operation !== 'delete') allowed.add(row.id);
+    // Public knowledge of any owner: read, list and record; never written or deleted.
+    if (row.class === 'knowledge' && row.visibility === 'PUBLIC' && !writes) allowed.add(row.id);
   }
   return allowed;
+}
+
+/**
+ * #1880 (S4): may a worker session's credential act in this App at all? Only in an App of the organization (or person)
+ * that owns its own App: an App's participation surfaces (its nodes, its install memory, its served boot prompt, its
+ * team work) read and write that App's memories, which are outside the reach of any other owner. Asked by
+ * `isAppParticipant`, the one App-participation predicate, as impersonation bounds it to one organization.
+ */
+export async function sessionCredentialReachesApp(
+  db: Db,
+  credentialId: string,
+  app: { organizationId: string | null; ownerUserId: string | null },
+  memo?: object,
+): Promise<boolean> {
+  const owner = await credentialOwner(db, credentialId, memo);
+  if (!owner) return false;
+  return owner.app.organizationId
+    ? app.organizationId === owner.app.organizationId
+    : !!owner.app.ownerUserId && app.organizationId === null && app.ownerUserId === owner.app.ownerUserId;
 }

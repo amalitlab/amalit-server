@@ -1207,6 +1207,8 @@ export async function requireMemoryManageAccess(
   },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER' = 'ADMIN',
 ): Promise<void> {
+  // #1880 (S4): managing a memory is judged as writing it for a worker session's credential (its reach).
+  if (!(await credentialKeeps(ctx.db, ctx, memory.id, 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
@@ -1940,6 +1942,9 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
  * userless runs is judged against, and no other caller passes it.
  */
 export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, destination?: WriteDestination): Promise<void> {
+  // #1880 (S4): a worker session's credential writes only within its reach, whichever arm below would admit the holder
+  // (the install memory's own audience returns early, before the row write gate is asked).
+  if (!(await credentialKeeps(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
   // App-keyed callers: delegate to the class-aware MCP gate. The ADMIN/OWNER
   // shortcut applies only to non-strict org memories. A platform-admin USER
   // with an active App still cannot write another user's personal/private
