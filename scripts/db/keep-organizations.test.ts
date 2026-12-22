@@ -341,14 +341,14 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     expect(await sql(url, `SELECT urn, organization_id FROM memories WHERE id = 's-gone'`)).toEqual([{ urn: 'client.test:agent-sys', organization_id: 'client' }]);
     expect(await column('SELECT urn AS v FROM organizations ORDER BY 1')).toEqual(['base.test', 'client.test']);
     expect(await column(`SELECT extends_agent_id AS v FROM agents WHERE id = 'gone-top'`)).toEqual(['gone-agent']);
-    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, RENAMED)).toEqual([]);
+    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED)).toEqual([]);
   });
 
   it('check finds a row that still names an old URN, from the plan and from the named Agents alone', async () => {
     await seed(TOP);
     await cutDown(SHARED);
     await sql(url, `UPDATE nodes SET content = 'see GONE.test:agent-sys:tasks:x' WHERE id = 'n-k-client'; UPDATE agent_tasks SET title = 'gone.test:top' WHERE id = 't-client'`);
-    const found = await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, RENAMED);
+    const found = await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, undefined, RENAMED);
     expect(found).toEqual(['agent_tasks.title names a renamed URN: 1', 'nodes.content names a renamed URN: 1']);
     expect(await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 })).toEqual(['agent_tasks.title names a renamed URN: 1']);
   });
@@ -361,7 +361,8 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       UPDATE workers SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:agent-sys:boot' WHERE id = 'w-client';
       UPDATE agent_schedules SET entry_node_urn = 'gone.test:agent-sys:start' WHERE id = 'sch';
       INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-old', 'n-k-client', 'k-client', 'topic', 'N', 'was gone.test:agent', 1)`);
-    const p = await cutDown(SHARED);
+    // `g gone.test:docs` names a memory that goes, not a moved one: the scan of #7929 reports it, read and accepted here.
+    const p = await cutDown({ ...SHARED, allowReferences: ['nodes.content:1'] });
     expect(p.rewrites).toEqual({
       'agents.urn': 2, 'memories.urn': 1, 'nodes.content': 1, 'nodes.data': 1, 'nodes.tags': 1, 'agents.boot_prompt_urn': 1, 'workers.boot_prompt_urn': 1,
       'agent_schedules.entry_node_urn': 1, 'node_revisions.content': 1,
@@ -378,7 +379,8 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
   it('rewrites a mention only as a whole name', async () => {
     const text = 'gone.test:agent-x gone.test:agent.v2 xgone.test:agent sub.gone.test:agent gone.test:agent-notes gone.test:agent_2 (gone.test:agent)';
     await seed(`${TOP}; UPDATE nodes SET content = '${text}' WHERE id = 'n-k-client'`);
-    await cutDown(SHARED);
+    // The forms left alone still name the removed organization, which the scan of #7929 reports: read and accepted here.
+    await cutDown({ ...SHARED, allowReferences: ['nodes.content:1'] });
     expect(await column(`SELECT content AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([text.replace('(gone.test:agent)', '(client.test:agent)')]);
   });
 
@@ -414,7 +416,8 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
       UPDATE nodes SET name = 'gone.test:top', content = 'enc:gone.test:agent-sys' WHERE id = 'n-k-client';
       INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-enc', 'n-k-client', 'k-client', 'topic', 'N', 'enc:gone.test:agent-sys', 1)`);
-    const p = await cutDown(SHARED);
+    // Real ciphertext names nothing; this made-up one is plain text, which the scan of #7929 reads.
+    const p = await cutDown({ ...SHARED, allowReferences: ['nodes.content:1', 'node_revisions.content:1'] });
     expect([p.notScanned, p.rewrites['nodes.content'], p.rewrites['node_revisions.content'], p.rewrites['nodes.name']]).toEqual([['client.test:docs: 1 kept node(s)'], undefined, undefined, 1]);
     expect(await sql(url, `SELECT name, content FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ name: 'client.test:top', content: 'enc:gone.test:agent-sys' }]);
     expect(await column(`SELECT content AS v FROM node_revisions WHERE id = 'r-enc'`)).toEqual(['enc:gone.test:agent-sys']);
@@ -482,9 +485,9 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     const p = await cutDown(SHARED);
     expect(p.rewrites['nodes.data']).toBe(1);
     expect(await column(`SELECT data AS v FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ a: 'line\nclient.test:agent', 'b\tclient.test:top': ['x"client.test:agent-sys'] }]);
-    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, RENAMED)).toEqual([]);
+    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED)).toEqual([]);
     await sql(url, `UPDATE nodes SET data = '{"a": "line\\ngone.test:agent"}' WHERE id = 'n-k-client'`);
-    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, RENAMED)).toEqual(['nodes.data names a renamed URN: 1']);
+    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED)).toEqual(['nodes.data names a renamed URN: 1']);
   });
 
   it('refuses an import of a moved Agent whose grant belongs to an organization that goes (security F2)', async () => {
@@ -521,7 +524,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     await cutDown(SHARED);
     const [revAfter] = await column(`SELECT ${bytes} AS v FROM node_revisions WHERE id = 'r-old'`);
     expect(await sql(url, `SELECT stored_bytes = LEAST(${bytes}, 2147483647) AS stored, revision_bytes FROM nodes WHERE id = 'n-k-client'`))
-      .toEqual([{ stored: true, revision_bytes: 1000 + Number(revAfter) - Number(revBefore) }]);
+      .toEqual([{ stored: true, revision_bytes: String(1000 + Number(revAfter) - Number(revBefore)) }]);
     expect(Number(revAfter)).toBeGreaterThan(Number(revBefore));
   });
 
@@ -538,9 +541,10 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
   });
 
   it('rewrites more rows of one column than one statement takes (blind F17)', async () => {
+    const [cols] = await column(`SELECT string_agg(quote_ident(attname), ', ' ORDER BY attnum) AS v FROM pg_attribute WHERE attrelid = 'nodes'::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''`);
     await seed(`${TOP}; UPDATE nodes SET content = 'see gone.test:agent' WHERE id = 'n-k-client';
-      INSERT INTO nodes SELECT (jsonb_populate_record(NULL::nodes, to_jsonb(n) || jsonb_build_object('id', 'bulk-' || i, 'loc', 'bulk-' || i))).*
-        FROM nodes n, generate_series(1, 2001) i WHERE n.id = 'n-k-client'`);
+      INSERT INTO nodes (${cols}) SELECT ${cols.split(', ').map((col) => `r.${col}`).join(', ')} FROM nodes n0, generate_series(1, 2001) i,
+        jsonb_populate_record(NULL::nodes, to_jsonb(n0) || jsonb_build_object('id', 'bulk-' || i, 'loc', 'bulk-' || i)) r WHERE n0.id = 'n-k-client'`);
     const p = await cutDown(SHARED);
     expect(p.rewrites['nodes.content']).toBe(2002);
     expect(await column(`SELECT count(*)::int AS v FROM nodes WHERE content = 'see client.test:agent'`)).toEqual([2002]);
@@ -560,7 +564,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     await seed(TOP);
     const p = await cutDown(SHARED);
     await sql(url, `UPDATE agents SET organization_id = 'base' WHERE id = 'gone-top'`);
-    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, RENAMED))
+    expect(await check(url, SHARED, SAFE, p.alreadyBroken, undefined, undefined, RENAMED))
       .toEqual(['named Agents that are not owned by the server organization: 1']);
   });
 
@@ -671,7 +675,7 @@ describe('keep-organizations: the guards', () => {
     await cutDown();
     expect(await column('SELECT id AS v FROM app_automation_team_snapshot_grants')).toEqual(['g-sch']);
   });
-  it('the command checks its files, hides the text of a database error, and runs plan, mark, apply and check', () => {
+  it('the command checks its files, hides the text of a database error, and runs plan, mark, apply and check', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
     const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
     const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
@@ -720,6 +724,14 @@ describe('keep-organizations: the guards', () => {
       expect(command(url, 'check', sharing, safe).stderr).toContain('keepAgents is set: give check the plan file');
       const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
+      // #7929: the scan is told what went by the plan file, says what it looked for, and says when it did not run.
+      expect(checked.stdout).toContain('scanned the kept rows for 1 removed id(s), 1 removed URN(s) and 2 removed handle(s)');
+      expect(without.stdout).toContain("the scan for a removed organization's values did not run");
+      expect(command(url, 'check', good, safe, file('none.json', { ...p, removed: undefined })).stderr).toContain('removed is not a list of ids, URNs and handles');
+      expect(command(url, 'check', good, safe, file('empty.json', { ...p, removed: { ids: [], urns: [], handles: [] } })).stdout).toContain('names no removed organization');
+      await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`);
+      const leaked = command(url, 'check', good, safe, join(dir, 'plan.json'));
+      expect([leaked.status, leaked.stdout]).toEqual([1, expect.stringContaining("agents.boot_prompt_urn holds a removed organization's value: 1")]);
     } finally {
       rmSync(dir, { recursive: true });
     }
@@ -952,5 +964,144 @@ describe('keep-organizations: every table', () => {
     expect(await check(url, input, SAFE)).toEqual([]);
     expect(await column('SELECT handle AS v FROM users ORDER BY 1')).toEqual(['removed-users-gone', 'users-keep']);
     for (const t of ['organizations', 'apps', 'agents', 'memories', 'nodes', 'workers', 'agent_tasks']) expect(await column(`SELECT id AS v FROM ${t}`), t).toEqual([`${t}-keep`]);
+  });
+});
+
+describe('keep-organizations: a removed organization in a kept row (#7929)', () => {
+  // Each seed is a value of the removed organization (`gone.test`, id `gone`) in a column of a kept row that no reference rule reads.
+  const LEAKS: Array<[string, string]> = [
+    ['agents.boot_prompt_urn', `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`],
+    ['agent_schedules.entry_node_urn', `UPDATE agent_schedules SET entry_node_urn = 'hrn:node:gone.test:docs:entry'`],
+    ['agents.surfaces', `UPDATE agents SET surfaces = ARRAY['web', 'hrn:mem:gone.test:docs'] WHERE id = 'child'`],
+    ['agents.chat_turn_limits', `UPDATE agents SET chat_turn_limits = '{"from": {"memory": "gone.test:docs"}}'::jsonb WHERE id = 'child'`],
+    ['sessions.outcome_ref', `UPDATE sessions SET outcome_ref = 'gone' WHERE id = 'ses-client'`],
+  ];
+  const cut = async () => {
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    await apply(url, INPUT, p.hash, SAFE);
+    return p;
+  };
+
+  it('the plan names what goes, and its output does not print the values', async () => {
+    const p = await plan(url, INPUT, SAFE);
+    expect(p.removed).toEqual({ ids: ['gone'], urns: ['gone.test'], handles: ['eve', 'staff'] });
+    expect(JSON.stringify({ ...p, removed: undefined })).not.toContain('gone.test');
+  });
+
+  it('the check reports each column that holds a removed value, as table.column and a count, and no value', async () => {
+    const p = await cut();
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([]);
+    for (const [, seed] of LEAKS) await sql(url, seed);
+    const found = await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed);
+    for (const [col] of LEAKS) expect(found, col).toContain(`${col} holds a removed organization's value: 1`);
+    expect(found).toHaveLength(LEAKS.length);
+    expect(found.join('\n')).not.toMatch(/gone/);
+  });
+
+  it('an id is read as a whole value: a JSON string or a list element equal to it, not a longer value that contains it', async () => {
+    const p = await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "gone"}'::jsonb, surfaces = ARRAY['gone'] WHERE id = 'child'`);
+    const found = await check(url, INPUT, SAFE, broken, undefined, p.removed);
+    expect([...found].sort()).toEqual([`agents.chat_turn_limits holds a removed organization's value: 1`, `agents.surfaces holds a removed organization's value: 1`]);
+    await sql(url, `UPDATE agents SET chat_turn_limits = '{"org": "going"}'::jsonb, surfaces = ARRAY['gone-agent', 'ungone'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, p.removed)).toEqual([]);
+  });
+
+  it('a kept organization in the same columns is not reported', async () => {
+    const p = await cut();
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:client.test:docs:boot', surfaces = ARRAY['hrn:mem:base.test:docs'], chat_turn_limits = '{"m": "client.test"}'::jsonb WHERE id = 'child';
+      UPDATE agent_schedules SET entry_node_urn = 'hrn:node:base.test:docs:entry'; UPDATE sessions SET outcome_ref = 'client' WHERE id = 'ses-client'`);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([]);
+  });
+
+  it('a column on the allow-list is not reported', async () => {
+    const p = await cut();
+    await sql(url, LEAKS[0][1]);
+    const allowed = { ...INPUT, allowReferences: ['agents.boot_prompt_urn:1'] };
+    expect(await check(url, allowed, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual(['agents.boot_prompt_urn accepted: 1']);
+  });
+
+  it('a former URN of an organization that goes is scanned for, also when the alias row names an organization that is already gone', async () => {
+    await sql(url, `INSERT INTO urn_aliases (id, urn, entity_type, entity_id, reason) VALUES ('al-org', 'old-gone.test', 'ORGANIZATION', 'gone', 'RENAME'), ('al-ghost', 'ghost.test', 'ORGANIZATION', 'no-longer-there', 'RENAME')`);
+    const p = await cut();
+    expect(p.removed.urns).toEqual(['gone.test', 'ghost.test', 'old-gone.test'].sort());
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['hrn:mem:old-gone.test:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).toEqual([`agents.surfaces holds a removed organization's value: 1`]);
+  });
+
+  it('an accepted count lets that many hits pass and fails one more, and a column the scan does not read is refused', async () => {
+    const p = await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, LEAKS[0][1]);
+    const input = (...allow: string[]) => ({ ...INPUT, allowReferences: allow });
+    expect(await check(url, input('agents.boot_prompt_urn:1'), SAFE, broken, undefined, p.removed)).toEqual(['agents.boot_prompt_urn accepted: 1']);
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:x' WHERE id = 'mid'`);
+    expect(await check(url, input('agents.boot_prompt_urn:1'), SAFE, broken, undefined, p.removed)).toEqual([`agents.boot_prompt_urn holds a removed organization's value: 2, 1 accepted`]);
+    await expect(check(url, input('agents.no_such_column:1'), SAFE, broken, undefined, p.removed)).rejects.toThrow('the scan does not read: agents.no_such_column');
+    await expect(check(url, input('agents.boot_prompt_urn'), SAFE, broken, undefined, p.removed)).rejects.toThrow('is not table.column:count');
+  });
+
+  it('a removed person\'s handle is read as the first part of a URN, in a text, a list and a JSON string, and not as a bare value or inside a longer name', async () => {
+    const p = await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:staff:mem:boot', surfaces = ARRAY['eve:docs'], chat_turn_limits = '{"m": "hrn:mem:eve:docs"}'::jsonb WHERE id = 'child'`);
+    expect([...(await check(url, INPUT, SAFE, broken, undefined, p.removed))].sort()).toEqual([
+      `agents.boot_prompt_urn holds a removed organization's value: 1`, `agents.chat_turn_limits holds a removed organization's value: 1`, `agents.surfaces holds a removed organization's value: 1`,
+    ]);
+    await sql(url, `UPDATE agents SET boot_prompt_urn = 'hrn:node:staffing:mem:boot', surfaces = ARRAY['eve', 'steve:docs'], chat_turn_limits = '{"m": "eve"}'::jsonb WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, p.removed)).toEqual([]);
+  });
+
+  it('a column of a text-like type the scan does not read is refused, not skipped', async () => {
+    const p = await cut();
+    await sql(url, `ALTER TABLE agents ADD COLUMN stray_label name`);
+    await expect(check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).rejects.toThrow('does not read these columns: agents.stray_label');
+    // A JSON array is not read either: the list branch compares text, and a jsonb element would be a SQL error, not a refusal.
+    await sql(url, `ALTER TABLE agents DROP COLUMN stray_label; ALTER TABLE agents ADD COLUMN stray_docs jsonb[]`);
+    await expect(check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, p.removed)).rejects.toThrow('does not read these columns: agents.stray_docs');
+  });
+
+  it('apply passes a copy whose only hit the operator has accepted by count, and refuses it once the count is exceeded', async () => {
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`);
+    const input = { ...INPUT, allowReferences: ['agents.boot_prompt_urn:1'] };
+    const p = await plan(url, input, SAFE);
+    await markCopy(url, SAFE);
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-root', boot_prompt_urn = 'hrn:node:gone.test:x' WHERE id = 'root'`);
+    await expect(apply(url, input, p.hash, SAFE)).rejects.toThrow(/boot_prompt_urn holds a removed organization's value: 2, 1 accepted/);
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = NULL, boot_prompt_urn = NULL WHERE id = 'root'`);
+    await expect(apply(url, input, p.hash, SAFE)).resolves.toMatchObject({ hash: p.hash });
+  });
+
+  it('a handle is matched literally: a dot is not a wildcard, and a bracket does not break the scan', async () => {
+    await cut();
+    const broken = { 'agent_tasks.assigned_by_agent_id > agents': 1 };
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['eve:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['e.e', 'a(b', 'c[d'] })).toEqual([]);
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['e.e:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, broken, undefined, { ids: [], urns: [], handles: ['e.e', 'a(b', 'c[d'] })).toEqual([`agents.surfaces holds a removed organization's value: 1`]);
+  });
+
+  it('a plan that names only handles still scans', async () => {
+    await cut();
+    await sql(url, `UPDATE agents SET surfaces = ARRAY['eve:docs'] WHERE id = 'child'`);
+    expect(await check(url, INPUT, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, { ids: [], urns: [], handles: ['eve'] })).toEqual([`agents.surfaces holds a removed organization's value: 1`]);
+  });
+
+  it('a malformed allow-list entry is refused by plan, apply and check, also when the scan has nothing to look for', async () => {
+    const bad = { ...INPUT, allowReferences: ['agents.boot_prompt_urn'] };
+    await expect(plan(url, bad, SAFE)).rejects.toThrow('is not table.column:count');
+    await expect(check(url, bad, SAFE)).rejects.toThrow('is not table.column:count');
+  });
+
+  it('apply refuses a copy where such a value stays, and changes nothing', async () => {
+    // The value sits in a kept row, in a column no rule clears: a leak the wipe itself cannot see.
+    await sql(url, `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot' WHERE id = 'child'`);
+    const p = await plan(url, INPUT, SAFE);
+    await markCopy(url, SAFE);
+    const before = await fingerprint();
+    await expect(apply(url, INPUT, p.hash, SAFE)).rejects.toThrow(/agents\.boot_prompt_urn holds a removed organization's value: 1/);
+    expect(await fingerprint()).toBe(before);
   });
 });

@@ -64,6 +64,8 @@ export function mentionClass(table: string, column: string, isKey: boolean): Men
 export const REWRITE_TRIGGERS: Readonly<Record<string, 'run' | 'replayed' | `unaffected: ${string}`>> = {
   'nodes.nodes_record_stored_bytes': 'run',
   'node_revisions.node_revisions_record_bytes_update': 'run',
+  // A chat message's mention keys are a function of its data (chat-message-mention-key-invariants.sql): rebuilt as on any write.
+  'nodes.chat_message_mention_keys_update': 'run',
   'nodes.nodes_initialize_revision_content_hash': 'replayed',
   'nodes.node_content_change': 'replayed',
   'nodes.git_mirror_node_write_update': 'unaffected: git_mirror_obligations are not kept and quiet clears every memory source',

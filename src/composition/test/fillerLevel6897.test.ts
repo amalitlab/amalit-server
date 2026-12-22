@@ -7,6 +7,7 @@
  * the registration functions themselves on emptied registers, so it holds whatever level the run was started at.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import { ownerRootHandlerNames } from '../../modules/auth/lib/hooks/ownerRoot.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { fillCoreForTests } from '../../modules/core/test/fill.js';
@@ -60,7 +61,12 @@ describe('#6897 the filler level of a test', () => {
     expect(fillerLevelOf('folder', 'src/modules/platform/lib/x.test.ts')).toBe('all');
     expect(fillerLevelOf('folder', 'src/composition/test/x.test.ts')).toBe('all');
     expect(fillerLevelOf('folder', 'src/modules/corex/lib/x.test.ts')).toBe('all');
-    expect(fillerLevelOf('folder', undefined)).toBe('all');
+    // The setup reads the path from `expect.getState().testPath` while the setup file runs. A `folder` run that finds none
+    // there would give every test the `all` level and pass the lane without running it at the `core` level (#7661).
+    expect(() => fillerLevelOf('folder', undefined)).toThrow(/testPath/);
+    expect(() => fillerLevelOf('folder', '')).toThrow(/testPath/);
+    expect(fillerLevelOf('all', undefined)).toBe('all');
+    expect(fillerLevelOf('core', undefined)).toBe('core');
     expect(() => fillerLevelOf('cores', 'src/modules/core/x.test.ts')).toThrow(/AMALIT_TEST_FILLERS=cores/);
   });
 
@@ -83,11 +89,23 @@ describe('#6897 the filler level of a test', () => {
     expect(registers.flatMap((register) => register.unfilled()).sort()).toEqual(GAPS);
   });
 
-  it('fills nothing of core from a file that imports a module above it', () => {
+  it('fills, from core\'s filler alone, none of the slots a module above core provides', () => {
     emptied();
     fillCoreForTests();
     expect(authNeeds.providers().refuseReservedHandle).toEqual([]);
     expect(coreNeeds.providers().beforeMemoryRemoved).toEqual([]);
     expect(dbClientNeeds.providers().refusalOfDatabaseError).toEqual([]);
+  });
+
+  it('core\'s filler is safe to call again: a provider and an owner-root handler replace their own earlier one', () => {
+    emptied();
+    fillCoreForTests();
+    const providers = registers.map((register) => register.providers());
+    const handlers = ownerRootHandlerNames();
+    fillCoreForTests();
+    expect(registers.map((register) => register.providers())).toEqual(providers);
+    expect(ownerRootHandlerNames()).toEqual(handlers);
+    expect(handlers.ownerRootRenamed).toContain('core');
+    expect(handlers.usersMerged).toContain('core');
   });
 });
