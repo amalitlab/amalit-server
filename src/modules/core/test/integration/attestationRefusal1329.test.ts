@@ -77,8 +77,12 @@ const input = (authoredWith?: { task: string; revision: number }) => ({
   memoryRef: memoryId, loc: 'a', name: 'a', content: 'x', role: 'guide', ...(authoredWith ? { authoredWith } : {}),
 });
 /** The GraphQL surface: a sign-in JWT with a session is not the portal path, so it attests. */
-const viaGraphql = (authoredWith?: { task: string; revision: number }) =>
-  post(jwt, CREATE, { input: input(authoredWith) }, { 'x-hadron-session': generateId() });
+const viaGraphql = async (authoredWith?: { task: string; revision: number }) => {
+  // #7757: the header names a real open session of the writer; an unresolvable name is refused before attestation is judged.
+  const sessionId = generateId();
+  await db.session.create({ data: { id: sessionId, userId: writerId, type: 'DEVELOPER' } as never });
+  return post(jwt, CREATE, { input: input(authoredWith) }, { 'x-hadron-session': sessionId });
+};
 /** The CLI wire: a user API key on /graphql, the response `amalit api` prints. */
 const viaCliWire = (authoredWith?: { task: string; revision: number }) => post(apiKey, CREATE, { input: input(authoredWith) });
 const viaMcp = async (authoredWith?: { task: string; revision: number }) => {

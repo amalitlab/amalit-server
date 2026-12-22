@@ -90,12 +90,24 @@ export function walk(root, rel, out) {
 }
 
 // A static statement starts its line: `import … from '…'`, `export … from '…'` or a bare `import '…'`. Anchoring at the
-// line start is what keeps a statement quoted in a comment or a string out (a JSDoc line starts with `*`).
-const STATEMENT_RE = /^[ \t]*(?:import|export)\s+(type\s+(?=[\w{*]))?(?:[\w*{}\s,$]+?\s+from\s+)?(['"])(\.{1,2}\/[^'"\n]+)\2/gm;
+// line start is what keeps a statement quoted in a comment or a string out (a JSDoc line starts with `*`). A comment inside the import list is read
+// through (#7547); a statement quoted in a template literal still counts, as the README's limits say.
+const C = String.raw`\/\/[^\n]*(?![^\n])|\/\*(?:[^*]|\*(?!\/))*\*\/`;
+// A comment may sit anywhere the parser reads trivia: in the list, after the keyword, between `from` and the string, or before the string of a bare
+// import (#7849). A line comment ends at its newline and a block comment at its first closer, so no pattern has two ways to match one text.
+const STATEMENT_RE = new RegExp(
+  String.raw`^[ \t]*(?:import|export)(?:\s|${C})+(type\s+(?=[\w{*]))?(?:(?:[\w*{}\s,$]|${C})+?\s+from(?:\s|${C})*)?(['"])(\.{1,2}\/[^'"\n]+)\2`,
+  'gm',
+);
 // `import('…')` and `require('…')` anywhere in a line. Followed by `.Name` it is a type (`import('./a.js').Row`), as it
 // is after `typeof`; anything else loads the module.
 const CALL_RE = /\b(?:import|require)\s*\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1\s*\)(\s*\.\s*[A-Z_$])?/g;
 const MOCK_ARGUMENT_RE = /\bvi\s*\.\s*(?:mock|doMock)\s*\(\s*$/;
+// Comments and blanks at the end of a text, which the compiler's parser reads as trivia between `vi.mock(` and its argument.
+const TRAILING_TRIVIA_RE = new RegExp(String.raw`(?:\s|${C})+$`);
+// How far back a mock's opening is looked for (#7547): enough for a long comment between the paren and the import. A comment longer than this
+// makes the scanner count the mock as an import, where the parser sees a mock; the README names the limit (#7849).
+const MOCK_LOOKBACK = 2000;
 const IN_COMMENT_RE = /^\s*(?:\/\/|\/?\*)|(?:^|[^:'"`])\/\/|\/\*(?:(?!\*\/).)*$/;
 
 /** The relative specifiers a source text imports: `[{ spec, typeOnly }]`, one entry per statement, in source order. */
@@ -107,8 +119,9 @@ export function importsOf(text) {
     const before = text.slice(lineStart, m.index);
     if (IN_COMMENT_RE.test(before)) continue;
     // `vi.mock(import('…'))` and `vi.doMock(import('…'))` name a module to replace: a mock, as for the check, not an import.
-    // The call may wrap, so the text before the match is read across lines.
-    if (MOCK_ARGUMENT_RE.test(text.slice(Math.max(0, m.index - 80), m.index))) continue;
+    // The call may wrap and a comment may sit between the paren and the import (the parser reads both as trivia), so the text before
+    // the match is read across lines with its trailing comments and blanks dropped.
+    if (MOCK_ARGUMENT_RE.test(text.slice(Math.max(0, m.index - MOCK_LOOKBACK), m.index).replace(TRAILING_TRIVIA_RE, ''))) continue;
     found.push({ at: m.index, spec: m[2], typeOnly: m[3] !== undefined || /\btypeof\s*$/.test(before) });
   }
   return found.sort((x, y) => x.at - y.at).map(({ spec, typeOnly }) => ({ spec, typeOnly }));
