@@ -234,23 +234,29 @@ lock removed from under a live run lets two runs write into one worktree, and a 
 - **Ownership.** The lock is an empty directory made with mode 0700; it records no pid. So establish ownership from the
   outside: the worktree must be the one in the build receipt of **your own** batch (`jq -r .worktree` of
   `merge-train-build.json` in `git -C <worktree> rev-parse --absolute-git-dir`, compared with `realpath`), and the lock's
-  owner must be you (`stat -c '%U %w' <lock>`: your OS user, and a creation time inside a run you started). A lock in
-  another operator's worktree is theirs: ask them, never remove it.
-- **Quiescence.** No process of the batch may still run. Both of these must be empty for this worktree, twice, a minute
-  apart:
+  owner must be you (`stat -c '%U %w' <lock>` with GNU stat, as on orca1; on macOS or FreeBSD `stat -f '%Su %SB' <lock>`;
+  if the birth time prints `0` or `-`, use the modification time, `%y` or `%Sm`: your OS user, and a creation time inside a
+  run you started). A lock in another operator's worktree is theirs: ask them, never remove it.
+- **Quiescence.** No process of the batch may still run, and **a process you cannot read counts as running**. Both of these
+  must come back with nothing and `skipped: 0`, twice, a minute apart:
   ```
-  pgrep -af 'merge-train(-test|-push)?\.mjs'          # then read each line for your worktree path
-  for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || continue; case "$c" in "$W"|"$W"/*) echo "${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")";; esac; done
+  ps -eo pid,user,args | grep -E 'merge-train(-test|-push)?\.mjs' | grep -v grep   # every user's processes; read each line for your worktree path
+  n=0; for p in /proc/[0-9]*; do c=$(readlink "$p/cwd" 2>/dev/null) || { n=$((n+1)); continue; }; case "$c" in "$W"|"$W"/*) echo "${p#/proc/} $(tr '\0' ' ' < "$p/cmdline")";; esac; done; echo "skipped: $n"
   ```
   (`W` is the worktree's real path.) The second command also finds the children (`pnpm`, `vitest`, `tsc`, `git`,
-  `test-slot` and `tsc-slot` wrappers), which keep the worktree as their working directory. Your own shell sitting in the
-  worktree shows up too: leave it first. If anything is running, wait for it or stop it yourself if it is yours; do not
-  clean around a live run.
-- **Remove.** `rmdir <lock>`, not `rm -r`: it deletes an empty directory and refuses a lock that holds anything. A
-  report directory `$TMPDIR/mtr-*` of a dead run is removed the same way, after the same checks. A bisect worktree
-  (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is removed with
-  `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked files, and
-  `--force` is for a worktree you have looked at.
+  `test-slot` and `tsc-slot` wrappers), which keep the worktree as their working directory. It cannot read another OS
+  user's processes, or any process on a host that mounts `/proc` with `hidepid`: those are the `skipped` count, and an
+  empty list with `skipped` above the number of other users' processes is **not** proof. Then the ownership check above
+  is what you rely on (a run that holds your lock is yours, so you can read it), and `ps` is the cross-check that sees
+  every user. Your own shell sitting in the worktree shows up too: leave it first. If anything is running, wait for it or
+  stop it yourself if it is yours; do not clean around a live run.
+- **Remove.** `rmdir <lock>`, not `rm -r`: it deletes an empty directory and refuses a lock that holds anything. The report
+  directory `$TMPDIR/mtr-XXXXXX` of a dead run is **not** empty: it holds `vitest.json` and `vitest.json.unhandled`, so
+  `rmdir` refuses it. List it (`ls -A <dir>`), and only if it holds nothing but those two files, `rm -- <dir>/vitest.json
+  <dir>/vitest.json.unhandled` and then `rmdir <dir>`; a directory with anything else in it is not the train's, so leave it. A
+  bisect worktree (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is
+  removed with `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked
+  files, and `--force` is for a worktree you have looked at.
 
 Then run the step again. Do not edit or delete `merge-train-test.json`, `merge-train-push.json` or
 `merge-train-push-attempt.json` to get past a refusal: the push receipts are evidence (see "Do not run `test` again on a

@@ -12,7 +12,7 @@ import { DIAGNOSTIC_LIMIT, safeDiagnostic } from './merge-train-diagnostic.mjs';
 // @ts-expect-error — plain .mjs module without declarations
 import { safeDiagnostic as pushSafeDiagnostic } from './merge-train-push.mjs';
 // @ts-expect-error — plain .mjs module without declarations
-import { readBuildState, runBuiltSuite, verifyBuiltHead } from './merge-train-test.mjs';
+import { execSuiteCommand, readBuildState, runBuiltSuite, verifyBuiltHead } from './merge-train-test.mjs';
 // @ts-expect-error — plain .mjs module without declarations
 import { HELP } from './merge-train.mjs';
 
@@ -113,6 +113,84 @@ describe('#5976 C safeDiagnostic: header and bearer forms', () => {
   });
 });
 
+describe('#5976 C safeDiagnostic: the forms the first review found (a closed list, each one pinned)', () => {
+  // Kills: the URL rule limited to http, https and ssh; the userinfo cut at the first `/`.
+  it.each([
+    ['postgresql://holger:SYNTHPW@localhost:5432/hadron_test', 'SYNTHPW', 'postgresql://[REDACTED]@localhost:5432/hadron_test'],
+    ['redis://:SYNTHPW@cache:6379/0', 'SYNTHPW', 'redis://[REDACTED]@cache:6379/0'],
+    ['mongodb+srv://u:SYNTHPW@cluster.example.test/db', 'SYNTHPW', 'mongodb+srv://[REDACTED]@cluster.example.test/db'],
+    ['https://u:pa/ss-SYNTHPW@host.example.test/x', 'SYNTHPW', 'https://[REDACTED]@host.example.test/x'],
+    ['https://u:p@ss-SYNTHPW@host.example.test/x', 'SYNTHPW', 'https://[REDACTED]@host.example.test/x'],
+  ])('redacts the userinfo of %s', (input, secret, expected) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).toBe(expected);
+  });
+  it('leaves a URL with no userinfo, and an scp-style remote, as they are', () => {
+    for (const text of ['https://github.com/o/r.git: not found', 'git@github.com:o/r.git failed', 'fetch https://registry.example.test/pkg/-/pkg-1.0.0.tgz']) {
+      expect(safeDiagnostic(text)).toBe(text);
+    }
+  });
+  // Kills: the key-value rule without an optional quote on either side; the Authorization rule limited to `:`.
+  it.each([
+    ['{"token":"SYNTHJSON1","x":1}', 'SYNTHJSON1'],
+    ['{"api_key": "SYNTHJSON2"}', 'SYNTHJSON2'],
+    ['"Authorization": "token SYNTHJSON3"', 'SYNTHJSON3'],
+    ['{"password":"SYNTHJSON4"}', 'SYNTHJSON4'],
+    ['authorization=SYNTHEQ1', 'SYNTHEQ1'],
+    ['Authorization="token SYNTHEQ2"', 'SYNTHEQ2'],
+    ["cookie='sid=SYNTHEQ3'", 'SYNTHEQ3'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: no flag rule.
+  it.each([
+    ['pnpm --password SYNTHFLAG1 install', 'SYNTHFLAG1', 'pnpm --password [REDACTED] install'],
+    ['cmd --token=SYNTHFLAG2 -v', 'SYNTHFLAG2', 'cmd --token=[REDACTED] -v'],
+    ['cmd -p --api-key SYNTHFLAG3', 'SYNTHFLAG3', 'cmd -p --api-key [REDACTED]'],
+    ['cmd --registry-token SYNTHFLAG4 x', 'SYNTHFLAG4', 'cmd --registry-token [REDACTED] x'],
+  ])('redacts the value of the flag in %s', (input, secret, expected) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).toBe(expected);
+  });
+  // Kills: a token prefix dropped from the list; a `\b` in place of the lookbehind (which fails after `_`).
+  it.each([
+    ['npm_SYNTH0123456789abcdef', 'SYNTH0123'],
+    ['glpat-SYNTH_0123-abcdef', 'SYNTH_0123'],
+    ['xoxb-111-222-SYNTHabc', 'SYNTHabc'],
+    ['AKIASYNTHSYNTH012345', 'SYNTHSYNTH012345'],
+    ['NPM_ghp_SYNTH0123456789', 'SYNTH0123456789'],
+    ['GITHUB_hdr_SYNTH0123456789', 'SYNTH0123456789'],
+  ])('redacts the token shape in %s', (input, secret) => {
+    const out = safeDiagnostic(`value ${input} end`);
+    expect(out).not.toContain(secret);
+    expect(out).toContain('[REDACTED]');
+    expect(out.startsWith('value ') && out.endsWith(' end')).toBe(true);
+  });
+  it('does not mistake a longer word for a token prefix', () => {
+    for (const text of ['pnpm_install failed', 'the task-force sk-', 'npm_', 'a pnpm_lockfile error', 'unpacked-1.0.tgz']) {
+      expect(safeDiagnostic(text)).toBe(text);
+    }
+  });
+  // Kills: format characters and C1 controls left in, which split a token without a visible mark.
+  it.each([
+    ['a zero-width space', 'ghp_SEC\u200bRET0123'],
+    ['a zero-width joiner', 'ghp_SEC\u200dRET0123'],
+    ['a bidi mark', 'ghp_SEC\u202eRET0123'],
+    ['a soft hyphen', 'ghp_SEC\u00adRET0123'],
+    ['a word joiner', 'ghp_SEC\u2060RET0123'],
+    ['a line separator', 'ghp_SEC\u2028RET0123'],
+    ['an 8-bit CSI', 'ghp_SEC\u009bRET0123'],
+  ])('a token interrupted by %s is redacted whole', (_label, text) => {
+    const out = safeDiagnostic(`x ${text} y`);
+    expect(out).toBe('x [REDACTED] y');
+  });
+  it('keeps ordinary non-ASCII text', () => {
+    expect(safeDiagnostic('Fehler: Datei „größe.txt“ nicht gefunden ✓')).toBe('Fehler: Datei „größe.txt“ nicht gefunden ✓');
+  });
+});
+
 describe('#5976 C safeDiagnostic: the 1000-character bound', () => {
   it('is 1000', () => {
     expect(DIAGNOSTIC_LIMIT).toBe(1000);
@@ -194,6 +272,28 @@ describe('#5976 C a failed preparation step says why, without a secret', () => {
   it('drops terminal escapes from what it keeps', async () => {
     const { result } = await prepare(0, { code: 1, stderr: '\x1b[31mERR_PNPM_RED\x1b[0m\x07 done' });
     expect(result.reason).toBe('pnpm install failed: ERR_PNPM_RED done');
+  });
+  // Kills: stdout not read (tsc writes its diagnostics there); stderr before stdout.
+  it('reads stdout too, since tsc writes its errors there, and ends on stderr', async () => {
+    const tsc = await prepare(2, { code: 2, stdout: "src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.", stderr: '' });
+    expect(tsc.result.reason).toBe("tsc-slot run failed: src/a.ts(3,5): error TS2322: Type 'string' is not assignable to type 'number'.");
+    const both = await prepare(0, { code: 1, stdout: 'STDOUT_MARK', stderr: 'STDERR_MARK' });
+    expect(both.result.reason).toBe('pnpm install failed: STDOUT_MARK STDERR_MARK');
+    const long = await prepare(0, { code: 1, stdout: `${'o'.repeat(900)}STDOUT_END`, stderr: `${'e'.repeat(1100)}STDERR_END` });
+    expect(long.result.reason).toContain('STDERR_END');
+    expect(long.result.reason).not.toContain('STDOUT_END');
+  });
+  it('never carries a credential printed on stdout either', async () => {
+    const { result } = await prepare(1, { code: 1, stdout: 'DATABASE_URL=postgresql://holger:SYNTHPW@localhost/db\n{"token":"SYNTHJSON"}', stderr: '' });
+    expect(result.reason).not.toMatch(/SYNTHPW|SYNTHJSON/);
+    expect(result.reason).toContain('pnpm prisma failed');
+  });
+  // Kills: execSuiteCommand dropping stdout (the runner is what makes it reach the reason).
+  it('the real command runner returns stdout and stderr both', () => {
+    const r = execSuiteCommand(process.execPath, ['-e', "console.log('TO_STDOUT'); console.error('TO_STDERR'); process.exit(3)"], { cwd: process.cwd(), env: process.env });
+    expect(r.code).toBe(3);
+    expect(r.stdout).toBe('TO_STDOUT\n');
+    expect(r.stderr).toBe('TO_STDERR\n');
   });
   // Kills: error and signal left out, which is all a command that never started has.
   it('says why a command that never started failed', async () => {
@@ -370,5 +470,32 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`--workers <1-12>`')).toMatch(/merge-train operator's explicit grant for a train, not a host-wide grant/);
     expect(row('`--workers <1-12>`')).toMatch(/Nothing in the script checks the grant/);
     expect(GUIDE).toMatch(/`push` accepts only a result with `maxWorkers: 12` and `testSlot: false`/);
+  });
+});
+
+describe('#5976 C the recovery text in scripts/merge-train.md names what the code leaves behind', () => {
+  const source = readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8');
+  // Kills: the report directory renamed or given a third file without the guide.
+  it('the report directory holds vitest.json and vitest.json.unhandled, and the guide says rmdir alone refuses it', async () => {
+    expect(source).toContain("join(reportDir, 'vitest.json')");
+    expect(source).toContain("mkdtempSync(join(tmpdir, 'mtr-'))");
+    const run = vi.fn(async () => ({ code: 0 }));
+    await runBuiltSuite({ worktree: '/disk/train' }, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
+    const options = run.mock.calls.at(-1)?.[2] as { report?: string; unhandledReportPath?: string };
+    expect(options.unhandledReportPath).toBe(`${options.report}.unhandled`);
+    expect(GUIDE).toMatch(/holds `vitest\.json` and `vitest\.json\.unhandled`, so\s+`rmdir` refuses it/);
+    expect(GUIDE).toMatch(/only if it holds nothing but those two files/);
+  });
+  // Kills: the unreadable-process rule dropped from the quiescence step.
+  it('a process that cannot be read counts as running, and ps is the cross-check across users', () => {
+    expect(GUIDE).toMatch(/a process you cannot read counts as running/);
+    expect(GUIDE).toContain('echo "skipped: $n"');
+    expect(GUIDE).toMatch(/ps -eo pid,user,args \| grep -E 'merge-train/);
+    expect(GUIDE).toMatch(/hidepid/);
+  });
+  it('gives the birth-time command for both stat flavours and says what to do when it prints 0 or -', () => {
+    expect(GUIDE).toContain("stat -c '%U %w' <lock>");
+    expect(GUIDE).toContain("stat -f '%Su %SB' <lock>");
+    expect(GUIDE).toMatch(/prints `0` or `-`, use the modification time/);
   });
 });
