@@ -131,11 +131,13 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     expect(large.queries).toBe(small.queries);
   });
 
-  // #6936 ruling (Bill, 2026-12-22): a knowledge or App row the access map already grants READ_WRITE is not asked of the
-  // write gate (the gate costs queries per such row). This pins that choice: if the gate ever refuses a row the map grants,
-  // a label here would over-promise, and this test fails. The rows are the ones the gate refuses by rule: an install memory
-  // and a soft-deleted memory, next to an ordinary App-class row it allows.
-  it('a row the gate refuses by rule is never labelled read-write: an install memory is read-only, a deleted memory is not listed, an App row the gate allows is read-write', async () => {
+  // #6936 ruling (Bill, team chat #198882, 2026-12-22): a knowledge or App row the access map already grants READ_WRITE is
+  // not asked of the write gate (the gate costs queries per such row), so its label is the access map's answer. This test
+  // pins only the AGREEING cases: the rows the gate refuses by rule here are an install memory (a `system` row, asked of
+  // the gate regardless) and a soft-deleted memory (not listed), next to an App row the gate allows. No fixture can make
+  // the map grant READ_WRITE on a knowledge or App row the gate refuses, so the skip path itself has no disagreeing case
+  // to pin. #7952 makes the gate cheaper and removes the skip.
+  it('the cases that agree with the gate: an install memory is read-only, a deleted memory is not listed, an App row the gate allows is read-write', async () => {
     const install = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'install', urn: `${acme.id.toLowerCase()}:install-6936`, organizationId: acme.id, appId: teamAppId, isInstallMemory: true, installOfAgentId: agentR.id } });
     const deleted = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'gone', urn: `${acme.id.toLowerCase()}:gone-6936`, organizationId: acme.id, visibility: 'ORGANIZATION', deletedAt: new Date() } });
     const appRow = await db.memory.create({ data: { id: generateId(), class: 'app', name: 'app-row', urn: `${acme.id.toLowerCase()}:app-row-6936`, organizationId: acme.id, appId: teamAppId } });
