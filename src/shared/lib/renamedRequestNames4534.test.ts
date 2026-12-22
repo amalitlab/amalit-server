@@ -74,7 +74,6 @@ describe('every read and write goes through the one lookup (#4534)', () => {
   /** Files outside the rule, each with its reason: none of them reads or writes one of the server's renamed names. */
   const EXEMPT_SCRIPTS = new Map([
     ['scripts/passkey-spike/preview.mjs', 'a stand-alone spike with its own `spike_sid` cookie'],
-    ['scripts/check-own-hosts.test.ts', 'its fixtures are source text for the host check, not server code'],
     ['scripts/rename/rename-to-amalit.mjs', 'the rename tool; it names the former spellings to replace them'],
   ]);
   const walk = (root: string, keep: (f: string) => boolean) =>
@@ -84,7 +83,8 @@ describe('every read and write goes through the one lookup (#4534)', () => {
       .map((f) => ({ f, text: readFileSync(f, 'utf8') }));
   const sources = [
     ...walk('src', (f) => f.endsWith('.ts') && !f.endsWith('.test.ts') && !/\/(test|generated)\//.test(f) && !f.endsWith('lib/renamedRequestNames.ts')),
-    ...walk('scripts', (f) => /\.(ts|mjs|cjs|js)$/.test(f) && !EXEMPT_SCRIPTS.has(f)),
+    // The scripts are walked as `src` is: tests and their fixtures are source text for a check, not server code (#7745 F3).
+    ...walk('scripts', (f) => /\.(ts|mjs|cjs|js)$/.test(f) && !/\.test\.[a-z]+$/.test(f) && !/\/(test|testdata|fixtures|__fixtures__)\//.test(f) && !EXEMPT_SCRIPTS.has(f)),
   ];
   const matching = (pattern: RegExp) => sources.filter(({ text }) => pattern.test(text)).map(({ f }) => f);
 
@@ -95,6 +95,9 @@ describe('every read and write goes through the one lookup (#4534)', () => {
     expect(found).toContain('src/modules/auth/auth/oauth.ts');
     expect(found.some((f) => f.startsWith('scripts/'))).toBe(true);
     for (const f of EXEMPT_SCRIPTS.keys()) expect(() => readFileSync(f, 'utf8'), f).not.toThrow();
+    // What the walk leaves out, left out: no dependency tree, no test or fixture of the scripts.
+    expect(found.filter((f) => f.includes('node_modules/') || /\.test\.[a-z]+$/.test(f))).toEqual([]);
+    expect(found).not.toContain('scripts/check-own-hosts.test.ts');
   });
 
   it('no source reads a renamed header, under either name, without it', () => {
