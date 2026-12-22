@@ -698,7 +698,11 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // ruling or decision label (R1, R211, ruling A, ruling 0260, Ruling DY-5, option A, D-2026-09-13-004, V56) or a question code (QEG, QPX, QFR, ...); they
 // state the behaviour and keep the spec URN and the issue number. A client that matches on a description's text reads the new wording; no field, argument, type or enum value changes. The Question
 // feature's own code format (`QA`, `QB`) stays where the feature documents it. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.120.0';
+// 0.121.0 — CHANGED TYPE (GraphQL; the same selections keep working) (cor:acl:110:02): `regenerateAppKey` answers `AppKeyRegenerated { app: App, rawKey: String! }`,
+// where it answered `AppCreated { app: App!, rawKey }`. `app` is the App as its own read answers the caller, and null when the caller may not read it; `rawKey` is
+// unchanged. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
+// `AppCreated` for this mutation reads the new name, and one that relied on `app` being non-null reads null where it may not read the App. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.121.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -46,6 +46,8 @@ describe('platform registers its own test fillers (#6897)', () => {
 
   it('the composition runs platform\'s filler before the modules above', () => {
     expect(above).toContain('fillPlatformForTests();');
-    expect(above.indexOf('fillPlatformForTests();')).toBeLessThan(above.indexOf("projNeeds.provide('matcherTickSteps'"));
+    // A filler still in `fillAboveCore.ts` (analytics's `requestCountsAsActivity`) stands for the modules above.
+    expect(above.indexOf("analyticsNeeds.provide('requestCountsAsActivity'")).toBeGreaterThan(0);
+    expect(above.indexOf('fillPlatformForTests();')).toBeLessThan(above.indexOf("analyticsNeeds.provide('requestCountsAsActivity'"));
   });
 });

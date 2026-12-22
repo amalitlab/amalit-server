@@ -2772,11 +2772,6 @@ const restTypeDefs = `#graphql
     createdAt: DateTime!
   }
 
-  # 005-agent-subscription: User-side license expressing "this user is
-  # authorized to use this agent." Auto-provisioned on first user-attributed
-  # contact (server-side, not via a public mutation in v1); revocable by an
-  # ADMIN/OWNER of the Agent's owning org.
-
   """
   017-chat-visibility-and-personal-memory: a chat is created in one
   of two tiers, chosen by the user at chat creation and immutable
@@ -2791,6 +2786,12 @@ const restTypeDefs = `#graphql
     shared
   }
 
+  """
+  005-agent-subscription: User-side license expressing "this user is
+  authorized to use this agent." Auto-provisioned on first user-attributed
+  contact (server-side, not via a public mutation in v1); revocable by an
+  ADMIN/OWNER of the Agent's owning org.
+  """
   type AgentSubscription {
     userId: ID!
     agentId: ID!
@@ -2914,10 +2915,23 @@ const restTypeDefs = `#graphql
 
 
   """
-  Returned once at App creation / regenerateAppKey — the raw key is never stored
+  Returned once at App creation — the raw key is never stored
   """
   type AppCreated {
     app: App!
+    rawKey: String!
+  }
+
+  """
+  The answer to regenerateAppKey: the new raw key, returned once (it is never stored), and the App it belongs to.
+  app is the App as its own read answers this caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02): the App
+  when the caller may read it, null when not, or when that read could not be made (the rotation has committed by then
+  and rawKey is shown once, so the answer keeps rawKey). Managing an App's keys is authority over the keys, not a read
+  of the App, so a caller who may rotate the key but not read the App still gets rawKey, and app is null. Today every
+  caller who may rotate a key can also read the App; this keeps the two from drifting if that changes.
+  """
+  type AppKeyRegenerated {
+    app: App
     rawKey: String!
   }
 
@@ -6075,7 +6089,7 @@ const restTypeDefs = `#graphql
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
-    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with no control character but a line feed and no invisible or direction-changing character; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
+    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with no control character but a line feed (so no tab), no lone surrogate, no line or paragraph separator (U+2028, U+2029), no interlinear annotation mark (U+FFF9 to U+FFFB), no default-ignorable character (an invisible or direction-changing one), and no private-use or unassigned code point; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
     values: JSON!
     "Who holds the grant, with the limits on each kind. WORKER: a live worker of the App, never for secret.use. AGENT: an agent installed and licensed in the App. APP: the App itself (holderRef is its id), only for memory.read, memory.write and secret.use, and only on the person arm (appRef; a bound worker session cannot name it); memory.read and memory.write are held by APP and by nothing else. USER: a live person, only for secret.reveal. These limit the holder and the action; they do not let every caller name every kind. For a WORKER or AGENT holder, a bound worker session may name only itself (WORKER) or its own role agent (AGENT); a person who manages the App (appRef) may name any holder that passes these limits. Any other holder is refused (GRANT_HOLDER_NOT_ALLOWED)."
     holderKind: GrantHolderKind!
@@ -10721,10 +10735,11 @@ const restTypeDefs = `#graphql
     (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:acl:010:01).
     Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. The replacement key holds no scopes.
     Not a platform admin by that role alone, as for createAppKey (#7044).
+    The answer's app is the App as its own read answers the caller, and may be null (see AppKeyRegenerated); rawKey is always there.
 
     Accepts the entity's ID or URN.
     """
-    regenerateAppKey(appRef: ID!): AppCreated!
+    regenerateAppKey(appRef: ID!): AppKeyRegenerated!
 
     """
     Create a NEW free-standing app-class memory in an App with at
