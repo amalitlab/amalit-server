@@ -8,17 +8,28 @@
  * anything else a request carried, so a span holds no value a line does not. A sink that throws is caught here and
  * dropped: the response, the job's result and every access decision are the same with telemetry on, off or failing.
  */
-import type { WorkScope } from './workScope.js';
+import { currentWorkScope, type DbSpanRecord, type WorkScope } from './workScope.js';
 
 /** One request line as it was written, and the window of the work it describes (`performance.now()` milliseconds). */
 export interface RequestLineRecord {
   readonly fields: Record<string, unknown>;
   readonly startedAt: number;
   readonly endedAt: number;
+  /** The scopes whose database work the line counts: their operations are the span's children (slice 3b). */
+  readonly dbScopes: readonly WorkScope[];
+}
+
+/** Which database operations become spans (slice 3b). */
+export interface DbSpanLimits {
+  /** Operations shorter than this many milliseconds get no span. */
+  readonly minMs: number;
+  /** The most database spans in one trace; 0 makes none. */
+  readonly max: number;
 }
 
 /** What telemetry does with a finished unit of work. Implemented by otel.ts. */
 export interface SpanSink {
+  readonly dbSpans: DbSpanLimits;
   /** A closed request and the lines it wrote: one root span per line. */
   requestLines(records: readonly RequestLineRecord[]): void;
   /** A finished job pass, its `job.pass` line's fields and the time it ended: a pass span with a child per step. */
@@ -41,6 +52,52 @@ export function spanSinkActive(): boolean {
   return sink !== null;
 }
 
+/** The shortest held record in a scope and its descendants: the one a longer operation replaces (#7490). */
+function shortestHeld(scope: WorkScope, best: { owner: DbSpanRecord[]; index: number; ms: number } | null = null): { owner: DbSpanRecord[]; index: number; ms: number } | null {
+  const held = scope.dbSpans;
+  if (held) {
+    for (let i = 0; i < held.length; i++) if (best === null || held[i].ms < best.ms) best = { owner: held, index: i, ms: held[i].ms };
+  }
+  for (const child of scope.children) best = shortestHeld(child, best);
+  return best;
+}
+
+/**
+ * Keep one finished database operation of the current scope for a span. Whether its trace is sampled is known only when
+ * the root span is made, so every request keeps its candidates; the minimum duration and the cap bound what is held.
+ * The cap is a total per root scope (#7490): a trace never makes more than `max` spans, so an MCP batch of N calls holds
+ * no more than `max` records between them, which also bounds each scope. A full root keeps its longest: a longer
+ * operation takes the place of the shortest held anywhere in the request; an equal one does not. Never throws: it runs
+ * while the operation's own result or error is on its way to the caller.
+ */
+export function noteDbOperation(model: string | undefined, operation: string, startedAt: number, ms: number, failed: boolean): void {
+  if (sink === null) return;
+  try {
+    const { minMs, max } = sink.dbSpans;
+    if (ms < minMs || max === 0) return;
+    const scope = currentWorkScope();
+    if (!scope) return;
+    let root = scope;
+    while (root.parent) root = root.parent;
+    const record: DbSpanRecord = { model: model ?? null, operation, startedAt, ms, failed };
+    if (root.dbSpansHeld < max) {
+      (scope.dbSpans ??= []).push(record);
+      root.dbSpansHeld++;
+      return;
+    }
+    const shortest = shortestHeld(root);
+    if (shortest === null || ms <= shortest.ms) return;
+    if (shortest.owner === scope.dbSpans) {
+      shortest.owner[shortest.index] = record;
+      return;
+    }
+    shortest.owner.splice(shortest.index, 1);
+    (scope.dbSpans ??= []).push(record);
+  } catch {
+    // The operation has run; a failing sink loses its span only.
+  }
+}
+
 /** Hand a closed request's lines to the sink. Never throws. */
 export function emitRequestSpans(records: readonly RequestLineRecord[]): void {
   if (sink === null) return;
@@ -61,7 +118,7 @@ export function emitJobSpans(scope: WorkScope, fields: Record<string, unknown>, 
   }
 }
 
-/** How long the server's shutdown waits for buffered spans to leave (#7442 BLIND P2-2). */
+/** How long the server's shutdown waits for buffered spans to leave (#7442). */
 export const SPAN_FLUSH_LIMIT_MS = 2000;
 
 /**

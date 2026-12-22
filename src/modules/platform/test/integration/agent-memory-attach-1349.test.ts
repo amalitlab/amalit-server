@@ -1571,6 +1571,9 @@ describe('#1357 round 5 (@codex, PR #1357)', () => {
       data: { id: generateId(), handle: `padmin2-${suffix}`, githubUsername: `padmin2-${suffix}`, roles: ['ADMIN'] },
     });
     const adminKey = (await mintUserApiKey(db, { userId: admin.id, label: 'k', createdBy: admin.id, issuedVia: 'test', oauthScopes: ['account'] })).rawKey;
+    // hadron-internal#144 (QUR A): setting an Agent PUBLIC takes its own managers, not the platform role alone, so the
+    // publisher here is also an ADMIN of the owning organization.
+    await db.orgMember.create({ data: { organizationId: attackerOrgId, userId: admin.id, role: 'ADMIN' } });
     const { app } = await createDbAppWithKey(db, 'covered-order', attackerOrgId);
     const scoped = await db.memory.create({
       data: { id: generateId(), organizationId: attackerOrgId, appId: app.id, urn: `attacker-${suffix}:covered-order`, name: 'co', class: 'knowledge', visibility: 'ORGANIZATION' } as never,

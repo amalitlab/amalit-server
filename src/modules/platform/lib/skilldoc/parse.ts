@@ -25,6 +25,7 @@
 import { parse as parseYaml } from 'yaml';
 import { normalizeBody, normalizeDescription } from './normalize.js';
 import { PRE_AMALIT_HUMAN_LINE, HUMAN_LINE, LEGACY_HUMAN_LINE } from './render.js';
+import { hasCurrentUrnPrefix } from '../../../../shared/lib/urnScheme.js';
 
 /** `---\n…\n---\n` framing. The header group is optional so an EMPTY block is
  *  still frontmatter — to the host, and therefore to the frontmatter rule. */
@@ -137,7 +138,7 @@ export class SkillFileParseError extends Error {}
  * stays in their body rather than pairing their file to one of our nodes.
  */
 export function isNodeUrn(tok: string): boolean {
-  if (!tok.startsWith('hrn:node:') || tok.includes('::')) return false;
+  if (!hasCurrentUrnPrefix(tok, 'node') || tok.includes('::')) return false;
   // hrn:node:<root>:<slug>:<loc…> — at least one loc segment, none empty.
   const parts = tok.split(':');
   if (parts.length < 5) return false;

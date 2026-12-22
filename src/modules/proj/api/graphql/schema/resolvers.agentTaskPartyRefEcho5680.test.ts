@@ -107,3 +107,30 @@ describe('#5680 the party refusals never quote the ref', () => {
     expect(after.status).toBe('started');
   });
 });
+
+describe('a person is named by their handle as written', () => {
+  const participant = async (handle: string) => {
+    const u = await db.user.create({ data: { id: generateId(), handle, roles: ['READER'] }, select: { id: true } });
+    await db.appMember.create({ data: { appId: app.id, userId: u.id, role: 'member' } });
+    return u.id;
+  };
+
+  it.each(['da_a', 'dan%', '%', 'dana\\', 'dan\\', '\\'])('%s is not the handle dana', async (handle) => {
+    await participant('dana');
+    for (const [field, code] of [['owner', 'TASK_OWNER_INVALID'], ['assignee', 'TASK_ASSIGNEE_INVALID']]) {
+      const same = await refusal(create({ [field]: { user: UNKNOWN_USER } }));
+      const e = await refusal(create({ [field]: { user: handle } }));
+      expect(e.extensions?.code).toBe(code);
+      expect({ message: e.message, extensions: e.extensions }).toEqual({ message: same.message, extensions: same.extensions });
+    }
+  });
+
+  it('a handle with an underscore names its own holder, ignoring case, beside a look-alike', async () => {
+    await participant('danxlee');
+    const id = await participant('dan_lee');
+    for (const handle of ['dan_lee', '@DAN_LEE']) {
+      const t = await create({ assignee: { user: handle } });
+      expect((await db.agentTask.findUniqueOrThrow({ where: { id: t.id } })).assigneeUserId).toBe(id);
+    }
+  });
+});

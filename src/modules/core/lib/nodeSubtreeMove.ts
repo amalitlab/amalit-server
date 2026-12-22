@@ -66,7 +66,8 @@ import type { Prisma } from '../../../generated/prisma/index.js';
 import { normalizeObjectType } from './enforceNodeSchema.js';
 import { recordUrnRename } from './urnAlias.js';
 import { safeEdgeUrnV2, safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
-import { UrnNotQualifiedError, UrnParseError, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
+import { UrnNotQualifiedError, UrnParseError, hasSchemePrefix, normalizeUrnForLookup } from '../../../shared/lib/urn.js';
+import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 import { resolveNodeRef, isConcealedNodeRefAmbiguity, type NodeRefProjection } from './entityRef/nodeRef.js';
 import { AmbiguousLegacyUrnError, NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { isId } from '../../../shared/lib/entityRef/shape.js';
@@ -84,6 +85,8 @@ import {
   type SnapshotSourceNode,
   type SnapshotEditor,
 } from './nodeRevisionSnapshot.js';
+import type { AuthContext } from '../../auth/middleware/auth.js';
+import { OWN_READ_REFUSAL, readsInOwnRight } from './auth/ownRead.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../auth/lib/ownerLimits/nodes.js';
 
 /** A node OUTSIDE the moving set already occupies a destination slot. */
@@ -128,6 +131,14 @@ export class CrossMemoryMoveUnsupportedError extends Error {
   }
 }
 
+/** hadron-internal#157: the caller does not read the source memory in their own right (`ownRead.ts`); GraphQL answers it FORBIDDEN. */
+export class MoveNeedsOwnReadError extends CrossMemoryMoveUnsupportedError {
+  constructor() {
+    super(OWN_READ_REFUSAL);
+    this.name = 'MoveNeedsOwnReadError';
+  }
+}
+
 /** A moved node violates the destination memory's collection schema. */
 export class SubtreeMoveSchemaViolationError extends Error {
   constructor(message: string) {
@@ -167,7 +178,7 @@ function relativeContentLinks(content: string): Array<{ raw: string; target: str
   const links: Array<{ raw: string; target: string }> = [];
   for (const match of content.matchAll(/\[\[([^\]\r\n]+)\]\]/g)) {
     const target = match[1].split('|', 1)[0].trim();
-    if (target && !isId(target) && !target.startsWith('hrn:') && !target.startsWith('urn:')) {
+    if (target && !isId(target) && !hasSchemePrefix(target)) {
       links.push({ raw: match[0], target });
     }
   }
@@ -327,10 +338,11 @@ export async function moveNodeSubtree(
     authorizeLockedMemory?: (memoryId: string) => Promise<void>;
     /**
      * #1331 — the caller, for the role writer level of every moved node (judged on the
-     * LOCKED subtree, in the memory it leaves and the one it enters). Omitted only by
-     * server-authored callers.
+     * LOCKED subtree, in the memory it leaves and the one it enters), and, across memories, the caller who must read the
+     * source in their own right (hadron-internal#157). REQUIRED, so a new call site cannot skip both by omission: `null`
+     * only for a server-authored move, which acts for no caller.
      */
-    principal?: RoleWriterPrincipal;
+    principal: RoleWriterPrincipal | null;
     /**
      * #5015 (cor:acl:150:04) — the person whose act this move is, for the owner-limit refusal's form (null for an
      * unattended or impersonated caller). REQUIRED so a new caller states it. A move into a memory of ANOTHER owner adds
@@ -395,6 +407,10 @@ export async function moveNodeSubtree(
   }
   for (const memoryId of [...new Set([srcMemoryId, destMemoryId])].sort()) {
     await opts.authorizeLockedMemory?.(memoryId);
+  }
+  // hadron-internal#157: a subtree that leaves its memory takes its content along. Asked here, once, for both move surfaces.
+  if (crossMemory && opts.principal && !(await readsInOwnRight(tx, opts.principal as AuthContext, srcMemoryId))) {
+    throw new MoveNeedsOwnReadError();
   }
 
   for (const id of opts.planOnly ? [] : reconcileIds) {
@@ -619,7 +635,7 @@ export async function moveNodeSubtree(
   const sourceMemoryUrn = memoryUrns.get(srcMemoryId)!;
   const targetMemoryUrn = memoryUrns.get(destMemoryId)!;
   const aliasKey = (memoryUrn: string, loc: string) =>
-    safeNodeUrnV2(memoryUrn, loc).slice('hrn:node:'.length);
+    safeNodeUrnV2(memoryUrn, loc).slice(urnPrefix('node').length);
   // #6252: historical mint records no longer grant an alias; register aliases remain independent.
   const leavesAlias = new Set<SnapshotSourceNode>();
   if (leavesAlias.size < subtree.length) {
@@ -768,7 +784,7 @@ export async function moveNodeSubtree(
       if (previousUrn === urn) continue;
       await recordUrnRename(tx, {
         entityType: 'EDGE', entityId: e.id,
-        oldUrn: previousUrn.slice('hrn:edge:'.length), newUrn: urn.slice('hrn:edge:'.length),
+        oldUrn: previousUrn.slice(urnPrefix('edge').length), newUrn: urn.slice(urnPrefix('edge').length),
         createdBy: editor.userId ?? editor.info ?? null,
       });
       carriedThreadEdgeChanges.push({ edgeId: e.id, previousUrn, urn });
@@ -967,7 +983,7 @@ async function rebaseMovedEdges(
     if (previousUrn === urn) continue;
     await recordUrnRename(tx, {
       entityType: 'EDGE', entityId: p.id,
-      oldUrn: previousUrn.slice('hrn:edge:'.length), newUrn: urn.slice('hrn:edge:'.length),
+      oldUrn: previousUrn.slice(urnPrefix('edge').length), newUrn: urn.slice(urnPrefix('edge').length),
       createdBy: a.createdBy,
     });
     changes.push({ edgeId: p.id, previousUrn, urn });

@@ -253,7 +253,7 @@ describe('the schema read', () => {
 });
 
 describe('paths beside it', () => {
-  it.each(['/auth/v2/graphql', '/auth/graphql', '/core/v1/graphql'])('%s is not served', async (path) => {
+  it.each(['/auth/v2/graphql', '/auth/graphql', '/core/v2/graphql'])('%s is not served', async (path) => {
     const res = await fetch(`${base}${path}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '{ __typename }' }),
     });
@@ -262,7 +262,8 @@ describe('paths beside it', () => {
 });
 
 describe(`GET ${MODULE_ENDPOINTS_PATH}: the list of module endpoints`, () => {
-  const EXPECTED = '{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"}}}';
+  // core states its part too since amalit-server#6898 PR 3 (coreEndpoint6898.test.ts pins core's endpoint itself).
+  const EXPECTED = '{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"},"core":{"version":"v1","url":"/core/v1/graphql"}}}';
 
   it('answers the list, with no credential, no database write and nothing per caller', async () => {
     const events = await db.usageEvent.count();
@@ -299,7 +300,7 @@ describe(`GET ${MODULE_ENDPOINTS_PATH}: the list of module endpoints`, () => {
   it('every address in it, resolved against the address the list was read from, is a GraphQL endpoint', async () => {
     const listAt = `${base}${MODULE_ENDPOINTS_PATH}`;
     const list = await (await fetch(listAt)).json() as { modules: Record<string, { version: string; url: string }> };
-    expect(Object.keys(list.modules)).toEqual(['auth']);
+    expect(Object.keys(list.modules)).toEqual(['auth', 'core']);
     for (const entry of Object.values(list.modules)) {
       const address = new URL(entry.url, listAt);
       expect(address.origin).toBe(new URL(base).origin);

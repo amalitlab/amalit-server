@@ -46,6 +46,8 @@ beforeEach(async () => {
   userId = (await db.user.create({ data: { githubId: 5128, githubUsername: 'mv5128', roles: ['ADMIN'] } })).id;
   const made = await createDbOrgAndGraph(db, { orgName: 'mv5128', graphName: 'src' });
   src = made.graph;
+  // Moving content out of a memory takes a read of it in the caller's own right (hadron-internal#157): a membership.
+  await db.orgMember.create({ data: { organizationId: made.org.id, userId, role: 'CONTRIBUTOR' } });
   dest = await resolvers.Mutation.createMemory({}, { orgRef: made.org.id, name: 'dest' }, ctx());
 });
 afterEach(() => {

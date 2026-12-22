@@ -2,7 +2,7 @@
  * #6182 (parent #6066): behavioural pins for the existing `merge-train record` refusal guards.
  *
  * Every case runs the real `main(['record', ...])` against an isolated fake runner: no real GitHub or chat call is made.
- * A refusal must come before any write (a `gh api ... --method POST` comment or a `amalit team chat post`) and before
+ * A refusal must come before any write (a `gh api ... --method POST` comment or an `amalit team chat post`) and before
  * any finish command is printed, and each guard has a valid control that does record. The guard each pin protects is
  * named on its `describe`; removing that guard turns the pin red (each mutant and the tests it fails are in the PR).
  */
@@ -116,6 +116,14 @@ describe('#6182 (1) bound operator mismatch (record: `opts.operator` vs the sess
   });
   it('control: --operator naming the bound worker (any case) records', () => {
     expectRecorded(record({}, ['--operator', 'maren']));
+  });
+});
+
+describe('#6467 a session whose worker name is blank (record: `!session.workerName.trim()`)', () => {
+  // Removing the guard leaves the identity reads to pass (the fixture's worker read answers whatever the name), so the
+  // batch would record under a blank operator; each case below fails then.
+  it.each([['empty', ''], ['only spaces', '   '], ['only a tab and a newline', '\t\n']])('refuses a workerName that is %s, before any write', (_label, workerName) => {
+    expectRefused(record({ workerName }), 'bound operator session unavailable or mismatched');
   });
 });
 
@@ -240,6 +248,17 @@ describe('#6182 multiline --signature', () => {
   const multiline = `${SIG}\nInjected second line`;
   it('record refuses it before any external call, the identity reads included', () => {
     const r = record({}, [], multiline);
+    expectRefused(r, 'signature does not identify the bound worker');
+    expect(r.calls).toEqual([]);
+  });
+  // #6467: a carriage return is a line break too. The LF-only case above stays green if the pattern's `[^\r\n]*` tail
+  // becomes `[^\n]*`, or its name class `[^\]\r\n]+` becomes `[^\]\n]+`; each case below kills one of those two.
+  it.each([
+    ['in the model part, after the worker link', `${SIG}\rInjected second line`],
+    ['in the worker name', SIG.replace('Maren', 'Mar\ren')],
+  ])('record refuses a carriage return %s before any external call', (_where, withCr) => {
+    expect(withCr).toContain('\r');
+    const r = record({}, [], withCr);
     expectRefused(r, 'signature does not identify the bound worker');
     expect(r.calls).toEqual([]);
   });

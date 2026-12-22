@@ -8,6 +8,7 @@
  * DELETES: a grant may name any row it ever wrote (FK RESTRICT), and what a retired action allows is not defined yet.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { ACT_TEXT_TYPE, DESCRIBED_ACT_ACTION } from './actText.js';
 import { summaryPlaceholders } from './summary.js';
 
 export const ACTION_ENFORCEMENT = ['SERVER', 'CREDENTIAL', 'HARNESS_INSTRUCTION', 'RECORDED_ONLY'] as const;
@@ -112,7 +113,8 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
   },
   // #3823 (ruling 0267, cor:agt:040:11 r8): the two boot-prompt grants. The edit names ONE source node (a single value, enforced
   // where it is spent); the batch names the compiled prompts it covers. The signer must manage the App, and what more the signer must
-  // manage for the named node is judged where the grant is spent (src/lib/grants/bootPromptGrant.ts), on the node itself.
+  // manage for the named node is judged where the grant is spent (src/lib/grants/bootPromptGrant.ts), on the node itself; for the
+  // edit's source in an Agent's own system memory, when it is signed too (issuers.ts, hadron-internal#135).
   {
     name: 'bootprompt.source.edit', source: 'PLATFORM', parameters: [{ name: 'sourceNode', type: 'node-ref', refusesWildcard: true }], tool: null,
     enforcement: 'SERVER', issuerRule: 'APP_MANAGER', summaryTemplate: 'Change the text of the boot prompt source {sourceNode} in {app}, once, within an hour',
@@ -214,6 +216,18 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
       { name: 'query-shape', type: 'prod-query-shape', refusesWildcard: true },
     ],
     summaryTemplate: 'Read {target} of production, only: {query-shape}',
+    reach: 'WORKER_OR_ROLE_AGENT',
+  },
+  // #6406 (cor:acl:140:02 "The described act"; Holger QPS A and QPW A, 2026-12-16): the ONE action for an act a person describes in
+  // words. The words are the grant's value (`act`, ./actText.ts), so describing an act adds no action. The server cannot judge whether an
+  // act matches words: the holder does, and records the use before it acts (`recordGrantUse`), hence HARNESS_INSTRUCTION, and the sentence
+  // tells the signer so. It never unlocks an act the server enforces (ruling 0183): every such door asks for its own action by name. Signed
+  // by whoever manages the App, with no further condition. A role agent's grant reaches its live workers, never its headless runs. The
+  // action sets no limits of its own; create.ts requires each grant to state one. The quoted words come LAST, so nothing follows them.
+  {
+    name: DESCRIBED_ACT_ACTION, source: 'PLATFORM', tool: null, enforcement: 'HARNESS_INSTRUCTION', issuerRule: 'APP_MANAGER',
+    parameters: [{ name: 'act', type: ACT_TEXT_TYPE, refusesWildcard: true }],
+    summaryTemplate: 'In {app}, do an act described in words. Amalit does not enforce this act. The exact words: {act}',
     reach: 'WORKER_OR_ROLE_AGENT',
   },
 ];

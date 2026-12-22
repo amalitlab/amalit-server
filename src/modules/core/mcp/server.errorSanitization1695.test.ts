@@ -9,6 +9,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { objectMutations, objectQueries } from '../api/graphql/schema/resolvers.object.js';
 import * as locValidation from '../lib/validateLoc.js';
 import * as urnValidation from '../../../shared/lib/urn.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../composition/test/startServerFixture.js';
@@ -25,7 +26,9 @@ const failure = () => new Prisma.PrismaClientValidationError(privateDetail, { cl
 // Resolver maps include heterogeneous GraphQL signatures; the spies only
 // replace an async failure at the delegation boundary.
 const mutations = resolvers.Mutation as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-const queries = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+// The object tools call core's own maps (#7499), so a spy on the composed copy would not reach them.
+const ownMutations = objectMutations as unknown as typeof mutations;
+const ownQueries = objectQueries as unknown as typeof mutations;
 
 beforeAll(async () => {
   server = createHttpServer(await createServerOnCleanDb());
@@ -69,7 +72,7 @@ describe('#1695 MCP raw-fallback sites', () => {
     ['hadron_replace_text', 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
   ])('%s redacts a deep Prisma failure and reports failure', async (tool, resolver, args) => {
     const error = failure();
-    vi.spyOn(mutations, resolver).mockRejectedValueOnce(error);
+    vi.spyOn(resolver in ownMutations ? ownMutations : mutations, resolver).mockRejectedValueOnce(error);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, args));
     expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ error }));
@@ -79,7 +82,7 @@ describe('#1695 MCP raw-fallback sites', () => {
     ['hadron_get_object', 'object', { ref: urn }],
     ['hadron_find_objects', 'findObjects', { memoryUrn, type: 'item' }],
   ])('%s redacts read/query Prisma failures', async (tool, resolver, args) => {
-    vi.spyOn(queries, resolver).mockRejectedValueOnce(failure());
+    vi.spyOn(ownQueries, resolver).mockRejectedValueOnce(failure());
     vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, args));
   });

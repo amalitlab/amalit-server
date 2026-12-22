@@ -7,7 +7,6 @@ import { deserializeTags } from '../../../../../shared/integrations/db/provider.
 import {
   type Context,
   requireRole,
-  granteeShareAccess,
   canReadMemoryRecord,
   MEMORY_RECORD_GATE_SELECT,
   pageArgs,
@@ -429,8 +428,9 @@ export const memoryQueries = {
       // 023-app-shape Phase 2b: App-key callers get the union of their
       // installed Agents' memoryItems (App↔Agent is N:M via AppAgent). The
       // union is assembled in memory — App memory sets are small — then
-      // class-filtered, sorted, and page-sliced with an exact total.
-      if (ctx.appId) {
+      // class-filtered, sorted, and page-sliced with an exact total. #1880: not a worker session's credential, whose App id is
+      // no key; it lists as its holder does in that session, below.
+      if (ctx.appId && !ctx.workerCredential) {
         // #6153 S5: the memories of the App's installed, licensed Agents' items in a role that grants the App its memory, the
         // register's `appIdReach.keyListing`; null when the App is missing, deleted or uninstalled.
         const app = await memoryAccessRules().appIdReach.keyListing({ db: ctx.db, appId: ctx.appId, include: MEMORY_INCLUDE });

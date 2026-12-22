@@ -12,9 +12,13 @@
 //   - empty-after-trim rejected when the param is present (callers must
 //     OMIT the param for root-level, not pass an empty string)
 
+import { ANY_SCHEME_PATTERN, anyUrnPrefixes, urnPrefix } from '../../../shared/lib/urnScheme.js';
+
+/** The scheme and type word of a URN of any scheme the server reads: the lenient door, which takes the legacy `urn:` too. */
+const SCHEME_AND_TYPE_PREFIX = new RegExp(`^(${ANY_SCHEME_PATTERN}):([a-zA-Z]+):`);
+
 const ACCEPTED_URN_PREFIXES = [
-  'hrn:memory:', 'hrn:node:',
-  'urn:memory:', 'urn:node:', // legacy scheme, accepted forever (issue #239)
+  ...anyUrnPrefixes('memory'), ...anyUrnPrefixes('node'), // the legacy scheme too, accepted forever (issue #239)
   'loc:',
 ];
 const KNOWN_URN_TYPES = ['org', 'memory', 'agent', 'app', 'node'] as const;
@@ -65,7 +69,7 @@ export function validateParentRel(parentRel: string | undefined): void {
 
   // Reject other hrn:<type>: / urn:<type>: prefixes (silent coercion is a
   // security risk).
-  const urnMatch = trimmed.match(/^(hrn|urn):([a-zA-Z]+):/);
+  const urnMatch = trimmed.match(SCHEME_AND_TYPE_PREFIX);
   if (urnMatch) {
     const scheme = urnMatch[1];
     const type = urnMatch[2];
@@ -74,7 +78,7 @@ export function validateParentRel(parentRel: string | undefined): void {
       ? `'${scheme}:${type}:' addresses an entity, not a subtree path.`
       : `'${scheme}:${type}:' is not a known URN type.`;
     throw new InvalidParentRelError(
-      `parentRel cannot start with '${scheme}:${type}:'. ${hint} Pass a bare rel-path, or use 'hrn:memory:' / 'hrn:node:'.`,
+      `parentRel cannot start with '${scheme}:${type}:'. ${hint} Pass a bare rel-path, or use '${urnPrefix('memory')}' / '${urnPrefix('node')}'.`,
     );
   }
 

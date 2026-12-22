@@ -1,5 +1,4 @@
 kind	file	count
-import	src/modules/platform/api/graphql/schema/resolvers.appProperties.ts	1
 import	src/modules/platform/api/graphql/schema/resolvers.query.agent.ts	1
 import	src/modules/platform/controller/operations/chatTurn.ts	1
 import	src/modules/platform/controller/operations/testAiServiceConfig.ts	3
@@ -143,7 +142,7 @@ table-read-up	src/modules/proj/lib/agentTasks/stall.ts	5
 table-read-up	src/shared/lib/hadronServer.ts	1
 table-write	src/composition/mcp/runTools.ts	1
 table-write	src/composition/mcp/server.ts	3
-table-write	src/composition/server.ts	2
+table-write	src/composition/server.ts	1
 table-write	src/modules/auth/controller/operations/mergeUsers.ts	2
 table-write	src/modules/auth/middleware/auth.ts	1
 table-write	src/modules/billing/lib/metering/index.ts	2
@@ -541,10 +540,7 @@ test-composition	src/modules/core/api/graphql/schema/resolvers.validationTaskSet
 test-composition	src/modules/core/api/graphql/schema/resolvers.vectorWindowObserver3642.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/resolvers.writerLevelState.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/suppliedUrnRaceHttp6081.test.ts	1
-test-composition	src/modules/core/api/graphql/schema/typeDefs.approvalNullDocs5539.test.ts	1
 test-composition	src/modules/core/api/graphql/schema/typeDefs.detourReturned4124.test.ts	1
-test-composition	src/modules/core/api/graphql/schema/typeDefs.edgeOnlyContract3558.test.ts	1
-test-composition	src/modules/core/api/graphql/schema/typeDefs.nodeExportDescriptions461.test.ts	1
 test-composition	src/modules/core/api/signingCeremony1632.test.ts	1
 test-composition	src/modules/core/api/signingCeremonyLockOrder3737.test.ts	1
 test-composition	src/modules/core/api/signingSurface1895.test.ts	1
@@ -705,11 +701,7 @@ test-composition	src/modules/core/services/embedding/vectorFollowups4779.test.ts
 test-composition	src/modules/core/services/embedding/vectorRankBound4994.test.ts	1
 test-composition	src/modules/core/services/embedding/vectorRecallSmallTenant438.test.ts	1
 test-composition	src/modules/core/test/diagnostics/nodeBatchRevisionPool2715.diag.test.ts	1
-test-composition	src/modules/core/test/graphql/findNodes-where-arg.test.ts	1
-test-composition	src/modules/core/test/graphql/memorySchema-arg.test.ts	1
 test-composition	src/modules/core/test/graphql/node-role-filter-1322.test.ts	1
-test-composition	src/modules/core/test/graphql/nodes-isRunnable-arg.test.ts	1
-test-composition	src/modules/core/test/graphql/objectType-arg.test.ts	1
 test-composition	src/modules/core/test/integration/033-us2-chunk-retrieval.test.ts	1
 test-composition	src/modules/core/test/integration/033-us2-chunking.test.ts	1
 test-composition	src/modules/core/test/integration/033-us3-expand-degraded.test.ts	1
