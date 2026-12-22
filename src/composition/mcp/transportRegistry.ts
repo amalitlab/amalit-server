@@ -22,7 +22,7 @@ import { NodeStreamableHTTPServerTransport as StreamableHTTPServerTransport, toN
 import type { Request, Response } from 'express';
 import { db } from '../../shared/integrations/db/client.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage, getCurrentUserRoles, resolveCredentialContextWithStatus, type AuthContext } from '../../modules/auth/middleware/auth.js';
-import { bindPresentedSession, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
+import { bindPresentedSession, otherSessionRefusal, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { bindNamedSession } from '../../modules/platform/lib/requestSessionBinding.js';
 import { bindResolutionOf, namedSessionOfRequest, rewriteNamedSessionArguments, deriveSessionSelection } from '../../modules/platform/lib/mcpNamedSession.js';
 import { resolveAppForRequest, type AppResolution } from '../../modules/auth/auth/user-app-resolution.js';
@@ -547,6 +547,9 @@ function respondMcpSessionNotFound(res: Response): void {
 
 /** A transport session belongs to the principal that authenticated its initialize request. */
 function sameMcpPrincipal(bound: AuthContext, presented: AuthContext): boolean {
+  // #1880 (S3): a worker session's credential opens a transport for that credential alone, in both directions: neither its
+  // holder's own token nor another worker's credential of the same holder continues it, and it continues none of theirs.
+  if (bound.workerCredential?.id !== presented.workerCredential?.id) return false;
   if (bound.userId) return presented.userId === bound.userId && !presented.impersonation;
   // An App key's scopes distinguish keys of one App (#1749): a transport belongs to the EXACT key that opened it, so a
   // returning request signed with another key of the same App can borrow neither its scope, its proof identity nor its audit.
@@ -771,7 +774,11 @@ async function handleKnownMcpSession(
     // #2123: every principal's session-sensitive consumers receive THIS
     // request's binding result, under the same credential/request lock through
     // dispatch. Keep initialization refusal and retained actor state intact.
-    active.auth.requestSession = { sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true };
+    active.auth.requestSession = {
+      sessionId: presented.sessionId, refused: presented.sessionBindingRefused === true,
+      // #7757: a header that names no resolvable session, which refuses the request's writes.
+      headerRefused: readRenamedHeader(req, 'session') !== undefined && presented.sessionBindingRefused === true,
+    };
     await publishConnectionActor(sessionId, presented, readRenamedHeader(req, 'session') !== undefined);
     await active.transport.handleRequest(req, res, req.body);
   } finally {
@@ -859,6 +866,9 @@ async function prepareMcpPrincipal(
   // session construction — because that is the one moment a restore is useful:
   // the selections must be in place before the first tool call, not after one
   // has already been refused.
+  // #1880 (S3): a worker session's credential is fixed to its session's App. The stored selection is its holder's, made as a
+  // person or by another worker, so it is neither read nor written.
+  if (auth.workerCredential) namedSelection ??= {};
   const clientKey = namedSelection ? null : selectionClientKey(readRenamedHeader(req, 'client-id'), auth);
 
   // Restore this client's durable selections, re-authorized (see
@@ -1268,6 +1278,11 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     // cor:agt:020:03, cor:acl:010:04). A request that names two different sessions is refused HERE, before the principal's
     // stored selections are read or anything is bound, because one request carries one resolved selection.
     const named = await namedSessionOfRequest(db, auth, readRenamedHeader(req, 'session'), req.body);
+    // #1880 (S3): the credential names its session itself. A name that resolved to it changes nothing; any other is refused.
+    if (auth.workerCredential && !named.conflict) {
+      if (named.name && named.name !== auth.workerCredential.sessionId) throw otherSessionRefusal();
+      Object.assign(named, { name: auth.workerCredential.sessionId, resolvedId: true });
+    }
     if (named.conflict) {
       res.status(400).json({
         jsonrpc: '2.0',

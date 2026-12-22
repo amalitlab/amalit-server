@@ -86,11 +86,10 @@ const readApp = (sel: string, ctx: Context) => run(`query($r: ID!) { app(ref: $r
 const PROJECTION = new Set([
   'id', 'name', 'urn', 'description', 'appType', 'portalUrl', 'createdAt', 'updatedAt', 'organizationId', 'organization',
   'properties', 'propertiesRevision', 'selfJoin', 'viewerManages', 'viewerAppUserMemoryClasses',
-  'role', // deprecated constant READER for every caller (#4464)
 ]);
 
 /** Every field of the App, each with a value for a manager (the comparison selection of (iii) and (viii)). */
-const FULL = `id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision role organizationId
+const FULL = `id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision organizationId
   availableMemberRoles teamPausedAt sweepMode policy agentId installedAgentUrn trainingMode surfaces memberCount agentTools
   aiProvider aiModel hasAiApiKey expiresAt createUserPermission identifyUserMethod sessionTimeoutSeconds sessionDormancyDays
   agentSessionsExpire anonymousTtlDays chatbotAiConfigId viewerManages
@@ -101,12 +100,12 @@ const VIEWER_OR_OWN_GATE = 'organization { id } canDelete selfJoin { state } vie
 
 describe('#5761 (i) a plain outside member reads an organization\'s App, with the member projection', () => {
   it('app(ref:) admits them and answers the admitted fields with values', async () => {
-    const r = await readApp('id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision organizationId viewerManages viewerAppUserMemoryClasses selfJoin { state } role', as(cook.id));
+    const r = await readApp('id name urn description appType portalUrl createdAt updatedAt properties propertiesRevision organizationId viewerManages viewerAppUserMemoryClasses selfJoin { state }', as(cook.id));
     expect(r.errors?.map((e) => e.message)).toBeUndefined();
     const a = (r.data as any).app;
     expect(a).toMatchObject({
       id: app.id, name: 'oaapp', description: 'what it is', appType: expect.any(String), properties: { theme: 'dark' }, propertiesRevision: 2,
-      organizationId: orgId, viewerManages: false, selfJoin: { state: 'MEMBER' }, role: 'READER',
+      organizationId: orgId, viewerManages: false, selfJoin: { state: 'MEMBER' },
     });
     expect(a.urn).toContain('oaapp');
     expect(a.createdAt).toBeTruthy();

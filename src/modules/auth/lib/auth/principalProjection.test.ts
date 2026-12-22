@@ -8,13 +8,15 @@ describe('projectAuthContext', () => {
       userId: 'owner', appId: 'app', apiKeyId: 'key', clientId: 'run:one',
       sessionId: 'session', sessionBindingRefused: true,
       requestSession: { sessionId: 'request', refused: true }, oauthScopes: ['mcp'],
-      portalHumanUserId: 'owner', db: { pool: true }, loader: {}, unknownPrivilege: true,
+      portalHumanUserId: 'owner', workerCredential: { id: 'credential', sessionId: 'session', workerId: 'worker' }, db: { pool: true }, loader: {}, unknownPrivilege: true,
     } as AuthContext & { db: object; loader: object; unknownPrivilege: boolean };
     const projected = projectAuthContext(source);
     expect(projected).toMatchObject({
       userId: 'owner', appId: 'app', apiKeyId: 'key', clientId: 'run:one',
       sessionId: 'session', sessionBindingRefused: true,
       requestSession: { sessionId: 'request', refused: true }, oauthScopes: ['mcp'], portalHumanUserId: 'owner',
+      // #1880 (S3): a copy without it would turn a worker back into its holder.
+      workerCredential: { id: 'credential', sessionId: 'session', workerId: 'worker' },
     });
     expect(projected).not.toHaveProperty('db');
     expect(projected).not.toHaveProperty('loader');

@@ -3,17 +3,6 @@ import { coreTypeDefs } from '../../../../modules/core/api/graphql/schema/typeDe
 import { baseTypeDefs } from '../../../../shared/api/graphql/schema/typeDefs.js';
 import { METRICS_DEFAULT_WINDOW_DAYS, METRICS_GROUP_CAP, METRICS_IDS_CAP, METRICS_MAX_WINDOW_DAYS } from '../../../../modules/team/lib/agentTasks/teamMetricsCaps.js';
 /**
- * #4464 stage 1 — the deprecation notice for the App's own `role`, applied to
- * exactly three places: the `App.role` field and the `role` arg of
- * `createApp` and `updateApp`. ONE edit point by design: all three
- * annotations move with this constant. The notice period is 30 days from merge
- * (proposed on #4464 on 2026-11-18, confirmed by the LOCAL review per the
- * issue's rule), so the removal date is fixed at 2026-12-21.
- */
-export const APP_ROLE_DEPRECATION_NOTICE =
-  'Deprecated (#4464): App.role is a constant READER and the role input is accepted and ignored; the field and the input will be removed no earlier than 2026-12-21.';
-
-/**
  * The #3340 run-refusal sentence shared by the app-key surfaces (appKeys,
  * revokeAppKey, revokeAppGrant, revokeAppKeyScope). One interpolated constant
  * instead of four pasted copies kept in sync only by the guard (#4479, F5).
@@ -2249,7 +2238,6 @@ const restTypeDefs = `#graphql
     """
     sharedMemory: Memory
     appType: AppType!
-    role: AppMembershipRole! @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
     description: String
     agentTools: [String!]
     # 036-ai-service-config: the three AI fields below are registry-backed
@@ -2464,6 +2452,8 @@ const restTypeDefs = `#graphql
     NOT_ALLOWED
     "It sits in an encrypted system memory, so its terms cannot be read."
     REQUEST_UNREADABLE
+    "#6406 (hrn:node:hadronmemory.com:specs:cor:acl:140:02): it asks for an act described in words (act.described). An agent ships no request for one; a person who manages the App, or a worker, asks for it."
+    DESCRIBED_ACT
   }
 
   """
@@ -5953,7 +5943,7 @@ const restTypeDefs = `#graphql
     state: GrantState!
     "#3649 slice D (hrn:node:hadronmemory.com:specs:cor:acl:140:07) — its signatures, each re-verified on this read from the stored assertion. Readable by exactly those who may read the grant; it adds no reach."
     signatureStatus: GrantSignatureStatus!
-    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHA answer A) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by the grant's holder, on its own grants (grant, grants, myGrants), and by whoever manages the App and may read its content (appGrants) (hrn:node:hadronmemory.com:specs:cor:acl:140:05). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
+    "#6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03) — the grant's recorded uses and their notes, newest first, paged (default 20, at most 200). USE events only. Read by the grant's holder, on its own grants (grant, grants, myGrants), and by whoever manages the App and may read its content (appGrants) (hrn:node:hadronmemory.com:specs:cor:acl:140:05). A note is the App's content (#1734, hrn:node:hadronmemory.com:specs:cor:dmo:050:12): a platform admin who manages a person's App by the platform role alone lists its grants but no uses. Any other surface that hands back the grant, such as revokeGrant to an issuer who does not manage the App, lists no uses."
     uses(limit: Int, offset: Int): GrantUsesPage!
   }
 
@@ -5968,9 +5958,9 @@ const restTypeDefs = `#graphql
     runId: ID
     "The note the worker gave when it recorded the use, never a secret. Null for a use recorded without one, and for a blanked one: detailBlankedAt tells them apart."
     detail: String
-    "#6518 (QHL answer A): when whoever manages the App blanked the note; null when it never was."
+    "#6518: when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518 (QHL answer A): who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
+    "#6518: who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -6083,7 +6073,7 @@ const restTypeDefs = `#graphql
     appRef: String
     "A registered action's dotted name, such as schedule.create."
     action: String!
-    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. Never put a secret here."
+    "Exactly the action's declared parameters, each a string or a list of at most 100 distinct strings per parameter (an id, never a URN; hrn:node:hadronmemory.com:specs:cor:acl:140:01). Any other key or shape is refused. For act.described (#6406, hrn:node:hadronmemory.com:specs:cor:acl:140:02) the one value, act, is the words of the act: one string of 1 to 2,000 Unicode code points, not blank and not only *, with no control character but a line feed and no invisible or direction-changing character; refused, never repaired, and stored, shown and signed exactly as written. Such a grant must state expiresAt or maxUses, or it is refused (GRANT_TERMS_INVALID); Amalit does not enforce it, and it unlocks nothing the server enforces. Never put a secret here."
     values: JSON!
     "Who holds the grant, with the limits on each kind. WORKER: a live worker of the App, never for secret.use. AGENT: an agent installed and licensed in the App. APP: the App itself (holderRef is its id), only for memory.read, memory.write and secret.use, and only on the person arm (appRef; a bound worker session cannot name it); memory.read and memory.write are held by APP and by nothing else. USER: a live person, only for secret.reveal. These limit the holder and the action; they do not let every caller name every kind. For a WORKER or AGENT holder, a bound worker session may name only itself (WORKER) or its own role agent (AGENT); a person who manages the App (appRef) may name any holder that passes these limits. Any other holder is refused (GRANT_HOLDER_NOT_ALLOWED)."
     holderKind: GrantHolderKind!
@@ -8760,8 +8750,12 @@ const restTypeDefs = `#graphql
     chatServedPrompts(chatId: ID!, limit: Int, offset: Int): ServedPromptsPage!
 
     """
-    Saved chats for the current user in their personal memory for an
-    agent. Newest first.
+    The caller's saved chats with an Agent, newest first: chats in the caller's own memory for the Agent, in the
+    team spaces of Apps the caller is a member of, and in the groups and personal or private memories the caller
+    reads. A chat is listed under the Agent a turn would answer it with: the chat's recorded Agent while its home memory has an App, else the memory's shared or personal
+    Agent pointer, else the first live Agent with a system memory linked to the memory. A chat no Agent would
+    answer is in no list. Only that choice counts: the App need not still install the Agent and no licence is
+    read, so history survives a lapse.
 
     Accepts the entity's ID or URN.
     """
@@ -8770,8 +8764,8 @@ const restTypeDefs = `#graphql
     """
     #2212 A3 (hrn:node:hadronmemory.com:specs:cor:api:120:04): myChats as a page. Same gate and refusals as
     myChats (unauthenticated and impersonated callers are refused; an unknown Agent and a caller with no
-    readable memory get the empty page), and the same chats: the caller's own for the Agent plus the shared
-    chats of Apps the caller is a member of. total counts exactly those chats and hasMore says whether rows
+    readable memory get the empty page), and the same chats: each listed under the Agent a turn would answer it
+    with, as myChats states. total counts exactly those chats and hasMore says whether rows
     remain past this page. Newest first by last update, then by id, so the order is stable across pages while
     the chats do not change; a chat updated between requests can move pages.
     Default page 20, limit: 0 is count-only, a negative limit is 0, a limit over 200 is served as 200, a
@@ -10297,9 +10291,12 @@ const restTypeDefs = `#graphql
     """
     #1449 — renumber a spec: move it and its subtree from fromLoc to toLoc
     without creating ordinary node aliases, then rewrite every node
-    URN in the corpus that cites the moved specs, each as a normal edit. Bare
-    text citations (labels, names) are reported in textCitations, not
-    rewritten. dryRun returns the plan and writes nothing. The move is atomic;
+    URN in the corpus that cites the moved specs, each as a normal edit.
+    #1618 — the target of a bare wikilink ([[loc]] or [[loc|label]], outside
+    code spans and fences) into the moved subtree is rewritten too, keeping the
+    bare form and the label (hrn:node:hadronmemory.com:specs:cor:spc:020:05).
+    Other bare text citations (labels, names) are reported in textCitations,
+    not rewritten. dryRun returns the plan and writes nothing. The move is atomic;
     each rewrite is a separate guarded edit, and one that fails is reported
     FAILED without undoing the move.
     """
@@ -10352,13 +10349,13 @@ const restTypeDefs = `#graphql
     """
     withdrawGrant(ref: ID!): Grant!
     """
-    #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door, Proposed; QFR A) — record that you are about to use a grant for an act the server cannot see (an action whose level is HARNESS_INSTRUCTION, such as prod.read). Call it BEFORE you act; the harness honours the grant, this call keeps its count. Only a bound worker session in its own App may call it, and only for a grant that reaches it: the worker holds it, or its role agent does where the action's reach allows. values names EVERY parameter of the grant's action, each as one string, exactly as you are about to act (for prod.read: target and query-shape); the server judges them against the signed terms in the same transaction that spends the use, so a grant for target=logs does not cover target=database. detail is your own words about the act: 1 to 500 characters, never a secret, with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. In one transaction the grant row is locked, one use is added and one USE event is written; two racing calls on a one-use grant record once, and the other reads GRANT_SPENT.
+    #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door, Proposed; QFR A) — record that you are about to use a grant for an act the server cannot see (an action whose level is HARNESS_INSTRUCTION, such as prod.read). Call it BEFORE you act; the harness honours the grant, this call keeps its count. Only a bound worker session in its own App may call it, and only for a grant that reaches it: the worker holds it, or its role agent does where the action's reach allows. values names EVERY parameter of the grant's action, each as one string, exactly as you are about to act (for prod.read: target and query-shape); the server judges them against the signed terms in the same transaction that spends the use, so a grant for target=logs does not cover target=database. For act.described (#6406) the one value, act, is the signed words exactly as the grant shows them (one other character is GRANT_NOT_COVERING), and detail says what you are about to do and to what: the server compares only the words, and the worker judges whether they cover the act. detail is your own words about the act: 1 to 500 characters, never a secret, with no control, invisible or direction-changing character, except tab, line breaks, the zero-width joiner and non-joiner, and the text and emoji variation selectors. In one transaction the grant row is locked, one use is added and one USE event is written; two racing calls on a one-use grant record once, and the other reads GRANT_SPENT.
 
     A record is your own account made before you act; it is not proof the act happened and not an execution log. Refusals, in this order, each writing nothing: BAD_USER_INPUT (values or detail malformed in shape); GRANT_NOT_FOUND (unknown, another App's, not held by or not reaching you, a person's, or called by anything but a worker session: one answer for all, so the call is no existence oracle); GRANT_NOT_RECORDABLE (a SERVER- or CREDENTIAL-enforced grant: only its own door spends it); GRANT_PENDING; GRANT_SPENT; GRANT_EXPIRED; GRANT_REVOKED; GRANT_WITHDRAWN; GRANT_HOLDER_GONE; GRANT_NOT_STARTED (signed, start time not yet come); then, for a grant that is live, BAD_USER_INPUT (values that do not name exactly the action's parameters, which the holder signed, so naming them discloses nothing) and GRANT_NOT_COVERING (a value outside the signed terms). The session is judged once more just before the use is spent, so one that ended or expired while the call waited answers GRANT_NOT_FOUND there, after the others.
     """
     recordGrantUse(grantRef: ID!, values: JSON!, detail: String!): GrantUseReceipt!
     """
-    #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use"; QHB and QHM answer A) — blank the note on one recorded use, for a secret written into it by mistake. Only a person acting as themselves who manages the grant's App and may read its content (a platform admin by the platform role alone may not on a person's App, #1734; not the holder, the requester, the issuer, a worker session, a run, an App key or an impersonated session), for a grant in any state, also while the App is uninstalled (not deleted), as revokeGrant's manager arm. The note becomes null and the same use records when and by whom (Grant.uses: detailBlankedAt, and detailBlankedByUserId for managers); the use, its time and the grant's use count stay as they were, and it still counts against the grant's limit. It is the one change ever made to a grant's use history.
+    #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, "The Note On A Recorded Use") — blank the note on one recorded use, for a secret written into it by mistake. Only a person acting as themselves who manages the grant's App and may read its content (a platform admin by the platform role alone may not on a person's App, #1734; not the holder, the requester, the issuer, a worker session, a run, an App key or an impersonated session), for a grant in any state, also while the App is uninstalled (not deleted), as revokeGrant's manager arm. The note becomes null and the same use records when and by whom (Grant.uses: detailBlankedAt, and detailBlankedByUserId for managers); the use, its time and the grant's use count stay as they were, and it still counts against the grant's limit. It is the one change ever made to a grant's use history.
 
     Blanking does not reach database backups already taken: a secret that was in a note must still be rotated. Returns the grant as its manager reads it. Refusals, writing nothing: GRANT_NOT_MANAGER for every caller who may not blank and for an unknown event, another App's event or an event that is not a use (one answer for all, as revokeGrant gives); then, for the manager only, GRANT_USE_HAS_NO_NOTE (the use was recorded without a note). A use already blanked is returned as it is: the first blanking stands, with no second stamp.
     """
@@ -11932,7 +11929,6 @@ const restTypeDefs = `#graphql
       """
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String
@@ -11984,7 +11980,6 @@ const restTypeDefs = `#graphql
       """
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String
@@ -12025,9 +12020,12 @@ const restTypeDefs = `#graphql
       chatTurnLimits: JSON
       ref: ID!
       name: String
+      """
+      A new slug for the App's URN, on an organization's App. A person's App cannot be renamed: a value that names the
+      slug it already has is ignored (#7792), and any other is refused with BAD_USER_INPUT.
+      """
       urn: String
       appType: AppType
-      role: AppMembershipRole @deprecated(reason: "${APP_ROLE_DEPRECATION_NOTICE}")
       description: String
       agentTools: [String!]
       aiProvider: String

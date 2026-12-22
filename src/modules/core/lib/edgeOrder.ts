@@ -23,3 +23,6 @@ export const edgeRunOrder = (): Prisma.EdgeOrderByWithRelationInput[] => [{ prio
  * not the marker is selected. A function for the same reason as above.
  */
 export const outgoingEdgeRows = () => ({ include: { target: true as const }, orderBy: edgeDisplayOrder() });
+
+/** An outgoing edge row as `outgoingEdgeRows()` loads it: the edge with its `target` (hadron-server#6996, item 2). */
+export type OutgoingEdgeRow = Prisma.EdgeGetPayload<{ include: { target: true } }>;

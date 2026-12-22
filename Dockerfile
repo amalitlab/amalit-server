@@ -7,8 +7,8 @@ RUN apk add --no-cache git curl gnupg && \
 RUN apk add --no-cache jemalloc
 # pnpm 11 (matches the `packageManager` field in package.json — corepack
 # honors that field over any version prepared here, so keep them in sync).
-# The build-script allowlist for native artifacts (Prisma engines/client,
-# bcrypt node-gyp, esbuild) lives in `pnpm-workspace.yaml` under `allowBuilds:`
+# The build-script allowlist (Prisma engines/client, esbuild,
+# @apollo/protobufjs) lives in `pnpm-workspace.yaml` under `allowBuilds:`
 # — pnpm 11 no longer reads `package.json`'s `pnpm.onlyBuiltDependencies`. That
 # file MUST be copied before `pnpm install`, otherwise the build scripts are
 # ignored and the install fails with ERR_PNPM_IGNORED_BUILDS (the error only

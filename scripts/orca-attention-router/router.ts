@@ -119,6 +119,7 @@ export interface Config {
   app: string;
   /** The team Channel's id: attention counts and the register check are scoped to it. */
   channel: string;
+  /** The `amalit` binary. The key keeps its old name: it is stored in every host's config file (#7469). */
   hadronCli: string;
   orcaCli: string;
   stateDir: string;
