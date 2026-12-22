@@ -17,11 +17,13 @@ let nodeId: string;
 let sourceId: string;
 let memoryId: string;
 let agentId: string;
+let orgId: string;
 
 beforeEach(async () => {
   await cleanDb(db);
   const org = await db.organization.create({ data: { name: 'provenance', urn: 'provenance' } });
   const user = await db.user.create({ data: { name: 'reader' } });
+  orgId = org.id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
   memoryId = (await db.memory.create({ data: { name: 'system', urn: 'provenance:system', class: 'system', organizationId: org.id } })).id;
   agentId = (await db.agent.create({ data: { name: 'Agent', urn: 'provenance:agent', organizationId: org.id, systemMemoryId: memoryId } })).id;
@@ -113,7 +115,8 @@ describe('compiledPromptProvenance', () => {
 
   it('rechecks revoked membership even after an earlier allowed read on the same context', async () => {
     expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).not.toBeNull();
-    await db.orgMember.updateMany({ where: { userId: ctx.userId }, data: { deletedAt: new Date() } });
+    // Only the membership that grants the read, and exactly one row (a wider update would hide a test that passes for another reason).
+    expect((await db.orgMember.updateMany({ where: { userId: ctx.userId, organizationId: orgId }, data: { deletedAt: new Date() } })).count).toBe(1);
     expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).toBeNull();
   });
 
@@ -167,7 +170,7 @@ describe('compiledPromptProvenance', () => {
 
   it('rejects a stale request after the org membership is revoked', async () => {
     expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).not.toBeNull();
-    await db.orgMember.updateMany({ where: { userId: ctx.userId! }, data: { deletedAt: new Date() } });
+    expect((await db.orgMember.updateMany({ where: { userId: ctx.userId!, organizationId: orgId }, data: { deletedAt: new Date() } })).count).toBe(1);
     expect(await query({ nodeRef: nodeId, revNo: 2 }, ctx)).toBeNull();
   });
 

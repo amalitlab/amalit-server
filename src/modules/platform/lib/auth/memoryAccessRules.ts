@@ -28,6 +28,7 @@ const workingMemory = () => import('./workingMemoryReach.js');
 const appMemberRecord = () => import('./appIdMemberRecord.js');
 const keyListing = () => import('./appKeyListing.js');
 const boundSession = () => import('./boundSessionReach.js');
+const credentialReach = () => import('./sessionCredentialReach.js');
 const sessionScope = () => import('./sessionScopedMemoryIds.js');
 const readGrants = () => import('../grants/readGrant.js');
 const writeGrants = () => import('../grants/writeGrant.js');
@@ -44,7 +45,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
     managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
       (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
-    definitions: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
+    liveAgentDefinitionMemoryIds: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {
     kind: 'strict-owner-row',
@@ -99,6 +100,17 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     ids: async ({ db, appId, sessionId, caller }) => (await sessionScope()).sessionScopedMemoryIds(db, appId, sessionId, caller),
     reach: async ({ db, appId, sessionId, caller }) => (await boundSession()).boundSessionAccess(db, appId, sessionId, caller),
     writes: async ({ db, appId, sessionId, caller, memoryId }) => (await boundSession()).boundSessionWrites(db, appId, sessionId, caller, memoryId),
+  },
+  sessionCredentialReach: {
+    kind: 'any-row',
+    operation: ['read', 'write', 'list', 'record'],
+    effect: 'narrows',
+    appliesTo: (caller) => !!caller.workerCredential?.id,
+    allows: async ({ db, caller, memoryIds, operation }) =>
+      // Asked only where appliesTo says yes; a caller with no credential id here reaches nothing (fails closed).
+      caller.workerCredential?.id
+        ? (await credentialReach()).sessionCredentialAllows(db, caller.workerCredential.id, memoryIds, operation)
+        : new Set<string>(),
   },
   readGrantReach: {
     kind: 'any-row',

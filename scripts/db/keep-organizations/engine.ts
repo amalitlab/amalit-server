@@ -30,10 +30,19 @@ export interface KeepInput {
 
 export class KeepRefusal extends Error {}
 
+/** The address of the new server is read by every caller of the tool, not only by its command (#7930). */
+export function refuseInput(input: KeepInput): void {
+  if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal('serverUrl is not an https address');
+}
+
 interface Ref { table: string; column: string; notNull: boolean; array: boolean; target: string; fk: 'c' | 'r' | 'a' | 'n' | 'd' | null }
 export interface Catalog { tables: string[]; refs: Ref[]; key: Map<string, string>; primary: Map<string, string[]>; blocks: { table: string; target: string }[] }
+/** Which database, in which cluster, a plan was made for (#7930). */
+export interface Identity { database: string; oid: string; cluster: string }
 export interface Plan {
   hash: string;
+  /** The database the plan was made in: `check` refuses a plan file that names another one. */
+  identity: Identity;
   /** `inputDigest` of the input it was made from. */
   input: string;
   tables: Record<string, { before: number; keep: number }>;
@@ -362,7 +371,7 @@ export async function broken(c: Client, cat: Catalog, only: (table: string) => s
   return out;
 }
 
-export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promise<Plan> {
+export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identity: Identity): Promise<Plan> {
   const n = async (sql: string) => Number((await c.query(sql)).rows[0].n);
   const tables: Plan['tables'] = {};
   for (const t of cat.tables) {
@@ -391,8 +400,11 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput): Promi
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
   const body = { tables, people: { full, stubs: tables.users.keep - full }, lostLinks, alreadyBroken, alsoOpensTheSource, droppedHoldings };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
-  for (const s of [...SEEDED, 'full_users']) digest.update((await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(`keep_${s}`)}`)).rows[0].h);
-  return { hash: digest.digest('hex'), input: inputDigest(input), ...body };
+  // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
+  // swaps one kept row for another keeps every count (#7930).
+  const sets = (await c.query(`SELECT relname FROM pg_class WHERE relkind = 'r' AND relpersistence = 't' AND relnamespace = pg_my_temp_schema() AND relname LIKE 'keep\\_%' ORDER BY 1`)).rows.map((r) => r.relname as string);
+  for (const name of sets) digest.update(`${name}:${(await c.query(`SELECT COALESCE(md5(string_agg(id, ',' ORDER BY id)), '') AS h FROM pg_temp.${q(name)}`)).rows[0].h};`);
+  return { hash: digest.digest('hex'), identity, input: inputDigest(input), ...body };
 }
 
 /** Delete what goes and clear the links to it. Triggers are off; foreign keys stay on. */
