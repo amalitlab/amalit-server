@@ -15,7 +15,8 @@
  *
  * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
  * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and
- * `apply` refuse a second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
+ * `apply` refuse a second connected session; `apply` also refuses a copy without its own marker and a plan that
+ * has changed.
  * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
  *
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
