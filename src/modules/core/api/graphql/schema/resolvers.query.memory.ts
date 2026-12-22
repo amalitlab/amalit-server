@@ -28,7 +28,7 @@ import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
@@ -276,9 +276,9 @@ export const memoryQueries = {
         // the work grows with the holder's reach, not with the page. A `where` fragment from the rule would narrow in the query
         // instead, and needs a wider register contract (`sessionCredentialReach`); until then correct totals cost this read.
         let where = listed;
-        if (credentialNarrows(ctx)) {
+        if (credentialIsNarrowed(ctx)) {
           const candidates = (await ctx.db.memory.findMany({ where: listed, select: { id: true } })).map((m) => m.id);
-          where = { AND: [listed, { id: { in: await keepCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
+          where = { AND: [listed, { id: { in: await narrowToCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
         }
         const [total, items] = await Promise.all([
           ctx.db.memory.count({ where }),

@@ -76,7 +76,7 @@ import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDeni
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
@@ -755,7 +755,7 @@ export async function filterReadableMemoryRecords<T extends Parameters<typeof ca
 ): Promise<T[]> {
   const batch: MemoryRecordReadBatch = {};
   // #1880 (S4): a worker session's credential is narrowed once for the whole list (Bridget, blind delta P2 4).
-  if (credentialNarrows(ctx)) credentialKeptFor.set(batch, new Set(await keepCredentialReach(ctx.db, ctx, rows.map((row) => row.id), 'record')));
+  if (credentialIsNarrowed(ctx)) credentialKeptFor.set(batch, new Set(await narrowToCredentialReach(ctx.db, ctx, rows.map((row) => row.id), 'record')));
   const readable = await Promise.all(rows.map(row => canReadMemoryRecord(ctx, row, batch)));
   return rows.filter((_, index) => readable[index]);
 }
@@ -854,7 +854,7 @@ export async function canReadMemoryRecord(
   // #1880 (S4): a worker session's credential is narrowed FIRST, before any fast path below can admit the record; a list
   // asked the rule once for all its rows (`credentialKeptFor`).
   const kept = batch ? credentialKeptFor.get(batch) : undefined;
-  if (kept ? !kept.has(memory.id) : !(await credentialKeeps(ctx.db, ctx, memory.id, 'record'))) return false;
+  if (kept ? !kept.has(memory.id) : !(await credentialReaches(ctx.db, ctx, memory.id, 'record'))) return false;
   // A full set and an indexed point read use the same shared predicate. Only
   // list filtering opts into a shared snapshot; point reads stay fresh.
   const accessible = () => batch
@@ -1244,7 +1244,7 @@ export async function requireMemoryManageAccess(
 ): Promise<void> {
   // #1880 (S4): for a worker session's credential, managing a memory is judged as writing it (its reach); a READER-level
   // ask (seeing who may read it) as reading it.
-  if (!(await credentialKeeps(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
+  if (!(await credentialReaches(ctx.db, ctx, memory.id, required === 'READER' ? 'read' : 'write'))) throw authorizationDenied();
   if (memory.class === 'personal' || memory.class === 'private') {
     if (!ctx.impersonation && ctx.userId && memory.userId === ctx.userId) return;
     throw authorizationDenied();
@@ -1869,7 +1869,7 @@ async function accessibleMemoryIdsWithin(
       for (const m of privateCandidates) if (!readable.has(m.id)) accessibleIds.delete(m.id);
     }
     // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it.
-    return keepCredentialReach(ctx.db, ctx, [...accessibleIds], 'read');
+    return narrowToCredentialReach(ctx.db, ctx, [...accessibleIds], 'read');
   }
 
   // Unauthenticated — public memories only. #653: exclude app-scoped rows — an
@@ -1984,7 +1984,7 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, destination?: WriteDestination): Promise<void> {
   // #1880 (S4): a worker session's credential writes only within its reach, whichever arm below would admit the holder
   // (the install memory's own audience returns early, before the row write gate is asked).
-  if (!(await credentialKeeps(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
+  if (!(await credentialReaches(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
   // App-keyed callers: delegate to the class-aware MCP gate. The ADMIN/OWNER
   // shortcut applies only to non-strict org memories. A platform-admin USER
   // with an active App still cannot write another user's personal/private
