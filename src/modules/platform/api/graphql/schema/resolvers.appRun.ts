@@ -46,6 +46,7 @@ import { admitWorkerTrigger, workerBoundActor, workerTriggerGrantEnforced, worke
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
+import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -654,6 +655,9 @@ export async function mintManualRun(
   },
   options: { publish?: boolean } = {},
 ) {
+  // Every door ends here, so the refusal is judged here too, once, whoever the caller is; the doors
+  // that know the caller's own name for the argument judge it first and name it. The server's `__aiConfigName` is added below.
+  assertNoReservedRunKey('eventData', input.eventData);
   try {
     return await mintAppRun(ctx.db, {
       // #2737: a composed import publishes only after its outer transaction commits.
@@ -701,6 +705,8 @@ export async function triggerManualRun(
   const app = await assertManualRunAllowed(ctx, input);
   // #5733: after the run gate, before the run is minted and any quota is spent.
   assertNoReservedJsonKey({ [input.eventDataArg ?? 'eventData']: input.eventData });
+  // Then the platform's own `__` keys, named by the caller's argument.
+  assertNoReservedRunKey(input.eventDataArg ?? 'eventData', input.eventData);
   return mintManualRun(ctx, app, input);
 }
 

@@ -29,6 +29,7 @@ import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mut
 import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
+import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
 import { lockInstallAuthorityFirst } from './installMemory.js';
@@ -191,6 +192,8 @@ export const importNodeMutations = {
       const app = await assertManualRunAllowed(ctx, { entryNodeUrn, appRef: runAppRef, runAsSelf, agentRef: input.agentRef });
       // #5733: after the run gate and before the fetch and the write, so a refusal leaves no imported node behind.
       assertNoReservedJsonKey({ taskArgs: input.taskArgs });
+      // Before the node is written, as the check above.
+      assertNoReservedRunKey('taskArgs', input.taskArgs);
       taskRun = { entryNodeUrn, app, runAsSelf, importedMemoryUrn: importedMemory.urn };
     }
 
