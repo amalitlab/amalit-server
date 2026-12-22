@@ -769,7 +769,7 @@ const CSRF_COOKIE = '_amalit_csrf';
  *     POST endpoint is at /oauth/authorize, set during the GET at
  *     the same path; lax sameSite alone isn't enough scope-wise).
  */
-function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
+export function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   const secret = resolveCsrfSecret();
   const cookieOptions = {
     httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/',
@@ -796,7 +796,8 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   });
   // #4534: the library reads `req.cookies[CSRF_COOKIE]` itself, so a browser that still holds only the former cookie (a
   // consent page opened before the rename) has it put under the current name first, by the one lookup.
-  // This covers the two wrapped functions below only (`generateCsrfToken`, `doubleCsrfProtection`); a direct `validateRequest` call does not adopt it.
+  // The three functions that read the cookie below do it (`generateCsrfToken`, `doubleCsrfProtection`, `validateRequest`), so a caller
+  // that checks a request by hand gets the answer the middleware gives (#7745 F4).
   const adoptFormerCookie = (req: Request) => {
     const value = readRenamedParsedCookie(req, CSRF_COOKIE);
     if (value !== undefined) (req.cookies as Record<string, unknown>)[CSRF_COOKIE] = value;
@@ -812,6 +813,10 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
     doubleCsrfProtection: (req, res, next) => {
       adoptFormerCookie(req);
       csrf.doubleCsrfProtection(req, res, next);
+    },
+    validateRequest: (req) => {
+      adoptFormerCookie(req);
+      return csrf.validateRequest(req);
     },
   };
 }
