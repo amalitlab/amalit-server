@@ -2071,9 +2071,14 @@ export function createMcpServerInstance(
       // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
       // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
       // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
+      // Read below, by the vector-index lines (a platform ADMIN/OWNER's non-personal rows are asked of the field's own
+      // manage gate even when the write gate refused them); the label itself no longer depends on it.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
       const asked = memories.filter((m) =>
         levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
+      // The label is only ever raised: a row `levels` already holds as READ_WRITE comes from getMemoryAccess, the same
+      // predicates canWriteToMemory is built on, and listMemoriesWriteLabel6936.test.ts pins every caller kind's label
+      // against the write gate, so there is no downward drift to correct.
       if (asked.length > 0) {
         for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
       }

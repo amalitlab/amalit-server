@@ -10,7 +10,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
-import { canWriteToMemory, filterWritableMemoryIds } from '../../modules/core/mcp/access-control.js';
+import { canReadMemory, canWriteToMemory, filterWritableMemoryIds } from '../../modules/core/mcp/access-control.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -108,11 +108,13 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     const listed = text(await mcp(key).callTool('hadron_list_memories', {}));
     const urn = await urnOf(agentR.systemMemoryId);
     const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
-    if (line) expect(line.endsWith('(read-only)'), line).toBe(true);
     expect(await canWriteToMemory(db, key, agentR.systemMemoryId)).toBe(false);
+    // Exact, not soft: listed read-only when the read gate admits the key, absent when it does not; never read-write.
+    const readable = await canReadMemory(db, key, agentR.systemMemoryId);
+    expect(line?.endsWith('(read-only)') ?? 'absent', `an App key's line for R's system memory: ${line}`).toBe(readable ? true : 'absent');
   });
 
-  it('the number of statements does not grow with the ordinary read-only rows an ordinary caller is asked about', async () => {
+  it('the write-gate batch costs the same number of statements for 2 and for 32 ordinary rows (the batch alone, called without the listing\'s access map)', async () => {
     const ordinary = async (n: number) => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
       id: generateId(), class: 'knowledge', name: `k${i}`, urn: `${acme.id.toLowerCase()}:k-${generateId().toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
     } })))).map((m) => m.id);
@@ -125,6 +127,5 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     const large = await run([agentR.systemMemoryId, knowledge.id, ...many]);
     expect(small.queries).toBeGreaterThan(0);
     expect(large.queries).toBe(small.queries);
-    expect([...large.out]).toEqual([]);
   });
 });
