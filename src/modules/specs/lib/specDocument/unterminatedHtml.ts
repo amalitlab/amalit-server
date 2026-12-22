@@ -1034,6 +1034,14 @@ const FENCE_START = / {0,3}(?:`{3}|~{3})/y;
 /** #6418 / #6419 — sticky: blanks only up to the line's end (a CR of a CRLF included); the match must end at the line end. */
 const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
 
+/**
+ * #7593 — set only while {@link tryCloseFenceAtEnd} checks a closer that {@link topFenceOpenPastItems} found: the walk then places a fence on an
+ * item's continuation line in the item, as the readers do. Everywhere else the walk keeps its older reading, which other pins rely on.
+ */
+let itemContinuationFences = false;
+/** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
+let verifyingStable = false;
+
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
   scansRun += 1;
@@ -1456,7 +1464,14 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
       const wasOpen = fence !== null;
       // #5557 — marked closes on its own closer (the run, then any backticks and tildes, then spaces); CommonMark's walk keeps its own.
       const step = stepFence(within ?? content, fence, model === 'marked' ? 'marked' : 'commonmark');
-      if (!wasOpen && step.open !== null) fenceContainers = here.list;
+      if (!wasOpen && step.open !== null) {
+        // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
+        // as a fence after its marker is: it ends with the item, so a bare run after the item opens a fence of its own. Without this the walk
+        // read it as a top-level fence and paired the runs differently from the readers.
+        const inItem = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
+          columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
+        fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
+      }
       fence = step.open;
       // A fence line is a line at its quote depth too: the line after a closed fence in a quote is judged against that depth (#7260), in either model.
       if (step.fenceLine || wasOpen) { prev = 'fence'; lrd = 0; inDefinition = false; prevDepth = quoteDepth(here.list); i = end + 1; continue; }
@@ -2548,7 +2563,7 @@ export function outerFenceOpenAtEnd(text: string, legacy = false): OuterFence {
   return open !== null ? 'open' : 'not-open';
 }
 
-/** #7453 — a line of a paragraph with nothing a reader could read as markup. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
+/** #7453 — a line of a paragraph with nothing a reader could read as markup. The character list is deliberate (#7593): a line with any other one (`/`, `&`, `*`) is not plain, and {@link topFenceOpenPastItems} then answers null, which means "no answer" and keeps the caller's decision. A backtick run with a backtick in its info string is one too: it opens no fence (CommonMark 4.5). */
 const PLAIN_TEXT_LINE = /^(?:[A-Za-z][A-Za-z0-9 .,;:'"()-]*|`{3,}(?!`)[A-Za-z0-9 .,;:'"()-]*`[A-Za-z0-9 .,;:'"()`-]*)$/;
 
 /**
@@ -2642,12 +2657,35 @@ export function topFenceOpenPastItems(text: string): string | null {
 export function closeFenceAtEnd(text: string, onNoCloser: () => void = warnNoCloser): string {
   // #7376 (QA at 196597f6): the new readings of an info-string fence and of an indented line act only on a body main's own pass leaves as it is
   // (such a body loses the anchor); where main already changed it, main's closer stands, so no body that kept its anchor is changed.
-  const main = tryCloseFenceAtEnd(text, true);
-  const closed = main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
+  const closed = closeOnce(text);
   if (closed !== null) return closed;
   // The anchor stays swallowed in a reader, as it was before this pass; the text is unchanged.
   onNoCloser();
   return text;
+}
+
+/**
+ * #7593 — whether `text` is a text this pass closed past an item's continuation-line fence: its last line is the run that the text before it
+ * leaves open ({@link topFenceOpenPastItems}), and the readers' walk, with the item's fence placed in the item, finds the next anchor live. A
+ * second pass leaves such a text as it is (the plain walk still reads it as hidden, and main's pass would close it again).
+ */
+function closedPastItems(text: string): boolean {
+  const cut = text.lastIndexOf('\n');
+  const last = text.slice(cut + 1);
+  if (cut <= 0 || !/^(?:`{3,}|~{3,})$/.test(last) || topFenceOpenPastItems(text.slice(0, cut)) !== last) return false;
+  itemContinuationFences = true;
+  try {
+    return !fenceHides(text, 'commonmark') && !fenceHides(text, 'marked');
+  } finally {
+    itemContinuationFences = false;
+  }
+}
+
+/** {@link closeFenceAtEnd} without its warning: the closed text (the text itself where nothing needs closing), or null where no closing lines work. */
+function closeOnce(text: string): string | null {
+  if (closedPastItems(text)) return text;
+  const main = tryCloseFenceAtEnd(text, true);
+  return main !== null && main !== text ? main : tryCloseFenceAtEnd(text, false);
 }
 
 /** Fixed text: no body, no length. */
@@ -2676,7 +2714,24 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
     if (run === null) return text;
     // Taken only where both walks then find the anchor live: marked can still hold a fence open here, and half a rescue is none.
     const t = `${text}${sep}${run}`;
-    return hidden(t, 'commonmark') || hidden(t, 'marked') ? null : t;
+    if (!hidden(t, 'commonmark') && !hidden(t, 'marked')) return t;
+    // #7593: only where that failed, so a body the plain check takes keeps its output; the walk then places an item's continuation-line fence in the item.
+    // Taken only when a second pass leaves it as it is: a closer the plain walk still reads as hidden would get another one.
+    if (verifyingStable) return null;
+    itemContinuationFences = true;
+    let live: boolean;
+    try {
+      live = !hidden(t, 'commonmark') && !hidden(t, 'marked');
+    } finally {
+      itemContinuationFences = false;
+    }
+    if (!live) return null;
+    verifyingStable = true;
+    try {
+      return closeOnce(t) === t ? t : null;
+    } finally {
+      verifyingStable = false;
+    }
   }
   let k = 3;
   for (const m of text.matchAll(/`{3,}|~{3,}/g)) if (m[0].length > k) k = m[0].length;

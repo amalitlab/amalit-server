@@ -596,7 +596,7 @@ describe('#7099 database spans (3b)', () => {
     expect(off.dbOps).toBe(1);
   });
 
-  it('two tool calls keep their operations apart; a single call also has the request\'s own', async () => {
+  it('two tool calls keep their operations apart; the request\'s own go with the first call (#8003), or with a single call', async () => {
     const { exporter } = telemetryAt(1);
     quietLog();
     const call = (name: string, model: string) => runInChildWorkScope(async () => { nameWork(name, 'tools/call'); op(model, 'findMany', 9); });
@@ -605,7 +605,8 @@ describe('#7099 database spans (3b)', () => {
     writeRequestLines(batch, done, null);
     const two = split(exporter.getFinishedSpans());
     const parentOf = (name: string) => two.rest.find((r) => r.spanContext().spanId === two.db.find((s) => s.name === name)?.parentSpanContext?.spanId)?.name;
-    expect([parentOf('db Node.findMany'), parentOf('db Edge.findMany'), two.db.length]).toEqual(['a', 'b', 2]);
+    expect([parentOf('db UserApiKey.findFirst'), parentOf('db Node.findMany'), parentOf('db Edge.findMany'), two.db.length]).toEqual(['a', 'a', 'b', 3]);
+    expect(two.rest.map((r) => [r.name, r.attributes['hadron.db_ops'], r.attributes['hadron.db_spans_dropped']]).sort()).toEqual([['a', 2, 0], ['b', 1, 0]]);
 
     exporter.reset();
     const single = newWorkScope('mcp');
@@ -632,6 +633,43 @@ describe('#7099 database spans (3b)', () => {
       const { db, rest } = split(exporter.getFinishedSpans());
       expect(db).toHaveLength(4);
       expect(rest.reduce((sum, r) => sum + (r.attributes['hadron.db_spans_dropped'] as number), 0)).toBe(15 - 4);
+    });
+
+    it('#8003 a batch makes exactly the cap when the request\'s own operation is among the longest: the first call\'s line carries it', async () => {
+      const { exporter } = telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        op('UserApiKey', 'findFirst', 50, false, 10); // the request's own, before the calls: the longest of all
+        await runInChildWorkScope(async () => { nameWork('a', 'tools/call'); op('Node', 'findMany', 1, false, 20); op('Node', 'count', 1, false, 21); });
+        await runInChildWorkScope(async () => { nameWork('b', 'tools/call'); op('Edge', 'findMany', 30, false, 30); op('Edge', 'count', 1, false, 31); });
+      });
+      writeRequestLines(batch, done, null);
+      const { db, rest } = split(exporter.getFinishedSpans());
+      const parentOf = (name: string) => rest.find((r) => r.spanContext().spanId === db.find((s) => s.name === name)?.parentSpanContext?.spanId)?.name;
+      expect(db.map((s) => s.name).sort()).toEqual(['db Edge.findMany', 'db UserApiKey.findFirst']);
+      expect([parentOf('db UserApiKey.findFirst'), parentOf('db Edge.findMany')]).toEqual(['a', 'b']);
+      const madeUnder = (root: ReadableSpan) => db.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId).length;
+      for (const root of rest) expect(root.attributes['hadron.db_spans_dropped']).toBe((root.attributes['hadron.db_ops'] as number) - madeUnder(root));
+      // The request's own operation is counted once, on the first call's line: the lines' totals are the request's.
+      expect(rest.map((r) => [r.name, r.attributes['hadron.db_ops']]).sort()).toEqual([['a', 3], ['b', 2]]);
+    });
+
+    it('#8003 every held record of a batch is made when the cap is not reached: none is held in a scope no line emits', async () => {
+      const { exporter } = telemetryAt(1, undefined, { minMs: 0, max: 100 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        op('UserApiKey', 'findFirst', 3);
+        await calls(['a', 'b', 'c'], () => op('Node', 'findMany', 1));
+        op('McpSession', 'update', 2); // the request's own, after the calls
+      });
+      writeRequestLines(batch, done, null);
+      const { db, rest } = split(exporter.getFinishedSpans());
+      expect(db).toHaveLength(batch.dbSpansHeld);
+      expect(db).toHaveLength(5);
+      expect(rest.reduce((sum, r) => sum + (r.attributes['hadron.db_ops'] as number), 0)).toBe(batch.dbOps);
+      expect(rest.reduce((sum, r) => sum + (r.attributes['hadron.db_spans_dropped'] as number), 0)).toBe(0);
     });
 
     it('a longer operation in one call takes the place of the shortest held by another', async () => {
