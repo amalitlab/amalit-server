@@ -250,7 +250,8 @@ describe('#7100 gate amendment: per loop kind, an empty pass is counted but not 
     try {
       r = await anonymousCleanupPass(db as unknown as PrismaClient);
     } finally {
-      process.env.DATABASE_URL = url;
+      if (url === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = url;
     }
     expect(r.ran).toBe(false);
     const outcomes = written(seen, ANONYMOUS_MEMORY_CLEANUP_JOB);

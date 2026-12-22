@@ -59,7 +59,8 @@ if (engineTracing && otel.on && dsn && tracesSampleRate !== null) {
   throw new Error('AMALIT_TRACE_PRISMA_ENGINE=on and Sentry tracing (SENTRY_TRACES_SAMPLE_RATE) cannot both be on: both trace Prisma through its one helper.');
 }
 if (otel.on) {
-  // Engine tracing needs a running telemetry (Judy's BLIND N1): a failed start leaves it uninstalled.
+  // Engine tracing feeds telemetry's spans: when telemetry could not start, it is not installed, so no statement waits
+  // for engine spans that nothing would export.
   let started = false;
   try {
     const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
