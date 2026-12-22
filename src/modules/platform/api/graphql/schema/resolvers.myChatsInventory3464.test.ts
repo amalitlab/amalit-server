@@ -30,8 +30,8 @@ const mkUser = (tag: string) =>
   db.user.create({ data: { id: generateId(), githubId: 3464_000 + ++n, githubUsername: `u3464-${tag}-${n}`, handle: `u3464-${tag}-${n}` } });
 const mkOrg = (tag: string) => db.organization.create({ data: { id: generateId(), name: tag, urn: `o3464-${tag}-${generateId().slice(-8).toLowerCase()}` } });
 /** A legal team space of an org App: app class, no session owner, no Worker, no owning user. */
-const teamSpace = (orgId: string, appId: string, name: string) =>
-  db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464-${name}-${generateId().slice(-8).toLowerCase()}`, name, class: 'app', appId } });
+const teamSpace = (orgId: string, appId: string, name: string, sharedMemoryOfAgentId?: string) =>
+  db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `m3464-${name}-${generateId().slice(-8).toLowerCase()}`, name, class: 'app', appId, sharedMemoryOfAgentId } });
 /** A chat root with one message, so a title lookup would have content to return. */
 async function chatWithMessage(memoryId: string, loc: string) {
   const root = await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, nodeType: 'record', data: { scope: 'shared' } } });
@@ -65,7 +65,7 @@ describe('#3464 Q4: a soft-deleted org takes its Apps\' shared chats out of the 
       const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: tag, urn: `${org.urn}:${tag}` } });
       await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } }); // physical ROW install
       await db.appMember.create({ data: { appId: app.id, userId: member.id, role: 'member' } });
-      const memory = await teamSpace(org.id, app.id, `${tag}-space`);
+      const memory = await teamSpace(org.id, app.id, `${tag}-space`, agent.id);
       return { org, app, memory };
     };
     const t = await appIn('target');
@@ -175,20 +175,20 @@ describe('#3464 Q3: a lapsed DERIVED install licence does not narrow the histori
     const derivedApp = await db.app.create({ data: { id: generateId(), organizationId: customer.id, name: 'derived', urn: `${customer.urn}:derived` } });
     await db.appAgent.create({ data: { appId: derivedApp.id, agentId: parent.id } });
     await db.appMember.create({ data: { appId: derivedApp.id, userId: member.id, role: 'member' } });
-    await chatWithMessage((await teamSpace(customer.id, derivedApp.id, 'derived-space')).id, 'chats:derived');
+    await chatWithMessage((await teamSpace(customer.id, derivedApp.id, 'derived-space', foreignAgent.id)).id, 'chats:derived');
 
     // ROW control: the same Agent physically installed in another customer App; it never reads the grant.
     const rowApp = await db.app.create({ data: { id: generateId(), organizationId: customer.id, name: 'row', urn: `${customer.urn}:row` } });
     await db.appAgent.create({ data: { appId: rowApp.id, agentId: foreignAgent.id } });
     await db.appMember.create({ data: { appId: rowApp.id, userId: member.id, role: 'member' } });
-    await chatWithMessage((await teamSpace(customer.id, rowApp.id, 'row-space')).id, 'chats:row');
+    await chatWithMessage((await teamSpace(customer.id, rowApp.id, 'row-space', foreignAgent.id)).id, 'chats:row');
 
     // PUBLIC control: an org with no grant at all physically installs the PUBLIC Agent.
     const other = await mkOrg('public');
     const publicApp = await db.app.create({ data: { id: generateId(), organizationId: other.id, name: 'pub', urn: `${other.urn}:pub` } });
     await db.appAgent.create({ data: { appId: publicApp.id, agentId: foreignAgent.id } });
     await db.appMember.create({ data: { appId: publicApp.id, userId: member.id, role: 'member' } });
-    await chatWithMessage((await teamSpace(other.id, publicApp.id, 'public-space')).id, 'chats:public');
+    await chatWithMessage((await teamSpace(other.id, publicApp.id, 'public-space', foreignAgent.id)).id, 'chats:public');
   });
 
   const ALL = ['chats:derived', 'chats:public', 'chats:row'];
