@@ -2,8 +2,8 @@
  * Two App locks of the task write transaction (`api/graphql/schema/taskWriteTx.ts`), in `platform` because each is one
  * advisory-lock statement keyed by the App id and reads no table (hadron-server#7497, tie A of slice 17). The names,
  * the keys and the modes are what they were in `proj` (`lockTaskGraph`) and `team` (`lockWakeBudget`), which re-export
- * them from where they were, so no caller changes. The order the locks are taken in is documented where it was
- * (`team`'s stop-signal state, `proj`'s blockers) and kept by `taskWriteTx.ts`: stop fence, task graph, reportsTo
+ * them from where they were, so no caller changes. The order the locks are taken in is kept by `taskWriteTx.ts`
+ * (the awaits of its `afterLock`; the stop fence's place is explained in `team`'s stop-signal state): stop fence, task graph, reportsTo
  * graph, worker locks, member row, wake budget, worker row.
  */
 import type { Prisma } from '../../../../generated/prisma/index.js';

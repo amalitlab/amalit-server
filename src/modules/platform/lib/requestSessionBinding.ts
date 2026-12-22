@@ -202,7 +202,8 @@ async function bindSession(
   ctx: AuthContext,
   sessionId: string,
 ): Promise<void> {
-  const bound = await validateSessionBinding(db, ctx, sessionId);
+  // #7757: the header names a session by id or by handle, through the ONE resolver (id first).
+  const bound = await resolveSessionName(db, ctx, sessionId);
   if (!bound) {
     ctx.sessionBindingRefused = true;
     return;
@@ -211,6 +212,19 @@ async function bindSession(
   // #1610: the Worker / Agent behind this request's writes comes from the
   // binding just validated — the one thing a client cannot assert.
   publishActor(bound.actor);
+}
+
+/**
+ * #7757: the session a header names, by id or by handle, through {@link resolveNamedSessionOutcome}, the one resolver the
+ * sessionless request and the tool arguments use, so every gate judges the same eligibility: the id first (an ended id of
+ * the caller's own is never retried as a handle), then a handle among the caller's own open sessions. Another person's
+ * session whose id happens to equal a handle never shadows it. A name that binds nothing gives null and says nothing about
+ * why (cor:api:140:02); the typed superseded refusal of the caller's OWN superseded session is raised.
+ */
+export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, name: string): Promise<SessionBinding | null> {
+  const outcome = await resolveNamedSessionOutcome(db, ctx, name);
+  raiseNamedSessionOutcome(outcome);
+  return outcome.binding;
 }
 
 /**
