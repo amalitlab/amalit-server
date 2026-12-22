@@ -2,6 +2,8 @@
  * hadron-internal#153 — TEST SUPPORT ONLY: the body-end pass as it is on main at acc095395c, unchanged but for its one import, whose file is inlined. `bodyEndLookups153.test.ts`
  * compares the pass with it. Nothing in production imports it. A change that means to alter the pass's output drops this file and that comparison. #7593 alters it for one shape (a fence on an item's continuation line), and carries that change here, unchanged, so the comparison still holds for every other body.
  * #7716 (PR #7768: a spaced thematic break is no list item to `lastFenceInContainer`) is brought in the same way, as e88b32e9 brought #7583's.
+ * #8029 (two variants of #7716: a settled item fence, and a `<` line no HTML block holds open) is brought in the same way: this file is a MIRROR of the pass's current output, not an
+ * independent oracle for `lastFenceInContainer`; what pins that function's answers is `fenceAfterSpacedRule7716.test.ts` and `fenceAfterSpacedRule8029.test.ts`.
  */
 /**
  * #5033 (cor:spc:030:02, ruling 0206; option (b), Decided by Holger 2026-11-25): authored text that ends in an UNTERMINATED raw-HTML construct
@@ -2395,17 +2397,30 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
   }
   // #7716 / #8029: a spaced break is read as the break it is only where no HTML block can be open at it (the break may be a line of the block).
   // A `<` line above does not say so: a closed comment, a tag with its end tag, an inline tag, a block that a blank line ended hold nothing open.
+  // `ltAbove[k]`: a `<` line stands above line k in its blank-delimited run (one pass, so a long tight list stays linear).
+  let ltAbove: boolean[] | undefined;
+  const ltInRun = (): boolean[] => (ltAbove ??= ((): boolean[] => {
+    const found = new Array<boolean>(lines.length).fill(false);
+    let seen = false;
+    for (let k = 0; k < lines.length; k += 1) {
+      if (lines[k]!.trim() === '') { seen = false; continue; }
+      found[k] = seen;
+      if (/^ {0,3}</.test(lines[k]!)) seen = true;
+    }
+    return found;
+  })());
   const htmlMayBeOpenAt = (at: number): boolean => {
-    const here = blockStates().get(lineStarts()[at]!);
-    if (here === undefined || here.opened || type7Above()[at]!) return true;
-    // A `<` line in the break's own run (no blank line between): it may open a block that the break is a line of, as a block after a thematic break does.
-    for (let k = at - 1; k >= 0 && lines[k]!.trim() !== ''; k -= 1) if (/^ {0,3}</.test(lines[k]!)) return true;
-    return false;
+    const start = lineStarts()[at];
+    const here = start === undefined ? undefined : blockStates().get(start);
+    // A line the walk did not stop at, or one the walk or #6427's type 7 pass says an HTML block holds: open. A `<` line in the break's own run
+    // may open a block that the break is a line of (as after a thematic break); so may a line this pass cannot place.
+    return here === undefined || here.opened || (type7Above()[at] ?? true) || ltInRun()[at]!;
   };
   // #7716 / #8029: whether a fence of an item above line `at` may still be open there, or ends with its item before its own closer
-  // (`fenceMayBeOpenAt` pairs a run with an indented closer that the item's end has already passed). A fence is SETTLED only when its bare
+  // (`fenceMayBeOpenAt` pairs a run with an indented closer that the item's end has already passed). A fence is settled only when its bare
   // closer stands at the opener's own column, before any line that is less indented (which ends the item). Anything else keeps the old answer.
-  const itemFenceAbove = (at: number): boolean => {
+  const indentOf = (l: string): number => columnAfter(/^[ \t]*/.exec(l)![0]);
+  const itemFenceUnsettledAt = (at: number): boolean => {
     const item = lines.findIndex((l) => LIST_MARKER_LINE.test(l) && !SPACED_BREAK_LINE.test(l));
     if (item === -1) return false;
     let open: { ch: string; len: number; col: number } | null = null;
@@ -2413,7 +2428,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
       const l = lines[k]!.replace(/\r$/, '');
       if (open !== null) {
         if (l.trim() === '') continue;
-        const col = columnAfter(/^[ \t]*/.exec(l)![0]);
+        const col = indentOf(l);
         const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(l);
         if (close && close[1]![0] === open.ch && close[1]!.length >= open.len) {
           if (col === open.col) { open = null; continue; }
@@ -2425,7 +2440,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
       if (!fenceLine.test(l)) continue;
       const run = /^(.*?)(`{3,}|~{3,})(.*)$/.exec(l)!;
       if (run[2]![0] === '`' && run[3]!.includes('`')) continue; // no fence: a backtick run with a backtick after it
-      open = { ch: run[2]![0]!, len: run[2]!.length, col: columnAfter(/^[ \t]*/.exec(l)![0]) };
+      open = { ch: run[2]![0]!, len: run[2]!.length, col: indentOf(l) };
     }
     return open !== null;
   };
@@ -2451,11 +2466,12 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     // #7716: a spaced thematic break is no item. It ends each item above whose content starts further in than the break stands. A line
     // that may itself be code of an earlier fence, any fence, is not taken for one: the body stays as written. Asked only where the break's
     // indent falls, so at most four times.
-    const spacedBreak = item && spacedBreaks && !htmlMayBeOpenAt(j) ? SPACED_BREAK_LINE.exec(above) : null;
+    let spacedBreak = item && spacedBreaks ? SPACED_BREAK_LINE.exec(above) : null;
+    if (spacedBreak && htmlMayBeOpenAt(j)) spacedBreak = null; // asked only of a line that is a spaced break
     if (spacedBreak) {
       const breakCol = spacedBreak[1]!.length;
       if (breakCol >= breakIndent) continue;
-      if (itemFenceAbove(j) || fenceMayBeOpenAt(lines, fenceLine, j, true)) return true;
+      if (itemFenceUnsettledAt(j) || fenceMayBeOpenAt(lines, fenceLine, j, true)) return true;
       breakIndent = breakCol;
       if (breakIndent === 0) return markedItem ? 'marked-item' : false;
       continue;

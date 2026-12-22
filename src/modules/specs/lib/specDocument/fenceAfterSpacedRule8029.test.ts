@@ -64,6 +64,32 @@ describe('#8029 (2) a `<` line above the break that no HTML block holds open the
   });
 });
 
+describe('#8029 the walk keeps the old answer where it cannot tell (each equal to what main answered)', () => {
+  it.each([
+    ['a closer at another column than its opener', `- a\n  ${F}\n  x\n   ${F}\n\n- - -\n\n  ${F}`],
+    ['a closer shorter than its opener', `- a\n  ${F}\`\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
+    ['a closer of the other character', `- a\n  ${F}\n  x\n  ~~~\n\n- - -\n\n  ${F}`],
+    ['an opener that shares its line with the list marker', `- ${F}\n  x\n  ${F}\n\n- - -\n\n  ${F}`],
+    ['a quote around the item', `> - a\n>   ${F}\n>   x\n>   ${F}\n\n- - -\n\n  ${F}`],
+    ['a `<` line inside a fence directly above the break', `- a\n\n${F}\n<div>\n${F}\n- - -\n\n  ${F}`],
+    ['a `<` line in the break\'s own run', `T\n<a>\n- - -\n\n  ${F}`],
+  ])('%s', (_name, body) => {
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+
+  it('a backtick run with a backtick in its info string is no fence, so the break and the fence under it are top level', () => {
+    const body = `- a\n  ${F} a\`b\n  x\n\n- - -\n\n  ${F}`;
+    expect(losers(body)).not.toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n${F}`);
+  });
+
+  it('a lone type 7 tag ended by a blank line holds no block at the break', () => {
+    const body = `<a>\n\n- - -\n\n  ${F}`;
+    expect(losers(body)).not.toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n${F}`);
+  });
+});
+
 describe('#8029 what must stay as it is', () => {
   it.each([
     ['the item fence is open: the break and the fence below are its code', `- a\n  ${F}\n  x\n\n  - - -\n\n  ${F}`],
@@ -83,15 +109,11 @@ describe('#8029 what must stay as it is', () => {
 
   it('a one-space fence after a closed item fence is closed, as #7768 left it', () => {
     const body = `- a\n  ${F}\n  x\n  ${F}\n\n- - -\n\n ${F}`;
-    const out = neutraliseBodyEnd(body);
-    expect(out.startsWith(body)).toBe(true);
-    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n${F}`); // main's answer too
   });
 
   it('a break that is a line of an open HTML block is no break: the answer is the one it was', () => {
     const body = `<div>\n- - -\n\n  ${F}`;
-    const out = neutraliseBodyEnd(body);
-    expect(out.startsWith(body)).toBe(true);
-    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(`${body}\n${F}`); // main's answer too
   });
 });
