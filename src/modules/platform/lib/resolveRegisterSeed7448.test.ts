@@ -8,7 +8,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
+import { cleanDb, truncateRowsSql } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { initializeCastChannelHeads, initializeNewRegisterHeads } from './resolveRegister.js';
@@ -37,10 +37,18 @@ async function castWorkers(n: number): Promise<string[]> {
  * workers is not that. `cleanDb` deletes the sessions themselves (their served prompts go with them), but only after this delete, and
  * the files of a shard share one database per fork: a file that leaves a served prompt (servedRevisionPrune2047 does) made every
  * test here fail. The sessions go first, in the same transaction, as `cleanDb` deletes them.
+ *
+ * #7991: of the 29 foreign keys to `workers`, two refuse the delete: `agent_tasks_owner_worker_id_fkey` and
+ * `agent_tasks_assignee_worker_id_fkey` (NO ACTION). A task another file of the shard left made every test here fail with
+ * 23503, as the served prompt did. `cleanDb` truncates the tasks before its own delete of the workers, but only after this one,
+ * so they go first here too, in the same transaction, with every table that references them (`cascade`: the blockers,
+ * counters, stop holds and lapsed-host episodes). The sessions and `workers.reports_to_worker_id` are SET NULL, and every other
+ * key cascades, with nothing below those cascades that refuses.
  */
 async function deleteWorkers(): Promise<void> {
   await db.$transaction([
     db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
+    db.$executeRawUnsafe(truncateRowsSql(['agent_tasks'], { cascade: true })),
     db.$executeRaw`DELETE FROM sessions`,
     db.$executeRaw`DELETE FROM workers`,
     db.$executeRaw`ALTER TABLE workers ENABLE TRIGGER workers_grant_holder_gone`,
