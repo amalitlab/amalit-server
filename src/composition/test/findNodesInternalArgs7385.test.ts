@@ -81,11 +81,14 @@ describe('#7385 F13: the internal findNodes arguments reach no outside surface',
       union: z.union([z.string(), hidden('inUnion')]),
       intersection: z.intersection(hidden('inLeft'), hidden('inRight')),
       record: z.record(z.string(), hidden('inRecord')),
-      pipe: z.string().pipe(z.transform((v) => v)).or(hidden('inPipeOr')),
+      pipeIn: hidden('inPipeIn').pipe(z.transform((v) => v)),
+      pipeOut: z.string().transform((v) => v).pipe(hidden('inPipeOut')),
+      map: z.map(hidden('inMapKey'), hidden('inMapValue')),
+      catchall: z.object({}).catchall(hidden('inCatchall')),
       lazy: z.lazy(() => hidden('inLazy')),
     });
     const found = argumentNames(schema);
-    for (const name of ['inArray', 'inTuple', 'inOptional', 'inNullable', 'inDefault', 'inUnion', 'inLeft', 'inRight', 'inRecord', 'inPipeOr', 'inLazy']) {
+    for (const name of ['inArray', 'inTuple', 'inOptional', 'inNullable', 'inDefault', 'inUnion', 'inLeft', 'inRight', 'inRecord', 'inPipeIn', 'inPipeOut', 'inMapKey', 'inMapValue', 'inCatchall', 'inLazy']) {
       expect([...found], name).toContain(name);
     }
   });
