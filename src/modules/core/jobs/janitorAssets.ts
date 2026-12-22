@@ -24,6 +24,7 @@ import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { ASSET_RETENTION_WINDOW_MS } from '../lib/asset/retention.js';
 import { withSweepLock, type SweepLockResult } from '../../../shared/lib/sweepLock.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export interface JanitorOutcome {
   scanned: number;
@@ -130,6 +131,9 @@ export function runAssetJanitorTick(
   return withSweepLock('asset-janitor', () => runAssetJanitor(db));
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const ASSET_JANITOR_JOB = 'asset-janitor';
+
 /**
  * Run the asset janitor on an interval for the server's lifetime.
  *
@@ -150,7 +154,7 @@ export function startAssetJanitorLoop(
 ): NodeJS.Timeout {
   const run = async () => {
     try {
-      const result = await runAssetJanitorTick(db);
+      const result = await runJobPass(ASSET_JANITOR_JOB, () => runAssetJanitorTick(db));
       if (!result.ran) return;
       const outcome = result.value;
       if (outcome.purged > 0 || outcome.errors > 0) {

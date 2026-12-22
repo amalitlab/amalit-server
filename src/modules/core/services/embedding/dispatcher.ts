@@ -2,6 +2,11 @@
  * No waiting closures: a rejected prompt's plaintext is never retained here. Postgres owns
  * overflow work. These bounds are process-local, not a tenant quota or a fleet-wide lease.
  */
+import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
+
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const EMBEDDING_WORKER_JOB = 'embedding-worker';
+
 export class EmbeddingDispatcher {
   private readonly active = new Set<string>();
   private selecting = false;
@@ -55,8 +60,13 @@ export class EmbeddingDispatcher {
     });
   }
 
+  /**
+   * One drain of the durable queue: a pass of the embedding worker (#7100). The worker's loop and the bus listener only
+   * nudge (`startEmbeddingWorkerLoop`, embedNodes.ts); the work is done here, so the pass line is written here, once per
+   * drain, in a scope of its own rather than the scope of whatever nudged.
+   */
   private async select(): Promise<void> {
-    const outcomes = await this.drainWith(this.options.run);
+    const outcomes = await runJobPass(EMBEDDING_WORKER_JOB, () => this.drainWith(this.options.run));
     if (outcomes.length) this.nudge();
   }
 

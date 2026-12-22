@@ -61,22 +61,40 @@ export function spanSinkActive(): boolean {
 export function noteDbOperation(model: string | undefined, operation: string, startedAt: number, ms: number, failed: boolean): void {
   if (sink === null) return;
   try {
-    const { minMs, max } = sink.dbSpans;
-    if (ms < minMs || max === 0) return;
-    const scope = currentWorkScope();
-    if (!scope) return;
-    const kept: DbSpanRecord[] = (scope.dbSpans ??= []);
-    const record: DbSpanRecord = { model: model ?? null, operation, startedAt, ms, failed };
-    if (kept.length < max) {
-      kept.push(record);
-      return;
-    }
-    let shortest = 0;
-    for (let i = 1; i < kept.length; i++) if (kept[i].ms < kept[shortest].ms) shortest = i;
-    if (ms > kept[shortest].ms) kept[shortest] = record;
+    keepDbSpan({ model: model ?? null, operation, startedAt, ms, failed });
   } catch {
     // The operation has run; a failing sink loses its span only.
   }
+}
+
+/**
+ * #7100: keep one span the database engine reported (prismaEngine.ts) under the same rules as an operation: the minimum
+ * duration and the per-trace cap. `label` is a fixed label (`engine.db_query`), never the engine's own attributes.
+ * Never throws.
+ */
+export function noteEngineSpan(label: string, startedAt: number, ms: number): void {
+  if (sink === null) return;
+  try {
+    keepDbSpan({ model: null, operation: label, startedAt, ms, failed: false, engine: true });
+  } catch {
+    // A failing sink loses the span only.
+  }
+}
+
+/** Keep `record` in the current scope if it is long enough, the longest `max` when the scope is full. */
+function keepDbSpan(record: DbSpanRecord): void {
+  const { minMs, max } = sink!.dbSpans;
+  if (record.ms < minMs || max === 0) return;
+  const scope = currentWorkScope();
+  if (!scope) return;
+  const kept: DbSpanRecord[] = (scope.dbSpans ??= []);
+  if (kept.length < max) {
+    kept.push(record);
+    return;
+  }
+  let shortest = 0;
+  for (let i = 1; i < kept.length; i++) if (kept[i].ms < kept[shortest].ms) shortest = i;
+  if (record.ms > kept[shortest].ms) kept[shortest] = record;
 }
 
 /** Hand a closed request's lines to the sink. Never throws. */

@@ -23,8 +23,14 @@
  *
  * Sampling: parent-based; a root request span is kept at the trace-id ratio (`OTEL_TRACES_SAMPLER_ARG`), a root job
  * span always. Children (a pass's steps, the database spans) follow their root.
+ *
+ * #7100 (Scope 1): a slow request (over `AMALIT_SLOW_REQUEST_MS`) or a failed one (any outcome but `ok`) is kept at any
+ * ratio, as its root span only. A request span is made after the request closed, so its outcome and duration are known
+ * when the sampler decides: the sink marks such a request in the start context ({@link ALWAYS_EXPORT_KEY}), never in an
+ * attribute, and the root sampler keeps it. A root kept only for that has no database spans and no events; one the ratio
+ * keeps anyway keeps its database spans as before. A fast `ok` request is started exactly as before, with no mark.
  */
-import { ROOT_CONTEXT, SpanKind, SpanStatusCode, trace, type Attributes, type Context, type HrTime, type Link, type Span } from '@opentelemetry/api';
+import { ROOT_CONTEXT, SpanKind, SpanStatusCode, createContextKey, trace, type Attributes, type Context, type HrTime, type Link, type Span } from '@opentelemetry/api';
 import {
   BasicTracerProvider,
   BatchSpanProcessor,
@@ -40,7 +46,7 @@ import {
 import { resourceFromAttributes } from '@opentelemetry/resources';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-proto';
 import { performance } from 'node:perf_hooks';
-import { stableCode } from './requestLine.js';
+import { slowRequestMs, stableCode } from './requestLine.js';
 import { DEFAULT_DB_SPAN_MIN_MS, DEFAULT_DB_SPANS_MAX } from './otelSettings.js';
 import { ExportFailureWarning } from './otelExportFailure.js';
 import { createMetrics, METER_NAME, type Metrics, type MetricsOptions } from './otelMetrics.js';
@@ -127,8 +133,26 @@ export class FailureReportingExporter implements SpanExporter {
 }
 
 /**
- * The root sampler: a job pass is always kept, a request at the trace-id ratio. Wrapped parent-based in
- * {@link traceSampler}, so it decides roots only.
+ * #7100: what the sink puts in a slow or failed request's start context. The root sampler sets `forced` when it keeps the
+ * root only because of the mark (the ratio would have dropped it), so the sink makes no database spans under it. It lives
+ * in the context, which is never exported, and holds no value of the request.
+ */
+export interface AlwaysExportMark {
+  forced: boolean;
+}
+
+/** #7100: the context key of {@link AlwaysExportMark}. */
+export const ALWAYS_EXPORT_KEY = createContextKey('amalit.telemetry.always-export');
+
+/** #7100: whether a request line is kept at any ratio: failed (any outcome but `ok`) or over `AMALIT_SLOW_REQUEST_MS`. */
+export function alwaysExported(fields: Record<string, unknown>): boolean {
+  if (fields.outcome !== 'ok') return true;
+  return typeof fields.duration_ms === 'number' && fields.duration_ms > slowRequestMs();
+}
+
+/**
+ * The root sampler: a job pass is always kept, a request at the trace-id ratio, and (#7100) a slow or failed request,
+ * marked in its start context, always. Wrapped parent-based in {@link traceSampler}, so it decides roots only.
  */
 export class AmalitRootSampler implements Sampler {
   private readonly ratio: Sampler;
@@ -139,7 +163,12 @@ export class AmalitRootSampler implements Sampler {
 
   shouldSample(context: Context, traceId: string, name: string, kind: SpanKind, attributes: Attributes, links: Link[]): SamplingResult {
     if (typeof attributes[JOB_ATTRIBUTE] === 'string') return { decision: SamplingDecision.RECORD_AND_SAMPLED };
-    return this.ratio.shouldSample(context, traceId, name, kind, attributes, links);
+    const byRatio = this.ratio.shouldSample(context, traceId, name, kind, attributes, links);
+    if (byRatio.decision === SamplingDecision.RECORD_AND_SAMPLED) return byRatio;
+    const mark = context.getValue(ALWAYS_EXPORT_KEY) as AlwaysExportMark | undefined;
+    if (mark === undefined) return byRatio;
+    mark.forced = true;
+    return { decision: SamplingDecision.RECORD_AND_SAMPLED };
   }
 
   toString(): string {
@@ -207,7 +236,8 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       span.setStatus({ code: op.failed ? SpanStatusCode.ERROR : SpanStatusCode.OK });
       span.end(hrTimeOf(op.startedAt + op.ms));
     }
-    if (typeof dbOps === 'number') root.setAttribute('hadron.db_spans_dropped', dbOps - made.length);
+    // #7100: an engine span is not one of the root's `db_ops`, so it does not count against them.
+    if (typeof dbOps === 'number') root.setAttribute('hadron.db_spans_dropped', dbOps - made.filter(({ op }) => !op.engine).length);
   };
 
   const sink: SpanSink = {
@@ -223,11 +253,18 @@ export function createTelemetry(options: TelemetryOptions): Telemetry {
       }
       for (const { fields, startedAt, endedAt, dbScopes } of records) {
         // The sampler decides a request on its trace id alone, so the attributes are made only for a span that records.
-        const span = tracer.startSpan(spanName(fields.name), { kind: SpanKind.SERVER, startTime: hrTimeOf(startedAt) }, ROOT_CONTEXT);
+        // #7100: a slow or failed request carries a mark in its start context, which the sampler reads; a fast `ok` one
+        // starts from the root context as before.
+        const mark: AlwaysExportMark | null = alwaysExported(fields) ? { forced: false } : null;
+        const context = mark === null ? ROOT_CONTEXT : ROOT_CONTEXT.setValue(ALWAYS_EXPORT_KEY, mark);
+        const span = tracer.startSpan(spanName(fields.name), { kind: SpanKind.SERVER, startTime: hrTimeOf(startedAt) }, context);
         if (span.isRecording()) {
           span.setAttributes(attributesOf(fields, REQUEST_SPAN_FIELDS));
           setOutcome(span, fields.outcome);
-          addDbSpans(span, fields.db_ops, dbScopes.map((scope) => ({ scope, parent: span })));
+          // #7100: a root kept only because it was slow or failed is the root alone: no database spans under it.
+          if (mark?.forced) {
+            if (typeof fields.db_ops === 'number') span.setAttribute('hadron.db_spans_dropped', fields.db_ops);
+          } else addDbSpans(span, fields.db_ops, dbScopes.map((scope) => ({ scope, parent: span })));
         }
         span.end(hrTimeOf(endedAt));
       }

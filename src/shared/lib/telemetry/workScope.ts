@@ -30,6 +30,11 @@ export interface DbSpanRecord {
   readonly startedAt: number;
   readonly ms: number;
   readonly failed: boolean;
+  /**
+   * #7100: a span the database engine reported (`AMALIT_TRACE_PRISMA_ENGINE`, prismaEngine.ts), not an operation of its
+   * own: it is not one of the scope's `db_ops`. Its operation is a fixed label (`engine.db_query`).
+   */
+  readonly engine?: true;
 }
 
 export interface WorkScope {

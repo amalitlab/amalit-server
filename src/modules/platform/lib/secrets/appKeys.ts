@@ -26,6 +26,7 @@ import { createHash, createHmac, hkdfSync, randomBytes } from 'crypto';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { decryptBytesAad, encryptBytesAad } from '../../../../shared/lib/tokenCrypto.js';
+import { runJobPass } from '../../../../shared/lib/telemetry/jobLine.js';
 
 /** The dedicated root-key variable (open question 9; R18). 64 hex characters. */
 export const SECRET_ROOT_KEY_ENV = 'SECRET_ROOT_KEY';
@@ -213,6 +214,9 @@ export interface AppKeySweepLoop {
   stop: () => void;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const APP_KEY_CACHE_SWEEP_JOB = 'app-key-cache-sweep';
+
 /**
  * The cache's sweep, on its OWN unref'd timer: not the secret sweep's, so `DISABLE_SECRET_SWEEP` cannot leave
  * expired key material resident (the `SESSION_KEY_CACHE_TTL_MS` independence, #1120). Cadence follows the TTL.
@@ -225,7 +229,10 @@ export function startAppKeyCacheSweepLoop(intervalMs?: number): AppKeySweepLoop 
     if (stopped) return;
     timer = setTimeout(() => {
       if (stopped) return;
-      appKeyCache.sweepExpired();
+      // #7100: the sweep is synchronous; runJobPass calls it at once, so the next tick is scheduled after it as before.
+      void runJobPass(APP_KEY_CACHE_SWEEP_JOB, () => appKeyCache.sweepExpired()).catch((err: unknown) => {
+        console.error('[app-keys] cache sweep failed:', err instanceof Error ? err.name : 'error');
+      });
       schedule();
     }, cadence());
     timer.unref?.();
