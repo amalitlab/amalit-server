@@ -288,7 +288,8 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { deleteEdgeInDoorTx, isShareMoveOut, nodeDoorTxContext, SHARE_MOVE_OUT_REFUSAL } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { deleteEdgeInDoorTx, nodeDoorTxContext } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
+import { isShareTakeOut, SHARE_TAKE_OUT_REFUSAL } from '../../modules/core/lib/auth/granteeShareAccess.js';
 import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 // #1005: the SHARED App-participation predicate (#943) — reused here so
@@ -4966,7 +4967,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
 
 Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call hadron_delete_node (hard: true) on the target first if you need that.
 
-Descendants move WITH the node (#768): a node's loc-subtree (every node whose loc is prefixed by \`<loc>:\`) is rebased onto the new loc, so children's URNs follow the parent. This works within one memory OR across memories (#781) — a different memory in \`targetUrn\` relocates the whole subtree there, carrying the moved nodes' embeddings and rewriting the edges whose source moved to the destination memory. A boundary edge to a node left behind becomes a cross-memory edge (its far endpoint is access-gated on read). Edges that touch the moved subtree are kept in step (#2947): a DERIVED edge loc (one built from its endpoints and name) is re-derived from the new endpoints, an AUTHORED loc is left as written, and every edge URN the move changes keeps its OLD URN resolving; the response lists them. A collision at any DESCENDANT slot refuses the whole move (overwrite only evicts the explicitly-named target loc).
+Descendants move WITH the node (#768): a node's loc-subtree (every node whose loc is prefixed by \`<loc>:\`) is rebased onto the new loc, so children's URNs follow the parent. This works within one memory OR across memories (#781) — a different memory in \`targetUrn\` relocates the whole subtree there, carrying the moved nodes' embeddings and rewriting the edges whose source moved to the destination memory. A boundary edge to a node left behind becomes a cross-memory edge (its far endpoint is access-gated on read). Moving out of a shared personal memory is the owner's alone: a share grantee, writer included, is refused. Edges that touch the moved subtree are kept in step (#2947): a DERIVED edge loc (one built from its endpoints and name) is re-derived from the new endpoints, an AUTHORED loc is left as written, and every edge URN the move changes keeps its OLD URN resolving; the response lists them. A collision at any DESCENDANT slot refuses the whole move (overwrite only evicts the explicitly-named target loc).
 
 The node's \`name\` (its human-authored display title) is PRESERVED — a move changes the address, not the title, exactly as the GraphQL \`moveNode\` mutation does (#1017). Pass \`renameToLeaf: true\` if you want the name re-derived from the new loc's terminal atom instead. Descendants' names are never rewritten either way.
 
@@ -5029,10 +5030,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
       }
-      // #6352: a share admits writing the owner's personal memory in place; moving its content into another memory over
-      // MCP is not yet open to a grantee (as before MCP honoured shares).
-      if (toMemory.id !== fromMemory.id && await isShareMoveOut(db, auth.userId, fromMemory.id)) {
-        return refusalResult(`${SHARE_MOVE_OUT_REFUSAL}.`);
+      // cor:dmo:060:08: a share admits writing the owner's personal memory in place; moving its content into another
+      // memory is the owner's.
+      if (toMemory.id !== fromMemory.id && await isShareTakeOut(db, auth.userId, fromMemory.id)) {
+        return refusalResult(`${SHARE_TAKE_OUT_REFUSAL}.`);
       }
 
       const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;

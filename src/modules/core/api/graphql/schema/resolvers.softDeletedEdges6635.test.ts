@@ -108,10 +108,15 @@ it.each(['MD', 'JSON'])('#6635 a %s node export carries no soft-deleted edge', a
   expect(data).not.toContain('dead-out');
 });
 
-it('#6635 a node export keeps a live edge to a soft-deleted far node', async () => {
+it('#6635 a node export of a live edge to a soft-deleted far node, by role (hadron-internal#68)', async () => {
   await edges(near, far);
   await db.node.update({ where: { id: far }, data: { deletedAt: new Date() } });
-  const { data } = (await run(`{ nodeExport(ref: "${near}", format: JSON) { data } }`)).nodeExport;
-  expect(data).toContain('live-out');
-  expect(data).not.toContain('dead-out');
+  const exported = async () => (await run(`{ nodeExport(ref: "${near}", format: JSON) { data } }`)).nodeExport.data as string;
+  const asReader = await exported();
+  expect(asReader).not.toContain('live-out');
+  expect(asReader).not.toContain('dead-out');
+  await db.orgMember.updateMany({ where: { userId: member }, data: { role: 'OWNER' } });
+  const asOwner = await exported();
+  expect(asOwner).toContain('live-out');
+  expect(asOwner).not.toContain('dead-out');
 });

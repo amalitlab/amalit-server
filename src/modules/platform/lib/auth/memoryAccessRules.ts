@@ -45,6 +45,7 @@ export const platformMemoryAccessRules: MemoryAccessRules = {
     manages: async ({ db, caller, memoryId }) => (await definitions()).canManageAgentSystemMemory(db, caller, memoryId),
     managed: async ({ db, userId, onlyMemoryId, restrictToOrgId, memberships }) =>
       (await definitions()).getManagedSystemMemoryIds(db, userId, onlyMemoryId, restrictToOrgId, memberships),
+    // The slot's name says what is asked; `liveAgentDefinitionIds` (managedSystemMemory.ts) is the platform query that answers it.
     liveAgentDefinitionMemoryIds: async ({ db, memoryIds }) => (await definitions()).liveAgentDefinitionIds(db, memoryIds),
   },
   strictOwnerHold: {
