@@ -59,16 +59,19 @@ if (engineTracing && otel.on && dsn && tracesSampleRate !== null) {
   throw new Error('AMALIT_TRACE_PRISMA_ENGINE=on and Sentry tracing (SENTRY_TRACES_SAMPLE_RATE) cannot both be on: both trace Prisma through its one helper.');
 }
 if (otel.on) {
+  // Engine tracing needs a running telemetry (Judy's BLIND N1): a failed start leaves it uninstalled.
+  let started = false;
   try {
     const { startTelemetry } = await import('../shared/lib/telemetry/otel.js');
     startTelemetry({ ratio: otel.ratio, dbSpans: otel.dbSpans });
+    started = true;
     // Never the endpoint or the headers.
     console.log(`[telemetry] OpenTelemetry traces on (request ratio=${otel.ratio}, job passes always); metrics every 60 s`);
   } catch (err) {
     // Telemetry yields: the server and Sentry start without it. Only the error's name, never its message.
     console.error(`[telemetry] OpenTelemetry could not start and stays off (${err instanceof Error ? err.name : 'error'})`);
   }
-  if (engineTracing) {
+  if (engineTracing && started) {
     // Its own try (BLIND F4): telemetry is on whether or not this install works. Before the database client starts its
     // engine, which reads the helper when it is made.
     try {
