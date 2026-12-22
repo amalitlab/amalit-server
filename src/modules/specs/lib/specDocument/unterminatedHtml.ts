@@ -2136,6 +2136,8 @@ function escapeLoop(text: string): string {
   }
 }
 
+/** The walk itself, for a test that judges one reader model directly (#7415). */
+export const firstUnterminatedForTests = firstUnterminated;
 /** Test seam: the scans the last call of {@link escapeUnterminatedHtml} ran. */
 export const scansOfLastCallForTests = (): number => scansRun;
 
