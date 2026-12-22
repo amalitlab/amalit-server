@@ -14,7 +14,7 @@ import { DEFAULT_TRACE_RATIO, readOtelSettings } from './otelSettings.js';
 import { requestLineFields, writeRequestLines } from './requestLine.js';
 import { jobStep, runJobPass } from './jobLine.js';
 import { emitJobSpans, emitRequestSpans, noteDbOperation, setSpanSink, type DbSpanLimits, shutdownSpanSink, spanSinkActive } from './spans.js';
-import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome, type WorkScope } from './workScope.js';
 
 const undo: Array<() => void> = [];
 /** Every provider a test made, shut down after it, so none keeps a processor alive past its test. */
@@ -68,6 +68,12 @@ describe('#7099 settings', () => {
     const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
     expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '0', AMALIT_TRACE_DB_SPANS_MAX: '0' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 0, max: 0 } });
     expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '60000', AMALIT_TRACE_DB_SPANS_MAX: '1000' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 60_000, max: 1000 } });
+  });
+
+  it('#7490 a leading zero is a decimal number: 007 is 7, never octal or refused', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '007', AMALIT_TRACE_DB_SPANS_MAX: '007' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 7, max: 7 } });
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPANS_MAX: '010' })).toMatchObject({ dbSpans: { max: 10 } });
   });
 
   it('a blank database span limit is the default, and with telemetry off a malformed one is not read', () => {
@@ -581,6 +587,74 @@ describe('#7099 database spans (3b)', () => {
     expect(one.rest[0].attributes).toMatchObject({ 'hadron.db_ops': 2, 'hadron.db_spans_dropped': 0 });
   });
 
+  describe('#7490 the cap is a total per root scope', () => {
+    const calls = async (names: string[], each: (name: string) => void) =>
+      Promise.all(names.map((name) => runInChildWorkScope(async () => { nameWork(name, 'tools/call'); each(name); })));
+    const heldIn = (root: WorkScope): number => (root.dbSpans?.length ?? 0) + root.children.reduce((sum, c) => sum + heldIn(c), 0);
+
+    it('a batch of N calls holds at most the cap between them, not the cap per call', async () => {
+      const { exporter } = telemetryAt(1, undefined, { minMs: 0, max: 4 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, () => calls(['a', 'b', 'c', 'd', 'e'], () => { for (let i = 0; i < 3; i++) op('Node', 'findMany', 1); }));
+      expect(heldIn(batch)).toBe(4);
+      expect(batch.dbSpansHeld).toBe(4);
+      writeRequestLines(batch, done, null);
+      const { db, rest } = split(exporter.getFinishedSpans());
+      expect(db).toHaveLength(4);
+      expect(rest.reduce((sum, r) => sum + (r.attributes['hadron.db_spans_dropped'] as number), 0)).toBe(15 - 4);
+    });
+
+    it('a longer operation in one call takes the place of the shortest held by another', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        await runInChildWorkScope(async () => { op('Node', 'findMany', 3); op('Node', 'count', 7); });
+        await runInChildWorkScope(async () => { op('Edge', 'findMany', 9); });
+      });
+      const [first, second] = batch.children;
+      expect(first.dbSpans!.map((r) => r.ms)).toEqual([7]);
+      expect(second.dbSpans!.map((r) => r.ms)).toEqual([9]);
+      expect(batch.dbSpansHeld).toBe(2);
+    });
+
+    it('an operation no longer than the shortest held changes nothing, whichever scope holds it', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        await runInChildWorkScope(async () => { op('Node', 'findMany', 5, false, 100); op('Node', 'count', 8, false, 200); });
+        await runInChildWorkScope(async () => { op('Edge', 'findMany', 5, false, 300); op('Edge', 'count', 4, false, 400); });
+      });
+      const [first, second] = batch.children;
+      expect(first.dbSpans!.map((r) => r.startedAt)).toEqual([100, 200]);
+      expect(second.dbSpans).toBeNull();
+    });
+
+    it('a root held under the cap keeps everything, and the root of a job pass counts its steps too', async () => {
+      const { exporter } = telemetryAt(0, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      await runJobPass('mk-job', async () => {
+        await jobStep('first', async () => { op('Node', 'findMany', 4); op('Node', 'count', 6); });
+        await jobStep('second', async () => { op('Edge', 'findMany', 9); });
+      });
+      expect(split(exporter.getFinishedSpans()).db.map((s) => s.name).sort()).toEqual(['db Edge.findMany', 'db Node.count']);
+    });
+  });
+
+  it('a tie with a full scope\'s shortest does not evict: the one already held stays', () => {
+    telemetryAt(1, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const scope = newWorkScope('graphql');
+    runInWorkScope(scope, () => {
+      op('Node', 'count', 8, false, 100);
+      op('Node', 'findMany', 6, false, 200);
+      op('Edge', 'findMany', 6, false, 300); // equal to the shortest held: not longer, so it is not kept
+    });
+    expect(scope.dbSpans!.map((r) => r.startedAt).sort()).toEqual([100, 200]);
+  });
+
   it('a job\'s operation is a child of its step, or of the pass outside one; the cap is the whole trace\'s', async () => {
     const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 3 });
     quietLog();
@@ -680,6 +754,16 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     const throwing: SpanExporter = { export: () => { throw new Error('exporter down'); }, shutdown: async () => undefined };
     telemetryAt(1, throwing);
     expect(() => writeRequestLines(newWorkScope('graphql'), done, null)).not.toThrow();
+    // #7490: database spans are among the exports the throwing exporter was handed, and still nothing escapes.
+    const exported: string[] = [];
+    const recording: SpanExporter = { export: (spans) => { exported.push(...spans.map((s) => s.name)); throw new Error('exporter down'); }, shutdown: async () => undefined };
+    telemetryAt(1, recording, { minMs: 0, max: 10 });
+    const withDb = newWorkScope('graphql');
+    runInWorkScope(withDb, () => { nameWork('query me', 'query'); recordDbOperation(3, 1); noteDbOperation('Node', 'findMany', performance.now(), 3, false); });
+    expect(() => writeRequestLines(withDb, done, null)).not.toThrow();
+    expect(exported).toContain('db Node.findMany');
+    expect(exported).toContain('query me');
+    telemetryAt(1, throwing);
     await expect(runJobPass('j', async () => 42)).resolves.toBe(42);
     const err = new Error('the pass failed');
     await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
