@@ -33,6 +33,24 @@ const counting = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
 let statements: string[] = [];
 counting.$on('query', (e) => { statements.push(e.query); });
 afterAll(() => counting.$disconnect());
+/**
+ * Prisma reports a statement's event apart from its answer, so an event can arrive after the call has returned: wait for
+ * the event of a statement sent last. Events arrive in the order of the statements (as in appUserMemoryClassesCost5267).
+ */
+let marks = 0;
+const allReported = async () => {
+  const mark = `SELECT ${++marks} AS "all_reported"`;
+  await counting.$queryRawUnsafe(mark);
+  await vi.waitFor(() => { if (!statements.includes(mark)) throw new Error('the last statement was not reported'); }, { timeout: 30_000, interval: 5 });
+};
+/** The statements `run` sends through `counting`, without Prisma's own check of an idle connection (a bare `SELECT 1`). */
+const sentBy = async (run: () => Promise<unknown>): Promise<string[]> => {
+  await allReported();
+  statements = [];
+  await run();
+  await allReported();
+  return statements.filter((s) => s !== 'SELECT 1' && !s.endsWith('AS "all_reported"'));
+};
 
 /** The shared client with `ms` added before every database call. */
 const slowed = (ms: number) =>
@@ -88,11 +106,9 @@ describe('a whole host\'s batch', () => {
   });
 
   const statementsFor = async (reports: unknown[]) => {
-    await counting.$queryRaw`SELECT 1`; // connected, so the first batch counts no connection statement
-    statements = [];
-    const r = await send(reports, counting);
-    expect(r.stored).toHaveLength(reports.length);
-    return statements.length;
+    const sent = await sentBy(async () => expect((await send(reports, counting)).stored).toHaveLength(reports.length));
+    expect(sent).not.toEqual([]);
+    return sent.length;
   };
 
   it.each([
@@ -202,29 +218,24 @@ describe('the answer and the stored rows stay what they were', () => {
 
   it('resolves no reference for a key the host gate refuses', async () => {
     await db.appKeyScope.deleteMany({ where: { appKeyId: key.id } });
-    await counting.$queryRaw`SELECT 1`;
-    statements = [];
-    await expect(send([rep(mine[0].name), rep(mine[0].id)], counting)).rejects.toMatchObject({ extensions: { code: 'APP_KEY_SCOPE_REQUIRED' } });
-    expect(statements.filter((s) => /\bworkers\b/.test(s))).toEqual([]);
+    const sent = await sentBy(() =>
+      expect(send([rep(mine[0].name), rep(mine[0].id)], counting)).rejects.toMatchObject({ extensions: { code: 'APP_KEY_SCOPE_REQUIRED' } }));
+    expect(sent.filter((s) => /\bworkers\b/.test(s))).toEqual([]);
   });
 
   it('resolves the references before the transaction opens, so a store needs one connection', async () => {
-    await counting.$queryRaw`SELECT 1`;
-    statements = [];
-    await send(mine.map((w) => rep(w.name)), counting);
-    const begin = statements.findIndex((s) => /^BEGIN/.test(s));
-    const lookup = statements.findIndex((s) => /lower\(/.test(s));
+    const sent = await sentBy(() => send(mine.map((w) => rep(w.name)), counting));
+    const begin = sent.findIndex((s) => /^BEGIN/.test(s));
+    const lookup = sent.findIndex((s) => /lower\(/.test(s));
     expect(begin).toBeGreaterThan(-1);
     expect(lookup).toBeGreaterThan(-1);
     expect(lookup).toBeLessThan(begin);
   });
 
   it('locks the workers in id order, then the registration', async () => {
-    await counting.$queryRaw`SELECT 1`;
-    statements = [];
-    await send([...mine].reverse().map((w) => rep(w.id)), counting);
-    const workers = statements.findIndex((s) => /FROM workers[\s\S]*ORDER BY id\s+FOR UPDATE/.test(s));
-    const registration = statements.findIndex((s) => /FROM host_registrations[\s\S]*FOR SHARE/.test(s));
+    const sent = await sentBy(() => send([...mine].reverse().map((w) => rep(w.id)), counting));
+    const workers = sent.findIndex((s) => /FROM workers[\s\S]*ORDER BY id\s+FOR UPDATE/.test(s));
+    const registration = sent.findIndex((s) => /FROM host_registrations[\s\S]*FOR SHARE/.test(s));
     expect(workers).toBeGreaterThan(-1);
     expect(registration).toBeGreaterThan(workers);
   });

@@ -164,7 +164,7 @@ one role and leaves `MIGRATE_DATABASE_URL` unset.
 `main` merges through a GitHub merge queue. Required checks: `test`, `tsc`, `no-agent-specific-code`,
 `no-station-refs`, `urn-rename-aliased`, `module-boundaries` (the live ruleset is authoritative). A `merge_group` run
 has no PR number, so its `concurrency` group is its own `run_id` and it is never cancelled. A new workflow needs an
-entry in `scripts/check-merge-queue-workflows.test.ts`. Never re-run a red required check hoping it turns green. Details:
+entry in `scripts/check-merge-queue-workflows.test.ts`. Never re-run a failed test, diagnosed or not (fix it first in its own test-only PR); the only re-run is a job that failed before any repository code ran, once. Details:
 `docs/engineering/merge-queue.md`.
 
 ## Seed fixtures

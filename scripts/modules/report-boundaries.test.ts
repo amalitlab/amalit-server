@@ -15,7 +15,10 @@ import { ALLOWED, FOLDERS, HELPER_DIR_RE, OWNER_BASES, READ_METHODS, WRITE_METHO
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
 const SCRIPT = join(HERE, 'report-boundaries.mjs');
-const SPAWNS_TIMEOUT_MS = 30_000;
+/** The limit of a whole case that starts node processes, not of each one: more than the default 5 s on a busy runner. */
+const SPAWNING_CASE_TIMEOUT_MS = 30_000;
+/** The limit of one child. `spawnSync` blocks the event loop, so the case's limit cannot interrupt a child that hangs (#7729). */
+const CHILD_TIMEOUT_MS = 10_000;
 
 function fixture(files: Record<string, string>): string {
   const root = mkdtempSync(join(tmpdir(), 'boundaries-'));
@@ -97,13 +100,13 @@ describe('#6153 module boundary report', () => {
     const root = fixture(TREE);
     const empty = mkdtempSync(join(tmpdir(), 'boundaries-empty-'));
     try {
-      const ok = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8' });
+      const ok = spawnSync(process.execPath, [SCRIPT, '--root', root], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(ok.status).toBe(0);
       expect(ok.stdout).toContain('**3 break the allowed order** (1 of those are type-only)');
       expect(ok.stdout).not.toContain('sit outside every folder');
-      const json = JSON.parse(execFileSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8' }));
+      const json = JSON.parse(execFileSync(process.execPath, [SCRIPT, '--json', '--root', root], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' }));
       expect(json.notAllowed).toBe(3);
-      const none = spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8' });
+      const none = spawnSync(process.execPath, [SCRIPT, '--root', empty], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(none.status).toBe(2);
       expect(none.stderr).toContain('no src directory');
       expect(none.stdout).toBe('');
@@ -111,7 +114,7 @@ describe('#6153 module boundary report', () => {
       rmSync(root, { recursive: true, force: true });
       rmSync(empty, { recursive: true, force: true });
     }
-  });
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('places a path by its folder and nothing else', () => {
     expect(folderOf('src/modules/core/lib/urnAlias.ts')).toBe('core');
@@ -240,14 +243,13 @@ describe('#6153 module boundary report', () => {
 });
 
 describe('#6962 the text scanner reads test files and test helpers as the check does', () => {
-  // The files a test or a helper imports are compared as resolved files, which is what the counts are made of. Three files
-  // differ today, each for a known reason; a new difference fails, and so does one that goes away (update the list).
+  // The files a test or a helper imports are compared as resolved files, which is what the counts are made of. Two files
+  // differ today, for a reason a line scanner cannot remove (the README's limits name it); a new difference fails, and so does one that
+  // goes away (update the list). #7547: a third, whose import list held a comment, is read now.
   const KNOWN = [
     // the text of an import statement inside a string, which the line scanner counts and the parser does not
     'src/composition/test/startServerFixture.guard3066.test.ts',
     'src/modules/platform/lib/auth/instructedActImportGraph3332.test.ts',
-    // an import list the line scanner does not read, which the parser does
-    'src/modules/platform/controller/operations/testAiServiceConfig.test.ts',
   ];
   it('resolves the same imports as the check\'s parser in every test file and test helper of this repository, but for the named files', () => {
     const all: string[] = [];
@@ -567,7 +569,7 @@ describe('#6867 module boundary report: tests that import the composition', () =
       );
       expect(text).toContain('| **Total** | 9 | 5 | |');
       expect(text).not.toMatch(/\| `composition` \| 1 \| \d+ \|/);
-      const run = spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8', timeout: SPAWNS_TIMEOUT_MS });
+      const run = spawnSync('node', [SCRIPT, '--root', root, '--json'], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL' });
       expect(run.status).toBe(0);
       const json = JSON.parse(run.stdout);
       expect(json.testComposition.total).toBe(5);
@@ -577,12 +579,44 @@ describe('#6867 module boundary report: tests that import the composition', () =
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  }, SPAWNS_TIMEOUT_MS);
+  }, SPAWNING_CASE_TIMEOUT_MS);
 
   it('reads a vi.mock(import(…)) as the check does: a mock, not an import', () => {
     expect(importsOf("vi.mock(import('./a.js'));\nvi.doMock( import('./b.js') );\nconst c = await import('./c.js');")).toEqual([{ spec: './c.js', typeOnly: false }]);
     // a wrapped call too, and an import on the next line that is not an argument of the mock
     expect(importsOf("vi.mock(\n  import('./a.js'),\n);\nvi.mock('./z.js');\nconst d = await import('./d.js');")).toEqual([{ spec: './d.js', typeOnly: false }]);
+  });
+
+  // #7547 item 1: how a mock's argument is written must not change what the scanner counts. Each text is read by the scanner and by the check's
+  // parser, and both must give the same imports.
+  it.each([
+    ['a block comment between the paren and the import', "vi.mock(/* c */ import('./a.js'));", []],
+    ['a line comment between them', "vi.mock(// c\n  import('./a.js'));", []],
+    ['a long comment on its own lines between them', `vi.mock(\n  /* ${'x'.repeat(200)} */\n  import('./a.js'));`, []],
+    ['several comments', "vi.doMock( /* a */ /* b */ // c\n import('./a.js'), );", []],
+    ['an awaited import, which is an argument that is no mock target', "vi.mock(await import('./a.js'));", ['./a.js']],
+    ['an import in the factory of a mock by name', "vi.mock('./z.js', () => import('./a.js'));", ['./a.js']],
+    ['an import after a comment that merely follows a mock', "vi.mock('./z.js'); /* c */ const a = import('./a.js');", ['./a.js']],
+    ['a plain mock by import', "vi.mock(import('./a.js'));", []],
+  ])('the scanner reads %s as the check\'s parser does', (_name, text, expected) => {
+    const mine = (importsOf(text) as Array<{ spec: string }>).map((i) => i.spec).sort();
+    const theirs = [...(tiesOf(text, 'x.test.ts') as { imports: string[] }).imports].sort();
+    expect(theirs).toEqual(expected);
+    expect(mine).toEqual(theirs);
+  });
+
+  // The comment forms are read in linear time: an import list of line comments with no `from`, or an unclosed block comment, ends at once.
+  it('reads a long run of comments in time linear in its length', () => {
+    const started = performance.now();
+    for (const text of [`import {\n${'a, // c\n'.repeat(4000)}}\n`, `import {\n${'/* a '.repeat(8000)}\n} nofrom`, `vi.mock(${'/* '.repeat(8000)}\nimport('./a.js')`, `import { ${'//'.repeat(8000)}\n} from './x.js'`,
+      // closed block comments, in an import-less list (STATEMENT_RE) and before an import call (TRAILING_TRIVIA_RE): the lazy block pattern backtracks on these
+      `export enum E {\n${'  /** d */\n  M,\n'.repeat(30)}  Z = 'z',\n}\n`, `${'/** d */\n'.repeat(30)}foo(import('./a.js'));\n`]) importsOf(text);
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
+  // #7547 item 2: an import list with a comment in it is read by the scanner as by the parser (it was an undercount: the statement was missed).
+  it('reads an import list that holds a line or a block comment', () => {
+    expect(importsOf("import {\n  a, // c\n  b, /* d */ c,\n} from './x.js';\nconst s = 1; // import y from './no.js'\n")).toEqual([{ spec: './x.js', typeOnly: false }]);
   });
 
   it('the report counts the same test files per folder as the check on this repository', () => {
@@ -594,4 +628,19 @@ describe('#6867 module boundary report: tests that import the composition', () =
     expect(fromReport).toEqual(fromCheck);
     expect(Object.keys(fromReport).length).toBeGreaterThan(0);
   }, 120_000);
+});
+
+// #7729: `spawnSync` and `execFileSync` block the event loop, so a case's own limit cannot interrupt a child that hangs: every
+// call here carries its own `timeout` and SIGKILL, and the per-case limit is named as in check-boundaries.test.ts.
+describe('this file bounds its children (#7729)', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  it('every child process carries its own timeout and SIGKILL', () => {
+    const calls = source.split('\n').filter((l) => /\b(spawnSync|execFileSync)\(/.test(l) && !/^import /.test(l));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((l) => !/timeout: CHILD_TIMEOUT_MS, killSignal: 'SIGKILL'/.test(l))).toEqual([]);
+  });
+  it('names the per-case limit SPAWNING_CASE_TIMEOUT_MS, as the sibling file does', () => {
+    expect(source).toContain('const SPAWNING_CASE_TIMEOUT_MS =');
+    expect(source).not.toContain(['SPAWNS', 'TIMEOUT', 'MS'].join('_')); // joined, so this line does not match itself
+  });
 });

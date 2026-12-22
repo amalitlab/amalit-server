@@ -7,7 +7,9 @@
  * one member of the slot's record, asked on the client the read holds. `markInherited` is `core`'s own: it stamps rows
  * from a scope it was handed and asks nobody.
  */
-import { coreNeeds, type InheritanceReader, type InheritedEdge, type InheritedEdgeEnds, type MemoryInheritance } from '../needs.js';
+import {
+  coreNeeds, type InheritanceReader, type InheritedEdge, type InheritedEdgeEnds, type InheritedEdgesAsk, type InheritedEdgesReader, type MemoryInheritance,
+} from '../needs.js';
 import type { EffectiveScope, InheritedFrom } from './inheritedFrom.js';
 
 const inheritance = (): MemoryInheritance => coreNeeds.use('memoryInheritance')();
@@ -41,11 +43,11 @@ export function stillInherited(db: InheritanceReader, from: InheritedFrom, row: 
 }
 
 /** An inherited node's edges in one direction, resolved through the child it was read through. */
-export function inheritedEdges<E extends keyof InheritedEdgeEnds = 'named'>(
-  db: Parameters<MemoryInheritance['inheritedEdges']>[0],
-  ask: Omit<Parameters<MemoryInheritance['inheritedEdges']>[1], 'ends'> & { ends?: E },
-): Promise<InheritedEdge<E>[]> {
-  return inheritance().inheritedEdges<E>(db, ask);
+export function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'identity'>): Promise<InheritedEdge<'identity'>[]>;
+export function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'whole'>): Promise<InheritedEdge<'whole'>[]>;
+export function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk<'named'>): Promise<InheritedEdge<'named'>[]>;
+export function inheritedEdges(db: InheritedEdgesReader, ask: InheritedEdgesAsk): Promise<InheritedEdge<keyof InheritedEdgeEnds>[]> {
+  return inheritance().inheritedEdges(db, ask);
 }
 
 /**
@@ -66,6 +68,7 @@ export async function inheritedEndpointInEffect(
 ): Promise<boolean> {
   if (row.deletedAt || row.id !== selected.id || row.memoryId !== selected.memoryId || row.loc !== selected.loc) return false;
   if (selected.inheritedFrom) return stillInherited(db, selected.inheritedFrom, row);
+  // At most one row can match: a memory holds one node per loc (`@@unique([loc, memoryId])` on `Node`), so no order is needed.
   const own = await db.node.findFirst({ where: { memoryId: via, loc: selected.loc, deletedAt: null }, select: { id: true } });
   return own?.id === row.id;
 }
