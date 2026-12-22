@@ -222,9 +222,10 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
   });
 
   it('two different managers racing on one note: both succeed and read the one stamp (the event row lock orders them)', async () => {
-    const second = (await db.user.create({ data: { handle: `m2-${generateId().slice(-6)}` } })).id;
-    await db.orgMember.create({ data: { organizationId: w.orgId, userId: second, role: 'ADMIN' } });
-    const secondKey = await keyFor(second);
+    const secondManagerId = (await db.user.create({ data: { handle: `m2-${generateId().slice(-6)}` } })).id;
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: secondManagerId, role: 'ADMIN' } });
+    const secondKey = await keyFor(secondManagerId);
+    // The race is probabilistic: nothing holds the first transaction after its row lock, so a single round may never overlap.
     // Ten rounds: without the lock the loser's UPDATE meets a row already blanked, which the append-only trigger refuses.
     for (let round = 0; round < 10; round++) {
       const g = await active();
@@ -233,9 +234,9 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
       expect([a.errors, b.errors], `round ${round}: ${JSON.stringify([a.errors, b.errors])}`).toEqual([undefined, undefined]);
       const stamp = (r: any) => { const u = r.data.blankGrantUseNote.uses.items[0]; return [u.detailBlankedAt, u.detailBlankedByUserId]; };
       expect(stamp(a)).toEqual(stamp(b));
-      const [row] = await events(g);
+      const row = (await events(g)).find((e) => e.id === use);
       expect(row.detail).toBeNull();
-      expect([managerId, second]).toContain(row.detail_blanked_by_user_id);
+      expect([managerId, secondManagerId]).toContain(row.detail_blanked_by_user_id);
       expect(stamp(a)[1]).toBe(row.detail_blanked_by_user_id);
     }
   });
@@ -341,7 +342,7 @@ describe('#6518: the refusal matrix and every read path', () => {
     expect(JSON.stringify([revoked, withdrawn])).not.toContain(NOTE_1);
   });
 
-  it('an erased blanker reads null for the manager too; a page of limit 0 and one past the end are empty with the total', async () => {
+  it('an erased blanker reads null for the manager too; a page of limit 0, a negative limit and one past the end are empty with the total', async () => {
     const { g, second } = await grantWithTwoUses();
     const helper = (await db.user.create({ data: { handle: `h-${generateId().slice(-6)}` } })).id;
     await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
@@ -350,8 +351,11 @@ describe('#6518: the refusal matrix and every read path', () => {
     const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses;
     expect(page.items.find((i: any) => i.id === second)).toMatchObject({ detail: null, detailBlankedByUserId: null });
     expect(page.items.find((i: any) => i.id === second).detailBlankedAt).toBeTruthy();
-    for (const [l, o] of [[0, 0], [5, 9]]) {
-      expect((await post(memberKey, workerSession, GRANT_PAGE, { r: g, l, o })).data.grant.uses).toEqual({ total: 2, items: [] });
+    // Clamping is intended: a limit below zero reads as zero (an empty page with the total), never an error.
+    for (const [l, o] of [[0, 0], [-1, 0], [5, 9]]) {
+      const r = await post(memberKey, workerSession, GRANT_PAGE, { r: g, l, o });
+      expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+      expect(r.data.grant.uses, `limit ${l}, offset ${o}`).toEqual({ total: 2, items: [] });
     }
   });
 });
@@ -439,6 +443,17 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     const refused = await post(adminKey, null, BLANK, { e: second });
     const unknown = await post(adminKey, null, BLANK, { e: generateId() });
     expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
+    expect(code(refused)).toBe('GRANT_NOT_MANAGER');
+    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+  });
+
+  it('a platform admin with no membership of the App at all reads no notes and blanks none', async () => {
+    const { g, second } = await personsApp();
+    await db.appMember.delete({ where: { appId_userId: { appId: w.appId, userId: outsiderId } } });
+    const listed = await post(outsiderKey, null, APP_GRANTS, { a: w.appId });
+    expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
+    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
+    const refused = await post(outsiderKey, null, BLANK, { e: second });
     expect(code(refused)).toBe('GRANT_NOT_MANAGER');
     expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
   });
