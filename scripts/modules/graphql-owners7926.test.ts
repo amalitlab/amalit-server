@@ -89,7 +89,7 @@ describe('#7926 a type with no home', () => {
     await expect(collectOwners(input(['Orphan', 'Other']))).rejects.toThrow('HOMELESS_TYPES lists Other, which now has a home');
   });
 
-  it("is today's two, on the real schema", async () => {
+  it("is exactly the listed types, on the real schema", async () => {
     const { typeDefs } = await import('../../src/composition/api/graphql/schema/typeDefs.js');
     const { resolvers } = await import('../../src/composition/api/graphql/schema/resolvers.js');
     const { modules } = await import('../../src/composition/modules.js');

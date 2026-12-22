@@ -67,7 +67,13 @@ const rankOf = (module: string): number => {
  * with module `''`. Any other type without a home fails the script, and a type here that finds one fails it too, so the
  * list cannot go stale.
  */
-export const HOMELESS_TYPES: readonly string[] = ['AgentAIConfig', 'AppAIConfig'];
+export const HOMELESS_TYPES: readonly string[] = [
+  'AgentAIConfig',
+  'AppAIConfig',
+  // Declared in the SDL, returned by no field since regenerateAppKey answers AppKeyRegenerated (80bb27dde8): dead text.
+  // Removing it changes the served schema, so it is not this tooling's to do; when it goes, this line goes with it.
+  'AppCreated',
+];
 
 export interface FieldOwner {
   module: string;
@@ -507,7 +513,7 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
     }
   }
 
-  // A type with no home has fields with no module, so the table has nothing to say about it. Today two types are in that
+  // A type with no home has fields with no module, so the table has nothing to say about it. Today three types are in that
   // state; any other is a hole in the table, and a listed type that found a home makes the list stale (#7926).
   const allowed = new Set(input.homeless ?? HOMELESS_TYPES);
   const holes = Object.entries(types).filter(([name, entry]) => !entry.home && !allowed.has(name)).map(([name]) => name);
