@@ -123,7 +123,10 @@ describe('#1793 real consumer refusals', () => {
     expect(beforeRelease).toBe(1);
     expect(response.errors).toBeUndefined();
     expect((await db.rateLimitBucket.findMany({where:{dimension:'principal'}})).map(r=>r.used)).toEqual([2n]);
-  });
+    // withinOneRateWindow sleeps up to RATE_WINDOW_MAX_SLEEP_MS when under 5 s of the minute window remain, so this test
+    // needs RATE_WINDOW_TEST_TIMEOUT_MS like every other test that calls it (#3480). The default 5000 ms is lost to
+    // that sleep alone in about one run in twelve, whatever the runner speed (#7979).
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
   it.each([['ordinary', false], ['controlled boundary', true]] as const)('charges aliases once each and refuses search before any retrieval (%s)', async (_label, forceBoundary) => {
     await gql(READ);
     await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
