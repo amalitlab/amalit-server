@@ -84,7 +84,7 @@ export function requestLineRecords(scope: WorkScope, response: ClosedResponse, r
     if ((work.outcome ?? 'ok') === 'ok' && fallbackOutcome !== 'ok') return fallbackOutcome;
     return work.outcome ?? 'ok';
   };
-  const line = (work: WorkScope, counts: WorkScope, startedAt: number, durationMs: number): RequestLineRecord => ({
+  const line = (work: WorkScope, counts: WorkScope, startedAt: number, durationMs: number, dbScopes: readonly WorkScope[]): RequestLineRecord => ({
     fields: {
       event: 'request',
       surface: scope.surface,
@@ -102,15 +102,16 @@ export function requestLineRecords(scope: WorkScope, response: ClosedResponse, r
     },
     startedAt,
     endedAt: startedAt + durationMs,
+    dbScopes,
   });
   if (scope.children.length === 1) {
     const only = scope.children[0];
-    return [line(only, scope, scope.startedAt, requestMs)];
+    return [line(only, scope, scope.startedAt, requestMs, [scope, only])];
   }
   if (scope.children.length > 1) {
-    return scope.children.map((child) => line(child, child, child.startedAt, child.durationMs ?? now - child.startedAt));
+    return scope.children.map((child) => line(child, child, child.startedAt, child.durationMs ?? now - child.startedAt, [child]));
   }
-  return [line(scope, scope, scope.startedAt, requestMs)];
+  return [line(scope, scope, scope.startedAt, requestMs, [scope])];
 }
 
 /** Write the lines of a closed request, then hand them to telemetry (#7099) when it is on. Never throws. */

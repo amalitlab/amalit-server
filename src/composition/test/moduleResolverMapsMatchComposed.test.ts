@@ -40,6 +40,7 @@ const FILES: Array<[file: string, maps: number]> = [
   ['src/modules/core/mcp/commentTools.ts', 2],
   ['src/modules/core/mcp/edgeTools.ts', 1],
   ['src/modules/core/mcp/matchPathsTools.ts', 1],
+  ['src/modules/core/mcp/nodeFindTools.ts', 1],
   ['src/modules/core/mcp/objectTools.ts', 2],
   ['src/modules/core/mcp/recoveryTools.ts', 2],
   ['src/modules/core/mcp/scopeTools.ts', 2],
