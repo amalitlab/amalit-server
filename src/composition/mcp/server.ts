@@ -83,7 +83,7 @@ import {
   safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
-import { ANY_SCHEME, urnPrefix } from '../../shared/lib/urnScheme.js';
+import { NODE_URN_PREFIX, urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
 import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
@@ -704,9 +704,6 @@ export function createTestableMcpServer(
     },
   };
 }
-
-/** A node URN's scheme and type, any scheme and any case. */
-const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
 
 /** A qualified memory address with an explicit empty node loc is a loc error,
  * rather than an unqualified-ref error. Other malformed refs retain their own
