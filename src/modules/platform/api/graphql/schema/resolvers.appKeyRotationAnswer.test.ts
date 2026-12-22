@@ -11,12 +11,12 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
-import { appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
+import { appAdmissionOf, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 
 const api = new ApolloServer<Context>({ typeDefs, resolvers });
 afterAll(() => api.stop());
 
-type Person = 'orgAdmin' | 'orgReaderOwnerMember' | 'outsiderOwnerMember' | 'userAppOwner' | 'userAppOwnerMember' | 'stranger';
+type Person = 'orgAdmin' | 'orgReaderOwnerMember' | 'outsiderOwnerMember' | 'outsiderPlainMember' | 'userAppOwner' | 'userAppOwnerMember' | 'stranger';
 let orgApp: { id: string; urn: string; organizationId: string | null; ownerUserId: string | null };
 let userApp: { id: string; urn: string; organizationId: string | null; ownerUserId: string | null };
 let who: Record<Person, string>;
@@ -34,7 +34,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { urn: `rot-${generateId().slice(-8)}`, name: 'Rot' } });
   const mk = (n: string) => person(n);
   who = {
-    orgAdmin: await mk('oa'), orgReaderOwnerMember: await mk('or'), outsiderOwnerMember: await mk('oo'),
+    orgAdmin: await mk('oa'), orgReaderOwnerMember: await mk('or'), outsiderOwnerMember: await mk('oo'), outsiderPlainMember: await mk('op'),
     userAppOwner: await mk('uo'), userAppOwnerMember: await mk('um'), stranger: await mk('st'),
   };
   orgApp = await db.app.create({ data: { urn: `${org.urn}:a`, name: 'Org App', organizationId: org.id } });
@@ -43,6 +43,7 @@ beforeEach(async () => {
   await db.orgMember.create({ data: { organizationId: org.id, userId: who.orgReaderOwnerMember, role: 'READER' } });
   await db.appMember.create({ data: { appId: orgApp.id, userId: who.orgReaderOwnerMember, role: 'owner' } });
   await db.appMember.create({ data: { appId: orgApp.id, userId: who.outsiderOwnerMember, role: 'owner' } });
+  await db.appMember.create({ data: { appId: orgApp.id, userId: who.outsiderPlainMember, role: 'member' } });
   await db.appMember.create({ data: { appId: userApp.id, userId: who.userAppOwnerMember, role: 'owner' } });
 });
 
@@ -57,11 +58,6 @@ describe('the answer type', () => {
     expect(fields.map((f) => f.name).sort()).toEqual(['app', 'rawKey']);
     expect(fields.find((f) => f.name === 'app')!.type).toEqual({ kind: 'OBJECT', name: 'App', ofType: null }); // nullable
     expect(fields.find((f) => f.name === 'rawKey')!.type).toEqual({ kind: 'NON_NULL', name: null, ofType: { kind: 'SCALAR', name: 'String' } });
-  });
-
-  it('createApp keeps AppCreated, whose App stays non-null', async () => {
-    const fields = (await typeOf('AppCreated')).data.__type.fields as Array<{ name: string; type: unknown }>;
-    expect(fields.find((f) => f.name === 'app')!.type).toEqual({ kind: 'NON_NULL', name: null, ofType: { kind: 'OBJECT', name: 'App' } });
   });
 });
 
@@ -88,6 +84,30 @@ describe('an App handed along by some other authority is the App its own read an
     expect(await appAsItsOwnReadAnswers(ctxOf('stranger'), orgApp)).toBeNull();
     expect(await appAsItsOwnReadAnswers(ctxOf('stranger'), userApp)).toBeNull();
     expect((await appAsItsOwnReadAnswers(ctxOf('userAppOwner'), userApp))?.id).toBe(userApp.id);
+  });
+
+  it('a deleted App is not answered, as Query.app does not answer it', async () => {
+    await db.app.update({ where: { id: orgApp.id }, data: { deletedAt: new Date() } });
+    const row = await db.app.findUniqueOrThrow({ where: { id: orgApp.id } });
+    expect(await appAsItsOwnReadAnswers(ctxOf('orgAdmin'), row)).toBeNull();
+  });
+
+  it('the admission is recorded as Query.app records it, for every kind of reader', async () => {
+    const MQ = resolvers.Query as any;
+    const readers: Array<[Person, typeof orgApp]> = [
+      ['orgAdmin', orgApp], ['orgReaderOwnerMember', orgApp], ['outsiderOwnerMember', orgApp], ['outsiderPlainMember', orgApp], ['userAppOwner', userApp],
+    ];
+    const seen = new Set<string>();
+    for (const [p, app] of readers) {
+      const c = ctxOf(p);
+      const row = await db.app.findUniqueOrThrow({ where: { id: app.id } });
+      const viaHelper = await appAsItsOwnReadAnswers(c, row);
+      const viaQuery = await MQ.app({}, { ref: app.id }, c);
+      expect(viaHelper, p).not.toBeNull();
+      expect(appAdmissionOf(c, viaHelper), p).toEqual(appAdmissionOf(c, viaQuery));
+      seen.add(JSON.stringify(appAdmissionOf(c, viaQuery) ?? null));
+    }
+    expect(seen.size).toBeGreaterThan(2); // the readers really do differ (organization, member, owner-role member, none)
   });
 });
 

@@ -699,7 +699,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // feature's own code format (`QA`, `QB`) stays where the feature documents it. No migration, no MCP change.
 // 0.121.0 — CHANGED TYPE (GraphQL; the same selections keep working) (cor:acl:110:02): `regenerateAppKey` answers `AppKeyRegenerated { app: App, rawKey: String! }`,
 // where it answered `AppCreated { app: App!, rawKey }`. `app` is the App as its own read answers the caller, and null when the caller may not read it; `rawKey` is
-// unchanged. `createApp` still answers `AppCreated`. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
+// unchanged. A client that selects `rawKey` and App fields from `regenerateAppKey` reads the same fields; one that names the type
 // `AppCreated` for this mutation reads the new name, and one that relied on `app` being non-null reads null where it may not read the App. No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.121.0';
 

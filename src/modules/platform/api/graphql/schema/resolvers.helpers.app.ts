@@ -202,6 +202,7 @@ export function recordAppAdmission<T extends object>(ctx: Context, app: T, admis
 export async function appAsItsOwnReadAnswers<T extends { id: string; organizationId: string | null; ownerUserId: string | null; deletedAt?: Date | null }>(
   ctx: Context, app: T,
 ): Promise<T | null> {
+  if (app.deletedAt) return null; // as Query.app: a deleted App is not there to answer (the read gate does not look at it)
   try {
     const admission = await requireAppRead(ctx, app);
     return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
