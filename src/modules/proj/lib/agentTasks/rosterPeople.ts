@@ -20,6 +20,7 @@
  * admits. Returned fields are the person's id, handle and (behind the #384 name gate) name: never an email.
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
 export const ROSTER_PEOPLE_CAP = 50;
 export const ROSTER_PERSON_TASKS_CAP = 20;
@@ -75,7 +76,7 @@ export async function loadRosterPeople(
   const [users, members, names] = await Promise.all([
     db.user.findMany({ where: { id: { in: userIds }, deletedAt: null }, select: { id: true, handle: true, name: true } }),
     app.organizationId
-      ? db.orgMember.findMany({ where: { organizationId: app.organizationId, userId: { in: userIds }, deletedAt: null }, select: { userId: true } })
+      ? db.orgMember.findMany({ where: { organizationId: app.organizationId, userId: { in: userIds }, ...LIVE_ORG_MEMBERSHIP }, select: { userId: true } })
       : Promise.resolve(null),
     nameVisible(userIds),
   ]);
