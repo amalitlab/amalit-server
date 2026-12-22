@@ -382,7 +382,7 @@ describe('call-site pin #443', () => {
       }
     };
     walk(join(process.cwd(), 'src'));
-    // #7499 PR 3: hadron_create_node moved from the composition's MCP server to core/mcp/nodeWriteTools.ts.
+    // #7499 PR 3: amalit_create_node moved from the composition's MCP server to core/mcp/nodeWriteTools.ts.
     expect(hits.sort()).toEqual([
       'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts:lockRootSiblings',
       'src/modules/core/mcp/nodeWriteTools.ts:lockRootSiblings',

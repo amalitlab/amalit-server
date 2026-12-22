@@ -64,28 +64,28 @@ export interface CoreMcpHost {
 export const coreMcpTools = {
   /** `amalit_list_memories`. */
   memories: ({ server, auth }: CoreMcpHost) => registerMemoryListTools(server, { auth }),
-  /** `hadron_create_memory`. */
+  /** `amalit_create_memory`. */
   createMemory: ({ server, auth }: CoreMcpHost) => registerMemoryCreateTools(server, { auth }),
-  /** `hadron_record_content_validation`. */
+  /** `amalit_record_content_validation`. */
   contentValidation: ({ server, auth, sessionBinding }: CoreMcpHost) => registerContentValidationTools(server, { auth, sessionBinding }),
-  /** `hadron_create_parent_node`. */
+  /** `amalit_create_parent_node`. */
   parentNode: ({ server, auth }: CoreMcpHost) => registerParentNodeTools(server, { auth }),
-  /** `hadron_find_nodes`, `hadron_get_node`, `hadron_get_nodes`, `hadron_get_next_node`, `hadron_list_nodes`, in that order. */
+  /** `amalit_find_nodes`, `amalit_get_node`, `amalit_get_nodes`, `amalit_get_next_node`, `amalit_list_nodes`, in that order. */
   nodeReads: ({ server, auth, searchScope, eventCodeEntry, bootPromptLint }: CoreMcpHost) => {
     registerNodeFindTools(server, { auth, searchScope });
     registerNodeReadTools(server, { auth, eventCodeEntry, bootPromptLint });
   },
   /**
-   * `hadron_create_node`, `hadron_update_node`, `hadron_create_task`, `hadron_update_task`, `hadron_create_review`,
-   * `hadron_update_review`, in that order.
+   * `amalit_create_node`, `amalit_update_node`, `amalit_create_task`, `amalit_update_task`, `amalit_create_review`,
+   * `amalit_update_review`, in that order.
    */
   nodeWrites: ({ server, auth, writeLint }: CoreMcpHost) => {
     registerNodeWriteTools(server, { auth, writeLint });
     registerGovernedDoorTools(server, { auth });
   },
-  /** `hadron_update_node_data`. */
+  /** `amalit_update_node_data`. */
   nodeData: ({ server, auth, writeLint }: CoreMcpHost) => registerNodeDataTools(server, { auth, writeLint }),
-  /** `hadron_replace_text`, `hadron_update_nodes`. */
+  /** `amalit_replace_text`, `amalit_update_nodes`. */
   bulkWrites: ({ server, auth, writeLint }: CoreMcpHost) => registerBulkWriteTools(server, { auth, writeLint }),
   /** Comment nodes (#1609, cor:dmo:110): thin over the GraphQL comment resolvers. */
   comments: ({ server, auth }: CoreMcpHost) => registerCommentTools(server, { db, auth }),

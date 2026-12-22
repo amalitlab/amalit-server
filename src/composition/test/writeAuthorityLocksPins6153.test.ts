@@ -233,23 +233,23 @@ describe('core\'s MCP node writes ask the fence where the composition\'s tools t
   /** The members asked, in order, with whether each ran in a transaction, for which memories and as whom. */
   const trail = () => calls.map((c) => `${c.member}${c.inTx ? '' : ':outside'}:${c.ids.join(',')}${c.actor !== undefined ? `:${c.actor}` : ''}`);
 
-  it('hadron_create_parent_node, hadron_create_node and hadron_update_node ask `definition`, as the caller, for the memory they write', async () => {
+  it('amalit_create_parent_node, amalit_create_node and amalit_update_node ask `definition`, as the caller, for the memory they write', async () => {
     swap(recording());
-    expect(await mcp('hadron_create_parent_node', { urn: urn('mcp-section'), name: 'Section' })).toMatch(/^Node saved: /);
+    expect(await mcp('amalit_create_parent_node', { urn: urn('mcp-section'), name: 'Section' })).toMatch(/^Node saved: /);
     expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
     calls = [];
-    expect(await mcp('hadron_create_node', { urn: urn('mcp-section:leaf'), name: 'Leaf', content: 'one' })).toMatch(/^Node saved: /);
+    expect(await mcp('amalit_create_node', { urn: urn('mcp-section:leaf'), name: 'Leaf', content: 'one' })).toMatch(/^Node saved: /);
     expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
     calls = [];
-    expect(await mcp('hadron_update_node', { urn: urn('mcp-section:leaf'), content: 'two' })).toMatch(/^Node updated: /);
+    expect(await mcp('amalit_update_node', { urn: urn('mcp-section:leaf'), content: 'two' })).toMatch(/^Node updated: /);
     expect(trail()).toEqual([`definition:${w.memory}:${w.writer}`]);
   });
 
-  it('hadron_update_node with removeEdges asks `allFirst` before `definition`, in the same transaction', async () => {
+  it('amalit_update_node with removeEdges asks `allFirst` before `definition`, in the same transaction', async () => {
     const [from, to] = [await node('mcp-edge-from'), await node('mcp-edge-to')];
     const edge = await db.edge.create({ data: { id: generateId(), memoryId: w.memory!, sourceId: from, targetId: to, name: 'related', loc: `mcp-edge-from:related:${to.slice(0, 6)}` } });
     swap(recording());
-    expect(await mcp('hadron_update_node', { urn: urn('mcp-edge-from'), removeEdges: [edge.id] })).toMatch(/^Node updated: /);
+    expect(await mcp('amalit_update_node', { urn: urn('mcp-edge-from'), removeEdges: [edge.id] })).toMatch(/^Node updated: /);
     expect(trail().filter((c) => !c.startsWith('anchors'))).toEqual([`allFirst:${w.memory}`, `definition:${w.memory}:${w.writer}`]);
   });
 });

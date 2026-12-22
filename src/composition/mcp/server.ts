@@ -23,7 +23,7 @@ import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessi
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
 import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { createHmac } from 'crypto';
-// Spec 049 S4 — the protected-loc gate on hadron_update_node (no lock on that path).
+// Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { commentGovernedError } from '../../modules/core/lib/comments/index.js';
 import { commentIdsAmong, hardDeleteThreadsOfTargets, softDeleteThreadsOfTargets } from '../../modules/core/lib/comments/lifecycle.js';
 import { questionContainedError, questionFamilyAmong, isQuestionFamilyRole, refuseQuestionFamily } from '../../modules/platform/lib/questions/index.js';
@@ -1838,7 +1838,7 @@ export function createMcpServerInstance(
     },
   );
 
-  coreTools.createMemory(coreMcpHost); // hadron_create_memory (#7499)
+  coreTools.createMemory(coreMcpHost); // amalit_create_memory (#7499)
 
   // #2661: one creation policy, delegated to the GraphQL resolver.
   server.tool(
@@ -1863,7 +1863,7 @@ export function createMcpServerInstance(
     },
   );
 
-  coreTools.contentValidation(coreMcpHost); // hadron_record_content_validation (#7499)
+  coreTools.contentValidation(coreMcpHost); // amalit_record_content_validation (#7499)
 
   // ── amalit_server_info ────────────────────────────────────────────────────────
   //
@@ -2268,7 +2268,7 @@ export function createMcpServerInstance(
     },
   );
 
-  coreTools.parentNode(coreMcpHost); // hadron_create_parent_node (#7499)
+  coreTools.parentNode(coreMcpHost); // amalit_create_parent_node (#7499)
 
   // amalit_find_nodes, amalit_get_node, amalit_get_nodes, amalit_get_next_node, amalit_list_nodes (#7499).
   coreTools.nodeReads(coreMcpHost);
@@ -2364,7 +2364,7 @@ export function createMcpServerInstance(
     return entry;
   };
 
-  // ── hadron_unlock_memory / hadron_lock_memory (spec 041 PR-2, closes #206) ──
+  // ── amalit_unlock_memory / amalit_lock_memory (spec 041 PR-2, closes #206) ──
 
   /**
    * #6233 (cor:sec:040:04): who holds an unlocked memory's key. Sessionful serving holds it under the transport
@@ -2475,8 +2475,8 @@ export function createMcpServerInstance(
     },
   );
 
-  // hadron_create_node, hadron_update_node, hadron_create_task, hadron_update_task, hadron_create_review,
-  // hadron_update_review (#7499).
+  // amalit_create_node, amalit_update_node, amalit_create_task, amalit_update_task, amalit_create_review,
+  // amalit_update_review (#7499).
   coreTools.nodeWrites(coreMcpHost);
 
   /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
@@ -2489,11 +2489,11 @@ export function createMcpServerInstance(
   // states named groups instead (core, #7499), each called where it stands.
   moduleManifests.specs.mcpTools({ server, doorCtx });
 
-  coreTools.nodeData(coreMcpHost); // hadron_update_node_data (#7499)
+  coreTools.nodeData(coreMcpHost); // amalit_update_node_data (#7499)
 
   coreTools.objects(coreMcpHost);
 
-  coreTools.bulkWrites(coreMcpHost); // hadron_replace_text, hadron_update_nodes (#7499)
+  coreTools.bulkWrites(coreMcpHost); // amalit_replace_text, amalit_update_nodes (#7499)
 
   coreTools.edges(coreMcpHost);
 

@@ -1,5 +1,5 @@
 /**
- * `core`'s memory creation over MCP: `hadron_create_memory` (#7499, PR 3 of 4: moved from the composition's MCP server).
+ * `core`'s memory creation over MCP: `amalit_create_memory` (#7499, PR 3 of 4: moved from the composition's MCP server).
  *
  * It calls `core`'s own `createMemory` resolver (the composed map serves the same function, pinned by
  * `moduleResolverMapsMatchComposed.test.ts`).
@@ -21,7 +21,7 @@ export function registerMemoryCreateTools(
   { auth }: { auth: AuthContext },
 ): void {
 
-  // ── hadron_create_memory (#2511) ──────────────────────────────────────────────
+  // ── amalit_create_memory (#2511) ──────────────────────────────────────────────
   //
   // A thin door onto the createMemory mutation: it calls the resolver, so the
   // class allowlist, the memory.create grant, the live-org-membership rule for
@@ -32,8 +32,8 @@ export function registerMemoryCreateTools(
   // memory, so the mutation refuses it exactly as it does over GraphQL.
 
   server.tool(
-    'hadron_create_memory',
-    "Create a memory. `memoryClass` is 'knowledge' (default), 'group', 'personal' or 'private'. knowledge and group are shared with an organization, so they need `org` and the organization's memory.create permission (a group's creator becomes its first owner). personal and private are owner-only: omit `org` to create one in your own namespace, or pass `org` to create it in an organization you belong to (reusing the name of a deleted organization-owned memory there also needs memory.create). Exactly the same rules as the createMemory GraphQL mutation. System and App memories are not created here. This does not select the new memory: pass its URN to hadron_set_active_memory.",
+    'amalit_create_memory',
+    "Create a memory. `memoryClass` is 'knowledge' (default), 'group', 'personal' or 'private'. knowledge and group are shared with an organization, so they need `org` and the organization's memory.create permission (a group's creator becomes its first owner). personal and private are owner-only: omit `org` to create one in your own namespace, or pass `org` to create it in an organization you belong to (reusing the name of a deleted organization-owned memory there also needs memory.create). Exactly the same rules as the createMemory GraphQL mutation. System and App memories are not created here. This does not select the new memory: pass its URN to amalit_set_active_memory.",
     SHAPE_HADRON_CREATE_MEMORY,
     async ({ name, memoryClass, org, shortDescription, description, tags, visibility }) => {
       const ctx: Context = {
@@ -54,10 +54,10 @@ export function registerMemoryCreateTools(
         );
         return textResult(
           `Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: ${created.class}, id: ${created.id}). ` +
-            'Use hadron_set_active_memory to work in it.',
+            'Use amalit_set_active_memory to work in it.',
         );
       } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'hadron_create_memory:resolver');
+        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'amalit_create_memory:resolver');
       }
     },
   );
