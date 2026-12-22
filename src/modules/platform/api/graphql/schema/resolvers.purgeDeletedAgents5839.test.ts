@@ -15,6 +15,8 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { deleteAgentTombstone } from '../../../lib/agentTombstone.js';
+import { buildSchema } from 'graphql';
+import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs.js';
 
 // A seam on the audit write, so one pin can make it fail and prove the deletes roll back with it.
 const seam = vi.hoisted(() => ({ failAudit: false }));
@@ -455,6 +457,30 @@ describe('#5839 the blind seat on #6449', () => {
     expect(report.applied).toBe(true);
     expect(await db.agent.count({ where: { id: { in: [t.id, u.id] } } })).toBe(0);
     expect(await db.memory.count({ where: { id: t.systemMemoryId } })).toBe(0);
+  });
+
+  // #6631: the persisted audit of the F3 case, and the sentence that explains it to a reader of the report contract.
+  it('F3b (#6631): the audit names the shared system memory under both Agents; only the first carries its counts', async () => {
+    const t = await tombstone();
+    const u = await tombstone();
+    await db.agent.update({ where: { id: u.id }, data: { systemMemoryId: t.systemMemoryId } });
+    const report = await purge([t.urn, u.urn], true);
+    const [audit] = await db.$queryRaw<Array<{ removed: any[] }>>`SELECT removed FROM agent_purge_audits WHERE id = ${report.auditId}`;
+    expect(audit.removed.map((r: any) => r.agentId)).toEqual([t.id, u.id]);
+    expect(audit.removed.map((r: any) => r.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
+    expect(audit.removed.map((r: any) => r.systemMemoryUrn)).toEqual([t.systemMemoryUrn, t.systemMemoryUrn]);
+    const memoryCounts = audit.removed.map((r: any) => kinds(r.removed).SYSTEM_MEMORY ?? 0);
+    expect(memoryCounts).toEqual([1, 0]);
+    // The report's targets say the same: both name the memory, the second counts none of it.
+    expect(report.targets.map((x: any) => x.systemMemoryId)).toEqual([t.systemMemoryId, t.systemMemoryId]);
+  });
+
+  it('F3c (#6631): the contract of purgeDeletedAgents says a shared system memory is counted once, under the first named Agent', () => {
+    const field = buildSchema(typeDefs).getMutationType()!.getFields().purgeDeletedAgents;
+    const text = (field.description ?? '').replace(/\s+/g, ' ');
+    expect(text).toContain('When named Agents share a system memory');
+    expect(text).toContain('counted once, under the first named Agent');
+    expect(text).toContain('each target still names that memory');
   });
 
   it('F4: an edge another memory owns into the purged memory is counted (dry run and audit) and removed, once per call', async () => {
