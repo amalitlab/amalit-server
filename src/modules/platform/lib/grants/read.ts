@@ -17,7 +17,7 @@
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import { DESCRIBED_ACT_ACTION } from './actText.js';
+import { RUN_UNREACHED_ACTIONS } from './actions.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
@@ -187,9 +187,10 @@ async function readRunAgentGrants(db: Db, reader: GrantRunReader, page: { take?:
   const total = Number(n);
   if (take === 0 || total === 0) return { items: [], total };
   const rows = await db.$queryRaw<Row[]>(Prisma.sql`SELECT ${COLUMNS} ${from} ORDER BY g.created_at DESC, g.id DESC LIMIT ${take} OFFSET ${skip}`);
-  // #6406 (cor:acl:140:06): a described act held by the run's agent reaches that agent's live workers, never its headless runs (only a
-  // worker session can record a use), so the run sees the row but reads that it allows nothing.
-  return { items: rows.map((r) => { const v = view(r); return v.action === DESCRIBED_ACT_ACTION ? { ...v, allows: false } : v; }), total };
+  // #6406, #7737 (cor:acl:140:06): a grant of an action that carries `reachesRuns: false` reaches the agent's live workers, never its
+  // headless runs (a described act and a production read can only be used, and recorded, by a worker session; the staffing and
+  // membership doors refuse a run), so the run sees the row but reads that it allows nothing. The rule reads the action's property.
+  return { items: rows.map((r) => { const v = view(r); return RUN_UNREACHED_ACTIONS.has(v.action) ? { ...v, allows: false } : v; }), total };
 }
 
 const managerAudience = new WeakSet<object>();

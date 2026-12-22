@@ -8,8 +8,10 @@ import { managesOrgOnlyByPlatformRole } from '../../modules/auth/lib/auth/platfo
 // #7261 (cor:acl:010:01, "An admin never lets themselves in", QLY = A): a platform ADMIN or OWNER whose only claim on an
 // organization is the platform role may add or move others, but may not make themselves a member, raise their own role,
 // or accept the invitation they issued; any change of their own role is refused, lowering included. A real ADMIN or OWNER
-// membership of the organization keeps today's behaviour, except that their own raise to OWNER is judged without the platform
-// role (an organization ADMIN who is also a platform admin cannot raise themselves to OWNER, #7261 security P2-1).
+// membership of the organization keeps today's behaviour, except that their own change to or from OWNER is judged on their
+// organization role alone: an ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner.
+// References: `#7261 P2-1` is a finding of the #7261 review, `#7665 item N` an item of the #7665 issue, `#7788 FN` a seat
+// finding on #7774; each title names one scheme and one number.
 const M = resolvers.Mutation as any;
 const ctx = (userId: string, roles: string[] = ['READER'], extra: Record<string, unknown> = {}): Context =>
   ({ db, userId, roles, ...extra }) as Context;
@@ -38,8 +40,42 @@ const roleOf = async (userId: string) =>
   (await db.orgMember.findFirst({ where: { organizationId: orgId, userId, deletedAt: null } }))?.role ?? null;
 const activations = () => db.userInvitationActivation.count();
 
+let extraUsers = 0;
+/** A user made inside a test, with a githubId of its own that cannot meet the fixture's (726101-726108). */
+async function extraUser(roles: string[]): Promise<string> {
+  extraUsers += 1;
+  return (await db.user.create({ data: { id: generateId(), githubId: 726200 + extraUsers, githubUsername: `org-self-admission-x${extraUsers}-${generateId()}`, roles: roles as any } })).id;
+}
+
+/**
+ * A request-time snapshot: the caller's own membership read in this organization answers `row`, whatever the live table says;
+ * every other read, of anyone else's membership included, is real. `state.reads` counts the answered reads.
+ */
+function staleMembership(userId: string, roles: string[], row: Record<string, unknown>) {
+  const state = { reads: 0 };
+  const stale = ctx(userId, roles, {
+    db: new Proxy(db, {
+      get(target, prop) {
+        const value = (target as any)[prop];
+        if (prop !== 'orgMember') return typeof value === 'function' ? value.bind(target) : value;
+        return new Proxy(value, {
+          get: (m, q) => {
+            if (q !== 'findFirst') return typeof m[q] === 'function' ? m[q].bind(m) : m[q];
+            return (args: any) => {
+              if (args?.where?.organizationId === orgId && args?.where?.userId === userId) { state.reads += 1; return Promise.resolve(row); }
+              return m.findFirst(args);
+            };
+          },
+        });
+      },
+    }),
+  });
+  return { stale, state };
+}
+
 beforeEach(async () => {
   await cleanDb(db);
+  extraUsers = 0;
   const users = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((n) => db.user.create({
     data: { id: generateId(), githubId: 726100 + n, githubUsername: `org-self-admission-${n}-${generateId()}` },
   })));
@@ -103,20 +139,11 @@ describe('addOrgMember: the platform role alone does not admit the caller', () =
 
   it('is judged again inside the transaction, on the live membership', async () => {
     // The request-time read still sees a real ADMIN membership (a stale snapshot); the transaction reads the truth: none.
-    const stale = ctx(platformAdminId, ['ADMIN'], {
-      db: new Proxy(db, {
-        get(target, prop) {
-          const value = (target as any)[prop];
-          if (prop === 'orgMember') {
-            return new Proxy(value, { get: (m, q) => (q === 'findFirst' ? async () => ({ userId: platformAdminId }) : m[q].bind(m)) });
-          }
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      }),
-    });
+    const { stale, state } = staleMembership(platformAdminId, ['ADMIN'], { userId: platformAdminId });
     const before = await members();
     expect(await refusal(() => M.addOrgMember(null, { orgRef: orgId, userRef: platformAdminId, role: 'READER' }, stale)))
       .toMatchObject({ code: 'FORBIDDEN' });
+    expect(state.reads, 'the stale snapshot was read').toBeGreaterThan(0);
     expect(await members()).toEqual(before);
   });
 });
@@ -131,19 +158,10 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
   });
 
   it('is judged again inside the transaction, on the live membership', async () => {
-    const stale = ctx(platformReaderId, ['ADMIN'], {
-      db: new Proxy(db, {
-        get(target, prop) {
-          const value = (target as any)[prop];
-          if (prop === 'orgMember') {
-            return new Proxy(value, { get: (m, q) => (q === 'findFirst' ? async () => ({ userId: platformReaderId }) : m[q].bind(m)) });
-          }
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      }),
-    });
+    const { stale, state } = staleMembership(platformReaderId, ['ADMIN'], { userId: platformReaderId });
     expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformReaderId, role: 'ADMIN' }, stale)))
       .toMatchObject({ code: 'FORBIDDEN' });
+    expect(state.reads, 'the stale snapshot was read').toBeGreaterThan(0);
     expect(await roleOf(platformReaderId)).toBe('READER');
   });
 
@@ -154,7 +172,7 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
     expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'CONTRIBUTOR' }, ctx(orgAdminId))).role).toBe('CONTRIBUTOR');
   });
 
-  it('a real org ADMIN who is also a platform admin cannot raise themselves to OWNER through the platform role (security P2-1)', async () => {
+  it('a real org ADMIN who is also a platform admin cannot raise themselves to OWNER through the platform role (#7261 P2-1)', async () => {
     const plain = await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'OWNER' }, ctx(orgAdminId)));
     const both = await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgAdminId, role: 'OWNER' }, ctx(platformOrgAdminId, ['ADMIN'])));
     expect(both).toMatchObject({ code: 'FORBIDDEN' });
@@ -167,47 +185,55 @@ describe('updateOrgMember: the platform role alone does not raise the caller\'s 
     expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgOwnerId, role: 'ADMIN' }, ctx(platformOrgOwnerId, ['OWNER']))).role).toBe('ADMIN');
   });
 
-  it('lowering their own role is refused too (#7665 item 1: one rule, no step-down arm)', async () => {
-    const id = (await db.user.create({ data: { id: generateId(), githubId: 726199, githubUsername: `org-self-admission-low-${generateId()}`, roles: ['ADMIN'] } })).id;
+  it.each(['ADMIN', 'OWNER'] as const)('lowering their own role is refused too, for a platform %s who is a CONTRIBUTOR member, and leaving stays allowed (#7665 item 1; #7788 F4, F7)', async (platformRole) => {
+    const id = await extraUser([platformRole]);
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: id, role: 'CONTRIBUTOR' } });
-    expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: id, role: 'READER' }, ctx(id, ['ADMIN']))))
+    expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: id, role: 'READER' }, ctx(id, [platformRole]))))
       .toMatchObject({ code: 'FORBIDDEN' });
     expect(await roleOf(id)).toBe('CONTRIBUTOR');
+    // The other half of the same rule, stated beside it: any member may leave, whatever their role, so the step-down is refused
+    // and leaving is not (cor:dmo:040:03 QAW).
+    await M.removeOrgMember(null, { orgRef: orgId, userRef: id }, ctx(id, [platformRole]));
+    expect(await roleOf(id)).toBeNull();
+  });
+
+  it('a platform admin with no membership at all is refused FORBIDDEN, not NOT_FOUND, when they change their own role (#7788 F4)', async () => {
+    for (const role of ['READER', 'ADMIN']) {
+      expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformAdminId, role }, ctx(platformAdminId, ['ADMIN']))))
+        .toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(await roleOf(platformAdminId)).toBeNull();
   });
 
   it('a platform OWNER who is a real org ADMIN cannot raise themselves to OWNER either (#7665 item 6)', async () => {
-    const id = (await db.user.create({ data: { id: generateId(), githubId: 726198, githubUsername: `org-self-admission-powner-${generateId()}`, roles: ['OWNER'] } })).id;
+    const id = await extraUser(['OWNER']);
     await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: id, role: 'ADMIN' } });
     expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: id, role: 'OWNER' }, ctx(id, ['OWNER']))))
       .toMatchObject({ code: 'FORBIDDEN' });
     expect(await roleOf(id)).toBe('ADMIN');
   });
 
+  it('a real OWNER who is also a platform admin may step down, unless they are the last owner (#7788 F5)', async () => {
+    // The fixture's only OWNER is platformOrgOwnerId: the last-owner guard refuses their own step-down.
+    expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgOwnerId, role: 'ADMIN' }, ctx(platformOrgOwnerId, ['OWNER']))))
+      .toMatchObject({ code: 'CONFLICT' });
+    expect(await roleOf(platformOrgOwnerId)).toBe('OWNER');
+    // With a second owner they may.
+    await db.orgMember.update({ where: { organizationId_userId: { organizationId: orgId, userId: orgAdminId } }, data: { role: 'OWNER' } });
+    expect((await M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgOwnerId, role: 'ADMIN' }, ctx(platformOrgOwnerId, ['OWNER']))).role).toBe('ADMIN');
+  });
+
   it('the own-change OWNER check is judged inside the transaction, on the live role (#7665 item 6)', async () => {
     // The own-change OWNER check exists only inside the transaction, where the live role is ADMIN and the platform role does
-    // not count for the caller's own change. The request-time reads are stubbed to show the caller as an OWNER member: a check
-    // moved before the transaction would read that stale row and let the raise through, so this test fails for it. A refusal
-    // here can only have come from the in-transaction check; `staleReads` shows the stub was in play.
-    let staleReads = 0;
-    const stale = ctx(platformOrgAdminId, ['ADMIN'], {
-      db: new Proxy(db, {
-        get(target, prop) {
-          const value = (target as any)[prop];
-          if (prop === 'orgMember') {
-            return new Proxy(value, {
-              get: (m, q) => {
-                if (q === 'findFirst') return async () => { staleReads += 1; return { userId: platformOrgAdminId, role: 'OWNER' }; };
-                return typeof m[q] === 'function' ? m[q].bind(m) : m[q];
-              },
-            });
-          }
-          return typeof value === 'function' ? value.bind(target) : value;
-        },
-      }),
-    });
+    // not count for the caller's own change. Only the caller's own membership read is stubbed, to show an OWNER member: a check
+    // moved before the transaction would read that stale row and let the raise through, so this test fails for it. The refusal
+    // equals the one an organization ADMIN without the platform role gets, so it came from the role gate and not from a
+    // stubbed read going wrong; `state.reads` shows the stub was in play.
+    const plain = await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: orgAdminId, role: 'OWNER' }, ctx(orgAdminId)));
+    const { stale, state } = staleMembership(platformOrgAdminId, ['ADMIN'], { userId: platformOrgAdminId, role: 'OWNER' });
     expect(await refusal(() => M.updateOrgMember(null, { orgRef: orgId, userRef: platformOrgAdminId, role: 'OWNER' }, stale)))
-      .toMatchObject({ code: 'FORBIDDEN' });
-    expect(staleReads).toBeGreaterThan(0);
+      .toEqual(plain);
+    expect(state.reads).toBeGreaterThan(0);
     expect(await roleOf(platformOrgAdminId)).toBe('ADMIN');
   });
 
@@ -254,6 +280,12 @@ describe('createUserInvitation and acceptInvitation: the platform role alone doe
     expect(await roleOf(platformAdminId)).toBe('READER');
   });
 
+  it('a platform admin who is a READER member accepts another issuer\'s higher-role invitation: it succeeds and the role stays READER (#7788 F4)', async () => {
+    const byAdmin = await M.createUserInvitation(null, { orgRef: orgId, memberRole: 'ADMIN' }, ctx(orgAdminId));
+    expect(await M.acceptInvitation(null, { slug: byAdmin.slug }, ctx(platformReaderId, ['ADMIN']))).toBe(true);
+    expect(await roleOf(platformReaderId)).toBe('READER');
+  });
+
   it('control: an issuer who is a real org ADMIN and a platform admin accepts their own invitation as before (already a member: no change)', async () => {
     const invite = await M.createUserInvitation(null, { orgRef: orgId, memberRole: 'READER' }, ctx(platformOrgAdminId, ['ADMIN']));
     expect(await M.acceptInvitation(null, { slug: invite.slug }, ctx(platformOrgAdminId, ['ADMIN']))).toBe(true);
@@ -261,11 +293,40 @@ describe('createUserInvitation and acceptInvitation: the platform role alone doe
   });
 });
 
-describe('managesOrgOnlyByPlatformRole (#7665 item 3)', () => {
+describe('managesOrgOnlyByPlatformRole (#7665 item 3; #7788 F3)', () => {
+  const asks = (userId: string, roles: string[], over: Record<string, unknown> = {}) =>
+    managesOrgOnlyByPlatformRole({ db, userId, roles, ...over } as any, orgId);
+
   it('is false for an impersonated session even when the token carries the platform role', async () => {
-    const impersonated = { db, userId: platformAdminId, roles: ['ADMIN'], impersonation: { adminUserId: strangerId, targetUserId: platformAdminId, orgId } } as any;
-    expect(await managesOrgOnlyByPlatformRole(impersonated, orgId)).toBe(false);
-    expect(await managesOrgOnlyByPlatformRole({ db, userId: platformAdminId, roles: ['ADMIN'] } as any, orgId)).toBe(true);
+    const impersonated = { adminUserId: strangerId, targetUserId: platformAdminId, orgId };
+    expect(await asks(platformAdminId, ['ADMIN'], { impersonation: impersonated })).toBe(false);
+  });
+
+  it('is true for a platform admin or owner with no live ADMIN or OWNER membership: none at all, a READER one, or a soft-deleted ADMIN one', async () => {
+    const none = await extraUser(['ADMIN']);
+    const reader = await extraUser(['OWNER']);
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: reader, role: 'READER' } });
+    const gone = await extraUser(['ADMIN']);
+    await db.orgMember.create({ data: { id: generateId(), organizationId: orgId, userId: gone, role: 'ADMIN', deletedAt: new Date() } });
+    expect(await asks(none, ['ADMIN'])).toBe(true);
+    expect(await asks(reader, ['OWNER'])).toBe(true);
+    expect(await asks(gone, ['ADMIN'])).toBe(true);
+  });
+
+  it('is false for a live ADMIN or OWNER membership, and for a caller without the platform role or without a user', async () => {
+    expect(await asks(platformOrgAdminId, ['ADMIN'])).toBe(false);
+    expect(await asks(platformOrgOwnerId, ['OWNER'])).toBe(false);
+    expect(await asks(strangerId, ['READER'])).toBe(false);
+    expect(await asks(orgAdminId, ['READER'])).toBe(false);
+    expect(await managesOrgOnlyByPlatformRole({ db, roles: ['ADMIN'] } as any, orgId)).toBe(false);
+  });
+
+  it('decides on the live rows when given a transaction context, not on an earlier read', async () => {
+    await db.$transaction(async (tx) => {
+      expect(await managesOrgOnlyByPlatformRole({ db: tx, userId: platformOrgAdminId, roles: ['ADMIN'] } as any, orgId)).toBe(false);
+      await tx.orgMember.updateMany({ where: { organizationId: orgId, userId: platformOrgAdminId }, data: { deletedAt: new Date() } });
+      expect(await managesOrgOnlyByPlatformRole({ db: tx, userId: platformOrgAdminId, roles: ['ADMIN'] } as any, orgId)).toBe(true);
+    });
   });
 });
 

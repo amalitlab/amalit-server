@@ -948,7 +948,8 @@ export const orgMutations = {
         // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
         // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
         // #7261 (cor:acl:010:01, QLY A): a caller changing their OWN role is judged as the person they are, not through the
-        // platform role, so an organization ADMIN who is also a platform admin cannot raise themselves to OWNER.
+        // platform role: their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise
+        // themselves to OWNER and an OWNER may step down, unless they are the last owner (the guard below).
         if (role === 'OWNER' || existingRole === 'OWNER') {
           await requireOrgRole(resolvedUserId === ctx.userId ? withoutPlatformRole(txCtx) : txCtx, resolvedOrgId, 'OWNER');
         }
