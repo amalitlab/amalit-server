@@ -94,9 +94,11 @@ import {
   SubtreeMoveIntoSelfError,
   SubtreeMoveSourceChangedError,
   CrossMemoryMoveUnsupportedError,
+  MoveNeedsOwnReadError,
   SubtreeMoveSchemaViolationError,
   type MoveNodeSubtreeResult,
 } from '../../../lib/nodeSubtreeMove.js';
+import { requireOwnRead } from '../../../lib/auth/ownRead.js';
 import { announceNodesMoved } from '../../../lib/nodesMoved.js';
 import {
   NodeLocConflictError,
@@ -2916,6 +2918,7 @@ export const nodeMoveOps = {
         if (e instanceof SubtreeMoveSourceChangedError) {
           throw new GraphQLError(e.message, { extensions: { code: 'CONFLICT', nodeId: e.nodeId } });
         }
+        if (e instanceof MoveNeedsOwnReadError) throw forbiddenError(e.message);
         if (
           e instanceof CrossMemoryMoveUnsupportedError ||
           e instanceof SubtreeMoveSchemaViolationError
@@ -4737,6 +4740,7 @@ export const nodeMutations = {
         !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
         throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
       }
+      if (destMemoryId !== selectedSource.memoryId) await requireOwnRead(ctx.db, ctx, selectedSource.memoryId); // hadron-internal#157
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
@@ -4746,6 +4750,7 @@ export const nodeMutations = {
           { withoutShare: destMemoryId !== selectedSource.memoryId }))) {
           throw nodeNotFoundError(sourceRef);
         }
+        if (destMemoryId !== selectedSource.memoryId) await requireOwnRead(tx, txCtx, selectedSource.memoryId);
         // A raw writer may have changed the source's content while leaving its
         // old task/human stamp. Reconcile under the source row lock and copy the
         // resulting state; the clone's own fingerprint would otherwise certify
@@ -4946,6 +4951,7 @@ export const nodeMutations = {
           // cor:dmo:060:08: a share admits reading the source; copying it into another memory is the owner's.
           throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
         }
+        await requireOwnRead(ctx.db, ctx, source.memoryId); // hadron-internal#157
       }
       authedMemories.add(source.memoryId);
       // Spec 049 S4: neither endpoint may be a Channel's address — the target
@@ -5103,6 +5109,7 @@ export const nodeMutations = {
           if (!(await isMemoryReadableCached(txCtx, memoryId))) throw nodeNotFoundError(rawSource);
         }
         if (source.memoryId !== target.memoryId) await refuseShareTakeOut(txCtx, source.memoryId);
+        if (source.memoryId !== target.memoryId) await requireOwnRead(tx, txCtx, source.memoryId);
 
         // #1187 — DECLARE the complete key set first, in the one global order.
         // A merge takes two keys and used to take them target-then-source,
@@ -5498,6 +5505,8 @@ export const nodeMutations = {
       if (!revision) throw notFound();
       const sourceMemoryId = revision.memoryId ?? node.memoryId;
       if (!canRead(sourceMemoryId)) throw notFound();
+      // hadron-internal#157: a revision kept from the memory the node left brings that memory's content into this one.
+      if (sourceMemoryId !== node.memoryId) await requireOwnRead(ctx.db, ctx, sourceMemoryId);
       const [sourceEncryption, destinationEncryption] = await Promise.all([
         getMemoryEncryptionInfo(ctx.db, sourceMemoryId),
         getMemoryEncryptionInfo(ctx.db, node.memoryId),
@@ -5597,6 +5606,7 @@ export const nodeMutations = {
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
         await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         if (!(await isMemoryReadableCached(txCtx, node.memoryId)) || !(await isMemoryReadableCached(txCtx, sourceMemoryId))) throw notFound();
+        if (sourceMemoryId !== node.memoryId) await requireOwnRead(tx, txCtx, sourceMemoryId);
 
         // Spec 049 S4: lock-then-gate — the check above is the fast refusal.
         await lockLocForWrite(tx, node.memoryId, node.loc);

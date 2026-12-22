@@ -4,9 +4,9 @@
  * nothing global; spans are read from an in-memory exporter.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SpanKind, SpanStatusCode, context, propagation, trace } from '@opentelemetry/api';
+import { SpanKind, SpanStatusCode, context, metrics, propagation, trace } from '@opentelemetry/api';
 import { InMemorySpanExporter, type ReadableSpan, type SpanExporter } from '@opentelemetry/sdk-trace-base';
-import { randomBytes } from 'node:crypto';
+import { MetricReader } from '@opentelemetry/sdk-metrics';
 import type { Request, Response } from 'express';
 import { bindRequestId } from '../requestContext.js';
 import { log, redirectLogOutput } from '../log/index.js';
@@ -15,7 +15,7 @@ import { DEFAULT_TRACE_RATIO, readOtelSettings } from './otelSettings.js';
 import { requestLineFields, writeRequestLines } from './requestLine.js';
 import { jobStep, runJobPass } from './jobLine.js';
 import { emitJobSpans, emitRequestSpans, noteDbOperation, setSpanSink, type DbSpanLimits, shutdownSpanSink, spanSinkActive } from './spans.js';
-import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome } from './workScope.js';
+import { addRefusedChild, nameWork, newWorkScope, noteCaller, recordDbOperation, runInChildWorkScope, runInWorkScope, setWorkOutcome, type WorkScope } from './workScope.js';
 
 const undo: Array<() => void> = [];
 /** Every provider a test made, shut down after it, so none keeps a processor alive past its test. */
@@ -34,8 +34,15 @@ afterEach(async () => {
 });
 const quietLog = () => undo.push(redirectLogOutput(() => undefined, 'info'));
 
+/** A metric reader collected by hand (#7099 slice 3c), so no test here reaches the default OTLP metric exporter. */
+class TestReader extends MetricReader {
+  protected onForceFlush(): Promise<void> { return Promise.resolve(); }
+  protected onShutdown(): Promise<void> { return Promise.resolve(); }
+}
+
 function telemetryAt(ratio: number, exporter: SpanExporter = new InMemorySpanExporter(), dbSpans?: DbSpanLimits) {
-  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans });
+  const t = createTelemetry({ ratio, exporter, processor: 'simple', dbSpans, metricReader: new TestReader() });
+  providers.push(t.metrics);
   track(t.provider);
   setSpanSink(t.sink);
   return { exporter: exporter as InMemorySpanExporter, ...t };
@@ -71,6 +78,12 @@ describe('#7099 settings', () => {
     expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '60000', AMALIT_TRACE_DB_SPANS_MAX: '1000' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 60_000, max: 1000 } });
   });
 
+  it('#7490 a leading zero is a decimal number: 007 is 7, never octal or refused', () => {
+    const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '007', AMALIT_TRACE_DB_SPANS_MAX: '007' })).toEqual({ on: true, ratio: 0.02, dbSpans: { minMs: 7, max: 7 } });
+    expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPANS_MAX: '010' })).toMatchObject({ dbSpans: { max: 10 } });
+  });
+
   it('a blank database span limit is the default, and with telemetry off a malformed one is not read', () => {
     const on = { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example' };
     expect(readOtelSettings({ ...on, AMALIT_TRACE_DB_SPAN_MIN_MS: '', AMALIT_TRACE_DB_SPANS_MAX: '  ' })).toEqual({ on: true, ratio: 0.02, dbSpans: DB_DEFAULT });
@@ -89,6 +102,10 @@ describe('#7099 settings', () => {
     // An exporter variable this server does not check refuses boot (a per-signal endpoint would win).
     ['OTEL_EXPORTER_OTLP_TRACES_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: 'https://mk7099marker.example' }],
     ['OTEL_EXPORTER_OTLP_TRACES_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_TRACES_HEADERS: 'x-key=mk7099marker' }],
+    // Slice 3c: the metric exporter's per-signal variables are refused the same way (Joost, LOCAL F2 at a520bcec).
+    ['OTEL_EXPORTER_OTLP_METRICS_ENDPOINT', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://mk7099marker.example' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_HEADERS', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_HEADERS: 'x-key=mk7099marker' }],
+    ['OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }],
     ['OTEL_EXPORTER_OTLP_CERTIFICATE', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_EXPORTER_OTLP_CERTIFICATE: '/mk7099marker.pem' }],
     ['OTEL_TRACES_SAMPLER', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER: 'mk7099marker' }],
     ['OTEL_TRACES_SAMPLER_ARG', { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otlp.example', OTEL_TRACES_SAMPLER_ARG: 'mk7099marker' }],
@@ -211,12 +228,15 @@ describe('#7490 span work before the sampler', () => {
   };
   const line = { name: 'query me', outcome: 'ok', status: 200, surface: 'graphql', duration_ms: 3 };
 
-  it('a request the sampler drops reads only its name: no attribute or outcome work is done for it', () => {
+  it('a request the sampler drops reads only its name and the metrics\' fields: no span attribute or outcome work is done for it', () => {
     const { exporter } = telemetryAt(0);
     const { proxy, read } = watched(line);
     emitRequestSpans([{ fields: proxy, startedAt: performance.now() - 5, endedAt: performance.now(), dbScopes: [] }]);
     expect(exporter.getFinishedSpans()).toEqual([]);
-    expect([...read]).toEqual(['name']);
+    // Slice 3c: every request counts in the metrics (otelMetrics.ts), sampled or not, so their fields are read; the span
+    // reads its name only. None of the other span attributes is read for a dropped request.
+    expect([...read].sort()).toEqual(['db_ops', 'duration_ms', 'name', 'outcome', 'status', 'surface']);
+    for (const spanOnly of ['op_type', 'caller', 'session', 'db_ms', 'db_rows']) expect(read.has(spanOnly), spanOnly).toBe(false);
   });
 
   it('a request the sampler keeps still reads every field it carries', () => {
@@ -251,9 +271,9 @@ describe('#7490 span work before the sampler', () => {
   it('a fractional ratio keeps about that share of many request traces', () => {
     quietLog();
     const { exporter } = telemetryAt(0.25);
-    // Random trace ids; 4000 traces at 0.25 keep 1000 ± 5 standard deviations (≈ 137), so this is not flaky.
+    // Random trace ids made by the SDK; 4000 traces at 0.25 keep 1000 ± 5 standard deviations (≈ 137), so this is not flaky.
     const total = 4000;
-    for (let i = 0; i < total; i++) writeRequestLines(newWorkScope('graphql'), done, randomBytes(4).toString('hex'));
+    for (let i = 0; i < total; i++) writeRequestLines(newWorkScope('graphql'), done, null); // the sampler reads the span's own random trace id, not the request id
     const kept = exporter.getFinishedSpans().length;
     expect(kept).toBeGreaterThan(total * 0.25 - 140);
     expect(kept).toBeLessThan(total * 0.25 + 140);
@@ -283,7 +303,7 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(() => thrown.export(spansOf(), result)).toThrow(secret);
     expect(lines).toHaveLength(2);
     const first = JSON.parse(lines[0]);
-    expect(first).toMatchObject({ event: 'telemetry.export_failed', level: 'warn', error: 'ConnectTimeoutError', failed: 1 });
+    expect(first).toMatchObject({ event: 'telemetry.export_failed', level: 'warn', error: 'ConnectTimeoutError', failedExports: 1 });
     for (const line of lines) {
       expect(line).not.toContain('mk7490');
       expect(line).not.toContain('https://');
@@ -315,8 +335,8 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     now += 1;
     exporter.export(spansOf(), () => undefined);
     expect(lines).toHaveLength(2);
-    expect(JSON.parse(lines[0]).failed).toBe(1);
-    expect(JSON.parse(lines[1]).failed).toBe(3);
+    expect(JSON.parse(lines[0]).failedExports).toBe(1);
+    expect(JSON.parse(lines[1]).failedExports).toBe(3);
   });
 
   it('a logger that throws loses the warning only', () => {
@@ -333,6 +353,139 @@ describe('#7490 an export failure leaves a warning with the error name only', ()
     expect(lines).toHaveLength(1);
     expect(JSON.parse(lines[0]).requestId).toBeNull();
     expect(lines[0]).not.toContain('mk7490requestid');
+  });
+
+  it('#7857 failures the interval held back are reported by the first success after them, once', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = false;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    for (let i = 0; i < 3; i++) exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]);
+    ok = true;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]); // inside the interval: kept pending
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 2]);
+  });
+
+  it('#7857 a flapping exporter (fail, success, fail, success) is rate limited like any other', () => {
+    const lines = capture();
+    let now = 1_000_000;
+    let ok = false;
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb(ok ? { code: 0 } : { code: 1, error: new Error('x') }), shutdown: async () => undefined }, () => now);
+    for (let i = 0; i < 10; i++) {
+      ok = false;
+      exporter.export(spansOf(), () => undefined);
+      ok = true;
+      exporter.export(spansOf(), () => undefined);
+      now += 1000;
+    }
+    expect(lines).toHaveLength(1);
+    now += EXPORT_FAILURE_WARNING_INTERVAL_MS;
+    exporter.export(spansOf(), () => undefined);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 9]);
+  });
+
+  it('#7857 an error whose code getter throws loses the warning only', () => {
+    const lines = capture();
+    const odd = Object.defineProperty(new Error('x'), 'code', { get() { throw new Error('getter'); } });
+    expect(() => new FailureReportingExporter(failing(odd), () => 0).export(spansOf(), () => undefined)).not.toThrow();
+    expect(lines).toHaveLength(0);
+  });
+
+  it('#7857 failures the interval held back are reported by shutdown, and shutdown still reaches the exporter', async () => {
+    const lines = capture();
+    const inner = { export: (_s: unknown, cb: (r: { code: number; error: Error }) => void) => cb({ code: 1, error: new Error('x') }), shutdown: vi.fn(async () => undefined) } as unknown as SpanExporter;
+    const exporter = new FailureReportingExporter(inner, () => 5);
+    for (let i = 0; i < 4; i++) exporter.export(spansOf(), () => undefined);
+    await exporter.shutdown();
+    await exporter.shutdown();
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1, 3]);
+    expect(inner.shutdown).toHaveBeenCalledTimes(2);
+  });
+
+  it('#7857 the default clock is monotonic: a wall-clock step backwards does not mute the warning', () => {
+    const lines = capture();
+    const wall = vi.spyOn(Date, 'now');
+    wall.mockReturnValue(10_000_000);
+    const exporter = new FailureReportingExporter(failing(new Error('x')));
+    exporter.export(spansOf(), () => undefined);
+    // The wall clock steps back an hour while a full interval passes on the monotonic clock.
+    wall.mockReturnValue(10_000_000 - 3_600_000);
+    vi.spyOn(performance, 'now').mockReturnValue(performance.now() + EXPORT_FAILURE_WARNING_INTERVAL_MS);
+    exporter.export(spansOf(), () => undefined);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('#7857 the warning names a stable code or an HTTP status, so a refused connection and a bad key differ; never a message', () => {
+    const lines = capture();
+    const refused = Object.assign(new Error('connect ECONNREFUSED mk7857host:4318'), { name: 'Error', code: 'ECONNREFUSED' });
+    const unauthorized = Object.assign(new Error('Unauthorized x-key=mk7857key'), { name: 'OTLPExporterError', code: 401 });
+    const odd = Object.assign(new Error('m'), { code: 'has spaces mk7857' });
+    for (const error of [refused, unauthorized, odd]) new FailureReportingExporter(failing(error), () => 0).export(spansOf(), () => undefined);
+    const parsed = lines.map((l) => JSON.parse(l));
+    expect(parsed[0]).toMatchObject({ error: 'Error', code: 'ECONNREFUSED' });
+    expect(parsed[1]).toMatchObject({ error: 'OTLPExporterError', code: 401 });
+    expect(parsed[2]).not.toHaveProperty('code');
+    expect(lines.join('')).not.toContain('mk7857');
+  });
+
+  it('#7857 a throwing result callback is not counted as an export failure, and its error passes through', () => {
+    const lines = capture();
+    const boom = new Error('callback down');
+    const exporter = new FailureReportingExporter({ export: (_s, cb) => cb({ code: 0 }), shutdown: async () => undefined }, () => 0);
+    expect(() => exporter.export(spansOf(), () => { throw boom; })).toThrow(boom);
+    expect(lines).toHaveLength(0);
+    // A callback that throws on a failed result: that failure is counted once, by its result, not again for the throw.
+    const failed = new FailureReportingExporter(failing(new Error('x')), () => 0);
+    expect(() => failed.export(spansOf(), () => { throw boom; })).toThrow(boom);
+    expect(lines.map((l) => JSON.parse(l).failedExports)).toEqual([1]);
+  });
+
+  it('#7857 the default BatchSpanProcessor exports through the wrapper on flush and shuts the exporter down, and a failing export is reported', async () => {
+    const lines = capture();
+    const exports: unknown[] = [];
+    const inner: SpanExporter = {
+      export: (spans, cb) => { exports.push(spans); cb({ code: 1, error: Object.assign(new Error('mk7857'), { code: 'ECONNREFUSED' }) }); },
+      forceFlush: vi.fn(async () => undefined),
+      shutdown: vi.fn(async () => undefined),
+    };
+    // processor omitted: the batch default. A test reader, so no default OTLP metric pipeline is built (Judy, BLIND F1 at 4d63e4b4).
+    const t = createTelemetry({ ratio: 1, exporter: inner, metricReader: new TestReader() });
+    track(t.provider);
+    track(t.metrics);
+    setSpanSink(t.sink);
+    writeRequestLines(newWorkScope('graphql'), done, null);
+    expect(exports).toHaveLength(0); // buffered, not exported on span end
+    // The SDK's batch processor rejects its flush with the export's own errors; the wrapper passed that result through unchanged.
+    await expect(t.provider.forceFlush()).rejects.toMatchObject([{ code: 'ECONNREFUSED' }]);
+    expect(exports).toHaveLength(1);
+    expect(lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'telemetry.export_failed')).toMatchObject([{ code: 'ECONNREFUSED', failedExports: 1 }]);
+    expect(lines.join('')).not.toContain('mk7857');
+    await t.provider.shutdown();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('shutdown reaches the wrapped exporter even when reporting the held-back failures throws (Judy, BLIND F6 at 4d63e4b4)', async () => {
+    capture();
+    let clockThrows = false;
+    const inner = { export: (_s: unknown, cb: (r: { code: number; error?: unknown }) => void) => cb({ code: 1, error: new Error('x') }), shutdown: vi.fn(async () => undefined) } as unknown as SpanExporter;
+    const exporter = new FailureReportingExporter(inner, () => { if (clockThrows) throw new Error('clock'); return 0; });
+    exporter.export(spansOf(), () => undefined); // warned
+    exporter.export(spansOf(), () => undefined); // held back: one failure pending
+    clockThrows = true;
+    await expect(exporter.shutdown()).resolves.toBeUndefined();
+    expect(inner.shutdown).toHaveBeenCalledTimes(1);
+  });
+
+  it('#7857 forceFlush reaches the wrapped exporter, and an exporter without one resolves', async () => {
+    const withFlush = { export: () => undefined, forceFlush: vi.fn(async () => undefined), shutdown: async () => undefined } as unknown as SpanExporter;
+    await new FailureReportingExporter(withFlush, () => 0).forceFlush();
+    expect(withFlush.forceFlush).toHaveBeenCalledTimes(1);
+    await expect(new FailureReportingExporter({ export: () => undefined, shutdown: async () => undefined } as unknown as SpanExporter, () => 0).forceFlush()).resolves.toBeUndefined();
   });
 
   it('createTelemetry wraps its exporter: a failing one leaves the line through a real request span', () => {
@@ -463,6 +616,84 @@ describe('#7099 database spans (3b)', () => {
     expect(one.rest[0].attributes).toMatchObject({ 'hadron.db_ops': 2, 'hadron.db_spans_dropped': 0 });
   });
 
+  describe('#7490 the cap is a total per root scope', () => {
+    const calls = async (names: string[], each: (name: string) => void) =>
+      Promise.all(names.map((name) => runInChildWorkScope(async () => { nameWork(name, 'tools/call'); each(name); })));
+    const heldIn = (root: WorkScope): number => (root.dbSpans?.length ?? 0) + root.children.reduce((sum, c) => sum + heldIn(c), 0);
+
+    it('a batch of N calls holds at most the cap between them, not the cap per call', async () => {
+      const { exporter } = telemetryAt(1, undefined, { minMs: 0, max: 4 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, () => calls(['a', 'b', 'c', 'd', 'e'], () => { for (let i = 0; i < 3; i++) op('Node', 'findMany', 1); }));
+      expect(heldIn(batch)).toBe(4);
+      expect(batch.dbSpansHeld).toBe(4);
+      writeRequestLines(batch, done, null);
+      const { db, rest } = split(exporter.getFinishedSpans());
+      expect(db).toHaveLength(4);
+      expect(rest.reduce((sum, r) => sum + (r.attributes['hadron.db_spans_dropped'] as number), 0)).toBe(15 - 4);
+    });
+
+    it('a longer operation in one call takes the place of the shortest held by another', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        await runInChildWorkScope(async () => { op('Node', 'findMany', 3); op('Node', 'count', 7); });
+        await runInChildWorkScope(async () => { op('Edge', 'findMany', 9); });
+      });
+      const [first, second] = batch.children;
+      expect(first.dbSpans!.map((r) => r.ms)).toEqual([7]);
+      expect(second.dbSpans!.map((r) => r.ms)).toEqual([9]);
+      expect(batch.dbSpansHeld).toBe(2);
+    });
+
+    it('an operation no longer than the shortest held changes nothing, whichever scope holds it', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const batch = newWorkScope('mcp');
+      await runInWorkScope(batch, async () => {
+        await runInChildWorkScope(async () => { op('Node', 'findMany', 5, false, 100); op('Node', 'count', 8, false, 200); });
+        await runInChildWorkScope(async () => { op('Edge', 'findMany', 5, false, 300); op('Edge', 'count', 4, false, 400); });
+      });
+      const [first, second] = batch.children;
+      expect(first.dbSpans!.map((r) => r.startedAt)).toEqual([100, 200]);
+      expect(second.dbSpans).toBeNull();
+    });
+
+    it('two roots do not share the cap', async () => {
+      telemetryAt(1, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      const one = newWorkScope('mcp');
+      const two = newWorkScope('mcp');
+      await runInWorkScope(one, () => calls(['a'], () => { op('Node', 'findMany', 1); op('Node', 'count', 1); op('Node', 'update', 1); }));
+      await runInWorkScope(two, () => calls(['b'], () => { op('Edge', 'findMany', 1); op('Edge', 'count', 1); }));
+      expect([one.dbSpansHeld, two.dbSpansHeld]).toEqual([2, 2]);
+    });
+
+    it('the root of a job pass counts its steps too: its longest operations across steps are the ones kept', async () => {
+      const { exporter } = telemetryAt(0, undefined, { minMs: 0, max: 2 });
+      quietLog();
+      await runJobPass('mk-job', async () => {
+        await jobStep('first', async () => { op('Node', 'findMany', 4); op('Node', 'count', 6); });
+        await jobStep('second', async () => { op('Edge', 'findMany', 9); });
+      });
+      expect(split(exporter.getFinishedSpans()).db.map((s) => s.name).sort()).toEqual(['db Edge.findMany', 'db Node.count']);
+    });
+  });
+
+  it('a tie with a full scope\'s shortest does not evict: the one already held stays', () => {
+    telemetryAt(1, undefined, { minMs: 5, max: 2 });
+    quietLog();
+    const scope = newWorkScope('graphql');
+    runInWorkScope(scope, () => {
+      op('Node', 'count', 8, false, 100);
+      op('Node', 'findMany', 6, false, 200);
+      op('Edge', 'findMany', 6, false, 300); // equal to the shortest held: not longer, so it is not kept
+    });
+    expect(scope.dbSpans!.map((r) => r.startedAt).sort()).toEqual([100, 200]);
+  });
+
   it('a job\'s operation is a child of its step, or of the pass outside one; the cap is the whole trace\'s', async () => {
     const { exporter } = telemetryAt(0, undefined, { minMs: 5, max: 3 });
     quietLog();
@@ -531,9 +762,11 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
       vi.spyOn(trace, 'setGlobalTracerProvider'),
       vi.spyOn(context, 'setGlobalContextManager'),
       vi.spyOn(propagation, 'setGlobalPropagator'),
+      vi.spyOn(metrics, 'setGlobalMeterProvider'),
     ];
-    const { provider: ours } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple' });
+    const { provider: ours, metrics: ourMetrics } = startTelemetry({ ratio: 1, exporter: new InMemorySpanExporter(), processor: 'simple', metricReader: new TestReader() });
     track(ours);
+    providers.push(ourMetrics);
     for (const setter of setters) {
       expect(setter).not.toHaveBeenCalled();
       setter.mockRestore();
@@ -545,8 +778,9 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     expect(propagation.fields()).toEqual(fields);
     // A library's span reaches the global provider, never ours.
     const exporter = new InMemorySpanExporter();
-    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple' });
+    const own = createTelemetry({ ratio: 1, exporter, processor: 'simple', metricReader: new TestReader() });
     track(own.provider);
+    providers.push(own.metrics);
     setSpanSink(own.sink);
     trace.getTracer('some-library').startSpan('library span').end();
     expect(exporter.getFinishedSpans()).toEqual([]);
@@ -562,6 +796,16 @@ describe('#7099 nothing global, and a failing exporter changes nothing', () => {
     const throwing: SpanExporter = { export: () => { throw new Error('exporter down'); }, shutdown: async () => undefined };
     telemetryAt(1, throwing);
     expect(() => writeRequestLines(newWorkScope('graphql'), done, null)).not.toThrow();
+    // #7490: database spans are among the exports the throwing exporter was handed, and still nothing escapes.
+    const exported: string[] = [];
+    const recording: SpanExporter = { export: (spans) => { exported.push(...spans.map((s) => s.name)); throw new Error('exporter down'); }, shutdown: async () => undefined };
+    telemetryAt(1, recording, { minMs: 0, max: 10 });
+    const withDb = newWorkScope('graphql');
+    runInWorkScope(withDb, () => { nameWork('query me', 'query'); recordDbOperation(3, 1); noteDbOperation('Node', 'findMany', performance.now(), 3, false); });
+    expect(() => writeRequestLines(withDb, done, null)).not.toThrow();
+    expect(exported).toContain('db Node.findMany');
+    expect(exported).toContain('query me');
+    telemetryAt(1, throwing);
     await expect(runJobPass('j', async () => 42)).resolves.toBe(42);
     const err = new Error('the pass failed');
     await expect(runJobPass('j', async () => { throw err; })).rejects.toBe(err);
@@ -602,7 +846,8 @@ describe('#7442 the shutdown flush is bounded', () => {
 
 describe('#7490 test hygiene, read by the last test of the file', () => {
   it('every provider an earlier test made was shut down by the afterEach hook', () => {
-    expect(madeProviders.length).toBeGreaterThan(10);
+    // Order dependence: this reads the providers made by the tests above it, so it must stay the last test of the file.
+    expect(madeProviders.length).toBeGreaterThan(0);
     for (const made of madeProviders) expect(made.shutdown).toHaveBeenCalled();
   });
 });

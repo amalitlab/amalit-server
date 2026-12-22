@@ -167,12 +167,12 @@ what is in it; `--force` deletes it with no further check.
 - **Receipts are deleted with it.** They live in the worktree's git directory, which `git worktree remove` deletes.
   Removing the worktree before `record` has finished loses the evidence `record` and `push --verify-only` need, and
   no command rebuilds it once the PRs are merged.
-- **Do not run `test` again on a batch whose push was attempted.** `test` refuses the retest, with "a push of this batch
+- **Do not run `test` again on a batch whose push was attempted.** `test` (`testCommand` in `scripts/merge-train-test.mjs`) refuses the retest, with "a push of this batch
   was attempted or finished", and leaves the green result untouched, so `record` and `push --verify-only` can still read
-  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks at two files in the batch's git
-  directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and the
-  push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes). Either one
-  makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
+  it (hadron-server#6206). Under the `test` lock and before it writes anything, it looks (`pushEvidence`, same file) at two files in the
+  batch's git directory for this exact repository and batch head: a verified push receipt (`merge-train-push.json`) and
+  the push-attempt marker (`merge-train-push-attempt.json`, which `push --push` writes just before it pushes, in
+  `pushTrain` in `scripts/merge-train-push.mjs`). Either one makes it refuse. So does one of the two that cannot be used as a record (unreadable, not JSON, not a JSON object, or
   carrying no repository and batch head); the message then names that file instead. Keep a copy of such a file before
   you remove or replace it, because it may be the only evidence.
 

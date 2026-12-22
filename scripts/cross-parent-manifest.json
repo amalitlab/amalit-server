@@ -329,6 +329,8 @@
     "AgentTaskRunSettings": "value",
     "AgentTaskAppliedRunSettings": "value",
     "TeamRosterTaskSummary": "value",
+    "TeamRosterPerson": "value",
+    "TeamRosterPersonTask": "value",
     "RegisterRoleCandidatePage": "envelope",
     "ActionRegisterIndexPage": "envelope",
     "ActionRegisterIndexEntry": "value",
@@ -2369,7 +2371,7 @@
     "Ticker.owner": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
-      "target": "ActorRef"
+      "target": "TickerActorRef"
     },
     "TickerPage.items": {
       "class": "parent-implies-child",
@@ -2393,7 +2395,7 @@
     "TickerSubscription.createdBy": {
       "class": "open",
       "evidence": "private follow-up (hadron-internal#30); details withheld",
-      "target": "ActorRef"
+      "target": "TickerActorRef"
     },
     "TickerSubscription.ticker": {
       "class": "parent-implies-child",

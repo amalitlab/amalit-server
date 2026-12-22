@@ -52,11 +52,23 @@ export function spanSinkActive(): boolean {
   return sink !== null;
 }
 
+/** The shortest held record in a scope and its descendants: the one a longer operation replaces (#7490). */
+function shortestHeld(scope: WorkScope, best: { owner: DbSpanRecord[]; index: number; ms: number } | null = null): { owner: DbSpanRecord[]; index: number; ms: number } | null {
+  const held = scope.dbSpans;
+  if (held) {
+    for (let i = 0; i < held.length; i++) if (best === null || held[i].ms < best.ms) best = { owner: held, index: i, ms: held[i].ms };
+  }
+  for (const child of scope.children) best = shortestHeld(child, best);
+  return best;
+}
+
 /**
  * Keep one finished database operation of the current scope for a span. Whether its trace is sampled is known only when
- * the root span is made, so every request keeps its candidates; the minimum duration and the cap bound what is held. A
- * full scope keeps its longest: a longer operation takes the place of the shortest held. Never throws: it runs while
- * the operation's own result or error is on its way to the caller.
+ * the root span is made, so every request keeps its candidates; the minimum duration and the cap bound what is held.
+ * The cap is a total per root scope (#7490): a trace never makes more than `max` spans, so an MCP batch of N calls holds
+ * no more than `max` records between them, which also bounds each scope. A full root keeps its longest: a longer
+ * operation takes the place of the shortest held anywhere in the request; an equal one does not. Never throws: it runs
+ * while the operation's own result or error is on its way to the caller.
  */
 export function noteDbOperation(model: string | undefined, operation: string, startedAt: number, ms: number, failed: boolean): void {
   if (sink === null) return;
@@ -65,15 +77,22 @@ export function noteDbOperation(model: string | undefined, operation: string, st
     if (ms < minMs || max === 0) return;
     const scope = currentWorkScope();
     if (!scope) return;
-    const kept: DbSpanRecord[] = (scope.dbSpans ??= []);
+    let root = scope;
+    while (root.parent) root = root.parent;
     const record: DbSpanRecord = { model: model ?? null, operation, startedAt, ms, failed };
-    if (kept.length < max) {
-      kept.push(record);
+    if (root.dbSpansHeld < max) {
+      (scope.dbSpans ??= []).push(record);
+      root.dbSpansHeld++;
       return;
     }
-    let shortest = 0;
-    for (let i = 1; i < kept.length; i++) if (kept[i].ms < kept[shortest].ms) shortest = i;
-    if (ms > kept[shortest].ms) kept[shortest] = record;
+    const shortest = shortestHeld(root);
+    if (shortest === null || ms <= shortest.ms) return;
+    if (shortest.owner === scope.dbSpans) {
+      shortest.owner[shortest.index] = record;
+      return;
+    }
+    shortest.owner.splice(shortest.index, 1);
+    (scope.dbSpans ??= []).push(record);
   } catch {
     // The operation has run; a failing sink loses its span only.
   }

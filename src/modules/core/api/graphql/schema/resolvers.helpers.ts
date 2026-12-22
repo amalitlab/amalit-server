@@ -15,6 +15,7 @@ import { isAppTenantRow } from '../../../lib/auth/appIdTenant.js';
 import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
 import { PAGE_ARGS_DEFAULT, PAGE_ARGS_MAX, pageArgs, pageEnvelope } from '../../../../../shared/api/graphql/pageBounds.js';
 import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
+import { isRefusedPureAppKeyBinding } from '../../../../auth/lib/auth/pureAppKeyShape.js';
 // Helpers extracted from resolvers.ts (Step 1 of the resolver split).
 // Pure mechanical move: shared auth/include/AI-config/chat/asset helpers used
 // by the GraphQL resolver map. No behavior change. The `Context` interface
@@ -538,6 +539,21 @@ export function shareArmRefusedTo(ctx: Context): boolean {
 }
 
 /**
+ * hadron-internal#150: the one GraphQL way to ask whether the caller holds a share on a memory. The refusal
+ * ({@link shareArmRefusedTo}) is inside it, so a door cannot ask the share half of the gate and forget the refusal half:
+ * a context the refusal names, and a context with no user, hold no share. Resolver code never calls the raw
+ * `granteeShareAccess` (MCP's gate does, behind `actsAsThemselves`); `shareArmGuard150.test.ts` fails on a new caller.
+ */
+export async function granteeShareAccessFor(
+  ctx: Context,
+  memory: Parameters<typeof granteeShareAccess>[2],
+  opts?: Parameters<typeof granteeShareAccess>[3],
+): Promise<boolean> {
+  if (!ctx.userId || shareArmRefusedTo(ctx)) return false;
+  return granteeShareAccess(ctx.db, ctx.userId, memory, opts);
+}
+
+/**
  * The caller's OWN user principal, with every App-derived reach stripped
  * (#1349).
  *
@@ -784,6 +800,11 @@ export const MEMORY_RECORD_GATE_SELECT = {
  *   5. other non-strict classes → platform ADMIN/OWNER, a live org membership,
  *      or whatever the shared node gate already admits (PUBLIC, subscription).
  */
+/** hadron-internal#122: a pure App key (no user, no impersonation) whose named session binding was refused. */
+function refusedPureKeyBinding(ctx: Pick<Context, 'appId' | 'userId' | 'impersonation' | 'sessionBindingRefused'>): boolean {
+  return isRefusedPureAppKeyBinding(ctx);
+}
+
 export async function canReadMemoryRecord(
   ctx: Context,
   // EVERY field is required, and none of it is style (#1104, PR #1105 review —
@@ -839,7 +860,7 @@ export async function canReadMemoryRecord(
       : memoryAccessRules().personalKeyReach.reach({ db: ctx.db, caller: ctx, onlyId: memory.id }))).includes(memory.id)) return true;
     // No `as never`: the cast is what let a caller omit the fields this reads.
     // hadron-internal#149: a context refused the share arm reads no shared record, as it lists none (getAccessibleMemoryIds).
-    if (ctx.userId && !shareArmRefusedTo(ctx) && (await granteeShareAccess(ctx.db, ctx.userId, memory))) return true;
+    if (await granteeShareAccessFor(ctx, memory)) return true;
     // #5321: an attachment and an App read grant give no personal/private access. The #6055 personal-key arm above is read-only;
     // a userless run and all other callers still receive no access here.
     return false;
@@ -886,6 +907,8 @@ export async function canReadMemoryRecord(
   // short-circuit and the org-member fast path below, so neither can admit it; an impersonated session, an App key and a
   // run principal never read it. App-class records keep their own shape-aware audience (below).
   if (isUserHolding(memory)) return userHoldingCreatorMayRead(ctx, memory);
+  // hadron-internal#122: a pure App key whose named binding was refused reads no record (see accessibleMemoryIdsWithin).
+  if (refusedPureKeyBinding(ctx)) return false;
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
     const ids = await accessible();
     return ids.includes(memory.id);
@@ -1440,9 +1463,9 @@ export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
 
 // ── Memory access control ──────────────────────────────────────────────
 
-// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate;
-// re-exported here so its GraphQL callers keep this import path.
-export { granteeShareAccess };
+// #6352: `granteeShareAccess` is core's lib (`lib/auth/granteeShareAccess.ts`), so the MCP gates ask the same predicate.
+// It is NOT re-exported here (hadron-internal#150): a GraphQL door asks `granteeShareAccessFor` above, which carries the
+// refusal, and `shareArmGuard150.test.ts` fails on any other non-MCP call of the raw predicate.
 
 /**
  * The caller's APP-DERIVED memory ids for the node-content gate (#1092), memoized
@@ -1623,6 +1646,10 @@ async function accessibleMemoryIdsWithin(
   // narrowing at best, a grant (a bound agent's system memory the user cannot
   // read) at worst. Same shape as `requireSessionWriteAccess`'s App branch
   // (#932) and the #967 narrow-never-grant rule.
+  // hadron-internal#122 (cor:aut:020:02): a pure App key that named a session whose binding was refused (ended, dormant,
+  // expired, unknown, another App's) reaches nothing, never what the key reaches bound to no session. The MCP twin is
+  // `refusedKeyBinding` in `core/mcp/access-control.ts`; writes go through that gate (`requireMemoryWriteAccess`).
+  if (refusedPureKeyBinding(ctx)) return [];
   if (ctx.appId && ctx.sessionId && !ctx.userId) {
     // #6153 S5: the register's `boundSessionReach` (it replaces: the session's ids are this branch's answer).
     const ids = await memoryAccessRules().boundSessionReach.ids({ db: ctx.db, appId: ctx.appId, sessionId: ctx.sessionId, caller: ctx });
@@ -2022,7 +2049,7 @@ export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, d
     if (memory.class === 'private' && isRunPrincipal(ctx) && !await canWriteToMemory(ctx.db, ctx, memory.id)) throw memoryWriteForbidden();
     if (isStrictOwner(ctx, memory.userId)) return;
     // hadron-internal#149: a context refused the share arm writes through no share; it is refused as anyone with none is.
-    if (!shareArmRefusedTo(ctx) && await granteeShareAccess(ctx.db, ctx.userId, memory, { requireWrite: true })) return;
+    if (await granteeShareAccessFor(ctx, memory, { requireWrite: true })) return;
     throw memoryWriteForbidden();
   }
 

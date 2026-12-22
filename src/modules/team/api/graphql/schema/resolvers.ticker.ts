@@ -61,11 +61,9 @@ import {
   type TaskApp,
   type TaskActor,
   actorManagesApp,
-  inTaskWriteTx,
   loadApp,
   managerArmAfterOwn,
   recordInstructedManagerAct,
-  requireWritable,
   resolveParticipatedApp,
   resolveTaskActor,
   taskError,
@@ -110,6 +108,7 @@ import { loadWorkersActivity } from '../../../../platform/lib/workerActivity.js'
 import { nextFreeTickerSlug } from '../../../lib/tickers/tickerSlug.js';
 import { TickerNotFoundError, composeTickerUrn, resolveTickerRef } from '../../../lib/tickers/tickerRef.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { userUrn } from '../../../../auth/lib/userHandle.js';
 import {
   GeneratedAgentNotInstalledError, GeneratedNameTooLongError, GeneratedTickerLimitError, GeneratedTickerNameTakenError,
@@ -1362,9 +1361,13 @@ async function actorRef(ctx: Context, workerId: string | null, userId: string | 
   }
   if (userId) {
     const u = await ctx.db.user.findUnique({ where: { id: userId }, select: { id: true, name: true, handle: true } });
+    if (!u) return null;
+    // hadron-internal#139 (cor:acl:070:01): a person's name is the person's, a platform admin's and a co-member's; null for
+    // anyone else, with no handle in its place (the field is TickerActorRef.name, nullable).
+    const nameVisible = await canSeeUserPersonalFieldsMany(ctx, [u.id]);
     // #5319: a person is addressed as hrn:user:<handle> (cor:urn:010:01). userUrn is null for a person with no handle
     // (or a legacy handle that is not URN-legal), so a URN that does not resolve is never emitted.
-    return u ? { id: u.id, name: u.name ?? u.handle, handle: u.handle, urn: userUrn(u.handle) } : null;
+    return { id: u.id, name: nameVisible.has(u.id) ? (u.name ?? u.handle) : null, handle: u.handle, urn: userUrn(u.handle) };
   }
   return null;
 }
