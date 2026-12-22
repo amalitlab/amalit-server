@@ -1,7 +1,8 @@
 /**
  * The setup's cold imports stay small (hadron-server#8004). Six `beforeAll` hooks of the test setup
- * (`src/composition/test/fillAboveCore.ts`: 4, `src/modules/platform/test/fill.ts`: 2) import a module before every
- * test file. On a loaded host that load outlasted vitest's 10 s hook default and failed whole files in setup (#7688),
+ * (`src/composition/test/fillAboveCore.ts`: 3, `src/modules/platform/test/fill.ts`: 2, `src/modules/team/test/fill.ts`: 1)
+ * import a module before every test file. On a loaded host that load outlasted vitest's 10 s hook default and failed
+ * whole files in setup (#7688),
  * because three of the hooks reached most of the tree for one error class each: the GraphQL admission plugin through the
  * module manifest, the asset upload path through the object store, the attested-write checks through the GraphQL
  * helpers, and the git mirror's writers.
@@ -25,7 +26,7 @@ const HOOK_ENTRIES: ReadonlyArray<{ hook: string; entry: string; maxFiles: numbe
   { hook: 'platform/test/fill.ts chatEncryption', entry: 'src/modules/platform/lib/chatEncryption.ts', maxFiles: 15 },
   { hook: 'fillAboveCore.ts usageRecorder', entry: 'src/modules/analytics/lib/usageRecorder.ts', maxFiles: 12 },
   { hook: 'fillAboveCore.ts nodesMovedFiller', entry: 'src/tools/gh/integrations/github/nodesMovedFiller.ts', maxFiles: 10 },
-  { hook: 'fillAboveCore.ts hostKey', entry: 'src/modules/team/lib/hostOperations/hostKey.ts', maxFiles: 12 },
+  { hook: 'team/test/fill.ts hostKey', entry: 'src/modules/team/lib/hostOperations/hostKey.ts', maxFiles: 12 },
   { hook: 'fillAboveCore.ts clientErrorMappings', entry: 'src/composition/api/graphql/clientErrorMappings.ts', maxFiles: 55 },
   { hook: 'fillAboveCore.ts toolRefusals', entry: 'src/composition/mcp/toolRefusals.ts', maxFiles: 55 },
 ];
