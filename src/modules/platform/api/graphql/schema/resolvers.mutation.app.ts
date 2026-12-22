@@ -9,6 +9,7 @@ import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRe
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
+import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
@@ -97,7 +98,7 @@ import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appMana
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
-import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
+import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -243,6 +244,8 @@ async function admitMemberAct(
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
     throw new Error('App ownership changed; retry member management');
   }
+  // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
+  if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
     { name: 'app.members', lock });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
@@ -1616,6 +1619,11 @@ export const appMutations = {
         });
       }
       const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
+      // #7970: another owner's App answers a credential as an unknown App does (`resolveAppRef`), before any refusal.
+      if (ctx.workerCredential?.id) {
+        const owner = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId }, select: { organizationId: true, ownerUserId: true } });
+        if (!(await credentialReachesManagedApp(ctx, owner))) throw new AppNotFoundError(appRef);
+      }
       // Preserve legacy person cleanup: reference resolution already identified the App; no second existence probe.
       // Worker admission is carried into the locked member-removal implementation below.
       const admission = await requireInstructedAct(ctx, resolvedAppId, instruction, async () => true,
