@@ -245,9 +245,12 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     await held.wait;
     let wrote = false;
     const writing = write(c, () => { wrote = true; });
-    expect(await within(writing)).toBe('waiting'); // the check waits on the revoker's row
-    release.open();
-    await revoking;
+    try {
+      expect(await within(writing)).toBe('waiting'); // the check waits on the revoker's row
+    } finally {
+      release.open(); // on a failure too, so no transaction outlives this test and holds rows the next one needs
+      await Promise.allSettled([revoking, writing]);
+    }
     expect(await writing).toBe('FORBIDDEN');
     expect(wrote).toBe(false);
   }, 30_000);
@@ -259,10 +262,13 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     const writing = write(c, inside.open, release.wait);
     await inside.wait; // the check has passed and the write is open
     const revoking = db.$transaction(async (tx) => end(c, other)(tx), { timeout: 30_000 });
-    expect(await within(revoking)).toBe('waiting'); // ordered after the write
-    release.open();
+    try {
+      expect(await within(revoking)).toBe('waiting'); // ordered after the write
+    } finally {
+      release.open();
+      await Promise.allSettled([revoking, writing]);
+    }
     expect(await writing).toBe('OK');
-    await revoking;
   }, 30_000);
 
   it('a session end that starts after the check waits until the write commits', async () => {
@@ -271,10 +277,13 @@ describe('#7701 item 2 (blind P2s): the re-check is ordered against an end that 
     const writing = write(c, inside.open, release.wait);
     await inside.wait;
     const ending = db.session.update({ where: { id: c.sessionId }, data: { endedAt: new Date() } });
-    expect(await within(ending)).toBe('waiting');
-    release.open();
+    try {
+      expect(await within(ending)).toBe('waiting');
+    } finally {
+      release.open();
+      await Promise.allSettled([ending, writing]);
+    }
     expect(await writing).toBe('OK');
-    await ending;
     expect((await db.workerSessionCredential.findUniqueOrThrow({ where: { id: c.id } })).revokedReason).toBe('session-ended');
   }, 30_000);
 

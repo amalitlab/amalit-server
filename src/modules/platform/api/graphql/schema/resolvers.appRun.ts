@@ -506,8 +506,8 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   }
   // #7701 item 15 (#1880 S3, QMG A): a worker session's credential starts a run only on an App of the organization (or
   // person) that owns its own App, whatever else its holder may launch. Refused with the answer an App the caller cannot
-  // launch gets, so the refusal says nothing about the other owner's Apps. Every manual-run door (`runTask(appRef:)`,
-  // `importNode(taskRef:, appRef:)`) comes through here.
+  // launch gets (FORBIDDEN). It does not hide that the App exists: a missing App answers NOT_FOUND above, as for any
+  // caller. Every manual-run door (`runTask(appRef:)`, `importNode(taskRef:, appRef:)`, `triggerAppRun`) comes through here.
   if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) throw authorizationDenied();
   // #5077 (F3a-2; cor:dmo:050:12): an App a person owns, with the switch on, launches for its own key (no user) or for
   // whoever manages it as themself (the owner, an owner-role member). Nobody else: not an ordinary member or subscriber,
