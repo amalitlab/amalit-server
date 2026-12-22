@@ -3,17 +3,12 @@ import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
-import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../shared/lib/requestHostKeyUse.js';
 import { hostKeyUsePlugin } from '../modules/team/api/graphql/hostKeyUsePlugin.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
 import { readTeamRecordKeys } from '../modules/team/lib/teamSpec/record.js';
 import * as Sentry from '@sentry/node';
-import { ApolloServer, type ApolloServerOptionsWithTypeDefs, type ApolloServerPlugin, type BaseContext } from '@apollo/server';
 import { memoryPressurePlugin } from './api/graphql/memoryPressurePlugin.js';
-import { expressMiddleware } from '@as-integrations/express4';
-import cookieParser from 'cookie-parser';
-import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import express, { type Express } from 'express';
 import { db } from '../shared/integrations/db/client.js';
@@ -26,7 +21,6 @@ import {
   oauthSurfaceRefusalMessage,
   hasCurrentPlatformAdminRole,
   resolveCredentialContextWithStatus,
-  portalHumanUserId,
 } from '../modules/auth/middleware/auth.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
@@ -39,10 +33,9 @@ import { staleSessionHeaderPlugin } from '../modules/platform/api/graphql/staleS
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
 import { billingOnlyPlugin } from '../modules/auth/api/graphql/billingOnlyPlugin.js';
 import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
-import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
-import { querySourceCap, readGraphqlAdmissionConfig } from './api/graphql/admission.js';
+import { readGraphqlAdmissionConfig } from './api/graphql/admission.js';
 import { loadOwnerDefaultLimits } from '../modules/auth/lib/ownerLimits/defaults.js';
 import { loadOwnerDefaultMonthlyGrant } from '../modules/billing/lib/metering/periodGrant.js';
 import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
@@ -50,26 +43,20 @@ import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js'
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
 import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
 import { recordInstalledModules } from '../modules/auth/lib/installedModules.js';
-import { moduleGraphqlPaths } from '../shared/lib/moduleManifest.js';
-import {
-  formatGraphQLError,
-  isExpectedClientError,
-} from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
-import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
-import { graphqlMountMatcher } from './requestMounts.js';
-import { enterRequestWork, openRequestWork, slowRequestMs, stableCode } from '../shared/lib/telemetry/requestLine.js';
+import { bindRequestId } from '../shared/lib/requestContext.js';
+import { enterRequestWork, slowRequestMs } from '../shared/lib/telemetry/requestLine.js';
 import { logDetail } from '../shared/lib/telemetry/jobLine.js';
 import { startProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
-import { noteCaller, noteSessionRefused, setWorkOutcome } from '../shared/lib/telemetry/workScope.js';
-import { callerKind } from '../modules/auth/lib/callerKind.js';
 import { requestTelemetryPlugin } from './api/graphql/requestTelemetryPlugin.js';
-import { finishMcpRequestWork } from './mcp/requestWorkName.js';
 import { respondInternalFault } from '../shared/lib/internalFault.js';
-import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
+import { FULL_SERVER_FAULT_RESPONDERS } from './lib/internalFaultErrorHandler.js';
+import { mountRequestFrame } from './frame/requestFrame.js';
+import { mountGraphqlEndpoint, sentryApolloPlugin, type GraphqlFrame, type GraphqlResolvers } from './frame/graphqlEndpoint.js';
+import { mountFaultTail } from './frame/faultTail.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
 import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowthReport.js';
@@ -86,14 +73,6 @@ import { stopEmbeddingWorkerOutcome } from '../modules/core/jobs/embedNodes.js';
 import { stopEmbeddingPublisherOutcome } from '../modules/core/services/embedding/enqueue.js';
 import { settleStep, type EmbeddingStopOutcomes } from '../shared/lib/shutdownSteps.js';
 import { startGitMirrorSubscriber } from '../tools/gh/integrations/github/nodeWrittenSubscriber.js';
-import { GraphQLError, buildSchema, printSchema } from 'graphql';
-import {
-  encryptMemoryTargetRef,
-  stageRequestMemoryKeys,
-  MemoryUnlockError,
-} from '../modules/core/lib/memoryUnlock.js';
-import { requestFirstEncryptionStorage, requestKeyStorage } from '../modules/core/lib/requestKeys.js';
-import { requestOperationKeyStorage, stageRequestOperationKey } from '../shared/lib/requestOperationKey.js';
 import { emptyActor, requestActorStorage } from '../shared/lib/requestActor.js';
 import { getBusClient } from '../shared/lib/bus/index.js';
 import { startAppRunBusListener, startAppRunSweepLoop } from '../modules/platform/jobs/appRuns.js';
@@ -104,8 +83,6 @@ import { startTaskMatcherLoop } from '../modules/proj/jobs/taskMatcher.js';
 import { startAccountLoginExpirySweepLoop } from '../modules/team/jobs/accountLoginExpirySweep.js';
 import { mountWebhookRoutes } from '../modules/platform/api/webhooks.js';
 import { mountHealthRoutes, type ReadinessSource } from './api/health.js';
-import { mountCapabilitiesRoute } from './api/capabilities.js';
-import { mountModuleEndpointsRoute } from './api/moduleEndpoints.js';
 import { mountEmailEventRoutes } from '../modules/platform/api/emailEvents.js';
 import { mountSlackEventRoutes } from '../modules/platform/api/slackEvents.js';
 import { mountTelegramEventRoutes } from '../modules/platform/api/telegramEvents.js';
@@ -124,7 +101,6 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
-import { readRenamedHeader } from '../shared/lib/renamedRequestNames.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -134,75 +110,12 @@ import { readRenamedHeader } from '../shared/lib/renamedRequestNames.js';
  */
 const GITHUB_WEBHOOK_PATH = '/github/webhook';
 
-/** What Apollo takes as a resolver map for a schema given as text. */
-type GraphqlResolvers = NonNullable<ApolloServerOptionsWithTypeDefs<Context>['resolvers']>;
-
-// Report only unexpected GraphQL faults to Sentry — caller mistakes must not
-// flood the issue stream.
-//
-// Timing gotcha: `didEncounterErrors` fires DURING execution, before
-// `formatError` reshapes the response. So the typed client errors that
-// `formatError` maps to stable codes (URN_NOT_QUALIFIED, BAD_USER_INPUT,
-// AmbiguousLegacyUrnError, and the asset refusals) do NOT yet carry those
-// codes here — Apollo has them as the default INTERNAL_SERVER_ERROR. We
-// therefore classify the *original* error by TYPE, then fall back to the error
-// code for Apollo's own client-error classes (validation, parse, …).
-//
-// BEING MAPPED IS NOT BEING SKIPPED (@copilot, PR #924). `isExpectedClientError`
-// consults one shared list with `formatError` — so no second hand-kept
-// `instanceof` chain lives here — but each entry declares `silenceInSentry`
-// separately. For example, the asset refusals were for a while mapped for the
-// wire but still REPORTED, because ASSET_BYTES_GONE (a missing object) had no
-// other alarm; since #1140 the bytes-missing sweep and the restore path raise
-// `asset.bytes_missing` where it is discovered, so they are silenced here now.
-// Do not read the list as "everything formatError touches is silent here";
-// read the flag.
-const sentryApolloPlugin: ApolloServerPlugin<BaseContext> = {
-  async requestDidStart() {
-    return {
-      async didEncounterErrors(ctx) {
-        for (const err of ctx.errors) {
-          const original = err.originalError ?? err;
-          // Expected client errors reshaped by formatError — skip (they look
-          // like INTERNAL_SERVER_ERROR at this stage).
-          if (isExpectedClientError(original)) continue;
-          // Apollo's own client-error codes (GRAPHQL_VALIDATION_FAILED,
-          // GRAPHQL_PARSE_FAILED, BAD_USER_INPUT, …) are already on the raw
-          // error and are never server faults.
-          const code = err.extensions?.code as string | undefined;
-          if (code && code !== 'INTERNAL_SERVER_ERROR') continue;
-          Sentry.captureException(original, {
-            tags: { graphql_operation: ctx.operationName ?? 'anonymous' },
-          });
-        }
-      },
-    };
-  },
-};
-
 /**
  * Build the Express app. `readiness` (#2998) is what `/ready` reads: the
  * entry point passes the tracker for this process's first startup and its
  * shutdown signal. Omitted (tests that never start up), `/ready` answers
  * `starting`.
  */
-/**
- * #7097: a refusal of the GraphQL context builder never reaches a plugin (Apollo answers it before any plugin runs), so
- * the request line takes its outcome here: the refusal's stable code, or `INTERNAL_SERVER_ERROR` for an error that is
- * not a GraphQL error (Apollo answers that one 500), and a superseded session is noted as refused. The error is
- * rethrown untouched.
- */
-async function recordContextRefusal<T>(build: () => Promise<T>): Promise<T> {
-  try {
-    return await build();
-  } catch (error) {
-    setWorkOutcome(error instanceof GraphQLError ? stableCode(error.extensions?.code) ?? 'ERROR' : 'INTERNAL_SERVER_ERROR');
-    // A superseded session refuses wherever the context builder meets it; the line says the session was refused.
-    if (isSessionSupersededError(error)) noteSessionRefused();
-    throw error;
-  }
-}
-
 export async function createServer({ readiness }: { readiness?: ReadinessSource } = {}): Promise<Express> {
   // #421: before anything else, so a weak signing secret never serves.
   assertProductionSigningSecret();
@@ -270,90 +183,14 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     );
   }
 
-  // #1925: before the global CORS middleware, which allows the portal's origin WITH credentials; this
-  // unauthenticated read answers any origin without them. See src/api/capabilities.ts.
-  mountCapabilitiesRoute(app);
-  // #6153 (D15a): the list of module endpoints, readable without a credential and before the global CORS
-  // middleware for the same reason. See src/composition/api/moduleEndpoints.ts.
-  mountModuleEndpointsRoute(app, modules);
-  // #1789: the request id exists before anything that can fail, including body parsing and auth. After the capabilities
-  // route on purpose: its answer is byte-identical and ETag-cached, and a per-request header would break both.
-  app.use(assignRequestId);
-  app.use(
-    cors({
-      origin: process.env.FRONTEND_URL || 'http://localhost:5173',
-      credentials: true,
-      // #1789: the portal reads the request id off a failed response to show it to the person.
-      exposedHeaders: [REQUEST_ID_HEADER],
-    }),
-  );
-  mountTeamSpecSchemaRoutes(app);
-  // #6153: a module's own GraphQL endpoint takes the same body limit as /graphql.
-  const graphqlPaths = ['/graphql', ...moduleGraphqlPaths(modules)];
-  // #7097: a GraphQL request, and an MCP POST or DELETE, opens its work scope here, before any body parser, so a request
-  // the parser or the source cap refuses still writes its line (the routes re-enter the scope with enterRequestWork).
-  // Each is matched as Express matches it, case-insensitive: Apollo is mounted with app.use, which also serves every
-  // subpath (/graphql/x), and /mcp is a route, which allows one trailing slash and no subpath. The GraphQL mounts are
-  // normalised once (#7162): a trailing slash is dropped, a mount at the root refuses server creation, and the same
-  // matcher decides the large-body limit below.
-  // GET /mcp opens the long-lived SSE stream, which is no request to time, and writes none; neither does a CORS preflight.
-  const openGraphqlWork = openRequestWork('graphql');
-  const openMcpWork = openRequestWork('mcp', finishMcpRequestWork);
-  const isGraphqlMount = graphqlMountMatcher(graphqlPaths);
-  app.use((req, res, next) => {
-    if (req.method !== 'OPTIONS' && isGraphqlMount(req.path)) return openGraphqlWork(req, res, next);
-    const path = req.path.toLowerCase().replace(/\/$/, '') || '/';
-    if (path === '/mcp' && (req.method === 'POST' || req.method === 'DELETE')) return openMcpWork(req, res, next);
-    next();
+  // #6899: the request middleware every server mounts (src/composition/frame/requestFrame.ts), from the unauthenticated
+  // reads before CORS to the cookie parser. `team`'s spec schemas stand after CORS and before the body parsers; the
+  // GitHub webhook's raw bytes are kept for its signature check (#557).
+  mountRequestFrame(app, {
+    modules,
+    beforeBodyParsing: mountTeamSpecSchemaRoutes,
+    rawBodyPaths: [GITHUB_WEBHOOK_PATH],
   });
-  // Default express.json cap is 100kb, which rejects large payloads such as
-  // full-page HTML clips from the Web Clipper with 413. Raise it for
-  // /graphql only — every other JSON endpoint (auth, webhooks, usage, ...)
-  // keeps the default so oversized payloads can't tie up parsing there.
-  const jsonParser = express.json();
-  const jsonParserLarge = express.json({ limit: '25mb' });
-
-  // #557: `/github/webhook` must HMAC the bytes GitHub actually signed, so it
-  // gets its own parser that keeps the raw buffer as `req.rawBody`. Only that
-  // route does — a global capture would pin a second copy of every request
-  // body in memory until its response ended, to serve one endpoint.
-  //
-  // Mounted with `app.use(PATH, …)` so EXPRESS'S ROUTER decides what matches,
-  // rather than a hand-rolled comparison that has to re-implement the same
-  // rules. The first version of this compared `req.path === GITHUB_WEBHOOK_PATH`
-  // and @codex caught it on PR #1237: Express's default non-strict routing
-  // dispatches `/github/webhook/` to the handler while that equality is false,
-  // so a correctly signed delivery to the trailing-slash URL would capture no
-  // rawBody and be refused 400. Default routing is also case-INsensitive, so
-  // `/GitHub/Webhook` had the same problem — two divergences from one string
-  // compare, which is the argument for not writing the compare at all.
-  //
-  // This runs BEFORE the global parser below; body-parser sets `req._body`
-  // once it has read the stream, so the global one then skips this route.
-  app.use(
-    GITHUB_WEBHOOK_PATH,
-    express.json({
-      verify: (req, _res, buf) => {
-        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
-      },
-    }),
-  );
-  app.use((req, res, next) => {
-    if (isGraphqlMount(req.path)) {
-      jsonParserLarge(req, res, next);
-    } else {
-      jsonParser(req, res, next);
-    }
-  });
-
-  // Spec 025-oauth-for-mcp FR-016: mount cookie-parser globally so
-  // downstream handlers can READ cookies via `req.cookies` (notably
-  // Phase 2's /oauth/authorize consent screen, which checks for the
-  // server-domain `amalit_token` cookie). Cookie *writing* goes
-  // through `setRenamedCookie` (#4534) and doesn't need
-  // this middleware; we mount it now so it's ready for Phase 2.
-  // Replaces PR 137's hand-rolled `parseCookies` (R-3).
-  app.use(cookieParser());
 
   // ---------------------------------------------------------------------------
   // Sign-in (auth's routes, `modules/auth/module.ts`), each at its place among the others
@@ -399,166 +236,20 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     maxCost: admission.maxCost, listFactor: admission.listFactor, maxQueryBytes: admission.maxQueryBytes,
     maxTokens: admission.maxTokens, maxSelections: admission.maxSelections,
   }));
-  /**
-   * One GraphQL endpoint: its own Apollo instance over the schema given, the schema read at `<path>/schema`, and the
-   * mount. #6153 (slice Y; decisions D15 and D15a): /graphql and each module's own endpoint are mounted by this one
-   * function, so the query bounds, the request-scoped stores, the credential and session steps of the context, the
-   * plugins and the error format cannot differ between them.
-   */
-  const mountGraphqlEndpoint = async (path: string, { typeDefs, resolvers: deploymentResolvers }: { typeDefs: string; resolvers: GraphqlResolvers }): Promise<void> => {
-    const apollo = new ApolloServer({
-      // #3021: shutdown belongs to src/index.ts. Apollo's default handler runs stop() and then re-raises the
-      // signal (ApolloServer.js signalHandler), which killed the process in ~0.3 s before the stopping drain
-      // window could run (Otto's rehearsal, real image under `doppler run`).
-      stopOnTerminationSignals: false,
-      // #2087: concealed errors must not depend on the deployment's NODE_ENV.
-      includeStacktraceInErrorResponses: false,
-      // #4593: Apollo 5 answers a variable-coercion error with HTTP 400 by default; 4 answered 200 with `errors`.
-      // Keep the 4 answer: flipping it is a client-visible contract change (S2 of #4521), not part of the bump.
-      status400ForVariableCoercionErrors: false,
-      typeDefs,
-      // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
-      resolvers: withRootFieldOrdinals(deploymentResolvers),
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
-      // #918 — typed client errors carry their stable `extensions.code`.
-      // The mapping list lives beside the Sentry predicate that reads it.
-      formatError: formatGraphQLError,
-      // L2: graphql-js aborts the lexer at this many tokens (GRAPHQL_PARSE_FAILED, 400).
-      parseOptions: { maxTokens: admission.maxTokens },
-      // L3: Apollo's document-level rule, fragments expanded and memoized (GRAPHQL_VALIDATION_FAILED, 400).
-      maxRecursiveSelections: admission.maxSelections,
-    });
-    await apollo.start();
-
-    // #499 — schema discovery for CLI / raw-`amalit api` agents. Apollo
-    // introspection is disabled in production (its default), yet `amalit api
-    // <raw GraphQL>` is the documented fallback for anything the curated CLI
-    // commands don't cover — which is unusable without the schema. Serve the SDL
-    // at a stable route for any AUTHENTICATED principal (an anonymous scraper
-    // still can't enumerate the API). Registered BEFORE the '/graphql' Apollo
-    // mount so this exact path wins over that catch-all `app.use`.
-    let sdlCache: string | null = null;
-    const graphqlSdl = (): string => {
-      if (sdlCache == null) {
-        try {
-          // Round-trip through the type system → validated, canonical SDL.
-          sdlCache = printSchema(buildSchema(typeDefs));
-        } catch {
-          // typeDefs is already valid SDL (Apollo parsed it above); if the
-          // stricter buildSchema ever rejects it, serve the raw source rather
-          // than 500 the discovery route.
-          sdlCache = typeDefs;
-        }
-      }
-      return sdlCache;
-    };
-    app.get(`${path}/schema`, async (req, res, next) => {
-      // Express 4 does not catch a rejected async handler, so an unexpected throw
-      // (e.g. resolveAuthContext hitting a DB failure) would hang the request —
-      // forward it to the error middleware instead.
-      try {
-        const { auth } = await resolveCredentialContextWithStatus(req, db);
-        if (!auth.userId && !auth.appId) {
-          res.status(401).json({ error: 'Authentication required to read the GraphQL schema.' });
-          return;
-        }
-        const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
-        if (surfaceRefusal) {
-          // #1303: the prose is unchanged; `code` + `reason` make it matchable.
-          res.status(403).json({ error: oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), code: 'FORBIDDEN', ...surfaceRefusal });
-          return;
-        }
-        // #5097: a billing-only principal reaches the two ledger writes and no other surface.
-        if (isBillingOnlyPrincipal(auth)) {
-          res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-          return;
-        }
-        await bindPresentedSession(req, db, auth);
-        res.type('text/plain; charset=utf-8').send(graphqlSdl());
-      } catch (err) {
-        next(err);
-      }
-    });
-
-    app.use(
-      path,
-      // L1 (hadron-internal#3): the query source bound, before anything else runs.
-      querySourceCap(admission.maxQueryBytes),
-      // Spec 041: establish the request-scoped key store BEFORE Apollo so the
-      // context builder and every resolver run inside it. Keys staged here are
-      // invisible to concurrent requests and vanish with the request's async
-      // context — aborted responses included (PR-514 review, Codex P1 ×2).
-      bindRequestId,
-      // #7097: back into the request's work scope (opened before the body parser), so the context builder's own reads
-      // count; one line per request is written when the response closes.
-      enterRequestWork,
-      (_req, _res, next) => requestKeyStorage.run(new Map(), next),
-      (_req, _res, next) => requestFirstEncryptionStorage.run(new Map(), next),
-      (_req, _res, next) => requestOperationKeyStorage.run({}, next),
-      // #5989: whether a door of this request recorded a host key's use, which the nested field reads consult. #6234: and the
-      // uses the request holds for its one row (hostKeyUsePlugin).
-      (_req, _res, next) => requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [] }, next),
-      // #1610: the Worker / Agent behind this request's writes, filled by
-      // resolveAuthContext from the validated session binding.
-      (_req, _res, next) => requestActorStorage.run(emptyActor(), next),
-      expressMiddleware(apollo, {
-        context: async ({ req }) => recordContextRefusal(async () => {
-          const { auth, credentialStatus } = await resolveCredentialContextWithStatus(req, db);
-          // #7097: who called, as soon as the credential is read, so a refusal below still says it.
-          noteCaller(callerKind(auth), 'none');
-          const surfaceRefusal = oauthSurfaceRefusal(auth, 'account');
-          if (surfaceRefusal) {
-            // #1303: `code` and prose unchanged; `reason` & co. are additive.
-            // `http.status: 403` replaces Apollo's context-failure 500 for THIS
-            // error only (no global mapping change). The CLI keys on the envelope,
-            // not the status, so the move is safe (hadron-cli, team chat #1313).
-            throw new GraphQLError(oauthSurfaceRefusalMessage(surfaceRefusal, 'This OAuth credential is limited to the MCP surface.'), {
-              extensions: { code: 'FORBIDDEN', ...surfaceRefusal, http: { status: 403 } },
-            });
-          }
-          try {
-            await bindPresentedSession(req, db, auth);
-          } catch (error) {
-            // #3818: a pre-work refusal is not an ambiguous gateway/internal 5xx to clients.
-            if (isSessionSupersededError(error)) throw new GraphQLError(error.message, {
-              extensions: { ...error.extensions, http: { status: 409 } },
-            });
-            throw error;
-          }
-          noteCaller(callerKind(auth), auth.sessionId ? 'bound' : auth.sessionBindingRefused ? 'refused' : 'none');
-          stageRequestOperationKey(readRenamedHeader(req, 'operation-key'), auth);
-          // Stage caller-held unlock keys from the request header. Every
-          // encrypt/decrypt call site consults sessionKeyCache.getByMemoryId,
-          // which checks the request store first — this is the whole
-          // stateless-unlock integration. A wrong key fails HERE (typed),
-          // before any resolver.
-          await stageRequestMemoryKeys(
-            db,
-            readRenamedHeader(req, 'memory-keys'),
-            (auth as { userId?: string | null }).userId,
-            {
-              impersonated: !!(auth as { impersonation?: unknown }).impersonation,
-              encryptMemoryTarget: () => encryptMemoryTargetRef(req.body),
-            },
-          ).catch((err) => {
-            if (err instanceof MemoryUnlockError) {
-              throw new GraphQLError(err.message, { extensions: { code: err.code } });
-            }
-            throw err;
-          });
-          const portalHuman = portalHumanUserId(auth);
-          return { db, ...auth, credentialStatus, ...(portalHuman ? { portalHumanUserId: portalHuman } : {}) };
-        }),
-      }),
-    );
+  // #6899: every GraphQL endpoint is mounted by the frame (src/composition/frame/graphqlEndpoint.ts) with these plugins,
+  // in this order, and `platform`'s session step: the session a request names is bound, or refused (#3818).
+  const graphqlFrame: GraphqlFrame = {
+    admission,
+    plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+    sessionStep: { bind: bindPresentedSession, isRefusal: isSessionSupersededError },
   };
-  await mountGraphqlEndpoint('/graphql', deploymentSchema());
+  await mountGraphqlEndpoint(app, '/graphql', deploymentSchema(), graphqlFrame);
   // #6153 (D15, D15a): a module that states a part of the API is served at its own path too, beside /graphql,
   // which keeps serving everything. The same deployment switches prune it (moduleEndpoints).
   // The list holds manifests of any module, so the resolver map's exact type is not known here. Apollo checks it
   // against the schema when the endpoint is built: a resolver for a field the part does not have refuses the start.
   for (const { path, typeDefs, resolvers } of moduleEndpoints(modules)) {
-    await mountGraphqlEndpoint(path, { typeDefs, resolvers: resolvers as GraphqlResolvers });
+    await mountGraphqlEndpoint(app, path, { typeDefs, resolvers: resolvers as GraphqlResolvers }, graphqlFrame);
   }
 
   // ---------------------------------------------------------------------------
@@ -1255,15 +946,9 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     void getBusClient();
   }
 
-  // Sentry — must be the last middleware, after every route/controller is
-  // mounted, so it observes errors forwarded via next(err) from the auth,
-  // OAuth, webhook and schema-discovery routes. GraphQL resolver errors do not
-  // reach here (Apollo handles them internally) — they are captured by
-  // sentryApolloPlugin instead. No-op when SENTRY_DSN is unset.
-  Sentry.setupExpressErrorHandler(app);
-
-  // #1789: a fault that reaches Express shows the caller the generic envelope, not Express's default stack page.
-  app.use(internalFaultErrorHandler);
+  // #6899: Sentry's error handler and the final one (src/composition/frame/faultTail.ts), after every route; `platform`'s
+  // superseded-session refusal is answered before `auth`'s store-busy fault.
+  mountFaultTail(app, { responders: FULL_SERVER_FAULT_RESPONDERS });
 
   // #3845: per-part outcomes (not one folded boolean), so the stop in src/index.ts can name a failing step.
   app.locals.stopEmbeddingWorker = (): Promise<EmbeddingStopOutcomes> => Promise.all([
