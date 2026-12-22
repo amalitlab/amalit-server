@@ -26,6 +26,7 @@ import { platformUrnKindArms } from '../../modules/platform/api/graphql/schema/r
 import { projUrnKindArms } from '../../modules/proj/api/graphql/schema/resolvers.urnKinds.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideCoreNeeds } from '../hooks.js';
+import { memoryOnlyAccessRules } from '../memoryOnlyAccessRules.js';
 
 const resolveUrn = (urn: string, ctx: Context): Promise<unknown> => (resolvers.Query as any).resolveUrn({}, { urn }, ctx);
 let restore: (() => void) | null = null;
@@ -125,6 +126,8 @@ describe('a composition with no kind above core (a memory-only server)', () => {
     const refused = await resolveUrn(agentUrn, asOutsider());
     expect(refused).toBeNull();
     restore = coreNeeds.clearForTests();
+    // A memory-only server still fills core's required access record, with its own (#1880 S4: the record gate asks it).
+    coreNeeds.provide('memoryAccessRules', 'platform', memoryOnlyAccessRules);
     for (const urn of [agentUrn, appUrn, `${appUrn}#data`, `hrn:apprun:${f.appUrn}:${generateId()}#data`]) {
       expect(await resolveUrn(urn, asOwner()), urn).toEqual(refused);
       expect(await resolveUrn(urn, asOwner()), urn).toEqual(await resolveUrn('hrn:nosuchkind:a:b', asOwner()));
