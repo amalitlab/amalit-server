@@ -276,6 +276,13 @@ describe('the sweep is actually WIRED, and not behind the reaper switch', () => 
       expect(loopAwaitsEachStart(await real())).toBe(true);
     });
 
+    it('the real bootstrap with core\'s loop dropping its await is refused (the header keeps the edit off another module\'s loop, #6899)', async () => {
+      const source = await real();
+      const from = `${HEADER} {\n    ${AWAITED}`;
+      expect(source.split(from).length - 1, `the fixture must apply exactly once: ${from}`).toBe(1);
+      expect(loopAwaitsEachStart(source.replace(from, `${HEADER} {\n    ${BARE}`))).toBe(false);
+    });
+
     it('a loop that awaits each start passes', () => {
       expect(loopAwaitsEachStart(loopWith(AWAITED))).toBe(true);
     });
