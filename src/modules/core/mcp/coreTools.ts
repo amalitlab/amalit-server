@@ -7,10 +7,14 @@ import { db } from '../../../shared/integrations/db/client.js';
 import type { AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { registerAssetTools } from './assetTools.js';
+import type { SearchScopeResolution } from '../lib/scopes.js';
 import { mcpObjectCtx, mcpRecoveryCtx, mcpScopeCtx } from './callContext.js';
 import { registerCommentTools } from './commentTools.js';
 import { registerEdgeTools } from './edgeTools.js';
 import { registerMatchPathsTools } from './matchPathsTools.js';
+import { registerMemoryListTools } from './memoryListTools.js';
+import { registerNodeFindTools } from './nodeFindTools.js';
+import { registerNodeReadTools } from './nodeReadTools.js';
 import { registerObjectTools } from './objectTools.js';
 import { registerRecoveryTools } from './recoveryTools.js';
 import { scopeErrorResult } from './scopeErrorResult.js';
@@ -21,13 +25,32 @@ import { registerValidateTools } from './validateTools.js';
 /**
  * What core's tools need from the composed server: the server, and the connection's caller. `auth` is the live object of
  * the connection, never a copy: a tool of another module may select an App or bind a session on it between two calls.
+ *
+ * #7499 PR 2: and three answers that belong to the connection or to a module above, none of them a rule that guards
+ * data. Each is read when a tool runs.
  */
 export interface CoreMcpHost {
   readonly server: AmalitMcpServer;
   readonly auth: AuthContext;
+  /**
+   * The search scope a call runs under: the scope it names, else the connection's active scope, App and organization
+   * (spec 049 Phase 3); null when the call names memories and no scope. The connection's selections are the composition's.
+   */
+  readonly searchScope: (scopeArg: string | undefined, hasExplicitSelector: boolean) => Promise<SearchScopeResolution | null>;
+  /** The register entry an event code URN names (#2610, #3669), gated as the read surface gates it; null for every refusal. */
+  readonly eventCodeEntry: (rawUrn: string) => Promise<{ id: string; memoryId: string; loc: string } | null>;
+  /** #2048: the warnings that hold now for a boot-prompt source, as text to append; '' for any other node. */
+  readonly bootPromptLint: (node: { id: string; role: string | null }) => Promise<string>;
 }
 
 export const coreMcpTools = {
+  /** `hadron_list_memories`. */
+  memories: ({ server, auth }: CoreMcpHost) => registerMemoryListTools(server, { auth }),
+  /** `hadron_find_nodes`, `hadron_get_node`, `hadron_get_nodes`, `hadron_get_next_node`, `hadron_list_nodes`, in that order. */
+  nodeReads: ({ server, auth, searchScope, eventCodeEntry, bootPromptLint }: CoreMcpHost) => {
+    registerNodeFindTools(server, { auth, searchScope });
+    registerNodeReadTools(server, { auth, eventCodeEntry, bootPromptLint });
+  },
   /** Comment nodes (#1609, cor:dmo:110): thin over the GraphQL comment resolvers. */
   comments: ({ server, auth }: CoreMcpHost) => registerCommentTools(server, { db, auth }),
   assetPublicLink: ({ server, auth }: CoreMcpHost) => registerAssetTools(server, { db, auth }),

@@ -22,11 +22,26 @@ import { requireSecretReadClientIssuer } from '../secrets/readClientIssuer.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from './memoryManager.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 
-/** #3823: whoever manages the App (the gate the boot-prompt actions' signer faces; the node-specific part is judged where the grant is spent). */
-async function requireAppManager(ctx: Context, appRef: string): Promise<void> {
+/**
+ * #3823: whoever manages the App (the gate the boot-prompt actions' signer faces). A `sourceNode` in an Agent's own system memory
+ * also needs a manager of that Agent (hadron-internal#135, hrn:node:hadronmemory.com:specs:cor:dmo:050:13), the rule the grant's
+ * use already judges (`signerStillEligible`, bootPromptGrant.ts); every other node-specific part is judged there alone.
+ */
+async function requireAppManager(ctx: Context, appRef: string, values?: unknown): Promise<void> {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || !(await managesApp(ctx, app, 'grant-give'))) throw authorizationDenied();
+  // One id or a list (creation admits both shapes for a node-ref; the use admits one): each named node is judged.
+  const sourceNode = valueOf(values, 'sourceNode');
+  const ids = (Array.isArray(sourceNode) ? sourceNode : [sourceNode]).filter((x): x is string => typeof x === 'string');
+  if (ids.length === 0) return;
+  // Deleted or not: a restored node would carry the grant with it.
+  const nodes = await ctx.db.node.findMany({
+    where: { id: { in: ids } }, select: { memory: { select: { ...MANAGED_MEMORY_SELECT, isInstallMemory: true } } },
+  });
+  for (const { memory } of nodes) {
+    if (memory.class === 'system' && !memory.isInstallMemory && !(await managesGrantMemory(ctx, memory))) throw authorizationDenied();
+  }
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */

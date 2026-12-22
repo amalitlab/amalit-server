@@ -84,7 +84,8 @@ BEGIN
 END $$;
 
 -- The hard delete of an edge's target, before the row goes: its same-memory sources' edge sets lose that edge in the
--- cascade, where the target can no longer be joined. A source deleted in the same statement folds to nothing.
+-- cascade, where the target can no longer be joined. A source deleted in the same statement with no marker row folds to
+-- nothing; a source that has a marker row is stepped once, by hadron_node_edge_mark_before_source_delete below (#6483, #6996).
 --
 -- The query is written to start from the changed row's own incoming edges (edges_target_id_idx) and to read each source by
 -- primary key, hence the MATERIALIZED list and the scalar lookup (#6720). As a join that also filtered nodes.memory_id, old
@@ -123,6 +124,10 @@ END $$;
 -- #6483: a hard delete takes the node's outgoing edges with it, and its marker row stays. One step for an existing row, so
 -- that a node re-created under the same id never reads the value a reader held while the old edges were there. A node with
 -- no row never had a marker above 0 and gets none. enable_seqscan is off for the reason on the target functions (#6720).
+-- Known limit (#6996): a node with NO marker row, whose edge delete overlaps its hard delete in another transaction, can end at
+-- 1 rather than 2: this function records a step only for a marker row that exists when it runs. Accepted, not closed: a
+-- narrow race on a node whose marker is still 0, under a rule that is still Proposed (cor:dmo:060:03, "A node's edge-set
+-- marker"). No test pins it.
 CREATE OR REPLACE FUNCTION hadron_node_edge_mark_before_source_delete() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public, pg_temp SET enable_seqscan = off AS $$
 BEGIN
