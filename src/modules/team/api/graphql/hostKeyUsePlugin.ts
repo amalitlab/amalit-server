@@ -38,14 +38,22 @@ export const hostKeyUsePlugin: ApolloServerPlugin<Context> = {
 };
 
 /**
- * #7866 (QVZ): the request's root fields the response ANSWERED, for the central recorder. A root is refused when the response
- * holds an error whose path starts at its response key; anything else that started is answered, a null or empty answer too.
- * A response that is not a single result (incremental delivery) has no errors to read, so nothing is recorded centrally.
+ * #7866 (QVZ): the request's root fields the response REFUSED, for the central recorder; every other root that started is answered.
+ * A root is refused when the response holds an error AT the root itself (`path` is just its response key, alias included): a door's
+ * refusal is thrown from the root resolver. An error deeper in an answered root (`path` longer than one) is a partial answer, not a
+ * refusal: the root was answered, and a nested field is not a use of its own (#5989). A response that is not a single result
+ * (incremental delivery) has no errors to read, so nothing is recorded centrally. It never throws, and a failure leaves
+ * `undefined`: it runs in the `finally` that writes the request's row, which must be written whatever happens here.
  */
-function answeredRoots(ctx: { contextValue: Context; response: { body: { kind: string; singleResult?: { errors?: ReadonlyArray<{ path?: ReadonlyArray<string | number> }> } } } }): AnsweredRoots | undefined {
-  const body = ctx.response?.body;
-  if (body?.kind !== 'single') return undefined; // never throws: this runs in the `finally` that writes the request's row
-  const refused = new Set<string>();
-  for (const e of body.singleResult?.errors ?? []) if (typeof e.path?.[0] === 'string') refused.add(e.path[0]);
-  return { key: appKeyCaller(ctx.contextValue), refused };
+export function answeredRoots(ctx: { contextValue: Context; response?: { body?: { kind?: string; singleResult?: { errors?: ReadonlyArray<{ path?: ReadonlyArray<string | number> }> } } } }): AnsweredRoots | undefined {
+  try {
+    const body = ctx.response?.body;
+    if (body?.kind !== 'single') return undefined;
+    const refused = new Set<string>();
+    for (const e of body.singleResult?.errors ?? []) if (e.path?.length === 1 && typeof e.path[0] === 'string') refused.add(e.path[0]);
+    return { key: appKeyCaller(ctx.contextValue), refused };
+  } catch (err) {
+    console.error('[host-key] could not read which root fields the response refused; none is recorded centrally:', err);
+    return undefined;
+  }
 }

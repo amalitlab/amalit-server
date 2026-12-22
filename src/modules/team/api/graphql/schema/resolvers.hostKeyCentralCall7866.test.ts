@@ -16,7 +16,9 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { hostOfKeyForRecord } from '../../../lib/hostOperations/hostKey.js';
+import { hostOfKeyForRecord, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
+import { requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { answeredRoots } from '../hostKeyUsePlugin.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 
 vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -31,13 +33,18 @@ let rawHostKey: string;
 let hostKeyId: string;
 let otherAppId: string;
 let tasks: string[];
+let nodeId: string;
+/** `host_key_uses` is append-only, so a step reads the rows written since the last {@link rebase}. */
+let baseline = 0;
 
 beforeAll(async () => {
+  vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); // the signing field of the nested-field tests
   server = createHttpServer(await createServerOnCleanDb());
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await closeServerIfStarted(server);
   await cleanDb(db);
   await dropTestActions();
@@ -71,6 +78,8 @@ beforeEach(async () => {
   rawHostKey = host.raw;
   hostKeyId = host.id;
   otherAppId = (await db.app.create({ data: { organizationId: w.orgId, name: 'Other', urn: `${w.orgUrn}:other6234` }, select: { id: true } })).id;
+  const memory = await db.memory.create({ data: { id: generateId(), organizationId: w.orgId, urn: `${w.orgUrn}:central-mem`, name: 'centralmem', class: 'app', appId: w.appId } });
+  nodeId = (await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'policy', name: 'Policy', content: 'Body' } })).id;
   tasks = [await mkTask(w.appId, 't1'), await mkTask(w.appId, 't2'), await mkTask(w.appId, 't3')];
 });
 
@@ -83,7 +92,6 @@ const run = async (query: string, variables: Record<string, unknown> = {}, beare
 };
 type Row = { action: string; actions: string[] | null; count: number | null; refusedCode: string | null; operationId: string | null; operationIds: string[] | null };
 /** `host_key_uses` is append-only (a trigger refuses delete), so a step reads the rows written since the last {@link rebase}. */
-let baseline = 0;
 const allRows = async (keyId = hostKeyId): Promise<Row[]> =>
   (await db.hostKeyUse.findMany({ where: { appKeyId: keyId }, orderBy: [{ usedAt: 'asc' }, { id: 'asc' }] }))
     .map((r) => ({ action: r.action, actions: r.actions, count: r.count, refusedCode: r.refusedCode, operationId: r.operationId, operationIds: r.operationIds }));
@@ -159,7 +167,7 @@ describe('#7866 the central recorder', () => {
     expect((await rows()).map(shape)).toEqual([['call', ['call'], null, null]]);
   });
 
-  it('11: a key that never held host:operate, and a person, record nothing', async () => {
+  it('11: a key that never held host:operate records nothing, and nothing is even tried', async () => {
     const plain = await mkKey('plain', null);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined); // a write that was tried and refused would be logged
     expect((await run('{ serverInfo { __typename } apps { __typename } }', {}, plain.raw)).errors).toBeUndefined();
@@ -179,9 +187,9 @@ describe('#7866 the central recorder', () => {
     const base = { appKeyId: hostKeyId, appId: w.appId, hostId, action: 'call' };
     await db.hostKeyUse.create({ data: { id: generateId(), ...base } });
     await db.hostKeyUse.create({ data: { id: generateId(), ...base, actions: ['call'] } });
-    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, count: 1 } })).rejects.toThrow();
-    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, refusedCode: 'NOT_FOUND' } })).rejects.toThrow();
-    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, action: 'nonsense' } })).rejects.toThrow();
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, count: 1 } })).rejects.toThrow(/chk_host_key_uses_shape/);
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, refusedCode: 'NOT_FOUND' } })).rejects.toThrow(/chk_host_key_uses_shape/);
+    await expect(db.hostKeyUse.create({ data: { id: generateId(), ...base, action: 'nonsense' } })).rejects.toThrow(/chk_host_key_uses_shape/);
   });
 
   it('14: a failed central write is logged and the answer stands', async () => {
@@ -192,5 +200,66 @@ describe('#7866 the central recorder', () => {
     expect(body.data.serverInfo.__typename).toBeTruthy();
     expect(quiet).toHaveBeenCalled();
     spy.mockRestore(); quiet.mockRestore();
+  });
+
+  it('15: a nested signing field of a ONE-root request covers that root: one `read` row, no `call` (#6520)', async () => {
+    const body = await run('query($n:ID!){node(ref:$n){signatureStatus{state}}}', { n: nodeId });
+    expect(body.errors).toBeUndefined();
+    expect((await rows()).map(shape)).toEqual([['read', ['read'], null, null]]);
+  });
+
+  it('16: the same field beside a second root cannot be placed: the row lists `call` AND `read` (the stated limit, never a missing use)', async () => {
+    const body = await run('query($n:ID!){node(ref:$n){signatureStatus{state}} serverInfo{__typename}}', { n: nodeId });
+    expect(body.errors).toBeUndefined();
+    const [row] = await rows();
+    expect([...row!.actions!].sort()).toEqual(['call', 'read']);
+    expect(await rows()).toHaveLength(1);
+  });
+
+  it('17: a mutation root a door records (a wake ack) is covered: its own row, no `call`', async () => {
+    const body = await run('mutation{ acknowledgeWakes(proofs:[]){__typename} }');
+    expect(body.errors).toBeUndefined();
+    expect((await rows()).map((r) => r.actions)).toEqual([['wake_ack']]); // covered: the door's own row, no call
+  });
+});
+
+describe('#7866 answeredRoots reads the response and never throws', () => {
+  const ctx = (errors: unknown, extra: Record<string, unknown> = {}, kind = 'single') =>
+    ({ contextValue: { appKeyId: 'k', appId: 'a', ...extra }, response: { body: { kind, singleResult: { errors } } } }) as never;
+  it('an error AT the root refuses it, alias included; a deeper error is a partial answer, not a refusal', () => {
+    const got = answeredRoots(ctx([{ path: ['x'] }, { path: ['myApp', 'name'] }, { path: ['agent', 0, 'id'] }]));
+    expect([...got!.refused]).toEqual(['x']);
+  });
+  it('an error with no path refuses nothing', () => {
+    expect([...answeredRoots(ctx([{ message: 'boom' }]))!.refused]).toEqual([]);
+  });
+  it('a request with no App key (a person) records nothing centrally, and nothing is even tried (the `!answer.key` guard)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], uses: [], rootFields: [{ ordinal: 0, key: 'serverInfo' }] }, async () => {
+      await settleRequestHostKeyUses(db, { key: null, refused: new Set() });
+    });
+    expect(await db.hostKeyUse.count()).toBe(0);
+    expect(logged).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+  it('the same request with the key writes its `call` row (the control for the guard above)', async () => {
+    const key = { appKeyId: hostKeyId, appId: w.appId };
+    await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], uses: [], rootFields: [{ ordinal: 0, key: 'serverInfo' }] }, async () => {
+      await settleRequestHostKeyUses(db, { key, refused: new Set() });
+    });
+    expect((await rows()).map(shape)).toEqual([['call', ['call'], null, null]]);
+  });
+  it('a person (a user id) or no key names no key', () => {
+    expect(answeredRoots(ctx([], { userId: 'u' }))!.key).toBeNull();
+    expect(answeredRoots(ctx([], { appKeyId: undefined }))!.key).toBeNull();
+    expect(answeredRoots(ctx([]))!.key).toEqual({ appKeyId: 'k', appId: 'a' });
+  });
+  it('incremental delivery, a missing response and a throwing context all give undefined', () => {
+    expect(answeredRoots(ctx([], {}, 'incremental'))).toBeUndefined();
+    expect(answeredRoots({ contextValue: {} } as never)).toBeUndefined();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const boom = { get appKeyId(): string { throw new Error('boom'); } };
+    expect(answeredRoots({ contextValue: boom, response: { body: { kind: 'single', singleResult: { errors: [] } } } } as never)).toBeUndefined();
+    spy.mockRestore();
   });
 });

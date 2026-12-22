@@ -21,7 +21,7 @@ type Db = PrismaClient | Prisma.TransactionClient;
 /** An App key operating as one host of its App. */
 export type HostKey = { appKeyId: string; appId: string; hostId: string };
 
-/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. #6716: every tool call by a host key is now refused before any tool, recorded `mcp` with HOST_KEY_MCP_REFUSED. */
+/** What a host key did, for the use record (cor:agt:070:07). #2162: `reset` is a context reset's protocol step. #5799: `wake_ack` is `acknowledgeWakes`. #7866: `call` is an answered root field no door recorded (the central recorder at the request settle; never counted, never refused). #5810: `task_write` is a task write a host key is REFUSED (no key is admitted at those doors), recorded with its refusal code. #5815: `signing` is a call of a signing WRITE door (request or withdraw of a node, grant or selection signature), admitted (no count) or refused (its code). #5817: `app_write` is an App write a host key is REFUSED (`updateApp`, which admits no key), recorded with its refusal code. #5814: `mcp` is an MCP tool call by a host key (one that holds or held `host:operate`; any other key records nothing, a failed write is logged and the answer stands), recorded by outcome: an answered call only when no door of its own committed a row (admitted or refused), a refused call with its code unless a door committed a refusal, so a door's admitted row and the tool's refusal leave two rows; count always null. #6716: every tool call by a host key is now refused before any tool, recorded `mcp` with HOST_KEY_MCP_REFUSED. */
 export type HostKeyAction = 'register' | 'collect' | 'report' | 'availability' | 'read' | 'session' | 'issue' | 'deliver' | 'stop' | 'reset' | 'terminal' | 'checkpoint' | 'sweep' | 'wake_ack' | 'task_write' | 'signing' | 'app_write' | 'mcp' | 'call';
 
 /**
@@ -311,10 +311,8 @@ async function centralUses(db: PrismaClient, answer: AnsweredRoots, held: Parked
  * held, nothing written. A failed write is logged and the answer stands (the loss cor:agt:070:07 already accepts).
  */
 export async function settleRequestHostKeyUses(db: PrismaClient, answer?: AnsweredRoots): Promise<void> {
-  const held = takeParkedHostKeyUses();
-  if (answer) held.push(...(await centralUses(db, answer, held)));
-  if (held.length === 0) return;
-  const xids = [...new Set(held.flatMap((u) => (u.xid ? [u.xid] : [])))];
+  const taken = takeParkedHostKeyUses();
+  const xids = [...new Set(taken.flatMap((u) => (u.xid ? [u.xid] : [])))];
   let committed: Set<string>;
   try {
     committed = await committedXids(db, xids);
@@ -322,7 +320,11 @@ export async function settleRequestHostKeyUses(db: PrismaClient, answer?: Answer
     console.error('[host-key] could not tell which transactions committed; their uses are kept:', err);
     committed = new Set(xids);
   }
-  const kept = held.filter((u) => u.xid === null || committed.has(u.xid)).sort((a, b) => a.root - b.root || a.seq - b.seq);
+  // #7866: a root is covered only by a use that STANDS (a rolled-back door's use records nothing, so its root is not covered).
+  const standing = taken.filter((u) => u.xid === null || committed.has(u.xid));
+  const held = answer ? [...standing, ...(await centralUses(db, answer, standing))] : standing;
+  if (held.length === 0) return;
+  const kept = held.sort((a, b) => a.root - b.root || a.seq - b.seq);
   const byKey = new Map<string, ParkedHostKeyUse[]>();
   for (const u of kept) byKey.set(u.appKeyId, [...(byKey.get(u.appKeyId) ?? []), u]);
   for (const uses of byKey.values()) {

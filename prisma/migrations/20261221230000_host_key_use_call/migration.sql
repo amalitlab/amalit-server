@@ -1,7 +1,9 @@
 -- #7866 (cor:agt:070:07; QVZ answered, Holger, 2026-12-21): the central recorder at the request settle records a root field the
 -- response answered and no door recorded as `call`: never counted, never refused, no operation. Expand-safe: it only WIDENS the two
 -- CHECKs (one more allowed action, one rule for it); every existing row still passes, and the previous image writes none of the
--- new value. No data is read or refused: nothing here can refuse on existing rows. The CHECKs as prisma/host-operation-invariants.sql has them.
+-- new value. Nothing here can refuse on existing rows. As in 20261220120000_host_key_use_actions, each ADD CONSTRAINT validates by one
+-- scan of host_key_uses; DROP and ADD run in this one migration transaction, so no write sees the table without its CHECK. Taking
+-- this migration back later would fail while `call` rows exist. The CHECKs as prisma/host-operation-invariants.sql has them.
 ALTER TABLE host_key_uses DROP CONSTRAINT IF EXISTS chk_host_key_uses_shape;
 ALTER TABLE host_key_uses ADD CONSTRAINT chk_host_key_uses_shape CHECK (
   -- #6234: a row of several actions (one GraphQL request, QEG-QEJ) is judged by chk_host_key_uses_actions instead.
