@@ -31,10 +31,15 @@ async function castWorkers(n: number): Promise<string[]> {
  * #7837: cleanDb deletes the workers of the test before, and `workers_grant_holder_gone` plans two statements for each deleted row.
  * After the 5,000-worker case that is most of the delete, which passed the hook's 10 s limit on CI. No test here has a grant, so the
  * trigger has nothing to end: delete them with it off. The transaction turns it on again, also when it fails.
+ *
+ * #7942: the delete cascades to the workers' sessions, and `served_prompts_session_owner_fkey` refuses that while a served prompt
+ * still names one. `cleanDb` clears them, but only after this delete, and the files of a shard share one database per fork: a file
+ * that leaves a served prompt (servedRevisionPrune2047 does) made every test here fail. They go first, in the same transaction.
  */
 async function deleteWorkers(): Promise<void> {
   await db.$transaction([
     db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
+    db.$executeRaw`DELETE FROM served_prompts`,
     db.$executeRaw`DELETE FROM workers`,
     db.$executeRaw`ALTER TABLE workers ENABLE TRIGGER workers_grant_holder_gone`,
   ]);
