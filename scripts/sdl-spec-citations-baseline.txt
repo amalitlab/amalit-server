@@ -35,7 +35,6 @@ cor:api:140 9
 cor:aut:020:02 1
 cor:cht:050:01 1
 cor:cht:050:02 1
-cor:cnv:010:01 2
 cor:dmo:050:03 1
 cor:dmo:050:11 4
 cor:dmo:060:10 2

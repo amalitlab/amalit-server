@@ -37,7 +37,10 @@ beforeAll(async () => {
       const { html } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { html: string };
       seen.push(html);
       res.setHeader('content-type', 'application/json');
-      if (html.includes('CONVERTER-500')) {
+      if (html.includes('CODED-500')) {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: 'x', code: 'HTML_TOO_DEEP', max: 1000 }));
+      } else if (html.includes('CONVERTER-500')) {
         res.statusCode = 500;
         res.end(JSON.stringify({ error: 'internal error' }));
       } else if (html.includes('CONVERTER-OTHER-422')) {
@@ -104,6 +107,11 @@ describe('convertHtmlToMarkdown: the converter answer', () => {
 
   it('a 500 stays PDF_SERVICE_ERROR', async () => {
     const err = await convertHtmlToMarkdown('CONVERTER-500').catch((e: unknown) => e);
+    expect(codeOf(err)).toBe('PDF_SERVICE_ERROR');
+  });
+
+  it('the code on a status other than 422 is not the refusal', async () => {
+    const err = await convertHtmlToMarkdown('CODED-500').catch((e: unknown) => e);
     expect(codeOf(err)).toBe('PDF_SERVICE_ERROR');
   });
 
