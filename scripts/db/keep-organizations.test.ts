@@ -415,12 +415,14 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
   it('does not read the encrypted text of a node and names its memory, and reads its plain title', async () => {
     await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
       UPDATE nodes SET name = 'gone.test:top', content = 'enc:gone.test:agent-sys' WHERE id = 'n-k-client';
-      INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-enc', 'n-k-client', 'k-client', 'topic', 'N', 'enc:gone.test:agent-sys', 1)`);
+      INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-enc', 'n-k-client', 'k-client', 'topic', 'N', 'enc:gone.test:agent-sys', 1),
+        ('r-enc-moved', 'n-s-child', 'k-client', 'topic', 'N', 'enc:gone.test:agent-sys', 1)`);
     // Real ciphertext names nothing; this made-up one is plain text, which the scan of #7929 reads.
-    const p = await cutDown({ ...SHARED, allowReferences: ['nodes.content:1', 'node_revisions.content:1'] });
+    const p = await cutDown({ ...SHARED, allowReferences: ['nodes.content:1', 'node_revisions.content:2'] });
     expect([p.notScanned, p.rewrites['nodes.content'], p.rewrites['node_revisions.content'], p.rewrites['nodes.name']]).toEqual([['client.test:docs: 1 kept node(s)'], undefined, undefined, 1]);
     expect(await sql(url, `SELECT name, content FROM nodes WHERE id = 'n-k-client'`)).toEqual([{ name: 'client.test:top', content: 'enc:gone.test:agent-sys' }]);
-    expect(await column(`SELECT content AS v FROM node_revisions WHERE id = 'r-enc'`)).toEqual(['enc:gone.test:agent-sys']);
+    // A revision written in the encrypted memory is ciphertext, though its node now stands in a plain one.
+    expect(await column(`SELECT content AS v FROM node_revisions WHERE id IN ('r-enc', 'r-enc-moved') ORDER BY id`)).toEqual(['enc:gone.test:agent-sys', 'enc:gone.test:agent-sys']);
   });
 
   it('leaves the approval and the signatures of a rewritten node as they were, so it reads superseded, and an unchanged node byte for byte', async () => {
