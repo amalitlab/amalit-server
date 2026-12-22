@@ -4411,7 +4411,10 @@ export const coreTypeDefs = `#graphql
     keeps its id, so all incoming/outgoing edge references stay valid. Fails
     loudly with NODE_ALREADY_EXISTS if a live node already occupies the
     destination. Requires write access to both the source and destination
-    memories. On a cross-memory move, select Node.moveLinkWarnings to see
+    memories. Moving out of a shared personal memory is its owner's: a share
+    grantee is refused FORBIDDEN, writer included
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    On a cross-memory move, select Node.moveLinkWarnings to see
     raw relative content links that now miss or resolve to another node.
     A move also keeps the edges that touch the moved subtree in step: a DERIVED
     edge loc follows its endpoints, an authored loc is left as written, and
@@ -4419,7 +4422,7 @@ export const coreTypeDefs = `#graphql
     Node.moveEdgeUrnChanges to see them.
     """
     moveNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
-    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root, so impersonation sessions are refused even though planning writes nothing. hrn:node:hadronmemory.com:specs:cor:api:190:03."
+    "Plan with the real move's gates and raised refusals, without locks, reconciliation, writes or mirror effects. Nodes in loc order; limit clamps to 1–1000 (default 100), with total and truncation disclosed. No edges. A point-in-time answer, not a reservation. This plan-only call is on the mutation root, so impersonation sessions are refused even though planning writes nothing. A share grantee planning a move out of a shared personal memory is refused FORBIDDEN, as the move is (hrn:node:hadronmemory.com:specs:cor:dmo:060:08). hrn:node:hadronmemory.com:specs:cor:api:190:03."
     planNodeMove(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID, limit: Int = 100): NodeMovePlan!
 
 
@@ -4430,7 +4433,9 @@ export const coreTypeDefs = `#graphql
     edges are copied only where they naturally resolve — a live node exists at
     the target's loc in the destination memory. Incoming edges are not copied.
     Fails loudly if the destination loc is already occupied. Requires read
-    access to the source memory and write access to the destination.
+    access to the source memory and write access to the destination. Copying
+    out of a shared personal memory is its owner's: a share grantee is refused
+    FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     cloneNode(sourceRef: ID!, targetUrn: String, targetMemoryRef: ID): Node!
 
@@ -4443,6 +4448,9 @@ export const coreTypeDefs = `#graphql
     (omitted = all). 'deleteSource: true' hard-deletes the source afterward.
     Honors per-memory write auth, encryption, revision history, abstract
     staleness, and re-embedding (same invariants as createNode/updateNode).
+    A share grantee cannot merge a node of a shared personal memory into
+    another memory, by any 'include' or 'deleteSource': that is the owner's,
+    and it is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     mergeNodes(input: MergeNodesInput!): Node!
 
@@ -4480,6 +4488,10 @@ export const coreTypeDefs = `#graphql
     carries partialMerge too, with remainingSourceNodes 0 and sourceIntact
     false when deleteSourceMem had removed the source. A refusal with no
     partialMerge applied nothing.
+
+    A share grantee cannot merge a shared personal memory into another memory,
+    writer included: that is the owner's, and it is refused FORBIDDEN
+    (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
