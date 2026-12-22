@@ -838,9 +838,10 @@ export const appMemoryMutations = {
   },
 };
 
-/** Classes the attachable-memory picker never offers: `system` (refused by attach) and `app` (R3, Decided; cor:dmo:060:22). */
 /** The current schemes' `mem:` prefix, in any letter case. */
 const CURRENT_MEM_URN_PREFIX = currentUrnTypePrefixPattern('mem');
+
+/** Classes the attachable-memory picker never offers: `system` (refused by attach) and `app` (R3, Decided; cor:dmo:060:22). */
 const UNATTACHABLE_CLASSES = ['system', 'app'] as const;
 
 /**
