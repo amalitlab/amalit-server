@@ -25,6 +25,11 @@
 // `true`; otherwise none of it is imported. It registers nothing global (otel.ts): Sentry below keeps its own setup,
 // unchanged, and neither receives the other's spans. A malformed setting refuses boot without echoing its value; a
 // failure to start leaves telemetry off with the reason logged, and Sentry starts as always.
+//
+// #7100: AMALIT_TRACE_PRISMA_ENGINE=on (off by default, for a short diagnosis) adds the Prisma engine's own spans, with
+// no statement text (prismaEngine.ts). It is the one global telemetry sets, and only when switched on: Prisma's own
+// tracing helper slot. It needs telemetry on, logs one line when on, and refuses boot together with Sentry tracing,
+// since both would trace Prisma through that one slot.
 import 'dotenv/config';
 import * as Sentry from '@sentry/node';
 import {
