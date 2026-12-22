@@ -141,7 +141,7 @@ table-read-up	src/modules/proj/api/graphql/schema/resolvers.agentTaskMatching.ts
 table-read-up	src/modules/proj/lib/agentTasks/stall.ts	5
 table-read-up	src/shared/lib/hadronServer.ts	1
 table-write	src/composition/mcp/runTools.ts	1
-table-write	src/composition/mcp/server.ts	3
+table-write	src/composition/mcp/server.ts	2
 table-write	src/composition/server.ts	2
 table-write	src/modules/auth/controller/operations/mergeUsers.ts	2
 table-write	src/modules/auth/middleware/auth.ts	1

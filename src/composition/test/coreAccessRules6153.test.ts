@@ -422,6 +422,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       writeAuthorityLocks: {
         first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
         allFirst: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.allFirst(ask); },
+        definition: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.definition(ask); },
         anchors: (ask) => { clients.push(ask.db); return p.writeAuthorityLocks.anchors(ask); },
       },
     };
@@ -806,7 +807,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },
       personalKeyReach: { ...platformMemoryAccessRules.personalKeyReach, reach: fail },
       systemRecordAudience: { ...platformMemoryAccessRules.systemRecordAudience, opens: fail, batch: () => { throw fault; } },
-      writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
+      writeAuthorityLocks: { first: fail, allFirst: fail, definition: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
   });

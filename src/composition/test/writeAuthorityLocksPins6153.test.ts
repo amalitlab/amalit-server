@@ -43,6 +43,7 @@ function recording(anchorsFault?: Error): MemoryAccessRules {
     writeAuthorityLocks: {
       first: (ask) => { calls.push({ member: 'first', inTx: inTx(ask.tx), ids: [ask.memoryId] }); return p.first(ask); },
       allFirst: (ask) => { calls.push({ member: 'allFirst', inTx: inTx(ask.tx), ids: [...ask.memoryIds] }); return p.allFirst(ask); },
+      definition: (ask) => { calls.push({ member: 'definition', inTx: inTx(ask.tx), ids: [ask.memoryId] }); return p.definition(ask); },
       anchors: (ask) => {
         calls.push({ member: 'anchors', inTx: inTx(ask.db), ids: [ask.memoryId] });
         return anchorsFault ? Promise.reject(anchorsFault) : p.anchors(ask);

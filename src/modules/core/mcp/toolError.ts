@@ -18,6 +18,10 @@ import { EVENT_CODE_REF_RE } from './eventCodeRef.js';
 import { FieldNotDeclaredError } from '../lib/objectStore.js';
 import { coreNeeds } from '../needs.js';
 import { malformedUrnArgument, malformedUrnRefusalText } from './urnArgumentGate.js';
+import { publicErrorExtensions } from '../../../shared/lib/errorDiagnostics.js';
+import { ANY_SCHEME } from '../../../shared/lib/urnScheme.js';
+import { throwOnInvalidEntryCondition } from '../api/graphql/schema/resolvers.helpers.js';
+import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
 
 // Backstop for wrappers that copied the diagnostic and discarded its class.
 // Use distinctive ORM signatures, not broad words like "query" or "database",
@@ -253,4 +257,63 @@ export function withToolErrorBoundary(
       return toolFaultResult(error, `${name}:handler`);
     }
   };
+}
+
+// ── the node write tools' refusals (#7499 PR 3: moved from the composition's MCP server) ──
+
+/** A node URN's scheme and type, any scheme and any case. */
+const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
+
+/** A qualified memory address with an explicit empty node loc is a loc error,
+ * rather than an unqualified-ref error. Other malformed refs retain their own
+ * refusal; never put the supplied ref into this message. */
+export function emptyNodeLocRefusal(ref: string, field: string) {
+  const bare = ref.replace(NODE_URN_PREFIX, '');
+  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
+  try { validateLocOrThrow('', field); } catch (e) {
+    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
+    throw e;
+  }
+  return null;
+}
+
+/**
+ * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
+ * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
+ */
+export function codedRefusalText(e: unknown): string {
+  if (!(e instanceof GraphQLError)) return 'Error: refused';
+  const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
+  const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+  return [`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n');
+}
+
+/**
+ * #4039 (B4): the MCP form of `throwOnInvalidEntryCondition`: the same code, reason and detail, as the typed refusal text
+ * the tools already use for a coded resolver refusal. Null when the write carries no entry condition or a valid one.
+ */
+export function entryConditionRefusal(loc: string, data: unknown) {
+  try {
+    throwOnInvalidEntryCondition(loc, data);
+    return null;
+  } catch (e) {
+    if (e instanceof GraphQLError) return refusalResult(codedRefusalText(e));
+    throw e;
+  }
+}
+
+// #5203 S3 (#5197 blind F5): a refused NAME answers with the typed `[bad_user_input]` prefix, as an unstorable one does;
+// every other refusal keeps its text.
+export const createMemoryRefusalText = (e: unknown): string =>
+  e instanceof GraphQLError && e.extensions?.code === 'BAD_USER_INPUT'
+    ? `[bad_user_input] ${e.message}`
+    : `Error: ${e instanceof Error ? e.message : 'create failed'}`;
+
+/**
+ * #7499: whether `e` is the message family's refusal of a generic `seq` write (`SEQ_PROTECTED`, raised through
+ * `ownedNodeFamilies`' `orderedBySeq`). Recognised by its code: the class is `platform`'s, and no other refusal carries
+ * that code.
+ */
+export function isSeqProtectedRefusal(e: unknown): e is GraphQLError {
+  return e instanceof GraphQLError && e.extensions?.code === 'SEQ_PROTECTED';
 }

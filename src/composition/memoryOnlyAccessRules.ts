@@ -177,6 +177,7 @@ export const MEMORY_ONLY_ACCESS_RULES: MemoryAccessRules = {
   writeAuthorityLocks: {
     first: async () => {},
     allFirst: async () => {},
+    definition: async () => {},
     anchors: async () => [],
   },
 };
