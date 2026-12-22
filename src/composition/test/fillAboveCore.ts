@@ -10,6 +10,7 @@
  * writer in `core/lib/urnAlias.js`, for one) would silently get the real one.
  */
 import { beforeAll } from 'vitest';
+import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 import { authNeeds } from '../../modules/auth/needs.js';
 import { coreNeeds, type CoreNeeds } from '../../modules/core/needs.js';
 import type { SlotFunction } from '../../shared/lib/needs.js';
@@ -57,7 +58,7 @@ let recordNodeUsage: SlotFunction<CoreNeeds['nodesUsed']> | null = null;
 
 beforeAll(async () => {
   recordNodeUsage = (await import('../../modules/analytics/lib/usageRecorder.js')).recordNodeUsage;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
   if (recordNodeUsage === null) {
@@ -77,7 +78,7 @@ let mirrorMovedNodes: SlotFunction<CoreNeeds['nodesMoved']> | null = null;
 
 beforeAll(async () => {
   mirrorMovedNodes = (await import('../../tools/gh/integrations/github/nodesMovedFiller.js')).mirrorMovedNodes;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
   if (mirrorMovedNodes === null) {
@@ -102,7 +103,7 @@ let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
 
 beforeAll(async () => {
   recordedKeyCall = (await import('../../modules/team/lib/hostOperations/hostKey.js')).recordedKeyCall;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
   if (recordedKeyCall === null) {
@@ -143,7 +144,7 @@ beforeAll(async () => {
   const list = (await import('../api/graphql/clientErrorMappings.js')).CLIENT_ERROR_MAPPINGS;
   clientErrorMappings = () => list;
   moduleToolRefusal = (await import('../mcp/toolRefusals.js')).moduleToolRefusal;
-});
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 coreNeeds.provide('clientErrorMappings', 'composition', () => {
   if (clientErrorMappings === null) {
