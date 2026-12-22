@@ -16,6 +16,8 @@ import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js
 import { lockTaskGraph, lockWakeBudget } from '../lib/agentTasks/appLocks.js';
 import { inTaskWriteTx } from '../api/graphql/schema/taskWriteTx.js';
 import { loadApp, resolveTaskActor } from '../api/graphql/schema/appAccessGate.js';
+import { runAsActor } from '../../../shared/lib/requestActor.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
 
 let appId: string, ownerId: string;
 const ctx = (): Context => ({ db, userId: ownerId, roles: ['READER'] }) as Context;
@@ -83,29 +85,67 @@ describe('inTaskWriteTx in platform', () => {
 
   it('takes the locks in the order the write always took them, observed as the calls happen', async () => {
     const calls: string[] = [];
+    const lockedWorkers: unknown[] = [];
     const appLocks = await import('../lib/agentTasks/appLocks.js');
     const reportsTo = await import('../lib/workerReportsTo.js');
     const writeNeeds = await import('../lib/workerWriteNeeds.js');
     const workerLock = await import('../lib/agentTasks/workerLock.js');
     /** Each lock still runs as it did; the spy only writes down that it was called. */
-    const record = <M extends object>(mod: M, name: keyof M & string, label: string) => {
+    const record = <M extends object>(mod: M, name: keyof M & string, label: string, onCall?: (args: unknown[]) => void) => {
       const original = mod[name] as unknown as (...a: unknown[]) => unknown;
       (vi.spyOn(mod as Record<string, never>, name as never) as unknown as { mockImplementation(f: (...a: unknown[]) => unknown): void })
-        .mockImplementation((...args: unknown[]) => { calls.push(label); return original(...args); });
+        .mockImplementation((...args: unknown[]) => { calls.push(label); onCall?.(args); return original(...args); });
     };
+    // #7823: a REAL worker of the App and a real AppMember row, so the worker lock and the two row reads act on rows that exist.
+    const agent = await db.agent.create({ data: { id: generateId(), ownerUserId: ownerId, name: 'a7823', urn: `a7823:${generateId()}` } });
+    await db.appAgent.create({ data: { appId, agentId: agent.id } });
+    const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId: agent.id, name: 'w7823', slug: 'w7823' } });
+    await db.appMember.create({ data: { appId, userId: ownerId, role: 'admin' } });
+    /** The member-row and worker-row reads are raw statements on the write's own transaction: this writes each down as it is sent. */
+    const txDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop !== '$transaction') return Reflect.get(target, prop, receiver);
+        return (fn: (tx: unknown) => unknown, ...rest: unknown[]) => (target.$transaction as (...a: unknown[]) => unknown)(
+          (tx: Record<string | symbol, unknown>) => fn(new Proxy(tx, {
+            get(t, p) {
+              const v = Reflect.get(t, p);
+              if (p !== '$queryRaw' || typeof v !== 'function') return v;
+              return (strings: unknown, ...values: unknown[]) => {
+                const text = Array.isArray(strings) ? strings.join('?') : String((strings as { sql?: string })?.sql ?? '');
+                if (/FROM app_members WHERE app_id = \? AND user_id = \? FOR SHARE/.test(text)) {
+                  calls.push('member row');
+                  lockedRows.member = values;
+                } else if (/FROM workers WHERE id = \? FOR SHARE/.test(text)) {
+                  calls.push('worker row');
+                  lockedRows.worker = values;
+                }
+                return (v as (...a: unknown[]) => unknown).call(t, strings, ...values);
+              };
+            },
+          })), ...rest);
+      },
+    }) as typeof db;
+    const lockedRows: { member?: unknown[]; worker?: unknown[] } = {};
     try {
       record(writeNeeds, 'lockStopFence', 'stop fence');
       record(appLocks, 'lockTaskGraph', 'task graph');
       record(reportsTo, 'lockAppReportsTo', 'reportsTo');
-      record(workerLock, 'lockWorkersForAssignment', 'worker locks');
+      record(workerLock, 'lockWorkersForAssignment', 'worker locks', (args) => lockedWorkers.push(...(args[1] as unknown[])));
       record(appLocks, 'lockWakeBudget', 'wake budget');
-      const c = ctx();
+      const c = { ...ctx(), db: txDb } as Context;
       const app = (await loadApp(c, appId))!;
-      const actor = (await resolveTaskActor(c, app))!;
-      await inTaskWriteTx(c, app, actor, () => new Error('refused') as never, async () => {
-        calls.push('write');
-      }, { wakeBudgetLock: true, lockWorkerIds: [generateId()] });
-      expect(calls).toEqual(['stop fence', 'task graph', 'reportsTo', 'worker locks', 'wake budget', 'write']);
+      // The request is the worker's, so the gate resolves the worker actor before and again inside the transaction.
+      await runAsActor({ workerId: worker.id, agentId: agent.id }, async () => {
+        const actor = (await resolveTaskActor(c, app))!;
+        await inTaskWriteTx(c, app, actor, () => new Error('refused') as never, async () => {
+          calls.push('write');
+        }, { wakeBudgetLock: true, lockWorkerIds: [worker.id] });
+      });
+      // Stop fence, task graph, reportsTo graph, worker locks, member row, wake budget, worker row (the lock-order comment at the top of this file).
+      expect(calls).toEqual(['stop fence', 'task graph', 'reportsTo', 'worker locks', 'member row', 'wake budget', 'worker row', 'write']);
+      expect(lockedWorkers, 'the worker lock is taken on the real worker').toEqual([worker.id]);
+      expect(lockedRows.member, 'the member row read is the caller\'s own').toEqual([appId, ownerId]);
+      expect(lockedRows.worker, 'the worker row read is the acting worker\'s').toEqual([worker.id]);
     } finally {
       vi.restoreAllMocks();
     }
