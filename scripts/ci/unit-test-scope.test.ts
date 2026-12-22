@@ -41,7 +41,7 @@ describe('unit test scope (#5787)', () => {
     expect(shardList(300, 2900, 12)).toEqual([1, 2]);
     expect(shardList(2167, 2900, 12)).toHaveLength(12);
     expect(shardList(5000, 2900, 12)).toHaveLength(12);
-    expect(shardList(2, 2, 4)).toEqual([1]);
+    expect(shardList(2, 2, 4)).toEqual([1, 2]);
     for (let count = 1; count <= 12 * 180; count++) {
       const shards = shardList(count, 2900, 12).length;
       expect(Math.ceil(count / shards), String(count)).toBeLessThanOrEqual(180);
