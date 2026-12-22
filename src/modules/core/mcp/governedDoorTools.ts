@@ -96,7 +96,7 @@ export function registerGovernedDoorTools(
   server: AmalitMcpServer,
   { auth }: { auth: AuthContext },
 ): void {
-  /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
+  /** The GraphQL context for a delegated door call. */
   const doorCtx = (canReplay?: Context['governedCanReplay']): Context => mcpDoorCtx(auth, canReplay);
 
   // ── the GOVERNED-KIND doors: hadron_create_task / _review and their updates ──

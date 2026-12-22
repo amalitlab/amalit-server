@@ -77,7 +77,7 @@ import {
   emptyNodeLocRefusal, entryConditionRefusal, isSeqProtectedRefusal, refusalResult, reservedJsonKeyRefusal, toolErrorResult, unstorableTextRefusal,
 } from './toolError.js';
 import { nodeUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
-import { GraphQLError, GraphQLError as ScopeGraphQLError } from 'graphql';
+import { GraphQLError } from 'graphql';
 
 export function registerNodeWriteTools(
   server: AmalitMcpServer,
@@ -93,7 +93,7 @@ export function registerNodeWriteTools(
 
   const objectCtx = (): Context => mcpObjectCtx(auth);
 
-  /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
+  /** The GraphQL context for a delegated door call. */
   const doorCtx = (canReplay?: Context['governedCanReplay']): Context => mcpDoorCtx(auth, canReplay);
 
   // Spec 031 — normalize an inbound `abstract` value before the DB write.
@@ -1173,7 +1173,7 @@ export function registerNodeWriteTools(
             // necessarily read authority, and a conflict must not become a
             // revision oracle.
             if (expectedRevision !== undefined && current.revSeq !== expectedRevision) {
-              throw new ScopeGraphQLError(
+              throw new GraphQLError(
                 `Node at loc "${loc}" changed since it was read — re-read and retry.`,
                 { extensions: { code: 'NODE_WRITE_CONFLICT', loc, memoryId: memory.id } },
               );
@@ -1341,11 +1341,11 @@ export function registerNodeWriteTools(
           if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'hadron_update_node:removeEdges');
           if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
           const includeText = includeRefusalText(e);
-        if (includeText) return refusalResult(includeText);
-        const writerRefusal = roleWriterRefusalText(e);
+          if (includeText) return refusalResult(includeText);
+          const writerRefusal = roleWriterRefusalText(e);
           if (writerRefusal) return refusalResult(writerRefusal);
 
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
+          if (e instanceof GraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
             return refusalResult(`[node_write_conflict] ${e.message}`);
           }
           throw e;

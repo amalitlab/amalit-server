@@ -75,7 +75,6 @@ export const coreMcpTools = {
     registerNodeFindTools(server, { auth, searchScope });
     registerNodeReadTools(server, { auth, eventCodeEntry, bootPromptLint });
   },
-  /** Comment nodes (#1609, cor:dmo:110): thin over the GraphQL comment resolvers. */
   /**
    * `hadron_create_node`, `hadron_update_node`, `hadron_create_task`, `hadron_update_task`, `hadron_create_review`,
    * `hadron_update_review`, in that order.
@@ -88,6 +87,7 @@ export const coreMcpTools = {
   nodeData: ({ server, auth, writeLint }: CoreMcpHost) => registerNodeDataTools(server, { auth, writeLint }),
   /** `hadron_replace_text`, `hadron_update_nodes`. */
   bulkWrites: ({ server, auth, writeLint }: CoreMcpHost) => registerBulkWriteTools(server, { auth, writeLint }),
+  /** Comment nodes (#1609, cor:dmo:110): thin over the GraphQL comment resolvers. */
   comments: ({ server, auth }: CoreMcpHost) => registerCommentTools(server, { db, auth }),
   assetPublicLink: ({ server, auth }: CoreMcpHost) => registerAssetTools(server, { db, auth }),
   /** Signing requests (#1632, cor:dmo:130): request and read, never sign. Registers nothing where signing is off. */
