@@ -1297,8 +1297,9 @@ const COMMANDS = {
         throw new DataError('bound operator session unavailable or mismatched');
       // #6179: the session supplies the worker ID; the server's worker read supplies
       // its canonical URN and portal URL. Do not derive identity from the display name.
+      // #4534: a server writes `ama:` from the switch on, an older one `hrn:`; the train takes either.
       const worker = runJson(run, 'amalit', ['team', 'worker', 'get', session.workerId, '--json']).value;
-      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !worker.urn.startsWith('hrn:worker:') ||
+      if (worker?.id !== session.workerId || typeof worker?.urn !== 'string' || !/^(?:ama|hrn):worker:/.test(worker.urn) ||
           typeof worker.portalUrl !== 'string' || signature[1] !== worker.portalUrl)
         throw new DataError('signature does not identify the bound worker');
       let target;

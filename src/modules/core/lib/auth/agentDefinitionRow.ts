@@ -1,6 +1,6 @@
 /**
  * #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): which `system` rows hold an Agent's
- * instructions, asked of the register (`definitionManagers.definitions`): a live Agent points at them. A platform
+ * instructions, asked of the register (`definitionManagers.liveAgentDefinitionMemoryIds`): a live Agent points at them. A platform
  * ADMIN/OWNER's role shortcut, on GraphQL and MCP, read and write, skips exactly these rows; it still covers a `system`
  * row no live Agent points at (a deleted Agent's, or one never attached), which is nobody's instructions and which the
  * rulings leave as it was. Every other class is never a definition.
@@ -14,7 +14,7 @@ type Row = { id: string; class: string };
 export async function agentDefinitionIds(db: PrismaClient, rows: readonly Row[]): Promise<ReadonlySet<string>> {
   const systemIds = rows.filter((row) => row.class === 'system').map((row) => row.id);
   if (systemIds.length === 0) return new Set();
-  return new Set(await memoryAccessRules().definitionManagers.definitions({ db, memoryIds: systemIds }));
+  return new Set(await memoryAccessRules().definitionManagers.liveAgentDefinitionMemoryIds({ db, memoryIds: systemIds }));
 }
 
 /** Is this row an Agent's instructions? `known` is a batch answer from {@link agentDefinitionIds}, when the caller has one. */
