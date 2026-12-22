@@ -7,7 +7,7 @@
  *   `psql -f prisma/post-push.sql` against a template database, and the command tests spawn `tsx`.
  * - A `DATABASE_URL` whose role may create and drop databases, and whose cluster has the `vector` extension.
  * - For the session test: the connecting role is a member of `pg_signal_backend` (`SET ROLE pg_signal_backend`), as the test cluster's role is.
- * - PostgreSQL 17 or later for the `transaction_timeout` case; the case is skipped on an older server.
+ * - PostgreSQL 17 or later for the `transaction_timeout` case; the case (added in #7930) returns early on an older server.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -182,8 +182,8 @@ describe('keep-organizations: the wipe', () => {
     expect(await column('SELECT content AS v FROM nodes ORDER BY 1')).toEqual(['k-client', 'pm-cara', 's-child', 's-personal', 's-root'].map((m) => `text of ${m}`));
     expect(await column('SELECT id AS v FROM edges')).toEqual(['e-kept']);
     expect(await column('SELECT entity_id AS v FROM urn_aliases')).toEqual(['k-client']);
-    for (const [table, kept] of [['agent_tasks', ['t-base', 't-client']], 
-      ['sessions', ['ses-base', 'ses-client']], ['workers', ['w-base', 'w-client']], 
+    for (const [table, kept] of [['agent_tasks', ['t-base', 't-client']],
+      ['sessions', ['ses-base', 'ses-client']], ['workers', ['w-base', 'w-client']],
       ['app_runs', ['run-client']], ['usage_events', ['us-client']], ['credit_ledger_entries', ['cr-client']]] as const) {
       expect(await column(`SELECT id AS v FROM ${table} ORDER BY 1`), table).toEqual(kept);
     }
@@ -309,15 +309,15 @@ describe('keep-organizations: the wipe', () => {
     await sql(url, `UPDATE users SET deleted_at = now() WHERE id IN ('cara', 'both')`);
     await cutDown();
     expect(await sql(url, 'SELECT id, handle, email, name FROM users ORDER BY id')).toEqual([
-      { id: 'cara', handle: 'removed-cara', email: null, name: null }, 
-        { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner' }, 
+      { id: 'cara', handle: 'removed-cara', email: null, name: null },
+        { id: 'owner', handle: 'owner', email: 'owner@x.test', name: 'Owner' },
         { id: 'staff', handle: 'removed-staff', email: null, name: null },
     ]);
   });
   it('lets the organization decide when a row names two owners, which only a missing CHECK allows', async () => {
     const seen = await plan(url, INPUT, SAFE);
-    for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor
-      ; UPDATE ${t} SET owner_user_id = 'both'
+    for (const t of ['apps', 'agents', 'memories']) await sql(url, `ALTER TABLE ${t} DROP CONSTRAINT chk_${t === 'memories' ? 'memory' : t.slice(0, -1)}_owner_xor;
+      UPDATE ${t} SET owner_user_id = 'both'
       WHERE organization_id = 'gone'`);
     const p = await plan(url, INPUT, SAFE);
     for (const t of ['apps', 'agents', 'memories', 'agent_tasks', 'nodes']) expect(p.tables[t], t).toEqual(seen.tables[t]);
@@ -336,7 +336,7 @@ describe('keep-organizations: the wipe', () => {
     await sql(url, `INSERT INTO node_revisions (id, node_id, memory_id, loc, name, content, rev_no) VALUES ('r-gone', 'n-k-client', 'k-gone', 'a', 'N', 'their text', 1),
       ('r-kept', 'n-k-client', 'k-client', 'a', 'N', 'x', 2), ('r-legacy', 'n-k-client', NULL, 'a', 'N', 'x', 3), ('r-dangling', 'n-k-client', 'long-gone', 'a', 'N', 'x', 4)`);
     await cutDown();
-    expect(await sql(url, 'SELECT id, memory_id FROM node_revisions ORDER BY id')).toEqual([{ id: 'r-dangling', memory_id: 'long-gone' }, 
+    expect(await sql(url, 'SELECT id, memory_id FROM node_revisions ORDER BY id')).toEqual([{ id: 'r-dangling', memory_id: 'long-gone' },
       { id: 'r-kept', memory_id: 'k-client' }, { id: 'r-legacy', memory_id: null }]);
   });
 
@@ -453,7 +453,7 @@ describe('keep-organizations: the guards', () => {
   /** The command as a process, with a directory of its own for its files. Each spawn starts `tsx`, so a test has as few as it can. */
   function cli() {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args], 
+    const command = (to: string, ...args: string[]) => spawnSync('node_modules/.bin/tsx', ['scripts/db/keep-organizations.ts', ...args],
       { env: { ...process.env, DATABASE_URL: to }, encoding: 'utf8' });
     const file = (name: string, value: unknown) => { writeFileSync(join(dir, name), JSON.stringify(value)); return join(dir, name); };
     return { dir, command, file, good: file('good.json', INPUT), safe: file('safe.json', SAFE), done: () => rmSync(dir, { recursive: true }) };
@@ -533,12 +533,13 @@ describe('keep-organizations: the guards', () => {
       await other.query(`INSERT INTO user_api_keys (id, user_id, key_hash, key_preview, oauth_scopes) VALUES ('late', 'cara', 'z', 'p', '{}')`);
       const pid = Number((await c.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
       const locked = beginLocked(c);
+      void locked.catch(() => undefined); // an early rejection must not be unhandled; `await locked` below still throws it
       try {
         const waiting = () => column(`SELECT count(*)::text AS v FROM pg_locks WHERE NOT granted AND pid = ${pid}`);
         await vi.waitFor(async () => expect(await waiting()).toEqual(['1']), { timeout: 8_000, interval: 20 });
       } catch (e) {
         // Free the lock and settle the call, or it rejects with nobody listening once the clients end.
-        await other.query('ROLLBACK');
+        await other.query('ROLLBACK').catch(() => undefined);
         await locked.catch(() => undefined);
         throw e;
       }
@@ -665,7 +666,7 @@ describe('keep-organizations: the guards', () => {
     await sql(url, 'ALTER TABLE nodes DISABLE TRIGGER node_content_change');
     await sql(url, `UPDATE memories SET read_branch = 'main' WHERE id = 'k-client'; UPDATE ai_service_configs SET api_key_preview = 'p'; UPDATE hadron_server SET url = 'https://old.test'`);
     const found = (await check(url, INPUT, SAFE)).join('\n');
-    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0', 
+    for (const f of ['agent_tasks.assigned_by_agent_id > agents names a missing row: 1, before the wipe 0',
       'rows in user_api_keys', 'system memory is missing', 'nodes.node_content_change', 'bound to a repository', 'AI keys', 'another address']) expect(found).toContain(f);
   });
 });

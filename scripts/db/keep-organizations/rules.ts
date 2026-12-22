@@ -16,18 +16,18 @@
  */
 export type Rule = 'all' | 'none' | `need ${string}` | `sql ${string}`;
 
-/** The keep sets a `need` rule may name: tables and `full_users`, `credential_apps`. A typo is a compile error, not a refusal at run time (#7931). */
+/** The keep sets a `need` rule may name: tables and `full_users`, `credential_apps`. A misnamed set is a compile error; the column names are still only checked when the tool runs (#7931). */
 export type KeepSetName =
   | 'agent_tasks' | 'agent_team_events' | 'agents' | 'app_keys' | 'app_runs' | 'apps' | 'assets' | 'channels' | 'credential_apps' | 'full_users'
   | 'grant_signing_requests' | 'grant_signing_selections' | 'grants' | 'host_registrations' | 'memories' | 'memory_config_templates' | 'memory_configs'
   | 'nodes' | 'organizations' | 'scopes' | 'sessions' | 'tickers' | 'usage_events' | 'workers';
 
-/** `need({ app_id: 'apps', 'worker_id?': 'workers' })` is the rule `need app_id>apps, worker_id?>workers`; a key ending in `?` may also be NULL. */
 /** A `sql` rule written in pieces that are joined as they are, so a long condition can be broken at its clauses. */
 export function sql(...pieces: string[]): Rule {
   return `sql ${pieces.join('')}`;
 }
 
+/** `need({ app_id: 'apps', 'worker_id?': 'workers' })` is the rule `need app_id>apps, worker_id?>workers`; a key ending in `?` may also be NULL. */
 export function need(columns: Readonly<Record<string, KeepSetName>>): Rule {
   const parts = Object.entries(columns).map(([column, set]) => `${column}>${set}`);
   if (!parts.length) throw new Error('need() names no column');
