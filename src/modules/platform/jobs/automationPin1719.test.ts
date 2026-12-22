@@ -9,7 +9,8 @@ import { mintAppRun, executeAppRun, type RunExecutionDeps } from './appRuns.js';
 import { materializeMcpRunTools } from '../lib/runner/tools/mcpTools.js';
 import { materializeHaRunTools } from '../lib/runner/tools/haTools.js';
 import { ToolExecutionError } from '../lib/llm/index.js';
-import { storedAutomationPin } from '../lib/automation/pins.js';
+import { captureAutomationPin, storedAutomationPin } from '../lib/automation/pins.js';
+import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { makeProdRunDeps } from './appRunDeps.js';
 import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 vi.mock('../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -601,4 +602,46 @@ it('a URN tag pins a readable same-organization target and records an unreadable
   expect(pin.nodes).toHaveProperty(shared.id);
   expect(JSON.stringify(pin)).not.toContain('SECRET');
   expect(pin.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:foreign.test:f:secret']);
+});
+
+// hadron-server#4534, PR 2: the server reads `ama:` and still writes `hrn:`. A stored pin hashed node URNs under `hrn:`, so
+// an `ama:` include tag must key the same entry, or every such automation would read as changed and stop.
+describe('#4534 pins keep the hrn: scheme while ama: is read', () => {
+  it('the server still writes hrn:', () => {
+    expect(emitNodeUrnV2('pin.test:flow', 'entry')).toBe('hrn:node:pin.test:flow:entry');
+  });
+  it('a v3 pin records every node and missing partial under hrn: and still verifies on a run', async () => {
+    const f = await fixture();
+    await db.node.update({ where: { id: f.entry.id }, data: { content: 'approved {{> missing}}' } });
+    const v3 = storedAutomationPin(await captureAutomationPin(db, f.app.id, f.user.id,
+      'hrn:node:pin.test:flow:entry', { organizationId: f.org.id }, f.ctx, {}, { format: 'hadron-automation-pin-v3' }));
+    if (v3.format !== 'hadron-automation-pin-v3') throw new Error('expected a v3 pin');
+    // The routed graph (entry, next); `doc` hangs on a data edge and is not a pinned node.
+    expect(Object.values(v3.nodes).map((node) => node.urn).sort()).toEqual(['hrn:node:pin.test:flow:entry', 'hrn:node:pin.test:flow:next']);
+    expect(v3.absentPartials.map((p) => p.urn)).toEqual(['hrn:node:pin.test:flow:missing']);
+    // A legacy trigger, as #2438's v3 row stores it: the pin and no stamped entry id.
+    await db.agentSchedule.update({ where: { id: f.schedule.id }, data: { automationPin: v3 as never, entryNodeId: null } });
+    expect((await automationPinQueries.automationApproval({}, { triggerKind: 'SCHEDULE', triggerRef: f.schedule.id }, f.ctx)).state).toBe('ADOPTED');
+    expect(await executeAppRun(db, (await f.run()).id, f.deps)).toBe('completed');
+  });
+  it('a v4 pin keys a missing partial under hrn:, one entry for a loc, an hrn: and an ama: tag', async () => {
+    const f = await fixture();
+    await db.node.update({ where: { id: f.entry.id },
+      data: { content: '{{> missing}} {{> hrn:node:pin.test:flow:missing}} {{> ama:node:pin.test:flow:missing}}' } });
+    const pin = await adopt(f);
+    expect(pin.format).toBe('hadron-automation-pin-v4');
+    expect(pin.absentPartials).toEqual([{ urn: 'hrn:node:pin.test:flow:missing', memoryId: f.memory.id, loc: 'missing' }]);
+    expect(await executeAppRun(db, (await f.run()).id, f.deps)).toBe('completed');
+  });
+  it('an ama: tag pins a readable target exactly as its hrn: spelling does', async () => {
+    const f = await fixture();
+    const snippet = await db.node.create({ data: { memoryId: f.memory.id, loc: 'snippet', name: 'Snippet', content: 'S' } });
+    await db.node.update({ where: { id: f.entry.id }, data: { content: '{{> ama:node:pin.test:flow:snippet}}' } });
+    const viaAma = await adopt(f);
+    await db.node.update({ where: { id: f.entry.id }, data: { content: '{{> hrn:node:pin.test:flow:snippet}}' } });
+    const viaHrn = await adopt(f);
+    expect(viaAma.nodes).toHaveProperty(snippet.id);
+    expect(viaAma.nodes[snippet.id]).toBe(viaHrn.nodes[snippet.id]);
+    expect(viaAma.absentPartials).toEqual([]);
+  });
 });
