@@ -62,6 +62,7 @@ beforeAll(async () => {
   process.env.OTEL_EXPORTER_OTLP_ENDPOINT = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`;
   process.env.OTEL_EXPORTER_OTLP_HEADERS = `x-otlp-key=${OTLP_KEY}`;
   process.env.OTEL_TRACES_SAMPLER_ARG = '1';
+  process.env.AMALIT_TRACE_DB_SPAN_MIN_MS = '0'; // every database operation is a span, however fast the machine
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   // The real SDK with Sentry's own options from instrument.ts; only the transport is ours.
   // The event each request's scope produced is also kept as instrument.ts's scrubber receives it, before it drops tags
@@ -85,13 +86,13 @@ beforeAll(async () => {
   server = createHttpServer(await fixture.createServerOnCleanDb());
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-});
+}, 60_000); // the hook itself imports the whole server, which can pass the default 10 s on a busy host
 
 afterAll(async () => {
   await closeServer?.(server);
   await closeServer?.(collector);
   await sentry.close(0);
-  for (const k of ['SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_TRACES_SAMPLER_ARG']) delete process.env[k];
+  for (const k of ['SENTRY_DSN', 'OTEL_EXPORTER_OTLP_ENDPOINT', 'OTEL_EXPORTER_OTLP_HEADERS', 'OTEL_TRACES_SAMPLER_ARG', 'AMALIT_TRACE_DB_SPAN_MIN_MS']) delete process.env[k];
   if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = originalNodeEnv;
 });
@@ -226,12 +227,23 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     // (b) the collector holds only our spans, sent with the key from the environment.
     expect(exports.every((e) => e.path === '/v1/traces' && e.key === OTLP_KEY)).toBe(true);
     const ours = exports.flatMap((e) => spansOf(e.body));
-    expect(ours.map((s) => s.name)).toEqual(['query me', 'query me']);
+    const dbSpans = ours.filter((s) => s.name.startsWith('db '));
+    const roots = ours.filter((s) => !s.name.startsWith('db '));
+    expect(roots.map((s) => s.name)).toEqual(['query me', 'query me']);
+    for (const s of roots) {
+      expect(s.parent).toBe('');
+      expect(s.statusCode).toBe(2); // ERROR
+    }
+    // 3b: each request's database spans are in its own trace, all of them (AMALIT_TRACE_DB_SPAN_MIN_MS=0, read at boot).
+    for (const root of roots) {
+      const own = dbSpans.filter((s) => s.traceId === root.traceId);
+      expect(own.length).toBeGreaterThan(0);
+      expect(own).toHaveLength(root.attributes['hadron.db_ops'] as number);
+    }
+    expect(dbSpans.every((s) => s.parent !== '' && roots.some((root) => root.traceId === s.traceId))).toBe(true);
     for (const s of ours) {
       expect(s.scope).toBe('hadron-server');
-      expect(s.parent).toBe('');
       expect(s.resource['service.name']).toBe('hadron-server');
-      expect(s.statusCode).toBe(2); // ERROR
       expect(Object.keys(s.attributes).every((k) => k.startsWith('hadron.'))).toBe(true);
     }
 

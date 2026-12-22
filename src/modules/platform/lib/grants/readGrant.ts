@@ -20,10 +20,15 @@
  * ({@link memoryReadTargetRefusal}); and the GIVER (`issuer_user_id`) still reads the memory in their own right (R4, Holger,
  * 2026-11-27: "Judged at every read"). A giver whose account is erased (`issuer_user_id` set NULL, or the user soft-deleted)
  * leaves the grant active (cor:acl:140:08). Read only: nothing here admits a write.
+ *
+ * An Agent's own system memory is stricter (hadron-internal#135; QUS A, Holger, 2026-12-21, the third exception to
+ * hrn:node:hadronmemory.com:specs:cor:acl:140:08): the grant opens it only while its giver is a live person who could sign it now
+ * ({@link giverManagesAgent}). The grant row itself is not changed.
  */
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { readsInOwnRight } from '../appMemoryLinks.js';
+import { managesAgentDefinition } from '../auth/appManagement.js';
 import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { isAgentInstalled } from '../appAgent.js';
 import { grantLiveSql } from './live.js';
@@ -150,23 +155,34 @@ async function liveApp(db: DbClient, appId: string): Promise<{ id: string; organ
 }
 
 /**
- * The giver still counts: erased (no row, or soft-deleted) counts (cor:acl:140:08); otherwise `reads` decides. Each giver is
- * looked up once per call.
+ * The giver still counts: erased (no row, or soft-deleted) answers `erased`, which is true (cor:acl:140:08) for everything but an
+ * Agent's own system memory; otherwise `reads` decides. Each giver is looked up once per call.
  */
 async function giverCounts(
   db: DbClient,
   cache: Map<string, { roles: unknown } | null>,
   issuerUserId: string | null,
   reads: (giver: { id: string; roles: unknown }) => Promise<boolean>,
+  erased = true,
 ): Promise<boolean> {
-  if (issuerUserId === null) return true;
+  if (issuerUserId === null) return erased;
   if (!cache.has(issuerUserId)) {
     const user = await db.user.findUnique({ where: { id: issuerUserId }, select: { roles: true, deletedAt: true } });
     cache.set(issuerUserId, user && !user.deletedAt ? { roles: user.roles } : null);
   }
   const giver = cache.get(issuerUserId);
-  if (giver === null || giver === undefined) return true;
+  if (giver === null || giver === undefined) return erased;
   return reads({ id: issuerUserId, roles: giver.roles });
+}
+
+/**
+ * hadron-internal#135 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): could `giver` sign a grant over this Agent's system memory
+ * now? The signing gate's own predicate (`managesGrantMemory`, a system memory), asked with the memory's owner, which IS the Agent's:
+ * {@link memoryReadTargetRefusal} has just found a live Agent of that owner. An erased giver's memberships are gone, so nothing says
+ * what standing they had; that is why the erased case is a refusal for every such grant and not only for some.
+ */
+function giverManagesAgent(db: DbClient, giver: { id: string }, memory: ReadGrantTarget): Promise<boolean> {
+  return managesAgentDefinition({ db, userId: giver.id }, memory);
 }
 
 /**
@@ -175,7 +191,7 @@ async function giverCounts(
  * the caller, {@link grantReadReachFor}).
  */
 export async function appReadGrantReach(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: { run: boolean; runId?: string | null; onlyMemoryIds?: readonly string[] },
 ): Promise<Set<string>> {
@@ -236,9 +252,12 @@ export async function appReadGrantReachDetail(
     for (const memory of memories) {
       if ((await memoryReadTargetRefusal(db, appId, memory)) !== null) continue;
       const prefixes = new Set<string>();
+      const ofAgent = memory.class === 'system';
+      const counts = async (g: { id: string; roles: unknown }) =>
+        (!ofAgent || (await giverManagesAgent(db, g, memory))) && readsInOwnRight(db, g.id, g.roles, memory.id);
       for (const { issuer, branch } of byMemory.get(memory.id) ?? []) {
         if (branch !== null && prefixes.has(branch)) continue;
-        if (!(await giverCounts(db, givers, issuer, (g) => readsInOwnRight(db, g.id, g.roles, memory.id)))) continue;
+        if (!(await giverCounts(db, givers, issuer, counts, !ofAgent))) continue;
         if (branch === null) { out.add(memory.id); break; }
         prefixes.add(branch);
       }

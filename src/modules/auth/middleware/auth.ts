@@ -43,8 +43,12 @@ export interface AuthContext {
    * this binding result for BOTH principal shapes before each dispatch under
    * its request lock. Session-sensitive tools use mcpRequestSessionContext,
    * preserving initialization refusal without changing retained attribution.
+   *
+   * `headerRefused` (#7757) is a SUBSET of `refused`: the request's session HEADER named a session that cannot be
+   * resolved, so a write of the request is refused (a tool call that names a resolvable session in its own argument
+   * answers for itself). `refused` alone can also come from other bindings and does not refuse writes by itself.
    */
-  requestSession?: { sessionId?: string; refused: boolean };
+  requestSession?: { sessionId?: string; refused: boolean; headerRefused?: boolean };
   // Current User-row roles for ordinary user principals. HTTP auth resolves
   // them per request; an existing MCP transport refreshes them before every
   // request because its AuthContext otherwise outlives the credential check.

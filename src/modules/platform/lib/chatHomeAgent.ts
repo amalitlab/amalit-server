@@ -93,11 +93,58 @@ export async function resolveChatHomeAgent(
     if (found?.deletedAt) deletedAgentId = found.id;
     else agent = found;
   } else {
-    const legacy = await db.agent.findMany({
-      where: { deletedAt: null, memoryItems: { some: { memoryId: memory.id, deletedAt: null } } },
-      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    });
-    agent = legacy.find((a) => (a as any).systemMemoryId) ?? null;
+    agent = (await legacyChatHomeAgents(db, [memory.id])).get(memory.id) ?? null;
   }
   return { agent: await chatHomeAgentIfReachable(db, memory, agent, caller), deletedAgentId };
+}
+
+/**
+ * #3464 slice C: the legacy arm of the chat-home choice, batched. For each memory, the first non-deleted Agent that has a
+ * system memory and is linked to it by a LIVE (not soft-deleted) memory item, in the documented order (createdAt, id).
+ * A memory with no such Agent has no entry. {@link resolveChatHomeAgent} asks for one memory; `myChats` asks for many.
+ * Only a memory with neither a recorded Agent nor a pointer reaches this arm.
+ */
+export async function legacyChatHomeAgents(
+  db: PrismaClient | Prisma.TransactionClient,
+  memoryIds: readonly string[],
+): Promise<Map<string, any>> {
+  const chosen = new Map<string, any>();
+  if (memoryIds.length === 0) return chosen;
+  const agents = await db.agent.findMany({
+    where: { deletedAt: null, systemMemoryId: { not: null }, memoryItems: { some: { memoryId: { in: [...memoryIds] }, deletedAt: null } } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    include: { memoryItems: { where: { memoryId: { in: [...memoryIds] }, deletedAt: null }, select: { memoryId: true } } },
+  });
+  for (const { memoryItems, ...agent } of agents) {
+    for (const item of memoryItems) if (!chosen.has(item.memoryId)) chosen.set(item.memoryId, agent);
+  }
+  return chosen;
+}
+
+/**
+ * #3464 slice C (design amendment 3): the chat roots whose chosen Agent is `agentId`, as a `where` over chat-root nodes,
+ * so `myChats` lists exactly the chats {@link resolveChatHomeAgent} would answer with that Agent. The same order as the
+ * turn: the chat's recorded Agent (only while its home memory has an App), else the memory's `sharedMemoryOfAgentId`,
+ * else its `userMemoryOfAgentId`, else the legacy link. The legacy arm cannot be a clause (it is a first-by-order over
+ * links), so the caller resolves it once with {@link legacyChatHomeAgents} and passes the memories whose choice is
+ * `agentId`. Licence and install reach are NOT part of the choice (cor:acl:030:01, history survives a lapse).
+ */
+export function chatChosenByAgentWhere(agentId: string, legacyMemoryIds: readonly string[]): Prisma.NodeWhereInput {
+  const recordedWins: Prisma.NodeWhereInput = {
+    chatRootCounter: { is: { agentId: { not: null } } },
+    memory: { appId: { not: null } },
+  };
+  return {
+    OR: [
+      { chatRootCounter: { is: { agentId } }, memory: { appId: { not: null } } },
+      {
+        NOT: recordedWins,
+        memory: { OR: [{ sharedMemoryOfAgentId: agentId }, { sharedMemoryOfAgentId: null, userMemoryOfAgentId: agentId }] },
+      },
+      {
+        NOT: recordedWins,
+        memory: { sharedMemoryOfAgentId: null, userMemoryOfAgentId: null, id: { in: [...legacyMemoryIds] } },
+      },
+    ],
+  };
 }

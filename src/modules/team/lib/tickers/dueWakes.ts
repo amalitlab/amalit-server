@@ -43,6 +43,7 @@ import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
+import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -446,8 +447,7 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
 }
 
 // #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
-export { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
-import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
+export { lockWakeBudget };
 
 export async function computeDueWakes(args: {
   ctx: Context;

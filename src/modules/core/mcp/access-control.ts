@@ -26,7 +26,7 @@ import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
  *     installs auto-pass.
  */
 
-import type { Memory, MemoryShareRole, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Memory, Prisma, PrismaClient } from '../../../generated/prisma/index.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { isAppSelectableBy } from '../../auth/auth/user-app-resolution.js';
 import { getOrgReadableMemoryIds } from '../lib/auth/orgReadableMemory.js';
@@ -43,7 +43,7 @@ import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
-import { findLiveMemoryShares } from '../lib/memoryShareEnd.js';
+import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEnd.js';
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
@@ -313,7 +313,7 @@ async function loadKnownShares(
   db: DbClient,
   auth: AuthContext,
   rows: ReadonlyArray<{ id: string; class: string; userId: string | null; organizationId: string | null }>,
-  roles?: ReadonlyMap<string, MemoryShareRole>,
+  roles?: WholeLiveShares,
 ): Promise<KnownGranteeShares | undefined> {
   if (!actsAsThemselves(auth)) return undefined;
   const candidates = rows.filter((m) => m.class === 'personal' && m.userId !== auth.userId);
@@ -516,13 +516,13 @@ async function canWriteToMemoryRow(
     // particular, an org CONTRIBUTOR or AppMember may not turn participation
     // into a write on another principal's working/scratch memory.
     if (memory.workerOf.length > 0) {
-      if (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) return true;
+      if (isPlatformAdmin(auth)) return true;
       return (await memoryAccessRules().workingMemoryReach.reach({ db, caller: auth })).includes(memoryId);
     }
     if (memory.userMemoryOfAgentId !== null) {
-      return auth.roles?.includes('ADMIN') === true || auth.roles?.includes('OWNER') === true;
+      return isPlatformAdmin(auth);
     }
-    if (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) return true;
+    if (isPlatformAdmin(auth)) return true;
     if (!auth.userId || !memory.appId) return false;
     return (await memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth })).includes(memory.appId);
   }
@@ -544,7 +544,7 @@ async function canWriteToMemoryRow(
   // hadron-internal#88: no role shortcut reaches another user's chat holding; it falls to the access map, which never holds it.
   // #6715 (QMX A, cor:dmo:050:13): never for an Agent's instructions (a `system` row a live Agent points at), whose
   // writers are decided by the shared predicate above. A `system` row no live Agent points at keeps the shortcut.
-  if (!isForeignUserHolding(memory, auth.userId) && (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) &&
+  if (!isForeignUserHolding(memory, auth.userId) && isPlatformAdmin(auth) &&
     !await isAgentDefinitionRow(db, { id: memoryId, class: memory.class }, opts.definitionIds)) return true;
 
   const access = opts.access ?? await getMemoryAccess(db, auth);
@@ -789,7 +789,7 @@ async function canReadMemoryRow(
   // through the access map below, which carries `definitionManagers.managed` (orgReadableMemory.ts). A `system` row no
   // live Agent points at is nobody's instructions and keeps the shortcut.
   let platformAdminOnDefinition = false;
-  if (auth.roles?.includes('ADMIN') || auth.roles?.includes('OWNER')) {
+  if (isPlatformAdmin(auth)) {
     if (!await isAgentDefinitionRow(db, memory, opts.definitionIds)) return true;
     // #6715 fix forward: an Agent's instructions, which the role does not open. The commonest way a platform admin
     // still reads them is managing the Agent: ask that one question before the whole access map below, which carries
@@ -859,7 +859,7 @@ export async function filterReadableMemoryIds(
     /** #6958: the caller's `personalKeyReach`, when the caller has read it already. */
     personalAppKeyIds?: ReadonlySet<string>;
     /** #6958: the caller's live shares, when the caller has read them already (`findLiveMemoryShares`). */
-    shareRoles?: ReadonlyMap<string, MemoryShareRole>;
+    shareRoles?: WholeLiveShares;
   } = {},
 ): Promise<Set<string>> {
   const ids = [...new Set(memoryIds)];

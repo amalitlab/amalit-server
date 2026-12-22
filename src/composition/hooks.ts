@@ -334,7 +334,7 @@ export function providePlatformNeeds(): void {
   // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
   // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
   platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
-  // `proj`'s two slots (`platform/needs.ts`, "Two slots of `proj`"): its own functions as they are, on the client the caller hands them.
+  // `proj`'s three slots (`platform/needs.ts`, "Three slots of `proj`"): its own functions as they are, on the client the caller hands them.
   platformNeeds.provide('projectZero', 'proj', async () => projProjectZero);
   platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
   // `taskRefs` (`platform/needs.ts`, "`taskRefs`"): `proj`'s `resolveTaskRef` as it is (hadron-server#7497).
