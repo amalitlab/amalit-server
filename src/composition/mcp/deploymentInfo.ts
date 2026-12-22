@@ -694,8 +694,8 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // or licence check, history survives a lapse). A chat no Agent would answer is in no list. Same gate, same caller scope, no `createdBy` filter. SDL: the `myChats` description only,
 // no migration, no MCP change.
 // 0.120.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7894): the published descriptions no longer name a person, a
-// ruling label (R1, ruling A, Ruling DY-5, option A) or a question code (QEG, QPX, QFR, ...); they state the behaviour and keep the spec URN and the
-// issue number. A client that matches on a description's text reads the new wording; no field, argument, type or enum value changes. The Question
+// ruling or decision label (R1, R211, ruling A, ruling 0260, Ruling DY-5, option A, D-2026-09-13-004, V56) or a question code (QEG, QPX, QFR, ...); they
+// state the behaviour and keep the spec URN and the issue number. A client that matches on a description's text reads the new wording; no field, argument, type or enum value changes. The Question
 // feature's own code format (`QA`, `QB`) stays where the feature documents it. No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.120.0';
 
