@@ -328,7 +328,21 @@ describe('agent-task-matching-invariants.sql (#1707)', () => {
     const weightAt = source.indexOf(weightMarker);
     expect(weightAt).toBeGreaterThan(at);
     expect(source.lastIndexOf(weightMarker)).toBe(weightAt);
-    const [head, section, weightSection] = [source.slice(0, at), source.slice(at + 1, weightAt), source.slice(weightAt + 1)];
+    // #6114: the task-weight and worker-limit section follows, and is the newest migration's copy. Its one function is new
+    // (no earlier migration made it), so creating it resets no pinned search_path; it pins its own (#5096).
+    const sliceTwoMarker = '\n-- #6114 (slice 2 of #6106; draft rule';
+    const sliceTwoAt = source.indexOf(sliceTwoMarker);
+    expect(sliceTwoAt).toBeGreaterThan(weightAt);
+    expect(source.lastIndexOf(sliceTwoMarker)).toBe(sliceTwoAt);
+    const [head, section, weightSection, sliceTwoSection] = [
+      source.slice(0, at), source.slice(at + 1, weightAt), source.slice(weightAt + 1, sliceTwoAt), source.slice(sliceTwoAt + 1),
+    ];
+    const sliceTwo = readFileSync(
+      new URL('../../../../../prisma/migrations/20261223140000_task_weight_and_worker_limit/migration.sql', import.meta.url),
+      'utf8',
+    );
+    expect(sliceTwo.endsWith(sliceTwoSection)).toBe(true);
+    expect(sliceTwoSection).toMatch(/FUNCTION agent_task_weight_reset_on_assignee\(\) RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS/);
     const waitingWeight = readFileSync(
       new URL('../../../../../prisma/migrations/20261214190000_agent_waiting_task_weight/migration.sql', import.meta.url),
       'utf8',

@@ -23,14 +23,14 @@ ALTER TABLE workers ADD CONSTRAINT chk_workers_open_task_limit CHECK (open_task_
 -- #6114 (the build's answer to the draft's open point; Petra's ruling as PM, Proposed): a task's own weight is its
 -- assignee's statement, so any change of assignee (a reassignment, a hand-back, a match after one) returns it to the
 -- default. In the database, so every writer of the assignee, the previous image's included, keeps it.
-CREATE OR REPLACE FUNCTION agent_task_weight_reset_on_assignee() RETURNS trigger AS $$
+CREATE OR REPLACE FUNCTION agent_task_weight_reset_on_assignee() RETURNS trigger LANGUAGE plpgsql SET search_path = public, pg_temp AS $$
 BEGIN
   IF NEW.assignee_worker_id IS DISTINCT FROM OLD.assignee_worker_id OR NEW.assignee_user_id IS DISTINCT FROM OLD.assignee_user_id THEN
     NEW.weight_hundredths := 100;
   END IF;
   RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$;
 
 DROP TRIGGER IF EXISTS trg_agent_tasks_weight_reset_on_assignee ON agent_tasks;
 CREATE TRIGGER trg_agent_tasks_weight_reset_on_assignee

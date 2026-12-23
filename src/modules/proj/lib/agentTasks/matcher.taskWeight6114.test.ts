@@ -209,9 +209,10 @@ describe('a change of assignee returns the weight to 1 (the build answer to the 
     expect(await weightOf(t.id)).toBe(100);
   });
   it('a hand-back clears the assignee and the weight with it', async () => {
-    const t = await holds(baloo);
+    const t = await holds(baloo, { status: 'started', startedAt: at('10:40') });
     await asWorker(baloo, () => M.setAgentTaskWeight({}, { taskRef: t.id, weight: 4 }, ctx(mia.id)));
-    await asWorker(baloo, () => M.handBackAgentTask({}, { taskRef: t.id, reason: { code: 'other', text: 'not mine' } }, ctx(mia.id)));
+    expect(await weightOf(t.id)).toBe(400);
+    await asWorker(baloo, () => M.handBackAgentTask({}, { taskRef: t.id, reason: { code: 'OUT_OF_SCOPE', text: 'not mine' } }, ctx(mia.id)));
     expect(await weightOf(t.id)).toBe(100);
   });
   it('any writer of the assignee columns, in the database; a write that keeps the assignee keeps the weight', async () => {
