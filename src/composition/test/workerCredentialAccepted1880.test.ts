@@ -354,22 +354,28 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     await db.orgMember.create({ data: { organizationId: otherOrg, userId: holder, role: 'ADMIN' } });
     const away = await M.createMemory(null, { orgRef: otherOrg, name: `away-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
     const mine = await db.memory.create({ data: { name: 'mine', urn: `wca-mine-${generateId().slice(-6)}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } });
+    // #7999 item 6: PUBLIC knowledge of another organization is in the credential's reach to list (the rule admits it), so the
+    // expected set below counts it; one is seeded so the expectation is not met by an empty case.
+    const open = await db.memory.create({ data: { name: 'open', urn: `wca-open-${generateId().slice(-6)}.test:open`, organizationId: otherOrg, class: 'knowledge', visibility: 'PUBLIC' } });
     const list = async (token: string, headers = {}) => {
       const r = await gql(token, '{ memories { items { id } } }', {}, headers);
       expect(r.json.errors).toBeUndefined();
+      // Sorted here, so the comparisons below do not depend on the order the list happens to come in (#7999 item 6).
       return r.json.data.memories.items.map((m: { id: string }) => m.id).sort();
     };
     const holders = await list(key, { 'x-amalit-session': a.sessionId });
     expect(holders.length).toBeGreaterThan(0);
     // #1880 S4 (QMG A): what the holder lists in the App's organization, without the holder's personal or private ones.
-    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true } });
+    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true, visibility: true } });
     const inReach = rows
-      .filter((m) => m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+      .filter((m) => (m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+        || (m.class === 'knowledge' && m.visibility === 'PUBLIC'))
       .map((m) => m.id).sort();
     expect(inReach.length).toBeGreaterThan(0);
-    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id]));
+    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id, open.id]));
     const credentials = await list(a.raw);
     expect(credentials).toEqual(inReach);
+    expect(credentials).toContain(open.id);
     expect(credentials).not.toContain(away.id);
     expect(credentials).not.toContain(mine.id);
   });
