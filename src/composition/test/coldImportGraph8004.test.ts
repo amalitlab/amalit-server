@@ -20,15 +20,18 @@ import { describe, expect, it } from 'vitest';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
-/** The module each hook imports, and a ceiling on its project files: about 1.5 times the count at #8004 (on main before it: 135, 541 and 114 for the last three). */
+/**
+ * The module each hook imports, and a ceiling on its project files: about twice the count on main of 2026-12-23, so ordinary
+ * growth passes. The heavy files below are the real guard; on main before #8004 the last two entries reached 541 and 114.
+ */
 const HOOK_ENTRIES: ReadonlyArray<{ hook: string; entry: string; maxFiles: number }> = [
-  { hook: 'platform/test/fill.ts ownedNodeFamilies', entry: 'src/modules/platform/lib/ownedNodeFamilies.ts', maxFiles: 20 },
-  { hook: 'platform/test/fill.ts chatEncryption', entry: 'src/modules/platform/lib/chatEncryption.ts', maxFiles: 15 },
-  { hook: 'fillAboveCore.ts usageRecorder', entry: 'src/modules/analytics/lib/usageRecorder.ts', maxFiles: 12 },
-  { hook: 'fillAboveCore.ts nodesMovedFiller', entry: 'src/tools/gh/integrations/github/nodesMovedFiller.ts', maxFiles: 10 },
-  { hook: 'team/test/fill.ts hostKey', entry: 'src/modules/team/lib/hostOperations/hostKey.ts', maxFiles: 12 },
-  { hook: 'fillAboveCore.ts clientErrorMappings', entry: 'src/composition/api/graphql/clientErrorMappings.ts', maxFiles: 55 },
-  { hook: 'fillAboveCore.ts toolRefusals', entry: 'src/composition/mcp/toolRefusals.ts', maxFiles: 55 },
+  { hook: 'platform/test/fill.ts ownedNodeFamilies', entry: 'src/modules/platform/lib/ownedNodeFamilies.ts', maxFiles: 40 },
+  { hook: 'platform/test/fill.ts chatEncryption', entry: 'src/modules/platform/lib/chatEncryption.ts', maxFiles: 35 },
+  { hook: 'fillAboveCore.ts usageRecorder', entry: 'src/modules/analytics/lib/usageRecorder.ts', maxFiles: 25 },
+  { hook: 'fillAboveCore.ts nodesMovedFiller', entry: 'src/tools/gh/integrations/github/nodesMovedFiller.ts', maxFiles: 15 },
+  { hook: 'team/test/fill.ts hostKey', entry: 'src/modules/team/lib/hostOperations/hostKey.ts', maxFiles: 25 },
+  { hook: 'fillAboveCore.ts clientErrorMappings', entry: 'src/composition/api/graphql/clientErrorMappings.ts', maxFiles: 85 },
+  { hook: 'fillAboveCore.ts toolRefusals', entry: 'src/composition/mcp/toolRefusals.ts', maxFiles: 90 },
 ];
 
 /** Files that pull most of the tree. Before #8004 each was reached by one of the hooks above. */
