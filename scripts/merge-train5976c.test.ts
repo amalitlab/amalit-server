@@ -17,6 +17,8 @@ import { execSuiteCommand, readBuildState, runBuiltSuite, verifyBuiltHead } from
 import { HELP } from './merge-train.mjs';
 
 const GUIDE = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
+/** #5976 item 4: these pins test the runner and the guide, not the execution boundary, so each command runs as given. */
+const passThrough = (command: string, args: string[]) => [command, args];
 
 describe('#5976 C safeDiagnostic: one definition for push and test', () => {
   it('is the same function in both places, so neither can drift', () => {
@@ -305,7 +307,7 @@ describe('#5976 C a failed preparation step says why, without a secret', () => {
   };
   const prepare = (failing: number, answer: Record<string, unknown>) => {
     const run = runnerFailingAt(failing, answer);
-    return runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
+    return runBuiltSuite(batch, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
   };
 
   // Kills: a reason that drops the diagnostic (the old `${command} ${args[0]} failed`); one that keeps the stderr's start; one that is unbounded.
@@ -445,7 +447,8 @@ describe('#5976 C the untracked-file integrity guard', () => {
   it('asks git for untracked files, in porcelain form', async () => {
     const run = runner({ code: 0, stdout: '' });
     await verifyBuiltHead(batch, run);
-    expect(run).toHaveBeenCalledWith('git', ['-C', '/disk/train', 'status', '--porcelain', '--untracked-files=normal']);
+    // #5976 item 4 adds --ignore-submodules=all: the check never enters a submodule a batch could have planted.
+    expect(run).toHaveBeenCalledWith('git', ['-C', '/disk/train', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
   });
 });
 
@@ -477,12 +480,12 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(stated).toBeTruthy();
     await withTestDatabase(undefined, async () => {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
       for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe(stated);
     });
     await withTestDatabase('postgresql://synthetic@example.test:5999/other', async () => {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
       for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe('postgresql://synthetic@example.test:5999/other');
     });
     expect(row('Test database')).toContain('TEST_DATABASE_URL');
@@ -493,14 +496,14 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`tsc-slot`')).toContain(stated);
     for (const useTestSlot of [false, true]) {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
       const names = calls(run).map(([command]) => command);
       expect(names).toEqual(['pnpm', 'pnpm', 'tsc-slot', useTestSlot ? 'test-slot' : 'pnpm']);
       expect(calls(run)[2][1].join(' ')).toBe('run -- pnpm tsc --noEmit');
       expect(calls(run)[2][2].env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
     }
     const rerun = okRun();
-    await runBuiltSuite(batch, ['src/a.test.ts'], { run: rerun, ...reportOpts });
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run: rerun, ...reportOpts });
     expect(calls(rerun).map(([command]) => command)).toEqual(['pnpm']);
   });
   // Kills: the 4-fork cap under --test-slot or the 12-fork cap removed; a changed message.
@@ -509,7 +512,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`--test-slot`')).toContain(message);
     for (const [workers, useTestSlot, ok] of [[12, false, true], [13, false, false], [0, false, false], [4, true, true], [5, true, false]] as const) {
       const run = okRun();
-      const result = await runBuiltSuite(batch, null, { run, ...reportOpts, workers, useTestSlot });
+      const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers, useTestSlot });
       expect(result.status === 'ERROR' && result.reason === message, `${workers} ${useTestSlot}`).toBe(!ok);
       expect(run.mock.calls.length > 0, `${workers} ${useTestSlot}`).toBe(ok);
     }
@@ -517,7 +520,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: AMALIT_TEST_MAX_WORKERS, AMALIT_TEST_PARALLEL or AMALIT_TEST_SLOW not set.
   it('sets the fork count, parallel mode and the slow tests for every step', async () => {
     const run = okRun();
-    await runBuiltSuite(batch, null, { run, ...reportOpts, workers: 7 });
+    await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers: 7 });
     for (const [, , options] of calls(run)) {
       expect(options.env.AMALIT_TEST_MAX_WORKERS).toBe('7');
       expect(options.env.AMALIT_TEST_PARALLEL).toBe('1');
@@ -529,7 +532,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: the timeout message changed without the guide.
   it('test-slot exit 75 with no report is "test-slot timed out; no suite ran", as the guide says', async () => {
     const run = vi.fn(async (command: string) => (command === 'test-slot' ? { code: 75 } : { code: 0 }));
-    const result = await runBuiltSuite(batch, null, { run, ...reportOpts, useTestSlot: true, workers: 4 });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot: true, workers: 4 });
     expect(result).toEqual({ status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' });
     expect(row('`--test-slot`')).toContain('test-slot timed out; no suite ran');
   });
@@ -542,16 +545,18 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
 
 describe('#5976 C the recovery text in scripts/merge-train.md names what the code leaves behind', () => {
   const source = readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8');
-  // Kills: the report directory renamed or given a third file without the guide.
-  it('the report directory holds vitest.json and vitest.json.unhandled, and the guide says rmdir alone refuses it', async () => {
+  // Kills: the report directory renamed or given another file without the guide. Since #5976 item 4 it is also the
+  // sandbox's /tmp and holds the run's own pnpm store, so the guide removes it by ownership, not by its contents.
+  it('the report directory holds vitest.json, vitest.json.unhandled and the run\'s pnpm store, and the guide says rmdir alone refuses it', async () => {
+    expect(source).toContain("join(runDir, 'pnpm-store')");
     expect(source).toContain("join(reportDir, 'vitest.json')");
     expect(source).toContain("mkdtempSync(join(tmpdir, 'mtr-'))");
     const run = vi.fn(async () => ({ code: 0 }));
-    await runBuiltSuite({ worktree: '/disk/train' }, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
+    await runBuiltSuite({ worktree: '/disk/train' }, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
     const options = run.mock.calls.at(-1)?.[2] as { report?: string; unhandledReportPath?: string };
     expect(options.unhandledReportPath).toBe(`${options.report}.unhandled`);
-    expect(GUIDE).toMatch(/holds `vitest\.json` and `vitest\.json\.unhandled`, so\s+`rmdir` refuses it/);
-    expect(GUIDE).toMatch(/only if it holds nothing but those two files/);
+    expect(GUIDE).toMatch(/holds `vitest\.json`, `vitest\.json\.unhandled`, the run's own `pnpm-store\/` and whatever the batch\s+left in its `\/tmp`, so `rmdir` refuses it/);
+    expect(GUIDE).toMatch(/a directory that fails any of these is not\s+the train's, so leave it/);
   });
   // Kills: the quiescence rule reverting to "skipped must be 0", which a shared host can never meet, or losing its second part.
   it('states one quiescence rule: what you can see is empty, and the worktree is closed to other users', () => {
@@ -563,8 +568,9 @@ describe('#5976 C the recovery text in scripts/merge-train.md names what the cod
     expect(GUIDE).toMatch(/hidepid/);
     expect(GUIDE).not.toMatch(/skipped: 0|`skipped: 0`|counts as running/);
   });
-  it('removes the two report files with rm -f, since the second may be missing', () => {
-    expect(GUIDE).toContain('rm -f -- <dir>/vitest.json <dir>/vitest.json.unhandled');
+  it('removes the report directory only when it is the train\'s: under your own TMPDIR, named mtr-, yours, from your run', () => {
+    expect(GUIDE).toMatch(/direct child of your own `TMPDIR`, named `mtr-` and six characters, owned by you \(`stat -c %U`\)/);
+    expect(GUIDE).toContain('rm -rf -- <dir>');
   });
   it('gives the birth-time command for both stat flavours and says what to do when it prints 0 or -', () => {
     expect(GUIDE).toContain("stat -c '%U %w' <lock>");

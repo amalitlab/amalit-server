@@ -81,6 +81,7 @@ export default defineConfig({
       HADRON_PORT_FILE: '',
       HADRON_LOG_DETAIL: '',
       HADRON_SLOW_REQUEST_MS: '',
+      HADRON_TRACE_PRISMA_ENGINE: '',
       HADRON_MIGRATIONS_REFUSED: '',
       HADRON_COMMIT_SHA: '',
       HADRON_CHAT_ON_COMPLETE_SKIP_METRICS: '',

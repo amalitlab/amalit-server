@@ -11,6 +11,7 @@ import { clearPortFile, portFilePath, writePortFile } from '../shared/lib/portFi
 import { closeHttpListenerOutcome } from './lib/httpShutdown.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../shared/lib/shutdownSteps.js';
 import { recordCredentialSwitchOn } from '../modules/platform/lib/workerSessionCredential.js';
+import { assertCredentialSwitchSafe } from './credentialSwitchGuard.js';
 import { stopProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { shutdownSpanSink } from '../shared/lib/telemetry/spans.js';
 
@@ -19,6 +20,10 @@ const port = Number(process.env.PORT ?? 4000);
 // #2998 (cor:api:270:01): what GET /ready reads. Only the first startup
 // attempt below is tracked; a later POST /reload never changes readiness.
 const readiness = createReadiness();
+
+// #7701 item 4: with the switch on, the start is refused unless S4's reach rule narrows a credential (throws). Before
+// createServer, which starts the job loops, so a refused start starts nothing (the registers are filled on import).
+assertCredentialSwitchSafe();
 
 const app = await createServer({ readiness });
 

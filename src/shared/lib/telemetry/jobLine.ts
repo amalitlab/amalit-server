@@ -54,14 +54,52 @@ export function jobPassLineFields(scope: WorkScope, now = performance.now()): Re
 }
 
 /**
+ * #7100: record that the current job pass (or its step) failed, for code that catches its own error and goes on, so the
+ * pass is written whatever its `didWork` says. Outside a job it does nothing: a request's outcome is its surface's to set.
+ */
+export function noteJobFailure(err: unknown): void {
+  if (currentWorkScope()?.surface === 'job') setWorkOutcome(errorOutcome(err));
+}
+
+/** The outcome of a pass that did not run its work because another instance holds its lock (#7100 gate amendment). */
+export const LOCK_HELD_OUTCOME = 'lock_held';
+
+/**
+ * #7100 gate amendment (Judy's BLIND F2): what a loop says about one pass's result, for a loop that passes often or
+ * mostly finds nothing to do. Without it every pass writes its line and span.
+ */
+export interface JobPassOptions<T> {
+  /**
+   * Whether the pass did work. A pass that returned without work writes no line and no span, but still counts in the job
+   * metrics, so a stalled loop still shows. A pass that threw, or with a step that failed, is always written.
+   */
+  didWork?: (result: T) => boolean;
+  /** Whether the pass did not run its work because another instance holds its lock: its outcome is `lock_held`, never `ok`. */
+  lockHeld?: (result: T) => boolean;
+}
+
+/**
  * Run one pass of the job `job` (a constant of the job's code) and write its `job.pass` line when it ends, whether it
  * returned or threw, and hand it to telemetry (#7099). The pass's result or error is returned or thrown unchanged.
+ * `options` (#7100) lets a pass without work go unwritten, counted in the metrics only.
  */
-export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): Promise<T> {
+export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>, options: JobPassOptions<T> = {}): Promise<T> {
   const scope = newWorkScope('job');
   scope.name = job;
+  let quiet = false;
   try {
-    return await runInWorkScope(scope, async () => await fn());
+    const result = await runInWorkScope(scope, async () => await fn());
+    try {
+      if (options.lockHeld?.(result) && (scope.outcome ?? 'ok') === 'ok') scope.outcome = LOCK_HELD_OUTCOME;
+      const outcome = scope.outcome ?? 'ok';
+      quiet = options.didWork !== undefined && !options.didWork(result)
+        && (outcome === 'ok' || outcome === LOCK_HELD_OUTCOME)
+        && scope.children.every((step) => (step.outcome ?? 'ok') === 'ok');
+    } catch {
+      // A predicate that throws leaves the pass written: an observation never loses a pass it cannot judge.
+      quiet = false;
+    }
+    return result;
   } catch (err) {
     scope.outcome = errorOutcome(err);
     throw err;
@@ -70,12 +108,13 @@ export async function runJobPass<T>(job: string, fn: () => T | PromiseLike<T>): 
     let fields: Record<string, unknown> | null = null;
     try {
       fields = jobPassLineFields(scope, endedAt);
-      log.info(fields);
+      if (!quiet) log.info(fields);
     } catch {
       // The line observes a pass that has already run; a failing logger loses the line only.
     }
     // #7099: the pass's spans, when telemetry is on (a single null check when it is off; a failing sink is dropped).
-    if (fields !== null) emitJobSpans(scope, fields, endedAt);
+    // A quiet pass reaches the metrics only.
+    if (fields !== null) emitJobSpans(scope, fields, endedAt, quiet);
   }
 }
 
