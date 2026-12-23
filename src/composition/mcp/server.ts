@@ -830,7 +830,7 @@ export function createMcpServerInstance(
       const toolName = args[0] as string;
       const handler = args[cbIndex] as ToolCallback;
       // #1880 (S3): a worker session's credential calls the tools of one closed table and names no other session. Here,
-      // before the actor is settled, so a refused call reads and writes nothing and no tool can be registered around it.
+      // before the actor is settled, so a refused call writes nothing (it reads only the session a named handle resolves to, #8094) and no tool can be registered around it.
       // #8094 (item 9 of #7702): a session named by its handle is judged by the id it resolves to, so the credential's own
       // session is its own by either spelling and any other session's handle still resolves to another id and is refused.
       // Only a credential's call pays the read; the handler still gets the input as sent.

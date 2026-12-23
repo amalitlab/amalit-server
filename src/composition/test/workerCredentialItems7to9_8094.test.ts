@@ -109,3 +109,42 @@ describe('#8094 item 9: a session argument naming its own session by handle is i
     });
   }
 });
+
+describe('#8094 item 9, the other branches (BLIND P2/P3 at c5e336b0)', () => {
+  const open = async (id: string) => (await db.session.findUniqueOrThrow({ where: { id }, select: { endedAt: true } })).endedAt === null;
+
+  for (const mode of ['sessionless', 'sessionful'] as const) {
+    it(`MCP (${mode}): a tool whose own argument is \`id\` (hadron_end_session) judges a handle by the id it resolves to`, async () => {
+      const other = await tool(mode, a.raw, 'hadron_end_session', { id: b.handle });
+      // Both modes answer this one as a tool result: the id is the tool's own argument, not the request's session name.
+      expect(said(other), JSON.stringify(other.json).slice(0, 300)).toContain('[worker_credential_other_session]');
+      expect(await open(b.sessionId)).toBe(true);
+      // Its own handle is its own: not refused as another session (it ends the credential's own session, so this goes last).
+      const own = await tool(mode, a.raw, 'hadron_end_session', { id: a.handle });
+      expect(said(own)).not.toContain('[worker_credential_other_session]');
+      expect(own.status).toBe(200);
+    });
+
+    it(`MCP (${mode}): a handle that names no session is refused as another session, not accepted`, async () => {
+      const node = { urn: 'hrn:node:wci.test:none:x', name: 'x' };
+      const unknown = await tool(mode, a.raw, 'hadron_create_node', { ...node, session: 'no-such-handle-00' });
+      if (mode === 'sessionless') expect(unknown.status).toBeGreaterThanOrEqual(400);
+      else expect(said(unknown)).toContain('[worker_credential_other_session]');
+    });
+  }
+});
+
+describe('#8094 item 7: another user\'s row is judged as before', () => {
+  it('a colleague\'s roles are not rewritten by the credential rule; only the holder\'s own row is', async () => {
+    const orgId = (await db.orgMember.findFirstOrThrow({ where: { userId: holder } })).organizationId;
+    const mate = await db.user.create({ data: { handle: `mate-${generateId().slice(-6)}`, roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: orgId, userId: mate.id, role: 'CONTRIBUTOR' } });
+    // `user(ref:)` is not on a credential's surface, so the field resolver is asked directly, as the credential's request holds it.
+    const roles = (resolvers as any).User.roles;
+    const ctx = () => ({ db, userId: holder, roles: [], workerCredential: { id: 'c', sessionId: a.sessionId, workerId: 'w' } }) as unknown as Context;
+    expect(await roles({ id: mate.id, roles: ['READER'] }, {}, ctx())).toEqual(['READER']);
+    expect(await roles({ id: holder, roles: ['READER', 'ADMIN'] }, {}, ctx())).toEqual([]);
+    // The person's own request is untouched.
+    expect(await roles({ id: holder, roles: ['READER', 'ADMIN'] }, {}, { db, userId: holder, roles: ['READER', 'ADMIN'] } as unknown as Context)).toEqual(['READER', 'ADMIN']);
+  });
+});
