@@ -14,7 +14,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { formatGraphQLError } from '../api/graphql/formatError.js';
 import { coreNeeds, type NodeUse } from '../needs.js';
 import { assertRateReadiness } from '../../auth/lib/rateLimit/index.js';
-import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS } from '../../../shared/test/rateWindow.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../shared/test/rateWindow.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const QUERY = `query($m: ID!, $p: [String!]!, $r: String) {
@@ -442,7 +442,8 @@ describe('#7005 what a successful call leaves behind', () => {
 
   // #8172: the limiter counts in fixed 60 s windows on the database clock, so two calls that straddle a window boundary
   // land in two buckets and the second is admitted. The 'controlled boundary' case puts the clock 1.5 s before a boundary
-  // (atRateBoundary, #6605) and holds the second call until past it.
+  // (atRateBoundary, #6605) and holds the second call until past it; withinOneRateWindow (#3074) starts the sequence with
+  // enough of a window left that both calls share it.
   it.each([['ordinary', false], ['controlled boundary', true]] as const)('is admitted against the FAN_OUT_READS rate limit, and refused once the limit is spent (%s)', async (_label, forceBoundary) => {
     await assertRateReadiness(db);
     await db.rateLimitPolicy.update({
@@ -451,6 +452,7 @@ describe('#7005 what a successful call leaves behind', () => {
     });
     const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
     const base = clock?.db ?? db;
+    await withinOneRateWindow(base, 'FAN_OUT_READS');
     const admitted = watchedDb(base);
     const first = await gql({ p: ['lib/a.dart'] }, readerId, admitted.client);
     expect(first.errors).toBeUndefined();
