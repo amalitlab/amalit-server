@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { platformNeeds } from '../../modules/platform/needs.js';
 import { projNeeds } from '../../modules/proj/needs.js';
-import { clearRegisters, filledSlots, providersOf } from '../../shared/test/fillerPins.js';
+import { clearRegisters, filledSlots, providersOf, type FillerRegister } from '../../shared/test/fillerPins.js';
 import { fillTeamForTests } from '../../modules/team/test/fill.js';
 
 // Relative to this file, not to the directory vitest was started in (#8046 F4).
@@ -27,12 +27,16 @@ const TEAM_SLOTS = {
     'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads',
   ],
 } as const;
-const REGISTERS = [coreNeeds, platformNeeds, projNeeds] as const;
+// Keyed like TEAM_SLOTS, so a register is looked up by its name and adding a key to one without the other does not compile.
+const BY_NAME: Record<keyof typeof TEAM_SLOTS, FillerRegister> = { core: coreNeeds, platform: platformNeeds, proj: projNeeds };
+const REGISTERS: readonly FillerRegister[] = Object.values(BY_NAME);
 
 let restore: (() => void) | null = null;
 afterEach(() => {
-  restore?.();
+  // Cleared before it runs, so a restore that throws is not run a second time by the next test's afterEach.
+  const run = restore;
   restore = null;
+  run?.();
 });
 
 describe('team registers its own test fillers (#6897)', () => {
@@ -66,7 +70,7 @@ describe('team registers its own test fillers (#6897)', () => {
 
   it('in the test setup, every one of the 25 slots has team as its provider', () => {
     for (const [register, slots] of Object.entries(TEAM_SLOTS)) {
-      const providers = providersOf(REGISTERS.find((r) => r.module === register)!);
+      const providers = providersOf(BY_NAME[register as keyof typeof TEAM_SLOTS]);
       for (const slot of slots) expect(providers[slot], `${register}.${slot}`).toContain('team');
     }
   });
