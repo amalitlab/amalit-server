@@ -104,6 +104,8 @@ describe('#7894 published GraphQL descriptions', () => {
     ['a decision label', 'Scope (D-2026-09-13-004).'],
     ['a decision label', 'Cited as V56.'],
     ['a decision label', 'A typed launcher profile (decision G1).'],
+    ['a decision label', 'Decision G1 settles it.'],
+    ['a decision label', 'Settled by decisions G1 and G2.'],
     ['a question code', 'Answered (QEG).'],
     ['a question code', 'Answered QPX.'],
     ['a question code', 'Answered Q1.'],
@@ -129,7 +131,7 @@ describe('#7894 published GraphQL descriptions', () => {
   });
 
   it('pin: wording that is not a label passes', () => {
-    for (const ok of ['A ruling a client may rely on.', 'Rely on a ruling only while it is DECIDED.', 'Scan the QR code.', 'See #3765 and cor:acl:140:05 and spec 049.']) {
+    for (const ok of ['A ruling a client may rely on.', 'Rely on a ruling only while it is DECIDED.', 'Scan the QR code.', 'Retry follows the decision to retry.', 'Pick decision A or B.', 'A Decision to retry.', 'See #3765 and cor:acl:140:05 and spec 049.']) {
       expect(offendingDescriptions(sdlWith(ok)), ok).toEqual([]);
     }
   });
