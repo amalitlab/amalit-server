@@ -206,6 +206,9 @@ function resolveBaseUrlOverride(): string | null {
  *   1. `BASE_URL` env var (production-recommended).
  *   2. `${req.protocol}://${req.get('host')}` (dev fallback).
  *
+ * Throws, naming `BASE_URL`, when the env var is malformed, at the first call as at the mount (#8249): a caller never
+ * gets a header-derived origin in place of a value the server refuses to start with.
+ *
  * Returns `null` only when the env var is unset AND the request lacks
  * a Host header (RFC 7230 §5.4 says that can't happen on a well-formed
  * HTTP/1.1 request; the caller emits a 400 in that case).
