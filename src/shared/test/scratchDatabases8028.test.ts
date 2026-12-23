@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { scratchDbName, baseDbName } from './dbWorkers.js';
-import { ROLE_SKIPS } from './roleCapabilities.js';
+import { ROLE_SKIPS, suiteRoleCapabilities } from './roleCapabilities.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -59,6 +59,14 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   const callers = [...sources('src'), ...sources('scripts')]
     .filter((f) => !['src/shared/test/roleCapabilities.ts', 'src/shared/test/scratchDatabases8028.test.ts'].includes(f))
     .filter((f) => readFileSync(join(ROOT, f), 'utf8').includes('suiteRoleCapabilities('));
+
+  // Gate condition 3: in hosted CI none of the listed skips fires, because its role may do everything they need. A CI
+  // whose role loses superuser or CREATEROLE turns this red instead of skipping those tests quietly.
+  it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
+    const caps = await suiteRoleCapabilities();
+    if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
+    expect(ROLE_SKIPS).toHaveLength(10);
+  });
 
   it('the files that ask are exactly the listed ones', () => {
     expect(callers.sort()).toEqual(ROLE_SKIPS.map((s) => s.file).sort());
