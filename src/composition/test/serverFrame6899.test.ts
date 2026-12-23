@@ -18,7 +18,6 @@ import type { AddressInfo } from 'node:net';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
 import { GraphQLError } from 'graphql';
 import type { ApolloServerPlugin } from '@apollo/server';
 import type { Context } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
@@ -28,6 +27,8 @@ import { mountRequestFrame } from '../frame/requestFrame.js';
 import { mountGraphqlEndpoint, type SessionStep } from '../frame/graphqlEndpoint.js';
 import { mountFaultTail } from '../frame/faultTail.js';
 import { createServerOnCleanDb } from './startServerFixture.js';
+import { reach } from './importWalk.js';
+import { layersOf, MOUNT_SWITCHES } from './serverLayers.js';
 import { redirectLogOutput } from '../../shared/lib/log/index.js';
 
 vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
@@ -35,49 +36,6 @@ vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () =
 const COMPOSITION = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const REPO = resolve(COMPOSITION, '../..');
 const FRAME = join(COMPOSITION, 'frame');
-
-/** The files a file loads when it runs: static imports and re-exports that are not type-only, and `import('…')`. */
-function runtimeImports(file: string): string[] {
-  const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true);
-  const out: string[] = [];
-  const add = (spec: string) => {
-    if (!spec.startsWith('.')) return;
-    const base = resolve(dirname(file), spec).replace(/\.js$/, '');
-    const hit = [`${base}.ts`, `${base}/index.ts`].find((candidate) => existsSync(candidate));
-    if (hit) out.push(hit);
-  };
-  const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const clause = node.importClause;
-      const named = clause?.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements : undefined;
-      const typeOnly = !!clause && (clause.isTypeOnly || (!clause.name && !!named && named.length > 0 && named.every((e) => e.isTypeOnly)));
-      if (!typeOnly) add(node.moduleSpecifier.text);
-    } else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-      if (!node.isTypeOnly) add(node.moduleSpecifier.text);
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const [arg] = node.arguments;
-      if (arg && ts.isStringLiteral(arg)) add(arg.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return out;
-}
-
-/** Every file reached from `roots`, with the path that first reached it. */
-function reach(roots: string[]): Map<string, string[]> {
-  const paths = new Map<string, string[]>(roots.map((root) => [root, [root]]));
-  const queue = [...roots];
-  while (queue.length > 0) {
-    const file = queue.shift()!;
-    for (const next of runtimeImports(file)) {
-      if (paths.has(next)) continue;
-      paths.set(next, [...paths.get(file)!, next]);
-      queue.push(next);
-    }
-  }
-  return paths;
-}
 
 /** A file a part of the frame may load: `shared`, `auth`, `core`, the generated client, or the composition's own helpers. */
 function allowedForFrame(file: string): boolean {
@@ -122,29 +80,47 @@ describe('#6899 PR 2: server.ts is built from the frame', () => {
     // The frame calls `plugins` once per endpoint (pinned below); here the full server's function builds the list in
     // its own body, as main built it per endpoint: complexityAdmissionPlugin(admission) and memoryPressurePlugin().
     // The list is main 2bddb8e47b's, word for word and in the same order (LOCAL P3 F2 on #7992: the order was unpinned).
-    expect(server).toContain('plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],');
+    // #6899 PR 4: the admission plugin is handed the full server's cost tables (`fullAdmissionTables.ts`), which it read from
+    // `modules.ts` itself before; the list and its order are unchanged.
+    expect(server).toContain('plugins: () => [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission, FULL_ADMISSION_TABLES), memoryPressurePlugin(), requestTelemetryPlugin],');
   });
 });
-
-type Layer = { name: string; regexp?: RegExp; route?: { path: string; methods: Record<string, boolean>; stack: unknown[] }; handle: { stack?: Layer[] } };
-
-function layersOf(app: Express): string[] {
-  const flat = (stack: Layer[]): string[] => stack.flatMap((l) => {
-    if (l.route) return [`${Object.keys(l.route.methods).join(',').toUpperCase()} ${l.route.path} x${l.route.stack.length}`];
-    return l.handle.stack ? flat(l.handle.stack) : [`use ${l.name} ${String(l.regexp)}`];
-  });
-  return flat((app as unknown as { _router: { stack: Layer[] } })._router.stack);
-}
 
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe('#6899 PR 2: the full server keeps its routes and middleware', () => {
+  const golden = () => readFileSync(join(COMPOSITION, 'test/serverFrame6899.layers.txt'), 'utf8').trimEnd().split('\n');
+  const stubMountSwitches = () => { for (const [name, value] of Object.entries(MOUNT_SWITCHES)) vi.stubEnv(name, value); };
+
   it('in the order main 2bddb8e47b had them, with every sign-in switch on', async () => {
-    vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
-    vi.stubEnv('PASSKEY_REGISTRATION_ENABLED', 'true');
-    const expected = readFileSync(join(COMPOSITION, 'test/serverFrame6899.layers.txt'), 'utf8').trimEnd().split('\n');
-    expect(layersOf(await createServerOnCleanDb())).toEqual(expected);
+    stubMountSwitches();
+    expect(layersOf(await createServerOnCleanDb())).toEqual(golden());
   }, 60_000);
+
+  // #6899 PR 4 (deferred from #7992, comment 7962875911): the list does not depend on the environment it is built in. Every
+  // other switch the variables table documents (`docs/engineering/environment-variables.md`), all on and then all off, leaves
+  // it as it is, so `MOUNT_SWITCHES` names every variable that decides what is mounted.
+  it('is the same with every other documented switch on, and with every one off', async () => {
+    const table = readFileSync(join(REPO, 'docs/engineering/environment-variables.md'), 'utf8');
+    const switches = [...new Set(table.match(/`(?:DISABLE_[A-Z0-9_]+|[A-Z0-9_]+_ENABLED)`/g) ?? [])].map((s) => s.slice(1, -1))
+      .filter((name) => !(name in MOUNT_SWITCHES));
+    expect(switches.length).toBeGreaterThan(20);
+    for (const value of ['true', '']) {
+      vi.unstubAllEnvs();
+      stubMountSwitches();
+      for (const name of switches) vi.stubEnv(name, value);
+      expect(layersOf(await createServerOnCleanDb()), `every other switch '${value}'`).toEqual(golden());
+    }
+  }, 120_000);
+
+  // ... and not on Node's list of HTTP methods: `app.all` registers a handler for each method the running Node knows.
+  it('writes a route that answers every method as ALL, with its handler once, whatever Node\'s method list', () => {
+    const app = express();
+    const handler = () => {};
+    app.all('/every', handler);
+    app.get('/one', handler);
+    expect(layersOf(app).slice(-2)).toEqual(['ALL /every x1', 'GET /one x1']);
+  });
 });
 
 /** A bare server made of the frame alone, over one query, with the session step and plugins given. */
