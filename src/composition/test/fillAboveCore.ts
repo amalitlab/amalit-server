@@ -13,17 +13,17 @@ import { beforeAll } from 'vitest';
 import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 import { coreNeeds, type CoreNeeds } from '../../modules/core/needs.js';
 import type { SlotFunction } from '../../shared/lib/needs.js';
-import { testCleanupNeeds } from '../../shared/test/cleanupSteps.js';
 import { platformNeeds, type UsageActivityRead } from '../../modules/platform/needs.js';
 import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
-import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
 import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
 import { fillProjForTests } from '../../modules/proj/test/fill.js';
 import { fillTeamForTests } from '../../modules/team/test/fill.js';
 import { fillBillingForTests } from '../../modules/billing/test/fill.js';
 import { fillChatbotForTests } from '../../modules/chatbot/test/fill.js';
+import { fillAnalyticsForTests } from '../../modules/analytics/test/fill.js';
+import { fillGhForTests } from '../../tools/gh/test/fill.js';
 
 // `platform`'s own fillers first, as they were registered first in this file: the order of a register's providers
 // is the order they are filled in (`core`'s `urnKinds` lists `platform`, then `proj`). Platform's are in `platform/test/fill.ts`.
@@ -37,63 +37,16 @@ fillBillingForTests();
 // `chatbot`'s own filler next, in `chatbot/test/fill.ts`: it provides `core`'s `containerParents`.
 fillChatbotForTests();
 
-// What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
-// Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
-// a static import in that file would have bound, and a test's `vi.mock` of either module still applies.
-testCleanupNeeds.provide('writesToFinish', 'analytics', async () => (await import('../../modules/analytics/lib/usageRecorder.js')).drainNodeUsage);
-
-// `core`'s effect slot `nodesUsed`, under the composition's name. `core`'s doors call it synchronously and it returns at
-// once, so it cannot load its module on the call (a filler that loaded first would start the use record later than a
-// server does); and it must not be imported here either, because a test mocks `analytics/lib/usageRecorder.js` and a
-// module this file imports is evaluated before a test's mocks apply. So, like the families above, the recorder is
-// loaded before the first test of each file, when the file's mocks are in place, and it is the instance the test file's
-// own imports bound (the one whose writes `cleanDb` waits for).
-let recordNodeUsage: SlotFunction<CoreNeeds['nodesUsed']> | null = null;
-
-beforeAll(async () => {
-  recordNodeUsage = (await import('../../modules/analytics/lib/usageRecorder.js')).recordNodeUsage;
-}, COLD_IMPORT_HOOK_TIMEOUT_MS);
-
-coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
-  if (recordNodeUsage === null) {
-    throw new Error(
-      "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/fillAboveCore.ts " +
-        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
-    );
-  }
-  recordNodeUsage(db, use, nodes, user);
-});
-
-// `core`'s effect slot `nodesMoved`, under the composition's name, for the same reasons: `moveNode` calls it
-// synchronously right after its commit (a test asserts the mirror was asked as soon as the move answers), and many
-// tests mock `tools/gh/integrations/github/mirrorNodeMove.js`, which the filler's file imports. So the filler is loaded
-// before the first test of each file, when that file's mocks are in place.
-let mirrorMovedNodes: SlotFunction<CoreNeeds['nodesMoved']> | null = null;
-
-beforeAll(async () => {
-  mirrorMovedNodes = (await import('../../tools/gh/integrations/github/nodesMovedFiller.js')).mirrorMovedNodes;
-}, COLD_IMPORT_HOOK_TIMEOUT_MS);
-
-coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
-  if (mirrorMovedNodes === null) {
-    throw new Error(
-      "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/fillAboveCore.ts " +
-        'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
-    );
-  }
-  return mirrorMovedNodes(db, move);
-});
+// `analytics`' own fillers next, in `analytics/test/fill.ts`: it provides the cleanup step `writesToFinish` and `core`'s `nodesUsed`.
+fillAnalyticsForTests();
+// `tools/gh`'s own fillers next, in `tools/gh/test/fill.ts`: it provides `core`'s `nodesMoved` and `memoryGitFields`.
+fillGhForTests();
 
 // `core`'s required slot `appRowActs`, the composition's record under its name (`../appRowActs.ts`). Both of its parts,
 // `platform`'s and `proj`'s, import only types at load and load their bodies when a member is asked, so importing the
 // record here loads none of their modules, and a test's `vi.mock` of `proj/lib/agentTasks/events.js` (three test files
 // mock it) still applies when the record's member is asked.
 coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
-
-// `core`'s required slot `memoryGitFields`, `tools/gh`'s check under the composition's name. It is synchronous, so it
-// cannot load its module on the call; the file and the two it imports (`gitSource.ts`, `gitRef.ts`) import nothing
-// else at run time, and no test mocks any of the three.
-coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
 
 // `core`'s answer slots `clientErrorMappings` and `toolRefusal` (#6871), under the composition's names. Both are read on every
 // error and answer at once, so neither can load its module on the call; and their files name the error classes of every
