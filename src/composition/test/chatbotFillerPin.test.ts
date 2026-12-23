@@ -16,8 +16,10 @@ import { chatbotContainerParents } from '../../modules/chatbot/lib/containerPare
 const readSource = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
 let restore: (() => void) | null = null;
 afterEach(() => {
-  restore?.();
+  // Cleared before it runs, so a restore that throws is not run a second time by the next test's afterEach.
+  const run = restore;
   restore = null;
+  run?.();
 });
 
 describe('chatbot registers its own test fillers (#6897)', () => {
