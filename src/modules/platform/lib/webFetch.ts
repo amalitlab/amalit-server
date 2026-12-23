@@ -32,6 +32,7 @@ import { Agent } from 'undici';
 import { GraphQLError } from 'graphql';
 import { MAX_HTML_CHARS } from '../../core/lib/pdfClient.js';
 import { getPortalBaseUrl } from '../../../shared/lib/portalUrl.js';
+import { SERVICE_NAME } from '../../../shared/lib/serviceName.js';
 
 const MAX_URL_CHARS = 2_000;
 const MAX_REDIRECTS = 3;
@@ -315,7 +316,7 @@ async function readCapped(res: Response): Promise<string> {
 /** Names this server to the site it reads, with the portal as the contact link where one is configured (#7110). */
 function importUserAgent(): string {
   const portal = getPortalBaseUrl();
-  return `hadron-server-import/1.0${portal ? ` (+${portal})` : ''}`;
+  return `${SERVICE_NAME}-import/1.0${portal ? ` (+${portal})` : ''}`;
 }
 
 /**
