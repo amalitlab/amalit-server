@@ -10,7 +10,7 @@
  */
 import type { StoppedAndHeld } from '../../proj/needs.js';
 
-export async function loadTeamStoppedAndHeld(): Promise<StoppedAndHeld> {
+export async function loadStoppedAndHeld(): Promise<StoppedAndHeld> {
   const state = await import('../lib/stopSignals/state.js');
   const hosts = await import('../lib/agentTasks/hosts.js');
   const hostDelivery = await import('../lib/agentTasks/hostDelivery.js');

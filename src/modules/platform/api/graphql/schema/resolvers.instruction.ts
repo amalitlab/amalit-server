@@ -2,6 +2,7 @@ import type { Context, ContextBase } from '../../../../core/api/graphql/schema/r
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { appendCredentialInstructionEvent, type CredentialAct } from '../../../lib/agentTasks/events.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -73,11 +74,27 @@ export async function admitAppManagement(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // The authority/membership lock set belongs to this ownership scope; a transfer must be retried with new anchors.
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) throw refuse();
+  if (!(await credentialReachesManagedApp(ctx, app))) throw refuse();
   const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app, 'manage'), readActInstruction, refuse);
   // The lock set came from the first admission. Never adopt a different principal after those locks were taken.
   if (expected && (expected.kind !== admission.kind || expected.userId !== admission.userId
     || (expected.kind === 'instructed-worker' && admission.kind === 'instructed-worker' && (expected.workerId !== admission.workerId || expected.agentId !== admission.agentId)))) throw refuse();
   return admission;
+}
+
+/**
+ * #7970 (QWK A, cor:dmo:050:12): a worker session's credential manages only Apps of the organization (or person) that
+ * owns its own App, even when its holder manages another one; the holder does that as themselves. The bound is
+ * `isAppParticipant`'s (`sessionCredentialReachesApp`, #1880 S4), asked of the credential's own row. A caller without a
+ * credential is not judged here. Inside `admitAppManagement` a refusal is the door's own `refuse()`; a door whose unknown
+ * App answers otherwise asks this first, after its ref resolves, and answers as for an unknown App (`admitMemberAct`,
+ * `leaveApp`, `appKeyInventoryScope`).
+ */
+export async function credentialReachesManagedApp(
+  ctx: ContextBase,
+  app: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  return !ctx.workerCredential || sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app);
 }
 
 /** Lock actor and subject in canonical assignment/row order; a hold release cannot pass the final check. */

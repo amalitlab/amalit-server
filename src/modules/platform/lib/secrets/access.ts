@@ -4,6 +4,7 @@ import type { Context, ContextBase } from '../../../core/api/graphql/schema/reso
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { managesApp, managesAppBatch } from '../auth/appManagement.js';
+import { sessionCredentialAppsReached } from '../auth/sessionCredentialReach.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 type AppSecretRow = { id: string; organizationId: string | null; ownerUserId: string | null };
 
@@ -45,12 +46,20 @@ export async function requireAppMember(ctx: ContextBase, appId: string): Promise
   return app;
 }
 
-/** Whoever manages the live App, as a person acting as themselves (cor:dmo:050:12). */
+/**
+ * Whoever manages the live App, as a person acting as themselves (cor:dmo:050:12). A worker session's credential manages
+ * only Apps of its own App's owner, whatever its holder manages (#7970, QWK A): another owner's App is as no App.
+ */
 export async function appManager(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
-  if (!app) return null;
+  if (!app || (await credentialBound(ctx, [app])).length === 0) return null;
   return (await managesApp(ctx, app, 'secret')) ? app : null;
+}
+
+/** #7970: the Apps of `apps` the caller's worker session credential reaches; all of them for a caller without one. */
+async function credentialBound<A extends AppSecretRow>(ctx: ContextBase, apps: A[]): Promise<A[]> {
+  return ctx.workerCredential ? sessionCredentialAppsReached(ctx.db, ctx.workerCredential.id, apps) : apps;
 }
 
 /**
@@ -59,7 +68,7 @@ export async function appManager(ctx: ContextBase, appId: string): Promise<AppSe
  */
 export async function managedApps(ctx: ContextBase, appIds: string[]): Promise<AppSecretRow[]> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
-  const apps = await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
+  const apps = await credentialBound(ctx, await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } }));
   const manages = await managesAppBatch(ctx, apps, 'secret');
   return apps.filter((app) => manages.get(app.id) === true);
 }

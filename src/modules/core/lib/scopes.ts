@@ -526,10 +526,18 @@ export async function resolveSearchScope(
   return globalView(ctx, args.activeOrg ?? null, 'active-org');
 }
 
-/** A scope's owner's URN, a removed owner's included; null when there is none (or its kind is not registered). */
+/**
+ * A scope's owner's URN, a removed owner's included; null when the owner row is gone. An owner column no registered kind
+ * claims throws {@link OwnerKindMissingError}, as {@link ownerTypeOf} does: the gates never hand on such a row, so reaching
+ * it is a wiring fault, never an answer (#7755; it answered null before).
+ */
 export async function scopeOwnerUrn(db: DbClient, scope: ScopeOwnerColumns): Promise<string | null> {
   const column = ownerColumnOf(scope);
-  if (column) return (await ownerKindByColumn(column)?.urnOf({ db, id: scope[column]!, includeRemoved: true })) ?? null;
+  if (column) {
+    const kind = ownerKindByColumn(column);
+    if (!kind) throw new OwnerKindMissingError(column);
+    return (await kind.urnOf({ db, id: scope[column]!, includeRemoved: true })) ?? null;
+  }
   if (scope.organizationId) return (await db.organization.findUnique({ where: { id: scope.organizationId }, select: { urn: true } }))?.urn ?? null;
   return null;
 }
