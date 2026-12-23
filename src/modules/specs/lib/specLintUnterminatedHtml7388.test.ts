@@ -78,7 +78,8 @@ describe('#7388 a body that ends inside an unterminated construct is reported', 
   it('a corpus of 600 bodies: whenever the document rewrites one, the lint reports it', () => {
     const pieces = ['Text.', '<pre x=', '<!-- c', '-->', '```js', '```', '~~~', '<div title="a', '"', '</pre>', '<pre x="1">a</pre>', '- a', '  ```', '</x>', '<b>', '<![CDATA[', '`a <i x=`'];
     let seed = 7780;
-    const next = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    // mulberry32: every bit is mixed, so every piece and every size is drawn about as often as any other
+    const next = (n: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); };
     let rewritten = 0;
     for (let k = 0; k < 600; k += 1) {
       const lines: string[] = [];

@@ -338,7 +338,7 @@ export function storedLineOf(text: string, index: number | undefined): number | 
  * lint: the very pass the document runs, over the text {@link bodyBeforeEndPass} builds. True also when the pass finds a fence open and has no
  * closing lines for it (the document then shows the body as authored and the anchor is lost). `opensAt` is the line, as the document would show
  * it, of the first construct the pass escapes; null when it only adds closing lines. `storedLine` is that line's 1-based number in the stored
- * body the pass judged (above its closing rule, NULs dropped), or null when the line cannot be mapped back (#7780: never a guess). Links are read
+ * body the pass judged (above its closing rule, each NUL read as U+FFFD, as the document reads it), or null when the line cannot be mapped back (#7780: never a guess). Links are read
  * as plain text: who can read a target is the caller's business, and the lint is about the stored text.
  */
 export function judgeBodyEnd(stored: string): { unterminated: boolean; opensAt: { line: string; column: number; storedLine: number | null } | null } {

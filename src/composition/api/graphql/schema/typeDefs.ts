@@ -1605,7 +1605,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct; null when there is none. For the unterminated construct it is the line of the stored text the assembled document's end pass found it on, mapped back from the document's own line (a dropped title, divider or blank run above it does not shift it), counted as the other findings count (a CRLF and a bare CR each end a line); an open code fence has none, and neither does a construct whose stored line cannot be mapped back."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct; null when there is none. For the unterminated construct it is the line in the stored text, not in the assembled document, counted as the other findings count (a CRLF and a bare CR each end a line); an open code fence has none, and neither does a construct whose stored line cannot be mapped back."
     line: Int
   }
 

@@ -76,7 +76,8 @@ describe('#7780 cleanBodyLines writes what cleanBody wrote', () => {
   it('a seeded corpus of 3000 bodies', () => {
     const pieces = ['', '', '', 'text', '# T', '## H', '#### Deep', '###### Six', '```', '~~~', '````', '  ', '\t', '<div class="spec-core"></div>', 'a\rb', '- item', '```js', '> q'];
     let seed = 7780;
-    const next = (n: number): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+    // mulberry32: every bit is mixed, so every piece and every size is drawn about as often as any other
+    const next = (n: number): number => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n); };
     for (let k = 0; k < 3000; k += 1) {
       const text = Array.from({ length: next(14) }, () => pieces[next(pieces.length)]!).join(next(5) === 0 ? '\r\n' : '\n');
       for (const shift of [true, false]) expect(cleanBodyLines(text, shift).text, JSON.stringify([text, shift])).toBe(oldCleanBody(text, shift));
@@ -90,7 +91,7 @@ describe('#7780 cleanBodyLines writes what cleanBody wrote', () => {
     const lines = out.split('\n');
     expect(origins).toHaveLength(lines.length);
     lines.forEach((line, i) => { expect(src[origins[i]!], `line ${i}`).toBe(line); });
-    expect(origins).toEqual([...origins].sort((a, b) => a - b));
-    expect(new Set(origins).size).toBe(origins.length);
+    // the title (0), the blank run (1, 2) and the divider (4) are gone, the second blank run inside the fence stays whole
+    expect(origins).toEqual([3, 5, 7, 8, 9, 10, 11]);
   });
 });
