@@ -157,6 +157,13 @@ Only the exact value `true` counts; every other value leaves the default. It swi
 stays off, so no schedule fires and cadence is out of scope. The stack still holds no LLM key or real mail provider, so an LLM
 node fails for want of an AI config instead of spending. The flag applies from first boot, like the passkey switches.
 
+### Worker session credentials (#8094)
+
+A stack accepts a worker session's credential (`hdr_wsc_…`, #1880) only when started FRESH with
+`E2E_WORKER_SESSION_CREDENTIAL_ENABLED=true ./scripts/e2e/stack.sh up <worker> <api-port> <portal-port>`. It reaches the app as
+`WORKER_SESSION_CREDENTIAL_ENABLED`; only the exact value `true` counts and unset or empty leaves it off. The first start records the
+switch-on before any worker binds, so no local edit of `compose.yaml` is needed.
+
 The script-node fixture flows (the `<org>:flows` memory and the App's one write grant, #4624) are seeded only on that stack: the seed,
 its `--check` and `stack.sh check` all read the container's `DISABLE_RUN_WORKER` (`false` only for `E2E_RUN_WORKER=true`), so the default stack
 holds no flows memory and verifies green, and a worker stack holds it and verifies green too (#4753).

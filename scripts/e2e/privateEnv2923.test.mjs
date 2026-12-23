@@ -203,6 +203,13 @@ test('compose.yaml: the worker default is the relayed switch, and the scheduler 
   assert.match(compose, /^\s+DISABLE_SCHEDULER: 'true'$/m);
 });
 
+// #8094 (item 8 of #7702): the worker session credential switch is passed through, empty (off) by default, and relayed into the incus container.
+test('compose.yaml: WORKER_SESSION_CREDENTIAL_ENABLED is mapped from E2E_WORKER_SESSION_CREDENTIAL_ENABLED, empty by default', () => {
+  const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
+  assert.match(compose, /^\s+WORKER_SESSION_CREDENTIAL_ENABLED: \$\{E2E_WORKER_SESSION_CREDENTIAL_ENABLED:-\}$/m);
+  assert.match(readFileSync(new URL('./stack.sh', import.meta.url), 'utf8'), /^\s+E2E_WORKER_SESSION_CREDENTIAL_ENABLED; do$/m);
+});
+
 test('compose.yaml: OWNER_DEFAULT_LIMITS is mapped from E2E_OWNER_DEFAULT_LIMITS, empty by default (#5134)', () => {
   const compose = readFileSync(new URL('./compose.yaml', import.meta.url), 'utf8');
   assert.match(compose, /^\s+OWNER_DEFAULT_LIMITS: \$\{E2E_OWNER_DEFAULT_LIMITS:-\}$/m);
