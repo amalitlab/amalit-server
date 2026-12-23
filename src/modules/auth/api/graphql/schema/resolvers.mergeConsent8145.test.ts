@@ -4,11 +4,14 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { orgMutations } from './resolvers.mutation.org.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
+import { assertRateReadiness } from '../../../lib/rateLimit/index.js';
 import {
   approveUserMergeConsent, beginUserMergeConsent, MERGE_CONSENT_LIVE_CAP,
 } from '../../../lib/userMergeConsent.js';
 import { mergeUsers } from '../../../controller/operations/mergeUsers.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import { UserNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
+import { RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../../../shared/test/rateWindow.js';
 
 // amalit-server#8145, the account-holder half (cor:api:010:02 'Who May Call It', Holger's ruling relayed at #8945,
 // option A): either account's holder starts an ordered-pair merge consent with no platform role. Every refusal stays:
@@ -182,5 +185,67 @@ describe('#8145 execution stays as on main (QYI open)', () => {
     expect((await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(p.proof) } })).consumedAt).toBeNull();
     expect((await db.user.findUniqueOrThrow({ where: { id: p.source.id } })).deletedAt).toBeNull();
     expect(await db.userMerge.count()).toBe(0);
+  });
+});
+
+// #8292 BLIND P2 (Axel): a caller who is no platform admin may name itself and any ref, so FORBIDDEN against a proof
+// would tell whether that ref names an account. Every such attempt is charged to CREDENTIALS before a ref is resolved,
+// so a probe for a missing account costs what a hit costs, and an exhausted budget answers RATE_LIMITED for both.
+describe('#8292 a begin by a caller who is no platform admin is charged before any ref resolves', () => {
+  beforeEach(() => assertRateReadiness(db));
+  const credentialCharges = async () => {
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'principal' }, select: { used: true } });
+    return rows.reduce((m, r) => (r.used > m ? r.used : m), 0n);
+  };
+  const IP = '203.0.113.81';
+  const holder = (userId: string) => person(userId, { limiterIdentity: transportRateIdentity({ userId }, IP) });
+
+  it('a holder probing a ref that names no account is charged as a hit is', async () => {
+    const p = await people();
+    await withinOneRateWindow(db, 'CREDENTIALS');
+    await expect(begin(holder(p.source.id), p.source.id, 'hrn:user:no-such-person')).rejects.toMatchObject(forbidden);
+    expect(await credentialCharges()).toBe(1n);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('an unrelated caller is charged too, before the refusal', async () => {
+    const p = await people();
+    await withinOneRateWindow(db, 'CREDENTIALS');
+    await expect(begin(holder(p.outsider.id), p.source.id, p.target.id)).rejects.toMatchObject(forbidden);
+    await expect(begin(holder(p.outsider.id), 'hrn:user:no-such-person', p.target.id)).rejects.toMatchObject(forbidden);
+    expect(await credentialCharges()).toBe(2n);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('a holder whose begin succeeds is charged once, not twice', async () => {
+    const p = await people();
+    await withinOneRateWindow(db, 'CREDENTIALS');
+    await begin(holder(p.source.id), p.source.id, p.target.id);
+    expect(await credentialCharges()).toBe(1n);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+
+  it('enforcing: once the budget is spent on misses, a ref that names an account answers RATE_LIMITED, not a proof', async () => {
+    const p = await people();
+    await db.rateLimitPolicy.update({ where: { fieldClass: 'CREDENTIALS' }, data: { principalLimit: 2, keyLimit: 100, ipLimit: 100, enforcementMode: 'ENFORCING' } });
+    await withinOneRateWindow(db, 'CREDENTIALS');
+    for (const miss of ['hrn:user:no-such-person', 'hrn:user:no-such-other'])
+      await expect(begin(holder(p.source.id), p.source.id, miss)).rejects.toMatchObject(forbidden);
+    await expect(begin(holder(p.source.id), p.source.id, p.target.id)).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+    await expect(begin(holder(p.source.id), p.source.id, 'hrn:user:no-such-third')).rejects.toMatchObject({ extensions: { code: 'RATE_LIMITED' } });
+    expect(await db.userMergeConsent.count()).toBe(0);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
+});
+
+// #8292 BLIND P3 (Axel): the platform admin's path, which this PR keeps as on main.
+describe('#8292 a platform admin keeps the path it had', () => {
+  it('a platform admin naming a missing account gets the ref error it saw on main, and nothing is written', async () => {
+    const p = await people();
+    await expect(begin(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, 'hrn:user:no-such-person')).rejects.toBeInstanceOf(UserNotFoundError);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+
+  it('a platform admin who is no party starts a consent bound to itself', async () => {
+    const p = await people();
+    const r = await begin(person(p.admin.id, { roles: ['ADMIN'] }), p.source.id, p.target.id);
+    const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(r.proof) } });
+    expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id });
   });
 });
