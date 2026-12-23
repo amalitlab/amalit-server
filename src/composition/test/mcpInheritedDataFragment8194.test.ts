@@ -15,6 +15,7 @@
  * #8235 (the two tools' lookup is one helper, `inheritedNodeAtRef`; its access rule unchanged):
  *   7. The child's own live `<loc>` beats a base row whose loc is literally `<loc>#data`, on both tools.
  *   8. A caller who reads the child but not the base still reads the base's node through the child, on both tools.
+ *   9. The helper's child gate, pinned once for both tools: an unreadable child yields nothing.
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -22,6 +23,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { inheritedNodeAtRef } from '../../modules/core/mcp/nodeReadTools.js';
 import { splitNodeUrnTolerant } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
@@ -189,5 +191,24 @@ describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () =
       expect(many).toContain('INHERITED-BODY');
       expect(many).not.toContain('unavailable');
     }
+  });
+
+  it('the helper\'s child gate: an unreadable child yields nothing, a readable one the base\'s node (both tools use it)', async () => {
+    const parent = await node('processes:release', 'INHERITED-BODY', base.mem);
+    const literal = await node('lit#data', 'LITERAL-BODY', base.mem);
+    const dataRef = { loc: 'processes:release', literalLoc: 'processes:release#data' };
+    const literalRef = { loc: 'lit', literalLoc: 'lit#data' };
+    for (const ref of [dataRef, literalRef, { loc: 'processes:release' }]) {
+      expect(await inheritedNodeAtRef({ memoryId: child.mem, readable: false }, ref)).toEqual({ effective: null, matchedLiteral: false });
+    }
+    expect(await inheritedNodeAtRef(null, dataRef)).toEqual({ effective: null, matchedLiteral: false });
+    const viaParent = await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, dataRef);
+    expect(viaParent.effective?.id).toBe(parent.id);
+    expect(viaParent.matchedLiteral).toBe(false);
+    const viaLiteral = await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, literalRef);
+    expect(viaLiteral.effective?.id).toBe(literal.id);
+    expect(viaLiteral.matchedLiteral).toBe(true);
+    // An unregistered fragment carries no literalLoc: a miss at the loc is a miss.
+    expect((await inheritedNodeAtRef({ memoryId: child.mem, readable: true }, { loc: 'lit' })).effective).toBeNull();
   });
 });
