@@ -40,12 +40,13 @@ import { assertAppRunRefShape } from '../../../lib/entityRef/appRunRefShape.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitWorkerTrigger, workerBoundActor, workerTriggerGrantEnforced, workerTriggerWouldBeAdmitted } from '../../../lib/grants/triggerGrant.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { authorizationDenied, AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
+import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -252,7 +253,7 @@ async function resolveQuotaScopes(
 }
 
 /** Resolve the App ref (PK or URN), require it live, and require org-ADMIN on its org. */
-export async function requireScheduleAdmin(ctx: Context, appRef: string) {
+export async function requireScheduleAdmin(ctx: ContextBase, appRef: string) {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({
     where: { id, deletedAt: null },
@@ -321,7 +322,7 @@ function validatedRunAt(runAt: string): Date {
 }
 
 /** runAsSelf REQUIRES an authenticated user — never silently degrade to a no-user run (PR-493). */
-function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): string | null {
+function resolveRunAsSelf(ctx: ContextBase, runAsSelf: boolean | null | undefined): string | null {
   if (!runAsSelf) return null;
   if (!ctx.userId) {
     throw new GraphQLError('runAsSelf requires an authenticated user.', {
@@ -342,7 +343,7 @@ function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): 
  * administrators (cor:agt:010:01; #1643). Run this on the locked current row;
  * neither clearing nor replacing its identity permits another actor to edit it.
  */
-function requireStoredRunOwner(ctx: Context, userId: string | null): void {
+function requireStoredRunOwner(ctx: ContextBase, userId: string | null): void {
   if (ctx.impersonation || (userId !== null && !isStrictOwner(ctx, userId))) {
     throw new GraphQLError('Only the stored run-as user may change this trigger.', {
       extensions: { code: 'FORBIDDEN' },
@@ -351,7 +352,7 @@ function requireStoredRunOwner(ctx: Context, userId: string | null): void {
 }
 
 /** Require a current App relationship for an identity retained or newly selected by an edit. */
-async function requireRunIdentityRelationship(ctx: Context, appId: string, userId: string | null): Promise<void> {
+async function requireRunIdentityRelationship(ctx: ContextBase, appId: string, userId: string | null): Promise<void> {
   if (userId && !(await hasAppRelationship(ctx.db, appId, userId))) {
     throw new GraphQLError('The on-behalf-of user has no live relationship with this App.', {
       extensions: { code: 'RELATIONSHIP_MISSING' },
@@ -361,9 +362,9 @@ async function requireRunIdentityRelationship(ctx: Context, appId: string, userI
 
 /**
  * #1565 (Codex-worker P1, Jane): who may read a run WITHOUT an org READER row.
- * `hadron_run_task` lets an App's own key and a user with a live App
+ * `amalit_run_task` lets an App's own key and a user with a live App
  * relationship (AppMember or active subscriber) launch a run, and points them
- * at `hadron_get_run` to read it; the org-READER gate alone refused exactly
+ * at `amalit_get_run` to read it; the org-READER gate alone refused exactly
  * those starters. Shared by GraphQL `appRun` and the MCP tool, so the two
  * never drift. Admits:
  *   - a platform admin;
@@ -607,7 +608,7 @@ export async function assertManualRunAllowed(
  * App with no installed Agent yields null and keeps today's refusal at mint.
  */
 async function resolveManualRunAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {
@@ -628,7 +629,7 @@ async function resolveManualRunAgent(
  * run of it gets at mint) instead of storing a trigger that names none. Every refusal lands before any write.
  */
 async function resolveTriggerAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string> {
@@ -651,7 +652,7 @@ async function resolveTriggerAgent(
  * (Copilot #566).
  */
 export async function mintManualRun(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; owner: OwnerRef; agentId?: string | null },
   input: {
     entryNodeUrn: string;
@@ -663,6 +664,9 @@ export async function mintManualRun(
   },
   options: { publish?: boolean } = {},
 ) {
+  // Every door ends here, so the refusal is judged here too, once, whoever the caller is; the doors
+  // that know the caller's own name for the argument judge it first and name it. The server's `__aiConfigName` is added below.
+  assertNoReservedRunKey('eventData', input.eventData);
   try {
     return await mintAppRun(ctx.db, {
       // #2737: a composed import publishes only after its outer transaction commits.
@@ -710,6 +714,8 @@ export async function triggerManualRun(
   const app = await assertManualRunAllowed(ctx, input);
   // #5733: after the run gate, before the run is minted and any quota is spent.
   assertNoReservedJsonKey({ [input.eventDataArg ?? 'eventData']: input.eventData });
+  // Then the platform's own `__` keys, named by the caller's argument.
+  assertNoReservedRunKey(input.eventDataArg ?? 'eventData', input.eventData);
   return mintManualRun(ctx, app, input);
 }
 
@@ -719,7 +725,7 @@ export async function triggerManualRun(
  * Returns the resolved agent id (null when no ref given).
  */
 async function resolveInstalledAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {
@@ -1550,7 +1556,7 @@ export const appRunQueries = {
     // #1577 — an unreadable run reads as MISSING, never Forbidden: the
     // difference was an existence oracle over run ids. The platform's
     // concealment posture (#1316, #1381; Ada #5919) and what MCP
-    // hadron_get_run already does. Only an authorization denial is concealed;
+    // amalit_get_run already does. Only an authorization denial is concealed;
     // any other error still surfaces.
     return (await canReadAppRun(ctx, run)) ? run : null;
   },

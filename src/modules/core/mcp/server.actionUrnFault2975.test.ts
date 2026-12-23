@@ -1,6 +1,6 @@
 /**
- * #2975 — `resolveActionEntryRef` (the action arm behind `hadron_get_node` and
- * `hadron_run_action`) must not turn an operational fault into "not found"
+ * #2975 — `resolveActionEntryRef` (the action arm behind `amalit_get_node` and
+ * `amalit_run_action`) must not turn an operational fault into "not found"
  * (cor:api:260:01). Its two catches — the agent lookup and the register-entry
  * lookup — swallowed a database fault as the uniform `Node "<urn>" not found.`
  * These pins fault each lookup and require the generic internal-fault envelope
@@ -32,9 +32,9 @@ const gqlCtx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 const actionUrn = (agentUrn: string, code = CODE) => `hrn:eventcode:${agentUrn}:${code}`;
 const notFound = (urn: string) => 'Node not found.';
 const getNode = async (as: string, urn: string) =>
-  (await createTestableMcpServer(auth(as)).callTool('hadron_get_node', { urn })) as ToolResult;
+  (await createTestableMcpServer(auth(as)).callTool('amalit_get_node', { urn })) as ToolResult;
 const runAction = async (as: string, urn: string) =>
-  (await createTestableMcpServer(auth(as)).callTool('hadron_run_action', { urn })) as ToolResult;
+  (await createTestableMcpServer(auth(as)).callTool('amalit_run_action', { urn })) as ToolResult;
 
 /** Reject the FIRST matching call with a plain Error (a fault whatever its text, cor:api:260:01); pass the rest through. */
 function faultOnce(model: string, method: string, match: (args: any) => boolean) {
@@ -87,7 +87,7 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('#2975 hadron_get_node by action URN: an operational fault is a fault, not "not found"', () => {
+describe('#2975 amalit_get_node by action URN: an operational fault is a fault, not "not found"', () => {
   it('control: the owner reads the entry with no fault', async () => {
     const r = await getNode(owner.id, actionUrn(agent.urn));
     expect(r.isError).toBeFalsy();
@@ -112,7 +112,7 @@ describe('#2975 hadron_get_node by action URN: an operational fault is a fault, 
     expectFaultEnvelope(r, urn);
   });
 
-  it('hadron_run_action shares the helper: a DB fault in the agent lookup is a fault there too', async () => {
+  it('amalit_run_action shares the helper: a DB fault in the agent lookup is a fault there too', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const probe = faultAgentLookup();
     const urn = actionUrn(agent.urn);
@@ -122,8 +122,8 @@ describe('#2975 hadron_get_node by action URN: an operational fault is a fault, 
   });
 
   // #3130 (carried from #3134, blind P3): the register-entry catch through
-  // hadron_run_action too, so that tool's boundary is pinned on both lookups.
-  it('hadron_run_action: a DB fault in the register-entry lookup is a fault there too', async () => {
+  // amalit_run_action too, so that tool's boundary is pinned on both lookups.
+  it('amalit_run_action: a DB fault in the register-entry lookup is a fault there too', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const probe = faultEntryLookup();
     const urn = actionUrn(agent.urn);
@@ -133,7 +133,7 @@ describe('#2975 hadron_get_node by action URN: an operational fault is a fault, 
   });
 });
 
-describe('#2975 hadron_get_node by action URN: refusals stay byte-identical', () => {
+describe('#2975 amalit_get_node by action URN: refusals stay byte-identical', () => {
   it('unknown agent, unknown code and malformed leaves all answer the uniform not-found', async () => {
     for (const urn of [
       actionUrn(`${org.urn}:no-such-agent`),

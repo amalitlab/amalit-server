@@ -298,7 +298,7 @@ async function searchNodes(ctx: AdapterCtx): Promise<GlobalSearchHit[]> {
     });
     if (encCount > 0) {
       ctx.degraded.push(
-        `Content search skipped ${encCount} encrypted ${encCount === 1 ? 'memory' : 'memories'} — substring search cannot read encrypted content. Use semantic search (nodeSearch / hadron_find_nodes).`,
+        `Content search skipped ${encCount} encrypted ${encCount === 1 ? 'memory' : 'memories'} — substring search cannot read encrypted content. Use semantic search (nodeSearch / amalit_find_nodes).`,
       );
     }
   }

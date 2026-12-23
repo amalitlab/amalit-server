@@ -198,12 +198,12 @@ describe('#7099 root spans on the real server', () => {
 
   it('an MCP request with two tool calls is two root spans; an unknown tool is not named; a refusal carries its code', async () => {
     process.env.MCP_SERVING_MODE = 'sessionless';
-    const r = await mcp([toolCall('hadron_whoami', {}, 1), toolCall(MARK.tool, { a: MARK.variable }, 2)], key);
+    const r = await mcp([toolCall('amalit_whoami', {}, 1), toolCall(MARK.tool, { a: MARK.variable }, 2)], key);
     expect(r.status).toBe(200);
     const spans = await spansSettled(2);
-    expect(spans.map((s) => s.name).sort()).toEqual(['hadron_whoami', 'tools/call (unknown tool)']);
+    expect(spans.map((s) => s.name).sort()).toEqual(['amalit_whoami', 'tools/call (unknown tool)']);
     for (const s of spans) expect(s.parentSpanContext).toBeUndefined();
-    expect(spans.find((s) => s.name === 'hadron_whoami')!.status).toEqual({ code: SpanStatusCode.OK });
+    expect(spans.find((s) => s.name === 'amalit_whoami')!.status).toEqual({ code: SpanStatusCode.OK });
     expect(spans.find((s) => s.name === 'tools/call (unknown tool)')!.status).toEqual({ code: SpanStatusCode.ERROR, message: 'INVALID_PARAMS' });
     expect(JSON.stringify(spans.map((s) => [s.name, s.attributes, s.status]))).not.toMatch(/mk7099/);
 
@@ -221,7 +221,7 @@ describe('#7490 the database spans of one MCP batch are bounded in total', () =>
     process.env.MCP_SERVING_MODE = 'sessionless';
     const cap = 2;
     telemetry(exporter, { minMs: 0, max: cap });
-    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('hadron_whoami', {}, id)), key);
+    const r = await mcp([1, 2, 3, 4].map((id) => toolCall('amalit_whoami', {}, id)), key);
     expect(r.status).toBe(200);
     const roots = await spansSettled(4);
     const made = exporter.getFinishedSpans().filter(isDb);
@@ -251,7 +251,7 @@ describe('#7099 telemetry changes no response', () => {
         out.push({ status: r.status, text: normalize(r.text) });
       }
       process.env.MCP_SERVING_MODE = 'sessionless';
-      for (const call of [toolCall('hadron_whoami', {}), toolCall(MARK.tool, {})]) {
+      for (const call of [toolCall('amalit_whoami', {}), toolCall(MARK.tool, {})]) {
         const m = await mcp(call, key);
         out.push({ status: m.status, text: normalize(m.text) });
       }
@@ -287,7 +287,7 @@ describe('#7099 planted markers reach no span and no metric', () => {
 
     // cor:api:090:01 — a findNodes regex call, over MCP and GraphQL.
     process.env.MCP_SERVING_MODE = 'sessionless';
-    const regexMcp = await mcp(toolCall('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true }), key);
+    const regexMcp = await mcp(toolCall('amalit_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true }), key);
     expect(regexMcp.status).toBe(200);
     const regexGql = await graphql({ query: `query ${MARK.operationName}($q: String) { findNodes(query: $q, mode: regex) { __typename } }`, operationName: MARK.operationName, variables: { q: MARK.regex } }, key);
     expect(regexGql.status).toBe(200);
@@ -295,7 +295,7 @@ describe('#7099 planted markers reach no span and no metric', () => {
     // cor:dmo:050:24 — the task finder, over MCP and GraphQL, against an Agent of the caller's organization.
     const org = (await db.orgMember.findFirstOrThrow({ where: { userId } })).organizationId;
     const agent = await db.agent.create({ data: { organizationId: org, name: 'ot-agent', urn: `${generateId().toLowerCase()}:ot-agent` } });
-    const finderMcp = await mcp(toolCall('hadron_get_instructions', { agentRef: agent.id, phrase: MARK.phrase }), key);
+    const finderMcp = await mcp(toolCall('amalit_get_instructions', { agentRef: agent.id, phrase: MARK.phrase }), key);
     expect(finderMcp.status).toBe(200);
     const finderGql = await graphql({ query: 'query($a: ID, $p: String) { agentInstructions(agentRef: $a, phrase: $p) { state } }', variables: { a: agent.id, p: MARK.phrase } }, key);
     expect(finderGql.status).toBe(200);
@@ -329,7 +329,7 @@ describe('#7099 planted markers reach no span and no metric', () => {
     expect(spans).toHaveLength(8);
     expect(exporter.getFinishedSpans().some((s) => s.name.startsWith('db Secret'))).toBe(true); // the secret's own reads and writes are among them
     const names = spans.map((s) => s.name);
-    for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret', 'ot-secret-use', 'use']) {
+    for (const expected of ['amalit_find_nodes', 'query findNodes', 'amalit_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret', 'ot-secret-use', 'use']) {
       expect(names, expected).toContain(expected);
     }
 
@@ -348,7 +348,7 @@ describe('#7099 planted markers reach no span and no metric', () => {
     expect(errors).toEqual([]);
     const metrics = resourceMetrics.scopeMetrics.flatMap((m) => m.metrics);
     const requestNames = metrics.find((m) => m.descriptor.name === 'hadron.request.duration')!.dataPoints.map((p) => p.attributes['hadron.name']);
-    for (const expected of ['hadron_find_nodes', 'query findNodes', 'hadron_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
+    for (const expected of ['amalit_find_nodes', 'query findNodes', 'amalit_get_instructions', 'query agentInstructions', 'mutation createSecret', 'mutation revealSecret']) {
       expect(requestNames, expected).toContain(expected);
     }
     expect(metrics.find((m) => m.descriptor.name === 'hadron.job.pass.duration')!.dataPoints.map((p) => p.attributes['hadron.job'])).toEqual(['ot-secret-use']);

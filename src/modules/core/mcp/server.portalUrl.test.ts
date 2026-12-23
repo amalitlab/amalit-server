@@ -10,14 +10,14 @@
  *
  * What this file pins:
  *
- *   - `hadron_get_node` emits `URL: <origin>/app/u/<urn>` where `<urn>` is
+ *   - `amalit_get_node` emits `URL: <origin>/app/u/<urn>` where `<urn>` is
  *     BYTE-IDENTICAL to the URN the same projection prints — the link and the
  *     printed identifier can never disagree, and the URL always carries the
  *     canonical form the portal route resolves (never a `::` spelling, even
  *     when the CALLER addressed the node in one).
- *   - `hadron_get_nodes` (batch) keeps per-node projection parity
+ *   - `amalit_get_nodes` (batch) keeps per-node projection parity
  *     (cor:api:040:01) — one renderer, so it cannot drift.
- *   - `hadron_get_next_node` and non-brief `hadron_find_nodes` carry it too;
+ *   - `amalit_get_next_node` and non-brief `amalit_find_nodes` carry it too;
  *     `brief: true` does not (brief stays terse, as with the abstract) and
  *     neither does chunk granularity.
  *   - No configured portal origin ⇒ NO `URL:` line anywhere. A link to the
@@ -81,7 +81,7 @@ afterEach(() => {
 
 async function addNode(loc: string, extra: Record<string, unknown> = {}) {
   const srv = createTestableMcpServer(adminAuth());
-  return srv.callToolText('hadron_create_node', {
+  return srv.callToolText('amalit_create_node', {
     urn: `${ORG}::${MEM}::${loc}`,
     name: `node-${loc}`,
     ...extra,
@@ -90,12 +90,12 @@ async function addNode(loc: string, extra: Record<string, unknown> = {}) {
 
 async function getNode(ref: string, params: Record<string, unknown> = {}) {
   const srv = createTestableMcpServer(adminAuth());
-  return srv.callToolText('hadron_get_node', { urn: ref, ...params });
+  return srv.callToolText('amalit_get_node', { urn: ref, ...params });
 }
 
-// ───── hadron_get_node ────────────────────────────────────────────────────
+// ───── amalit_get_node ────────────────────────────────────────────────────
 
-describe('hadron_get_node — URL line', () => {
+describe('amalit_get_node — URL line', () => {
   it('emits the /app/u/<urn> link built from the projection’s own URN', async () => {
     await addNode('services:academy', { content: 'Body.' });
     const text = await getNode(`${ORG}::${MEM}::services:academy`);
@@ -154,7 +154,7 @@ describe('hadron_get_node — URL line', () => {
 /**
  * A stored `loc` carrying an empty atom (leading/trailing/doubled `:`) makes the
  * STRICT v2 emitter throw `invalid-segment-shape`. Before the safe emitters, one
- * such row anywhere in a node's edge set failed the whole `hadron_get_node`
+ * such row anywhere in a node's edge set failed the whole `amalit_get_node`
  * response — with an error that named the CALLER's URN, so it read as a
  * URN-grammar bug rather than a corrupt row.
  *
@@ -172,7 +172,7 @@ async function rawNode(loc: string, name: string) {
   });
 }
 
-describe('hadron_get_node — corrupt stored loc', () => {
+describe('amalit_get_node — corrupt stored loc', () => {
 
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -249,14 +249,14 @@ describe('hadron_get_node — corrupt stored loc', () => {
   });
 });
 
-// ───── hadron_get_nodes (batch) ───────────────────────────────────────────
+// ───── amalit_get_nodes (batch) ───────────────────────────────────────────
 
-describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
+describe('amalit_get_nodes — per-node parity (cor:api:040:01)', () => {
   it('each batch block carries the same URL line the single read emits', async () => {
     await addNode('batch:a', { content: 'A.' });
     await addNode('batch:b', { content: 'B.' });
     const srv = createTestableMcpServer(adminAuth());
-    const batch = await srv.callToolText('hadron_get_nodes', {
+    const batch = await srv.callToolText('amalit_get_nodes', {
       refs: [`${ORG}::${MEM}::batch:a`, `${ORG}::${MEM}::batch:b`],
     });
 
@@ -268,13 +268,13 @@ describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
 
   it('reads a CORRUPT-loc row too — parity is the promise, not a caveat', async () => {
     // The urn-lib-js 0.0.15 bump made a `#`-carrying stored loc refuse
-    // decomposition. hadron_get_node was taught to tolerate it; leaving the
+    // decomposition. amalit_get_node was taught to tolerate it; leaving the
     // batch strict would mean the same row reads one way singly and reports
     // "malformed ref" in bulk — and bulk is how a sweep over bad rows would
     // find them (PR #1088 review, Codex P2).
     await rawNode('bulk#evil', 'bulk-corrupt');
     const srv = createTestableMcpServer(adminAuth());
-    const batch = await srv.callToolText('hadron_get_nodes', {
+    const batch = await srv.callToolText('amalit_get_nodes', {
       refs: [`${ORG}::${MEM}::bulk#evil`],
     });
     expect(batch).toContain('bulk-corrupt');
@@ -292,7 +292,7 @@ describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
     await addNode('frag:lit', { content: 'PARENT.' });
     await rawNode('frag:lit#data', 'literal-row');
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `hrn:node:${ORG}:${MEM}:frag:lit#data`,
     });
     expect(text).toContain('literal-row');
@@ -310,7 +310,7 @@ describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
       where: { loc: 'frag:order', memoryId: fx.memory.id },
     });
     const srv = createTestableMcpServer(adminAuth());
-    const batch = await srv.callToolText('hadron_get_nodes', {
+    const batch = await srv.callToolText('amalit_get_nodes', {
       refs: [row.id, `hrn:node:${ORG}:${MEM}:frag:order#data`],
     });
     expect(batch.toLowerCase()).toContain('showing the node itself');
@@ -319,14 +319,14 @@ describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
   it('annotates a #data ref the same way the single read does', async () => {
     // The other half of parity, and the direction I missed first time: the
     // batch decomposed the fragment and then dropped it, so a #data ref got an
-    // UNannotated projection of the parent while hadron_get_node annotated it
+    // UNannotated projection of the parent while amalit_get_node annotated it
     // (PR #1088 review, Codex P2). Both notices now come from one helper.
     await addNode('frag:batch', { content: 'F.' });
     const srv = createTestableMcpServer(adminAuth());
-    const single = await srv.callToolText('hadron_get_node', {
+    const single = await srv.callToolText('amalit_get_node', {
       urn: `hrn:node:${ORG}:${MEM}:frag:batch#data`,
     });
-    const batch = await srv.callToolText('hadron_get_nodes', {
+    const batch = await srv.callToolText('amalit_get_nodes', {
       refs: [`hrn:node:${ORG}:${MEM}:frag:batch#data`],
     });
     for (const text of [single, batch]) {
@@ -336,16 +336,16 @@ describe('hadron_get_nodes — per-node parity (cor:api:040:01)', () => {
   });
 });
 
-// ───── hadron_get_next_node ───────────────────────────────────────────────
+// ───── amalit_get_next_node ───────────────────────────────────────────────
 
-describe('hadron_get_next_node — URL line', () => {
+describe('amalit_get_next_node — URL line', () => {
   it('carries the next sibling’s own link', async () => {
     await addNode('chapters', { nodeType: 'parent' });
     await addNode('chapters:one', { content: 'One.' });
     await addNode('chapters:two', { content: 'Two.' });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_next_node', {
+    const text = await srv.callToolText('amalit_get_next_node', {
       parent: `${ORG}::${MEM}::chapters`,
     });
     expect(urlLine(text)).toBe(`${PORTAL}/app/u/${urnLine(text)}`);
@@ -353,12 +353,12 @@ describe('hadron_get_next_node — URL line', () => {
   });
 });
 
-// ───── hadron_find_nodes ──────────────────────────────────────────────────
+// ───── amalit_find_nodes ──────────────────────────────────────────────────
 
-describe('hadron_find_nodes — URL per hit', () => {
+describe('amalit_find_nodes — URL per hit', () => {
   async function find(params: Record<string, unknown>) {
     const srv = createTestableMcpServer(adminAuth());
-    return srv.callToolText('hadron_find_nodes', {
+    return srv.callToolText('amalit_find_nodes', {
       query: 'grading',
       memoryUrn: fx.memory.urn,
       ...params,
@@ -398,7 +398,7 @@ describe('hadron_find_nodes — URL per hit', () => {
  * urn-lib-js 0.0.15 made `splitNodeUrn` strip `#data` and report it separately,
  * so every caller destructuring only `{ memoryUrn, loc }` stopped MISSING and
  * started resolving THE PARENT. On a read that is merely wrong; on
- * `hadron_delete_node` it deletes a node the caller never named.
+ * `amalit_delete_node` it deletes a node the caller never named.
  *
  * Before the bump these inputs looked up a literal `…#data` loc and found
  * nothing, so the bump alone turned a safe miss into a destructive hit.
@@ -407,7 +407,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
   it('delete_node does NOT delete the parent — the case with teeth', async () => {
     await addNode('doomed', { content: 'Still here.' });
     const srv = createTestableMcpServer(adminAuth());
-    const out = await srv.callToolText('hadron_delete_node', {
+    const out = await srv.callToolText('amalit_delete_node', {
       urn: `hrn:node:${ORG}:${MEM}:doomed#data`,
     });
     expect(out).toContain('#data');
@@ -419,7 +419,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
   it('update_node does not write through a fragment reference', async () => {
     await addNode('target', { content: 'Original.' });
     const srv = createTestableMcpServer(adminAuth());
-    const out = await srv.callToolText('hadron_update_node', {
+    const out = await srv.callToolText('amalit_update_node', {
       urn: `hrn:node:${ORG}:${MEM}:target#data`,
       content: 'Overwritten.',
     });
@@ -433,14 +433,14 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
   it('move_node refuses a fragment at EITHER end', async () => {
     await addNode('mover', { content: 'M.' });
     const srv = createTestableMcpServer(adminAuth());
-    const fromFrag = await srv.callToolText('hadron_move_node', {
+    const fromFrag = await srv.callToolText('amalit_move_node', {
       urn: `hrn:node:${ORG}:${MEM}:mover#data`,
       targetUrn: `hrn:node:${ORG}:${MEM}:moved`,
     });
     expect(fromFrag).toContain('#data');
     // The destination end matters just as much: a fragment there would move
     // the node to the parent's loc and silently drop what the caller wrote.
-    const toFrag = await srv.callToolText('hadron_move_node', {
+    const toFrag = await srv.callToolText('amalit_move_node', {
       urn: `hrn:node:${ORG}:${MEM}:mover`,
       targetUrn: `hrn:node:${ORG}:${MEM}:moved#data`,
     });
@@ -452,7 +452,7 @@ describe('#1088 — whole-node operations refuse a fragment', () => {
 
   it('create_node refuses rather than writing to the parent loc', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const out = await srv.callToolText('hadron_create_node', {
+    const out = await srv.callToolText('amalit_create_node', {
       urn: `hrn:node:${ORG}:${MEM}:fresh#data`,
       name: 'fresh',
     });

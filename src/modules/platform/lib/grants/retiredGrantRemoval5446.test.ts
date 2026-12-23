@@ -4,7 +4,7 @@
  * v0.63.0 carries hadron-cli#3319).
  *  1. GraphQL: the six doors, the two types and `AutomationApproval.readGrants` are not in the SDL, so a query naming one fails
  *     validation like any unknown field (no DOOR_RETIRED, which no longer exists).
- *  2. MCP: the three `hadron_*_automation_read_grant(s)` tools are not registered, and calling one answers exactly as a name that was
+ *  2. MCP: the three `amalit_*_automation_read_grant(s)` tools are not registered, and calling one answers exactly as a name that was
  *     never registered.
  *  3. Database: the four tables and their four trigger functions do not exist, and the Prisma client has no delegate for them.
  *  4. The migration drops them under a 5 s lock timeout and refuses with HDPRF (never a plain failure) when a lock is not granted,
@@ -27,7 +27,7 @@ import { createMcpServerInstance } from '../../../../composition/mcp/server.js';
 
 const QUERY_DOORS = ['automationReadGrants', 'appMemoryWriteGrants'];
 const MUTATION_DOORS = ['setAutomationReadGrant', 'revokeAutomationReadGrant', 'setAppMemoryWriteGrant', 'revokeAppMemoryWriteGrant'];
-const TOOLS = ['hadron_set_automation_read_grant', 'hadron_revoke_automation_read_grant', 'hadron_list_automation_read_grants'];
+const TOOLS = ['amalit_set_automation_read_grant', 'amalit_revoke_automation_read_grant', 'amalit_list_automation_read_grants'];
 const TABLES = ['app_memory_write_grants', 'app_memory_write_grant_events', 'app_automation_read_grants', 'app_automation_read_grant_events'];
 const FUNCTIONS = [
   'hadron_guard_app_memory_write_grant', 'hadron_append_only_app_memory_write_grant_event',
@@ -93,7 +93,7 @@ describe('#5446 2. MCP: the three retired tools are not registered', () => {
   it('tools/list leaves them out, and a call answers as a never-registered name does', async () => {
     await withClient({ userId: 'u-5446', roles: ['READER'], clientId: 'github:u5446' }, async (c) => {
       const names = (await c.listTools()).tools.map((t) => t.name);
-      expect(names).toContain('hadron_get_node'); // CONTROL
+      expect(names).toContain('amalit_get_node'); // CONTROL
       for (const t of TOOLS) expect(names, t).not.toContain(t);
       const baseline = (await answer(c, 'hadron_never_registered_5446')).replaceAll('hadron_never_registered_5446', '<name>');
       for (const t of TOOLS) expect((await answer(c, t)).replaceAll(t, '<name>'), t).toBe(baseline);

@@ -13,8 +13,8 @@
  * member doors, whose answer #7970 changes for the credential only).
  *
  * MCP: the team tools are switched off (#3082), so the App-management tools on the credential's surface are
- * `hadron_revoke_automation_team_snapshot_grant` and the two App secret reads, `hadron_list_secrets` and
- * `hadron_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
+ * `amalit_revoke_automation_team_snapshot_grant` and the two App secret reads, `amalit_list_secrets` and
+ * `amalit_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
  * pinned here or a list of what is not App management, so a new field is not left out silently.
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -291,7 +291,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     expect((await db.appKey.findUniqueOrThrow({ where: { id: team.keyId } })).revokedAt).not.toBeNull();
   }, 60_000);
 
-  it('MCP: hadron_revoke_automation_team_snapshot_grant on another owner\'s App answers as for a missing grant', async () => {
+  it('MCP: amalit_revoke_automation_team_snapshot_grant on another owner\'s App answers as for a missing grant', async () => {
     delete process.env.MCP_SERVING_MODE;
     const open = async () => {
       const r = await fetch(baseUrl + '/mcp', {
@@ -303,7 +303,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       return r.headers.get('mcp-session-id')!;
     };
     const tool = async (id: string) => {
-      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_revoke_automation_team_snapshot_grant', arguments: { id, instruction: INSTRUCTION } } }, { 'mcp-session-id': await open() });
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_revoke_automation_team_snapshot_grant', arguments: { id, instruction: INSTRUCTION } } }, { 'mcp-session-id': await open() });
       const result = r?.result;
       return { text: result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error), isError: result?.isError === true || !result };
     };
@@ -318,7 +318,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
 
   it('MCP: the snapshot grant reads on another owner\'s App answer as for a missing grant or App (blind delta N1)', async () => {
     delete process.env.MCP_SERVING_MODE;
-    // hadron_get_automation_team_snapshot_grant is person-only (requirePersonAsThemselves); the list is a manager read
+    // amalit_get_automation_team_snapshot_grant is person-only (requirePersonAsThemselves); the list is a manager read
     // behind the instructed admission. Neither is a participant read.
     const tool = async (name: string, args: Record<string, unknown>) => {
       const init = await fetch(baseUrl + '/mcp', {
@@ -330,14 +330,14 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
-    const GET = 'hadron_get_automation_team_snapshot_grant', LIST = 'hadron_list_automation_team_snapshot_grants';
+    const GET = 'amalit_get_automation_team_snapshot_grant', LIST = 'amalit_list_automation_team_snapshot_grants';
     expect(await tool(GET, { id: away.snapshotId })).toEqual(await tool(GET, { id: generateId() }));
     expect(await tool(LIST, { app: away.appId, instruction: INSTRUCTION })).toEqual(await tool(LIST, { app: generateId(), instruction: INSTRUCTION }));
     // On its own App the credential lists the grant, as before.
     expect(await tool(LIST, { app: team.appId, instruction: INSTRUCTION })).toContain(team.snapshotId);
   }, 60_000);
 
-  it('MCP: hadron_list_secrets and hadron_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
+  it('MCP: amalit_list_secrets and amalit_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
     delete process.env.MCP_SERVING_MODE;
     const tool = async (name: string, args: Record<string, unknown>) => {
       const init = await fetch(baseUrl + '/mcp', {
@@ -349,11 +349,11 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
-    expect(await tool('hadron_list_secrets', { app: away.appId })).toEqual(await tool('hadron_list_secrets', { app: generateId() }));
-    expect(await tool('hadron_get_secret', { ref: away.secretId })).toEqual(await tool('hadron_get_secret', { ref: generateId() }));
+    expect(await tool('amalit_list_secrets', { app: away.appId })).toEqual(await tool('amalit_list_secrets', { app: generateId() }));
+    expect(await tool('amalit_get_secret', { ref: away.secretId })).toEqual(await tool('amalit_get_secret', { ref: generateId() }));
     // On its own App the credential reads the secret's metadata, as before.
-    expect(await tool('hadron_list_secrets', { app: team.appId })).toContain(team.secretId);
-    expect(await tool('hadron_get_secret', { ref: team.secretId })).toContain(team.secretId);
+    expect(await tool('amalit_list_secrets', { app: team.appId })).toContain(team.secretId);
+    expect(await tool('amalit_get_secret', { ref: team.secretId })).toContain(team.secretId);
   }, 60_000);
 
   it('run reads of a person\'s App (security F4): the credential answers as for an unknown run or App; the holder\'s key reads the run', async () => {
@@ -377,7 +377,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
       });
       await init.text();
-      const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+      const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
     const RUN = 'query($r:ID!){appRun(ref:$r){id data}}';
@@ -387,7 +387,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const none = generateId();
       expect(await graphql(cred, RUN, { r: run.id }), `appRun on ${appId}`).toBe(await graphql(cred, RUN, { r: none }));
       expect(await graphql(cred, LATEST, { a: appId }), `latestAppRun on ${appId}`).toBe(await graphql(cred, LATEST, { a: none }));
-      expect(await mcp(cred, run.id), `hadron_get_run on ${appId}`).toBe(await mcp(cred, none));
+      expect(await mcp(cred, run.id), `amalit_get_run on ${appId}`).toBe(await mcp(cred, none));
       // Leo's own key reads the run and its content: the refusal is the bound's, not a missing right.
       expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${appId}`);
       expect(await graphql(key, LATEST, { a: appId })).toContain(`run-of-${appId}`);
@@ -418,8 +418,8 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
     const pinned = [...WORKERS, ...MEMBERS, ...KEYS_AND_GRANTS, ...SETTINGS, ...HOST_AND_TEAM, ...TEAM_SETTINGS, ...LEAVE].map((x) => x.name);
     const pinnedTools = [
-      'hadron_revoke_automation_team_snapshot_grant', 'hadron_list_secrets', 'hadron_get_secret',
-      'hadron_get_automation_team_snapshot_grant', 'hadron_list_automation_team_snapshot_grants',
+      'amalit_revoke_automation_team_snapshot_grant', 'amalit_list_secrets', 'amalit_get_secret',
+      'amalit_get_automation_team_snapshot_grant', 'amalit_list_automation_team_snapshot_grants',
     ];
     const words = (text: string) => text.trim().split(/\s+/);
     // Judged per task, node, comment, question, register entry, asset, session or chat message, not by managing the App.
@@ -447,6 +447,6 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // Every tool left is a read or write of nodes, objects, comments, questions, runs, tasks or the caller's own session.
     // A screen by name only: an App-management tool whose name matches none of these words passes it unnoticed, so a new
     // tool on the surface is sorted by reading its gate, not by this line.
-    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps']);
+    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['amalit_list_apps']);
   });
 });

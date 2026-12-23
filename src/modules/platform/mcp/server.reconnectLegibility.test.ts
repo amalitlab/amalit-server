@@ -12,14 +12,14 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  *     has always KNOWN — reaching the transport-creation block with a session id
  *     in hand means the client presented one it did not know and asked to
  *     initialize — and threw the fact away.
- *   - #1006: a deployment behind the docs served a `hadron_start_session` with
+ *   - #1006: a deployment behind the docs served an `amalit_start_session` with
  *     no `workerRef`. MCP drops unknown arguments, so the call returned a
  *     healthy-looking session that was never bound to a worker, silently
  *     breaking `cor:agt:020:03` provenance. Diagnosing it required diffing the
  *     served tool list against `main`.
  *
  * Both are answered by stating the thing instead of leaving it to be inferred:
- * capability tokens on `hadron_server_info`, and a reconnect note on the
+ * capability tokens on `amalit_server_info`, and a reconnect note on the
  * refusals that a reconnect causes.
  */
 
@@ -92,8 +92,8 @@ function server(opts: { isReconnect?: boolean } = {}) {
 }
 
 describe('#1006 — the surface states its capabilities', () => {
-  it('hadron_server_info lists capability tokens', async () => {
-    const out = await server().callToolText('hadron_server_info', {});
+  it('amalit_server_info lists capability tokens', async () => {
+    const out = await server().callToolText('amalit_server_info', {});
     expect(out).toContain('capabilities:');
     for (const token of MCP_SURFACE_CAPABILITIES) {
       expect(out).toContain(token);
@@ -102,52 +102,52 @@ describe('#1006 — the surface states its capabilities', () => {
 
   it('#3082 — no longer advertises worker-model: MCP carries agents, not workers', async () => {
     // The #1006 token answered "can this deployment bind a worker over MCP?". Since the team cut it cannot
-    // (hadron_start_session refuses workerRef), so the honest answer is the token's absence.
-    const out = await server().callToolText('hadron_server_info', {});
+    // (amalit_start_session refuses workerRef), so the honest answer is the token's absence.
+    const out = await server().callToolText('amalit_server_info', {});
     expect(out).not.toContain('worker-model');
     expect(MCP_SURFACE_CAPABILITIES).not.toContain('worker-model');
   });
 
   it('still reports server and version (the #190 dual-namespace signal)', async () => {
-    const out = await server().callToolText('hadron_server_info', {});
+    const out = await server().callToolText('amalit_server_info', {});
     expect(out).toContain('server:');
     expect(out).toContain('version:');
   });
 
-  it('#1246 — hadron_whoami renders liveness and a human hold as independent state', async () => {
+  it('#1246 — amalit_whoami renders liveness and a human hold as independent state', async () => {
     const client = server();
     const sessionId = await startWorkerSessionGql({ workerRef: worker.id, userId: user.id, appId: app.id });
-    const out = await client.callToolText('hadron_whoami', { session: sessionId });
+    const out = await client.callToolText('amalit_whoami', { session: sessionId });
 
     expect(out).toMatch(/recently active inside its idle window/);
     expect(out).toMatch(/session block falls away/);
     expect(out).toMatch(/human HOLD remains independent until explicit release/);
-    expect(out).toMatch(/created by hadron_start_session has no hard expiry/);
-    expect(out).toMatch(/stays open until hadron_end_session/);
+    expect(out).toMatch(/created by amalit_start_session has no hard expiry/);
+    expect(out).toMatch(/stays open until amalit_end_session/);
     expect(out).toMatch(/non-null hard expiry.*ended by the reaper/);
   });
 });
 
 describe('#7110 — the more-than-one-App refusal links only a configured page', () => {
   afterEach(() => vi.unstubAllEnvs());
-  const refusal = () => server().callToolText('hadron_start_session', { description: 'x' });
+  const refusal = () => server().callToolText('amalit_start_session', { description: 'x' });
 
   it('links AMALIT_MULTIPLE_APPS_DOCS_URL when it is set', async () => {
     vi.stubEnv('AMALIT_MULTIPLE_APPS_DOCS_URL', 'https://docs.example.test/apps');
-    expect(await refusal()).toContain('App selection. See https://docs.example.test/apps for guidance. Or call hadron_list_apps');
+    expect(await refusal()).toContain('App selection. See https://docs.example.test/apps for guidance. Or call amalit_list_apps');
   });
 
   it('names no page when it is unset, and still says what to do', async () => {
     vi.stubEnv('AMALIT_MULTIPLE_APPS_DOCS_URL', '');
     const out = await refusal();
-    expect(out).toContain('App selection. Call hadron_list_apps to see your accessible Apps');
+    expect(out).toContain('App selection. Call amalit_list_apps to see your accessible Apps');
     expect(out).not.toContain('http');
   });
 });
 
 describe('#1009 — a reconnect is legible instead of inferred', () => {
-  it('hadron_server_info reports a re-established connection', async () => {
-    const out = await server({ isReconnect: true }).callToolText('hadron_server_info', {});
+  it('amalit_server_info reports a re-established connection', async () => {
+    const out = await server({ isReconnect: true }).callToolText('amalit_server_info', {});
     expect(out).toContain('connection: re-established');
     expect(out).toContain('reset');
   });
@@ -155,12 +155,12 @@ describe('#1009 — a reconnect is legible instead of inferred', () => {
   it('says nothing about reconnects on a genuinely fresh session', async () => {
     // The note must mean something. Emitting it always would make it noise, and
     // would misreport a first-connection refusal as lost state.
-    const out = await server().callToolText('hadron_server_info', {});
+    const out = await server().callToolText('amalit_server_info', {});
     expect(out).not.toContain('re-established');
   });
 
   it('the App-scope refusal explains itself after a reconnect', async () => {
-    const out = await server({ isReconnect: true }).callToolText('hadron_start_session', {
+    const out = await server({ isReconnect: true }).callToolText('amalit_start_session', {
       description: 'x',
     });
     expect(out).toContain('multiple_apps_resolved');
@@ -172,17 +172,17 @@ describe('#1009 — a reconnect is legible instead of inferred', () => {
   });
 
   it('the same refusal on a fresh session carries no reconnect note', async () => {
-    const out = await server().callToolText('hadron_start_session', { description: 'x' });
+    const out = await server().callToolText('amalit_start_session', { description: 'x' });
     expect(out).toContain('multiple_apps_resolved');
     expect(out).not.toContain('re-established');
   });
 
   it('the typed no_active_app refusal also explains itself', async () => {
-    // The engaged-session branch: hadron_list_apps flips engagedWithNewSurface,
+    // The engaged-session branch: amalit_list_apps flips engagedWithNewSurface,
     // switching which of the two refusals fires. Both must carry the note.
     const srv = server({ isReconnect: true });
-    await srv.callToolText('hadron_list_apps', {});
-    const out = await srv.callToolText('hadron_start_session', { description: 'x' });
+    await srv.callToolText('amalit_list_apps', {});
+    const out = await srv.callToolText('amalit_start_session', { description: 'x' });
     expect(out).toContain('no_active_app');
     expect(out).toContain('re-established');
   });
@@ -194,14 +194,14 @@ describe('#1009 — App scope recovery reaches the rest of the worker flow', () 
     return startWorkerSessionGql({ workerRef: worker.id, userId: user.id, appId: app.id });
   }
 
-  it('hadron_end_session recovers from its own id — no new argument needed', async () => {
+  it('amalit_end_session recovers from its own id — no new argument needed', async () => {
     // The sharpest case in the gap: after a reconnect a multi-App caller could
     // neither continue the session NOR end it, leaving the worker session open
     // and blocking another bind while it still read live.
     const sessionId = await startThenReconnect();
     const after = server({ isReconnect: true });
 
-    const out = await after.callToolText('hadron_end_session', {
+    const out = await after.callToolText('amalit_end_session', {
       id: sessionId,
       summary: 'done',
     });
@@ -212,7 +212,7 @@ describe('#1009 — App scope recovery reaches the rest of the worker flow', () 
   });
 
   // #3082: the list_workers and cast_worker recovery tests were deleted with their tools (disabled). The recovery
-  // gate they leaned on is the one hadron_end_session's test above and the stranger test below still pin.
+  // gate they leaned on is the one amalit_end_session's test above and the stranger test below still pin.
 
   it("still refuses another user's session as an App hint", async () => {
     // The recovery gate is unchanged by this issue — re-pinned here because
@@ -225,7 +225,7 @@ describe('#1009 — App scope recovery reaches the rest of the worker flow', () 
       { userId: stranger.id, roles: ['READER'], clientId: `user:${stranger.id}` } as AuthContext,
       { sessionId: `mcp-rc-x-${generateId()}`, ...MULTI_APP },
     );
-    expect(await srv.callToolText('hadron_end_session', { id: sessionId, summary: 'x' })).toContain(
+    expect(await srv.callToolText('amalit_end_session', { id: sessionId, summary: 'x' })).toContain(
       'multiple_apps_resolved',
     );
   });

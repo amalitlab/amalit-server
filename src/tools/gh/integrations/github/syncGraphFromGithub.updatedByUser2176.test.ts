@@ -1,5 +1,5 @@
 /**
- * #2176: a git sync is a SYSTEM write. Run inside a user's request, as the `hadron_sync_graph` MCP tool runs it, the
+ * #2176: a git sync is a SYSTEM write. Run inside a user's request, as the `amalit_sync_graph` MCP tool runs it, the
  * real sync write path clears the node's updatedByUser, and a sibling write after it in the same request still
  * records that user (the system scope never mutates the request's holder).
  */
@@ -46,7 +46,7 @@ beforeEach(async () => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-describe('#2176 hadron_sync_graph is a system write', () => {
+describe('#2176 amalit_sync_graph is a system write', () => {
   it('clears updatedByUser on the synced node, and a sibling user write in the same request keeps the user', async () => {
     await db.node.create({ data: { id: syncedId, memoryId: graph.id, loc: 'synced', name: 'Before', content: 'Old body', ownerRepo: 'test/repo' } });
     const sibling = await db.node.create({ data: { memoryId: graph.id, loc: 'sibling', name: 'Sibling' } });

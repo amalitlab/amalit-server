@@ -1,7 +1,7 @@
 /**
  * hadron-server#6049 (gate amended for removeEdge, chat #174715): MCP parity for the edge-set freshness marker. The three edge
  * tools return the marker their own transaction left (`Source edge set: N`), the node read carries it (`Edge set: N`), and the
- * inline edges of `hadron_update_node` advance it like every other writer.
+ * inline edges of `amalit_update_node` advance it like every other writer.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
@@ -38,50 +38,50 @@ beforeEach(async () => {
 });
 
 describe('#6049 MCP edge tools return the marker their transaction left', () => {
-  it('hadron_create_edge', async () => {
-    const out = await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+  it('amalit_create_edge', async () => {
+    const out = await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     expect(sourceLine(out)).toBe('Source edge set: 1');
     expect(await markOf(source.id)).toBe(1);
   });
 
-  it('hadron_update_edge', async () => {
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+  it('amalit_update_edge', async () => {
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     const edge = await db.edge.findFirstOrThrow({ where: { sourceId: source.id } });
-    const out = await call('hadron_update_edge', { edgeRef: edge.id, name: 'needs' });
+    const out = await call('amalit_update_edge', { edgeRef: edge.id, name: 'needs' });
     expect(sourceLine(out)).toBe('Source edge set: 2');
     expect(await markOf(source.id)).toBe(2);
   });
 
-  it('hadron_delete_edge', async () => {
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+  it('amalit_delete_edge', async () => {
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     const edge = await db.edge.findFirstOrThrow({ where: { sourceId: source.id } });
-    const out = await call('hadron_delete_edge', { edgeRef: edge.id });
+    const out = await call('amalit_delete_edge', { edgeRef: edge.id });
     expect(out).toContain(`Edge deleted: ${edge.id}`);
     expect(sourceLine(out)).toBe('Source edge set: 2');
     expect(await markOf(source.id)).toBe(2);
   });
 
-  it('control: a refused hadron_delete_edge carries no marker (green on main too)', async () => {
-    const out = await call('hadron_delete_edge', { edgeRef: generateId() });
+  it('control: a refused amalit_delete_edge carries no marker (green on main too)', async () => {
+    const out = await call('amalit_delete_edge', { edgeRef: generateId() });
     expect(out).toContain('Edge not found');
     expect(sourceLine(out)).toBeUndefined();
   });
 
-  it('hadron_update_node edges advance it, removal by omission included', async () => {
-    await call('hadron_update_node', { urn: urnOf('source'), edges: [{ targetUrn: urnOf('a'), name: 'uses' }] });
+  it('amalit_update_node edges advance it, removal by omission included', async () => {
+    await call('amalit_update_node', { urn: urnOf('source'), edges: [{ targetUrn: urnOf('a'), name: 'uses' }] });
     expect(await markOf(source.id)).toBe(1);
-    await call('hadron_update_node', { urn: urnOf('source'), edges: [{ targetUrn: urnOf('b'), name: 'uses' }] });
+    await call('amalit_update_node', { urn: urnOf('source'), edges: [{ targetUrn: urnOf('b'), name: 'uses' }] });
     expect(await markOf(source.id)).toBe(2);
   });
 });
 
 describe('#6049 the MCP node read carries the marker', () => {
   it('omitted while no edge write is recorded, then the current value', async () => {
-    const before = await call('hadron_get_node', { urn: urnOf('source') });
+    const before = await call('amalit_get_node', { urn: urnOf('source') });
     expect(before).not.toMatch(/^Edge set:/m);
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'uses' });
-    const after = await call('hadron_get_node', { urn: urnOf('source') });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'uses' });
+    const after = await call('amalit_get_node', { urn: urnOf('source') });
     expect(after).toMatch(/^Edge set: 2$/m);
   });
 });
@@ -92,17 +92,17 @@ describe('#6049 the MCP node read carries the marker', () => {
  */
 describe('#6049 the MCP node read never shows a marker newer than the edges it lists', () => {
   it('a save committed between the load and the render', async () => {
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     const row = await loadCurrentReadProjection(source.id, memoryId, auth());
     expect(row!.outgoingEdges).toHaveLength(1);
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'raced' });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: b.id, name: 'raced' });
     expect(await markOf(source.id)).toBe(2);
     const text = await renderNodeReadProjection(row!, 'content', { auth: auth() });
     expect(text).toMatch(/^Edge set: 1$/m);
   });
 
   it('control: the inherited-read guard still omits the line', async () => {
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     const row = await loadCurrentReadProjection(source.id, memoryId, auth());
     const inherited = { ...row!, inheritedFrom: { agentUrn: 'hrn:agent:edgemarks6049mcp.example:base', via: memoryId } };
     const text = await renderNodeReadProjection(inherited as never, 'content', { auth: auth() });
@@ -124,30 +124,30 @@ describe('#6049 a target leaving or rejoining the visible edge set advances the 
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'edgemarks6049mcp.example' } });
     otherUrn = 'edgemarks6049mcp.example:other';
     otherId = (await db.memory.create({ data: { name: 'Other', urn: otherUrn, class: 'knowledge', organizationId: org.id } })).id;
-    await call('hadron_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
+    await call('amalit_create_edge', { sourceUrn: source.id, targetUrn: a.id, name: 'uses' });
     expect(await markOf(source.id)).toBe(1);
   });
 
   it('the target soft-deleted, then restored', async () => {
-    expect(await call('hadron_delete_node', { urn: urnOf('a') })).not.toContain('ERROR');
+    expect(await call('amalit_delete_node', { urn: urnOf('a') })).not.toContain('ERROR');
     expect(await visibleTargets()).toEqual([]);
     expect(await markOf(source.id)).toBe(2);
-    expect(await call('hadron_restore_node', { nodeRef: a.id })).not.toMatch(/^\[/);
+    expect(await call('amalit_restore_node', { nodeRef: a.id })).not.toMatch(/^\[/);
     expect(await visibleTargets()).toEqual([a.id]);
     expect(await markOf(source.id)).toBe(3);
   });
 
   it('the target moved out of the source memory, then back in', async () => {
-    expect(await call('hadron_move_node', { urn: urnOf('a'), targetUrn: `hrn:node:${otherUrn}:a` })).not.toContain('ERROR');
+    expect(await call('amalit_move_node', { urn: urnOf('a'), targetUrn: `hrn:node:${otherUrn}:a` })).not.toContain('ERROR');
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).memoryId).toBe(otherId);
     expect(await markOf(source.id)).toBe(2);
-    expect(await call('hadron_move_node', { urn: `hrn:node:${otherUrn}:a`, targetUrn: urnOf('a') })).not.toContain('ERROR');
+    expect(await call('amalit_move_node', { urn: `hrn:node:${otherUrn}:a`, targetUrn: urnOf('a') })).not.toContain('ERROR');
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).memoryId).toBe(memoryId);
     expect(await markOf(source.id)).toBe(3);
   });
 
   it('control: a content edit of the target moves no marker', async () => {
-    await call('hadron_update_node', { urn: urnOf('a'), content: 'edited' });
+    await call('amalit_update_node', { urn: urnOf('a'), content: 'edited' });
     expect(await markOf(source.id)).toBe(1);
   });
 

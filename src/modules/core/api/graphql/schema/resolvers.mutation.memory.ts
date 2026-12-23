@@ -138,8 +138,7 @@ import {
   type NodeMergeField,
 } from '../../../lib/nodeMerge.js';
 import { recordUrnRename } from '../../../lib/urnAlias.js';
-import {
-  requireCallerIdentity,
+import { requireCallerIdentity,
   type Context,
   requireRole,
   requireOrgRole,
@@ -169,8 +168,7 @@ import {
   resolveRequiredMemoryRef,
   getAccessibleMemoryIds,
   type MergeMemoriesInput,
-  deriveMemorySlug,
-} from './resolvers.helpers.js';
+  deriveMemorySlug, type ContextBase } from './resolvers.helpers.js';
 import { requireOrgAction } from '../../../../auth/lib/auth/orgAction.js';
 import { deleteMemoryInTx } from './memoryDelete.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
@@ -303,7 +301,7 @@ const resolveShareMemoryRef = (ctx: Context, memoryRef: string): Promise<string>
  * missing answer.
  */
 async function refuseHiddenSubscriptionMemory(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   memoryRef: string,
 ): Promise<void> {
@@ -319,7 +317,7 @@ async function refuseHiddenSubscriptionMemory(
  * not an oracle for the memory's existence either.
  */
 async function requireMemorySubscription(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   organizationId: string,
   memoryRef: string,
@@ -2771,7 +2769,7 @@ export const memoryMutations = {
       });
     },
 
-    // Spec cor:api:060 — run a task by loose name (mirrors hadron_run_task MCP tool).
+    // Spec cor:api:060 — run a task by loose name (mirrors amalit_run_task MCP tool).
     // Accepts task/memory hints (case-insensitive substring match) or a fully-qualified
     // URN. Reuses the action runner: {{arg}} substitution, inlined dependencies, usage event.
     createMemoryShare: async (

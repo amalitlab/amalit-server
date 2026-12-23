@@ -1,6 +1,6 @@
 /**
- * `core`'s governed-kind doors over MCP: `hadron_create_task`, `hadron_update_task`, `hadron_create_review` and
- * `hadron_update_review` (#7499, PR 3 of 4: moved from the composition's MCP server), and the check of whether a generic
+ * `core`'s governed-kind doors over MCP: `amalit_create_task`, `amalit_update_task`, `amalit_create_review` and
+ * `amalit_update_review` (#7499, PR 3 of 4: moved from the composition's MCP server), and the check of whether a generic
  * write could be replayed through one of them, which the generic node tools use in their refusals.
  *
  * Each delegates to the kind's door in `core`'s own `nodeMutations`.
@@ -99,9 +99,9 @@ export function registerGovernedDoorTools(
   /** The GraphQL context for a delegated door call. */
   const doorCtx = (canReplay?: Context['governedCanReplay']): Context => mcpDoorCtx(auth, canReplay);
 
-  // ── the GOVERNED-KIND doors: hadron_create_task / _review and their updates ──
+  // ── the GOVERNED-KIND doors: amalit_create_task / _review and their updates ──
   //
-  // #1201. `hadron_create_node` and `hadron_update_node` REFUSE a write that
+  // #1201. `amalit_create_node` and `amalit_update_node` REFUSE a write that
   // would produce a governed node; these are how an agent produces one
   // deliberately. They delegate to the kind's GraphQL door rather than
   // reimplementing the write, so the exemption is decided server-side per kind
@@ -128,7 +128,7 @@ export function registerGovernedDoorTools(
   //
   // Named `create`/`update`, not `author`: six `create_*` tools and six
   // `update_*` tools already exist here and zero `author_*` ones, and
-  // `hadron_run_task` already establishes "task" as a noun on this surface.
+  // `amalit_run_task` already establishes "task" as a noun on this surface.
   // A second verb for the same act buys nothing a reader can act on.
 
   /** One handler shape for all four tools — the kind and the mode are the only variables. */
@@ -160,7 +160,7 @@ export function registerGovernedDoorTools(
       delete fields.skill;
       if (agent !== undefined || trigger !== undefined) {
         if (typeof agent !== 'string' || agent.trim() === '' || typeof trigger !== 'string' || trigger.trim() === '') {
-          return textResult('hadron_create_task: "agent" and "trigger" go together: name the Agent whose tasks index lists this task and the trigger label for it.');
+          return textResult('amalit_create_task: "agent" and "trigger" go together: name the Agent whose tasks index lists this task and the trigger label for it.');
         }
         taskIndex = { agent, trigger };
       }
@@ -179,7 +179,7 @@ export function registerGovernedDoorTools(
         const empty = emptyNodeLocRefusal(rawUrn, 'loc');
         if (empty) return empty;
       }
-      return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
+      return toolErrorResult(e, () => (e as Error).message, `amalit_${mode}_${kind}:parseUrn`);
     }
     const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
     if (fragRefusal) return refusalResult(fragRefusal);
@@ -191,7 +191,7 @@ export function registerGovernedDoorTools(
     try {
       validateLocOrThrow(loc, 'loc');
     } catch (e) {
-      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
+      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `amalit_${mode}_${kind}:validateLoc`);
     }
 
     // `name` is optional in the shared arg set because an UPDATE preserves it,
@@ -200,7 +200,7 @@ export function registerGovernedDoorTools(
     // Without this the omission surfaces from somewhere deeper as a Prisma or
     // validation error that names neither the field nor the tool.
     if (mode === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) {
-      return refusalResult(`hadron_create_${kind}: "name" is required when creating a node.`);
+      return refusalResult(`amalit_create_${kind}: "name" is required when creating a node.`);
     }
 
     // On CREATE the governed signal is set BY THE DOOR, never by the caller:
@@ -226,7 +226,7 @@ export function registerGovernedDoorTools(
         const asked = fields.role;
         if (asked != null && !(typeof asked === 'string' && roleIsOrDescendsFrom(asked, entry.signal.value))) {
           return textResult(
-            `hadron_create_${kind}: "role" must be "${entry.signal.value}" or a dotted "${entry.signal.value}.<sub-role>" (got ${JSON.stringify(asked)}).`,
+            `amalit_create_${kind}: "role" must be "${entry.signal.value}" or a dotted "${entry.signal.value}.<sub-role>" (got ${JSON.stringify(asked)}).`,
           );
         }
         signal = { role: typeof asked === 'string' ? asked : entry.signal.value };
@@ -247,34 +247,34 @@ export function registerGovernedDoorTools(
       return toolErrorResult(e, () => {
         const code = (e as { extensions?: { code?: string } }).extensions?.code;
         return code ? `[${String(code).toLowerCase()}] ${(e as Error).message}` : `Error: ${(e as Error).message}`;
-      }, `hadron_${mode}_${kind}:resolver`);
+      }, `amalit_${mode}_${kind}:resolver`);
     }
   }
 
   server.tool(
-    'hadron_create_task',
-    'Create a RUNNABLE node — a task `hadron_run_task` can execute. This is the only way to author one: `hadron_create_node` refuses a write that would produce a runnable node, because authoring something the platform will EXECUTE is not the same act as writing prose. The runnable flag is set by this tool, so you do not pass it. Use it when you are deliberately writing a procedure for an agent to run; for ordinary notes, docs or findings use hadron_create_node. To list the task on an Agent\'s task list in the same step, pass `agent` and `trigger` together: the node and one edge to the node the Agent\'s tasksIndexRef names are written in one transaction, so either both exist or neither does (the task must be created in that Agent\'s own system memory).',
+    'amalit_create_task',
+    'Create a RUNNABLE node — a task `amalit_run_task` can execute. This is the only way to author one: `amalit_create_node` refuses a write that would produce a runnable node, because authoring something the platform will EXECUTE is not the same act as writing prose. The runnable flag is set by this tool, so you do not pass it. Use it when you are deliberately writing a procedure for an agent to run; for ordinary notes, docs or findings use amalit_create_node. To list the task on an Agent\'s task list in the same step, pass `agent` and `trigger` together: the node and one edge to the node the Agent\'s tasksIndexRef names are written in one transaction, so either both exist or neither does (the task must be created in that Agent\'s own system memory).',
     taskCreateArgs,
     async (args) => callGovernedDoor('task', 'create', taskCreateArgs, args),
   );
 
   server.tool(
-    'hadron_update_task',
-    'Edit an existing RUNNABLE node. Needed because `hadron_update_node` refuses ANY edit whose result is still a runnable node — including one that changes only prose — so that a procedure the platform executes cannot be rewritten through the generic surface. Omitted fields are preserved. Pass isRunnable: false to RETIRE the task.',
+    'amalit_update_task',
+    'Edit an existing RUNNABLE node. Needed because `amalit_update_node` refuses ANY edit whose result is still a runnable node — including one that changes only prose — so that a procedure the platform executes cannot be rewritten through the generic surface. Omitted fields are preserved. Pass isRunnable: false to RETIRE the task.',
     taskUpdateArgs,
     async (args) => callGovernedDoor('task', 'update', taskUpdateArgs, args),
   );
 
   server.tool(
-    'hadron_create_review',
-    'Create a REVIEW node — a check on work performed. Reviews are not coding-specific: any work can be reviewed, and a review may be a SAFETY check, which is why removing or rewriting one is treated as an attack and why `hadron_create_node` refuses to author one. The review role is set by this tool: "review" by default, or pass a dotted review sub-role such as "review.security". Reach for this when recording what must be verified about a piece of work, not when writing up the work itself.',
+    'amalit_create_review',
+    'Create a REVIEW node — a check on work performed. Reviews are not coding-specific: any work can be reviewed, and a review may be a SAFETY check, which is why removing or rewriting one is treated as an attack and why `amalit_create_node` refuses to author one. The review role is set by this tool: "review" by default, or pass a dotted review sub-role such as "review.security". Reach for this when recording what must be verified about a piece of work, not when writing up the work itself.',
     reviewCreateArgs,
     async (args) => callGovernedDoor('review', 'create', reviewCreateArgs, args),
   );
 
   server.tool(
-    'hadron_update_review',
-    'Edit an existing REVIEW node. Needed because `hadron_update_node` refuses any edit whose result is still a review node — a safety check must not be rewritable through the generic surface. Omitted fields are preserved. Pass role: null to RETIRE the node from the review kind.',
+    'amalit_update_review',
+    'Edit an existing REVIEW node. Needed because `amalit_update_node` refuses any edit whose result is still a review node — a safety check must not be rewritable through the generic surface. Omitted fields are preserved. Pass role: null to RETIRE the node from the review kind.',
     reviewUpdateArgs,
     async (args) => callGovernedDoor('review', 'update', reviewUpdateArgs, args),
   );

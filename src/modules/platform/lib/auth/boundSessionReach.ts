@@ -6,9 +6,9 @@
  * for a write, its own pre-check on the loaded row (a Worker's memory, or a row with no `user_memory_of_agent_id`, is
  * refused before this is asked).
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { sessionScopedMemoryIds } from './sessionScopedMemoryIds.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Memory id → `READ_ONLY` or `READ_WRITE`: the session's verified reach. Point reads separately admit named PUBLIC
@@ -16,7 +16,7 @@ import { sessionScopedMemoryIds } from './sessionScopedMemoryIds.js';
  * cannot answer this shape.
  */
 export async function boundSessionAccess(
-  db: PrismaClient, appId: string, sessionId: string, auth: AuthContext,
+  db: DbClient, appId: string, sessionId: string, auth: AuthContext,
 ): Promise<Map<string, string>> {
   const ids = await sessionScopedMemoryIds(db, appId, sessionId, auth);
   const session = await db.session.findUnique({
@@ -43,7 +43,7 @@ export async function boundSessionAccess(
  * provenance; its other admissible row (the agent's system memory) is deliberately not writable.
  */
 export async function boundSessionWrites(
-  db: PrismaClient, appId: string, sessionId: string, auth: AuthContext, memoryId: string,
+  db: DbClient, appId: string, sessionId: string, auth: AuthContext, memoryId: string,
 ): Promise<boolean> {
   const session = await db.session.findUnique({
     where: { id: sessionId },

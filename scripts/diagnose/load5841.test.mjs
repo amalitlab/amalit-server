@@ -51,14 +51,14 @@ const go = (c, srv, over = {}) => c.drive(run({ base: 'http://x', key: 'syntheti
 test('active parses, and the mix is exactly 60/25/15', () => {
   expect(parseWorkload('active', 100).active).toBe(true);
   const n = (t) => ACTIVE_MIX.filter((x) => x === t).length;
-  expect([n('hadron_get_node'), n('hadron_find_nodes'), n('hadron_update_node')]).toEqual([12, 5, 3]);
+  expect([n('amalit_get_node'), n('amalit_find_nodes'), n('amalit_update_node')]).toEqual([12, 5, 3]);
   expect(ACTIVE_MIX).toHaveLength(20);
 });
 
 test('tool calls address only the scale fixture memory', () => {
   for (let c = 0; c < 30; c++) for (let n = 0; n < 40; n++) {
     const { name, arguments: a } = activeToolCall(c, n, memory);
-    if (name === 'hadron_find_nodes') expect(a.memoryUrn).toBe('hrn:mem:e2e-alpha:perf-2899-1000');
+    if (name === 'amalit_find_nodes') expect(a.memoryUrn).toBe('hrn:mem:e2e-alpha:perf-2899-1000');
     else expect(a.urn).toMatch(/^hrn:node:e2e-alpha:perf-2899-1000:g0[0-9]{3}$/);
   }
 });
@@ -72,9 +72,9 @@ test('rate and mix over a window: 100 clients at 6/min for 5 min, one call per 1
   expect(r.active.ok).toBe(r.active.total);
   expect(r.active.missed).toBe(0);
   const share = (t) => (r.active.byTool[t] ?? 0) / r.active.total;
-  expect(share('hadron_get_node')).toBeCloseTo(0.6, 1);
-  expect(share('hadron_find_nodes')).toBeCloseTo(0.25, 1);
-  expect(share('hadron_update_node')).toBeCloseTo(0.15, 1);
+  expect(share('amalit_get_node')).toBeCloseTo(0.6, 1);
+  expect(share('amalit_find_nodes')).toBeCloseTo(0.25, 1);
+  expect(share('amalit_update_node')).toBeCloseTo(0.15, 1);
   expect(new Set(srv.calls.map((x) => x.sid)).size).toBe(100);
   expect(workloadValid('active', r.counts, r.active)).toBe(true);
 });
@@ -134,10 +134,10 @@ test('an error is counted, never thrown, and is reported rather than refused', a
 
 test('a principal that cannot write does not pass on reads: every tool of the mix needs a success', async () => {
   const c = clock();
-  const srv = fakeServer((b) => (b.params.name === 'hadron_update_node'
+  const srv = fakeServer((b) => (b.params.name === 'amalit_update_node'
     ? reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[forbidden] no"}]}}') : reply(200, ok)));
   const r = await go(c, srv, { clients: 4 });
-  expect(r.active.okByTool.hadron_update_node ?? 0).toBe(0);
+  expect(r.active.okByTool.amalit_update_node ?? 0).toBe(0);
   expect(r.active.ok).toBeGreaterThan(0);
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
 });
@@ -183,9 +183,9 @@ test('a failed handshake is a startup failure: that client is not counted open a
   expect(r.active.startupFailed).toBe(1);
   expect(r.counts.other).toBe(0);          // a startup failure is not a tool error
   expect(r.active.errors).toBe(0);
-  expect(r.active.okByTool.hadron_get_node).toBeGreaterThan(0);   // the healthy client succeeded on every tool
-  expect(r.active.okByTool.hadron_find_nodes).toBeGreaterThan(0);
-  expect(r.active.okByTool.hadron_update_node).toBeGreaterThan(0);
+  expect(r.active.okByTool.amalit_get_node).toBeGreaterThan(0);   // the healthy client succeeded on every tool
+  expect(r.active.okByTool.amalit_find_nodes).toBeGreaterThan(0);
+  expect(r.active.okByTool.amalit_update_node).toBeGreaterThan(0);
   expect(new Set(srv.calls.map((x) => x.sid))).toEqual(new Set(['s1']));
   expect(workloadValid('active', r.counts, r.active)).toBe(false);
   // and a transport failure of the notification is the same
@@ -206,7 +206,7 @@ test('a stalled call times out and is counted; an abort ends the run, sleeps inc
   } };
   const r = await go(c, stalled, { clients: 1, durationMs: 100_000, callTimeoutMs: 20 });
   expect(r.active.errors).toBeGreaterThan(0);
-  expect(r.active.errorCodes['hadron_get_node:transport']).toBeGreaterThan(0);
+  expect(r.active.errorCodes['amalit_get_node:transport']).toBeGreaterThan(0);
   // abort during a sleep: the run ends without the virtual clock ever reaching the deadline
   const ac = new AbortController();
   const p = run({ base: 'http://x', key: 'k', workload: 'active', durationMs: 3_600_000, cap: 1, clients: 1, ratePerMin: 1, memory, fetchImpl: fakeServer().fetchImpl, now: Date.now, sleep: abortableSleep, signal: ac.signal });
@@ -361,7 +361,7 @@ test('a failed call is labelled by its bracketed code, never by message text', a
   const c = clock();
   const srv = fakeServer(() => reply(200, '{"jsonrpc":"2.0","result":{"isError":true,"content":[{"type":"text","text":"[forbidden] secret words"}]}}'));
   const r = await go(c, srv, { clients: 1, durationMs: 20_000 });
-  expect(r.active.errorCodes).toEqual({ 'hadron_get_node:forbidden': r.active.errors });
+  expect(r.active.errorCodes).toEqual({ 'amalit_get_node:forbidden': r.active.errors });
   expect(r.active.errors).toBeGreaterThan(0);
   expect(JSON.stringify(r.active)).not.toContain('secret words');
 });

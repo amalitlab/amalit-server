@@ -28,6 +28,7 @@ function fixture() {
       if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(dir);
       if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
       if (a[0] === 'rev-parse') return ok(main);
+      if (a[0] === 'ls-tree') return ok('');
       if (a[0] === 'status') return ok(clean ? '' : ' M source.ts');
       if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
       if (a[0] === 'fetch') { fetched = true; return ok(); }

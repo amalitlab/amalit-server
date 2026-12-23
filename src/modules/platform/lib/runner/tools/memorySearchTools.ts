@@ -131,7 +131,7 @@ export const amalitFindNodes: RunToolDef = {
         ctx.principal.organizationId !== (orgIdOf(tenant) ?? undefined) || (ctx.principal.userId ?? null) !== (run.userId ?? null)) {
       throw new Error('hadron_find_nodes: invalid run principal.');
     }
-    const principal = withoutRequestCaches(ctx.principal, ctx.db);
+    const principal = { ...withoutRequestCaches(ctx.principal), db: ctx.db };
     const fence = { ...ownedBy(tenant), isEncrypted: false, deletedAt: null };
     let namedId: string | undefined;
     if (typeof args.memoryUrn === 'string') {

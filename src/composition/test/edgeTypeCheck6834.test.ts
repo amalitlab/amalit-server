@@ -146,10 +146,10 @@ describe('#6834 item 2: label-less types that derive one loc keep refusing, and 
     expect((await db.edge.findMany({ where: { sourceId: a.id } })).map((r) => [r.id, r.type])).toEqual([[plain.id, 'relation']]);
   });
 
-  it('MCP hadron_create_edge answers [edge_loc_conflict] with the same guidance and keeps the first edge', async () => {
+  it('MCP amalit_create_edge answers [edge_loc_conflict] with the same guidance and keeps the first edge', async () => {
     const client = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
-    expect(await client.callToolText('hadron_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has space' })).toMatch(/^Edge /);
-    const refused = await client.callToolText('hadron_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has-space' });
+    expect(await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has space' })).toMatch(/^Edge /);
+    const refused = await client.callToolText('amalit_create_edge', { sourceUrn: a.id, targetUrn: b.id, type: 'has-space' });
     expect(refused).toContain('[edge_loc_conflict]');
     expect(refused).toMatch(guidance);
     expect((await db.edge.findMany({ where: { sourceId: a.id } })).map((r) => r.type)).toEqual(['has space']);

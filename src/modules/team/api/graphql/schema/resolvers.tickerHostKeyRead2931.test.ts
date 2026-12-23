@@ -417,7 +417,7 @@ describe('#2931 the nested surface is no wider than today (executable schema)', 
 });
 
 describe('#2931 no MCP (R-e): an MCP connection authenticated by the host key is refused as today', () => {
-  // #3082: hadron_ticker_list is off over MCP (the tool is unregistered, so a host-key connection cannot reach it at all). The
+  // #3082: amalit_ticker_list is off over MCP (the tool is unregistered, so a host-key connection cannot reach it at all). The
   // refusal it relayed is the resolver's, which reads the `transport: 'mcp'` context the MCP layer built: called directly.
   const mcpCtx = (k: { id: string }) => keyCtx(k, { transport: 'mcp' } as Partial<Context>);
 

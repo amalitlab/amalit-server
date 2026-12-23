@@ -2,7 +2,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 /**
  * #1934 — cor:agt:070:04: a host key never drives the session it starts. "Drives" is ANY session write (Ada's ruling,
  * team chat #11486 item 4): updating, ending, or recording work against it. Two refusals on the shared session write
- * gate (GraphQL `requireSessionWriteAccess`, and MCP `hadron_end_session`, which shares the same predicate). The gate's
+ * gate (GraphQL `requireSessionWriteAccess`, and MCP `amalit_end_session`, which shares the same predicate). The gate's
  * other two callers, posting to the team chat as a session and recording work against one, already refuse every pure
  * App key upstream (their membership and worklog gates), so they gain the refusal only as defence in depth:
  *
@@ -203,30 +203,30 @@ describe('GraphQL: a plain App key writes only user-less sessions (Holger\'s rul
   });
 });
 
-describe('MCP hadron_end_session shares the gate', () => {
+describe('MCP amalit_end_session shares the gate', () => {
   it('the host key cannot end the launched session; neither can a plain key', async () => {
     const s = await launchedSession();
-    expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
-    expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
+    expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
+    expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
     expect((await row(s.id)).endedAt).toBeNull();
   });
 
   it('a host key cannot end an ordinary App session either', async () => {
     const s = await ordinarySession();
-    expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
+    expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
     expect((await row(s.id)).endedAt).toBeNull();
   });
 
   it('a plain App key cannot end a person\'s session or a held worker session (#11860)', async () => {
     for (const s of [await personSession(), await heldWorkerSession()]) {
-      expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
+      expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
       expect((await row(s.id)).endedAt).toBeNull();
     }
   });
 
   it('control (#11860): a plain App key still ends a user-less session of its App', async () => {
     const s = await ordinarySession();
-    expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('hadron_end_session', { id: s.id })).toContain('Session ended');
+    expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('amalit_end_session', { id: s.id })).toContain('Session ended');
   });
 });
 
@@ -266,11 +266,11 @@ describe('#1969: a host key\'s refused session write is recorded as a host-key u
     ].sort());
   });
 
-  it('MCP hadron_end_session records through the same site, on both clauses', async () => {
+  it('MCP amalit_end_session records through the same site, on both clauses', async () => {
     const launched = await launchedSession();
     const ordinary = await ordinarySession();
     for (const s of [launched, ordinary]) {
-      expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
+      expect(await createTestableMcpServer(keyAuth(orca1)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
     }
     expect((await sessionUses()).map(shape)).toEqual([
       [orca1.id, app.id, 'orca1', null, null, 'FORBIDDEN'],
@@ -283,7 +283,7 @@ describe('#1969: a host key\'s refused session write is recorded as a host-key u
     const person = await personSession();
     for (const s of [launched, person]) {
       expect(await code(update(keyCtx(plainKey), s.id))).toBe('FORBIDDEN');
-      expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('hadron_end_session', { id: s.id })).toContain('Forbidden');
+      expect(await createTestableMcpServer(keyAuth(plainKey)).callToolText('amalit_end_session', { id: s.id })).toContain('Forbidden');
     }
     expect(await db.hostKeyUse.count({ where: { appKeyId: plainKey.id } })).toBe(0);
   });

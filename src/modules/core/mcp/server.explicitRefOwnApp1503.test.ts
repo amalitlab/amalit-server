@@ -6,8 +6,8 @@
  * and App-selectability requirements, so:
  *
  * - the owner can read and write it by naming it, and every MCP surface agrees
- *   (before the fix `hadron_replace_text` wrote through GraphQL's #1500
- *   shortcut while `hadron_update_node` and `hadron_get_node` refused);
+ *   (before the fix `amalit_replace_text` wrote through GraphQL's #1500
+ *   shortcut while `amalit_update_node` and `amalit_get_node` refused);
  * - unscoped listings and inferred traversals (stored edges, linked task refs)
  *   stay with the selected App; a named parentRel is an explicit reference;
  * - the owner can explicitly reach it without membership or a live App;
@@ -69,15 +69,15 @@ it('a direct sign-in can use delegated MCP writes after its personal subscriptio
   const { mem, agent, node, urn } = await ownedAppAMemory('personal');
   await db.agentSubscription.update({ where: { userId_agentId: { userId: owner.id, agentId: agent.id } }, data: { revokedAt: new Date() } });
   const mcp = createTestableMcpServer(userSelecting(owner.id, appA.id));
-  const replaced = await mcp.callToolText('hadron_replace_text', { oldText: 'cat', newText: 'dog', nodeUrns: [urn], fields: ['content'] });
+  const replaced = await mcp.callToolText('amalit_replace_text', { oldText: 'cat', newText: 'dog', nodeUrns: [urn], fields: ['content'] });
   expect(replaced).not.toMatch(/forbidden|not found|denied/i);
   expect(await content(node.id)).toBe('dog sentinel');
-  const comment = await mcp.callToolText('hadron_create_comment', { targetRef: urn, body: 'owner comment' });
+  const comment = await mcp.callToolText('amalit_create_comment', { targetRef: urn, body: 'owner comment' });
   expect(comment).not.toMatch(/forbidden|not found|denied/i);
   expect(await db.node.count({ where: { nodeType: 'comment', memoryId: node.memoryId } })).toBe(1);
   const assetId = generateId();
   await db.asset.create({ data: { id: assetId, memoryId: mem.id, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: `k-${assetId}`, scanStatus: 'CLEAN' } });
-  await mcp.callToolText('hadron_set_asset_public_link', { asset: assetId, enabled: true });
+  await mcp.callToolText('amalit_set_asset_public_link', { asset: assetId, enabled: true });
   expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).publicLinkEnabled).toBe(true);
 });
 
@@ -93,8 +93,8 @@ it.each([
   await db.asset.create({ data: { id: assetId, memoryId: mem.id, filename: 'f.pdf', mimeType: 'application/pdf', sizeBytes: 1, storageKey: `k-${assetId}`, scanStatus: 'CLEAN' } });
   const { userApiKey } = await mintUserApiKey(db, { userId: owner.id, createdBy: owner.id, label: 'owner key', issuedVia: 'portal' });
   const mcp = createTestableMcpServer(userSelecting(owner.id, appA.id, { ...binding, signInCredential: undefined, apiKeyId: userApiKey.id }));
-  await mcp.callToolText('hadron_create_comment', { targetRef: urn, body: 'not allowed' });
-  await mcp.callToolText('hadron_set_asset_public_link', { asset: assetId, enabled: true });
+  await mcp.callToolText('amalit_create_comment', { targetRef: urn, body: 'not allowed' });
+  await mcp.callToolText('amalit_set_asset_public_link', { asset: assetId, enabled: true });
   expect(await db.node.count({ where: { nodeType: 'comment', memoryId: mem.id } })).toBe(0);
   expect((await db.asset.findUniqueOrThrow({ where: { id: assetId } })).publicLinkEnabled).toBe(false);
 });
@@ -102,8 +102,8 @@ it.each([
 /** Both write tools try; returns the node's content afterwards. */
 async function tryBothWrites(auth: AuthContext, urn: string, nodeId: string): Promise<string | null> {
   const mcp = createTestableMcpServer(auth);
-  await mcp.callToolText('hadron_update_node', { urn, content: 'update_node wrote' });
-  await mcp.callToolText('hadron_replace_text', { oldText: 'cat', newText: 'replace_text', nodeUrns: [urn], fields: ['content'] });
+  await mcp.callToolText('amalit_update_node', { urn, content: 'update_node wrote' });
+  await mcp.callToolText('amalit_replace_text', { oldText: 'cat', newText: 'replace_text', nodeUrns: [urn], fields: ['content'] });
   return content(nodeId);
 }
 
@@ -112,16 +112,16 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     const { mem, node, urn, memUrn } = await ownedAppAMemory(memoryClass);
     const mcp = createTestableMcpServer(userSelecting(owner.id, appB.id));
 
-    expect(await mcp.callToolText('hadron_get_node', { urn })).toContain('cat sentinel');
-    expect(await mcp.callToolText('hadron_get_nodes', { refs: [urn] })).toContain('returned 1 node');
-    expect(await mcp.callToolText('hadron_list_nodes', { memoryUrn: memUrn })).toContain(`${mem.urn}:sentinel`);
-    expect(await mcp.callToolText('hadron_find_nodes', { query: 'sentinel', memoryUrn: memUrn } as never)).toContain('Found 1 node');
+    expect(await mcp.callToolText('amalit_get_node', { urn })).toContain('cat sentinel');
+    expect(await mcp.callToolText('amalit_get_nodes', { refs: [urn] })).toContain('returned 1 node');
+    expect(await mcp.callToolText('amalit_list_nodes', { memoryUrn: memUrn })).toContain(`${mem.urn}:sentinel`);
+    expect(await mcp.callToolText('amalit_find_nodes', { query: 'sentinel', memoryUrn: memUrn } as never)).toContain('Found 1 node');
 
-    const updated = await mcp.callToolText('hadron_update_node', { urn, content: 'dog sentinel' });
+    const updated = await mcp.callToolText('amalit_update_node', { urn, content: 'dog sentinel' });
     expect(updated).not.toMatch(/forbidden|not found|denied/i);
     expect(await content(node.id)).toBe('dog sentinel');
 
-    await mcp.callToolText('hadron_replace_text', { oldText: 'dog', newText: 'cow', nodeUrns: [urn], fields: ['content'] });
+    await mcp.callToolText('amalit_replace_text', { oldText: 'dog', newText: 'cow', nodeUrns: [urn], fields: ['content'] });
     expect(await content(node.id)).toBe('cow sentinel');
   });
 
@@ -139,27 +139,27 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
       loc: deriveEdgeLoc(runner.loc, 'depends-on', 'sentinel'), name: 'depends-on',
     } });
     const underB = createTestableMcpServer(userSelecting(owner.id, appB.id));
-    const ran = await underB.callToolText('hadron_run_action', { urn: `hrn:node:${open.urn}:tasks:run-me` });
+    const ran = await underB.callToolText('amalit_run_action', { urn: `hrn:node:${open.urn}:tasks:run-me` });
     expect(ran).toContain('the runnable body');
     expect(ran).not.toContain('cat sentinel');
     // Positive control: naming the App-A node explicitly still works under App B.
-    expect(await underB.callToolText('hadron_get_node', { urn: targetUrn })).toContain('cat sentinel');
+    expect(await underB.callToolText('amalit_get_node', { urn: targetUrn })).toContain('cat sentinel');
   });
 
-  it('a listing stays with the selected App: hadron_list_memories under App B omits it, under App A shows it', async () => {
+  it('a listing stays with the selected App: amalit_list_memories under App B omits it, under App A shows it', async () => {
     const { mem } = await ownedAppAMemory(memoryClass);
-    const underB = await createTestableMcpServer(userSelecting(owner.id, appB.id)).callToolText('hadron_list_memories', {});
+    const underB = await createTestableMcpServer(userSelecting(owner.id, appB.id)).callToolText('amalit_list_memories', {});
     expect(underB).not.toContain(mem.urn);
-    const underA = await createTestableMcpServer(userSelecting(owner.id, appA.id)).callToolText('hadron_list_memories', {});
+    const underA = await createTestableMcpServer(userSelecting(owner.id, appA.id)).callToolText('amalit_list_memories', {});
     expect(underA).toContain(mem.urn);
   });
 
-  it('discovery stays with the selected App: the batch gate and an unscoped hadron_list_nodes omit it', async () => {
+  it('discovery stays with the selected App: the batch gate and an unscoped amalit_list_nodes omit it', async () => {
     const { mem } = await ownedAppAMemory(memoryClass);
     const auth = userSelecting(owner.id, appB.id);
     expect([...await filterReadableMemoryIds(db, auth, [mem.id])]).toEqual([]);
     expect([...await filterReadableMemoryIds(db, userSelecting(owner.id, appA.id), [mem.id])]).toEqual([mem.id]);
-    const browse = await createTestableMcpServer(auth).callToolText('hadron_list_nodes', {});
+    const browse = await createTestableMcpServer(auth).callToolText('amalit_list_nodes', {});
     expect(browse).not.toContain(`${mem.urn}:sentinel`);
   });
 
@@ -191,14 +191,14 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     } as never });
     const mcp = createTestableMcpServer(userSelecting(owner.id, appB.id));
     const urn = `hrn:node:${memB.urn}:authored`;
-    expect(await mcp.callToolText('hadron_get_node', { urn })).toContain('Authored by task: restricted');
-    expect(await mcp.callToolText('hadron_get_nodes', { refs: [urn] })).toContain('Authored by task: restricted');
+    expect(await mcp.callToolText('amalit_get_node', { urn })).toContain('Authored by task: restricted');
+    expect(await mcp.callToolText('amalit_get_nodes', { refs: [urn] })).toContain('Authored by task: restricted');
   });
 
   it('REACHED when the owner has no AppMember row: both write tools and the read agree', async () => {
     const { node, urn } = await ownedAppAMemory(memoryClass);
     await db.appMember.delete({ where: { appId_userId: { appId: appA.id, userId: owner.id } } });
-    expect(await createTestableMcpServer(userSelecting(owner.id, appB.id)).callToolText('hadron_get_node', { urn }))
+    expect(await createTestableMcpServer(userSelecting(owner.id, appB.id)).callToolText('amalit_get_node', { urn }))
       .toContain('cat sentinel');
     expect(await tryBothWrites(userSelecting(owner.id, appB.id), urn, node.id)).toBe('update_node wrote');
   });
@@ -228,10 +228,10 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     }
     const auth = userSelecting(owner.id, appA.id);
     const mcp = createTestableMcpServer(auth);
-    expect(await mcp.callToolText('hadron_list_memories', {})).toContain(mem.urn);
-    expect(await mcp.callToolText('hadron_get_node', { urn })).toContain('cat sentinel');
-    expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: memUrn })).toContain(`Active memory set to: ${memUrn}`);
-    expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
+    expect(await mcp.callToolText('amalit_list_memories', {})).toContain(mem.urn);
+    expect(await mcp.callToolText('amalit_get_node', { urn })).toContain('cat sentinel');
+    expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: memUrn })).toContain(`Active memory set to: ${memUrn}`);
+    expect(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${mem.urn}:new`, name: 'new', content: 'new' })).toContain('Node saved:');
     expect(await tryBothWrites(auth, urn, node.id)).toBe('update_node wrote');
   });
 
@@ -294,7 +294,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
   it('CONTROL: a platform OWNER with App B selected is refused on every surface', async () => {
     const { node, urn } = await ownedAppAMemory(memoryClass);
     await db.appMember.create({ data: { appId: appA.id, userId: admin.id, role: 'owner' } });
-    expect(await createTestableMcpServer(userSelecting(admin.id, appB.id)).callToolText('hadron_get_node', { urn }))
+    expect(await createTestableMcpServer(userSelecting(admin.id, appB.id)).callToolText('amalit_get_node', { urn }))
       .not.toContain('cat sentinel');
     expect(await tryBothWrites(userSelecting(admin.id, appB.id), urn, node.id)).toBe('cat sentinel');
   });
@@ -320,7 +320,7 @@ describe.each(['personal', 'private'] as const)('#1503 (c): own %s memory in App
     const inSession = userSelecting(owner.id, appB.id, binding());
     expect(await canWriteToMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
     expect(await canReadMemory(db, inSession, mem.id, EXPLICIT_REF)).toBe(false);
-    const read = await createTestableMcpServer(inSession).callToolText('hadron_get_node', { urn });
+    const read = await createTestableMcpServer(inSession).callToolText('amalit_get_node', { urn });
     expect(read).not.toContain('cat sentinel');
     expect(read).toMatch(/Memory not found/);
     expect(await tryBothWrites(inSession, urn, node.id)).toBe('cat sentinel');

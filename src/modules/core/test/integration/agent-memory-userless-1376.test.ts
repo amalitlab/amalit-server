@@ -76,11 +76,11 @@ const mcpFor = (auth: { appId: string; userId?: string }) =>
   createTestableMcpServer({ ...auth, roles: ['READER'] } as never);
 
 async function mcpReads(auth: { appId: string; userId?: string }, target: string) {
-  return (await mcpFor(auth).callToolText('hadron_get_node', { urn: nodeUrn(target) })).includes(mem[target]!.content);
+  return (await mcpFor(auth).callToolText('amalit_get_node', { urn: nodeUrn(target) })).includes(mem[target]!.content);
 }
 
 async function mcpWrites(auth: { appId: string; userId?: string }, target: string) {
-  await mcpFor(auth).callToolText('hadron_update_node', { urn: nodeUrn(target), content: 'mcp-tampered' });
+  await mcpFor(auth).callToolText('amalit_update_node', { urn: nodeUrn(target), content: 'mcp-tampered' });
   const after = await db.node.findUniqueOrThrow({ where: { id: mem[target]!.nodeId } });
   const wrote = after.content === 'mcp-tampered';
   if (wrote) await db.node.update({ where: { id: after.id }, data: { content: mem[target]!.content } });

@@ -103,10 +103,10 @@ async function call(mcpSession: string, name: string, args: Record<string, unkno
   const result = JSON.parse(data).result as { isError?: boolean; content?: Array<{ text?: string }> };
   return { text: result?.content?.[0]?.text ?? '', isError: result?.isError === true };
 }
-const getNode = (t: string, urn: string, header?: string) => call(t, 'hadron_get_node', { urn }, header);
-const listMemories = (t: string, header?: string) => call(t, 'hadron_list_memories', {}, header);
+const getNode = (t: string, urn: string, header?: string) => call(t, 'amalit_get_node', { urn }, header);
+const listMemories = (t: string, header?: string) => call(t, 'amalit_list_memories', {}, header);
 const createNode = (t: string, memoryUrn: string, header?: string) =>
-  call(t, 'hadron_create_node', { urn: `hrn:node:${memoryUrn}:probe-${rpc}`, name: 'Probe', content: 'b122 probe' }, header);
+  call(t, 'amalit_create_node', { urn: `hrn:node:${memoryUrn}:probe-${rpc}`, name: 'Probe', content: 'b122 probe' }, header);
 // loc-scope-ok: deliberately every memory: a probe written into ANY memory (the shared one, a session one) must count.
 const probes = () => db.node.count({ where: { loc: { startsWith: 'probe-' } } });
 const endSession = async () => {
@@ -134,11 +134,11 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     expect((await listMemories(t)).text).not.toContain(shared.urn);
   });
 
-  it('S named on initialize only, later requests name none: hadron_find_nodes naming no memory finds nothing of the shared memory', async () => {
+  it('S named on initialize only, later requests name none: amalit_find_nodes naming no memory finds nothing of the shared memory', async () => {
     const free = await open();
-    expect((await call(free, 'hadron_find_nodes', { query: '*', allMemories: true })).text).toContain(shared.urn); // CONTROL: unbound, it lists the shared node
+    expect((await call(free, 'amalit_find_nodes', { query: '*', allMemories: true })).text).toContain(shared.urn); // CONTROL: unbound, it lists the shared node
     const t = await open(session.id);
-    const found = await call(t, 'hadron_find_nodes', { query: '*', allMemories: true });
+    const found = await call(t, 'amalit_find_nodes', { query: '*', allMemories: true });
     expect(found.text).not.toContain(shared.urn);
     expect(found.text).not.toContain(shared.marker);
   });
@@ -147,14 +147,14 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     // The comment tools build a GraphQL context by hand (commentTools.ts), as the asset, signing, question, Agent-definition
     // and snapshot-grant tools do. That context must carry the binding the gates judge by, not this request's empty one.
     const free = await open();
-    expect((await call(free, 'hadron_list_comments', { targetRef: shared.nodeUrn })).isError).toBe(false); // CONTROL: unbound, it reads
+    expect((await call(free, 'amalit_list_comments', { targetRef: shared.nodeUrn })).isError).toBe(false); // CONTROL: unbound, it reads
     const t = await open(session.id);
-    const listed = await call(t, 'hadron_list_comments', { targetRef: shared.nodeUrn });
+    const listed = await call(t, 'amalit_list_comments', { targetRef: shared.nodeUrn });
     expect(listed.isError).toBe(true);
-    expect(listed.text).toBe((await call(t, 'hadron_list_comments', { targetRef: shared.nodeUrn }, session.id)).text);
-    const written = await call(t, 'hadron_create_comment', { targetRef: shared.nodeUrn, body: 'b122 probe comment' });
+    expect(listed.text).toBe((await call(t, 'amalit_list_comments', { targetRef: shared.nodeUrn }, session.id)).text);
+    const written = await call(t, 'amalit_create_comment', { targetRef: shared.nodeUrn, body: 'b122 probe comment' });
     expect(written.isError).toBe(true);
-    expect(written.text).toBe((await call(t, 'hadron_create_comment', { targetRef: shared.nodeUrn, body: 'b122 probe comment' }, session.id)).text);
+    expect(written.text).toBe((await call(t, 'amalit_create_comment', { targetRef: shared.nodeUrn, body: 'b122 probe comment' }, session.id)).text);
     expect(await db.commentMeta.count()).toBe(0);
   });
 
@@ -166,7 +166,7 @@ describe('hadron-internal#122: a pure App key, bound by a session it names on a 
     const listed = await listMemories(t, session.id);
     expect(listed.text).toContain(session.urn);
     expect(listed.text).not.toContain(shared.urn);
-    const found = await call(t, 'hadron_find_nodes', { memoryUrn: shared.urn }, session.id);
+    const found = await call(t, 'amalit_find_nodes', { memoryUrn: shared.urn }, session.id);
     expect(found.text).not.toContain(shared.urn);
     expect(found.text).not.toContain(shared.marker);
   });

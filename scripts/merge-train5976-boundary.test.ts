@@ -106,7 +106,7 @@ describe('#5976 item 4: the execution boundary', () => {
   it('the suite environment is an allow-list: no token, socket or HOME hint of the operator is handed to the runner', async () => {
     const seen: Array<Record<string, string>> = [];
     const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env); return { code: 1, report: '', unhandledReport: '' }; });
-    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a] });
+    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a], databaseUrl: 'postgresql://t@localhost:5432/checked' });
     expect(seen).toHaveLength(1);
     expect(Object.keys(seen[0]).filter((k) => /TOKEN|SSH_AUTH_SOCK/.test(k))).toEqual([]);
     expect(leaked(JSON.stringify(seen[0]))).toEqual([]);
@@ -122,7 +122,7 @@ describe('#5976 item 4: the execution boundary', () => {
       expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
       ctx.skip();
     }
-    const result = await suite({ isolate: fence.isolate });
+    const result = await suite({ isolate: fence.isolate, databaseUrl: fence.databaseUrl });
     expect(result.status, JSON.stringify(result)).toBe('PASS');
     expect(ran()).toBe(true);
     expect(leaked(leak())).toEqual([]);
@@ -148,7 +148,7 @@ describe('#5976 item 4: the execution boundary', () => {
     const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
     const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' } });
     expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
-    expect(readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8')).toContain('databaseUrl: fence.databaseUrl');
+    // That test hands it on to every command is pinned by behaviour in merge-train8083.test.ts (item 5).
   });
 
   it('a report the batch replaced with a link to an operator file is not read through the link', () => {
@@ -250,6 +250,28 @@ describe('#5976 item 4: the execution boundary', () => {
     // run's own, inside the run directory: no store the batch writes is shared with an install outside the sandbox.
     expect(at('--setenv', 'pnpm_config_store_dir', join(runDir, 'pnpm-store'))).toBeGreaterThan(-1);
     expect(at('--setenv', 'npm_config_store_dir', join(runDir, 'pnpm-store'))).toBeGreaterThan(-1);
+  });
+
+  // #8107 item 10. The fake HOME of the other cases lies under the test's temporary directory, which the sandbox never
+  // mounts, so they cannot show that a real /home is not handed on. This one puts a sentinel under the REAL home, where
+  // the operator's credentials live, and asks from inside the sandbox. Its reach: it pins that nothing under the operator's
+  // real /home is visible to the batch. It does not by itself pin `--tmpfs /home` (the sandbox mounts only an allow-list,
+  // so /home is empty without it too); that argument is pinned by position in the layout case above.
+  it('a sentinel under the operator\'s real /home is invisible from inside the sandbox, and visible outside it (does not pin --tmpfs /home itself)', (ctx) => {
+    if (!REAL_HOME.startsWith('/home/')) ctx.skip();
+    const fence = establishBoundary({ worktree, runDir, home });
+    if (!fence.ok) { expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1'); ctx.skip(); }
+    const sentinel = join(REAL_HOME, `.mt8107-sentinel-${process.pid}`);
+    // A file in the real HOME, removed in the finally; a killed run leaves one `.mt8107-sentinel-<pid>` for the operator to delete.
+    writeFileSync(sentinel, SENTINELS.store);
+    try {
+      const probe = `if [ -e '${sentinel}' ]; then echo VISIBLE; else echo HIDDEN; fi`;
+      expect(spawnSync('/bin/sh', ['-c', probe], { encoding: 'utf8' }).stdout.trim()).toBe('VISIBLE');
+      const [cmd, args] = fence.isolate('/bin/sh', ['-c', probe], worktree);
+      const inside = spawnSync(cmd, args, { encoding: 'utf8', env: { PATH: process.env.PATH } });
+      expect(inside.status, inside.stderr).toBe(0);
+      expect(inside.stdout.trim()).toBe('HIDDEN');
+    } finally { rmSync(sentinel, { force: true }); }
   });
 
   it('refuses a bound path that is the operator\'s home directory or a direct entry of it, which would hand on its siblings', () => {

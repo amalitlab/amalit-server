@@ -92,9 +92,9 @@ it('keeps unfiltered GraphQL and MCP lists byte-identical when phrase is absent'
   const locs = taskPhrases2421.map(row=>row.loc).sort();
   expect(before.map((entry:any)=>[entry.node.loc,entry.trigger])).toEqual(locs.map(loc=>[loc,null]));
   const srv = createTestableMcpServer({ ...ctx, clientId: `user:${ctx.userId}` });
-  expect(await srv.callToolText('hadron_agent_tasks', { agentRef: child.id, limit: 1 })).toBe(await srv.callToolText('hadron_agent_tasks', { agentRef: child.id }));
+  expect(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, limit: 1 })).toBe(await srv.callToolText('amalit_agent_tasks', { agentRef: child.id }));
   const legacyText = [`10 task(s) for Agent ${child.id}:`, ...locs.map(loc=>`- ${loc} — hrn:node:phrase2421.example:child:${loc}`)].join('\n');
-  expect(await srv.callToolText('hadron_agent_tasks',{agentRef:child.id})).toBe(legacyText);
+  expect(await srv.callToolText('amalit_agent_tasks',{agentRef:child.id})).toBe(legacyText);
 });
 it('keeps the missing-system-memory refusal rather than an empty ranked list', async () => {
   await db.agent.update({ where: { id: child.id }, data: { systemMemoryId: null } });
@@ -102,7 +102,7 @@ it('keeps the missing-system-memory refusal rather than an empty ranked list', a
 });
 it('MCP renders at most three candidates with abstract and match reason', async () => {
   const srv = createTestableMcpServer({ ...ctx, clientId: `user:${ctx.userId}` });
-  const text = await srv.callToolText('hadron_agent_tasks', { agentRef: child.id, phrase: 'migration failure', limit: 3 });
+  const text = await srv.callToolText('amalit_agent_tasks', { agentRef: child.id, phrase: 'migration failure', limit: 3 });
   expect(text).toContain('1 task(s)');
   expect(text).toContain('Matched by: KEYWORD');
   expect(text).toContain('Abstract: Symptoms: migration failure');
@@ -166,7 +166,7 @@ it('MCP omits task abstracts when membership is revoked during embedding retriev
     return texts.map(()=>embedding);
   }});
   const srv = createTestableMcpServer({...ctx,clientId:`user:${ctx.userId}`});
-  const text = await srv.callToolText('hadron_agent_tasks',{agentRef:child.id,phrase:'zebra outage'});
+  const text = await srv.callToolText('amalit_agent_tasks',{agentRef:child.id,phrase:'zebra outage'});
   expect(text).not.toContain('secretabstract');
 });
 it.each([0, -1])('refuses a non-positive ranked limit %s', async limit => {

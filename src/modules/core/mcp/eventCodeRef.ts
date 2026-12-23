@@ -1,6 +1,6 @@
 /**
  * The two register spellings a node read answers before its URN shape test (#2610, #3669). #7499: moved from the
- * composition's MCP server with `hadron_get_node`; `hadron_move_node`, still there, reads them from here.
+ * composition's MCP server with `amalit_get_node`; `amalit_move_node`, still there, reads them from here.
  */
 import { anyUrnTypePrefixPattern } from '../../../shared/lib/urnScheme.js';
 

@@ -1,6 +1,6 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { requireOrgRole, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOrgRole, type Context, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { ensureAgentOrgGrant } from './ensureAgentOrgGrant.js';
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../lib/grants/installRequests.js';
 
@@ -9,7 +9,7 @@ import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../.
  * ADMIN subscribing to a PUBLIC Agent owned by ANOTHER organisation. Throws `AGENT_NOT_PUBLIC`
  * otherwise. Must run on `txCtx` after the authority anchors are held (see `withAuthorizedTx`).
  */
-export async function assertMaySubscribeOrgToPublicAgent(txCtx: Context, orgId: string, agentId: string): Promise<void> {
+export async function assertMaySubscribeOrgToPublicAgent(txCtx: ContextBase, orgId: string, agentId: string): Promise<void> {
   await requireOrgRole(txCtx, orgId, 'ADMIN');
   const current = await txCtx.db.agent.findUniqueOrThrow({ where: { id: agentId } });
   if (current.organizationId === orgId || current.visibility !== 'PUBLIC') {
@@ -25,7 +25,7 @@ export async function assertMaySubscribeOrgToPublicAgent(txCtx: Context, orgId: 
  * Agent row `FOR SHARE`. The caller re-reads the grant and requires it active.
  */
 export async function subscribeOrgToPublicAgentInTx(
-  txCtx: Context,
+  txCtx: ContextBase,
   tx: Prisma.TransactionClient,
   orgId: string,
   agentId: string,

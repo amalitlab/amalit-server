@@ -1,5 +1,5 @@
 /**
- * #6115 — the `hadron_get_nodes` wrong-type URN refusal is an MCP error result
+ * #6115 — the `amalit_get_nodes` wrong-type URN refusal is an MCP error result
  * (`isError: true`), the #1789 convention the malformed-ref branch got in #6107.
  *
  * Pins the RESULT SHAPE next to server.batchRefIndex5268.test.ts. Kept unchanged
@@ -35,11 +35,11 @@ const nodeUrn = (loc: string) => `${MEM_URN}::${loc}`;
 const wrongType = () => `hrn:mem:${MEM_URN}`;
 
 function call(params: Record<string, unknown>) {
-  return createTestableMcpServer(adminAuth()).callTool('hadron_get_nodes', params);
+  return createTestableMcpServer(adminAuth()).callTool('amalit_get_nodes', params);
 }
 const textOf = (r: any): string => (r.content as Array<{ text: string }>).map((c) => c.text).join('');
 
-describe('hadron_get_nodes — wrong-type refusal is an error result (#6115)', () => {
+describe('amalit_get_nodes — wrong-type refusal is an error result (#6115)', () => {
   it('sets isError: true, with the position text and no echo', async () => {
     const r: any = await call({ refs: [nodeUrn('one'), wrongType()] });
     expect(r.isError).toBe(true);

@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
@@ -34,7 +34,7 @@ import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
  * pass the *same* object across a request to share cached lookups.
  */
 export interface UserVisibilityCtx {
-  db: PrismaClient;
+  db: DbClient;
   userId?: string;
   roles?: readonly string[];
   // Admin impersonation: when set, the viewer is a read-only impersonated

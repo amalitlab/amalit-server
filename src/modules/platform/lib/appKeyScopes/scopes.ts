@@ -8,7 +8,6 @@
 // a revocation must hold from the key's next call.
 
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
 /**
  * The closed list. `host:operate` (#1709) is bound to one host: src/modules/team/lib/hostOperations/hostKey.ts. `grant:read` (#5321,
@@ -31,7 +30,7 @@ export const APP_KEY_SCOPE_CATALOGUE: Record<AppKeyScopeName, { description: str
 export const isAppKeyScope = (v: unknown): v is AppKeyScopeName =>
   typeof v === 'string' && (APP_KEY_SCOPES as readonly string[]).includes(v);
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The calling App key, or null for anyone else (#6153: defined in `auth`, re-exported here for the callers above it). */
 export { appKeyCaller } from '../../../auth/lib/auth/appKeyCaller.js';

@@ -15,7 +15,7 @@ beforeEach(async () => {
 });
 
 async function call(ref: string) {
-  return await createTestableMcpServer({ userId, roles: ['READER'] }).callTool('hadron_get_nodes', { refs: [ref] }) as { isError?: boolean; content: Array<{ text?: string }> };
+  return await createTestableMcpServer({ userId, roles: ['READER'] }).callTool('amalit_get_nodes', { refs: [ref] }) as { isError?: boolean; content: Array<{ text?: string }> };
 }
 
 describe('#6025 malformed node refs', () => {

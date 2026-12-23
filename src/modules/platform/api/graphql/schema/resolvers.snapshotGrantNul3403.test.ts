@@ -62,7 +62,7 @@ async function invoke(surface: 'graphql' | 'mcp', worker: boolean, filter: Recor
   const [a, b] = InMemoryTransport.createLinkedPair();
   try {
     await mcp.connect(b); await client.connect(a);
-    const result: any = await client.callTool({ name: 'hadron_list_automation_team_snapshot_grants', arguments: { app: f.app.id, ...filter, ...claim } });
+    const result: any = await client.callTool({ name: 'amalit_list_automation_team_snapshot_grants', arguments: { app: f.app.id, ...filter, ...claim } });
     if (result.isError) {
       const structured = result.structuredContent?.error;
       if (structured) return { error: { code: structured.code, message: structured.message } };

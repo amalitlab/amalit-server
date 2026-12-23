@@ -1,4 +1,5 @@
-import { readEdgeType } from '../../../lib/edgeType.js';
+import { requireClient } from '../../../../../shared/integrations/db/dbClient.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -147,8 +148,7 @@ import {
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import {
-  requireCallerIdentity,
+import { requireCallerIdentity,
   type Context,
   getAccessibleMemoryIds,
   throwOnInvalidCondition,
@@ -173,8 +173,7 @@ import {
   toCreateNodeInput,
   toUpdateNodeInput,
   type SearchReplaceInNodesInput,
-  type MergeNodesInput,
-} from './resolvers.helpers.js';
+  type MergeNodesInput, type ContextBase, requireRequestContext } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
@@ -222,7 +221,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
   // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
   // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
   // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
-  // of the memory, while inline `edges` and MCP hadron_create_edge gated on
+  // of the memory, while inline `edges` and MCP amalit_create_edge gated on
   // memory access alone. Authorization is the memory gate below, before
   // any write.
   // #542: resolve edgeRef (ID or fully-qualified edge URN) via the shared
@@ -282,7 +281,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
 
 /**
  * #860: the per-edge checks `deleteEdge` runs under its transaction, shared with
- * `hadron_update_node(removeEdges:)` so the two doors cannot drift. Runs on the transaction client, AFTER
+ * `amalit_update_node(removeEdges:)` so the two doors cannot drift. Runs on the transaction client, AFTER
  * the caller's own preflight (resolve the ref, read the edge's memory, readable and write gates) and, for
  * `deleteEdge`, after its install-authority and memory-share locks. A caller already inside a node-write
  * transaction has taken its own locks and passes its door context. An unreadable, missing or
@@ -290,7 +289,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
  */
 export async function deleteEdgeInDoorTx(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   args: { edgeId: string; edgeRef: string; memoryId: string; expectedSourceId?: string },
 ): Promise<void> {
   const { edgeId, edgeRef, memoryId, expectedSourceId } = args;
@@ -305,7 +304,7 @@ export async function deleteEdgeInDoorTx(
   if (!lockedEdge || lockedEdge.deleted_at) {
     throw new GraphQLError('Edge not found', { extensions: { code: 'EDGE_NOT_FOUND' } });
   }
-  // #860: a caller scoped to one source's own edges (hadron_update_node removeEdges) re-checks it on the LOCKED edge: the
+  // #860: a caller scoped to one source's own edges (amalit_update_node removeEdges) re-checks it on the LOCKED edge: the
   // preflight read it without a lock, and an edge re-sourced since then is another node's, so not found here.
   if (expectedSourceId !== undefined && lockedEdge.source_id !== expectedSourceId) {
     throw new GraphQLError('Edge not found', { extensions: { code: 'EDGE_NOT_FOUND' } });
@@ -334,7 +333,7 @@ type NodeWriteInput = Omit<NodeInput, 'name'> & { name?: string };
  * changing the one that is there). Every other write keeps the message it had; the code and fields are unchanged.
  */
 function locConflictText(message: string, opts?: { taskIndex?: TaskIndexInput }): string {
-  return opts?.taskIndex ? `${message} Extend that task (updateTaskNode, or hadron_update_task) instead of creating it again.` : message;
+  return opts?.taskIndex ? `${message} Extend that task (updateTaskNode, or amalit_update_task) instead of creating it again.` : message;
 }
 
 /**
@@ -381,7 +380,7 @@ export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
 
 async function writeNodeCoreRaw(
   rawInput: NodeWriteInput,
-  ctx: Context,
+  ctx: ContextBase,
   mode: NodeWriteMode,
   // Update-by-PK anchor (updateNode's `id` selector path). When set, the
   // existence check and the UPDATE's `where` key on this immutable PK
@@ -555,7 +554,7 @@ async function writeNodeCoreRaw(
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
       const grantDestination: WriteDestination | undefined =
         input.edges === undefined && !carriesIncludeTag && !opts?.taskIndex ? { loc: input.loc, verb: mode } : undefined;
-      const authorizeWrite = async (authCtx: Context) => {
+      const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
         if (!conceal) {
           await gate();
@@ -665,7 +664,7 @@ async function writeNodeCoreRaw(
       // + whitespace-only collapse to null; non-empty trimmed values
       // persist untrimmed so intentional surrounding whitespace on real
       // paragraphs is lossless). Applied at the resolver layer so this
-      // surface matches the MCP hadron_create_node / hadron_update_node semantics.
+      // surface matches the MCP amalit_create_node / amalit_update_node semantics.
       // `undefined` (key absent) means "preserve existing" and bypasses
       // both checks.
       //
@@ -923,6 +922,8 @@ async function writeNodeCoreRaw(
                 extensions: { code: 'NODE_NOT_FOUND' },
               });
             }
+            const inlineType = readEdgeType(e.type); // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
+            const norm = normalizeRoutingEdgeWrite({ name: e.name, type: inlineType }); // #721 slice 2: the temporary write-time shim
             resolvedEdges.push({
               targetNodeId,
               targetLoc: tgt.loc,
@@ -931,7 +932,7 @@ async function writeNodeCoreRaw(
               loc: edgeLoc, // #4738/#4813: '' is no authored loc, it derives
               description: e.description ?? null,
               isRunnable: e.isRunnable ?? null,
-              type: readEdgeType(e.type), // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
+              type: norm.type ?? inlineType,
             });
           } catch (err) {
             if (err instanceof NodeNotFoundError) {
@@ -995,7 +996,7 @@ async function writeNodeCoreRaw(
       // content (FR-009), so this runs BEFORE the encryption block below
       // that mutates nodeFields.content to ciphertext.
       //
-      // Matrix per contracts/hadron_update_node.md:
+      // Matrix per contracts/amalit_update_node.md:
       //   - input.abstract === undefined  → preserve hash (omit from payload)
       //   - input.abstract === null       → clear hash
       //   - input.abstract is string      → hash from current content
@@ -1156,7 +1157,7 @@ async function writeNodeCoreRaw(
       const inWriteTransaction = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
         opts?.transaction
           ? work(opts.transaction.tx)
-          : mapDeadlockToWriteConflict(input.memoryId, () => ctx.db.$transaction(async (tx) => {
+          : mapDeadlockToWriteConflict(input.memoryId, () => requireClient(ctx.db).$transaction(async (tx) => {
             // #2044: an install memory's authority comes before ANY memory/node/loc lock.
             await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: input.memoryId });
             return work(tx);
@@ -2096,8 +2097,10 @@ async function writeNodeCoreRaw(
       // skip for it, whatever key this request carries.
       // When the caller owns the transaction, delay every effect until its
       // commit succeeds. The callback uses the pooled client, never the tx.
+      // Resolved here, before the commit, so a context that is a transaction fails the write and not its response
+      // (#7771 BLIND N3): with no caller transaction this call opened its own, which needed a full client already.
+      const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
       const afterCommit = () => {
-        const pooledDb = opts?.transaction?.pooledDb ?? ctx.db;
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
@@ -2240,7 +2243,7 @@ async function resolveRelocationTarget(
  */
 async function updateNodeCore(
   input: UpdateNodeInput,
-  ctx: Context,
+  ctx: ContextBase,
   op: string,
   opts?: {
     ownsKind?: GovernedKind;
@@ -2320,8 +2323,9 @@ async function updateNodeCore(
 
   // #1291: the merge reads the stored bag, so it is judged and written in one locked transaction of its own.
   if (opts?.mergeProperties && fields.properties !== undefined) {
+    // The merge opens its own transaction: a request's full client, never a transaction context (#7659).
     return mergePropertiesAndWrite({
-      fields, ctx, expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
+      fields, ctx: requireRequestContext(ctx), expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
       ref: hasId ? (id as string) : (memoryId as string),
       ownsKind: opts.ownsKind, governedContext: opts.governedContext,
     });
@@ -2348,7 +2352,7 @@ async function updateNodeCore(
 }
 
 /** #1213: resolve the complete writer memory set before a caller-owned node/loc lock, using the same read gate as inline writes. */
-async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
+async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
   const ids = new Set([memoryId]);
@@ -2646,7 +2650,7 @@ function shallowMergeProperties(existing: unknown, patch: Record<string, unknown
  * and roles after its authority wait. Keep the existing ordinary-memory
  * context contract; this cut does not change those doors' principal model.
  */
-export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<Context> {
+export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<ContextBase> {
   // Writes refresh under authority/credential locks. A plan validates the same
   // live credential facts in its read-only repeatable-read snapshot (#3424).
   const install = await tx.memory.findFirst({ where: { isInstallMemory: true, class: 'system',
@@ -2685,7 +2689,7 @@ async function isMergeSourceHidden(ctx: Context, nodeId: string): Promise<boolea
  * memories. No compiled-node guard: history pruning is deliberately allowed.
  */
 async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: string, notFound: () => Error,
-  work: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>): Promise<T> {
+  work: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return ctx.db.$transaction(async tx => {
     await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId] });
     // #3329 (ruling 0195; cor:dmo:010:04, cor:dmo:060:04): a soft-deleted memory takes no history write, whoever the
@@ -3155,9 +3159,9 @@ export const nodeMutations = {
     // and subject to every other, Channel protection included.
     //
     // None of these MUTATIONS is itself an MCP tool: an agent's generic node
-    // surface is hadron_create_node / hadron_update_node, which refuse. Tasks
-    // and reviews have separate, deliberate MCP door tools (hadron_create_task,
-    // hadron_update_review, …) that delegate here; specs have none, by design.
+    // surface is amalit_create_node / amalit_update_node, which refuse. Tasks
+    // and reviews have separate, deliberate MCP door tools (amalit_create_task,
+    // amalit_update_review, …) that delegate here; specs have none, by design.
     // That no mutation is an MCP tool is pinned per door by a test that
     // iterates this same register.
     // #1641: an operations-only kind (question) gets NO generic-shaped door
@@ -3523,7 +3527,7 @@ export const nodeMutations = {
 
       // #1201 — GOVERNED nodes are excluded from a bulk search-replace
       // (@codex P1, PR #1203). This path writes with `tx.node.update` and never
-      // reached the gate, so `hadron_replace_text` could rewrite a review node
+      // reached the gate, so `amalit_replace_text` could rewrite a review node
       // or a runnable task through a generic tool — the exact bypass the gate
       // exists to close, arriving through a surface that does not create nodes
       // and so was not on the list of writers I checked.
@@ -3744,7 +3748,7 @@ export const nodeMutations = {
         })),
       });
 
-      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
+      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<ContextBase> => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {
@@ -4051,7 +4055,7 @@ export const nodeMutations = {
 
       // Idempotent no-op: a non-recursive soft re-delete of an already-tombstoned
       // node preserves its original deletedAt/deletedBy (matches the
-      // hadron_delete_node MCP tool) instead of re-stamping it. This must run
+      // amalit_delete_node MCP tool) instead of re-stamping it. This must run
       // before Channel protection: clean Channel reuse tombstones the previous
       // transcript, then makes the Channel live again, and a retry by stable id
       // is still a no-op rather than a fresh attempt to mutate that live Channel.
@@ -4091,7 +4095,7 @@ export const nodeMutations = {
       let pendingSourceMemories: string[] = [];
       try {
         // The count and the delete run in one transaction (parity with
-        // hadron_delete_node). #664: an advisory lock on this node's loc — taken
+        // amalit_delete_node). #664: an advisory lock on this node's loc — taken
         // first, as the matching key any descendant-create locks as an ancestor
         // (nodeSubtreeLock.ts) — closes the count-then-act race. A concurrent
         // create of a descendant either commits before this lock (so the count
@@ -4170,7 +4174,7 @@ export const nodeMutations = {
           // above (no row can join it now). A hard delete also removes
           // tombstones, so they count; a soft delete removes live rows only.
           // Hard deletes reuse these ids for the cross-memory edge gate +
-          // PendingEdge cleanup — the safeguards hadron_delete_node applies.
+          // PendingEdge cleanup — the safeguards amalit_delete_node applies.
           const affectedIds = useSubtree
             ? (await tx.node.findMany({
                 where: hard ? subtree : { ...subtree, deletedAt: null },
@@ -4338,7 +4342,7 @@ export const nodeMutations = {
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
       // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
       // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
-      // of the memory, while inline `edges` and MCP hadron_create_edge gated on
+      // of the memory, while inline `edges` and MCP amalit_create_edge gated on
       // memory access alone. Authorization is the memory gate below, before
       // any write.
       if (condition !== undefined && condition !== null) {
@@ -4404,7 +4408,9 @@ export const nodeMutations = {
       // already refuse with their own typed codes.
       assertStorableText({ name, loc, description, data, condition, type });
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
-      const edgeType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
+      const readType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
+      const edgeType = normalizeRoutingEdgeWrite({ name, type: readType }).type ?? readType;
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4534,7 +4540,7 @@ export const nodeMutations = {
       // #1300 (Holger, 2026-09-24): NO platform-role gate here. The global
       // `requireRole(ctx, 'CONTRIBUTOR')` this opened with refused every
       // self-signed-up user (default roles [READER]) on ANY node, even as OWNER
-      // of the memory, while inline `edges` and MCP hadron_create_edge gated on
+      // of the memory, while inline `edges` and MCP amalit_create_edge gated on
       // memory access alone. Authorization is the memory gate below, before
       // any write.
       if (condition !== undefined && condition !== null) {
@@ -4602,7 +4608,7 @@ export const nodeMutations = {
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       // #721: null and omitted both KEEP the stored type (the column is NOT NULL); a type change moves no loc (a derived
       // loc is not rewritten by it) and appends no revision to the source node.
-      const nextType = readEdgeType(type);
+      const readType = readEdgeType(type);
       let priorName: string | null = null;
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
@@ -4628,7 +4634,14 @@ export const nodeMutations = {
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
         // #6948: the name as the edge held it just before this write (read under the edge lock).
-        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
+        const prior = await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true, type: true } });
+        priorName = prior?.name ?? null;
+        // #721 slice 2, the temporary write-time shim, only for a RENAME of an edge that still has the default type: a bare
+        // routing name with no type gives `next` (the type only, never a priority). A stored explicit type is never
+        // replaced, and resending the unchanged name changes nothing (BLIND P1: pin 2, an update that does not mention
+        // `type` keeps the stored value).
+        const renamedDefault = name != null && name !== prior?.name && prior?.type === DEFAULT_EDGE_TYPE;
+        const nextType = (renamedDefault ? normalizeRoutingEdgeWrite({ name, type: readType }).type : undefined) ?? readType;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
@@ -4652,7 +4665,7 @@ export const nodeMutations = {
       nodesUsed(ctx.db, 'write', toNodeRef(updatedEdge.source), ctx);
       await mirrorEdgeSourceAfterCommit(ctx.db, updatedEdge.source, ctx.clientId);
       // #6948: renaming a link warns as creating one does; an unchanged name, or a change of other fields only, does
-      // not. Carried on the returned edge, for the GraphQL response and for hadron_update_edge alike.
+      // not. Carried on the returned edge, for the GraphQL response and for amalit_update_edge alike.
       if (name !== undefined && updatedEdge.name !== priorName) {
         attachReverseEdgeWarnings(updatedEdge, await graphqlReverseEdgeWarnings(ctx, [updatedEdge]));
       }
@@ -5775,7 +5788,7 @@ export const nodeMutations = {
         // unchanged (and vice versa). Spec 032 — `abstractOriginHash`
         // applied verbatim per plan D4 (no recomputation on restore;
         // legacy null hashes short-circuit the staleness check via the
-        // NOT NULL guard in hadron_get_node). #620 — the full curated
+        // NOT NULL guard in amalit_get_node). #620 — the full curated
         // subset restores verbatim too, but ONLY for snapshots that
         // captured it: a NULL nodeType marks a legacy pre-#620 row, and
         // restoring its uncaptured fields would wipe the live values to

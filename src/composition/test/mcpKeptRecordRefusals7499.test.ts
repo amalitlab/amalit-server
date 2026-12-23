@@ -1,5 +1,5 @@
 /**
- * #7499 PR 4: the three question refusals of `hadron_delete_node` and `hadron_move_node`, as a caller reads them.
+ * #7499 PR 4: the three question refusals of `amalit_delete_node` and `amalit_move_node`, as a caller reads them.
  *
  * Before PR 4 the two tools asked `platform`'s question helpers by name, each with its own words: "Deleting this node"
  * (a delete that would remove a question or a log), "Renaming this node" (a same-address move that re-derives a
@@ -68,11 +68,11 @@ beforeEach(async () => {
 });
 
 describe('#7499 PR 4: the question refusals of the MCP delete and move, word for word', () => {
-  it('hadron_delete_node: a question, soft or hard, is refused as a delete, and stays', async () => {
+  it('amalit_delete_node: a question, soft or hard, is refused as a delete, and stays', async () => {
     const { question } = await logWithQuestion();
     const srv = createTestableMcpServer(adminAuth());
     for (const hard of [false, true]) {
-      const result = await srv.callTool('hadron_delete_node', { urn: nodeUrn(question.loc), hard });
+      const result = await srv.callTool('amalit_delete_node', { urn: nodeUrn(question.loc), hard });
       expect(result).toEqual({
         isError: true,
         content: [{ type: 'text', text: `[question_contained] ${contained('Deleting this node')}` }],
@@ -81,10 +81,10 @@ describe('#7499 PR 4: the question refusals of the MCP delete and move, word for
     expect((await db.node.findUniqueOrThrow({ where: { id: question.id } })).deletedAt).toBeNull();
   });
 
-  it('hadron_delete_node: a subtree that holds a question is refused as a delete, and nothing is removed', async () => {
+  it('amalit_delete_node: a subtree that holds a question is refused as a delete, and nothing is removed', async () => {
     const { log } = await logWithQuestion();
     const srv = createTestableMcpServer(adminAuth());
-    const result = await srv.callTool('hadron_delete_node', { urn: nodeUrn(log.loc), recursive: true });
+    const result = await srv.callTool('amalit_delete_node', { urn: nodeUrn(log.loc), recursive: true });
     expect(result).toEqual({
       isError: true,
       content: [{ type: 'text', text: `[question_contained] ${contained('Deleting this node')}` }],
@@ -92,11 +92,11 @@ describe('#7499 PR 4: the question refusals of the MCP delete and move, word for
     expect(await db.node.count({ where: { memoryId: memory.id, deletedAt: { not: null } } })).toBe(0);
   });
 
-  it('hadron_move_node: a same-address rename of a question is refused as a rename, and its name stays', async () => {
+  it('amalit_move_node: a same-address rename of a question is refused as a rename, and its name stays', async () => {
     const { question } = await logWithQuestion();
     expect(question.name).not.toBe(question.loc.split(':').pop());
     const srv = createTestableMcpServer(adminAuth());
-    const e = await thrownBy(srv.callTool('hadron_move_node', {
+    const e = await thrownBy(srv.callTool('amalit_move_node', {
       urn: nodeUrn(question.loc), targetUrn: nodeUrn(question.loc), renameToLeaf: true,
     }));
     expect({ message: e.message, extensions: e.extensions }).toEqual({
@@ -106,11 +106,11 @@ describe('#7499 PR 4: the question refusals of the MCP delete and move, word for
     expect((await db.node.findUniqueOrThrow({ where: { id: question.id } })).name).toBe(question.name);
   });
 
-  it('hadron_move_node: overwrite onto a question log is refused as an overwrite, and nothing moves', async () => {
+  it('amalit_move_node: overwrite onto a question log is refused as an overwrite, and nothing moves', async () => {
     const { log } = await logWithQuestion();
     const mover = await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'mover', name: 'mover' } });
     const srv = createTestableMcpServer(adminAuth());
-    const e = await thrownBy(srv.callTool('hadron_move_node', {
+    const e = await thrownBy(srv.callTool('amalit_move_node', {
       urn: nodeUrn('mover'), targetUrn: nodeUrn(log.loc), overwrite: true,
     }));
     expect({ message: e.message, extensions: e.extensions }).toEqual({

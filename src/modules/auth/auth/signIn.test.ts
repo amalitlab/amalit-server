@@ -244,7 +244,7 @@ describe('MCP delegation keeps the sign-in root (Rodolfo, #2116)', () => {
     expect(auth.signInId).toBe(si.id);
     await revoke(passkeyId);
     await db.$transaction((tx) => endSignInsCompletedBy(tx, passkeyId));
-    await createTestableMcpServer(auth).callToolText('hadron_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: node.id });
+    await createTestableMcpServer(auth).callToolText('amalit_agent_set_index_refs', { agentRef: agent.id, tasksIndexRef: node.id });
     expect((await db.agent.findUniqueOrThrow({ where: { id: agent.id } })).tasksIndexRef).toBeNull();
   }, 30000);
 });

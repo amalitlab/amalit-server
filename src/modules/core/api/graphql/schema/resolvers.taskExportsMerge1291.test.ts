@@ -391,15 +391,15 @@ describe('the option lives on updateTaskNode only (#1291)', () => {
   });
 });
 
-describe('hadron_update_task mirrors the option (#1291)', () => {
+describe('amalit_update_task mirrors the option (#1291)', () => {
   const auth = () => ({ userId: adminId, roles: ['ADMIN'] as const, clientId: `user:${adminId}` });
   it('merges when mergeExports is true and replaces when it is omitted', async () => {
     const s = createTestableMcpServer(auth() as never);
     const urn = (await db.node.findUniqueOrThrow({ where: { id: taskId }, include: { memory: true } }));
     const nodeUrn = `hrn:node:${urn.memory.urn.split(':')[0]}:${urn.memory.urn.split(':').slice(1).join(':')}:${urn.loc}`;
-    await s.callToolText('hadron_update_task', { urn: nodeUrn, properties: { exports: { codexSkill: codex } }, mergeExports: true });
+    await s.callToolText('amalit_update_task', { urn: nodeUrn, properties: { exports: { codexSkill: codex } }, mergeExports: true });
     expect(await props()).toEqual({ keep: 'me', exports: { claudeSkill: claude, codexSkill: codex } });
-    await s.callToolText('hadron_update_task', { urn: nodeUrn, properties: { only: 1 } });
+    await s.callToolText('amalit_update_task', { urn: nodeUrn, properties: { only: 1 } });
     expect(await props()).toEqual({ only: 1 });
   });
 });

@@ -75,7 +75,7 @@ export const SHAPE_HADRON_RUN_ACTION = {
 };
 
 export const SHAPE_HADRON_GET_RUN = {
-  ref: z.string().describe('The run: its id, or its hrn:apprun:<root>:<app>:<run-id> URN (hadron_run_task prints the id).'),
+  ref: z.string().describe('The run: its id, or its hrn:apprun:<root>:<app>:<run-id> URN (amalit_run_task prints the id).'),
 };
 
 export const SHAPE_HADRON_RUN_TASK = {
@@ -116,7 +116,7 @@ export const SHAPE_HADRON_RUN_TASK = {
 
 export const SHAPE_HADRON_START_SESSION = {
   description: z.string().describe("What this session is about"),
-  app: z.string().optional().describe('#6070: the App (id or qualified App URN) to start the session in, named in this call. It outranks an active-App selection (cor:acl:020:01 step 0), so a key that reaches several Apps can start a session without hadron_set_active_app, which on a sessionless connection lasts only for its own request. Admitted only if you take part in that App now; an App you cannot reach answers exactly like one that does not exist. On an App key only its own App is accepted. Refused when the request also names a session of another App (X-Amalit-Session). Omit to use the selected App, or the one App you have.'),
+  app: z.string().optional().describe('#6070: the App (id or qualified App URN) to start the session in, named in this call. It outranks an active-App selection (cor:acl:020:01 step 0), so a key that reaches several Apps can start a session without amalit_set_active_app, which on a sessionless connection lasts only for its own request. Admitted only if you take part in that App now; an App you cannot reach answers exactly like one that does not exist. On an App key only its own App is accepted. Refused when the request also names a session of another App (X-Amalit-Session). Omit to use the selected App, or the one App you have.'),
   agent: z.string().optional().describe('#7430: the Agent this chat works as: its id, its qualified URN (hrn:agent:<root>:<slug>), or its name or role. No worker is involved, and any number of chats may be bound to one Agent. You may bind to an Agent installed in the session\'s App, or one you manage; any other answers AGENT_NOT_FOUND, exactly like one that does not exist. Returns the Agent\'s boot prompt and names its tasks and processes. With workerRef, leave it out: the worker names its Agent.'),
   type: z.string().optional().describe('Session type: DEVELOPER, CHATBOT, AUTOMATION, EDGE'),
   repo: z.string().optional().describe('Repository being worked on (e.g. org/repo)'),
@@ -135,7 +135,7 @@ export const SHAPE_HADRON_START_SESSION = {
 };
 
 export const SHAPE_HADRON_CREATE_RESUME_CLAIM = {
-  session: z.string().describe('Your open worker session id (hadron_whoami lists it).'),
+  session: z.string().describe('Your open worker session id (amalit_whoami lists it).'),
 };
 
 export const SHAPE_HADRON_RESUME_SESSION = {
@@ -192,7 +192,7 @@ export const SHAPE_HADRON_CAST_WORKER = {
 };
 
 export const SHAPE_HADRON_CHANNEL_POST = {
-  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN hadron_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
+  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN amalit_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
   body: z.string().describe('The message text (max 65536 characters). Mention teammates as @worker-name or @handle.'),
   replyToSeq: z.number().int().optional().describe('seq of the message this replies to.'),
   session: z.string().optional().describe('A session id — the message is authored by that session\'s bound Worker. Omit it on a connection bound to ONE worker session to post as that Worker; on a SHARED connection (several of your sessions bound on it, e.g. several chat sessions on one host) an omitted session is refused SESSION_AMBIGUOUS (#1701). Not combinable with asMe.'),
@@ -201,7 +201,7 @@ export const SHAPE_HADRON_CHANNEL_POST = {
 
 export const SHAPE_HADRON_CHANNEL_READ = {
   replyToSeq: z.number().int().optional().describe('Only direct replies to this seq, excluding the target. Missing or deleted target refuses TEAM_CHAT_REPLY_NOT_FOUND. AND-composes with other filters; not combinable with monitor:true.'),
-  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN hadron_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
+  channel: z.string().describe('The Channel — its id, or its address (the chat root node URN amalit_list_channels prints). Copy one of those; a ref naming nothing reads as a Channel you may not see.'),
   sinceSeq: z.number().int().optional().describe('Only messages with seq strictly greater than this watermark.'),
   beforeSeq: z.number().int().optional().describe('Page BACKWARD: only messages with seq strictly less than this, newest page of those. Ignores offset.'),
   teamHeadRef: z.string().optional().describe('Filter by an authorized stable team-head ID; mutually exclusive with untagged.'),
@@ -217,9 +217,9 @@ export const SHAPE_HADRON_TEAM_CHAT_POST = {
   body: z.string().describe('The message text (max 65536 characters). Mention teammates as @worker-name or @handle.'),
   replyToSeq: z.number().int().optional().describe('seq of the message this replies to (a replies-to edge is wired).'),
   session: z.string().optional().describe('A session id — the message is authored by that session\'s bound Worker. Omit it on a connection bound to ONE worker session to post as that Worker; on a SHARED connection (several of your sessions bound on it, e.g. several chat sessions on one host) an omitted session is refused SESSION_AMBIGUOUS (#1701). Not combinable with asMe.'),
-  asMe: z.boolean().optional().describe('true posts as YOU, the human, even on a connection bound to a worker (#1967, as hadron_channel_post). Required to post as yourself when no worker session is bound or named; without it such a post is refused [authorship_required]. Not combinable with session.'),
+  asMe: z.boolean().optional().describe('true posts as YOU, the human, even on a connection bound to a worker (#1967, as amalit_channel_post). Required to post as yourself when no worker session is bound or named; without it such a post is refused [authorship_required]. Not combinable with session.'),
   app: z.string().optional().describe('The team App — an App URN or ID. Omit to use the session\'s active App.'),
-  channel: z.string().optional().describe('Spec 049: post into THIS Channel (its id or address, from hadron_list_channels) instead of the App\'s default team chat. Item J: your worker authors there when its App is the Channel\'s, or when you may write the Channel\'s host memory.'),
+  channel: z.string().optional().describe('Spec 049: post into THIS Channel (its id or address, from amalit_list_channels) instead of the App\'s default team chat. Item J: your worker authors there when its App is the Channel\'s, or when you may write the Channel\'s host memory.'),
 };
 
 export const SHAPE_HADRON_TEAM_CHAT_READ = {
@@ -233,8 +233,8 @@ export const SHAPE_HADRON_TEAM_CHAT_READ = {
   offset: z.number().int().optional().describe('Legacy oldest-first page offset. Prefer sinceSeq or beforeSeq for stable paging.'),
   session: z.string().optional().describe('Your session id — used to resolve which team App to read when app is omitted. On an ordinary read, passing it keeps that session alive (#1081). Monitor mode uses it only as an App hint and does not heartbeat or wake the session.'),
   app: z.string().optional().describe('The team App — an App URN or ID. Omit to use the session\'s active App.'),
-  channel: z.string().optional().describe('Spec 049: read THIS Channel (its id or address, from hadron_list_channels) instead of the App\'s default team chat.'),
-  expectedIncarnation: z.number().int().optional().describe('#2181: with channel, pin the read to the Channel incarnation you read; see hadron_channel_read.'),
+  channel: z.string().optional().describe('Spec 049: read THIS Channel (its id or address, from amalit_list_channels) instead of the App\'s default team chat.'),
+  expectedIncarnation: z.number().int().optional().describe('#2181: with channel, pin the read to the Channel incarnation you read; see amalit_channel_read.'),
   monitor: z.boolean().optional().describe('Use the register + stored ChannelReadState for your live Worker sessions. Incompatible with sinceSeq, beforeSeq, mentions and offset.'),
   monitorFor: z.string().optional().describe('With monitor:true, narrow to one Worker by name, id or URN. It must be bound to one of your live sessions in this App.'),
   acknowledge: z.array(z.object({
@@ -250,13 +250,13 @@ export const SHAPE_HADRON_TEAM_CHAT_SEARCH = {
   limit: z.number().int().optional().describe('Matches per page (default 20; a larger value is clamped to 50; below 1 is refused).'),
   cursor: z.string().optional().describe('The continuation from the previous page of THIS search (same query, chat and caller); any other use is [team_chat_search_cursor_invalid].'),
   app: z.string().optional().describe('The team App — an App URN or ID. Omit to use the active App. Ignored when channel is given.'),
-  channel: z.string().optional().describe('Search THIS Channel (its id or address, from hadron_list_channels) instead of the App\'s default team chat.'),
+  channel: z.string().optional().describe('Search THIS Channel (its id or address, from amalit_list_channels) instead of the App\'s default team chat.'),
 };
 
 export const SHAPE_HADRON_TEAM_CHAT_MARK_READ = {
   session: z.string().describe('Your live Worker session; selects the Worker whose own cursor advances.'),
   app: z.string().optional().describe('The App. Omit to recover it from session or the active selection.'),
-  channel: z.string().optional().describe('Channel id or address. Omit for the team Channel hadron_team_chat_read serves for the App.'),
+  channel: z.string().optional().describe('Channel id or address. Omit for the team Channel amalit_team_chat_read serves for the App.'),
   seq: z.number().int().min(0).describe('Read through this exact sequence.'),
   expectedIncarnation: z.number().int().optional().describe('#2181: fence the mark to the Channel incarnation you read (the "incarnation" on the final line of a read). A different one is [channel_incarnation_changed] — never repeat it; read again and pin the new incarnation. The result names channelIncarnation and cursorIncarnation (null = legacy cursor, never relabelled). Omitted, the mark is unfenced.'),
 };

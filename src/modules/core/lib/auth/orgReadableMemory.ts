@@ -12,7 +12,7 @@
  * Before this helper, the portal granted org members read on org `knowledge`
  * memories (via `OrgMember`), while MCP keyed *solely* off `AppMember` rows
  * (`resolveUserApps`). A freshly-onboarded org member therefore saw memories
- * in the portal but `hadron_list_memories` returned nothing until they installed an
+ * in the portal but `amalit_list_memories` returned nothing until they installed an
  * Agent — the Micromentor onboarding incident (2026-06-13). Routing both
  * surfaces through this one query closes that divergence by construction.
  *
@@ -35,11 +35,12 @@
 
 import { getMemberOrgIds } from '../../../auth/lib/auth/memberOrgIds.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 import { subscribedMemoryWhere } from './memorySubscriptionAccess.js';
 import { memoryIdFilter, type OnlyMemoryIds } from './memoryIdScope.js';
 import { groupMemberMemoryWhere } from './groupMemberMemory.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #3426 (C1) — the identity-free ORG arms of the readable set, shared so a caller that has no user (the org-default
@@ -82,7 +83,7 @@ export function orgReadableWhere(orgId: string): Prisma.MemoryWhereInput {
 }
 
 export async function getOrgReadableMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   // When set, scope the memory lookup to this single id (a single-memory
   // authorization check) so it stays an indexed point-read instead of

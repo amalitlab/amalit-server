@@ -1,5 +1,5 @@
 /**
- * `core`'s node writes over MCP: `hadron_create_node` and `hadron_update_node` (#7499, PR 3 of 4: moved from the
+ * `core`'s node writes over MCP: `amalit_create_node` and `amalit_update_node` (#7499, PR 3 of 4: moved from the
  * composition's MCP server), with the install-memory writer both call.
  *
  * What they asked of the modules above now goes through what `core` declares: the boot-prompt family's claim and the
@@ -100,7 +100,7 @@ export function registerNodeWriteTools(
   // Length cap on the raw input; then trim-then-check (empty AND
   // whitespace-only collapse to null; non-empty trimmed values persist
   // untrimmed so intentional surrounding whitespace on real paragraphs
-  // is lossless). `undefined` (key absent on hadron_update_node) is passed
+  // is lossless). `undefined` (key absent on amalit_update_node) is passed
   // through unchanged so the caller can implement "omitted = preserve"
   // by spreading conditionally. The throw is the typed-error class —
   // the MCP transport catches and surfaces the error message to the
@@ -115,7 +115,7 @@ export function registerNodeWriteTools(
     return raw;
   }
 
-  // #2044 (cor:agt:040:06): `install: { app, agent }` on hadron_create_node / hadron_update_node
+  // #2044 (cor:agt:040:06): `install: { app, agent }` on amalit_create_node / amalit_update_node
   // targets an App's install memory. Both delegate to the GraphQL createNode / updateNode, so the
   // first-customisation create, the authority anchors and the gates are the ones the portal uses.
   const writeInstallNodeViaGraphql = async (
@@ -132,15 +132,15 @@ export function registerNodeWriteTools(
       const urn = await nodeUrn(node.loc, node.memoryId);
       return textResult(`${op === 'create' ? 'Node created' : 'Node updated'} in the App's install memory: ${urn} (id: ${node.id})${renderIncludePinWarnings(await includePinWarningsFor(ctx, node))}`);
     } catch (e) {
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : `${op} failed`}`, `hadron_${op}_node:install`);
+      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : `${op} failed`}`, `amalit_${op}_node:install`);
     }
   };
 
-  // ── hadron_create_node ───────────────────────────────────────────────────────────
+  // ── amalit_create_node ───────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_create_node',
-    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use hadron_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
+    'amalit_create_node',
+    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use amalit_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
     SHAPE_HADRON_CREATE_NODE,
     async ({ urn: rawUrn, authoredWith, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, install }) => {
       // #2044: an App's install memory is written through the GraphQL operation (one write path
@@ -181,13 +181,13 @@ export function registerNodeWriteTools(
       try {
         validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_create_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
       }
-      // #4096: as hadron_create_parent_node — typed refusal, field named, before any write and after authorization.
+      // #4096: as amalit_create_parent_node — typed refusal, field named, before any write and after authorization.
       const unstorableCreate = unstorableTextRefusal({ name, description, abstract, content, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, properties, data: nodeData, ...edgeTextFields(edges) });
       if (unstorableCreate) return unstorableCreate;
       // #5733: a `__proto__` JSON key cannot be stored; the node core's refusal, after authorization and before any write.
@@ -198,7 +198,7 @@ export function registerNodeWriteTools(
       if (entryRefusal) return entryRefusal;
 
       // #1201 — the GOVERNED-KIND gate, on the state this create would PRODUCE.
-      // Inline here for the same reason as on hadron_update_node: this handler
+      // Inline here for the same reason as on amalit_update_node: this handler
       // is a parity implementation of writeNodeCore (#206), not a delegate, and
       // MCP is the surface an agent actually reaches — which makes it the
       // threat this mechanism exists for rather than an afterthought. No
@@ -326,7 +326,7 @@ export function registerNodeWriteTools(
       // keep for the payload reasons listed on it. It is the GATE that is
       // absent here, not the READ.
       //
-      // Issue #543 — hadron_create_node resurrects a SOFT-DELETED node at the
+      // Issue #543 — amalit_create_node resurrects a SOFT-DELETED node at the
       // target loc (the gate tests liveness, so a tombstone falls through).
       // Writing to it must clear deletedAt/deletedBy, matching the GraphQL
       // createNode contract (resolvers.mutation.node.ts `isResurrect`). Note
@@ -386,7 +386,7 @@ export function registerNodeWriteTools(
         const key = sessionKeyCache.getByMemoryId(memoryId);
         if (!key) {
           return textResult(
-            'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
+            'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
           );
         }
         const enc = encryptNodeFieldsWithKey(
@@ -450,11 +450,11 @@ export function registerNodeWriteTools(
 
       /**
        * #976 — snapshot the row this "create" is about to OVERWRITE.
-       * hadron_create_node WAS create-OR-update (#543), and its update branch
+       * amalit_create_node WAS create-OR-update (#543), and its update branch
        * used to write no NodeRevision at all, so re-minting an existing loc
        * destroyed the prior content with no recoverable history — while every
-       * sibling surface snapshots (hadron_update_node, hadron_replace_text and
-       * hadron_update_node_data via the resolver, hadron_move_node, and
+       * sibling surface snapshots (amalit_update_node, amalit_replace_text and
+       * amalit_update_node_data via the resolver, amalit_move_node, and
        * writeNodeCore's own `if (existing)` branch).
        *
        * Since #1181 a LIVE row is refused before reaching here, so the only row
@@ -470,7 +470,7 @@ export function registerNodeWriteTools(
        * so the caller can also derive the resurrect decision from it.
        *
        * On an encrypted memory this stores the at-rest CIPHERTEXT row,
-       * deliberately — same contract as hadron_update_node. `changes` compares
+       * deliberately — same contract as amalit_update_node. `changes` compares
        * against the values this upsert will actually write, which for the
        * clobber-semantics fields (description/abstract/content/tags) is the
        * resolved `?? null` / `?? []` value, not the raw argument.
@@ -546,7 +546,7 @@ export function registerNodeWriteTools(
       // #976: EVERY write takes the transaction now, root-level locs included.
       // Two reasons, both about the snapshot: it must commit with the write it
       // records (else a failed upsert leaves an orphan revision —
-      // hadron_move_node is the precedent), and the create-vs-overwrite
+      // amalit_move_node is the precedent), and the create-vs-overwrite
       // decision must be made under the loc's own write lock. Deciding from the
       // pre-transaction `existing` probe lost a revision under concurrency: two
       // calls both saw no row, one created it, the other overwrote it on the
@@ -565,7 +565,7 @@ export function registerNodeWriteTools(
         // #5855: reviving a tombstone at the memory's slug loc fires the #5640 root-page clear trigger, whose `UPDATE
         // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
-        // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
+        // as amalit_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
         // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
         upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
@@ -720,7 +720,7 @@ export function registerNodeWriteTools(
         }
         if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
         if (e === LIVE_LOC_CONFLICT) {
-          return refusalResult(`Node already exists at "${rawUrn}" — use hadron_update_node.`);
+          return refusalResult(`Node already exists at "${rawUrn}" — use amalit_update_node.`);
         }
         if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
         if (isSeqProtectedRefusal(e)) return refusalResult(`[seq_protected] ${e.message}`);
@@ -751,7 +751,7 @@ export function registerNodeWriteTools(
       }
 
       // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
+      // amalit_get_node's event — see the shared recorder).
       nodesUsed(db, 'write', { id: upserted.id, loc, memoryId }, auth);
 
       // Announce the write (event pivot): the git mirror subscriber re-reads
@@ -784,11 +784,11 @@ export function registerNodeWriteTools(
     },
   );
 
-  // ── hadron_update_node ────────────────────────────────────────────────────────
+  // ── amalit_update_node ────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_update_node',
-    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from hadron_get_node to refuse atomically if the node changed since you read it.',
+    'amalit_update_node',
+    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from amalit_get_node to refuse atomically if the node changed since you read it.',
     SHAPE_HADRON_UPDATE_NODE,
     async (mcpArgs) => {
       const { urn: rawUrn, authoredWith, expectedRevision, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges: rawAddEdges, removeEdges: rawRemoveEdges, reason, install } = mcpArgs;
@@ -836,7 +836,7 @@ export function registerNodeWriteTools(
       // Auth BEFORE any node-existence probe: returning "not found" for an
       // existing-but-forbidden node while "access denied" for others would be
       // a membership oracle (Gemini review). Gate on the resolved memory.id
-      // first — matches hadron_create_node's auth-first ordering.
+      // first — matches amalit_create_node's auth-first ordering.
       if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
         return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memory.id)}`);
       }
@@ -848,10 +848,10 @@ export function registerNodeWriteTools(
       // #4096: typed refusal for caller text carrying a NUL, after authorization and before any write.
       const unstorableUpdate = unstorableTextRefusal({ name, description, abstract, content, appendContent, prependContent, separator, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, reason, properties, data: nodeData, removeEdgeRefs: removeEdges, ...edgeTextFields(edges ?? addEdges) });
       if (unstorableUpdate) return unstorableUpdate;
-      // #5733: as hadron_create_node.
+      // #5733: as amalit_create_node.
       const reservedUpdate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges ?? addEdges) });
       if (reservedUpdate) return reservedUpdate;
-      // #4039 (B4): the same save-time check as hadron_create_node, before any write.
+      // #4039 (B4): the same save-time check as amalit_create_node, before any write.
       const entryRefusal = entryConditionRefusal(loc, nodeData);
       if (entryRefusal) return entryRefusal;
       // Spec 049 S4: an in-place update takes no lock, so the gate is explicit.
@@ -876,7 +876,7 @@ export function registerNodeWriteTools(
       try {
         // #1606 (cor:dmo:110:04) — no generic update edits, makes or unmakes a comment.
         assertNotCommentWrite(existing?.nodeType, nodeType, 'update');
-        // #2987 (V13) — see hadron_create_node; judged only for a live row, a missing one is NODE_NOT_FOUND below.
+        // #2987 (V13) — see amalit_create_node; judged only for a live row, a missing one is NODE_NOT_FOUND below.
         if (existing && !existing.deletedAt) assertGenericSeqWriteAllowed(existing, nodeType, seq, 'update');
         // #5453 Ask 5: the compiled-node guard alone. A worker session's update of a source or a rule needs no grant.
         assertGenericNodeWriteAllowed(existing, { nodeType, role: normalizeRole(role) }, 'update');
@@ -905,9 +905,9 @@ export function registerNodeWriteTools(
 
       // A soft-deleted node is treated as not-found here (#543), mirroring the
       // GraphQL update-mode contract (resolvers.mutation.node.ts) and every MCP
-      // read/find/list path, which all exclude deletedAt. hadron_update_node is
+      // read/find/list path, which all exclude deletedAt. amalit_update_node is
       // a partial update, not a resurrect — a caller who wants a deleted loc
-      // back must recreate it via hadron_create_node (which resurrects).
+      // back must recreate it via amalit_create_node (which resurrects).
       if (!existing || existing.deletedAt) {
         return refusalResult('Node not found');
       }
@@ -916,7 +916,7 @@ export function registerNodeWriteTools(
       // so an unresolvable target rolls back cleanly with no source-
       // node mutation. Issue #107 review feedback.
       //
-      // Spec 022: pre-validate edge URN qualification (matches hadron_create_node).
+      // Spec 022: pre-validate edge URN qualification (matches amalit_create_node).
       let resolvedEdges: ResolvedEdge[] | null = null;
       if (edges !== undefined) {
         for (const edge of edges) {
@@ -948,7 +948,7 @@ export function registerNodeWriteTools(
       }
 
       // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
-      // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
+      // edges of THIS node by the identifier amalit_delete_edge takes. Both are resolved before any write.
       let resolvedAdds: ResolvedEdge[] | null = null;
       const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
       if (addEdges !== undefined) {
@@ -1033,7 +1033,7 @@ export function registerNodeWriteTools(
       }
       if (updMemEnc?.isEncrypted && !updKey) {
         return textResult(
-          'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
+          'This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).',
         );
       }
 
@@ -1317,7 +1317,7 @@ export function registerNodeWriteTools(
             existing.abstract = embeddedPlaintext.abstract;
           }));
         } catch (e) {
-          // #2622: same as hadron_create_node — an inline writer needs its own
+          // #2622: same as amalit_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
           if (isChatSeqUniqueViolation(e)) {
             return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
@@ -1338,7 +1338,7 @@ export function registerNodeWriteTools(
           if (removing && isCommentGovernedError(e)) return refusalResult((e as Error).message);
           // #860: whatever else deleteEdge's checks refuse (a boot-prompt row, write access revoked since the preflight) reaches the
           // caller as deleteEdge's own text, through the same boundary that tool uses; anything untrusted stays a fault.
-          if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'hadron_update_node:removeEdges');
+          if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'amalit_update_node:removeEdges');
           if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
           const includeText = includeRefusalText(e);
           if (includeText) return refusalResult(includeText);
@@ -1353,11 +1353,11 @@ export function registerNodeWriteTools(
       }
 
       // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
+      // amalit_get_node's event — see the shared recorder).
       nodesUsed(db, 'write', { id: existing.id, loc, memoryId: existing.memoryId }, auth);
 
       // Announce the write (event pivot): the git mirror subscriber re-reads
-      // and mirrors (encrypted memories punt there — see hadron_create_node).
+      // and mirrors (encrypted memories punt there — see amalit_create_node).
       if (writes) {
         void publishNodeWritten({
           nodeId: existing.id,

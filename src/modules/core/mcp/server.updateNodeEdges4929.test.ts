@@ -1,10 +1,10 @@
 /**
  * #4929 (follow-up to #860 / #4910) — the pins the review left for later, and two small hardenings of
- * `hadron_update_node` `addEdges` / `removeEdges`:
+ * `amalit_update_node` `addEdges` / `removeEdges`:
  * - lock pins: the memory-level edge lock for `addEdges` and the `edges` replace, and the install authority the removal
  *   takes first (each pin holds the lock from a second connection and shows the call waits);
  * - the comment-anchor removal refusal, a boot-prompt source (remove and add), a soft-deleted occupant of an edge loc, and
- *   a `hadron_delete_edge` regression after the `deleteEdgeInDoorTx` extraction;
+ *   an `amalit_delete_edge` regression after the `deleteEdgeInDoorTx` extraction;
  * - item 4: an empty `addEdges` / `removeEdges` is absent (no write, snapshot, event or receipt line), `edges: []` is not;
  * - item 5: at most 200 items in each of the two lists, refused whole before any work.
  */
@@ -99,20 +99,20 @@ describe('item 1: the locks the edge writes take (a second connection holds each
     tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'channel-host:' + id}))`.then(() => undefined);
 
   it('addEdges takes the memory-level edge lock (lockOutgoingEdgeMemories): it waits behind a holder of the source memory\'s lock', async () => {
-    const out = await waitsBehind(channelHost(memId), () => call('hadron_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'seen-with' }] }));
+    const out = await waitsBehind(channelHost(memId), () => call('amalit_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'seen-with' }] }));
     expect(out).toMatch(/1 added/);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by', 'seen-with']);
   });
 
   it('the pre-existing `edges` replace takes the same lock', async () => {
-    const out = await waitsBehind(channelHost(memId), () => call('hadron_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }] }));
+    const out = await waitsBehind(channelHost(memId), () => call('amalit_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }] }));
     expect(out).toContain('Node updated');
     expect(await namesOf()).toEqual(['applies-when']);
   });
 
   it('an INSTALL memory is not writable through this tool at all (canWriteToMemory refuses it), so removeEdges removes nothing there and takes no install lock to pin', async () => {
     // lockInstallAuthoritiesFirst's install arm is defensive on this door: an install memory is written through the GraphQL
-    // `install: { app, agent }` door, and hadron_update_node is refused before any transaction. Pinned so a later opening of
+    // `install: { app, agent }` door, and amalit_update_node is refused before any transaction. Pinned so a later opening of
     // that door has to revisit the lock.
     const app = await db.app.create({ data: { organizationId: orgId, name: 'App 4929', urn: 'e4929-org:app' } });
     const target = await db.agent.create({ data: { id: generateId(), organizationId: orgId, urn: 'e4929-org:installed', name: 'Installed 4929' } });
@@ -121,7 +121,7 @@ describe('item 1: the locks the edge writes take (a second connection holds each
     const s = await node('inst:src', 'Src', {}, install.id);
     const t = await node('inst:tgt', 'Tgt', {}, install.id);
     const e = await edgeFrom(s, t, 'rel', {}, install.id);
-    const out = await call('hadron_update_node', { urn: urnIn(install.urn, s.loc), removeEdges: [e.id] });
+    const out = await call('amalit_update_node', { urn: urnIn(install.urn, s.loc), removeEdges: [e.id] });
     expect(out).toMatch(/^Write access denied/);
     expect(await db.edge.count({ where: { id: e.id } })).toBe(1);
   });
@@ -134,7 +134,7 @@ describe('item 1: the locks the edge writes take (a second connection holds each
     const e = await edgeFrom(s, t, 'rel', {}, sys.id);
     const out = await waitsBehind(
       (tx) => lockAuthorityAnchors(tx as never, [{ kind: 'agent', id: agent.id }], 'exclusive'),
-      () => call('hadron_update_node', { urn: urnIn(sys.urn, s.loc), removeEdges: [e.id] }),
+      () => call('amalit_update_node', { urn: urnIn(sys.urn, s.loc), removeEdges: [e.id] }),
     );
     expect(out).toMatch(/1 removed/);
     expect(await db.edge.count({ where: { id: e.id } })).toBe(0);
@@ -159,7 +159,7 @@ describe('item 1 (order): removeEdges takes the Agent authority BEFORE the memor
       await tx.$queryRaw`SELECT id FROM memories WHERE id = ${sys.id} FOR UPDATE`;
     }, { timeout: 30_000 });
     await held;
-    const removing = call('hadron_update_node', { urn: urnIn(sys.urn, s.loc), removeEdges: [e.id] });
+    const removing = call('amalit_update_node', { urn: urnIn(sys.urn, s.loc), removeEdges: [e.id] });
     const [removed, held2] = await Promise.allSettled([removing, holder]);
     expect(held2.status, held2.status === 'rejected' ? String(held2.reason) : '').toBe('fulfilled');
     expect(removed.status, removed.status === 'rejected' ? String(removed.reason) : '').toBe('fulfilled');
@@ -168,13 +168,13 @@ describe('item 1 (order): removeEdges takes the Agent authority BEFORE the memor
   }, 40_000);
 });
 
-describe('item 2: a comment anchor is refused as hadron_delete_edge refuses it', () => {
+describe('item 2: a comment anchor is refused as amalit_delete_edge refuses it', () => {
   it('removeEdges of a COMMENT_ANCHOR edge refuses the whole call with deleteEdge\'s text and removes nothing', async () => {
     const anchor = await edgeFrom(source, t4, 'comment-anchor', { governedKind: 'COMMENT_ANCHOR', anchorRevNo: 1, anchorApprovalHash: 'a'.repeat(64) });
     try {
-      const viaDelete = await call('hadron_delete_edge', { edgeRef: anchor.id });
+      const viaDelete = await call('amalit_delete_edge', { edgeRef: anchor.id });
       expect(viaDelete).toMatch(/comment/i);
-      const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, anchor.id] });
+      const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, anchor.id] });
       expect(out).toBe(viaDelete);
       expect(await db.edge.count({ where: { id: { in: [e1.id, e2.id, anchor.id] } } })).toBe(3);
       expect(vi.mocked(publishNodeWritten)).not.toHaveBeenCalled();
@@ -191,19 +191,19 @@ describe('item 3: the missing cases', () => {
   it('a compiled boot-prompt source: removeEdges and addEdges are refused, and nothing is written', async () => {
     const boot = await node('boot:compiled', 'Compiled', { nodeType: 'system', role: 'prompt.boot.compiled' });
     const be = await edgeFrom(boot, t1, 'rel');
-    const viaDelete = await call('hadron_delete_edge', { edgeRef: be.id });
+    const viaDelete = await call('amalit_delete_edge', { edgeRef: be.id });
     expect(viaDelete).toMatch(/boot/i);
     // The update door's own boot-prompt guard judges the compiled source first and throws its typed refusal (the SDK's
     // handling of a typed refusal), for both verbs; neither reaches the edge door.
-    await expect(call('hadron_update_node', { urn: nodeUrnOf(boot.loc), removeEdges: [be.id] })).rejects.toThrow(/BOOT_PROMPT_COMPILED_WRITE/);
-    await expect(call('hadron_update_node', { urn: nodeUrnOf(boot.loc), addEdges: [{ targetUrn: t4.id, name: 'x' }] })).rejects.toThrow(/BOOT_PROMPT_COMPILED_WRITE/);
+    await expect(call('amalit_update_node', { urn: nodeUrnOf(boot.loc), removeEdges: [be.id] })).rejects.toThrow(/BOOT_PROMPT_COMPILED_WRITE/);
+    await expect(call('amalit_update_node', { urn: nodeUrnOf(boot.loc), addEdges: [{ targetUrn: t4.id, name: 'x' }] })).rejects.toThrow(/BOOT_PROMPT_COMPILED_WRITE/);
     expect(await namesOf(boot)).toEqual(['rel']);
   });
 
   it('empty addEdges / removeEdges are absent: no write, no snapshot, no event, no receipt line', async () => {
     const before = { revs: await revisions(), edges: await namesOf(), row: await db.node.findUniqueOrThrow({ where: { id: source.id } }) };
     for (const args of [{ addEdges: [] }, { removeEdges: [] }, { addEdges: [], removeEdges: [] }]) {
-      const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), ...args });
+      const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), ...args });
       expect(out).not.toMatch(/edges:/);
     }
     expect(await revisions()).toBe(before.revs);
@@ -213,7 +213,7 @@ describe('item 3: the missing cases', () => {
   });
 
   it('an empty list beside another change is that change alone: one event, no receipt line, the edges untouched', async () => {
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), description: 'only this', addEdges: [], removeEdges: [] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), description: 'only this', addEdges: [], removeEdges: [] });
     expect(out).toContain('Node updated');
     expect(out).not.toMatch(/edges:/);
     expect((await db.node.findUniqueOrThrow({ where: { id: source.id } })).description).toBe('only this');
@@ -222,29 +222,29 @@ describe('item 3: the missing cases', () => {
   });
 
   it('an empty addEdges beside `edges` is absent, so it is not the "cannot be combined" refusal; `edges: []` still clears the outgoing edges', async () => {
-    const withEmpty = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }], addEdges: [] });
+    const withEmpty = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), edges: [{ targetUrn: t1.id, name: 'applies-when' }], addEdges: [] });
     expect(withEmpty).not.toMatch(/cannot be combined/);
     expect(await namesOf()).toEqual(['applies-when']);
-    const cleared = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), edges: [] });
+    const cleared = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), edges: [] });
     expect(cleared).toContain('Node updated');
     expect(await namesOf()).toEqual([]);
   });
 
   it('a soft-deleted edge still occupies its loc (the unique index spans tombstones): addEdges at that loc is an edge_loc_conflict and writes nothing', async () => {
     await db.edge.update({ where: { id: e1.id }, data: { deletedAt: new Date() } });
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'fresh-one' }, { targetUrn: t4.id, name: 'fresh', loc: e1.loc }] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), addEdges: [{ targetUrn: t4.id, name: 'fresh-one' }, { targetUrn: t4.id, name: 'fresh', loc: e1.loc }] });
     expect(out).toContain('edge_loc_conflict');
     expect(await namesOf()).toEqual(['documented-by']);
     expect((await db.edge.findUniqueOrThrow({ where: { id: e1.id } })).deletedAt).not.toBeNull();
   });
 
-  it('hadron_delete_edge still deletes an edge, answers an unknown one as not found, and refuses a derived include edge', async () => {
-    expect(await call('hadron_delete_edge', { edgeRef: e1.id })).toMatch(/deleted|removed/i);
+  it('amalit_delete_edge still deletes an edge, answers an unknown one as not found, and refuses a derived include edge', async () => {
+    expect(await call('amalit_delete_edge', { edgeRef: e1.id })).toMatch(/deleted|removed/i);
     expect(await db.edge.count({ where: { id: e1.id } })).toBe(0);
     const unknown = generateId();
-    expect(await call('hadron_delete_edge', { edgeRef: unknown })).toBe('Edge not found');
+    expect(await call('amalit_delete_edge', { edgeRef: unknown })).toBe('Edge not found');
     const inc = await edgeFrom(source, t4, 'include', { governedKind: 'INCLUDE' });
-    expect(await call('hadron_delete_edge', { edgeRef: inc.id })).toMatch(/include/i);
+    expect(await call('amalit_delete_edge', { edgeRef: inc.id })).toMatch(/include/i);
     expect(await db.edge.count({ where: { id: inc.id } })).toBe(1);
     expect(await db.edge.count({ where: { id: e2.id } })).toBe(1);
   });
@@ -255,14 +255,14 @@ describe('item 5: at most 200 items in each of addEdges and removeEdges', () => 
 
   it('a call of exactly 200 addEdges passes', async () => {
     expect(UPDATE_NODE_EDGE_LIST_MAX).toBe(200);
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), addEdges: adds(200) });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), addEdges: adds(200) });
     expect(out).toMatch(/edges: 200 added/);
     expect(await db.edge.count({ where: { sourceId: source.id } })).toBe(202);
   }, 60_000);
 
   // callTool skips the SDK's argument parsing (see toolParamSchema), so the refusal is pinned on the registered schema the SDK
   // applies before the handler runs: a 201-item list never reaches it, so nothing is resolved or written.
-  const param = (name: 'addEdges' | 'removeEdges') => createTestableMcpServer(adminAuth()).toolParamSchema('hadron_update_node', name);
+  const param = (name: 'addEdges' | 'removeEdges') => createTestableMcpServer(adminAuth()).toolParamSchema('amalit_update_node', name);
 
   it('201 addEdges is refused by the tool\'s argument validation, naming the argument and the limit; 200 is accepted', () => {
     expect(() => param('addEdges').parse(adds(201))).toThrow(/addEdges takes at most 200 items/);
@@ -276,7 +276,7 @@ describe('item 5: at most 200 items in each of addEdges and removeEdges', () => 
   });
 
   it('200 removeEdges pass the cap (the refs are judged one by one after it)', async () => {
-    const out = await call('hadron_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, ...Array.from({ length: 199 }, () => generateId())] });
+    const out = await call('amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id, ...Array.from({ length: 199 }, () => generateId())] });
     expect(out).toMatch(/^Edge not found/);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by']);
   });

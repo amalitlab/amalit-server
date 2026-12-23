@@ -1,7 +1,7 @@
 // Owner limits (#5009, Billing A7a): what an owner may hold, how much of it is used, and the two writes (a platform admin or, #5114, the billing role). The types are
 // scalars only: `used` is a total over memories the reader may not be able to read, so no name and no id of one may join it.
 import { GraphQLError } from 'graphql';
-import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { AuthRequest, AuthRequestBase } from '../../../lib/auth/authRequest.js';
 import { mayAdministerOwnerLimits } from '../../../lib/auth/platformRole.js';
 import { requireOrgRole } from '../../../lib/auth/requireOrgRole.js';
 import { withAuthorizedTx } from './authorizedTx.js';
@@ -87,7 +87,7 @@ async function readableOrg(ctx: AuthRequest, orgRef: string): Promise<OwnerRef> 
 }
 
 /** Who may write limits: a platform admin or the billing role (#5114). One predicate, judged on the request and again in the transaction. */
-function requireLimitWriter(ctx: AuthRequest): void {
+function requireLimitWriter(ctx: AuthRequestBase): void {
   if (!mayAdministerOwnerLimits(ctx)) throw authorizationDenied();
 }
 

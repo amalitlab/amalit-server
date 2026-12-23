@@ -517,6 +517,6 @@ describe('#2181 the pinned read', () => {
   });
 });
 
-// #3082: the 'MCP parity' block (hadron_channel_read / hadron_team_chat_read / hadron_team_chat_mark_read) is removed: those tools are
+// #3082: the 'MCP parity' block (amalit_channel_read / amalit_team_chat_read / amalit_team_chat_mark_read) is removed: those tools are
 // disabled on MCP. The incarnation envelope, the stale-pin CHANGED refusal and the pinned mark are pinned on the resolvers by
 // 'the wire', 'the mark fence' and 'the pinned read' above.
