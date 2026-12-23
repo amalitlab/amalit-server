@@ -799,7 +799,8 @@ export const appMemoryMutations = {
       if (!memory || memory.deletedAt || !currentApp || currentApp.deletedAt) return null;
       if (isLinkMemoryOwner(memory, ctx.userId!)) return 'owner';
       // c.roles: inside the transaction these are the transaction context's reloaded platform roles, never the request's.
-      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles }, currentApp, 'manage')) return 'owner';
+      // The caller's own act, so it keeps a worker session's credential and its App-owner bound (hadron-internal#190).
+      if (await managesApp({ db: c.db, userId: ctx.userId, roles: c.roles, workerCredential: ctx.workerCredential }, currentApp, 'manage')) return 'owner';
       if (await isLinkMemoryOrgAdmin(c.db, memory, ctx.userId!)) return 'owner';
       const own = await c.db.appMemoryLink.findUnique({
         where: { appId_memoryId_attachedBy: { appId, memoryId, attachedBy: ctx.userId! } }, select: { appId: true },
