@@ -4,9 +4,12 @@
  * through an object two modules share is seen, a type with no home must be on the list, and a table-owners file whose
  * columns moved is refused.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import '../../src/composition/hooks.js';
 import { collectOwners, HOMELESS_TYPES, parseTableOwners } from './graphql-owners.js';
+
+// The first call of a run imports every resolver file: about 2 s here, over 5 s on a loaded runner (#8065).
+vi.setConfig({ testTimeout: 120_000 });
 
 /** A resolver function is found by identity, so each field gets a function of its own. */
 const mk = () => () => 'x';
@@ -16,6 +19,7 @@ describe('#7926 a module that is not in MODULE_ORDER is refused, not ranked lowe
     const [planted, a] = [mk(), mk()];
     await expect(collectOwners({
       typeDefs: 'type Query { planted: Planted }\ntype Planted { a: String }',
+      homeless: [],
       resolvers: { Query: { planted }, Planted: { a } },
       manifests: [
         { name: 'core', graphql: { typeDefs: '', resolvers: { Query: { planted } } } },
@@ -31,6 +35,7 @@ describe('#7926 the schema text that states a type', () => {
     const b = mk();
     return {
       typeDefs: 'type Query { planted: Planted other: Other }\ntype Planted { a: String }\ntype Other { b: String }',
+      homeless: [] as readonly string[],
       resolvers: { ...query, Other: { b } },
       manifests: [
         { name: 'core', graphql: { typeDefs: planted, resolvers: query } },
@@ -59,6 +64,7 @@ describe('#7926 a claim made through an object two modules share is seen', () =>
     const shared = { plantedShared7926: mk() };
     await expect(collectOwners({
       typeDefs: 'type Query { plantedShared7926: String }',
+      homeless: [],
       resolvers: { Query: shared },
       manifests: [
         { name: 'proj', graphql: { typeDefs: '', resolvers: { Query: shared } } },
