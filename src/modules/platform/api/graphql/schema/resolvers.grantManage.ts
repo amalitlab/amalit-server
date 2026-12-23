@@ -18,12 +18,16 @@
  * being a participant, so `revokeGrant` admits them through `managesWithoutParticipating` when `resolveTaskActor` (which asks
  * participation) refuses, and runs the same judge in `inOutsideManagerTx`. Only the revoke opens: the list already admitted
  * them, and creating, issuing or signing a grant and reading or blanking a use note ('content') stay refused.
+ * DEPENDENCY (#7733): "the admin sees no uses" rests on `managesApp(..., 'content')` being false for a platform admin on a PERSON's
+ * App (PLATFORM_ADMIN_ACTS.content in appManagement.ts). Make that act true and the revoke hands the admin the grant's use notes;
+ * the pins A1 and A2 in resolvers.grantRevokePlatformAdmin7632.test.ts fail first.
  *
  * ISSUER. The issuer arm is deliberately narrower than the text of cor:acl:140:05 (Vera's FIT, the gate): an issuer revokes only
  * while still a LIVE member of the App's Org. Whether an issuer who left the Org may still revoke is an open ruling; this
  * door does not widen it.
  */
 import { GraphQLError } from 'graphql';
+import { AUTHORIZATION_DENIED_CODE } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
@@ -121,7 +125,14 @@ export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: strin
  * `resolveTaskActor` refused, which needs participation: a platform admin manages a person's App (and an organization's, #7044)
  * without taking part in it. The revoke's own judge decides again in the transaction.
  */
-async function managesWithoutParticipating(ctx: ContextBase, app: TaskApp): Promise<boolean> {
+/**
+ * #7733 (B-F1): the App `managesWithoutParticipating` is asked about when the grant is unknown or its App deleted, so a refusal
+ * for a non-manager and one for an unknown grant run the same judge (one more read each, same shape) and answer in the same time.
+ * Its answer is never used: `revokeGrant` refuses on the absent App first.
+ */
+const ABSENT_APP = { id: '', organizationId: null, ownerUserId: null } as const;
+
+async function managesWithoutParticipating(ctx: ContextBase, app: Pick<TaskApp, 'id' | 'organizationId' | 'ownerUserId'>): Promise<boolean> {
   return (await resolveGrantPerson(ctx)) !== null && managesApp(ctx, app, 'manage');
 }
 
@@ -138,24 +149,31 @@ async function inOutsideManagerTx<T>(ctx: Context, app: TaskApp, write: (tx: Pri
     ...(app.organizationId ? [{ kind: 'org' as const, id: app.organizationId }] : []),
     ...(app.ownerUserId ? [{ kind: 'user' as const, id: app.ownerUserId }] : []),
   ];
-  let fresh: TaskApp | null = null;
+  // The gate hands the App it re-read to the write through this holder, not a `let` and a cast (#7733 B-F2): `withAuthorizedTx`
+  // runs the gate first, and a write that finds the holder empty fails loudly.
+  const gated: { app?: TaskApp } = {};
   try {
     return await withAuthorizedTx(
       ctx,
       anchors,
       async (txCtx) => {
-        fresh = await loadApp(txCtx, app.id);
+        const fresh = await loadApp(txCtx, app.id);
         if (!fresh || fresh.deletedAt) throw notManager();
         try {
           requireWritable(txCtx, fresh, { allowUninstalled: true });
         } catch (e) { if (e instanceof GraphQLError) throw notManager(); throw e; }
+        gated.app = fresh;
       },
-      (tx, txCtx) => write(tx, txCtx, fresh as TaskApp),
+      (tx, txCtx) => {
+        if (!gated.app) throw new Error('inOutsideManagerTx: the write ran before the gate');
+        return write(tx, txCtx, gated.app);
+      },
       { allowUninstalledApp: true },
     );
   } catch (e) {
-    // The anchor check's own refusal (an App deleted meanwhile) answers as every other refusal here does.
-    if (e instanceof Error && e.message === 'Forbidden') throw notManager();
+    // The anchor check's own refusal (an App or its organization deleted meanwhile) answers as every other refusal here does.
+    // Matched by its code, not its text (#7733 B-F3): `authorizationDenied` is a FORBIDDEN-coded GraphQLError.
+    if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) throw notManager();
     throw e;
   }
 }
@@ -177,7 +195,9 @@ export const grantManageMutations = {
     const app = found ? await loadApp(ctx, found.appId) : null;
     const actor = app ? await resolveTaskActor(ctx, app) : null;
     // #7632: a person who manages the App without taking part in it (a platform admin on a person's App, cor:dmo:050:12).
-    const outsideManager = app && !app.deletedAt && !actor && !isRunPrincipal(ctx) ? await managesWithoutParticipating(ctx, app) : false;
+    // The judge runs for every caller that is not a participant or a run, an unknown grant's included (#7733 B-F1: one timing).
+    const judged = app && !app.deletedAt ? app : ABSENT_APP;
+    const outsideManager = !actor && !isRunPrincipal(ctx) ? (await managesWithoutParticipating(ctx, judged)) && judged === app : false;
     // A NEW door: no headless run is admitted (the gate: no headless or impersonation bypass; Xanthos' keep-runs carve-out is for main's
     // older doors). A run, and every write precondition (impersonation, refused binding), answers as a non-manager does. #4167
     // (hrn:node:hadronmemory.com:specs:cor:acl:140:05, Holger 2026-11-14) is the one exception: an UNINSTALLED (not deleted) App no
