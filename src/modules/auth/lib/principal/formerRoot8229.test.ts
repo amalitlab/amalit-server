@@ -21,8 +21,20 @@ describe('#8229 a former root is never minted again', () => {
     await expect(mintPrincipal(untouchedPool, { kind: 'user', name: OLD })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 
-  it('the current root is not reserved', async () => {
-    const pool = { principal: { findUnique: async () => null } } as never;
-    await expect(checkRootAvailable(pool, 'us.amalit.ai')).resolves.toBe('free');
+  // Security F1 on #8274: before the move, a former-root ref is read as the current root, so nobody but the move may
+  // mint the current root: a principal under it would answer refs meant for another tenant's organization.
+  it('the current root is refused at the probe and the mint, for an organization and a user', async () => {
+    await expect(checkRootAvailable(untouchedPool, 'us.amalit.ai')).resolves.toBe('taken');
+    await expect(checkRootAvailable(untouchedPool, 'US.AMALIT.AI')).resolves.toBe('taken');
+    await expect(mintPrincipal(untouchedPool, { kind: 'org', name: 'us.amalit.ai' })).rejects.toBeInstanceOf(RootNameTakenError);
+    await expect(mintPrincipal(untouchedPool, { kind: 'user', name: 'us.amalit.ai' })).rejects.toBeInstanceOf(RootNameTakenError);
+  });
+
+  it('only the move mints the current root (forRootMove), and never the former one', async () => {
+    const created: string[] = [];
+    const pool = { principal: { create: async ({ data }: { data: { name: string } }) => { created.push(data.name); return { id: 'p1' }; } } } as never;
+    await expect(mintPrincipal(pool, { kind: 'org', name: 'us.amalit.ai', forRootMove: true })).resolves.toEqual({ id: 'p1' });
+    expect(created).toEqual(['us.amalit.ai']);
+    await expect(mintPrincipal(untouchedPool, { kind: 'org', name: OLD, forRootMove: true })).rejects.toBeInstanceOf(RootNameTakenError);
   });
 });

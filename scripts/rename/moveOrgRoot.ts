@@ -310,7 +310,7 @@ export async function applyMove(db: Db, expect: Record<string, number>, actor = 
       if (move.organizationId === null) continue;
       const [locked] = await tx.$queryRaw<{ principal_id: string | null }[]>`
         SELECT principal_id FROM organizations WHERE id = ${move.organizationId} FOR UPDATE`;
-      const principal = await mintPrincipal(tx as never, { kind: 'org', name: move.to });
+      const principal = await mintPrincipal(tx as never, { kind: 'org', name: move.to, forRootMove: true });
       if (locked?.principal_id) await releasePrincipal(tx as never, locked.principal_id);
       await tx.$executeRaw`UPDATE organizations SET urn = ${move.to}, principal_id = ${principal.id}, updated_by = ${actor}, updated_at = now() WHERE id = ${move.organizationId}`;
     }
