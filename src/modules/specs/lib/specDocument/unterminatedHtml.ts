@@ -2006,22 +2006,30 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   // it), where this and a tab stop's width agree, so no body reads differently.
   const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || /^ */.exec(line.replace(/\t/g, '    '))![0].length >= codeCol;
   // #6600 (item 6): whether marked's item loop takes `line`, indented less than the item's column, as a lazy line of the item (so of its open
-  // fence): the line starts no fence, heading, HTML, quote, item or break within min(3, column - 1) spaces, and the line before it is not blank,
-  // and, cut at the item's column, neither indented four or more nor a fence, heading or break start. A lazy line closes nothing (a closer
+  // fence): the line starts no fence, heading, HTML, quote, item or break within min(3, column - 1) spaces, and the line before it, cut at
+  // the item's column, is neither indented four or more nor a fence, heading or break start. A lazy line closes nothing (a closer
   // starts a fence). Only for a fence in the outermost open item (`codeTop`): an enclosing item judges the line first, which is not modelled.
   let codeTop = false;
   let prevCodeLine = '';
+  // marked's break patterns for the item's column, built when its fence opens (`lazyPatterns`): a fence, heading or thematic break start
+  // (`breaksAt`), and the other starts that end an item (`endsItemAt`: a quote, an HTML block, a list item).
+  let breaksAt = /$^/;
+  let endsItemAt = /$^/;
+  const lazyPatterns = (): void => {
+    const indent = Math.min(3, codeCol - 1);
+    breaksAt = new RegExp(`^ {0,${indent}}(?:\`\`\`|~~~|#|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`);
+    endsItemAt = new RegExp(`^ {0,${indent}}(?:>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$))`, 'i');
+  };
   const lazyCodeLine = (line: string): boolean => {
     if (!codeTop) return false;
-    const m = Math.min(3, codeCol - 1);
-    const breaks = (l: string): boolean =>
-      new RegExp(`^ {0,${m}}(?:\`\`\`|~~~|#|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`).test(l);
-    const h = line.replace(/\r$/, '');
-    if (breaks(h) || new RegExp(`^ {0,${m}}(?:>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$))`, 'i').test(h)) return false;
+    const candidate = line.replace(/\r$/, '');
+    if (breaksAt.test(candidate) || endsItemAt.test(candidate)) return false;
+    // marked takes no lazy line after a blank one either, but no blank line comes before this line here: a blank line ends the end tag's
+    // HTML block, which is where this walk's range ends.
     const prev = prevCodeLine.replace(/\r$/, '');
-    if (/^[ \t]*$/.test(prev)) return false;
-    const d = prev.replace(/\t/g, '    ').slice(codeCol);
-    return !/^ {4}/.test(d) && !breaks(d);
+    // The line before, cut at the item's column as marked keeps it (every tab four spaces).
+    const prevInItem = prev.replace(/\t/g, '    ').slice(codeCol);
+    return !/^ {4}/.test(prevInItem) && !breaksAt.test(prevInItem);
   };
   // fenceRunBeforeMayClose for a fence here, which every in-item fence now asks, closed or not: its prefix is the same for all of them, so the
   // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
@@ -2032,9 +2040,9 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     const line = text.slice(s, e === -1 ? text.length : e);
     if (codeCol > 0) {
       const lead = /^[ \t]*/.exec(line)![0];
-      const own = inOpenItem(line);
-      if (own || lazyCodeLine(line)) {
-        if (own && codeAt !== -1 && itemLineCloses(line)) codeAt = -1;
+      const inItemColumn = inOpenItem(line);
+      if (inItemColumn || lazyCodeLine(line)) {
+        if (inItemColumn && codeAt !== -1 && itemLineCloses(line)) codeAt = -1;
         prevCodeLine = line;
         if (e === -1) return -1;
         s = e + 1;
@@ -2065,6 +2073,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
         codeCol = listed[owner - 1]!;
         codeTop = owner === 1;
         prevCodeLine = line;
+        if (codeTop) lazyPatterns();
         listed.length = owner;
         codeAt = f;
         codeCloser = new RegExp(`^ {0,3}${escapeRegExpSource(fence.run)}[~\`]* *$`);
@@ -2113,8 +2122,8 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // #6600: measured as marked measures it, every tab four spaces (`indent` counts spaces only, so a tab-led line read as column 0 ended
     // items it stays in).
     if (noLazy && !blank && item === null && ends === null) {
-      const at = /^ */.exec(line.replace(/\t/g, '    '))![0].length;
-      while (listed.length > 0 && listed.at(-1)! > at) listed.pop();
+      const column = /^ */.exec(line.replace(/\t/g, '    '))![0].length;
+      while (listed.length > 0 && listed.at(-1)! > column) listed.pop();
     }
     // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
@@ -2590,7 +2599,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     let top = j - 1;
     for (; top >= 0 && lines[top]!.trim() !== ''; top -= 1) {
       const l = lines[top]!;
-      if (/^[ \t]/.test(l) || /^(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(l) || /^(?:>|#|`{3}|~{3}|=+[ \t]*\r?$|-[ \t]*\r?$)/.test(l) ||
+      if (/^[ \t]/.test(l) || /^(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(l) || /^(?:>|#|\[|`{3}|~{3}|=+[ \t]*\r?$|-[ \t]*\r?$)/.test(l) ||
         /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(l)) return false;
       if (l.startsWith('<') && (type7Above()[top] ?? true)) return false;
     }
@@ -2631,7 +2640,8 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     // #6600 (comment 4): a bare `-` at column 0 right under paragraph text is a setext underline in every reader, not an empty item (an empty
     // item interrupts no paragraph): the heading leaves no container open, so the fence below it is at the top level. Taken only where the
     // paragraph is plainly one: every line of its run (back to a blank line or the start) at column 0, none a list marker with content, a
-    // quote, a heading, a fence, a thematic break, a setext underline or a `<` line an HTML block may start at, its first line no bare marker
+    // quote, a heading, a fence, a thematic break, a setext underline, a `[` line (a link reference definition, which may span lines, is no
+    // paragraph: Jorge's BLIND F8 at 4e1078ff) or a `<` line an HTML block may start at, its first line no bare marker
     // (that would be an empty item), no fence or HTML block open at that first line, and only blank lines between the underline and the fence.
     // Not in the legacy pass, which stays main's.
     if (item && !legacy && setextUnderlineAt(j)) return markedItem ? 'marked-item' : false;
