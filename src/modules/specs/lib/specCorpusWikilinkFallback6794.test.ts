@@ -138,8 +138,13 @@ describe('#6794 the distinct links are resolved a few at a time', () => {
       },
     });
     await expect(specUnresolvedReferencesOf(as(fails), draft.id)).rejects.toThrow('injected lookup failure');
-    // Every lookup is one `node.findUnique` for the bare loc: the failure on the second stops the rest being started.
-    expect(calls).toBeLessThanOrEqual(WIKILINK_FALLBACK_CONCURRENCY * 2);
+    // The workers that were in flight when the second lookup failed have finished (the scan waits for them), so this is every
+    // lookup that was ever started. Wait several multiples of a lookup's delay: a pool that keeps taking items after the failure
+    // (the old `Promise.all`) has started more by then; this one has not.
+    const atRejection = calls;
+    expect(atRejection).toBeLessThanOrEqual(WIKILINK_FALLBACK_CONCURRENCY);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(calls).toBe(atRejection);
   });
 });
 
@@ -196,7 +201,7 @@ describe('#6794 the lookup protections hold with more targets than are resolved 
     expect(absent.filter(([loc]) => String(loc).startsWith(hidden.urn))).toHaveLength(N);
     expect(absent.filter(([loc]) => String(loc).startsWith(open.urn))).toHaveLength(N);
     expect(present.filter(([loc]) => String(loc).startsWith(open.urn))).toEqual([]);
-    // ...and no row at all comes from the sources that cite them: the report is the hidden ones' only.
+    // ...and the N rows are the hidden targets' own: nothing else is reported, so no row comes from a source that cites a readable one.
     expect(present).toHaveLength(N);
   });
 });
