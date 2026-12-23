@@ -6,7 +6,8 @@
  *
  * - `all`            keep every row
  * - `none`           delete every row
- * - `need a, b?`     keep a row when the target of every listed foreign key is kept. `b?` may also be NULL.
+ * - `need a, b?` keep a row when the target of every listed foreign key is kept. `b?` may also be NULL. Written as
+ * `need({ a: 'set', 'b?': 'set' })`.
  *                    `column>set` names the keep set when the column has no foreign key.
  * - `sql <where>`    keep the rows matching the condition over alias `t`. `{set}` is the id list of a keep set.
  *
@@ -16,14 +17,55 @@
  */
 export type Rule = 'all' | 'none' | `need ${string}` | `sql ${string}`;
 
-const APP = 'need app_id>apps' as const;
-const APP_WORKER = 'need app_id>apps, worker_id>workers' as const;
-const WORKER = 'need worker_id>workers' as const;
-const NODE = 'need node_id>nodes' as const;
-const MEMORY = 'need memory_id>memories' as const;
-const AGENT = 'need agent_id>agents' as const;
-const ORG = 'need organization_id>organizations' as const;
-const PERSON = 'need user_id>full_users' as const;
+/** The keep sets a `need` rule may name: tables and `full_users`, `credential_apps`. A misnamed set is a compile error;
+ * the column names are still only checked when the tool runs (#7931). */
+export type KeepSetName =
+  | 'agent_tasks'
+  | 'agent_team_events'
+  | 'agents'
+  | 'app_keys'
+  | 'app_runs'
+  | 'apps'
+  | 'assets'
+  | 'channels'
+  | 'credential_apps'
+  | 'full_users'
+  | 'grant_signing_requests'
+  | 'grant_signing_selections'
+  | 'grants'
+  | 'host_registrations'
+  | 'memories'
+  | 'memory_config_templates'
+  | 'memory_configs'
+  | 'nodes'
+  | 'organizations'
+  | 'scopes'
+  | 'sessions'
+  | 'tickers'
+  | 'usage_events'
+  | 'workers';
+
+/** A `sql` rule written in pieces that are joined as they are, so a long condition can be broken at its clauses. */
+export function sql(...pieces: string[]): Rule {
+  return `sql ${pieces.join('')}`;
+}
+
+/** `need({ app_id: 'apps', 'worker_id?': 'workers' })` is the rule `need app_id>apps, worker_id?>workers`; a key ending
+ * in `?` may also be NULL. */
+export function need(columns: Readonly<Record<string, KeepSetName>>): Rule {
+  const parts = Object.entries(columns).map(([column, set]) => `${column}>${set}`);
+  if (!parts.length) throw new Error('need() names no column');
+  return `need ${parts.join(', ')}`;
+}
+
+const APP = need({ app_id: 'apps' });
+const APP_WORKER = need({ app_id: 'apps', worker_id: 'workers' });
+const WORKER = need({ worker_id: 'workers' });
+const NODE = need({ node_id: 'nodes' });
+const MEMORY = need({ memory_id: 'memories' });
+const AGENT = need({ agent_id: 'agents' });
+const ORG = need({ organization_id: 'organizations' });
+const PERSON = need({ user_id: 'full_users' });
 
 /** Filled by the engine before the rules run, from the operator's input and the inheritance closure. */
 export const SEEDED = ['organizations', 'users', 'apps', 'agents', 'memories'] as const;
@@ -31,109 +73,137 @@ export const SEEDED = ['organizations', 'users', 'apps', 'agents', 'memories'] a
 export const RULES: Readonly<Record<string, Rule>> = {
   // Graph
   nodes: MEMORY,
-  edges: 'need memory_id>memories, source_id>nodes, target_id>nodes',
-  pending_edges: 'need source_id>nodes',
-  comment_meta: 'need node_id>nodes, target_node_id>nodes',
-  node_embeddings: 'need node_id>nodes, memory_id>memories',
+  edges: need({ memory_id: 'memories', source_id: 'nodes', target_id: 'nodes' }),
+  pending_edges: need({ source_id: 'nodes' }),
+  comment_meta: need({ node_id: 'nodes', target_node_id: 'nodes' }),
+  node_embeddings: need({ node_id: 'nodes', memory_id: 'memories' }),
   node_revisions: NODE,
   node_content_validation_reports: NODE,
   node_edge_marks: NODE,
   node_edge_mark_pending: NODE,
-  node_edge_removals: 'need source_id>nodes, target_memory_id>memories',
-  compiled_prompt_revisions: 'need compiled_node_id>nodes, target_agent_id>agents, target_app_id?>apps',
-  include_references: 'need includer_id>nodes',
-  include_source_coverage: 'need includer_id>nodes',
+  node_edge_removals: need({ source_id: 'nodes', target_memory_id: 'memories' }),
+  compiled_prompt_revisions: need({ compiled_node_id: 'nodes', target_agent_id: 'agents', 'target_app_id?': 'apps' }),
+  include_references: need({ includer_id: 'nodes' }),
+  include_source_coverage: need({ includer_id: 'nodes' }),
   include_retention_generation: 'all',
   assets: MEMORY,
-  asset_public_link_audits: 'need asset_id>assets',
-  chat_root_counters: 'need chat_root_node_id>nodes',
-  chat_root_engine_states: 'need chat_root_node_id>nodes',
-  chat_turns: 'need chat_root_node_id>nodes',
-  chat_message_mention_keys: 'need channel_id>channels, node_id>nodes',
+  asset_public_link_audits: need({ asset_id: 'assets' }),
+  chat_root_counters: need({ chat_root_node_id: 'nodes' }),
+  chat_root_engine_states: need({ chat_root_node_id: 'nodes' }),
+  chat_turns: need({ chat_root_node_id: 'nodes' }),
+  // Partly redundant: `required()` (engine.ts) already takes the row along with a NOT NULL reference. The rule says it
+  // again, in one place.
+  chat_message_mention_keys: need({ channel_id: 'channels', node_id: 'nodes' }),
 
   // Memories
   memory_licenses: MEMORY,
-  memory_subscriptions: 'need memory_id>memories, organization_id>organizations',
+  memory_subscriptions: need({ memory_id: 'memories', organization_id: 'organizations' }),
   memory_log: MEMORY,
-  memory_shares: 'need memory_id>memories, grantee_id>full_users',
-  memory_members: 'need memory_id>memories, user_id>full_users',
+  memory_shares: need({ memory_id: 'memories', grantee_id: 'full_users' }),
+  memory_members: need({ memory_id: 'memories', user_id: 'full_users' }),
   memory_node_totals: MEMORY,
   memory_node_pending: MEMORY,
   memory_configs: MEMORY,
-  node_role_rules: 'need config_id>memory_configs',
-  memory_config_templates: 'need organization_id?>organizations, owner_user_id?>full_users, app_id?>apps',
-  memory_config_template_rules: 'need template_id>memory_config_templates',
+  node_role_rules: need({ config_id: 'memory_configs' }),
+  memory_config_templates: need({
+    'organization_id?': 'organizations',
+    'owner_user_id?': 'full_users',
+    'app_id?': 'apps',
+  }),
+  memory_config_template_rules: need({ template_id: 'memory_config_templates' }),
   memory_config_default_skips: MEMORY,
-  app_memory_links: 'need app_id>apps, memory_id>memories',
-  agent_memory_items: 'need agent_id>agents, memory_id>memories',
-  scopes: 'need organization_id?>organizations, agent_id?>agents, app_id?>apps',
-  scope_memories: 'need scope_id>scopes, memory_id>memories',
-  channels: 'need memory_id>memories, chat_root_node_id>nodes',
-  register_entries:
-    'need channel_id>channels, organization_id?>organizations, app_id?>apps, attendee_worker_id?>workers, attendee_agent_id?>agents',
-  channel_read_states: 'need channel_id>channels, worker_id?>workers, agent_id?>agents, app_id?>apps',
+  app_memory_links: need({ app_id: 'apps', memory_id: 'memories' }),
+  agent_memory_items: need({ agent_id: 'agents', memory_id: 'memories' }),
+  scopes: need({ 'organization_id?': 'organizations', 'agent_id?': 'agents', 'app_id?': 'apps' }),
+  scope_memories: need({ scope_id: 'scopes', memory_id: 'memories' }),
+  channels: need({ memory_id: 'memories', chat_root_node_id: 'nodes' }),
+  register_entries: need({
+    channel_id: 'channels',
+    'organization_id?': 'organizations',
+    'app_id?': 'apps',
+    'attendee_worker_id?': 'workers',
+    'attendee_agent_id?': 'agents',
+  }),
+  channel_read_states: need({
+    channel_id: 'channels',
+    'worker_id?': 'workers',
+    'agent_id?': 'agents',
+    'app_id?': 'apps',
+  }),
 
   // Organizations and people
-  org_members: 'need organization_id>organizations, user_id>full_users',
-  app_members: 'need app_id>apps, user_id>full_users',
-  principals:
-    "sql t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))",
+  org_members: need({ organization_id: 'organizations', user_id: 'full_users' }),
+  app_members: need({ app_id: 'apps', user_id: 'full_users' }),
+  principals: sql(
+    "t.kind = 'platform' OR t.id IN (SELECT principal_id FROM organizations WHERE id IN ({organizations})) ",
+    'OR t.id IN (SELECT principal_id FROM users WHERE id IN ({full_users}))',
+  ),
   dashboard_widgets: PERSON,
   dashboard_widget_presets: PERSON,
-  principal_grants: 'need principal_id>full_users, organization_id>organizations',
-  owner_limits: 'need organization_id?>organizations, owner_user_id?>full_users',
-  credit_ledger_entries: 'need organization_id?>organizations, owner_user_id?>full_users',
+  principal_grants: need({ principal_id: 'full_users', organization_id: 'organizations' }),
+  owner_limits: need({ 'organization_id?': 'organizations', 'owner_user_id?': 'full_users' }),
+  credit_ledger_entries: need({ 'organization_id?': 'organizations', 'owner_user_id?': 'full_users' }),
   // The proof an existing signature names. Every passkey that stays is revoked by the engine, a full person's too:
   // it is bound to the source server's address.
-  passkey_credentials:
-    'sql t.id IN (SELECT passkey_credential_id FROM node_signatures WHERE id IN ({node_signatures}) UNION SELECT passkey_credential_id FROM grant_signatures WHERE id IN ({grant_signatures}) UNION SELECT passkey_credential_id FROM grant_selection_signatures WHERE id IN ({grant_selection_signatures}))',
+  passkey_credentials: sql(
+    't.id IN (SELECT passkey_credential_id FROM node_signatures WHERE id IN ({node_signatures}) ',
+    'UNION SELECT passkey_credential_id FROM grant_signatures WHERE id IN ({grant_signatures}) ',
+    'UNION SELECT passkey_credential_id FROM grant_selection_signatures WHERE id IN ({grant_selection_signatures}))',
+  ),
 
   // Agents, installs, workers
-  agent_org_grants: 'need org_id>organizations, agent_id>agents',
-  agent_imports: 'need parent_agent_id>agents, imported_agent_id>agents, agent_org_grant_org_id>organizations',
-  agent_subscriptions: 'need user_id>full_users, agent_id>agents',
+  agent_org_grants: need({ org_id: 'organizations', agent_id: 'agents' }),
+  agent_imports: need({
+    parent_agent_id: 'agents',
+    imported_agent_id: 'agents',
+    agent_org_grant_org_id: 'organizations',
+  }),
+  agent_subscriptions: need({ user_id: 'full_users', agent_id: 'agents' }),
   agent_ticker_templates: AGENT,
   agent_ticker_subscriptions: AGENT,
-  app_agents: 'need app_id>apps, agent_id>agents',
-  app_agent_customizations: 'need app_id>apps, agent_id>agents',
-  model_groups: 'need agent_id?>agents, app_id?>apps',
-  workers: 'need app_id>apps, agent_id>agents',
+  app_agents: need({ app_id: 'apps', agent_id: 'agents' }),
+  app_agent_customizations: need({ app_id: 'apps', agent_id: 'agents' }),
+  model_groups: need({ 'agent_id?': 'agents', 'app_id?': 'apps' }),
+  workers: need({ app_id: 'apps', agent_id: 'agents' }),
   worker_names: APP_WORKER,
   worker_availability: WORKER,
   worker_wake_settings: WORKER,
-  app_grants: 'need app_id>apps, grantee_worker_id>workers',
+  app_grants: need({ app_id: 'apps', grantee_worker_id: 'workers' }),
 
   // Sessions, runs, usage. A row with no owner left is deleted, not kept as an orphan.
   sessions: 'sql t.app_id IN ({apps}) OR (t.app_id IS NULL AND t.user_id IN ({full_users}))',
-  session_activity_marks: 'need session_id>sessions',
-  app_runs: 'need app_id>apps, agent_id>agents, organization_id?>organizations',
-  manual_automation_pins: 'need run_id>app_runs',
-  usage_events:
-    'sql t.organization_id IN ({organizations}) OR t.app_id IN ({apps}) OR (t.organization_id IS NULL AND t.app_id IS NULL AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
-  usage_cost_corrections: 'need usage_event_id>usage_events',
+  session_activity_marks: need({ session_id: 'sessions' }),
+  app_runs: need({ app_id: 'apps', agent_id: 'agents', 'organization_id?': 'organizations' }),
+  manual_automation_pins: need({ run_id: 'app_runs' }),
+  usage_events: sql(
+    't.organization_id IN ({organizations}) OR t.app_id IN ({apps}) ',
+    'OR (t.organization_id IS NULL AND t.app_id IS NULL ',
+    'AND COALESCE(t.billable_user_id, t.user_id) IN ({full_users}))',
+  ),
+  usage_cost_corrections: need({ usage_event_id: 'usage_events' }),
   usage_node_read_days: MEMORY,
   usage_activity_rollup_state: 'all',
   usage_read_fold_state: 'all',
-  served_prompts: 'need agent_id>agents, app_id?>apps, compiled_node_id>nodes',
+  served_prompts: need({ agent_id: 'agents', 'app_id?': 'apps', compiled_node_id: 'nodes' }),
   app_log: APP,
 
   // Tasks and team records
   agent_tasks: APP,
-  agent_task_blockers: 'need task_id>agent_tasks, blocker_task_id>agent_tasks',
+  agent_task_blockers: need({ task_id: 'agent_tasks', blocker_task_id: 'agent_tasks' }),
   agent_task_counters: APP,
   agent_task_stall_schedule: APP,
-  agent_task_stop_holds: 'need task_id>agent_tasks',
+  agent_task_stop_holds: need({ task_id: 'agent_tasks' }),
   agent_team_events: APP,
-  agent_team_alarm_schedule: 'need event_id>agent_team_events',
-  alarm_escalation_ends: 'need event_id>agent_team_events',
+  agent_team_alarm_schedule: need({ event_id: 'agent_team_events' }),
+  alarm_escalation_ends: need({ event_id: 'agent_team_events' }),
   model_family_availability: APP,
   tickers: APP,
-  ticker_subscriptions: 'need ticker_id>tickers, worker_id>workers',
-  worker_ticker_exclusions: 'need ticker_id>tickers, worker_id>workers',
+  ticker_subscriptions: need({ ticker_id: 'tickers', worker_id: 'workers' }),
+  worker_ticker_exclusions: need({ ticker_id: 'tickers', worker_id: 'workers' }),
   context_resets: APP_WORKER,
 
   // Automations: the definition stays, switched off by the engine.
-  agent_schedules: 'need organization_id>organizations, app_id>apps, agent_id?>agents',
+  agent_schedules: need({ organization_id: 'organizations', app_id: 'apps', 'agent_id?': 'agents' }),
   automation_versions: APP,
   automation_adoption_events: APP,
   // Every webhook goes, so a grant to one has nothing left to name.
@@ -143,15 +213,16 @@ export const RULES: Readonly<Record<string, Rule>> = {
   // Signatures and grants
   signing_requests: NODE,
   node_signatures: NODE,
-  grants: 'need app_id>apps, agent_id?>agents, worker_id?>workers, grantee_app_id?>apps',
+  grants: need({ app_id: 'apps', 'agent_id?': 'agents', 'worker_id?': 'workers', 'grantee_app_id?': 'apps' }),
   grant_signing_selections: APP,
-  grant_signing_requests: 'need grant_id>grants, selection_id?>grant_signing_selections',
-  grant_selection_signatures: 'need selection_id>grant_signing_selections',
-  grant_signatures: 'need grant_id>grants, signing_request_id>grant_signing_requests',
+  grant_signing_requests: need({ grant_id: 'grants', 'selection_id?': 'grant_signing_selections' }),
+  grant_selection_signatures: need({ selection_id: 'grant_signing_selections' }),
+  grant_signatures: need({ grant_id: 'grants', signing_request_id: 'grant_signing_requests' }),
   grant_events: APP,
   app_pii_access_lists: APP,
-  app_security_reviewers: 'need app_id>apps, user_id>full_users',
-  // Both outlive their App, whose row may be gone already: then the recorded owner decides. An App the wipe removes takes
+  app_security_reviewers: need({ app_id: 'apps', user_id: 'full_users' }),
+  // Both outlive their App, whose row may be gone already: then the recorded owner decides. An App the wipe removes
+  // takes
   // them along (`app_id` is required).
   pii_access_records: 'sql t.app_id IN ({apps}) OR t.app_id IN ({pii_access_app_owners})',
   pii_access_app_owners: 'sql t.organization_id IN ({organizations}) OR t.owner_user_id IN ({full_users})',
@@ -160,27 +231,42 @@ export const RULES: Readonly<Record<string, Rule>> = {
   actions: 'all',
   ai_model_prices: 'all',
   hadron_server: 'all',
-  ai_service_configs: 'need organization_id?>organizations, app_id?>apps, agent_id?>agents',
+  // The copy still holds what these modules wrote, so a server without one of them must refuse it too.
+  installed_modules: 'all',
+  ai_service_configs: need({ 'organization_id?': 'organizations', 'app_id?': 'apps', 'agent_id?': 'agents' }),
   rate_limit_policies: 'all',
-  urn_aliases:
-    "sql CASE t.entity_type::text WHEN 'ORGANIZATION' THEN t.entity_id IN ({organizations}) WHEN 'MEMORY' THEN t.entity_id IN ({memories}) WHEN 'AGENT' THEN t.entity_id IN ({agents}) WHEN 'APP' THEN t.entity_id IN ({apps}) WHEN 'NODE' THEN t.entity_id IN ({nodes}) WHEN 'EDGE' THEN t.entity_id IN ({edges}) ELSE false END",
-  usage_activity_cells:
-    'sql t.scope_id IN (SELECT id FROM organizations WHERE id IN ({organizations}) UNION ALL SELECT id FROM apps WHERE id IN ({apps}) UNION ALL SELECT id FROM agents WHERE id IN ({agents}) UNION ALL SELECT id FROM memories WHERE id IN ({memories}) UNION ALL SELECT id FROM users WHERE id IN ({full_users}))',
+  urn_aliases: sql(
+    "CASE t.entity_type::text WHEN 'ORGANIZATION' THEN t.entity_id IN ({organizations}) ",
+    "WHEN 'MEMORY' THEN t.entity_id IN ({memories}) WHEN 'AGENT' THEN t.entity_id IN ({agents}) ",
+    "WHEN 'APP' THEN t.entity_id IN ({apps}) WHEN 'NODE' THEN t.entity_id IN ({nodes}) ",
+    "WHEN 'EDGE' THEN t.entity_id IN ({edges}) ELSE false END",
+  ),
+  usage_activity_cells: sql(
+    't.scope_id IN (SELECT id FROM organizations WHERE id IN ({organizations}) ',
+    'UNION ALL SELECT id FROM apps WHERE id IN ({apps}) UNION ALL SELECT id FROM agents WHERE id IN ({agents}) ',
+    'UNION ALL SELECT id FROM memories WHERE id IN ({memories}) ',
+    'UNION ALL SELECT id FROM users WHERE id IN ({full_users}))',
+  ),
 
   // Credentials, sign-ins, secrets and connections: gone before the copy is ever started. The one exception is the
   // App keys and host registration of the Apps the operator names (`credential_apps`, empty by
   // default). They also open the server the copy came from, so the plan lists them for revoking there.
   user_api_keys: 'none',
   user_api_key_deletions: 'none',
-  app_keys: 'need app_id>credential_apps',
-  app_key_scopes: 'need app_key_id>app_keys',
+  app_keys: need({ app_id: 'credential_apps' }),
+  app_key_scopes: need({ app_key_id: 'app_keys' }),
   app_key_wake_reads: 'none',
   // A credential ends when the user key or sign-in it was issued from is gone, and those all go: workers bind again.
   worker_session_credentials: 'none',
+  // When this server first accepted those credentials (#1880 S3). With none of them left, the copy records its
+  // own first switch-on, which then has nothing older to end.
+  worker_session_credential_switch_on: 'none',
   launch_grants: 'none',
   resume_claims: 'none',
   sign_ins: 'none',
-  // An open confirmation of a key mint, an account deletion or an owner grant: it must not complete on the copy.
+  // An open confirmation of a key mint, an account deletion or an owner grant must not complete on the copy, and the
+  // rows already
+  // completed go with it: none of this table is carried over.
   act_confirmation_requests: 'none',
   fresh_sign_ins: 'none',
   pending_email_sign_ins: 'none',
@@ -222,10 +308,10 @@ export const RULES: Readonly<Record<string, Rule>> = {
 
   // Hosts and delivery state: a host registers again on the new server.
   account_logins: 'none',
-  agent_team_hosts: 'need app_id>credential_apps',
-  host_registrations: 'need app_id>credential_apps',
-  host_registration_workers: 'need registration_id>host_registrations, worker_id>workers',
-  host_worker_assignments: 'need app_id>credential_apps, worker_id>workers',
+  agent_team_hosts: need({ app_id: 'credential_apps' }),
+  host_registrations: need({ app_id: 'credential_apps' }),
+  host_registration_workers: need({ registration_id: 'host_registrations', worker_id: 'workers' }),
+  host_worker_assignments: need({ app_id: 'credential_apps', worker_id: 'workers' }),
   host_operations: 'none',
   host_key_uses: 'none',
   host_delivery_acks: 'none',

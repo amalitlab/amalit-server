@@ -8,13 +8,10 @@
  * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
  * loads the composition's hooks file in a fresh module graph and reads what it provided. The third holds that the
  * composition builds the three records of #7386 on the call, not at load (amalit-server#7698).
- *
- * The first test loads nothing of the composition's hooks, so what it reads is what the setup provided. The second
- * loads the composition's hooks file in a fresh module graph and reads what it provided.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
-import { loadTeamStoppedAndHeld } from './teamStoppedAndHeld.js';
+import { loadStoppedAndHeld } from '../../modules/team/test/stoppedAndHeld.js';
 
 /** `team`'s own tick-step functions, as `team` defines them: what the slots must hold, not what a test substitutes. */
 async function teamFunctions() {
@@ -37,9 +34,9 @@ async function teamFunctions() {
       lockAppHostLapse: hosts.lockAppHostLapse, cancelLiveReset: contextReset.cancelLiveReset,
       holdForStopLease: contextReset.holdForStopLease, teamHealthView: teamDark.teamHealthView,
     },
-    // The one spelling the setup fills the slot from (`./teamStoppedAndHeld.ts`); the composition's own is compared to it.
+    // The one spelling the setup fills the slot from (`team/test/stoppedAndHeld.ts`); the composition's own is compared to it.
     // `exemptPending` is `team`'s own set, not the loader's copy: the record must hold equal members, never this object.
-    stoppedAndHeld: { ...(await loadTeamStoppedAndHeld()), exemptPending: darkWorker.EXEMPT_PENDING },
+    stoppedAndHeld: { ...(await loadStoppedAndHeld()), exemptPending: darkWorker.EXEMPT_PENDING },
     matcher: {
       sweepLostHosts: hosts.sweepLostHosts, sweepExpiredStopSignals: stopSweep.sweepExpiredStopSignals,
       contextCapTick: capSweep.contextCapTick, startDesiredWorkers: desired.startDesiredWorkers,
@@ -63,14 +60,17 @@ function expectSameMembers(record: object, teamOwn: object) {
   }
 }
 
+/** Every slot of `proj`, and who fills it: one map for the test setup and the composition. */
+const EXPECTED_PROVIDERS = {
+  matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
+  // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
+  assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
+  hostKeyDoors: ['team'], eventPayloads: ['team'],
+};
+
 describe("proj's slots are filled by team, with team's own functions", () => {
   it('in the test setup', async () => {
-    expect(projNeeds.providers()).toEqual({
-      matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
-      // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-      assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
-      hostKeyDoors: ['team'], eventPayloads: ['team'],
-    });
+    expect(projNeeds.providers()).toEqual(EXPECTED_PROVIDERS);
     expect(projNeeds.unfilled()).toEqual([]);
     const teamFns = await teamFunctions();
     expectSameMembers(await projNeeds.use('matcherTickSteps')(), teamFns.matcher);
@@ -85,12 +85,7 @@ describe("proj's slots are filled by team, with team's own functions", () => {
     try {
       await import('../hooks.js');
       const { projNeeds: composed } = await import('../../modules/proj/needs.js');
-      expect(composed.providers()).toEqual({
-        matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
-        // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-        assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
-        hostKeyDoors: ['team'], eventPayloads: ['team'],
-      });
+      expect(composed.providers()).toEqual(EXPECTED_PROVIDERS);
       const teamFns = await teamFunctions();
       expectSameMembers(await composed.use('matcherTickSteps')(), teamFns.matcher);
       expectSameMembers(await composed.use('stallTickSteps')(), teamFns.stall);
@@ -111,15 +106,12 @@ describe("proj's slots are filled by team, with team's own functions", () => {
       const sweep = await import('../../modules/team/lib/agentTasks/hosts.js');
       const stop = await import('../../modules/team/lib/stopSignals/state.js');
       const dark = await import('../../modules/team/lib/agentTasks/darkWorker.js');
-      const replaced = [
-        vi.spyOn(sweep, 'sweepLostHosts').mockResolvedValue(undefined as never),
-        vi.spyOn(dark, 'evaluateDarkWorkers').mockResolvedValue(undefined as never),
-        vi.spyOn(stop, 'lockStopFence').mockResolvedValue(undefined as never),
-      ];
+      vi.spyOn(sweep, 'sweepLostHosts').mockResolvedValue(undefined as never);
+      vi.spyOn(dark, 'evaluateDarkWorkers').mockResolvedValue(undefined as never);
+      vi.spyOn(stop, 'lockStopFence').mockResolvedValue(undefined as never);
       expect((await composed.use('matcherTickSteps')()).sweepLostHosts).toBe(sweep.sweepLostHosts);
       expect((await composed.use('stallTickSteps')()).evaluateDarkWorkers).toBe(dark.evaluateDarkWorkers);
       expect((await composed.use('stoppedAndHeld')()).lockStopFence).toBe(stop.lockStopFence);
-      for (const spy of replaced) expect(spy).toBeDefined();
     } finally {
       vi.restoreAllMocks();
       vi.resetModules();

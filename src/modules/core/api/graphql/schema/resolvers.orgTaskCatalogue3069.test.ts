@@ -26,6 +26,7 @@ const ORG = resolvers.Organization as any;
 let orgId: string;
 let orgMemoryId: string;
 let agentMemoryId: string;
+let agentRowId: string;
 let installMemoryId: string;
 const users: Record<string, string> = {};
 
@@ -76,6 +77,7 @@ beforeEach(async () => {
   const appId = (await db.app.create({ data: { id: generateId(), urn: 'catalogue3069.example:app', name: 'App', organizationId: orgId } })).id;
   agentMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:agent-system', name: 'Agent system', class: 'system', organizationId: orgId } })).id;
   const agentId = (await db.agent.create({ data: { id: generateId(), urn: 'catalogue3069.example:agent', name: 'Agent', organizationId: orgId, systemMemoryId: agentMemoryId } })).id;
+  agentRowId = agentId;
   await db.appAgent.create({ data: { appId, agentId } });
   orgMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:org', name: 'Org tasks', class: 'knowledge', visibility: 'ORGANIZATION', organizationId: orgId } })).id;
   installMemoryId = (await db.memory.create({ data: { id: generateId(), urn: 'catalogue3069.example:install', name: 'Install', class: 'system', organizationId: orgId, appId, isInstallMemory: true, installOfAgentId: agentId } })).id;
@@ -161,7 +163,8 @@ describe('#3069 what the portal filter relies on', () => {
     const query = `query($ref: ID!) { memory(ref: $ref) { ${selection('Memory', 1)} agent { ${selection('Agent', 1)} } } }`;
     // Nothing is skipped for a required argument or as an abstract type's members; what stops is the object fields of
     // these types at the second level (Agent's own are read in full through the outer `agent` selection).
-    expect(skipped.filter((x) => !x.endsWith('(below the first level)'))).toEqual([]);
+    // App.agentInstallation(agentRef:) (#3464) is reached through Agent.apps and returns only `usable` and an enum `reason`, no node text.
+    expect(skipped.filter((x) => !x.endsWith('(below the first level)') && !x.startsWith('App.agentInstallation '))).toEqual([]);
     expect([...new Set(skipped.map((x) => x.split('.')[0]))].sort()).toEqual([
       'Agent', 'AgentExtensionPage', 'AgentImport', 'AgentMemoryItem', 'AgentOfferReadiness', 'AgentOrgGrant',
       'AgentTickerTemplate', 'App', 'AppAgent', 'BootPromptServeOutcome', 'MemoryAppLinksPage', 'MemoryConfig', 'MemoryMember', 'MemoryShare',
@@ -170,7 +173,10 @@ describe('#3069 what the portal filter relies on', () => {
     const api = new ApolloServer<Context>({ typeDefs, resolvers });
     const res = await api.executeOperation({ query, variables: { ref: agentMemoryId } }, { contextValue: context('admin') });
     const body = (res.body.kind === 'single' ? res.body.singleResult : null) as { data?: { memory?: { id?: string } | null } | null } | null;
+    // Execution succeeded (no error in any field read) and the record is the Agent's own system memory, with its Agent (#6931 item 1).
+    expect((body as { errors?: unknown } | null)?.errors).toBeUndefined();
     expect(body?.data?.memory?.id).toBe(agentMemoryId); // the record opens: the point 4 read
+    expect((body?.data?.memory as { agent?: { id?: string } | null } | undefined)?.agent?.id).toBe(agentRowId);
     expect(JSON.stringify(body)).not.toMatch(/SECRET-(INSTRUCTION|ABSTRACT)-3069|tasks:agent-task/);
   });
 });

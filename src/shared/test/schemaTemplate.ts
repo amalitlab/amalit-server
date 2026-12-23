@@ -47,8 +47,13 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
  */
 export const TEMPLATE_BUILD_VERSION = 1;
 
-/** A template not used by any run for this long is dropped by the next run. */
-export const TEMPLATE_MAX_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * A template not used by any run for this long is dropped by the next run. Two days (#7997; it was seven): a template is about 20 MB and
+ * one is built per distinct schema fingerprint, so at the pull-request volume of the shared host the idle ones were most of its test
+ * databases. A dropped template costs one rebuild (about 5 s) on the next run with its fingerprint. A template with a connection is
+ * never dropped: the drop is not FORCE (see {@link ensureSchemaTemplate}).
+ */
+export const TEMPLATE_MAX_IDLE_MS = 2 * 24 * 60 * 60 * 1000;
 
 const FINGERPRINT_LENGTH = 16;
 

@@ -33,6 +33,7 @@
 import * as Sentry from '@sentry/node';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const USAGE_GROWTH_TAG = 'usage.growth';
 export const USAGE_GROWTH_ALARM_ENV = 'USAGE_GROWTH_ALARM_DB_BYTES';
@@ -199,6 +200,9 @@ export async function runUsageGrowthReport(
   return { report, line, alarmSent };
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const USAGE_GROWTH_REPORT_JOB = 'usage-growth-report';
+
 /**
  * Start the recurring report (first run after 5 minutes, then daily). Returns the initial timer, or null when
  * it does not start (NODE_ENV=test, DISABLE_USAGE_GROWTH_REPORT=true).
@@ -217,7 +221,7 @@ export function startUsageGrowthReportLoop(
   const state = newUsageGrowthState();
   const run = async () => {
     try {
-      await runUsageGrowthReport(db, state);
+      await runJobPass(USAGE_GROWTH_REPORT_JOB, () => runUsageGrowthReport(db, state));
     } catch (err) {
       // The class name only: a database error's message can carry connection or query text (#5699).
       console.error(`usage_growth.report_failed error=${errorClass(err)}`);

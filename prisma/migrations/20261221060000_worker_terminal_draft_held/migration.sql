@@ -5,7 +5,10 @@
 -- to that file's terminal block, as src/modules/team/lib/hostOperations/invariants.test.ts pins.
 --
 -- Rollback: an older image cannot return a stored draft_held through its GraphQL enum. Clear it from
--- workers.terminal before rolling the image back past this migration.
+-- workers.terminal before rolling the image back past this migration:
+--   UPDATE workers SET terminal = NULL WHERE terminal ->> 'reason' = 'draft_held';
+-- (the host's next terminal report stores the worker's state again). There is no down migration: the widened CHECK stays,
+-- and it admits every row the old CHECK admitted.
 
 -- #2771 (proposed cor:agt:070:09) — a worker's stored terminal report holds exactly the server-built keys and nothing
 -- else (no screen text), with its closed value sets, so a write that bypasses the resolver cannot store more.
@@ -20,7 +23,7 @@
 -- unrecognized does: the stored status is unchanged and no terminal-status event follows (that event is not
 -- built, cor:agt:050:11 slice S1c). Mirrors migration 20261120200000_worker_terminal_new_reasons.
 -- #6402 (hadron-cli#3782) — the reason set gains draft_held (a chat delivery held because the prompt holds a draft).
--- Mirrors migration 20261221060000_worker_terminal_draft_held.
+-- Carried by migration 20261221060000_worker_terminal_draft_held and by prisma/host-operation-invariants.sql.
 ALTER TABLE workers DROP CONSTRAINT IF EXISTS chk_workers_terminal_shape;
 ALTER TABLE workers ADD CONSTRAINT chk_workers_terminal_shape CHECK (
   terminal IS NULL OR (

@@ -11,7 +11,7 @@ cor:acl:050:04 2
 cor:acl:070:02 1
 cor:acl:080:02 3
 cor:acl:080:04 4
-cor:agt:010 2
+cor:agt:010 1
 cor:agt:010:01 3
 cor:agt:010:02 2
 cor:agt:020:01 4
@@ -35,7 +35,6 @@ cor:api:140 9
 cor:aut:020:02 1
 cor:cht:050:01 1
 cor:cht:050:02 1
-cor:cnv:010:01 2
 cor:dmo:050:03 1
 cor:dmo:050:11 4
 cor:dmo:060:10 2

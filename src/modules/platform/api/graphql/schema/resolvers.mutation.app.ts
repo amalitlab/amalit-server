@@ -9,6 +9,7 @@ import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRe
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
+import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
@@ -62,7 +63,7 @@ import { leaveApp } from '../../../controller/operations/leaveApp.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
-import { deriveSlugFromName } from '../../../../../shared/lib/urn.js';
+import { deriveSlugFromName, UrnParseError } from '../../../../../shared/lib/urn.js';
 import { derivedSlugBase, isUrnUniqueViolationOf, nextFreeDerivedSlug, retryDerivedSlugRace } from '../../../../core/lib/derivedSlug.js';
 import { appTakenAmong } from '../../../lib/derivedSlugProbes.js';
 import { parsePolicyLink } from '@hadron-memory/access-control';
@@ -73,7 +74,6 @@ import { requireUpdateAppTarget } from './appUpdateAccess.js';
 import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
-  type AppMembershipRole,
 } from '../../../../../generated/prisma/index.js';
 import {
   type Context,
@@ -85,7 +85,7 @@ import {
   assertNameNotBlank,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
-import { resolveRequiredAppRef, assertAppNotUninstalled } from './resolvers.helpers.app.js';
+import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
 import { findOrCreateAppClassMemory } from './chat-scope.js';
 // Spec 049 Phase 4 — the App's default Channel, created with the App.
@@ -98,7 +98,7 @@ import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appMana
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
-import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
+import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -123,6 +123,23 @@ function assertAppPolicyShape(policy: unknown): void {
     throw new GraphQLError('policy must be { allow: string[] } or null.', {
       extensions: { code: 'BAD_USER_INPUT' },
     });
+  }
+}
+
+/**
+ * #7792: whether an updateApp `urn` argument names the slug `appUrn` already ends in, as sent or as the slug the rename
+ * path would derive from it. The raw form also covers a stored slug the derivation would change. A full URN derives to
+ * something else, so it does not match.
+ */
+function namesCurrentSlug(appUrn: string, value: string | null): boolean {
+  if (value === null) return false;
+  const slug = appUrn.slice(appUrn.lastIndexOf(':') + 1);
+  if (value === slug) return true;
+  try {
+    return deriveSlugFromName(value) === slug;
+  } catch (err) {
+    if (err instanceof UrnParseError) return false; // nothing to derive: not the current slug
+    throw err;
   }
 }
 
@@ -227,6 +244,8 @@ async function admitMemberAct(
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
     throw new Error('App ownership changed; retry member management');
   }
+  // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
+  if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
     { name: 'app.members', lock });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
@@ -386,7 +405,7 @@ export const appMutations = {
       await requireAppKeyIssuer(ctx, existing, 'app-key.rotate');
       const rawKey = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
       const keyHash = createHash('sha256').update(rawKey).digest('hex');
-      return withAuthorizedTx(
+      const rotated = await withAuthorizedTx(
         ctx,
         [{ kind: 'app', id: resolvedId }, ...(existing.organizationId
           ? [{ kind: 'org' as const, id: existing.organizationId }]
@@ -423,6 +442,8 @@ export const appMutations = {
           await lockAppKeyManagerMemberships(tx, ctx, existing);
         } },
       );
+      // The key's manager gets the key. The App rides along only as its own read answers this caller (cor:acl:110:02).
+      return { rawKey: rotated.rawKey, app: await appAsItsOwnReadAnswers(ctx, rotated.app) };
     },
 
     createApp: async (
@@ -433,7 +454,6 @@ export const appMutations = {
         name,
         urn,
         appType,
-        role, // accepted and ignored (#4464)
         description,
         agentTools,
         aiProvider,
@@ -455,7 +475,6 @@ export const appMutations = {
         name: string;
         urn?: string;
         appType?: AppType;
-        role?: AppMembershipRole;
         description?: string;
         agentTools?: string[];
         aiProvider?: string;
@@ -954,7 +973,6 @@ export const appMutations = {
         name,
         urn,
         appType,
-        role, // accepted and ignored (#4464)
         description,
         agentTools,
         aiProvider,
@@ -976,7 +994,6 @@ export const appMutations = {
       }: {
         ref: string; name?: string; urn?: string;
         appType?: AppType;
-        role?: AppMembershipRole;
         description?: string;
         agentTools?: string[];
         // GraphQL nullable args: explicit null is meaningful here
@@ -1043,11 +1060,17 @@ export const appMutations = {
       // #5789: the full URN is composed inside the transaction, from the organization root read under that row's lock.
       let newUrn: string | undefined;
       let renamedSlug: string | undefined;
+      // #7792: a person's App has no rename, but a `urn` naming the slug it already has asks for none: it is ignored.
+      let unchangedUrn = false;
       if (urn !== undefined) {
         if (!app.organizationId) {
-          throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
+          if (!namesCurrentSlug(app.urn, urn)) {
+            throw new GraphQLError('Renaming via urn is not supported for user-owned Apps.', { extensions: { code: 'BAD_USER_INPUT' } });
+          }
+          unchangedUrn = true;
+        } else {
+          renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
         }
-        renamedSlug = deriveSlugFromName(urn); // #574: shared slugify
       }
       // 036-ai-service-config: the legacy aiProvider/aiModel/aiApiKey args
       // maintain the App's 'default' registry config. Explicit null
@@ -1205,9 +1228,7 @@ export const appMutations = {
             createdBy: ctx.userId ?? ctx.clientId ?? null,
           });
         }
-        return tx.app.update({
-        where: { id: resolvedId },
-        data: {
+        const data = {
           ...(name !== undefined ? { name } : {}),
           ...(newUrn !== undefined ? { urn: newUrn } : {}),
           ...(appType !== undefined ? { appType } : {}),
@@ -1225,8 +1246,15 @@ export const appMutations = {
           ...(teamDarkWindowSeconds != null ? { teamDarkWindowSeconds } : {}),
           ...(policy !== undefined ? { policy: policy as never } : {}),
           ...(validatedChatLimits !== undefined ? { chatTurnLimits: validatedChatLimits === null ? Prisma.DbNull : validatedChatLimits } : {}),
-          updatedBy: ctx.userId ?? null,
-        },
+        };
+        // #7792: a call whose only argument is the unchanged `urn` writes nothing, `updatedAt` and `updatedBy` included.
+        const aiArgs = [aiProvider, aiModel, aiApiKey].some((arg) => arg !== undefined);
+        if (unchangedUrn && !aiArgs && Object.keys(data).length === 0) {
+          return tx.app.findUniqueOrThrow({ where: { id: resolvedId }, include: APP_INCLUDE });
+        }
+        return tx.app.update({
+        where: { id: resolvedId },
+        data: { ...data, updatedBy: ctx.userId ?? null },
         include: APP_INCLUDE,
         });
       });
@@ -1593,6 +1621,11 @@ export const appMutations = {
         });
       }
       const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
+      // #7970: another owner's App answers a credential as an unknown App does (`resolveAppRef`), before any refusal.
+      if (ctx.workerCredential) {
+        const owner = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId }, select: { organizationId: true, ownerUserId: true } });
+        if (!(await credentialReachesManagedApp(ctx, owner))) throw new AppNotFoundError(appRef);
+      }
       // Preserve legacy person cleanup: reference resolution already identified the App; no second existence probe.
       // Worker admission is carried into the locked member-removal implementation below.
       const admission = await requireInstructedAct(ctx, resolvedAppId, instruction, async () => true,

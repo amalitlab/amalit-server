@@ -589,12 +589,20 @@ for (const [door, action] of [['retire', 'workers.staff'], ['delete', 'workers.s
  });
 }
 
-for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']] as const) {
- it(`#6159 ${door}: both signer locks block concurrent authority changes`, async () => {
+/** #6604: the signer fence (instructedAct.ts, users then lockAppManagerMemberships) must hold the row that gives the
+ * signer authority. An org ADMIN signer decides on its org_members row; a signer who manages the App only as an
+ * owner-role AppMember (the org row is a CONTRIBUTOR's) decides on its app_members row. */
+const SIGNER_KINDS = {
+ 'org-admin': { orgRole: 'ADMIN', appOwner: false, expected: ['user', 'org-membership'] },
+ 'app-owner': { orgRole: 'CONTRIBUTOR', appOwner: true, expected: ['user', 'app-membership'] },
+} as const;
+for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']] as const) for (const [kind, signerKind] of Object.entries(SIGNER_KINDS)) {
+ it(`#6159 ${door}: both signer locks block concurrent authority changes (${kind} signer, #6604)`, async () => {
   const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
   await ensureTestAction(action);
-  const signer = await db.user.create({ data: { handle: `lock-signer-${door}`, roles: ['READER'] } });
-  await db.orgMember.create({ data: { organizationId: f.org.id, userId: signer.id, role: 'ADMIN' } });
+  const signer = await db.user.create({ data: { handle: `lock-signer-${door}-${kind}`, roles: ['READER'] } });
+  await db.orgMember.create({ data: { organizationId: f.org.id, userId: signer.id, role: signerKind.orgRole } });
+  if (signerKind.appOwner) await db.appMember.create({ data: { appId: f.app.id, userId: signer.id, role: 'owner' } });
   await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
    user_id: null, agent_id: f.agent.id, action, action_values: {}, max_uses: null,
    activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: signer.id, issuer_user_id: signer.id,
@@ -612,8 +620,10 @@ for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']]
       inspected = true;
       for (const [name, statement, params] of [
        ['user', 'UPDATE users SET name = name WHERE id = $1', [signer.id]],
-       ['membership', 'UPDATE org_members SET role = role WHERE organization_id = $1 AND user_id = $2', [f.org.id, signer.id]],
+       ['org-membership', 'UPDATE org_members SET role = role WHERE organization_id = $1 AND user_id = $2', [f.org.id, signer.id]],
+       ['app-membership', 'UPDATE app_members SET role = role WHERE app_id = $1 AND user_id = $2', [f.app.id, signer.id]],
       ] as const) {
+       if (!(signerKind.expected as readonly string[]).includes(name)) continue;
        await probe.query('BEGIN');
        try {
         await probe.query("SET LOCAL lock_timeout = '250ms'");
@@ -633,7 +643,7 @@ for (const [door, action] of [['cast', 'workers.staff'], ['add', 'app.members']]
   try {
    expect((await answer(calls[door](undefined, bound({ db: client })))).code).toBe('RESOLVED');
    expect(inspected).toBe(true);
-   expect(blocked).toEqual(['user', 'membership']);
+   expect(blocked).toEqual(signerKind.expected);
   } finally { await probe.end(); }
  });
 }

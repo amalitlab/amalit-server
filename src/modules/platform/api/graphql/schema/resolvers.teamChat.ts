@@ -81,6 +81,7 @@ import { attributedRequestActivity } from '../../../lib/requestActivity.js';
 import { nodesUsed } from '../../../../core/lib/nodeUse.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
 import { nodeUrnRoundTrips, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { currentUrnTypePrefixPattern, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { mapChatSeqConflict } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText } from '../../../../../shared/lib/unstorableTextInput.js';
 import { recordMentionsWorker } from '../../../lib/mentionsReadResolution.js';
@@ -697,7 +698,7 @@ async function resolveMentionTokens(
   // not fully qualified, so retry with the user URN prefix.
   const userCandidates = mentionsRef.includes(':')
     ? [mentionsRef]
-    : [mentionsRef, `hrn:user:${mentionsRef}`];
+    : [mentionsRef, `${urnPrefix('user')}${mentionsRef}`];
   for (const candidate of userCandidates) {
     try {
       const { id } = await resolveUserRef(ctx.db, candidate);
@@ -910,6 +911,14 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
     })
       ? hostApp
       : null;
+  // #1880 (S4, cor:agt:020:04): a worker session's credential POSTS in another team's chat while its holder may write
+  // there, in this organization or another, so for a post into a TEAM SPACE (`app`, set above only for an App's team
+  // space) the App and the host are judged as the holder alone, as the cross-App author check does
+  // (`{ db, userId, roles: [] }`). Only the post, and only a team space: a chat hosted anywhere else (the holder's
+  // personal memory, a worker's working memory) stays under the credential's reach, and so does reading any chat.
+  const judge = mode === 'post' && ctx.workerCredential && app
+    ? ({ db: ctx.db, userId: ctx.userId, roles: [] } as unknown as Context)
+    : ctx;
   // The READ gate decides existence; a reader who may not post gets FORBIDDEN
   // on a post, never "no match" — the Channel is known to them.
   if (app) {
@@ -918,7 +927,7 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
     // `hostMemoryReadable` defers to. It runs FIRST — that ordering is the
     // precondition of the impersonation exception documented there.
     try {
-      await requireTeamChatAccess(ctx, app, 'read');
+      await requireTeamChatAccess(judge, app, 'read');
     } catch (e) {
       // Only the gate's refusal is "no match"; anything else is rethrown.
       if (isAppGateRefusal(e)) throw channelNotFound(ref);
@@ -930,8 +939,8 @@ async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'pos
   // end-user session out of the team space (Codex P1 on PR #1169); for a host
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
-  if (!(await hostMemoryReadable(ctx, channel.memoryId, app))) throw channelNotFound(ref);
-  if (mode === 'post') await requireChannelPostAccess(ctx, app, channel.memoryId);
+  if (!(await hostMemoryReadable(judge, channel.memoryId, app))) throw channelNotFound(ref);
+  if (mode === 'post') await requireChannelPostAccess(judge, app, channel.memoryId);
   return {
     channelId: channel.id,
     lastSeq: channel.lastSeq,
@@ -2152,9 +2161,12 @@ export const teamChatQueries = {
   },
 };
 
+/** The current schemes' `node:` prefix, in any letter case (a refusal of the legacy `urn:` is deliberate). */
+const CURRENT_NODE_URN_PREFIX = currentUrnTypePrefixPattern('node');
+
 /** #3307: a message instruction uses the SAME Channel read gate as channelMessages, with no cursor write. */
 export async function readableInstructionMessageApp(ctx: Context, ref: string): Promise<string | null> {
-  if (!/^hrn:node:/i.test(ref)) return null;
+  if (!CURRENT_NODE_URN_PREFIX.test(ref)) return null;
   let nodeId: string;
   try { nodeId = (await resolveNodeRef(ctx.db, ref)).id; }
   catch (e) { if (e instanceof NodeNotFoundError || e instanceof AmbiguousLegacyUrnError || e instanceof UrnNotQualifiedError) return null; throw e; }

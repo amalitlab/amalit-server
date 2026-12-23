@@ -8,6 +8,7 @@
  *
  * `Node` leaves this file guarded (`nodeFieldGuards.ts`): the unguarded map is not exported, so no address can serve it.
  */
+import { isClosedOrganization } from '../../../../auth/lib/auth/closedOrganization.js';
 import { GraphQLError, type GraphQLResolveInfo, type SelectionSetNode } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { deserializeTags } from '../../../../../shared/integrations/db/provider.js';
@@ -15,6 +16,7 @@ import { portalUrlForUrn } from '../../../../../shared/lib/portalUrl.js';
 import type { TaskUsedRecord } from '../../../../../shared/lib/taskUsedScope.js';
 import { emitEdgeUrnV2, emitAssetUrnV2, bestEffortFlatNodeUrn } from '../../../../../shared/lib/urnEmit.js';
 import { emitEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { isReadOnlyImpersonation } from '../../../../auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { projectAuthContext } from '../../../../auth/lib/auth/principalProjection.js';
@@ -35,7 +37,7 @@ import { effectiveMaxRevCount } from '../../../lib/platformRevCap.js';
 import { canReadMemory } from '../../../mcp/access-control.js';
 import { edgeSetMarkFor, outgoingRowsAfterMark } from './edgeSetMarkRead.js';
 import { guardCoreNodeFields } from './nodeFieldGuards.js';
-import { commentFieldResolvers } from './resolvers.comments.js';
+import { commentFieldResolvers, isConcealedCommentHistory } from './resolvers.comments.js';
 import {
   type Context,
   loadEdgeEndpointNode,
@@ -413,7 +415,6 @@ const nodeFields = {
       const row = await nodeBytesOf(ctx, n.id);
       if (!row || row.revision === null) return null;
       for (const memoryId of row.memoryIds) if (!(await isMemoryReadableCached(ctx, memoryId))) return null;
-      const { isConcealedCommentHistory } = await import('./resolvers.comments.js');
       if (await isConcealedCommentHistory(ctx, n.id)) return null;
       return row.revision.toString();
     },
@@ -484,6 +485,7 @@ const nodeFields = {
       );
       // Match Node.revision's lazy raw-writer reconcile, so a response cannot
       // display the advanced revision beside validation for the old number.
+      // Called without Node.revision's guards: this field is guarded itself (guardCoreNodeFields), so they have already run.
       const revSeq = await resolveNodeRevision(n, _, ctx);
       if (revSeq !== n.revSeq) return resolveContentValidation({ ...n, revSeq }, ctx);
       const selected = await selectedReport;
@@ -614,7 +616,7 @@ export const coreTypeResolvers = {
     governedKind: (e: { governedKind?: unknown }) => projectGovernedKind(e.governedKind),
     urn: async (e: { loc: string; memoryId: string }, _: unknown, ctx: Context) => {
       const memUrn = await loadMemoryUrn(ctx, e.memoryId);
-      if (!memUrn) return `hrn:edge:unknown:${e.loc}`;
+      if (!memUrn) return `${urnPrefix('edge')}unknown:${e.loc}`;
       try {
         return emitEdgeUrnV2(memUrn, e.loc);
       } catch (err) {
@@ -709,7 +711,7 @@ export const coreTypeResolvers = {
         where: { id: a.memoryId },
         select: { urn: true },
       });
-      if (!memory) return `hrn:asset:unknown:assets:${a.id}`;
+      if (!memory) return `${urnPrefix('asset')}unknown:assets:${a.id}`;
       try {
         return emitAssetUrnV2(memory.urn, a.id);
       } catch (err) {
@@ -988,6 +990,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.subscriptions ?? await orgSubscriptionsOf(ctx, org.id);
       const readable = await filterReadableMemoryRecords(ctx, rows.map(row => row.memory));
       const readableIds = new Set(readable.map(memory => memory.id));
@@ -999,6 +1002,7 @@ export const coreTypeResolvers = {
       _: unknown,
       ctx: Context,
     ) => {
+      if (isClosedOrganization(org)) return []; // closed to this caller (cor:acl:110:02 S3): lists nothing
       const rows = org.memories ?? await orgMemoriesOf(ctx, org.id);
       return filterReadableMemoryRecords(ctx, rows);
     },

@@ -23,6 +23,7 @@ import {
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
+import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import {
   childKindOf,
   childNumberAt,
@@ -49,9 +50,11 @@ import {
   findTextCitations,
   renumberedLoc,
   rewriteCorpusReferences,
+  rewriteWikilinkTargets,
   type ScannedField,
   foreignNodeUrn,
 } from '../../../lib/specReferences.js';
+import { NODE_URN_PREFIX } from '../../../../../shared/lib/urnScheme.js';
 
 // Draft spec corpora (#1447): the server-owned spec-corpus operations.
 //
@@ -285,7 +288,7 @@ export const specCorpusMutations = {
       });
       for (const alias of formerMemoryUrns) memoryUrns.add(alias.urn);
       for (const memoryUrn of memoryUrns) {
-        const aliasPrefix = safeNodeUrnV2(memoryUrn, parentLoc).slice('hrn:node:'.length) + ':';
+        const aliasPrefix = safeNodeUrnV2(memoryUrn, parentLoc).slice(urnPrefix('node').length) + ':';
         const aliases = await tx.urnAlias.findMany({
           where: { entityType: 'NODE', urn: { startsWith: aliasPrefix } },
           select: { urn: true },
@@ -810,7 +813,7 @@ async function scanReadReferences(ctx: Context, corpus: ScannableCorpus, nodes: 
   };
   for (const n of nodes) for (const field of SCANNED_FIELDS) for (const link of findWikilinks(n.fields[field])) {
     const target = link.target;
-    const explicit = /^(?:hrn|urn):node:/i.test(target);
+    const explicit = NODE_URN_PREFIX.test(target);
     let validLoc = !explicit;
     if (validLoc) {
       try { validateLoc(target); } catch (error) { if (!(error instanceof InvalidLocError)) throw error; validLoc = false; }
@@ -1029,7 +1032,7 @@ async function unresolvedReferencesIn(
       out.push({
         kind: 'EDGE', sourceNodeId: e.source.id, sourceLoc: e.source.loc, field: 'edge',
         targetLoc: readable
-          ? `hrn:node:${e.target.memory.urn.replace(/^(?:hrn|urn):mem(?:ory)?:/i, '')}:${e.target.loc}`
+          ? foreignNodeUrn(e.target.memory.urn, e.target.loc)
           : e.targetId,
         text: e.name,
         reason: readable && !e.target.deletedAt ? 'PLACEHOLDER' : 'MISSING',
@@ -1135,10 +1138,12 @@ function planRewrite(
   for (const field of SCANNED_FIELDS) {
     const before = n.fields[field];
     if (!before) continue;
-    const r = rewriteCorpusReferences(before, pattern, fromLoc, toLoc, accept, currentMemoryUrn);
-    if (r.count > 0) {
+    // #1618 slice 2: bare wikilink targets first (a bare target is never a URN), then the URNs.
+    const links = rewriteWikilinkTargets(before, fromLoc, toLoc);
+    const r = rewriteCorpusReferences(links.text, pattern, fromLoc, toLoc, accept, currentMemoryUrn);
+    if (r.count + links.count > 0) {
       patch[field] = r.text;
-      count += r.count;
+      count += r.count + links.count;
     }
   }
   return count === 0 ? null : { patch, count };

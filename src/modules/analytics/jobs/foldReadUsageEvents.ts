@@ -34,6 +34,7 @@ import { Prisma } from '../../../generated/prisma/index.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { ROLLUP_MIN_MS } from '../lib/usageActivity.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Reads older than this many days are folded (the ruling's number). */
 export const READ_FOLD_AGE_DAYS = 90;
@@ -160,6 +161,9 @@ export async function foldReadUsageEvents(
 /** The class name only: a database error's message can carry connection or query text. */
 export const errorClass = (err: unknown): string => (err instanceof Error ? err.constructor.name : typeof err);
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const USAGE_READ_FOLD_JOB = 'usage-read-fold';
+
 /**
  * Start the daily fold (first run after 10 minutes). Returns the initial timer, or null when it does not start
  * (NODE_ENV=test, DISABLE_USAGE_READ_FOLD=true). A dry run unless USAGE_READ_FOLD_APPLY=true (read per run).
@@ -175,7 +179,7 @@ export function startUsageReadFoldLoop(
   }
   const run = async () => {
     try {
-      const r = await foldReadUsageEvents(db, { apply: process.env.USAGE_READ_FOLD_APPLY === 'true' });
+      const r = await runJobPass(USAGE_READ_FOLD_JOB, () => foldReadUsageEvents(db, { apply: process.env.USAGE_READ_FOLD_APPLY === 'true' }));
       console.log(
         `usage_read_fold.run dry_run=${r.dryRun} refused=${r.refused ?? 'none'} cutoff=${r.cutoff} rows=${r.rows} ` +
         `batches=${r.batches} folded_before=${r.foldedBefore ?? 'none'}`,

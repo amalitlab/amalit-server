@@ -79,6 +79,7 @@ import {
   mintUserApiKeyInTx,
   type OAuthScope,
 } from '../middleware/auth.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { respondInternalFault, respondOAuthServerError } from '../../../shared/lib/internalFault.js';
 import { clearRenamedCookie, expireFormerCookie, readRenamedParsedCookie, setRenamedCookie } from '../../../shared/lib/renamedRequestNames.js';
 
@@ -768,7 +769,7 @@ const CSRF_COOKIE = '_amalit_csrf';
  *     POST endpoint is at /oauth/authorize, set during the GET at
  *     the same path; lax sameSite alone isn't enough scope-wise).
  */
-function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
+export function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   const secret = resolveCsrfSecret();
   const cookieOptions = {
     httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/',
@@ -795,7 +796,8 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
   });
   // #4534: the library reads `req.cookies[CSRF_COOKIE]` itself, so a browser that still holds only the former cookie (a
   // consent page opened before the rename) has it put under the current name first, by the one lookup.
-  // This covers the two wrapped functions below only (`generateCsrfToken`, `doubleCsrfProtection`); a direct `validateRequest` call does not adopt it.
+  // The three functions that read the cookie below do it (`generateCsrfToken`, `doubleCsrfProtection`, `validateRequest`), so a caller
+  // that checks a request by hand gets the answer the middleware gives (#7745 F4).
   const adoptFormerCookie = (req: Request) => {
     const value = readRenamedParsedCookie(req, CSRF_COOKIE);
     if (value !== undefined) (req.cookies as Record<string, unknown>)[CSRF_COOKIE] = value;
@@ -811,6 +813,10 @@ function buildAuthorizeCsrfProtection(): DoubleCsrfUtilities {
     doubleCsrfProtection: (req, res, next) => {
       adoptFormerCookie(req);
       csrf.doubleCsrfProtection(req, res, next);
+    },
+    validateRequest: (req) => {
+      adoptFormerCookie(req);
+      return csrf.validateRequest(req);
     },
   };
 }
@@ -1041,7 +1047,7 @@ function validatedStoredOAuthScopes(scopes: readonly string[]): OAuthScope[] | n
 // buildHandleAuthorizeGet) that drives the existing Resend magic-link flow
 // with return_to carrying the full authorize URL; GET /auth/email/verify
 // honors that return_to by setting the amalit_token cookie and 302ing back
-// here (src/server.ts).
+// here (`../api/emailSignInRoutes.ts`).
 const LOGIN_PROVIDERS = new Set(['github', 'google', 'apple', 'email']);
 
 /** True iff `v` is a valid PKCE S256 code_challenge per RFC 7636 §4.2. */
@@ -1505,7 +1511,7 @@ async function handleAuthorizePost(req: Request, res: Response): Promise<void> {
  */
 const ACCOUNT_PICKER_PROVIDERS: ReadonlySet<string> = new Set(['github', 'google']);
 
-/** The cookie options `amalit_token` is set with (`server.ts`, `passkeySignInRoutes.ts`, the email leg below). */
+/** The cookie options `amalit_token` is set with (`providerSignInRoutes.ts`, `emailSignInRoutes.ts`, `passkeySignInRoutes.ts`, the email leg below). */
 function authCookieClearOptions() {
   return { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax' as const, path: '/' };
 }
@@ -1726,7 +1732,7 @@ export function buildAuthorizeEmailCodeRateLimit() {
  *     redirect + cookie write).
  *
  * On success renders the "Check your email" page. The magic link's
- * verify handler (GET /auth/email/verify, src/server.ts) recognizes
+ * verify handler (GET /auth/email/verify, `../api/emailSignInRoutes.ts`) recognizes
  * the Option-C `return_to` and completes sign-in on THIS origin.
  */
 /**
@@ -1859,7 +1865,7 @@ async function handleAuthorizeEmailCodePost(req: Request, res: Response): Promis
   try {
     const config = reviewDemoConfig()!;
     const user = await db.user.findFirst({
-      where: { email: { equals: config.email, mode: 'insensitive' }, deletedAt: null },
+      where: { email: { equals: escapePrismaLikePattern(config.email), mode: 'insensitive' }, deletedAt: null },
     });
     if (!user) {
       fail();
@@ -2254,7 +2260,7 @@ async function handleOAuthToken(req: Request, res: Response): Promise<void> {
  *   - POST /oauth/token                               (Phase 2D)
  */
 /**
- * Both send limiters are injected from server.ts so the OAuth and portal
+ * Both send limiters are injected by the manifest (`../module.ts`) so the OAuth and portal
  * routes share their IP and recipient stores (#560/#1239). A bare router
  * mount builds local defaults; omitting injection never disables protection.
  */
@@ -2358,7 +2364,7 @@ export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
 
 /**
  * Mount the OAuth Authorization Server's HTTP surface on the given
- * Express app. Called from `src/composition/server.ts:createServer()`.
+ * Express app. Called by `auth`'s manifest (`../module.ts`, `routes.oauth`).
  */
 export function mountOAuthRoutes(app: Express, opts: OAuthRouteOptions = {}): void {
   app.use(buildOAuthRouter(opts));

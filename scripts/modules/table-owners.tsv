@@ -65,6 +65,7 @@ AppAgent	app_agents	platform	listed
 Worker	workers	platform	listed	
 WorkerName	worker_names	platform	follows	written by the triggers on workers (platform); read by the cast, its preview and the rename
 WorkerSessionCredential	worker_session_credentials	platform	follows	written by the session bind (platform); read by the credential check
+WorkerSessionCredentialSwitchOn	worker_session_credential_switch_on	platform	follows	written once by the credential's first switch-on (platform)
 AppMemoryLink	app_memory_links	platform	follows	
 MemoryShare	memory_shares	core	listed	
 MemoryMember	memory_members	core	listed	
@@ -210,3 +211,4 @@ SecretChangeRequest	secret_change_requests	platform	listed
 ChatTurn	chat_turns	platform	listed	
 AccountLogin	account_logins	team	listed	
 HostLapsedEpisode	host_lapsed_episodes	platform	ruled	the host-lapsed alarm's episode, opened by the event log's writer in platform (#6366); moves with it (#6880)
+InstalledModule	installed_modules	auth	ruled	#6899: the record of installed modules; auth is the lowest module that is always present, and shared holds no table (gate, 2026-12-21)

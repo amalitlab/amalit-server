@@ -47,7 +47,7 @@ import { GraphQLError } from 'graphql';
 import { WORKER_SIGNATURE_DEFAULTS, normalizeWorkerSignature, withWorkerSignatures } from '../../../lib/workerSignature.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { assertWorkerNameNotConfusable, castNameCaseWarning, lockWorkerNames } from '../../../lib/workerName.js';
-import { Prisma } from '../../../../../generated/prisma/index.js';
+import { Prisma, type AgentLifecycle } from '../../../../../generated/prisma/index.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import {
@@ -3199,6 +3199,17 @@ export const workerFieldResolvers = {
     /** #1149 — who retired the worker: WORKING STATE, masked like createdBy. */
     retiredBy: async (worker: { appId: string; retiredBy: string | null }, _: unknown, ctx: Context) =>
       (await maySeeWorkerInternals(ctx, worker.appId)) ? worker.retiredBy : null,
+    /**
+     * #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10, "A worker's own lifecycle"): the worker's own lifecycle
+     * (`setWorkerLifecycle`), null when it follows its Agent. WORKING STATE, masked to null like the leave-alone marker.
+     * The effective rule every reader takes is platform/lib/workerLifecycle.ts.
+     */
+    lifecycleOverride: async (worker: { id: string; appId: string; lifecycleOverride?: AgentLifecycle | null }, _: unknown, ctx: Context) => {
+      if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
+      if (worker.lifecycleOverride !== undefined) return worker.lifecycleOverride;
+      // A parent row read with a narrower select: read the column rather than answer null for a set value.
+      return (await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { lifecycleOverride: true } }))?.lifecycleOverride ?? null;
+    },
     /**
      * The worker's URN (#991). See `resolveWorkerUrnField`.
      *

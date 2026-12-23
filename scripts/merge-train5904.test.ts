@@ -18,6 +18,11 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs script, no type declarations by design
 import * as train from './merge-train.mjs';
+// @ts-expect-error — plain .mjs script, no type declarations by design
+import { establishBoundary } from './merge-train-test.mjs';
+/** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
+const passThrough = (command: string, args: string[]) => [command, args];
+const openBoundary = () => ({ ok: true, isolate: passThrough });
 
 const REPO = 'amalitlab/hadron-server';
 
@@ -547,7 +552,7 @@ describe('#5905 built-worktree test handoff', () => {
       report: opts.report ? JSON.stringify({ numTotalTests: 1, numFailedTests: 0, numFailedTestSuites: 0, testResults: [{ name: `${opts.cwd}/a.test.ts`, status: 'passed' }] }) : undefined,
     }));
     const output = vi.fn(), errors = vi.fn();
-    expect(await testCommand({ worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
+    expect(await testCommand({ boundary: openBoundary, worktree: built.worktree, tmpdir: fx.tmp, train: trainApi, commandRunner: runnerStub, out: output, err: errors })).toBe(0);
     const gitDir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
     const result = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
     expect(result).toMatchObject({ batchHead: built.head, baseMain: fx.base, historical: true, diagnostic: false, suite: 'PASS' });
@@ -557,12 +562,17 @@ describe('#5905 built-worktree test handoff', () => {
 });
 
 describe('#5905 real test CLI with stub executables', () => {
-  it('dispatches the test command and writes a non-pushable historical result', () => {
+  // #5976 item 4 restated this test: the batch's commands run only inside the execution boundary, so a stub on the
+  // operator's PATH never stands in for them, and no CLI run here can PASS (the in-process test above pins PASS). Where the
+  // boundary holds, the sandbox's own pnpm runs and fails on this fixture, which has no package.json; where it cannot be
+  // established, `test` refuses with the same reason this test's own probe gets. Either way the stub never runs.
+  it('dispatches the test command, never runs the operator\'s PATH stubs as the batch, and writes a non-pushable historical result', () => {
     const fx = fixture();
     const r = runner(fx);
     const built = train.build(r.run, { repo: REPO, repoDir: fx.clone, tmpdir: fx.tmp, base: fx.base, historical: true, prs: [{ number: 1, head: fx.heads[1] }] });
     const bin = join(root, 'bin'); mkdirSync(bin);
     writeFileSync(join(bin, 'pnpm'), `#!/bin/sh
+touch "$STUB_MARK"
 if [ "$1" = vitest ]; then
   shift
   while [ "$#" -gt 0 ]; do
@@ -576,14 +586,20 @@ exit 0
 `, { mode: 0o755 });
     writeFileSync(join(bin, 'tsc-slot'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const script = join(process.cwd(), 'scripts/merge-train.mjs');
-    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
-    expect(child.status, child.stderr).toBe(0);
-    expect(JSON.parse(child.stdout)).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false, batchHead: built.head, maxWorkers: 4 });
+    const mark = join(root, 'stub-ran');
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp, STUB_MARK: mark };
+    const child = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
+    expect(child.status, child.stderr).toBe(1);
+    expect(existsSync(mark)).toBe(false);
     const dir = git(built.worktree, 'rev-parse', '--absolute-git-dir');
-    expect(JSON.parse(child.stdout).resultFile).toBe(join(dir, 'merge-train-test.json'));
-    expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'PASS', historical: true, diagnostic: false });
+    const recorded = JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'));
+    expect(recorded).toMatchObject({ suite: 'ERROR', historical: true, diagnostic: false, batchHead: built.head });
+    const fence = establishBoundary({ worktree: built.worktree, runDir: mkdtempSync(join(fx.tmp, 'probe-')), from: env });
+    // Where it holds, slice C's scrubbed diagnostic follows the step's name.
+    if (fence.ok) expect(recorded.reason).toMatch(/^pnpm install failed(: |$)/);
+    else expect(recorded.reason).toBe(fence.reason);
     writeFileSync(join(dir, 'merge-train-build.json'), JSON.stringify({ ...built, head: 'f'.repeat(40) }));
-    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TMPDIR: fx.tmp } });
+    const moved = spawnSync(process.execPath, [script, 'test', '--worktree', built.worktree, '--workers', '4'], { encoding: 'utf8', env });
     expect(moved.status).toBe(1);
     expect(JSON.parse(readFileSync(join(dir, 'merge-train-test.json'), 'utf8'))).toMatchObject({ suite: 'ERROR', batchHead: 'f'.repeat(40) });
   });

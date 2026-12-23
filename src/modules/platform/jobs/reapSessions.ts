@@ -52,6 +52,7 @@ import type { PrismaClient, SessionType } from '../../../generated/prisma/index.
 import { db as defaultDb } from '../../../shared/integrations/db/client.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Per-sweep cap. The next sweep continues where this one left off (oldest
  * first), so a first run against a long backlog drains over several sweeps
@@ -150,6 +151,9 @@ export interface SessionReaperLoop {
   stop: () => Promise<void>;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const SESSION_REAPER_JOB = 'session-reaper';
+
 /**
  * Run the reaper on an interval for the server's lifetime.
  *
@@ -184,7 +188,7 @@ export function startSessionReaperLoop(
     if (inFlight || stopped) return;
     inFlight = true;
     try {
-      const o = await runSessionReaper(db);
+      const o = await runJobPass(SESSION_REAPER_JOB, () => runSessionReaper(db));
       if (o.expired > 0) {
         // eslint-disable-next-line no-console
         console.log(`[reaper:sessions] auto-expired ${o.expired} past-expiry`);
