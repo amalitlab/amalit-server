@@ -1,15 +1,17 @@
 /**
- * #8194 (ruling QLZ A, Holger 2026-12-15: "Return the node everywhere"; hrn:node:hadronmemory.com:specs:cor:api:040:01):
+ * #8194 (ruling QLZ A; hrn:node:hadronmemory.com:specs:cor:api:040:01):
  * MCP `amalit_get_node` and `amalit_get_nodes` read an INHERITED node through its `#data` address, as GraphQL `node(ref:)`
  * does (#6641). An Agent's system memory reads through to its base (cor:dmo:050:14); the inherited step tried only the
  * literal loc (`<loc>#data`), so the base's `<loc>` was never read.
  *
- * Pinned, per the gate (Xan, #8194) and Vera's FIT condition:
- *   1. Clark's table: the child's address of a base node, with and without `#data`, returns the base node on both tools.
+ * Pinned, per the gate on #8194 and its spec FIT condition:
+ *   1. The issue's repro table: the child's address of a base node, with and without `#data`, returns the base node on both tools.
  *   2. The literal loc first: a base row whose loc is literally `<loc>#data` wins over the base's `<loc>`.
  *   3. The child's own moved node still beats the base's inherited one through `#data`, as through the plain address.
  *   4. The inherited read's own access rule decides: a caller who cannot read the child answers exactly as for a missing loc.
- *   5. An unregistered fragment (`#x`) of an inherited node stays not found / unavailable.
+ *   5. An unregistered fragment (`#x`) of an inherited node stays not found / unavailable: only a registered fragment
+ *      decomposes with a `literalLoc`, so only `#data` reaches the parent fallback.
+ *   6. The fragment notice: present when the read fell back to the parent loc, absent when the literal row matched.
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +19,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
+import { splitNodeUrnTolerant } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 let org: { id: string; urn: string };
@@ -24,6 +27,9 @@ let reader: string;
 let outsider: string;
 let base: { id: string; mem: string; memUrn: string };
 let child: { id: string; mem: string; memUrn: string };
+
+// The notice `noteFragment` prepends when a `#data` read resolved to the node itself (readProjection.ts).
+const DATA_NOTICE = 'Note: "#data" addresses this node\'s data';
 
 const urn = (loc: string, memUrn: string) => `hrn:node:${memUrn}:${loc}`;
 const childUrn = (loc: string) => urn(loc, child.memUrn);
@@ -60,7 +66,7 @@ beforeEach(async () => {
   await db.appMember.create({ data: { appId: app.id, userId: reader, role: 'member' } });
 });
 
-describe('#8194 MCP: an inherited node through the child\'s #data address (Clark\'s table)', () => {
+describe('#8194 MCP: an inherited node through the child\'s #data address (the issue\'s repro table)', () => {
   it('the plain child address reads the base node on both tools (control)', async () => {
     await node('processes:release', 'INHERITED-BODY', base.mem);
     expect(await getNode(childUrn('processes:release'))).toContain('INHERITED-BODY');
@@ -72,6 +78,7 @@ describe('#8194 MCP: an inherited node through the child\'s #data address (Clark
     const text = await getNode(`${childUrn('processes:release')}#data`);
     expect(text).not.toContain('Node not found.');
     expect(text).toContain('INHERITED-BODY');
+    expect(text).toContain(DATA_NOTICE); // resolved to the parent loc, and says so
   });
 
   it('amalit_get_nodes returns the base node for the child address with #data, and lists nothing unavailable', async () => {
@@ -79,6 +86,7 @@ describe('#8194 MCP: an inherited node through the child\'s #data address (Clark
     const text = await getNodes([`${childUrn('processes:release')}#data`]);
     expect(text).toContain('INHERITED-BODY');
     expect(text).not.toContain('unavailable');
+    expect(text).toContain(DATA_NOTICE);
   });
 });
 
@@ -89,6 +97,7 @@ describe('#8194 MCP: the literal loc first, then the parent, for an inherited no
     for (const text of [await getNode(childUrn('q#data')), await getNodes([childUrn('q#data')])]) {
       expect(text).toContain('LITERAL-BODY');
       expect(text).not.toContain('PARENT-BODY');
+      expect(text).not.toContain(DATA_NOTICE); // the literal row matched: nothing was resolved away
     }
   });
 
@@ -115,22 +124,35 @@ describe('#8194 MCP: the inherited read\'s own access rule decides (Vera\'s FIT 
     const deniedMany = await getNodes([`${childUrn('processes:release')}#data`], outsider);
     const missingMany = await getNodes([`${childUrn('processes:never')}#data`], outsider);
     expect(deniedMany).not.toContain('INHERITED-BODY');
-    expect(deniedMany.replaceAll('release', 'X')).toBe(missingMany.replaceAll('never', 'X'));
+    expect(deniedMany).toContain('1 unavailable');
+    expect(missingMany).toContain('1 unavailable');
+    // The same answer, the caller's own ref aside.
+    expect(deniedMany.replace(`${childUrn('processes:release')}#data`, '<ref>'))
+      .toBe(missingMany.replace(`${childUrn('processes:never')}#data`, '<ref>'));
   });
 
   it('a reader of the child gets nothing the base does not pass down: a missing base loc stays not found through #data', async () => {
     const one = await getNode(`${childUrn('processes:never')}#data`);
-    expect(one).toContain('not found');
+    expect(one).toContain('Node not found.');
     expect(await getNodes([`${childUrn('processes:never')}#data`])).toContain('1 unavailable');
   });
 });
 
 describe('#8194 MCP: an unregistered fragment of an inherited node stays not found', () => {
+  it('only a registered fragment carries a literalLoc, so only #data reaches the parent fallback', () => {
+    expect(splitNodeUrnTolerant(`${childUrn('processes:release')}#data`).literalLoc).toBe('processes:release#data');
+    expect(splitNodeUrnTolerant(`${childUrn('processes:release')}#x`).literalLoc).toBeUndefined();
+    expect(splitNodeUrnTolerant(childUrn('processes:release')).literalLoc).toBeUndefined();
+  });
+
   it('#x is not found on amalit_get_node and unavailable on amalit_get_nodes', async () => {
     await node('processes:release', 'INHERITED-BODY', base.mem);
-    expect(await getNode(`${childUrn('processes:release')}#x`)).not.toContain('INHERITED-BODY');
+    const one = await getNode(`${childUrn('processes:release')}#x`);
+    expect(one).not.toContain('INHERITED-BODY');
+    expect(one).toContain('Node not found.');
     const many = await getNodes([`${childUrn('processes:release')}#x`]);
     expect(many).not.toContain('INHERITED-BODY');
+    expect(many).toContain('1 unavailable');
     expect(many).toContain(`${childUrn('processes:release')}#x`);
   });
 });
