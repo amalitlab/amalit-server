@@ -28,7 +28,7 @@ describe('#7688 the setup hooks that cold-import', () => {
     expect(hooks.map((h) => h.arguments[1]?.getText())).toEqual(hooks.map(() => 'COLD_IMPORT_HOOK_TIMEOUT_MS'));
   });
 
-  it('the limit is at least the 90 s the measurement calls for (#8004: worst hook 55.5 s under the 16-loop method)', () => {
-    expect(COLD_IMPORT_HOOK_TIMEOUT_MS).toBeGreaterThanOrEqual(90_000);
+  it('the limit is at least the 120 s the measurement calls for', () => {
+    expect(COLD_IMPORT_HOOK_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
   });
 });
