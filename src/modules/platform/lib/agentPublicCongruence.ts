@@ -30,7 +30,7 @@ import type { PrismaClient, Prisma } from '../../../generated/prisma/index.js';
 import { activeAgentInstallLicenseIds } from './appAgent.js';
 import type { MemoryVisibilityChange } from '../../core/needs.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 const badInput = (message: string) =>
   new GraphQLError(message, { extensions: { code: 'BAD_USER_INPUT' } });

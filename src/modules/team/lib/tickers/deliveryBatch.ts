@@ -11,7 +11,7 @@
 // message is eligible when it REACHES the worker (src/modules/platform/lib/mentionReach.ts, the one S4 predicate) and lies above both the
 // read position and the delivered-through mark of the channel's current incarnation.
 
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { getAccessibleMemoryIds } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { collectRegisterRows, collectWorkersRegisterRows } from '../../../platform/lib/resolveRegister.js';
 import { mentionTokenOf } from '../../../platform/lib/mentionToken.js';
@@ -21,6 +21,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { batchTiming, loadDeliverySettings } from './batchTiming.js';
 import { holderAccess, mayRead, type AppLike } from './dueWakes.js';
 import { batchKeyOf, type BatchProof } from './wakeProof.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const DELIVERY_BATCHES_PAGE_DEFAULT = 20;
 export const DELIVERY_BATCHES_PAGE_MAX = 200;
@@ -59,7 +60,7 @@ const oneLine = (s: string): string => s.replace(/\r\n|[\r\n\u2028\u2029]/g, ' '
  * worker) is the resolver's and runs before this; every other rule is the same pipeline.
  */
 export type DeliverySelectionArgs = {
-  ctx: Context; app: AppLike; hostId: string | null; now?: Date;
+  ctx: ContextBase; app: AppLike; hostId: string | null; now?: Date;
   workerIds?: string[] | null; first?: number | null; after?: string | null;
 };
 /** `lo` is the seq the channel's messages are read above (the higher of the read position and the delivered mark); `predicate`
@@ -162,9 +163,9 @@ function reachedSql(data: Prisma.Sql, author: Prisma.Sql, tokens: Prisma.Sql): P
  * gate. #7106: built once and used for every worker a call handles: once per page by a batch read, once per transaction by
  * an acknowledgement, never once per worker or per batch. `ctx` is the context the sets were read in.
  */
-export type DeliveryReaders = { ctx: Context; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
+export type DeliveryReaders = { ctx: ContextBase; callerIds: string[]; holderCache: Map<string, Set<string> | 'all' | null> };
 
-function readDeliveryReaders(ctx: Context): Promise<DeliveryReaders> {
+function readDeliveryReaders(ctx: ContextBase): Promise<DeliveryReaders> {
   return getAccessibleMemoryIds(ctx).then((callerIds) => ({ ctx, callerIds, holderCache: new Map() }));
 }
 
@@ -174,8 +175,8 @@ function readDeliveryReaders(ctx: Context): Promise<DeliveryReaders> {
  * makes one per call and asks it with each batch's transaction context. It keeps the promise, so a failed read stays failed
  * for that context: the transaction it belongs to has failed with it.
  */
-export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders> {
-  const byCtx = new WeakMap<Context, Promise<DeliveryReaders>>();
+export function deliveryReadersMemo(): (ctx: ContextBase) => Promise<DeliveryReaders> {
+  const byCtx = new WeakMap<ContextBase, Promise<DeliveryReaders>>();
   return (ctx) => {
     let readers = byCtx.get(ctx);
     if (!readers) { readers = readDeliveryReaders(ctx); byCtx.set(ctx, readers); }
@@ -185,7 +186,7 @@ export function deliveryReadersMemo(): (ctx: Context) => Promise<DeliveryReaders
 
 type PolicyChannel = { id: string; memoryId: string; lastSeq: number; incarnation: number; memory: { isEncrypted: boolean } };
 
-function policyChannels(db: Context['db'], channelIds: string[]): Promise<PolicyChannel[]> {
+function policyChannels(db: DbClient, channelIds: string[]): Promise<PolicyChannel[]> {
   return db.channel.findMany({
     where: { id: { in: channelIds }, deletedAt: null },
     select: { id: true, memoryId: true, lastSeq: true, incarnation: true, memory: { select: { isEncrypted: true } } },
@@ -204,10 +205,10 @@ async function admitChannels(readers: DeliveryReaders, app: AppLike, worker: { h
  * (a {@link deliveryReadersMemo}, so the batches of one acknowledgement read them once); without it they are read here.
  */
 export async function loadDeliveryChannelPolicy(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppLike,
   worker: { id: string; heldByUserId: string | null },
-  readersFor: (ctx: Context) => Promise<DeliveryReaders> = readDeliveryReaders,
+  readersFor: (ctx: ContextBase) => Promise<DeliveryReaders> = readDeliveryReaders,
 ) {
   const rows = (await collectRegisterRows(ctx.db, { workerId: worker.id }))?.rows ?? [];
   const channelIds = [...new Set(rows.filter(r => r.role !== 'POST').map(r => r.channelId))];
@@ -324,7 +325,7 @@ type WalkRow = Row & { i: number };
  * every reached row above its own mark, so a channel was scanned once for every worker watching it (#7106's measure:
  * 1,299 reads, 1.7 s for 130 workers).
  */
-async function eligibleMessagesOfChannel(db: Context['db'], channelId: string, readers: ChannelReader[]): Promise<Map<string, EligibleOfChannel>> {
+async function eligibleMessagesOfChannel(db: DbClient, channelId: string, readers: ChannelReader[]): Promise<Map<string, EligibleOfChannel>> {
   const probes = readers.map((r, i) => ({ i, lo: r.lo, author: JSON.stringify(r.workerId), tokens: [r.token] }));
   const tokens = [...new Set(readers.map((r) => r.token))];
   // Token -> [[reader, lo], ...]: a mention finds its readers by one key lookup per row, with no join for the planner to

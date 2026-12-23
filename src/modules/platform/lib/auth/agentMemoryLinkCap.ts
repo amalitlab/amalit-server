@@ -42,8 +42,8 @@
  * org, so the owning-org row above decides it: the item grants nothing beyond
  * that. The same-App exception itself stays Proposed and is not built here.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isGrantedAgentMemoryRole } from '../appAgent.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export type LinkLevel = 'READ_ONLY' | 'READ_WRITE';
 
@@ -172,7 +172,7 @@ export function linkWriteTargetAdmits(
 }
 
 /** Load an Agent's tenant. A missing Agent has none, so every capped item confers only PUBLIC reads. */
-export async function agentLinkTenant(db: PrismaClient, agentId: string): Promise<LinkTenant> {
+export async function agentLinkTenant(db: DbClient, agentId: string): Promise<LinkTenant> {
   const agent = await db.agent.findUnique({ where: { id: agentId }, select: { organizationId: true, ownerUserId: true } });
   return { organizationId: agent?.organizationId ?? null, ownerUserId: agent?.ownerUserId ?? null };
 }

@@ -1,3 +1,4 @@
+import { requireClient } from '../../../../../shared/integrations/db/dbClient.js';
 import { readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
@@ -147,8 +148,7 @@ import {
 import { mapChatSeqConflict, isNodeIdUniqueViolation } from '../../../../../shared/lib/prismaErrors.js';
 import { assertStorableText, edgeTextFields } from '../../../../../shared/lib/unstorableTextInput.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
-import {
-  requireCallerIdentity,
+import { requireCallerIdentity,
   type Context,
   getAccessibleMemoryIds,
   throwOnInvalidCondition,
@@ -173,8 +173,7 @@ import {
   toCreateNodeInput,
   toUpdateNodeInput,
   type SearchReplaceInNodesInput,
-  type MergeNodesInput,
-} from './resolvers.helpers.js';
+  type MergeNodesInput, type ContextBase, requireRequestContext } from './resolvers.helpers.js';
 import { withInstallTarget } from '../../../lib/installTarget.js';
 import type { InstallTarget } from '../../../needs.js';
 import { concealWriteBeyondRead, INSTALL_CONCEALED } from './installConcealment.js';
@@ -290,7 +289,7 @@ async function deleteEdgeDoor(edgeRef: string, ctx: Context): Promise<number | n
  */
 export async function deleteEdgeInDoorTx(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   args: { edgeId: string; edgeRef: string; memoryId: string; expectedSourceId?: string },
 ): Promise<void> {
   const { edgeId, edgeRef, memoryId, expectedSourceId } = args;
@@ -381,7 +380,7 @@ export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
 
 async function writeNodeCoreRaw(
   rawInput: NodeWriteInput,
-  ctx: Context,
+  ctx: ContextBase,
   mode: NodeWriteMode,
   // Update-by-PK anchor (updateNode's `id` selector path). When set, the
   // existence check and the UPDATE's `where` key on this immutable PK
@@ -555,7 +554,7 @@ async function writeNodeCoreRaw(
       const carriesIncludeTag = typeof input.content === 'string' && input.content.includes('{{>');
       const grantDestination: WriteDestination | undefined =
         input.edges === undefined && !carriesIncludeTag && !opts?.taskIndex ? { loc: input.loc, verb: mode } : undefined;
-      const authorizeWrite = async (authCtx: Context) => {
+      const authorizeWrite = async (authCtx: ContextBase) => {
         const gate = () => requireMemoryWriteAccess(authCtx, resolvedMemoryId, grantDestination);
         if (!conceal) {
           await gate();
@@ -1156,7 +1155,7 @@ async function writeNodeCoreRaw(
       const inWriteTransaction = <T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> =>
         opts?.transaction
           ? work(opts.transaction.tx)
-          : mapDeadlockToWriteConflict(input.memoryId, () => ctx.db.$transaction(async (tx) => {
+          : mapDeadlockToWriteConflict(input.memoryId, () => requireClient(ctx.db).$transaction(async (tx) => {
             // #2044: an install memory's authority comes before ANY memory/node/loc lock.
             await memoryAccessRules().writeAuthorityLocks.first({ tx, ctx, memoryId: input.memoryId });
             return work(tx);
@@ -2096,8 +2095,10 @@ async function writeNodeCoreRaw(
       // skip for it, whatever key this request carries.
       // When the caller owns the transaction, delay every effect until its
       // commit succeeds. The callback uses the pooled client, never the tx.
+      // Resolved here, before the commit, so a context that is a transaction fails the write and not its response
+      // (#7771 BLIND N3): with no caller transaction this call opened its own, which needed a full client already.
+      const pooledDb = opts?.transaction?.pooledDb ?? requireClient(ctx.db);
       const afterCommit = () => {
-        const pooledDb = opts?.transaction?.pooledDb ?? ctx.db;
         if (includeWarningContentSaved) attachIncludePinWarnings(includeWarningContext, finalNode, input.content, includeWarningStoredContent, { ...ctx, db: pooledDb }, includeWarningLifetime);
         // #6948: reverse-link advice for the links this write made new, looked up once per operation at the response.
         // A write with no GraphQL operation (an MCP or internal caller) has no response path, so it gives none.
@@ -2240,7 +2241,7 @@ async function resolveRelocationTarget(
  */
 async function updateNodeCore(
   input: UpdateNodeInput,
-  ctx: Context,
+  ctx: ContextBase,
   op: string,
   opts?: {
     ownsKind?: GovernedKind;
@@ -2320,8 +2321,9 @@ async function updateNodeCore(
 
   // #1291: the merge reads the stored bag, so it is judged and written in one locked transaction of its own.
   if (opts?.mergeProperties && fields.properties !== undefined) {
+    // The merge opens its own transaction: a request's full client, never a transaction context (#7659).
     return mergePropertiesAndWrite({
-      fields, ctx, expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
+      fields, ctx: requireRequestContext(ctx), expectedRevision, op, targetNodeId, targetMemoryId, targetLoc, hasId,
       ref: hasId ? (id as string) : (memoryId as string),
       ownsKind: opts.ownsKind, governedContext: opts.governedContext,
     });
@@ -2348,7 +2350,7 @@ async function updateNodeCore(
 }
 
 /** #1213: resolve the complete writer memory set before a caller-owned node/loc lock, using the same read gate as inline writes. */
-async function nodeWriteCoordinationMemories(ctx: Context, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
+async function nodeWriteCoordinationMemories(ctx: ContextBase, memoryId: string, input: Pick<UpdateNodeInput, 'role' | 'isRunnable' | 'edges'>,
   ownsKind?: GovernedKind): Promise<string[]> {
   if (!mayChangeGovernance('update', input, ownsKind) && input.edges === undefined) return [];
   const ids = new Set([memoryId]);
@@ -2646,7 +2648,7 @@ function shallowMergeProperties(existing: unknown, patch: Record<string, unknown
  * and roles after its authority wait. Keep the existing ordinary-memory
  * context contract; this cut does not change those doors' principal model.
  */
-export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<Context> {
+export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClient, memoryIds: readonly string[], preview = false): Promise<ContextBase> {
   // Writes refresh under authority/credential locks. A plan validates the same
   // live credential facts in its read-only repeatable-read snapshot (#3424).
   const install = await tx.memory.findFirst({ where: { isInstallMemory: true, class: 'system',
@@ -2685,7 +2687,7 @@ async function isMergeSourceHidden(ctx: Context, nodeId: string): Promise<boolea
  * memories. No compiled-node guard: history pruning is deliberately allowed.
  */
 async function withNodeHistoryWrite<T>(ctx: Context, nodeId: string, memoryId: string, notFound: () => Error,
-  work: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>): Promise<T> {
+  work: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return ctx.db.$transaction(async tx => {
     await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [memoryId] });
     // #3329 (ruling 0195; cor:dmo:010:04, cor:dmo:060:04): a soft-deleted memory takes no history write, whoever the
@@ -3744,7 +3746,7 @@ export const nodeMutations = {
         })),
       });
 
-      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
+      const authorizeReplace = async (tx: Prisma.TransactionClient): Promise<ContextBase> => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {

@@ -3,7 +3,7 @@ import { authorizationDenied } from '../../../lib/auth/authorizationDenied.js';
 import { authNeeds } from '../../../needs.js';
 import { carriesNoPlatformRole } from '../../../lib/auth/platformRole.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../lib/auth/authorityAnchors.js';
-import { type AuthRequest, type WithoutRequestCaches, withoutRequestCaches } from '../../../lib/auth/authRequest.js';
+import { type AuthRequest, type AuthRequestBase, type TxContext, withoutRequestCaches } from '../../../lib/auth/authRequest.js';
 
 /**
  * Bracket an access-granting write with the authority it depends on. A
@@ -21,8 +21,8 @@ export async function withAuthorizedTx<T, C extends AuthRequest = AuthRequest>(
   ctx: C,
   anchors: readonly AuthorityAnchor[] | (() => readonly AuthorityAnchor[]),
   /** `tx` is the transaction itself (#4012): a gate that takes row locks before judging uses it, never a cast of `txCtx.db`. */
-  authorize: (txCtx: WithoutRequestCaches<C>, tx: Prisma.TransactionClient) => Promise<void>,
-  write: (tx: Prisma.TransactionClient, txCtx: WithoutRequestCaches<C>) => Promise<T>,
+  authorize: (txCtx: TxContext<C>, tx: Prisma.TransactionClient) => Promise<void>,
+  write: (tx: Prisma.TransactionClient, txCtx: TxContext<C>) => Promise<T>,
   options: {
     afterAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
     afterLock?: (tx: Prisma.TransactionClient) => Promise<void>;
@@ -154,8 +154,8 @@ export async function withAuthorizedMemoryTx<T, C extends AuthRequest = AuthRequ
   ctx: C,
   memoryId: string,
   otherAnchors: readonly AuthorityAnchor[],
-  authorize: (txCtx: WithoutRequestCaches<C>) => Promise<void>,
-  write: (tx: Prisma.TransactionClient, txCtx: WithoutRequestCaches<C>) => Promise<T>,
+  authorize: (txCtx: TxContext<C>) => Promise<void>,
+  write: (tx: Prisma.TransactionClient, txCtx: TxContext<C>) => Promise<T>,
   options: {
     afterAnchors?: (tx: Prisma.TransactionClient) => Promise<void>;
     afterLock?: (tx: Prisma.TransactionClient) => Promise<void>;
@@ -207,7 +207,7 @@ export async function withAuthorizedMemoryTx<T, C extends AuthRequest = AuthRequ
  * deleted user or a revoked key. The one place this is decided, for `withAuthorizedTx` and for a transaction
  * that takes its anchors itself (#1708, Riana's demotion P2 on #1859).
  */
-export async function liveTxContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient): Promise<WithoutRequestCaches<C>> {
+export async function liveTxContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient): Promise<TxContext<C>> {
   return readLiveContext(ctx, tx, true);
 }
 
@@ -217,7 +217,7 @@ export async function liveTxContext<C extends AuthRequest>(ctx: C, tx: Prisma.Tr
  * write. Refuse other transaction modes so this cannot replace a write gate's
  * credential locks. Drift reconciliation continues to use liveTxContext.
  */
-export async function liveReadSnapshotContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient): Promise<WithoutRequestCaches<C>> {
+export async function liveReadSnapshotContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient): Promise<TxContext<C>> {
   const [mode] = await tx.$queryRaw<Array<{ readOnly: string; isolation: string }>>`
     SELECT current_setting('transaction_read_only') AS "readOnly",
       current_setting('transaction_isolation') AS isolation`;
@@ -227,7 +227,7 @@ export async function liveReadSnapshotContext<C extends AuthRequest>(ctx: C, tx:
   return readLiveContext(ctx, tx, false);
 }
 
-async function readLiveContext<C extends AuthRequest>(ctx: C, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<WithoutRequestCaches<C>> {
+async function readLiveContext<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient, lockCredentials: boolean): Promise<TxContext<C>> {
   const actor = ctx.userId
     ? await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } })
     : null;

@@ -28,7 +28,7 @@ export async function readsInOwnRight(
   memoryId: string,
 ): Promise<boolean> {
   if (!isPlatformAdmin(caller)) return true;
-  const db = client as PrismaClient;
+  const db = client;
   const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { class: true } });
   // The platform role reaches no personal or private memory, so whoever passed the door's gates did so on their own claim.
   if (memory?.class === 'personal' || memory?.class === 'private') return true;

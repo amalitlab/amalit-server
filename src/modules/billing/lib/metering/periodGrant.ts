@@ -20,6 +20,7 @@ import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js
 import { ownerId, ownerType, sameOwner, type OwnerRef, type OwnerType } from '../../../auth/lib/owner.js';
 import { safeErrorCode } from '../../../../shared/lib/safeErrorCode.js';
 import { grantCredits, IdempotencyConflictError, LedgerOwnerDeletedError } from './index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const PERIOD_GRANT_SOURCE_TYPE = 'period-grant';
 /** Who wrote the grant (gate ruling 4; the `system:gc` and A4 `system:credit-expiry` precedent), never the reader. */
@@ -139,7 +140,7 @@ const logOwner = (owner: OwnerRef) =>
   'organizationId' in owner ? { organizationId: owner.organizationId } : { ownerUserId: owner.userId };
 
 /** The month's stored grant for `owner`, by the unique pair (one indexed read), or null. */
-async function storedGrant(db: PrismaClient, owner: OwnerRef, now: Date) {
+async function storedGrant(db: DbClient, owner: OwnerRef, now: Date) {
   return db.creditLedgerEntry.findUnique({
     where: { sourceType_sourceId: { sourceType: PERIOD_GRANT_SOURCE_TYPE, sourceId: periodGrantSourceId(owner, now) } },
     select: { organizationId: true, ownerUserId: true, amountMicroCents: true, kind: true },
@@ -151,7 +152,7 @@ async function storedGrant(db: PrismaClient, owner: OwnerRef, now: Date) {
  * platform admin's read of a deleted person reaching the write, since that gate resolves deleted people for admins). A row
  * that is gone altogether counts as deleted. One indexed read; safe inside a transaction.
  */
-async function ownerDeleted(db: PrismaClient, owner: OwnerRef): Promise<boolean> {
+async function ownerDeleted(db: DbClient, owner: OwnerRef): Promise<boolean> {
   const row = 'organizationId' in owner
     ? await db.organization.findUnique({ where: { id: owner.organizationId }, select: { deletedAt: true } })
     : await db.user.findUnique({ where: { id: owner.userId }, select: { deletedAt: true } });
@@ -171,7 +172,7 @@ async function ownerDeleted(db: PrismaClient, owner: OwnerRef): Promise<boolean>
  * Whoever may read the owner's balance may cause the write; the entry is recorded as {@link PERIOD_GRANT_ACTOR}, never the
  * reader. The caller must not call it for an impersonated (read-only) session (cor:dmo:170:12 S4).
  */
-export async function ensurePeriodGrant(db: PrismaClient, owner: OwnerRef, now: Date): Promise<void> {
+export async function ensurePeriodGrant(db: DbClient, owner: OwnerRef, now: Date): Promise<void> {
   const amount = amountFor(owner);
   if (amount <= 0n) return;
   const key = doneKey(owner, utcMonth(now));
@@ -222,6 +223,6 @@ export async function ensurePeriodGrant(db: PrismaClient, owner: OwnerRef, now: 
 export async function periodGrantDue(db: PrismaClient | Prisma.TransactionClient, owner: OwnerRef, now: Date): Promise<bigint> {
   const amount = amountFor(owner);
   if (amount <= 0n) return 0n;
-  if (await ownerDeleted(db as PrismaClient, owner)) return 0n;
-  return (await storedGrant(db as PrismaClient, owner, now)) ? 0n : amount;
+  if (await ownerDeleted(db, owner)) return 0n;
+  return (await storedGrant(db, owner, now)) ? 0n : amount;
 }

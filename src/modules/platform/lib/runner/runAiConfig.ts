@@ -10,13 +10,13 @@
  * second check, with a test of its own. #5025 (Billing A8): a `HADRON_SERVER` answer is admitted for a person's run only
  * while `creditGateActive()` holds (charging and the credit gate both on), the walk's own predicate.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { NoAiConfigAvailableError, resolveAiConfigWithFallback, type ResolvedAiConfig } from '../aiConfig.js';
 import { type OwnerRef, orgIdOf } from '../../../auth/lib/owner.js';
 import { creditGateActive } from '../../../billing/lib/metering/switches.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function resolveRunAiConfig(
-  db: PrismaClient,
+  db: DbClient,
   name: string | null | undefined,
   ctx: { appId: string; agentId?: string | null; tenant: OwnerRef },
 ): Promise<ResolvedAiConfig> {

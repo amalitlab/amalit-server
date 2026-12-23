@@ -46,12 +46,12 @@ import { personalOrgAgentTextAllowed } from './personalOrgAgentInstall.js';
  * intersection with a set that was never meant to cover them.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { loadSessionBinding } from '../sessionBinding.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppScopedRowOf } from '../../../core/lib/auth/appIdTenant.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Who is asking, beyond the App and the session (#3401, ruling 0203): an impersonation reaches nothing through a
@@ -77,7 +77,7 @@ export interface SessionScopeCaller {
  * @returns The admissible ids — possibly empty, never null.
  */
 export async function sessionScopedMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   sessionId: string,
   caller: SessionScopeCaller,
@@ -207,7 +207,7 @@ export async function sessionScopedMemoryIds(
  * ended session is dead here whatever its end reason; the middleware's typed supersession refusal is for a request
  * that NAMES a session, not for a read gate, whose refusal must stay the unknown-memory answer (D4).
  */
-async function liveBinding(db: PrismaClient, appId: string, sessionId: string): Promise<boolean> {
+async function liveBinding(db: DbClient, appId: string, sessionId: string): Promise<boolean> {
   return (await loadSessionBinding(db, { appId }, sessionId)).binding !== null;
 }
 
@@ -226,7 +226,7 @@ async function liveBinding(db: PrismaClient, appId: string, sessionId: string): 
  * per-user license and pass through; legacy knowledge/group holdings do not.
  */
 async function identityMemoryLicensed(
-  db: PrismaClient,
+  db: DbClient,
   session: { userId: string | null },
   mem: {
     class: string | null;
