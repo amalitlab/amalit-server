@@ -1,7 +1,7 @@
 /**
  * Run-tool contracts (plan-tools D-TL-2/-3/-6) — the tools a flow node's
  * LLM may call during a hop. Naming follows the MCP convention (locked):
- * `hadron_` prefix, snake_case; policy entries are `tool.<name>`.
+ * `amalit_` prefix (#4534; a former `hadron_` name is translated in runToolNames.ts), snake_case; policy entries are `tool.<name>`.
  *
  * Phase 1 keeps the context minimal (trail logging); the kernel
  * integration (phase 2) and node tools (phase 3) extend it with the DB
@@ -26,7 +26,7 @@ export interface RunToolContext {
 }
 
 export interface RunToolDef {
-  /** MCP-convention name (`hadron_create_node`); policy action is `tool.<name>`. */
+  /** MCP-convention name (`amalit_create_node`); policy action is `tool.<name>`. */
   name: string;
   /** Optional shared policy action for a family of tool names. Defaults to
    *  `tool.<name>`; e.g. every web_poll_* operation uses `tool.web_poll`. */
@@ -40,7 +40,7 @@ export interface RunToolDef {
 }
 
 /**
- * Thrown by `hadron_fail` — the author's DELIBERATE abort. The kernel maps
+ * Thrown by `amalit_fail` — the author's DELIBERATE abort. The kernel maps
  * it to `FAILED({code: 'AUTHOR_FAIL'})`, distinct from TOOL_FAILED so the
  * audit trail reads intent, not malfunction (D-TL-6).
  */

@@ -496,7 +496,7 @@ const nodeFields = {
     revision: resolveNodeRevision,
     tags: (node: { tags: string | string[] }) => deserializeTags(node.tags),
     // The referenced asset for a `reference` node carrying data.asset
-    // (createAssetReferenceNode / hadron_store_file). Resolves the soft
+    // (createAssetReferenceNode / amalit_store_file). Resolves the soft
     // pointer and returns null when it dangles — there is no FK behind
     // data.asset.id (cor:dmo:060:10 reserves the schema-level link), so
     // the asset can be gone or soft-deleted while the node survives.

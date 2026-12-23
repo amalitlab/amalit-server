@@ -1,5 +1,5 @@
 /**
- * #5017 (Billing A10): `hadron_store_file` and the `assetBytes` owner limit. The cap is answered BEFORE any byte is written (no object,
+ * #5017 (Billing A10): `amalit_store_file` and the `assetBytes` owner limit. The cap is answered BEFORE any byte is written (no object,
  * no Asset row, no reference node) and again, under the owner-limit lock, where the row is inserted; the run goes on with the tool's error.
  * Red on main: the over-cap store succeeds.
  * #5015: both refusals are RETURNED (`stored: false`, `error`), never thrown: a handler throw ends the run (TOOL_FAILED).
@@ -98,7 +98,7 @@ const seedFile = (bytes: number) =>
 
 afterEach(() => { reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: '' }); });
 
-describe('#5017 hadron_store_file and the assetBytes cap', () => {
+describe('#5017 amalit_store_file and the assetBytes cap', () => {
   it('a store that would exceed the cap writes no object, no Asset row and no reference node, and the error says why', async () => {
     limits({ organization: { assetBytes: CAP } });
     await seedFile(600 * KB);
@@ -135,7 +135,7 @@ describe('#5017 hadron_store_file and the assetBytes cap', () => {
   });
 });
 
-describe('#5160 hadron_store_file at the node-content ceiling', () => {
+describe('#5160 amalit_store_file at the node-content ceiling', () => {
   afterEach(() => { vi.unstubAllEnvs(); });
 
   it('the reference node over the ceiling refuses the store as the tool\'s error, and the object and its row are removed', async () => {

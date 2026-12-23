@@ -12,7 +12,7 @@
  * made assets private to their uploader. That predated cross-user
  * visibility and had two costs — an org member could not see a file a
  * colleague attached to a shared memory, and a run-created asset
- * (uploadedBy NULL, hadron_store_file) was invisible to everyone. The
+ * (uploadedBy NULL, amalit_store_file) was invisible to everyone. The
  * gate is now the memory's, matching every other memory-bound read.
  *
  * Replaces v1's listAgentAssets in the v2 surface.

@@ -439,7 +439,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
   // (logContentOf); the spec reservation door states nulls on CREATE only (the
   // resurrection shape pinned above); no kind door sends an update-mode null
   // abstract/content. The one internal caller that can carry a caller-supplied
-  // explicit null into the changed line is the run tool hadron_update_node
+  // explicit null into the changed line is the run tool amalit_update_node
   // (pickWriteFields drops undefined only).
 
   it('CONTROL: the decision door on its plain domain — string abstract stored verbatim on create and door-update, gate refuses identically', async () => {
@@ -480,7 +480,7 @@ describe('#3727 generated kind doors — controls (acceptance 2: doors inherit t
     expect(await db.node.findFirst({ where: { memoryId: doorMemory } })).toEqual(before);
   });
 
-  it('CONTROL: the hadron_update_node run tool — its own gate refuses encrypted memories before the core; on a plain memory null clears and omission preserves through the real tool', async () => {
+  it('CONTROL: the amalit_update_node run tool — its own gate refuses encrypted memories before the core; on a plain memory null clears and omission preserves through the real tool', async () => {
     const { amalitUpdateNode } = await import('../../lib/runner/tools/nodeTools.js');
     const org = await db.organization.create({ data: { name: 'Run', urn: `n3727-run-${generateId()}.example` } });
     const admin = (await db.user.create({ data: { handle: `n3727-run-${generateId()}`, roles: ['ADMIN'] } })).id;

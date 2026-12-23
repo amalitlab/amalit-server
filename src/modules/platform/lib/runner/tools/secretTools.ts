@@ -11,7 +11,7 @@ import { resolveRunSecret } from '../secrets.js';
 import type { RunToolDef } from './types.js';
 
 export const amalitReadSecret: RunToolDef = {
-  name: 'hadron_read_secret',
+  name: 'amalit_read_secret',
   description:
     'Read a named secret from the Amalit secret store. The name resolves most-specific-first ' +
     '(user, org) at scopes this run is entitled to; pass scope to pin one. ' +
@@ -33,7 +33,7 @@ export const amalitReadSecret: RunToolDef = {
   cost: 0,
   execute: async (ctx, args) => {
     const name = typeof args.name === 'string' ? args.name.trim() : '';
-    if (!name) throw new Error('hadron_read_secret: "name" is required.');
+    if (!name) throw new Error('amalit_read_secret: "name" is required.');
     let scope: SecretOwnerType | undefined;
     if (args.scope != null) {
       if (
@@ -41,7 +41,7 @@ export const amalitReadSecret: RunToolDef = {
         !(SECRET_SCOPE_ORDER as readonly string[]).includes(args.scope)
       ) {
         throw new Error(
-          `hadron_read_secret: "scope" must be one of ${SECRET_SCOPE_ORDER.join(', ')}.`,
+          `amalit_read_secret: "scope" must be one of ${SECRET_SCOPE_ORDER.join(', ')}.`,
         );
       }
       scope = args.scope as SecretOwnerType;
@@ -49,7 +49,7 @@ export const amalitReadSecret: RunToolDef = {
     const resolved = await resolveRunSecret(ctx, { name, scope });
     if (!resolved) {
       throw new Error(
-        `hadron_read_secret: no secret named "${name}" is resolvable for this run${
+        `amalit_read_secret: no secret named "${name}" is resolvable for this run${
           scope ? ` at scope "${scope}"` : ''
         }.`,
       );
@@ -60,12 +60,12 @@ export const amalitReadSecret: RunToolDef = {
     // inject-only secret shadows a farther readable one loud, not silently).
     if (!isModelReadableKind(resolved.kind)) {
       throw new Error(
-        `hadron_read_secret: secret "${name}" (kind "${resolved.kind}") is inject-only and cannot be read into context. ` +
+        `amalit_read_secret: secret "${name}" (kind "${resolved.kind}") is inject-only and cannot be read into context. ` +
           `Use it via the tool that injects it server-side (e.g. web_poll_start's credentialName).`,
       );
     }
     // Trail line carries name + winning scope only — never the value.
-    ctx.log(`hadron_read_secret ${JSON.stringify({ name, scope: resolved.ownerType })}`);
+    ctx.log(`amalit_read_secret ${JSON.stringify({ name, scope: resolved.ownerType })}`);
     return {
       name: resolved.name,
       kind: resolved.kind,

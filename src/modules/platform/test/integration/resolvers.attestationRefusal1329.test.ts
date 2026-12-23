@@ -54,7 +54,7 @@ describe('#1329 the run surface', () => {
     const e = await refusal(amalitUpdateNode.execute({ principal: ctx(), db, run: { id: 'run', organizationId } } as never, {
       urn: 'hrn:node:refuse-org:mem:a', content: 'y',
     }));
-    expect(e.message).toContain('hadron_read_node');
+    expect(e.message).toContain('amalit_read_node');
     expect(e.message).not.toMatch(/(hadron|amalit) node get/);
     expect(e.extensions).toMatchObject({ code: 'AUTHORING_ATTESTATION_MISSING', task: 'hrn:node:refuse-org:mem:task', taskRevision: 2 });
   });

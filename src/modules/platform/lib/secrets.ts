@@ -12,7 +12,7 @@ import type { WebFetchAuth } from './webfetchClient.js';
  *
  * Two ways a secret reaches its use, NOT interchangeable (the load-bearing
  * security model):
- *  - READ (`hadron_read_secret`): the decrypted value is returned to the
+ *  - READ (`amalit_read_secret`): the decrypted value is returned to the
  *    agent/model — entitlement-gated; the exposure is the agent-author's
  *    accepted tradeoff.
  *  - INJECT (`web_poll_start`, future fetch-shaped tools): core resolves the
@@ -41,7 +41,7 @@ export const SECRET_NAME_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 /**
  * v1 kind registry — the per-kind validation hook is the extension seam.
  * `generic`: opaque JSON payload, free-form metadata (what
- * `hadron_read_secret` is for). `webfetch-auth`: typed payload
+ * `amalit_read_secret` is for). `webfetch-auth`: typed payload
  * (bearer/basic/header), metadata `{ type, urlPrefix }`, origin-bound at
  * use — the inject-only webfetch polling credential.
  */
@@ -49,7 +49,7 @@ export const SECRET_KINDS = ['generic', 'webfetch-auth'] as const;
 export type SecretKind = (typeof SECRET_KINDS)[number];
 
 /**
- * Kinds whose plaintext MAY be returned to the model via `hadron_read_secret`
+ * Kinds whose plaintext MAY be returned to the model via `amalit_read_secret`
  * (the READ half of the read-vs-inject contract). Everything else is
  * INJECT-ONLY: server-side use only, value never in model context. This is
  * the enforcement half of the "load-bearing" model above — the read tool
@@ -60,7 +60,7 @@ export type SecretKind = (typeof SECRET_KINDS)[number];
  */
 export const MODEL_READABLE_SECRET_KINDS: readonly SecretKind[] = ['generic'];
 
-/** True when `hadron_read_secret` is allowed to return this kind's value. */
+/** True when `amalit_read_secret` is allowed to return this kind's value. */
 export function isModelReadableKind(kind: string): boolean {
   return (MODEL_READABLE_SECRET_KINDS as readonly string[]).includes(kind);
 }

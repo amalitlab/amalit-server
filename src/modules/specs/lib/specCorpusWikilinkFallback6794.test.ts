@@ -91,6 +91,17 @@ describe('#6794 what a dangling bare link costs', () => {
   });
 });
 
+/** Resolves when `active()` has read 0 at three turns of the event loop in a row; fails after 10 s rather than hang. */
+async function untilIdle(active: () => number): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (let idle = 0; idle < 3;) {
+    if (Date.now() > deadline) throw new Error('the scan did not go idle within 10 s');
+    await new Promise((resolve) => setImmediate(resolve));
+    idle = active() === 0 ? idle + 1 : 0;
+  }
+}
+
+
 describe('#6794 the distinct links are resolved a few at a time', () => {
   it(`at most ${WIKILINK_FALLBACK_CONCURRENCY} at once, and more than one`, async () => {
     await corpusOf(Array.from({ length: N * 2 }, (_, k) => `[[dangling-${k}]]`));
@@ -118,32 +129,44 @@ describe('#6794 the distinct links are resolved a few at a time', () => {
   });
 
   it('a failing lookup surfaces, and no new lookups start after it', async () => {
-    await corpusOf(Array.from({ length: 40 }, (_, k) => `[[dangling-${k}]]`));
+    const TARGETS = 40;
+    await corpusOf(Array.from({ length: TARGETS }, (_, k) => `[[dangling-${k}]]`));
     let calls = 0;
+    // Every model call the scan makes through this client, in flight now. A lookup is a few such calls one after the other with only
+    // microtasks between them, so when none is in flight at a turn of the event loop, nothing of the scan is running.
+    let active = 0;
+    const tracked = async <T>(run: () => Promise<T>): Promise<T> => { active += 1; try { return await run(); } finally { active -= 1; } };
     const fails = new Proxy(db, {
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
-        if (prop !== 'node') return value;
+        if (typeof prop !== 'string' || prop.startsWith('$') || typeof value !== 'object' || value === null) return value;
         return new Proxy(value as object, {
           get(delegate, method) {
-            if (method !== 'findUnique') return Reflect.get(delegate, method);
-            return async (args: unknown) => {
-              calls += 1;
-              if (calls === 2) throw new Error('injected lookup failure');
-              await new Promise((resolve) => setTimeout(resolve, 5));
-              return (delegate as { findUnique: (a: unknown) => Promise<unknown> }).findUnique(args);
-            };
+            const original = Reflect.get(delegate, method) as unknown;
+            if (typeof original !== 'function') return original;
+            const call = (args: unknown[]) => (original as (...a: unknown[]) => Promise<unknown>).apply(delegate, args);
+            if (prop === 'node' && method === 'findUnique') {
+              return (...args: unknown[]) => tracked(async () => {
+                calls += 1;
+                if (calls === 2) throw new Error('injected lookup failure');
+                await new Promise((resolve) => setTimeout(resolve, 5));
+                return call(args);
+              });
+            }
+            return (...args: unknown[]) => tracked(() => call(args));
           },
         });
       },
     });
     await expect(specUnresolvedReferencesOf(as(fails), draft.id)).rejects.toThrow('injected lookup failure');
     // The workers that were in flight when the second lookup failed have finished (the scan waits for them), so this is every
-    // lookup that was ever started. Wait several multiples of a lookup's delay: a pool that keeps taking items after the failure
-    // (the old `Promise.all`) has started more by then; this one has not.
+    // lookup that was ever started. Then wait until the scan is idle: a pool that keeps taking items after the failure (the old
+    // `Promise.all`) always has a call in flight until the 40 are done, so `calls` has grown by then; this one has not.
     const atRejection = calls;
-    expect(atRejection).toBeLessThanOrEqual(WIKILINK_FALLBACK_CONCURRENCY);
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // Stopped early, whatever a lookup reads: a pool that goes on after the failure has started a call for nearly every target by now.
+    // (The scan waits for the workers in flight, so this is the pin for a pool that keeps going; the wait below for one that rejects early.)
+    expect(atRejection).toBeLessThan(TARGETS / 2);
+    await untilIdle(() => active);
     expect(calls).toBe(atRejection);
   });
 });
