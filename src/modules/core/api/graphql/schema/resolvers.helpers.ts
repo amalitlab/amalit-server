@@ -50,7 +50,6 @@ import {
   validateNodeDataExtractionSpecs,
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
-import { entryConditionOf, validateEntryCondition } from '../../../lib/edge-conditions/entryCondition.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
@@ -1076,29 +1075,9 @@ export function throwOnInvalidCondition(condition: unknown): void {
   });
 }
 
-/**
- * #4039 (cor:cht:020:02, plan D7/D9): refuse a conversation node whose `data.entryCondition` is invalid or reads a
- * variable that has no value at chat start. Judged from the loc and the data alone (any memory, depth-2
- * `conversations:<name>`), so every writer that calls it answers the same. The detail carries only the variable path or
- * operator the validator names: no edge id, no memory URN, no value. No `messageId`, like `INVALID_EDGE_CONDITION`.
- */
-export function throwOnInvalidEntryCondition(loc: string, data: unknown): void {
-  const condition = entryConditionOf(loc, data);
-  if (condition === undefined) return;
-  const result = validateEntryCondition(condition);
-  if (result.ok) return;
-  const { code, message, detail } = result.error;
-  throw new GraphQLError(message, {
-    extensions: {
-      code: 'INVALID_ENTRY_CONDITION',
-      reason: code,
-      detail: {
-        ...(detail.field !== undefined ? { field: detail.field } : {}),
-        ...(detail.operator !== undefined ? { operator: detail.operator } : {}),
-      },
-    },
-  });
-}
+// Lives in `core/lib/edge-conditions/throwOnInvalidEntryCondition.ts`, so the MCP error boundary can use it without this
+// file's graph (#8004).
+export { throwOnInvalidEntryCondition } from '../../../lib/edge-conditions/throwOnInvalidEntryCondition.js';
 
 /**
  * Validate any extraction-spec arrays carried inside a node-data payload.
