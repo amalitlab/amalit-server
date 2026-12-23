@@ -54,6 +54,7 @@ import { federatedRefResult, federationRefusalResult, refusalResult, urnRefusalR
 import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveMemoryByUrn, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -427,7 +428,7 @@ export function registerNodeReadTools(
         if (mem && memBranch) {
           // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
           const rows = await db.node.findMany({
-            where: { AND: [{ memoryId: mem.id, loc: { startsWith: locPrefix! }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
+            where: { AND: [{ memoryId: mem.id, loc: { startsWith: escapePrismaLikePattern(locPrefix!) }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
             orderBy: { loc: 'asc' },
             take: BATCH_READ_MAX_NODES + 1,
             include: readProjectionInclude,
@@ -454,7 +455,7 @@ export function registerNodeReadTools(
         const rows = await db.node.findMany({
           where: {
             memoryId: { in: inheritance.memoryIds },
-            loc: { startsWith: locPrefix! },
+            loc: { startsWith: escapePrismaLikePattern(locPrefix!) },
             deletedAt: null,
             ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
           },
@@ -988,7 +989,7 @@ export function registerNodeReadTools(
       const allNodes = await db.node.findMany({
         // #180 Bug 2: skip tombstoned children so `next` doesn't land on
         // a soft-deleted row and either error or expose stale content.
-        where: { memoryId: memory.id, loc: { startsWith: prefix }, deletedAt: null },
+        where: { memoryId: memory.id, loc: { startsWith: escapePrismaLikePattern(prefix) }, deletedAt: null },
         orderBy: { loc: 'asc' },
       });
       // Direct children only (no further colons after prefix)
@@ -1154,7 +1155,7 @@ export function registerNodeReadTools(
       // #1608 (cor:dmo:110:08) — the content tree: comments are feedback beside
       // it, found with amalit_find_nodes nodeKind COMMENTS (GraphQL contentScope).
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
-      if (prefix) where.loc = { startsWith: prefix + ':' };
+      if (prefix) where.loc = { startsWith: escapePrismaLikePattern(prefix + ':') };
       if (memoryId) where.memoryId = memoryId;
       // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
       else where.memoryId = { in: memoryIds };

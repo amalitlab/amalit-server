@@ -2830,7 +2830,7 @@ export const nodeMoveOps = {
             if (isSameSlot) {
               if (planOnly) {
                 const subtree = await tx.node.findMany({ where: { memoryId: source.memoryId, deletedAt: null,
-                  OR: [{ id: source.id }, { loc: { startsWith: `${source.loc}:` } }] } });
+                  OR: [{ id: source.id }, { loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } }] } });
                 relocated = subtree.map(n => ({ id: n.id, previousLoc: n.loc, loc: n.loc }));
               }
               // #6994 — a move to the node's own address takes no row lock, so a hard delete can commit under it
@@ -3494,7 +3494,7 @@ export const nodeMutations = {
           if (usePrefix) {
             // Match the node at `prefix` plus its descendants, on `:` path
             // boundaries (so 'auth' won't catch 'authoring').
-            where.OR = [{ loc: prefix }, { loc: { startsWith: `${prefix}:` } }];
+            where.OR = [{ loc: prefix }, { loc: { startsWith: escapePrismaLikePattern(`${prefix}:`) } }];
           }
           const rows = await ctx.db.node.findMany({ where });
           for (const r of rows) nodeById.set(r.id, r as NodeRow);

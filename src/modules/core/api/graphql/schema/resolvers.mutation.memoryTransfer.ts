@@ -24,6 +24,7 @@ import { countsForOwnerOf } from '../../../../auth/lib/ownerLimits/countsFor.js'
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { heldSpecRefusal } from '../../../lib/specPlacement.js';
 import { currentUrnPrefixes } from '../../../../../shared/lib/urnScheme.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type TransferClass = 'knowledge' | 'group' | 'personal' | 'private';
 type TransferDb = Prisma.TransactionClient;
@@ -257,7 +258,7 @@ async function transferPreview(
     `${urn}:`, `${urn.replace(':', '::')}::`,
     ...currentUrnPrefixes('node').flatMap((prefix) => [`${prefix}${urn}:`, `${prefix}${urn.replace(':', '::')}::`]),
   ]);
-  const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: prefix } })) };
+  const entryRef = { OR: entryPrefixes.map((prefix) => ({ entryNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } })) };
   // Only the source tenant's triggers are dependents the source owner can
   // manage. Counting foreign tenants' refs would leak their trigger inventory
   // and let one of them block a transfer indefinitely. Historical node URNs
@@ -287,7 +288,7 @@ async function transferPreview(
   add('Active runs', sourceOwner ? await tx.appRun.count({ where: {
     ...ownedBy(sourceOwner),
     status: { in: ['PENDING', 'RUNNING'] },
-    OR: [...entryRef.OR, ...entryPrefixes.map((prefix) => ({ curNodeUrn: { startsWith: prefix } }))],
+    OR: [...entryRef.OR, ...entryPrefixes.map((prefix) => ({ curNodeUrn: { startsWith: escapePrismaLikePattern(prefix) } }))],
   } }) : 0, 'REFUSE');
 
   if (memory.class === 'system' || memory.class === 'app') {
