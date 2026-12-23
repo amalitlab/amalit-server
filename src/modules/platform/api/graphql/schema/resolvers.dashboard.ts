@@ -30,6 +30,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { type Context, pageArgs, pageEnvelope } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockDashboardLayouts } from '../../../../../shared/lib/dashboardLayoutLock.js';
 import { isPlainObject } from '../../../../core/lib/objectStore.js';
 import { platformNeeds, type UsageActivityBucketSize } from '../../../needs.js';
 import { MAX_MEMORY_SCOPE_REFS } from '../../../../core/lib/memoryScopeRefs.js';
@@ -450,8 +451,9 @@ export const dashboardMutations = {
       // saves of a previously-empty layout each delete zero rows (no conflicting
       // row lock) and both sets of creates commit → a union with duplicate
       // positions instead of last-writer-wins (PR #773 review). The transaction-
-      // scoped advisory lock makes the second save wait for the first to commit.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('dashboard_widgets'), hashtext(${userId}))`;
+      // scoped advisory lock makes the second save wait for the first to commit. An account merge takes the same
+      // lock before it moves tiles (#6799).
+      await lockDashboardLayouts(tx, [userId]);
       // Only the caller's own rows are match candidates — an id belonging to
       // another user is indistinguishable from unknown (no capture, no oracle).
       const existing = await tx.dashboardWidget.findMany({

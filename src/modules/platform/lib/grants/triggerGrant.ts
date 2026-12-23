@@ -18,13 +18,13 @@
  * own write follows in the same transaction, so a refused or failed act spends nothing and records nothing.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
 import { coverableAction, findCoveringGrants, spendGrant } from './cover.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The two actions this door consumes (cor:acl:140:02, seeded by #3707). */
 export type TriggerGrantAction = 'schedule.create' | 'webhook.create';
@@ -68,7 +68,7 @@ export interface WorkerBoundActor { workerId: string | null; sessionId: string |
  * ambiguous MCP actor, a refused session binding, or a session row that names a worker. Null for every other caller (a person
  * acting as themselves, and the callers the doors already handle as on main).
  */
-export async function workerBoundActor(ctx: Pick<Context, 'db' | 'sessionId' | 'sessionBindingRefused'>): Promise<WorkerBoundActor | null> {
+export async function workerBoundActor(ctx: Pick<ContextBase, 'db' | 'sessionId' | 'sessionBindingRefused'>): Promise<WorkerBoundActor | null> {
   const bound = boundWorkerId();
   const session = ctx.sessionId
     ? await ctx.db.session.findFirst({ where: { id: ctx.sessionId }, select: { workerId: true, launchOperationId: true } })
@@ -136,7 +136,7 @@ export async function spendTriggerGrant(
  */
 export async function admitWorkerTrigger(
   tx: Prisma.TransactionClient,
-  ctx: Pick<Context, 'db' | 'sessionId' | 'sessionBindingRefused'>,
+  ctx: Pick<ContextBase, 'db' | 'sessionId' | 'sessionBindingRefused'>,
   args: { appId: string; action: TriggerGrantAction; entryNodeId: string | null },
 ): Promise<void> {
   if (!workerTriggerGrantEnforced()) return;
@@ -152,7 +152,7 @@ export async function admitWorkerTrigger(
  * True for every caller the door does not judge (switch off, not worker-bound).
  */
 export async function workerTriggerWouldBeAdmitted(
-  ctx: Pick<Context, 'db' | 'sessionId' | 'sessionBindingRefused'>,
+  ctx: Pick<ContextBase, 'db' | 'sessionId' | 'sessionBindingRefused'>,
   args: { appId: string; action: TriggerGrantAction; entryNodeId: string | null },
 ): Promise<boolean> {
   if (!workerTriggerGrantEnforced()) return true;

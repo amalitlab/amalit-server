@@ -18,7 +18,7 @@ import { createHash } from 'node:crypto';
 import { GraphQLError } from 'graphql';
 import Ajv from 'ajv';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { locateTeamAgent } from '../../api/graphql/schema/resolvers.worker.js';
 import { findEffectiveNodeIdByLoc } from '../effectiveSystemMemory.js';
 
@@ -99,7 +99,7 @@ export function normalizeTaskProperties(value: unknown): Prisma.InputJsonObject 
  */
 export async function checkAgainstTeamSchema(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   appId: string,
   value: Prisma.InputJsonObject,
 ): Promise<void> {
@@ -229,7 +229,7 @@ function compileSchema(schema: object): ReturnType<Ajv['compile']> {
  */
 export async function readTeamSchemaNode(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   appId: string,
   loc: string,
   onAmbiguous: () => Error,
@@ -263,7 +263,7 @@ export async function readTeamSchemaNode(
 }
 
 /** The Team Agent's system memory, or null when the App has none; TEAM_AGENT_AMBIGUOUS propagates to the caller. */
-async function teamSystemMemoryId(txCtx: Context, appId: string): Promise<string | null> {
+async function teamSystemMemoryId(txCtx: ContextBase, appId: string): Promise<string | null> {
   try {
     return (await locateTeamAgent(txCtx, appId, undefined)).systemMemoryId;
   } catch (e) {

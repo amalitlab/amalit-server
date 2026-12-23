@@ -94,6 +94,8 @@ describe('#7100 slow and failed requests are exported at any ratio', () => {
     expect(kept).toHaveLength(200);
     // A root with children is one the ratio kept on its own (about 2 %); every other is the root alone.
     const withChildren = kept.filter((r) => childrenOf(exporter, r).length > 0);
+    // Probabilistic (#8039, F9): trace ids are random, so how many of 200 roots the 2 % ratio keeps is Binomial(200, 0.02),
+    // mean 4. 30 or more has a probability of about 1.6e-17; the bound only guards against the ratio keeping every root.
     expect(withChildren.length).toBeLessThan(30);
     for (const root of kept.filter((r) => !withChildren.includes(r))) expectRootOnly(exporter, root);
     for (const root of withChildren) expect(childrenOf(exporter, root)).toHaveLength(2);
@@ -110,13 +112,19 @@ describe('#7100 slow and failed requests are exported at any ratio', () => {
     }
   });
 
-  it('a fast ok request is started from the root context, with no mark, and records nothing when unsampled', () => {
-    telemetryAt(0);
-    const setValue = vi.spyOn(ROOT_CONTEXT, 'setValue');
+  it('a fast ok request reaches the sampler with no mark and records nothing when unsampled; a failed one carries the mark', () => {
+    // #8039 (F9): watch what the sampler is asked, not how the sink builds the context.
+    const exporter = telemetryAt(0);
+    const shouldSample = vi.spyOn(AmalitRootSampler.prototype, 'shouldSample');
     emitRequestSpans([request('query fast', 'ok', 5)]);
-    expect(setValue).not.toHaveBeenCalled();
+    expect(shouldSample).toHaveBeenCalledOnce();
+    expect(shouldSample.mock.calls[0][0].getValue(ALWAYS_EXPORT_KEY)).toBeUndefined();
+    expect(shouldSample.mock.results[0].value).toMatchObject({ decision: SamplingDecision.NOT_RECORD });
+    expect(exporter.getFinishedSpans()).toEqual([]);
     emitRequestSpans([request('query failed', 'NOT_FOUND', 5)]);
-    expect(setValue).toHaveBeenCalledWith(ALWAYS_EXPORT_KEY, { forced: true });
+    expect(shouldSample).toHaveBeenCalledTimes(2);
+    expect(shouldSample.mock.calls[1][0].getValue(ALWAYS_EXPORT_KEY)).toEqual({ forced: true });
+    expect(roots(exporter).map((s) => s.name)).toEqual(['query failed']);
   });
 
   it('the threshold is the request line\'s: over AMALIT_SLOW_REQUEST_MS, not at it; any outcome but ok is failed', () => {

@@ -442,16 +442,43 @@ function doorCtx(userId: string): { ctx: Context; backends: DoorBackends } {
   return { ctx: as(userId, { db: reporting as typeof db }), backends };
 }
 
+/** A backend of this test database waiting on a lock: what it runs, its lock wait, and who blocks it. */
+type LockWaiter = { pid: number; query: string; waitEvent: string | null; blockers: number[] };
+
 /**
- * Wait (bounded) until one of the door's OWN backends (`door.pids`) is blocked BY `holderPid` while running the lock
- * statement the test expects (`statement`), and return its pid; null on timeout. Matching the pid, not only the
- * statement, means a stranger waiting on the same row with the same statement never satisfies it (the control below).
+ * Every backend of this database that waits, directly or through other waiters, on `holderPid` (#8085). Postgres queues
+ * a second waiter on a held row behind the FIRST waiter, not behind the holder: the first takes the tuple lock and waits
+ * on the holder's transaction, every later one waits on that tuple lock (`wait_event = tuple`), and
+ * `pg_blocking_pids` then names the first waiter. So "behind the holder" is the waits-for closure, never one hop.
+ */
+async function waitersBehind(holderPid: number): Promise<Map<number, LockWaiter>> {
+  const rows = await db.$queryRaw<Array<{ pid: number; query: string; wait_event: string | null; blockers: number[] }>>`
+    SELECT pid, query, wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
+    WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+  const behind = new Map<number, LockWaiter>();
+  const reached = new Set([holderPid]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of rows) {
+      if (reached.has(r.pid) || !r.blockers.some((b) => reached.has(b))) continue;
+      reached.add(r.pid);
+      behind.set(r.pid, { pid: r.pid, query: r.query, waitEvent: r.wait_event, blockers: r.blockers });
+      grew = true;
+    }
+  }
+  return behind;
+}
+
+/**
+ * Wait (bounded) until one of the door's OWN backends (`door.pids`) waits behind `holderPid` (directly or queued behind
+ * another waiter, {@link waitersBehind}) while running the lock statement the test expects (`statement`), and return
+ * its pid; null on timeout. Matching the pid, not only the statement, means a stranger waiting on the same row with the
+ * same statement never satisfies it (the control below).
  */
 async function waitBlockedBy(holderPid: number, isSettled: () => boolean, statement: RegExp, door: DoorBackends, timeoutMs = 20_000): Promise<number | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !isSettled()) {
-    const rows = await db.$queryRaw<Array<{ pid: number; query: string }>>`SELECT pid, query FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-    const waiting = rows.find((r) => door.pids.has(r.pid) && statement.test(r.query.trim()));
+    const waiting = [...(await waitersBehind(holderPid)).values()].find((r) => door.pids.has(r.pid) && statement.test(r.query.trim()));
     if (waiting) return waiting.pid;
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -571,18 +598,56 @@ describe('#4569: two deciders answering the same revision, each on its own conne
     }, { timeout: 30_000 });
     stranger.catch(() => {}); // handled from the start; observeThenDrain settles it and reports a rejection
     const idle = doorCtx(holger.id); // a door that never runs: no backend of its own
-    let strangerSeen = false;
+    // #8085: the stranger counts once it waits behind the holder through any queue (waitersBehind), and a miss says why.
+    const seen: { stranger: LockWaiter | null } = { stranger: null };
+    let lastLook = 'the stranger never ran its first statement';
     const found = await observeThenDrain(async () => {
       const deadline = Date.now() + 10_000;
-      while (Date.now() < deadline && !strangerSeen) {
-        const rows = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-        strangerSeen = strangerPid !== 0 && rows.some((r) => r.pid === strangerPid);
-        if (!strangerSeen) await new Promise((r) => setTimeout(r, 50));
+      while (Date.now() < deadline && !seen.stranger) {
+        if (strangerPid !== 0) {
+          seen.stranger = (await waitersBehind(holderPid)).get(strangerPid) ?? null;
+          if (!seen.stranger) {
+            const [row] = await db.$queryRaw<Array<Record<string, unknown>>>`SELECT state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers, query FROM pg_stat_activity WHERE pid = ${strangerPid}::int`;
+            lastLook = `stranger ${strangerPid}, holder ${holderPid}: ${JSON.stringify(row ?? 'no backend')}`;
+          }
+        }
+        if (!seen.stranger) await new Promise((r) => setTimeout(r, 50));
       }
       return waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, idle.backends, 1_000);
     }, holder.finish, () => [stranger]);
-    expect(strangerSeen).toBe(true);
+    expect(seen.stranger, lastLook).not.toBeNull();
+    expect(seen.stranger!.query.trim()).toMatch(QUESTION_FOR_UPDATE);
     expect(found).toBeNull();
+  }, 30_000);
+
+  it('#8085: a waiter queued behind an earlier waiter on the held row still waits behind the holder', async () => {
+    const q = await ask((await createLog()).row.id);
+    const holder = holdTx(async (tx) => { await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`; });
+    const holderPid = await holder.ready;
+    const pidOf = async (tx: { $queryRaw: typeof db.$queryRaw }) => (await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`)[0]!.pid;
+    const pids = { first: 0, stranger: 0 };
+    // The first waiter (a key-share lock, as a foreign-key check takes) queues on the holder's transaction and takes the
+    // row's tuple lock; the stranger, with the door's statement, then waits on that tuple lock.
+    const first = db.$transaction(async (tx) => { pids.first = await pidOf(tx); await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR KEY SHARE`; }, { timeout: 30_000 });
+    first.catch(() => {});
+    let stranger: Promise<unknown> = Promise.resolve();
+    // Four connections at most (holder, first, stranger, the poller), inside the pool of five.
+    const looks = await observeThenDrain(async () => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && !(await waitersBehind(holderPid)).get(pids.first)?.blockers.includes(holderPid)) await new Promise((r) => setTimeout(r, 50));
+      stranger = db.$transaction(async (tx) => { pids.stranger = await pidOf(tx); await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${q.row.id} FOR UPDATE`; }, { timeout: 30_000 });
+      stranger.catch(() => {});
+      // waitBlockedBy finds a backend queued this way: here the stranger's, named as if it were a door's.
+      const asDoor = await waitBlockedBy(holderPid, () => false, QUESTION_FOR_UPDATE, { pids: { has: (pid: number) => pid !== 0 && pid === pids.stranger } as Set<number> }, 10_000);
+      const behind = await waitersBehind(holderPid);
+      const direct = await db.$queryRaw<Array<{ pid: number }>>`SELECT pid FROM pg_stat_activity WHERE ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
+      return { asDoor, stranger: behind.get(pids.stranger) ?? null, direct: direct.map((r) => r.pid) };
+    }, holder.finish, () => [first, stranger]);
+    // The one-hop check the control used before #8085 sees only the first waiter; the stranger waits on its tuple lock.
+    expect(looks.direct).toContain(pids.first);
+    expect(looks.direct).not.toContain(pids.stranger);
+    expect(looks.stranger).toMatchObject({ waitEvent: 'tuple', blockers: [pids.first] });
+    expect(looks.asDoor).toBe(pids.stranger);
   }, 30_000);
 });
 

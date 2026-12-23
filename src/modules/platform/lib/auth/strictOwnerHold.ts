@@ -8,21 +8,22 @@
  *
  * Loaded on the call by `./memoryAccessRules.ts`, so registering the rules loads none of this.
  */
-import type { AgentSubscription, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { AgentSubscription } from '../../../../generated/prisma/index.js';
 import type { StrictOwnerHoldBatch, StrictOwnerHoldRow } from '../../../core/needs.js';
 import { isActiveAgentSubscription } from '../agentSubscription.js';
 import { isAgentInstalled } from '../appAgent.js';
 import { listAppInstallations } from '../appInstallations.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 type SubscriptionReadRow = Pick<AgentSubscription, 'activatedAt' | 'expiresAt' | 'revokedAt'>;
 
 /** A legacy row (no `app_id`): is its Agent installed in the App the call is evaluated as? */
-export async function legacyRowHeld(db: PrismaClient, callAppId: string, userMemoryOfAgentId: string): Promise<boolean> {
+export async function legacyRowHeld(db: DbClient, callAppId: string, userMemoryOfAgentId: string): Promise<boolean> {
   return isAgentInstalled(db, callAppId, userMemoryOfAgentId);
 }
 
 /** Does the owner still hold an active AgentSubscription to the memory's Agent? */
-export async function ownerHolds(db: PrismaClient, userId: string, userMemoryOfAgentId: string): Promise<boolean> {
+export async function ownerHolds(db: DbClient, userId: string, userMemoryOfAgentId: string): Promise<boolean> {
   const sub = await db.agentSubscription.findUnique({
     where: {
       userId_agentId: {
@@ -39,7 +40,7 @@ export async function ownerHolds(db: PrismaClient, userId: string, userMemoryOfA
  * (the preload `filterReadableMemoryIds` made). Its answers are synchronous, as the preloaded sets were.
  */
 export async function strictOwnerHoldBatch(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   userId: string,
   memories: readonly StrictOwnerHoldRow[],

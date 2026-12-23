@@ -1,10 +1,11 @@
 /** Non-secret execution identities included in automation consent (#1719). */
-import type { PrismaClient, AiServiceConfig, McpServer, HomeAssistantInstance } from '../../../../generated/prisma/index.js';
+import type { AiServiceConfig, McpServer, HomeAssistantInstance } from '../../../../generated/prisma/index.js';
 import { NoAiConfigAvailableError } from '../aiConfig.js';
 import { requestedAiConfigName, resolveRunAiConfig } from '../runner/runAiConfig.js';
 import { type OwnerRef, orgIdOf } from '../../../auth/lib/owner.js';
 import { parseMcpRunToolName } from '../mcpServers.js';
 import { parseHaRunToolName } from '../homeAssistant.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export interface ExecutionSelection { agentId?: string | null; aiConfigName?: string | null }
 export const aiIdentity = (row: AiServiceConfig) => ({ id: row.id, provider: row.provider, endpoint: row.endpoint, model: row.model, apiStyle: row.apiStyle });
@@ -22,7 +23,7 @@ export function configSelection(row: ExecutionSelection & { eventData?: unknown 
 /** Credential columns and updatedAt are deliberately excluded: a credential
  * rotation changes neither destination nor admitted operations. */
 /** #5077: `tenant` is the run's owner; a person's run has no MCP or Home Assistant registry, so every slug records as not registered. */
-export async function executionIdentities(db: PrismaClient, appId: string, tenant: OwnerRef,
+export async function executionIdentities(db: DbClient, appId: string, tenant: OwnerRef,
   tools: string[], selection: ExecutionSelection): Promise<ExecutionIdentities> {
   let ai: ExecutionIdentities['ai'] = null;
   // #5077: the one run wrapper, so a preview never shows the identity of a configuration the run would be refused.

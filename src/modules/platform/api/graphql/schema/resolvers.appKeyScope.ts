@@ -14,7 +14,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, loadApp, requireWritable, resolveTaskActor, taskError } from './appAccessGate.js';
 import { inTaskWriteTx } from './taskWriteTx.js';
 import { managesApp, platformAdminManagesPersonalApp } from '../../../lib/auth/appManagement.js';
@@ -69,7 +69,7 @@ async function revokeScopeAsPlatformAdmin(
   instruction?: ActInstruction | null,
 ) {
   const refuse = () => keyNotFound(key.id);
-  const admit = async (txCtx: Context) => {
+  const admit = async (txCtx: ContextBase) => {
     const fresh = await loadApp(txCtx, app.id);
     if (!fresh || fresh.deletedAt) throw refuse();
     // The live role is judged first: a token that still carries the platform role learns nothing else.

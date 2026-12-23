@@ -28,7 +28,7 @@ import { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, H
 /** #6888: the three bounds are `proj`'s words (the schedule is its table); handed out here under the same names. */
 export { HOST_REPORT_TIMEOUT_DEFAULT_MINUTES, HOST_REPORT_TIMEOUT_MAX_MINUTES, HOST_REPORT_TIMEOUT_MIN_MINUTES };
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 type OpRow = Prisma.HostOperationGetPayload<Record<string, never>>;
 
 /** The App's report timeout in minutes: its stall schedule's, or the default. */
