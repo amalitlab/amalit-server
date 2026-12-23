@@ -96,6 +96,10 @@ services:
       # #4058: registration rides signing (signingSurfacePolicy); with it on, an email link still signs the person in
       # (#4339: sign-in never depends on a passkey), which the seed pins. Export E2E_PASSKEY_REGISTRATION_ENABLED=true on `stack.sh up`.
       PASSKEY_REGISTRATION_ENABLED: ${E2E_PASSKEY_REGISTRATION_ENABLED:-}
+      # #8094 (item 8 of #7702): the worker session credential switch (#1880), off unless `stack.sh up` ran with
+      # E2E_WORKER_SESSION_CREDENTIAL_ENABLED=true (only that exact value turns it on; empty is off). The stack is fresh-only, so the
+      # first start with it on records the switch-on before any worker binds.
+      WORKER_SESSION_CREDENTIAL_ENABLED: ${E2E_WORKER_SESSION_CREDENTIAL_ENABLED:-}
       # #4624: off unless `stack.sh up` ran with E2E_RUN_WORKER=true (stack.sh maps it; anything else leaves this `true`).
       DISABLE_RUN_WORKER: ${E2E_DISABLE_RUN_WORKER:-true}
       DISABLE_SCHEDULER: 'true'

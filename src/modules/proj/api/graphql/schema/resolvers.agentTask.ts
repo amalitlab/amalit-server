@@ -27,8 +27,8 @@ export {
   type TaskApp, type TaskActor, type ManagerInstruction,
 };
 // #7497: the task write transaction lives in platform; the names proj's own callers import from here keep their path.
-import { inTaskWriteTx, type RunCreator, type KeyCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
-export { inTaskWriteTx, type RunCreator, type KeyCreator };
+import { inTaskWriteTx, type RunCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
+export { inTaskWriteTx, type RunCreator };
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
@@ -333,7 +333,7 @@ export async function inRunTeamReadTx<T>(
   /**
    * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
    * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
-   * `hadron_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
+   * `amalit_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
    * interactive timeout does not cancel an in-flight lock statement. Unset changes nothing.
    */
   beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,

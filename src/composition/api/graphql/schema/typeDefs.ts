@@ -5460,7 +5460,7 @@ const restTypeDefs = `#graphql
     data: JSON
     "Per-hop trail (#538): one element per completed hop — [{node, edgeOut, startedAt, finishedAt, tokensSpent}]. edgeOut is the routing edge taken FROM the hop (null on the last). A hop that failed mid-execution has no element; curNodeUrn + failure identify it."
     hops: JSON
-    "Fan-out state (plan-spawn, #548): set on runs that called hadron_spawn — {processItem, itemKey, callback?, itemCallback?, total, callbackFiredAt?, callbackError?}. callbackError records a callback mint that was denied (quota/policy) — the digest that never came."
+    "Fan-out state (plan-spawn, #548): set on runs that called amalit_spawn — {processItem, itemKey, callback?, itemCallback?, total, callbackFiredAt?, callbackError?}. callbackError records a callback mint that was denied (quota/policy) — the digest that never came."
     spawn: JSON
     policy: JSON
     "Remaining LLM-token budget — live-decremented; zero halts the run."
@@ -5477,7 +5477,7 @@ const restTypeDefs = `#graphql
     for a hop that did not complete.
 
     A tool-loop call that is REJECTED (a provider or transport error, a tool
-    denied by policy, a handler that threw, hadron_fail) counts the steps the
+    denied by policy, a handler that threw, amalit_fail) counts the steps the
     SDK had already completed, once: the provider billed them. Usage the SDK
     did not report is not counted: the step that failed, and any completed step
     without token counts. Such a run can still under-report. A rejection before
@@ -5983,7 +5983,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518: when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518: who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
+    "#6518: who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It keeps naming the account that blanked even if that account was merged into another, and reads null only once the account is erased."
     detailBlankedByUserId: ID
   }
 
@@ -10376,7 +10376,7 @@ const restTypeDefs = `#graphql
     """
     renumberSpec(memoryRef: ID!, fromLoc: String!, toLoc: String!, dryRun: Boolean): SpecRenumberResult!
 
-    "Governed bulk replacement inside one spec corpus, with exact preview binding."
+    "Governed bulk replacement inside one spec corpus, with exact preview binding. A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT (re-run the same call)."
     searchReplaceInSpecNodes(input: SpecSearchReplaceInput!): SearchReplaceResult!
     """
     #1591 — approve the node's CURRENT revision: record who, when, and the
@@ -10419,7 +10419,7 @@ const restTypeDefs = `#graphql
     """
     revokeGrant(ref: ID!, instruction: ActInstructionInput): Grant!
     """
-    #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — withdraw a grant the caller asked for, while it is still pending. The recorded requester: a person, the worker session that asked, or (#4767) a worker session bound to the agent when a RUN of that agent asked (hrn:node:hadronmemory.com:specs:cor:acl:140:03 item 5; the run tool hadron_withdraw_grant is the run's own door onto it). A session's withdrawal is the grant's one end (revoked_at, with the driving person as revoker) and one WITHDRAW event; no new state is named. A withdrawal that loses the race to the signature is refused. Refusals: GRANT_NOT_FOUND (unknown and unreadable alike), GRANT_NOT_REQUESTER, GRANT_NOT_PENDING (activated). A grant already ended is returned as it is.
+    #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — withdraw a grant the caller asked for, while it is still pending. The recorded requester: a person, the worker session that asked, or (#4767) a worker session bound to the agent when a RUN of that agent asked (hrn:node:hadronmemory.com:specs:cor:acl:140:03 item 5; the run tool amalit_withdraw_grant is the run's own door onto it). A session's withdrawal is the grant's one end (revoked_at, with the driving person as revoker) and one WITHDRAW event; no new state is named. A withdrawal that loses the race to the signature is refused. Refusals: GRANT_NOT_FOUND (unknown and unreadable alike), GRANT_NOT_REQUESTER, GRANT_NOT_PENDING (activated). A grant already ended is returned as it is.
     """
     withdrawGrant(ref: ID!): Grant!
     """
@@ -13018,8 +13018,9 @@ const restTypeDefs = `#graphql
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
     refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
     PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session never reaches this answer here: this door
-    refuses it FORBIDDEN first, whether or not passkey confirmation is on. More than five open requests of one person
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an
+    impersonated session is, before this door runs (this door's own FORBIDDEN for it is not reached today), whether or not passkey
+    confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -15095,7 +15096,7 @@ const restTypeDefs = `#graphql
   workdir is the name the host knows the worker's working directory by (an Orca worktree name, or a plain directory
   name for a worker without Git); like every argument a host acts on it is a name token, never a path, a command or a
   credential (hrn:node:hadronmemory.com:specs:cor:agt:070:03). #4230: family, model, effort and accountProfile are its
-  typed launcher profile, never a command (decision G1); while the App's hostSetupSource is SERVER a worker.start
+  typed launcher profile, never a command; while the App's hostSetupSource is SERVER a worker.start
   carries the set ones, and the host builds the command from a fixed template for the family.
   """
   type HostWorkerAssignment {

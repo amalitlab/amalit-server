@@ -628,8 +628,9 @@ export async function removedValues(
         line: `${r.t}.${r.col} holds a removed organization's value: ${n}${accepted ? `, ${accepted} accepted` : ''}`,
         failing: true,
       });
-    // An allowance larger than the hits is shown, so the operator sees that room is left (#8000 item 5).
-    else if (n)
+    // An allowance larger than the hits is shown, so the operator sees that room is left (#8000 item 5); one with no
+    // hit at all too, as `0 of M allowed`, so an allowance nobody uses is seen (#8132 item 1). Neither fails.
+    else if (n || accepted)
       out.push({
         line: `${r.t}.${r.col} accepted: ${n}${accepted > n ? ` of ${accepted} allowed` : ''}`,
         failing: false,

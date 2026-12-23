@@ -1,5 +1,5 @@
 /**
- * #5542 item 4 (blind F3 remainder of #5506 / PR #5518): `hadron_store_file` is the one door pinned only through its helpers
+ * #5542 item 4 (blind F3 remainder of #5506 / PR #5518): `amalit_store_file` is the one door pinned only through its helpers
  * (`checkAssetBytesHeadroom`, `lockMemoryOwner`) and the static inventory in `assetBytesDoors5506.test.ts`. This runs the TOOL: a store
  * into a user's per-Agent memory (stored owner: the organization, counts for the user, #5506) is judged against the USER's `assetBytes`
  * limit, in the user's form, and the organization's limit never refuses it. An organization knowledge memory is the control: there the
@@ -81,7 +81,7 @@ beforeEach(async () => {
 });
 afterEach(() => { reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: '' }); });
 
-describe('#5542 hadron_store_file judges the counts-for owner of the memory it stores into', () => {
+describe('#5542 amalit_store_file judges the counts-for owner of the memory it stores into', () => {
   it('a user at their assetBytes limit is refused a store into their per-Agent memory, in the user\'s form, and nothing is written', async () => {
     await seedFile(pmId, 100 * KB);
     await cap({ userId });

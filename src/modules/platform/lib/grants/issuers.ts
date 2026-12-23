@@ -16,7 +16,7 @@ import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.
 import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireScheduleAdmin } from '../../api/graphql/schema/resolvers.appRun.js';
 import { PLATFORM_ACTIONS, type IssuerRuleKey } from './actions.js';
-import { managesApp } from '../auth/appManagement.js';
+import { managesApp, managesOnlyByPlatformRole } from '../auth/appManagement.js';
 import { resolveAppRef } from '../entityRef/appRef.js';
 import { requireSecretReadClientIssuer } from '../secrets/readClientIssuer.js';
 import { MANAGED_MEMORY_SELECT, managesGrantMemory } from './memoryManager.js';
@@ -42,6 +42,17 @@ async function requireAppManager(ctx: ContextBase, appRef: string, values?: unkn
   for (const { memory } of nodes) {
     if (memory.class === 'system' && !memory.isInstallMemory && !(await managesGrantMemory(ctx, memory))) throw authorizationDenied();
   }
+}
+
+/**
+ * hadron-internal#162 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): {@link requireAppManager}, and the signer manages the App
+ * in their own right, not by a platform role alone.
+ */
+async function requireAppManagerInOwnRight(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
+  await requireAppManager(ctx, appRef, values);
+  const { id } = await resolveAppRef(ctx.db, appRef);
+  const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
+  if (!app || (await managesOnlyByPlatformRole(ctx, app))) throw authorizationDenied();
 }
 
 /** #3998: a gate that depends on what the grant names (one secret) also receives the grant's stored values. */
@@ -112,6 +123,7 @@ export const ISSUER_RULES: Readonly<Record<IssuerRuleKey, IssuerGate>> = {
   APP_SCHEDULE_ADMIN: requireScheduleAdmin,
   APP_WEBHOOK_ADMIN: requireScheduleAdmin,
   APP_MANAGER: requireAppManager,
+  APP_MANAGER_OWN_RIGHT: requireAppManagerInOwnRight,
   SECRET_READ_CLIENT: requireSecretReadIssuer,
   MEMORY_READ_APPROVER: requireMemoryReadApprover,
   MEMORY_WRITE_APPROVER: requireMemoryWriteApprover,

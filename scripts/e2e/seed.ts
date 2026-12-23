@@ -192,7 +192,7 @@ async function check() {
     if (e2eFlowFixturesEnabled()) {
       for (const entry of [E2E_SCRIPT_WRITE_ENTRY, E2E_SCRIPT_REFUSED_ENTRY]) {
         const flow = await db.node.findFirstOrThrow({ where: { memoryId: id(`${org}:flows`), loc: entry } });
-        assert.equal((flow.data as { script: { call: { tool: string } } }).script.call.tool, 'hadron_create_node');
+        assert.equal((flow.data as { script: { call: { tool: string } } }).script.call.tool, 'amalit_create_node');
         assert(e2eFlowNodeUrn(org, entry).endsWith(`:${entry}`));
       }
       assert.deepEqual(grants.map(g => g.prefix).sort(), [E2E_SCRIPT_GRANT_PREFIX]);

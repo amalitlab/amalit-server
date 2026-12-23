@@ -1,5 +1,5 @@
 /**
- * hadron_task_create — a headless run creates a root agent task in its OWN App
+ * amalit_task_create — a headless run creates a root agent task in its OWN App
  * (#1756, cor:agt:050:06; Holger, team chat #7799). The run is recorded as the
  * creator. Roots only. The run's App is the only App it can reach: it is the
  * App of the run the kernel hands in (never an argument), and the stored run row
@@ -17,7 +17,7 @@ const PARTY = {
 };
 
 export const amalitTaskCreate: RunToolDef = {
-  name: 'hadron_task_create',
+  name: 'amalit_task_create',
   description:
     'Create a root task in this run\'s own App, attributed to this run. Name the owner (a worker of the App or a ' +
     'person who participates in it); if the run acts for a person and you name none, that person owns it. ' +

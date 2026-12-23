@@ -162,7 +162,7 @@ describe('#2047 run', () => {
     // hop 0: a model hop that sees the attention block; hop 1: a script hop, which reads no memory and derives nothing.
     (d.loadNodeSpec as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce({ extractionSpec: null, hasOutput: false })
-      .mockResolvedValueOnce({ extractionSpec: null, hasOutput: false, script: { tool: 'hadron_log', args: {} } });
+      .mockResolvedValueOnce({ extractionSpec: null, hasOutput: false, script: { tool: 'amalit_log', args: {} } });
     (d.selectNext as ReturnType<typeof vi.fn>)
       .mockResolvedValueOnce({ edgeId: 'e1', edgeName: 'next', targetUrn: 'hrn:node:run-org:runmem:tasks:script' })
       .mockResolvedValueOnce(null);

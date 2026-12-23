@@ -78,12 +78,12 @@ export const TEAM_READ_TX_MAX_WAIT_MS = 2_000;
  * only the statement cap is set (the CASE's feature-detect). Postgres arms `transaction_timeout` from the moment it is
  * set (probed on PG 17.12, #5351), so the backstop counts from the moment this runs, not from the transaction's start.
  *
- * The budgeted run reads (`withRosterAppRead`'s run arm and `hadron_team_snapshot`) apply it as the transaction's FIRST
+ * The budgeted run reads (`withRosterAppRead`'s run arm and `amalit_team_snapshot`) apply it as the transaction's FIRST
  * statement (`beforeAnchors`, #6014), so it also bounds the wait on the App's authority anchors and the
  * `runMayReadTeam` gate, not only what follows them.
  *
  * Callers: the roster, composition and utilization read (`withRosterAppRead`, #4476) and the run team-snapshot read
- * (`hadron_team_snapshot`, #5351). A cancel surfaces in the shapes {@link isPrismaBusyExhaustion} classifies.
+ * (`amalit_team_snapshot`, #5351). A cancel surfaces in the shapes {@link isPrismaBusyExhaustion} classifies.
  */
 export async function applyTeamReadStatementBudget(tx: Pick<Prisma.TransactionClient, '$queryRaw'>): Promise<void> {
   await tx.$queryRaw`SELECT set_config('statement_timeout', ${String(TEAM_READ_TX_TIMEOUT_MS)}, true) AS statement_timeout,

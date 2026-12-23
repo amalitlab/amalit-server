@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error — plain .mjs module without declarations
-import { testTrain, runBuiltSuite, execSuiteCommand } from './merge-train-test.mjs';
+import { BISECT_CULPRIT_NOTE, testTrain, runBuiltSuite, execSuiteCommand } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
 /** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
@@ -40,7 +40,7 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.suite).toBe('FAIL');
     expect(result.failures).toEqual([A, B]);
-    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('does not invent a culprit for an interaction-only failure', async () => {
     const runSuite = suiteBy((n) => (n.includes(1) && n.includes(3) ? [A] : []));
@@ -57,12 +57,12 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     const runSuite = suiteBy((n) => [B, ...(n.includes(1) ? [A] : [])]);
     const result = await testTrain(batch, { runSuite, rebuild });
     // B is on the base and A is not, so PR 1 owns A alone.
-    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 1, head: '1'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('finds a regression in the second half when the base fails B and both halves reproduce B', async () => {
     const runSuite = suiteBy((n) => [B, ...(n.includes(3) ? [A] : [])]);
     const result = await testTrain(batch, { runSuite, rebuild });
-    expect(result.culprit).toEqual({ number: 3, head: '3'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 3, head: '3'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('keeps a stable failure that sits beside a flaky one on the base', async () => {
     // B flakes on the base only; PR 2 consistently fails A and B.
@@ -78,7 +78,7 @@ describe('#5976 item 1: multiple culprits and reproduced failures', () => {
     };
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(baseRuns).toBe(2);
-    expect(result.culprit).toEqual({ number: 2, head: '2'.repeat(40), failures: [A] });
+    expect(result.culprit).toEqual({ number: 2, head: '2'.repeat(40), failures: [A], note: BISECT_CULPRIT_NOTE });
   });
   it('names the flake reason when everything the batch failed flakes on the base', async () => {
     const runSuite = async (b: { merged: Pr[] }, files: string[] | null) => {

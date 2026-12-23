@@ -1,5 +1,5 @@
 /**
- * #4767 (Grants R6; cor:acl:140:03 item 5 through ruling 0255 item 21, cor:acl:140:05): the run tool `hadron_withdraw_grant`.
+ * #4767 (Grants R6; cor:acl:140:03 item 5 through ruling 0255 item 21, cor:acl:140:05): the run tool `amalit_withdraw_grant`.
  * A headless run of agent A withdraws a PENDING grant its OWN AGENT asked for through a run (`requested_by_run_id`): the
  * requester is judged on the row's holder and its run column, never on the calling run's identity, so a later run of the same
  * agent qualifies exactly as much as the one that asked. The row records no person (`revoked_by` stays NULL,
@@ -59,7 +59,7 @@ async function answered(p: Promise<unknown>): Promise<string> {
 const newAgent = (name: string) => db.agent.create({ data: { organizationId: w.orgId, name, urn: `${w.orgUrn}:${name}-${generateId().slice(0, 6)}` } });
 const live = (row: any) => isGrantLive({ activatedAt: row.activated_at, revokedAt: row.revoked_at, startsAt: row.starts_at, expiresAt: row.expires_at, maxUses: row.max_uses, useCount: row.use_count, holderDepartedAt: row.holder_departed_at, appDeletedAt: null, actionMaxUses: null, actionLifetimeSeconds: null } as never, new Date());
 
-describe('hadron_withdraw_grant (#4767)', () => {
+describe('amalit_withdraw_grant (#4767)', () => {
   it('R1: a LATER run of the same agent withdraws a pending run-made grant: stamped, not live, no person on the row, one WITHDRAW event naming the withdrawing run', async () => {
     const asker = await mintRun(w.appId, w.agentId);
     const { id } = await ask(asker);
@@ -151,21 +151,21 @@ describe('hadron_withdraw_grant (#4767)', () => {
   });
 
   it('R7: the tool exists only where signing is on, and a run resolved while it was on writes nothing once it is off', async () => {
-    expect(resolveRunTools(['hadron_withdraw_grant']).unknown).toEqual([]);
+    expect(resolveRunTools(['amalit_withdraw_grant']).unknown).toEqual([]);
     // The ask happens while signing is ON (the run resolved its tools then); only the withdrawal is attempted with it off.
     const asker = await mintRun(w.appId, w.agentId);
     const { id } = await ask(asker);
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
-    const off = resolveRunTools(['hadron_withdraw_grant', 'hadron_list_grants']);
-    expect(off.unknown).toEqual(['hadron_withdraw_grant']);
-    expect(off.tools.map((t) => t.name)).not.toContain('hadron_withdraw_grant');
+    const off = resolveRunTools(['amalit_withdraw_grant', 'amalit_list_grants']);
+    expect(off.unknown).toEqual(['amalit_withdraw_grant']);
+    expect(off.tools.map((t) => t.name)).not.toContain('amalit_withdraw_grant');
     expect(await refused(pull(asker, id))).toBe('GRANT_SIGNING_UNAVAILABLE');
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
     expect((await rows())[0].revoked_at).toBeNull();
   });
 
-  it('R8: the policy chain gates tool.hadron_withdraw_grant at cost 1; a denial writes nothing', async () => {
-    expect(amalitWithdrawGrant.policyAction ?? `tool.${amalitWithdrawGrant.name}`).toBe('tool.hadron_withdraw_grant');
+  it('R8: the policy chain gates tool.amalit_withdraw_grant at cost 1; a denial writes nothing', async () => {
+    expect(amalitWithdrawGrant.policyAction ?? `tool.${amalitWithdrawGrant.name}`).toBe('tool.amalit_withdraw_grant');
     expect(amalitWithdrawGrant.policyAction ?? `tool.${amalitWithdrawGrant.name}`).not.toBe(amalitListGrants.policyAction ?? `tool.${amalitListGrants.name}`);
     expect(amalitWithdrawGrant.cost).toBe(1);
     const asker = await mintRun(w.appId, w.agentId);
@@ -173,7 +173,7 @@ describe('hadron_withdraw_grant (#4767)', () => {
     const run = await mintRun(w.appId, w.agentId);
     const seen: Array<[string, number]> = [];
     await expect(admitAndExecuteTool(amalitWithdrawGrant, { grantId: id }, { toolCtx: ctxOf(run), onToolCall: async (a, c) => { seen.push([a, c]); return false; } })).rejects.toBeInstanceOf(ToolDeniedError);
-    expect(seen).toEqual([['tool.hadron_withdraw_grant', 1]]);
+    expect(seen).toEqual([['tool.amalit_withdraw_grant', 1]]);
     expect((await rows())[0].revoked_at).toBeNull();
     expect(await events()).toHaveLength(0);
     await admitAndExecuteTool(amalitWithdrawGrant, { grantId: id }, { toolCtx: ctxOf(run), onToolCall: async () => true });

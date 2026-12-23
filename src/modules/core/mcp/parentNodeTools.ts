@@ -29,7 +29,8 @@ import {
   buildNodeRevisionSnapshot, createNodeRevision, diffNodeChanges, editorFromAuth, ensureCurrentNodeRevisionInTransaction, revisionStateHashRefreshMarker,
 } from '../lib/nodeRevisionSnapshot.js';
 import { assertRoleWritersForWrite, roleWriterRefusalText } from '../lib/nodeRoleWriters.js';
-import { lockAncestorsForCreate } from '../lib/nodeSubtreeLock.js';
+import { MemoryWriteConflictError, mapDeadlockToMemoryWriteConflictError } from '../lib/memoryLockConflict.js';
+import { acquireLockSet, ancestorLocs, lockAncestorsForCreate } from '../lib/nodeSubtreeLock.js';
 import { nodesUsed } from '../lib/nodeUse.js';
 import { assertGenericNodeWriteAllowed } from '../lib/ownedNodeFamilies.js';
 import { LocProtectedError } from '../lib/protectedLoc.js';
@@ -60,7 +61,7 @@ export function registerParentNodeTools(
 
   server.tool(
     'amalit_create_parent_node',
-    'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
+    'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_CREATE_PARENT_NODE,
     async ({ urn: rawUrn, name: rawName, description, tags, authoredWith }) => {
       // Spec 022: qualification at the API boundary.
@@ -173,10 +174,14 @@ export function registerParentNodeTools(
       let sectionContentSaved = false;
       let sectionPinStoredContent: string | null = null;
       try {
-        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
+        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => db.$transaction(async (tx) => {
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await memoryAccessRules().writeAuthorityLocks.definition({ tx, actorUserId: auth.userId ?? null, memoryId });
-          await lockAncestorsForCreate(tx, memoryId, loc);
+          // #1777 D1777-fence: declare the complete address set (the ancestors and the section's own loc) first, as
+          // amalit_create_node does, then take the memory row FOR SHARE before any node row (A -> P -> M -> N).
+          await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(l => ({ memoryId, loc: l })));
+          await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
+          await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
           // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
           // an authoring write of name/description/content/tags, so it takes
           // the same revision protocol as amalit_update_node — row lock,
@@ -283,8 +288,9 @@ export function registerParentNodeTools(
           sectionContentSaved = true;
           sectionPinStoredContent = storedForIncludes;
           return row.id;
-        }));
+        })));
       } catch (e) {
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message);
         if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
         if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
         if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);

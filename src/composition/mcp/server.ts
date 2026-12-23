@@ -191,13 +191,13 @@ import {
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
-// #1005: the SHARED App-participation predicate (#943) — reused here so
-// reconnect recovery admits exactly whom startSession admitted, rather than a
-// narrower member-row copy that would drift from it.
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
 import { isOwnerOrOrgMember, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { readStateMutations } from '../../modules/team/api/graphql/schema/resolvers.register.js';
+// #1005: the SHARED App-participation predicate (#943) — reused here so
+// reconnect recovery admits exactly whom startSession admitted, rather than a
+// narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,
@@ -832,8 +832,18 @@ export function createMcpServerInstance(
       const toolName = args[0] as string;
       const handler = args[cbIndex] as ToolCallback;
       // #1880 (S3): a worker session's credential calls the tools of one closed table and names no other session. Here,
-      // before the actor is settled, so a refused call reads and writes nothing and no tool can be registered around it.
-      const guarded = withToolErrorBoundary(toolName, (input, extra) => workerCredentialToolRefusal(auth, toolName, input) ?? handler(input, extra));
+      // before the actor is settled, so a refused call writes nothing (it reads only the session a named handle resolves to, #8094) and no tool can be registered around it.
+      // #8094 (item 9 of #7702): a session named by its handle is judged by the id it resolves to, so the credential's own
+      // session is its own by either spelling and any other session's handle still resolves to another id and is refused.
+      // Only a credential's call pays the read; the handler still gets the input as sent.
+      const guarded = withToolErrorBoundary(toolName, async (input, extra) => {
+        let judged = input;
+        if (auth.workerCredential) {
+          judged = await canonicalSessionArgument(judged, 'session');
+          if (SESSION_ARGUMENT[toolName]) judged = await canonicalSessionArgument(judged, SESSION_ARGUMENT[toolName]);
+        }
+        return workerCredentialToolRefusal(auth, toolName, judged) ?? handler(input, extra);
+      });
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
@@ -1785,7 +1795,8 @@ export function createMcpServerInstance(
     async ({ app, name, shortDescription, description, tags }) => {
       const ctx: Context = {
         db, userId: auth.userId,
-        workerCredential: auth.workerCredential, clientId: auth.clientId,
+        workerCredential: auth.workerCredential,
+        clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...mcpRequestSessionContext(auth),
         apiKeyId: auth.apiKeyId, signInId: auth.signInId,
@@ -4522,7 +4533,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
         db, userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
+        workerCredential: auth.workerCredential,
+        appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],

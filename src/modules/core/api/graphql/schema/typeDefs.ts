@@ -936,7 +936,7 @@ export const coreTypeDefs = `#graphql
     incomingEdges: [Edge!]!
     """
     The asset this node references, for a reference node created by
-    createAssetReferenceNode or hadron_store_file (its data.asset
+    createAssetReferenceNode or amalit_store_file (its data.asset
     points at one). Null for every ordinary node.
 
     Also null when the pointer is DANGLING — the asset was deleted, or
@@ -3140,7 +3140,7 @@ export const coreTypeDefs = `#graphql
     scanSignature: String
     description: String
     uploadedAt:  DateTime!
-    """Uploader (User id). Null when the asset was created server-side by an app run (hadron_store_file)."""
+    """Uploader (User id). Null when the asset was created server-side by an app run (amalit_store_file)."""
     uploadedBy:  ID
     deletedAt:   DateTime
     """
@@ -3259,7 +3259,7 @@ export const coreTypeDefs = `#graphql
 
   The node is a nodeType: reference node whose data.asset carries the
   asset's id, urn, filename, mimeType and sizeBytes — the same shape
-  hadron_store_file writes for run-created files, so a reader handles
+  amalit_store_file writes for run-created files, so a reader handles
   both origins identically. There is no schema-level Asset-to-Node
   link (cor:dmo:060:10 reserves it); the pointer is a soft reference,
   and Node.asset resolves to null once the asset is gone.
@@ -4499,6 +4499,8 @@ export const coreTypeDefs = `#graphql
     A share grantee cannot merge a shared personal memory into another memory,
     writer included: that is the owner's, and it is refused FORBIDDEN
     (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (with partialMerge when batches had committed); re-run the same call.
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
@@ -4827,6 +4829,8 @@ export const coreTypeDefs = `#graphql
     because both the slug and node locs change, other URN references among the
     moved nodes WILL break; and
     unresolved PendingEdges within the subtree are dropped.
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (re-run the same call).
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 

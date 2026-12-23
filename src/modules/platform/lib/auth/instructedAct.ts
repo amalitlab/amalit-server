@@ -111,6 +111,8 @@ export async function requireInstructedAct(
       // Agent-held grants recheck the issuer at each use; worker-held grants keep activation-time issuer authority (#6159).
       if (row.agentId) {
         const user = row.issuerUserId && await ctx.db.user.findFirst({ where: { id: row.issuerUserId, deletedAt: null }, select: { id: true, roles: true } });
+        // The grant's ISSUER is judged here, not the caller, so no worker credential: the caller's own right is
+        // `allowsHolder` below, on `ctx` (hadron-internal#190).
         if (!user || !(await managesApp({ db: ctx.db, userId: user.id, roles: user.roles }, app))) continue;
       }
       if (!(await allowsHolder())) throw refuse();

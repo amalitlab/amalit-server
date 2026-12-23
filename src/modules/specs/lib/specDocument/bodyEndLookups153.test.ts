@@ -203,7 +203,7 @@ describe('the output is the one the pass gave before', () => {
   const expectSame = (body: string): void => {
     const [before, after] = [reference, pass].map((m) => {
       let noCloser = 0;
-      // Both passes throw on a few bodies (hadron-internal#159): that is an outcome to compare, too.
+      // A body either pass throws on is an outcome to compare, too.
       try {
         const escaped = m.escapeUnterminatedHtml(body);
         const scans = m.scansOfLastCallForTests();

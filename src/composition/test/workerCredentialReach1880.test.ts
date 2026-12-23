@@ -12,10 +12,13 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
+import { AUTHORIZATION_DENIED_CODE } from '../../modules/auth/lib/auth/authorizationDenied.js';
+import { coreNeeds } from '../../modules/core/needs.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT, requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -67,9 +70,10 @@ async function teamChat(organizationId: string, name: string): Promise<{ appId: 
 }
 
 beforeEach(async () => {
+  connections.clear();
   process.env[SWITCH] = 'true';
   await cleanDb(db);
-  (await import('../../modules/platform/lib/workerSessionCredential.js')).resetCredentialSwitchOnMemo();
+  resetCredentialSwitchOnMemo();
   s = generateId().slice(-8);
   holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER'] } })).id;
   const org = async (name: string, role: 'ADMIN' | null) => {
@@ -104,7 +108,6 @@ beforeEach(async () => {
   strangerChat = (await teamChat(strangerOrg, 'strangerteam')).channelId;
 
   key = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
-  const { recordCredentialSwitchOn } = await import('../../modules/platform/lib/workerSessionCredential.js');
   await recordCredentialSwitchOn(db);
   // Two workers of the App, each with its own working memory; Leo holds both.
   annMemory = await memory('ann-wm', { organizationId: homeOrg, class: 'app', appId });
@@ -132,6 +135,7 @@ const http = async (path: string, token: string, body: unknown, headers: Record<
   return { status: res.status, json, text };
 };
 const gql = (token: string, query: string, variables: Record<string, unknown> = {}) => http('/graphql', token, { query, variables });
+const codeOf = (r: { json: any }) => r.json?.errors?.[0]?.extensions?.code;
 
 async function open(token: string): Promise<string> {
   const r = await fetch(baseUrl + '/mcp', {
@@ -143,9 +147,17 @@ async function open(token: string): Promise<string> {
   expect(r.status).toBe(200);
   return r.headers.get('mcp-session-id')!;
 }
+// One MCP connection per token and test (a case used to open one per call, and one needed 30 s). The server answers each
+// request afresh (the "moved App" case below), so reusing a connection keeps no reach.
+const connections = new Map<string, Promise<string>>();
+const connection = (token: string): Promise<string> => {
+  let id = connections.get(token);
+  if (!id) connections.set(token, (id = open(token)));
+  return id;
+};
 async function tool(token: string, name: string, args: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean }> {
   delete process.env.MCP_SERVING_MODE;
-  const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': await open(token) });
+  const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': await connection(token) });
   const result = r.json?.result;
   return { text: result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r.json?.error ?? r.text), isError: result?.isError === true || !result };
 }
@@ -207,10 +219,11 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
         expect((await probe(cred, home)).read).toBe(false);
       });
 
-      it('reads PUBLIC knowledge, and never writes it', async () => {
+      it('reads, searches and lists PUBLIC knowledge, and never writes it', async () => {
         const got = await probe(cred, publicAway);
-        // Listing PUBLIC knowledge is not a reach line; only reading and searching are, and writing is refused.
+        // The rule admits PUBLIC knowledge to read, search and list; only writing is refused (listing is asserted below).
         expect({ read: got.read, found: got.found, wrote: got.wrote }).toEqual({ read: true, found: true, wrote: false });
+        expect(got.listed).toBe(true);
       });
     });
   }
@@ -287,10 +300,13 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     const row = (m: Mem) => db.memory.findUniqueOrThrow({ where: { id: m.id } });
     // Ben's working memory: read, never written (arm 4), so a READER-level ask passes and an ADMIN-level one is refused.
     await expect(requireMemoryManageAccess(ctx, await row(benMemory), 'READER')).resolves.toBeUndefined();
-    await expect(requireMemoryManageAccess(ctx, await row(benMemory), 'ADMIN')).rejects.toBeTruthy();
+    await expect(requireMemoryManageAccess(ctx, await row(benMemory), 'ADMIN')).rejects.toMatchObject({ extensions: { code: AUTHORIZATION_DENIED_CODE } });
     await expect(requireMemoryManageAccess(ctx, await row(home), 'ADMIN')).resolves.toBeUndefined();
     // Another organization's memory, at any level.
-    await expect(requireMemoryManageAccess(ctx, await row(away), 'READER')).rejects.toBeTruthy();
+    await expect(requireMemoryManageAccess(ctx, await row(away), 'READER')).rejects.toMatchObject({ extensions: { code: AUTHORIZATION_DENIED_CODE } });
+    // The holder's own ask, with no credential, passes where the credential's is refused: the refusal is the credential's.
+    const own = { db, userId: holder, roles: [], appId: teamAppId } as unknown as Context;
+    await expect(requireMemoryManageAccess(own, await row(benMemory), 'ADMIN')).resolves.toBeUndefined();
   });
 
   it("answers each MCP request afresh on one connection: a moved App's old reach is not kept (Byron's local delta P3)", async () => {
@@ -308,14 +324,32 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     expect(await get()).toBe(false);
   });
 
-  it("deletes no comment outside its reach (Byron's local delta P3-2: deleteComment reaches the manage gate)", async () => {
-    const made = await gql(key, 'mutation($t: ID!) { createComment(targetRef: $t, body: "theirs") { id } }', { t: away.nodeId });
-    expect(made.json?.errors).toBeUndefined();
-    const id = made.json.data.createComment.id as string;
-    const { revSeq } = await db.node.findUniqueOrThrow({ where: { id } });
-    const r = await gql(cred, 'mutation($c: ID!, $e: Int!) { deleteComment(commentRef: $c, expectedRevision: $e) { id } }', { c: id, e: revSeq });
-    expect(r.json?.data ?? null).toBeNull();
-    expect((await db.node.findUniqueOrThrow({ where: { id } })).deletedAt).toBeNull();
+  it("deletes no comment outside its reach, also in a memory it reads (Byron's local delta P3-2: deleteComment reaches the manage gate)", async () => {
+    const comment = async (token: string, nodeId: string) => {
+      const made = await gql(token, 'mutation($t: ID!) { createComment(targetRef: $t, body: "theirs") { id } }', { t: nodeId });
+      expect(made.json?.errors).toBeUndefined();
+      const id = made.json.data.createComment.id as string;
+      return { id, revSeq: (await db.node.findUniqueOrThrow({ where: { id } })).revSeq };
+    };
+    const remove = (token: string, c: { id: string; revSeq: number }) =>
+      gql(token, 'mutation($c: ID!, $e: Int!) { deleteComment(commentRef: $c, expectedRevision: $e) { id } }', { c: c.id, e: c.revSeq });
+    const alive = async (id: string) => (await db.node.findUniqueOrThrow({ where: { id } })).deletedAt === null;
+    // "away" is not even readable by the credential. "publicAway" is: read, not written, so only the manage gate's entry
+    // check (the credential judged as writing) stops the delete there.
+    const refused: Record<string, { id: string; revSeq: number }> = {};
+    for (const m of [away, publicAway]) {
+      const theirs = (refused[m.urn] = await comment(key, m.nodeId));
+      const r = await remove(cred, theirs);
+      expect(r.json?.data ?? null, m.urn).toBeNull();
+      expect(codeOf(r), m.urn).toBeTruthy();
+      expect(await alive(theirs.id), m.urn).toBe(true);
+    }
+    // Controls: the very comment the credential was refused is the holder's to delete with the holder's own token, and
+    // the credential deletes a comment in its own reach.
+    const held = refused[publicAway.urn];
+    expect((await remove(key, held)).json?.data?.deleteComment?.id).toBe(held.id);
+    const mine = await comment(cred, home.nodeId);
+    expect((await remove(cred, mine)).json?.data?.deleteComment?.id).toBe(mine.id);
   });
 
   it("narrows the batch record gate once for the list, to its reach (Bridget's blind delta P2 4)", async () => {
@@ -326,6 +360,26 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     // The holder's own gates admit all four; the credential keeps "home" alone.
     expect(await ids({ db, userId: holder, roles: [] } as unknown as Context)).toEqual([home.id, away.id, personal.id, privateMem.id].sort());
     expect(await ids(asCredential)).toEqual([home.id]);
+  });
+
+  it('asks the reach rule once for a whole list of records, not once per row', async () => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: annSessionId } });
+    const asCredential = { db, userId: holder, roles: [], appId: teamAppId, sessionId: annSessionId, workerCredential: { id: credential.id, sessionId: annSessionId, workerId: annWorkerId } } as unknown as Context;
+    const rows = await db.memory.findMany({ where: { id: { in: [home.id, away.id, personal.id, privateMem.id] } }, select: MEMORY_RECORD_GATE_SELECT });
+    const was = coreNeeds.use('memoryAccessRules');
+    const rules = was();
+    const asked: number[] = [];
+    coreNeeds.provide('memoryAccessRules', 'platform', () => ({
+      ...rules,
+      sessionCredentialReach: { ...rules.sessionCredentialReach, allows: (ask) => { asked.push(ask.memoryIds.length); return rules.sessionCredentialReach.allows(ask); } },
+    }));
+    try {
+      expect((await filterReadableMemoryRecords(asCredential, rows)).map((r) => r.id)).toEqual([home.id]);
+      // One ask, naming all four rows. Judging per row would be four asks of one row each, with the same answer.
+      expect(asked).toEqual([4]);
+    } finally {
+      coreNeeds.provide('memoryAccessRules', 'platform', was);
+    }
   });
 
   it("takes part only in its own App's owner's Apps, whatever Apps its holder takes part in", async () => {

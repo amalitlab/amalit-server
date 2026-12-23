@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
+import { codeWithoutComments } from '../../shared/test/fillerPins.js';
 
 const TASK_SLOTS = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
 type TaskSlot = (typeof TASK_SLOTS)[number];
@@ -103,9 +104,20 @@ describe("proj's task-door slots are filled by team, with team's own functions (
   });
 });
 
-/** The specifiers of `from '…'` and `import('…')`, in single quotes, double quotes or a template without placeholders. */
+/**
+ * The specifiers of the imports of a file: `from '…'` (an import or a re-export, on one line or several), a bare side-effect
+ * `import '…'`, and `import('…')`, in single quotes, double quotes or a template without placeholders (#7500, #7714). Comments
+ * are stripped first, and a string is read as a specifier only where an import puts one, so a comment or a string that merely
+ * shows the words of an import does not count as one. (A string with `${…}` placeholders is not read as a specifier.)
+ */
 function importSpecifiers(text: string): string[] {
-  return [...text.matchAll(/(?:from\s+|import\(\s*)(['"`])([^'"`]+)\1/g)].map((m) => m[2]);
+  const code = codeWithoutComments(text);
+  const specifiers: string[] = [];
+  for (const m of code.matchAll(/(['"`])(?:\\[\s\S]|(?!\1)[^\\])*\1/g)) {
+    const before = code.slice(0, m.index);
+    if (/(?:\bfrom\s+|\bimport\(\s*|(?:^|[;{}\n])\s*import\s+)$/.test(before)) specifiers.push(m[0].slice(1, -1));
+  }
+  return specifiers;
 }
 
 describe('the import scan sees every quoting (#7500)', () => {
@@ -118,6 +130,25 @@ describe('the import scan sees every quoting (#7500)', () => {
       'const e = await import(`../team/e.js`);',
     ].join('\n');
     expect(importSpecifiers(text)).toEqual(['../x/a.js', '../team/b.js', '../team/c.js', '../team/d.js', '../team/e.js']);
+  });
+
+  // #7714: a bare side-effect import is an import, and a comment or a string that merely shows the words is not.
+  it('a bare side-effect import counts, in either quote', () => {
+    expect(importSpecifiers(["import '../team/f.js';", 'import "../team/g.js";', "import type { T } from '../x/t.js';"].join('\n'))).toEqual(['../team/f.js', '../team/g.js', '../x/t.js']);
+  });
+
+  it('a comment that shows an import does not count, whether a line or a block comment', () => {
+    const text = ["// import { y } from '../team/h.js';", "/* import '../team/i.js';", " * await import('../team/j.js'); */", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a string that holds the words of an import does not count', () => {
+    const text = ["const note = \"see: from '../team/k.js'\";", "const call = `import('../team/l.js')`;", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  it('a re-export and a multi-line import are read', () => {
+    expect(importSpecifiers(["export { z } from '../team/m.js';", 'import {', '  a,', "  b,", "} from '../team/n.js';"].join('\n'))).toEqual(['../team/m.js', '../team/n.js']);
   });
 });
 

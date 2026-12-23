@@ -285,7 +285,7 @@ describe('3-node flow through production deps (§10)', () => {
     const failure = JSON.stringify((await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).failure);
     expect(failure).toContain('OUTPUT_WRITE_FAILED');
     // #1329: the refusal reaches the run's author with the task and the run's own read.
-    expect(failure).toContain('hadron_read_node');
+    expect(failure).toContain('amalit_read_node');
     expect((await db.node.findUniqueOrThrow({ where: { loc_memoryId: { loc: 'flow:governed', memoryId } } })).content).toBe('kept');
   });
 
@@ -340,7 +340,7 @@ describe('3-node flow through production deps (§10)', () => {
   it('a tools flow CREATES a real node under the run principal (plan-tools phases 2+3, §7 fixture)', async () => {
     await db.node.update({
       where: { loc_memoryId: { loc: 'flow:act', memoryId } },
-      data: { data: { tools: ['hadron_create_node'] } as never },
+      data: { data: { tools: ['amalit_create_node'] } as never },
     });
     const run = await mintFlow();
     const taskUrn = `${ORG_URN}::flowmem::tasks:investigate-outage`;
@@ -349,7 +349,7 @@ describe('3-node flow through production deps (§10)', () => {
     // registry resolution, the activation gate, the handler, writeNodeCore.
     deps.llmTools = async (r, _resolved, _req, toolNames, opts) => {
       const { tools } = resolveRunTools(toolNames);
-      const create = tools.find((t) => t.name === 'hadron_create_node')!;
+      const create = tools.find((t) => t.name === 'amalit_create_node')!;
       if (!(await opts.onToolCall(create.policyAction ?? `tool.${create.name}`, create.cost))) throw new ToolDeniedError(create.name);
       const started = Date.now();
       await create.execute(
@@ -360,7 +360,7 @@ describe('3-node flow through production deps (§10)', () => {
       opts.log('task node created');
       return {
         text: 'created the task node', tokensIn: 50, tokensOut: 20, provider: 'anthropic', model: 'test',
-        toolCalls: [{ name: 'hadron_create_node', ok: true, ms: Date.now() - started }],
+        toolCalls: [{ name: 'amalit_create_node', ok: true, ms: Date.now() - started }],
       };
     };
     expect(await executeAppRun(db, run.id, deps)).toBe('completed');
@@ -373,14 +373,14 @@ describe('3-node flow through production deps (§10)', () => {
     expect(created.createdBy).toBe(`run:${run.id}`); // the run principal signed it
     const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
     const trail = after.hops as Array<Record<string, unknown>>;
-    expect(trail[1].toolCalls).toMatchObject([{ name: 'hadron_create_node', ok: true }]);
+    expect(trail[1].toolCalls).toMatchObject([{ name: 'amalit_create_node', ok: true }]);
     expect(trail[1].logs).toEqual(['task node created']);
   });
 
   it('the tool loop is told which flow node the hop executes (#2485: node-scoped tool reach)', async () => {
     await db.node.update({
       where: { loc_memoryId: { loc: 'flow:act', memoryId } },
-      data: { data: { tools: ['hadron_log'] } as never },
+      data: { data: { tools: ['amalit_log'] } as never },
     });
     const run = await mintFlow();
     const { deps } = flowDeps(0.92);
@@ -395,10 +395,10 @@ describe('3-node flow through production deps (§10)', () => {
     expect(splitNodeUrn(seen[0]!).loc).toBe('flow:act');
   });
 
-  it('a policy chain lacking tool.hadron_create_node halts the tool call BEFORE the node exists (§7 fixture)', async () => {
+  it('a policy chain lacking tool.amalit_create_node halts the tool call BEFORE the node exists (§7 fixture)', async () => {
     await db.node.update({
       where: { loc_memoryId: { loc: 'flow:act', memoryId } },
-      data: { data: { tools: ['hadron_create_node'] } as never },
+      data: { data: { tools: ['amalit_create_node'] } as never },
     });
     // App layer allows everything EXCEPT the tool.
     await db.app.update({
@@ -410,7 +410,7 @@ describe('3-node flow through production deps (§10)', () => {
     const { deps } = flowDeps(0.92);
     deps.llmTools = async (r, _resolved, _req, toolNames, opts) => {
       const { tools } = resolveRunTools(toolNames);
-      const create = tools.find((t) => t.name === 'hadron_create_node')!;
+      const create = tools.find((t) => t.name === 'amalit_create_node')!;
       if (!(await opts.onToolCall(create.policyAction ?? `tool.${create.name}`, create.cost))) throw new ToolDeniedError(create.name);
       await create.execute({ log: opts.log, db, run: r, principal: runContext(db, r) }, { urn: taskUrn, name: 'x' });
       return { text: 'x', tokensIn: 1, tokensOut: 1, provider: 'anthropic', model: 'test', toolCalls: [] };
@@ -438,7 +438,7 @@ describe('3-node flow through production deps (§10)', () => {
       where: { loc_memoryId: { loc: 'flow:classify', memoryId } },
       data: {
         data: {
-          tools: ['hadron_log'],
+          tools: ['amalit_log'],
           extractionSpec: [{ field: 'confidence', shape: 'number' }],
         } as never,
       },
@@ -610,7 +610,7 @@ describe('AppRun spend counters (#832)', () => {
     const run = await mintFlow();
     const { deps } = flowDeps(0.92);
     (deps as { llmObject: unknown }).llmObject = vi.fn(async () => {
-      throw new ToolDeniedError('hadron_create_node');
+      throw new ToolDeniedError('amalit_create_node');
     });
     await executeAppRun(db, run.id, deps);
     const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });

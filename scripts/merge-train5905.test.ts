@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fileURLToPath } from 'node:url';
 // @ts-expect-error — plain .mjs module without declarations
-import { testTrain } from './merge-train-test.mjs';
+import { BISECT_CULPRIT_NOTE, testTrain } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
 /** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
@@ -41,7 +41,7 @@ describe('#5905 train test', () => {
     const runSuite = vi.fn(async (b: typeof batch) => b.merged.some(p => p.number === 5) ? red : ok);
     const result = await testTrain(batch, { runSuite, rebuild });
     expect(result.suite).toBe('FAIL');
-    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: red.failures });
+    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: red.failures, note: BISECT_CULPRIT_NOTE });
     expect(rebuild.mock.calls.some((c: unknown[]) => (c[0] as unknown[]).length < 6)).toBe(true);
   });
   it('does not falsely blame one PR for an interaction between halves', async () => {
@@ -352,7 +352,7 @@ describe('#5905 rerun coverage', () => {
     const rebuild = vi.fn(async (prs: {number:number}[]) => ({ ...batch, merged: prs }));
     const runSuite = vi.fn(async (b: typeof batch) => b.merged.some(p => p.number === 5) ? failure : ok);
     const result = await testTrain(batch, { runSuite, rebuild });
-    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: failure.failures });
+    expect(result.culprit).toEqual({ number: 5, head: '5'.repeat(40), failures: failure.failures, note: BISECT_CULPRIT_NOTE });
   });
   it('attributes a real-runner Vitest collection-failure report', async () => {
     // @ts-expect-error — plain .mjs module without declarations

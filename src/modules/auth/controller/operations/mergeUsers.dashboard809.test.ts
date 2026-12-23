@@ -6,6 +6,7 @@
  * then "Name (merged 2)", ..., the base sliced so the result stays within the 60-character name cap.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
@@ -129,12 +130,15 @@ describe('#809 mergeUsers dashboard presets', () => {
     expect(renamed).not.toMatch(/[\uD800-\uDFFF]/); // no lone surrogate survives
   });
 
-  it('a lone surrogate never reaches Postgres: Prisma refuses the statement (why the slice must not split a pair)', async () => {
-    // #6799: the comment on collisionFreePresetName states this; the probe keeps it true.
+  it('Prisma refuses a lone surrogate on a raw statement and on an ORM write (why the cut must not split a pair)', async () => {
+    // #6799, #8111: the comment on collisionFreePresetName states this; the probe keeps it true.
     const { target } = await pair();
     const p = await preset(target.id, 'A');
-    await expect(db.$executeRaw`UPDATE dashboard_widget_presets SET name = ${'ab\uD83D (merged)'} WHERE id = ${p.id}`)
-      .rejects.toThrow(/hex escape/);
+    const half = 'ab\uD83D (merged)';
+    await expect(db.$executeRaw`UPDATE dashboard_widget_presets SET name = ${half} WHERE id = ${p.id}`)
+      .rejects.toBeInstanceOf(Prisma.PrismaClientValidationError);
+    await expect(db.dashboardWidgetPreset.update({ where: { id: p.id }, data: { name: half } }))
+      .rejects.toMatchObject({ code: 'InvalidArg' });
     expect((await db.dashboardWidgetPreset.findUniqueOrThrow({ where: { id: p.id } })).name).toBe('A');
   });
 

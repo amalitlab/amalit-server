@@ -5,7 +5,7 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -42,6 +42,7 @@ beforeAll(async () => {
 });
 afterAll(() => closeServerIfStarted(server));
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   provideAuthNeeds();
 });
@@ -141,6 +142,19 @@ describe('#1880 S3: who the credential is', () => {
       return answer;
     });
     expect(codeOf(await gql(a.raw, '{ sessions { id } }'))).toBe('UNAUTHENTICATED');
+  });
+
+  it('answers 503 AUTH_STORE_BUSY when the switch-on transaction expired, and records nothing (#8088)', async () => {
+    await db.workerSessionCredentialSwitchOn.deleteMany({});
+    resetCredentialSwitchOnMemo();
+    const expired = vi.spyOn(db, '$transaction').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 't' }) as never,
+    );
+    const r = await gql(a.raw, STATUS);
+    expect([r.status, codeOf(r)]).toEqual([503, 'AUTH_STORE_BUSY']);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expired.mockRestore();
+    expect(await db.workerSessionCredentialSwitchOn.count()).toBe(0);
   });
 
   it('is not called bad when the store cannot answer', async () => {
@@ -355,22 +369,28 @@ describe('#1880 S3: a listed door gives the credential no more than its worker h
     await db.orgMember.create({ data: { organizationId: otherOrg, userId: holder, role: 'ADMIN' } });
     const away = await M.createMemory(null, { orgRef: otherOrg, name: `away-${generateId().slice(-6)}`, visibility: 'ORGANIZATION' }, person());
     const mine = await db.memory.create({ data: { name: 'mine', urn: `wca-mine-${generateId().slice(-6)}.test:mine`, class: 'personal', userId: holder, ownerUserId: holder } });
+    // #7999 item 6: PUBLIC knowledge of another organization is in the credential's reach to list (the rule admits it), so the
+    // expected set below counts it; one is seeded so the expectation is not met by an empty case.
+    const open = await db.memory.create({ data: { name: 'open', urn: `wca-open-${generateId().slice(-6)}.test:open`, organizationId: otherOrg, class: 'knowledge', visibility: 'PUBLIC' } });
     const list = async (token: string, headers = {}) => {
       const r = await gql(token, '{ memories { items { id } } }', {}, headers);
       expect(r.json.errors).toBeUndefined();
+      // Sorted here, so the comparisons below do not depend on the order the list happens to come in (#7999 item 6).
       return r.json.data.memories.items.map((m: { id: string }) => m.id).sort();
     };
     const holders = await list(key, { 'x-amalit-session': a.sessionId });
     expect(holders.length).toBeGreaterThan(0);
     // #1880 S4 (QMG A): what the holder lists in the App's organization, without the holder's personal or private ones.
-    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true } });
+    const rows = await db.memory.findMany({ where: { id: { in: holders } }, select: { id: true, organizationId: true, class: true, userId: true, visibility: true } });
     const inReach = rows
-      .filter((m) => m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+      .filter((m) => (m.organizationId === orgId && !((m.class === 'personal' || m.class === 'private') && m.userId === holder))
+        || (m.class === 'knowledge' && m.visibility === 'PUBLIC'))
       .map((m) => m.id).sort();
     expect(inReach.length).toBeGreaterThan(0);
-    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id]));
+    expect(holders).toEqual(expect.arrayContaining([away.id, mine.id, open.id]));
     const credentials = await list(a.raw);
     expect(credentials).toEqual(inReach);
+    expect(credentials).toContain(open.id);
     expect(credentials).not.toContain(away.id);
     expect(credentials).not.toContain(mine.id);
   });

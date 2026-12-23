@@ -80,7 +80,6 @@ export class CredentialBindingRefusal extends GraphQLError {
   readonly status: number;
   constructor(message: string, code: string, status: number) {
     super(message, { extensions: { code, http: { status } } });
-    this.name = 'CredentialBindingRefusal';
     this.status = status;
   }
 }
