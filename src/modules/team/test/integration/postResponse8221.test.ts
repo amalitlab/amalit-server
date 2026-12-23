@@ -11,7 +11,7 @@ import { generateId } from '../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { loadWorkerCheckStatuses } from '../../../platform/lib/workerCheckStatus.js';
-import { stampChannelCheck } from '../../../platform/lib/channelReadState.js';
+import { stampChannelCheck, stampChannelResponse } from '../../../platform/lib/channelReadState.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
 import { getMemoryEncryptionInfo } from '../../../core/lib/nodeCrypto.js';
 import { evaluateDarkWorkers } from '../../lib/agentTasks/darkWorker.js';
@@ -137,6 +137,14 @@ describe('#8221 acceptance 2: nothing else records a response', () => {
     await delivered(t.id, -10);
     await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
     expect((await answer(postTeam(session.id))).code).toBe('WORKER_RETIRED');
+    expect(await responded(t.id)).toBeNull();
+  });
+  it('stampChannelResponse itself refuses a retired worker and a channel that is not the team channel', async () => {
+    const t = await ticker(30);
+    await delivered(t.id, -10);
+    expect(await stampChannelResponse(db, worker.id, other.id)).toBe(false);
+    await db.worker.update({ where: { id: worker.id }, data: { retiredAt: new Date() } });
+    expect(await stampChannelResponse(db, worker.id, team.id)).toBe(false);
     expect(await responded(t.id)).toBeNull();
   });
   it('a post by another worker of the App does not answer this worker\'s wake', async () => {

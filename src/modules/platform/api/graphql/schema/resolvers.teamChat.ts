@@ -68,7 +68,7 @@ import { mentionTokenOf, BROADCAST_MENTION_TOKENS } from '../../../lib/mentionTo
 import { reachesWorker } from '../../../lib/mentionReach.js';
 import { extractMentions } from '../../../lib/teamChatMentions.js';
 import { TEAM_CHAT_LOC, TEAM_CHAT_MESSAGES_LOC } from '../../../lib/teamChatLoc.js';
-import { recordCheckMiss } from '../../../lib/channelReadState.js';
+import { recordCheckMiss, stampChannelResponse } from '../../../lib/channelReadState.js';
 import {
   TEAM_CHAT_SEARCH_SCAN_CAP, assertSearchQuery, decodeSearchCursor, encodeSearchCursor, searchBinding, searchCallerKey, searchPageSize,
 } from '../../../lib/teamChatSearch.js';
@@ -1266,6 +1266,16 @@ async function postToChannelRoot(
       );
     }
   const { seq, inserted: createdAt } = appended;
+
+  // #8221 (QXR = B): a post by the worker's OWN session is a RESPONSE to its delivered wakes, never a check. The envelope
+  // names a worker only for a session-authored post (a person's or `asMe` post, and the platform's own, carry none), and
+  // `stampChannelResponse` takes only the App's team channel of a live, unretired worker. The post is the act: a failed
+  // stamp is logged and the post kept (it costs one false alarm; refusing would lose the message).
+  if (!opts.system && typeof envelope.authorWorkerId === 'string') {
+    await stampChannelResponse(ctx.db, envelope.authorWorkerId, incarnation.id).catch((error: unknown) => {
+      console.warn('[postToChannelRoot] response stamp failed; the post is kept:', error);
+    });
+  }
 
   // #1061 — a chat message IS a node, so posting one is a write on the team's
   // shared chat memory. This was one of the largest blind spots in the old
