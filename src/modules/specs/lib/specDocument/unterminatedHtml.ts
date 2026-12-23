@@ -1043,6 +1043,9 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
 let itemContinuationFences = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
 let verifyingStable = false;
+// #7779: both flags are module state read inside the walk, and are safe because each is set and reset (try/finally) around calls that are
+// synchronous. Keep every function between a set and its reset synchronous (no `await`), or another call would read this one's flag; or pass
+// the flag to the walk as a parameter instead.
 
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
 function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
@@ -1470,6 +1473,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
         // as a fence after its marker is: it ends with the item, so a bare run after the item opens a fence of its own. Without this the walk
         // read it as a top-level fence and paired the runs differently from the readers.
+        // #7779: of these conditions the flag and the column are pinned (drop either and tests fail: bodyEndLookups153, unterminatedHtml6416 and 6580 for the flag; fenceListState6202's #7593
+        // cases and bodyEndLookups153 for the column). Dropping any one of `here.list.length === 0`, `listCol > 0`, `listDepth === 0` or the quote test changed no output of
+        // `neutraliseBodyEnd` in 20,000 generated bodies (and `listDepth === 0` changes one only with the flag forced on, in bodies the flagged pass never reaches), so no test can pin
+        // them from outside; they say which lines cannot be the item's (a line with a container of its own, no item open, an item inside a quote, a quote marker).
         const inItem = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
           columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
         fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
