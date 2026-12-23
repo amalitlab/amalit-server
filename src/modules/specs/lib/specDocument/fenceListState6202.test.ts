@@ -543,3 +543,62 @@ describe('#6024 (scope ruling at cf415d09): a delimiter-row-shaped line escapes 
     expect(neutraliseBodyEnd(out)).toBe(out);
   });
 });
+
+// #6600: what #6535 and #6540 left, re-run on main fdf9c0e16c before the fix (issue comment 7990652329). Every body is after `</textarea>\n`
+// unless the row says bare. The three-reader comparison above is the oracle.
+describe('#6600: list shapes after an end tag, fixed', () => {
+  it.each([
+    ['item 5 (D10): four blanks after a marker take no lazy line in marked', '-    a\ntext\n-\n  ~~~'],
+    ['item 10: a marker followed by two blanks opens an empty item (after a break)', '***\n-  \n  ~~~\n- a\n~~~'],
+    ['item 10: a marker followed by two blanks opens an empty item (after an item)', '* a\n-  \n  ~~~\n- a\n~~~'],
+    ['comment 1: a blank line ends the HTML block that holds the marker', '- a\n\n  b\nc\n  ~~~'],
+    ['comment 1, with one more paragraph line', '- a\n\n  b\nc\nd\n  ~~~'],
+  ])('%s', (_name, rest) => {
+    const body = `</textarea>\n${rest}`;
+    expect(losers(body).length).toBeGreaterThan(0);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
+describe('#6600: shapes later merges already keep (pinned as kept)', () => {
+  it.each([
+    ['item 3', '-\n  - b\n\n  ~~~'],
+    ['item 4 (D8): a tab-indented code line in an item', '- a\n\t\tcode\ntext\n  ~~~'],
+    ['item 4 (D8): a tab-indented heading line in an item', '1. a\n\t# h\ntext\n   ~~~'],
+    ['item 4 (D8): a tab after two spaces in an item', '- a\n  \tb\ntext\n-\n  ~~~'],
+    ['item 6: a lazy code line in an item\'s unclosed fence', '- a\n  ```\n  x\ny\n  <b>\n~~~'],
+    ['item 6: the same, with two tilde lines', '- a\n  ```\n  x\ny\n  ~~~\n  ~~~\n~~~'],
+    ['item 7: a closer outside the item', '- a\n  ```\n```'],
+    ['item 7: a tilde line, then a closer, outside the item', '- a\n  ```\n~~~\n  ```'],
+    ['item 8: the fence-start lazy-line branch', '-   a\n    ```\ntext\n-\n  ~~~'],
+    ['comment 2: an empty item and a blank line after a paragraph', 'x\n\n-\n\n  ~~~'],
+    ['comment 2: an empty sibling and a blank line', '- a\n-\n\n  ~~~'],
+    ['comment 2: an empty item and a blank line', '-\n\n  ~~~'],
+    ['=== before a bare marker (escaped: marked loses it as written)', '===\n-\n  ~~~'],
+    ['=== after a bare marker (escaped: marked loses it as written)', '-\n===\n  ~~~'],
+  ])('%s', (_name, rest) => {
+    const body = `</textarea>\n${rest}`;
+    expect(losers(body).length).toBeGreaterThan(0);
+    expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+});
+
+describe('#6600: bodies no reader loses stay byte for byte', () => {
+  it.each([
+    ['item 1: a bare marker under a bare marker', '</textarea>\n-\n-\n  ~~~'],
+    ['item 2: a bare marker under an ordered item', '</textarea>\n2. a\n-\n  ~~~'],
+    ['item 6: a lazy code line, the fence closed in the item', '</textarea>\n- a\n  ```\n  x\ny\n  ~~~'],
+    ['the === keep case the FIT names', '</textarea>\n- a\n===\n-\n  ~~~'],
+    ['item 5\'s three-blank twin', '</textarea>\n-   a\ntext\n-\n  ~~~'],
+    ['bare: three blanks to the content column', '-   a\ntext\n-\n  ~~~'],
+    ['bare: a tab to the content column', '-\ta\ntext\n-\n  ~~~'],
+    ['bare: a tab-led lazy line', '- a\n\tb\ntext\n-\n  ~~~'],
+    ['a tab-led line after a bare marker stays in its item', '</textarea>\n-\n-\n\t\tcode\n  ~~~'],
+    ['a marker followed by two blanks under a bare marker is an item', '</textarea>\n*\n-  \n    - c\n   ~~~'],
+  ])('%s', (_name, body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body)).toBe(body);
+  });
+});
