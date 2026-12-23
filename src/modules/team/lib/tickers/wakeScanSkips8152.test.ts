@@ -259,12 +259,13 @@ describe('#8152: the wake scan searches only for the workers whose result the lo
     const six = await rowsOf(m.a, [...m.live, ...m.dormant]);
     const all = await rowsOf(m.a, twelve);
     // 4,500 key entries per three workers searched (1,500 @team past the first page, three keys a probe); today twelve read 18,000.
-    // The counters are database-wide, so a few entries more can be read by something else (9,038 was seen, #8159 LOCAL F2, QA F1).
+    // The counters are database-wide, so other sessions on the same database move them on a loaded host (9,038 key entries and a
+    // 974-row heap difference were seen; #8159 LOCAL F2, QA F1, LOCAL delta F2). So the pin bounds the EXCESS of twelve over six at
+    // half of what it is today: twelve read about 9,000 more key entries and 9,000 more heap rows than six on main (18,000 / 23,000
+    // against 9,000 / 14,000); with the fix the excess is 0 plus noise.
     expect(six.keys).toBeGreaterThanOrEqual(9_000);
-    expect(six.keys).toBeLessThan(9_200);
-    expect(Math.abs(all.keys - six.keys)).toBeLessThan(200);
-    // The heap rows of the six, give or take what the statistics catalogue itself reads (today twelve read about 23,000).
-    expect(Math.abs(all.nodes - six.nodes)).toBeLessThan(200);
+    expect(all.keys - six.keys).toBeLessThan(4_500);
+    expect(all.nodes - six.nodes).toBeLessThan(4_500);
     expect(all.wakes).toBe(3);
     expect(six.wakes).toBe(3);
   }, 300_000);
