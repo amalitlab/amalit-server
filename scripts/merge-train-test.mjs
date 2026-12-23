@@ -1,11 +1,12 @@
 /** Test/bisect decisions for #5905. Side effects are injected: a suite runs on a built worktree, and rebuild creates a fresh subset on the same base. */
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants as fsConstants, existsSync, fstatSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { safeDiagnostic } from './merge-train-diagnostic.mjs';
+import { trainGitEnv } from './merge-train.mjs';
 
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 
@@ -120,7 +121,8 @@ process.stdout.write(JSON.stringify({
  */
 export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
   if (!existsSync(bwrap)) return { ok: false, reason: `no execution boundary: bubblewrap is not installed at ${bwrap}` };
-  const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+  // Like every git of the train: no fsmonitor and no untracked cache, as command-line configuration (#8107).
+  const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', env: trainGitEnv(from) });
   const gitCommonDir = common.status === 0 ? common.stdout.trim() : '';
   if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
   const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
@@ -446,11 +448,18 @@ export async function runRecordedTrain(batch, { verify, write, runSuite, rebuild
 export async function verifyBuiltHead(batch, run) {
   if (!batch || typeof batch.worktree !== 'string' || !/^[0-9a-f]{40}$/.test(batch.head ?? '')) return false;
   // The batch ran in this worktree; its .git was read-only there. The train's runner (merge-train.mjs spawnRunner) also
-  // runs every git with no fsmonitor and no untracked cache, and submodules are not entered.
+  // runs every git with no fsmonitor and no untracked cache.
   const head = await run('git', ['-C', batch.worktree, 'rev-parse', 'HEAD']);
   if (head.code !== 0 || head.stdout?.trim() !== batch.head) return false;
   const status = await run('git', ['-C', batch.worktree, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
-  return status.code === 0 && status.stdout === '';
+  if (status.code !== 0 || status.stdout !== '') return false;
+  // That status does not enter submodules, so a tree that has any is refused (#8107): nothing under it would be checked,
+  // and the repository uses none. A gitlink (mode 160000) needs no .gitmodules, so the tree is asked, and a listing that
+  // cannot be read is a refusal too; lstat catches a .gitmodules the tree has no gitlink for.
+  const tree = await run('git', ['-C', batch.worktree, 'ls-tree', '-r', 'HEAD']);
+  if (tree.code !== 0 || /^160000 /m.test(tree.stdout ?? '')) return false;
+  try { lstatSync(join(batch.worktree, '.gitmodules')); return false; } catch { /* none, as expected */ }
+  return true;
 }
 
 /** Rebuild pinned subsets on the original base; these diagnostic trees are never pushable. */
