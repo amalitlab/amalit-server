@@ -1,0 +1,40 @@
+/**
+ * #8236 (step 2, Holger's QYB decision): where the test harness connects when `TEST_DATABASE_URL` is not set.
+ *
+ * On a host whose Postgres has a unix socket at `/var/run/postgresql` (orca1, where `holger` is admitted by `peer` on it) the
+ * default is the one accepted socket form, `postgresql://holger@localhost/hadron_test?host=/var/run/postgresql`. It parses with
+ * `new URL`, so `withDbName`, `baseDbName`, `isLocalDbHost` and the other URL callers in `dbWorkers.ts` need no change, and
+ * Prisma and node-postgres both read `host=` as the socket directory. The empty-host form (`postgresql://holger@/db?...`) is not
+ * accepted: `new URL` throws on it.
+ *
+ * Anywhere else (a machine without that socket: macOS, a dev box with Postgres on TCP only, a CI lane) the default stays the
+ * TCP URL it has always been, so the socket default removes no platform. `TEST_DATABASE_URL`, when set, wins as before.
+ *
+ * Imports nothing above `shared`, and only `node:fs`: `vitest.config.ts` and `dbWorkers.ts` both ask it. The merge train does NOT:
+ * `scripts/merge-train-test.mjs` keeps its own TCP default and refuses a `host=` parameter (`scripts/merge-train5976-boundary.test.ts`).
+ */
+import { existsSync } from 'node:fs';
+
+/** The directory Postgres keeps its unix socket in on a Debian-family host, and the socket file inside it. */
+export const PG_SOCKET_DIR = '/var/run/postgresql';
+export const PG_SOCKET_FILE = `${PG_SOCKET_DIR}/.s.PGSQL.5432`;
+
+/** The default when there is no socket, and everywhere the socket is absent: today's TCP URL. */
+export const TCP_TEST_DB_URL = 'postgresql://holger@localhost:5432/hadron_test';
+/** The one accepted socket form. */
+export const SOCKET_TEST_DB_URL = `postgresql://holger@localhost/hadron_test?host=${PG_SOCKET_DIR}`;
+
+export interface DefaultTestDbUrlOptions {
+  /** The environment to read `TEST_DATABASE_URL` from. Default: `process.env`. */
+  env?: Record<string, string | undefined>;
+  /** Whether the socket file exists. Default: look at {@link PG_SOCKET_FILE}. */
+  socketExists?: boolean;
+}
+
+/** `TEST_DATABASE_URL` when set; else the socket URL when the socket exists; else the TCP URL. */
+export function defaultTestDbUrl(opts: DefaultTestDbUrlOptions = {}): string {
+  const env = opts.env ?? process.env;
+  const set = env.TEST_DATABASE_URL;
+  if (set !== undefined) return set;
+  return (opts.socketExists ?? existsSync(PG_SOCKET_FILE)) ? SOCKET_TEST_DB_URL : TCP_TEST_DB_URL;
+}

@@ -52,9 +52,16 @@ for arg in "$@"; do
   esac
 done
 
-LOCAL_HOST="postgresql://holger@localhost:5432"
-TARGET_URL="$LOCAL_HOST/$TARGET_DB"
-ADMIN_URL="$LOCAL_HOST/postgres"
+# #8236: the default local database URL is the unix socket where there is one (`holger` is admitted by `peer` on it), else TCP as before.
+local_db_url() {
+  if [[ -S /var/run/postgresql/.s.PGSQL.5432 ]]; then
+    echo "postgresql://holger@localhost/$1?host=/var/run/postgresql"
+  else
+    echo "postgresql://holger@localhost:5432/$1"
+  fi
+}
+TARGET_URL="$(local_db_url "$TARGET_DB")"
+ADMIN_URL="$(local_db_url postgres)"
 
 # ── guards ───────────────────────────────────────────────────────────────────
 if [[ -z "${PROD_DATABASE_URL:-}" ]]; then

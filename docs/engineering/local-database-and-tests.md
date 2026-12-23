@@ -20,6 +20,18 @@ the "Production database" section.
 | `hadron_test` | Vitest's base name. **Parallel mode (default) never reads it** (#1922): each run clones `hadron_test_s<fingerprint>`, a template globalSetup builds from EMPTY for the checkout's schema. Serial mode (`AMALIT_TEST_PARALLEL=0`) runs against `hadron_test` itself, rebuilt by `pnpm db:test-setup`. | `holger` | `postgresql://holger@localhost:5432/hadron_test` |
 | `hadron_dev` | **Deprecated / unused.** Older docs + the `db:dev-reset` script pointed here while `.env` actually used `hadron`; that split caused a long-running "phantom drift" confusion. Don't rely on it. | `holger` | `postgresql://holger@localhost:5432/hadron_dev` |
 
+**Socket or TCP (#8236).** The connection strings above are the TCP form. Where Postgres has a unix socket at
+`/var/run/postgresql/.s.PGSQL.5432` (orca1, where `holger` is admitted by `peer` through a pg_ident map), the harness and the
+dev scripts default to the one accepted socket form, `postgresql://holger@localhost/<db>?host=/var/run/postgresql`: Prisma,
+node-postgres and `psql` all read `host=` as the socket directory. The empty-host form (`postgresql://holger@/<db>?...`) is not
+accepted: `new URL` throws on it, and `dbWorkers.ts` parses every URL with it. Where the socket file does not exist (macOS, a dev
+box with TCP only, CI), the default is the TCP URL, unchanged. The rule lives in one helper,
+`src/shared/test/defaultTestDbUrl.ts` (`vitest.config.ts` and `dbWorkers.ts`'s `baseTestDbUrl` both ask it); the three dev scripts
+(`scripts/dev-setup.sh`, `scripts/reset-db.sh`, `scripts/dev-from-prod-snapshot.sh`) carry the same rule in shell. `TEST_DATABASE_URL`,
+when set, wins. A checkout's `.env` `DATABASE_URL` is its own: it is not rewritten by this default. The merge train is not the
+harness: `scripts/merge-train-test.mjs` keeps its TCP default and refuses a `host=` parameter, so the batch stays on TCP as
+`hadron_train` (pinned in `scripts/merge-train5976-boundary.test.ts`).
+
 Both `hadron` and `hadron_test` are managed via `prisma db push` (no migration
 history on these DBs — `prisma migrate dev/deploy` does not work cleanly because
 older migrations reference the dropped `stations` table).

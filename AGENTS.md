@@ -119,6 +119,11 @@ dev, the test databases and the disposable E2E stacks run **single-role**: `holg
 
 - `hadron` is the canonical dev DB; `.env` (gitignored) is the single source of truth for it. `hadron_dev` is
   deprecated.
+- **Socket or TCP (#8236).** Where Postgres has a unix socket at `/var/run/postgresql` (orca1, where `holger` is admitted by
+  `peer`), the harness default and the dev scripts' default are the socket URL
+  `postgresql://holger@localhost/<db>?host=/var/run/postgresql`; anywhere else they stay
+  `postgresql://holger@localhost:5432/<db>`. The rule is one helper, `src/shared/test/defaultTestDbUrl.ts`; `TEST_DATABASE_URL`
+  wins. The merge train is not the harness: it stays on TCP as `hadron_train` and refuses `host=`.
 - Tests never touch dev data: `vitest.config.ts` pins `DATABASE_URL` to `hadron_test`. Parallel runs (the default) clone
   a per-schema template `hadron_test_s<fingerprint>` that globalSetup builds from empty (#1922); never push into a test
   template by hand. Serial mode (`AMALIT_TEST_PARALLEL=0`) needs `pnpm db:test-setup` after a schema change.

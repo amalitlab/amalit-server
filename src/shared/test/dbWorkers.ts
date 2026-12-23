@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { hostname } from 'node:os';
 import type { Client } from 'pg';
+import { defaultTestDbUrl } from './defaultTestDbUrl.js';
 
 /**
  * Per-worker test-database plumbing so the vitest suite can run files in
@@ -84,9 +85,9 @@ export function testMaxWorkers(raw: string | undefined): number | undefined {
   return n;
 }
 
-/** The template DB URL (CI/dev override via TEST_DATABASE_URL). */
+/** The template DB URL: `TEST_DATABASE_URL`, else the socket URL where the socket exists, else TCP (#8236, `defaultTestDbUrl`). */
 export function baseTestDbUrl(): string {
-  return process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test';
+  return defaultTestDbUrl();
 }
 
 /** Rewrite only the database name (last path segment) of a pg connection string. */

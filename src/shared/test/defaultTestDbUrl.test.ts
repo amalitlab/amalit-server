@@ -1,0 +1,75 @@
+/**
+ * #8236 step 2: the harness default is the unix socket where there is one, TCP where there is not, and `TEST_DATABASE_URL`
+ * wins; every URL helper of `dbWorkers.ts` takes the one accepted socket form and keeps its `host=` parameter.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl,
+} from './defaultTestDbUrl.js';
+import {
+  baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, withDbName, workerDbName, workerDbUrl,
+} from './dbWorkers.js';
+
+afterEach(() => { vi.unstubAllEnvs(); });
+
+describe('defaultTestDbUrl (#8236)', () => {
+  it('the socket exists: the one accepted socket form', () => {
+    expect(defaultTestDbUrl({ env: {}, socketExists: true })).toBe('postgresql://holger@localhost/hadron_test?host=/var/run/postgresql');
+    expect(defaultTestDbUrl({ env: {}, socketExists: true })).toBe(SOCKET_TEST_DB_URL);
+  });
+
+  it('the socket is absent: today\'s TCP URL, so a machine without the socket loses nothing', () => {
+    expect(defaultTestDbUrl({ env: {}, socketExists: false })).toBe('postgresql://holger@localhost:5432/hadron_test');
+    expect(defaultTestDbUrl({ env: {}, socketExists: false })).toBe(TCP_TEST_DB_URL);
+  });
+
+  it('TEST_DATABASE_URL wins, whether the socket exists or not', () => {
+    const env = { TEST_DATABASE_URL: 'postgresql://ci@localhost:5433/ci_db' };
+    expect(defaultTestDbUrl({ env, socketExists: true })).toBe(env.TEST_DATABASE_URL);
+    expect(defaultTestDbUrl({ env, socketExists: false })).toBe(env.TEST_DATABASE_URL);
+  });
+
+  it('with no option, it reads process.env and the real socket path', () => {
+    vi.stubEnv('TEST_DATABASE_URL', 'postgresql://ci@localhost:5433/ci_db');
+    expect(defaultTestDbUrl()).toBe('postgresql://ci@localhost:5433/ci_db');
+  });
+});
+
+describe('the URL helpers take the one accepted socket form (#8236)', () => {
+  const socket = SOCKET_TEST_DB_URL;
+
+  it('withDbName swaps the database name and keeps host=', () => {
+    const swapped = new URL(withDbName(socket, 'hadron_test_w3'));
+    expect(swapped.pathname).toBe('/hadron_test_w3');
+    expect(swapped.searchParams.get('host')).toBe(PG_SOCKET_DIR);
+    expect(swapped.hostname).toBe('localhost');
+  });
+
+  it('baseDbName reads the database name off it', () => {
+    expect(baseDbName(socket)).toBe('hadron_test');
+  });
+
+  it('isLocalDbHost is true for it', () => {
+    expect(isLocalDbHost(socket)).toBe(true);
+  });
+
+  it('baseTestDbUrl, workerDbUrl, maintenanceUrl and runTemplateUrl keep host= and change only what they name', () => {
+    vi.stubEnv('TEST_DATABASE_URL', socket);
+    expect(baseTestDbUrl()).toBe(socket);
+    const worker = new URL(workerDbUrl(3));
+    expect(worker.pathname).toBe(`/${workerDbName(3)}`);
+    expect(worker.searchParams.get('host')).toBe(PG_SOCKET_DIR);
+    expect(worker.searchParams.get('connection_limit')).not.toBeNull();
+    const maintenance = new URL(maintenanceUrl());
+    expect(maintenance.pathname).toBe('/postgres');
+    expect(maintenance.searchParams.get('host')).toBe(PG_SOCKET_DIR);
+    expect(maintenance.searchParams.has('connection_limit')).toBe(false);
+    const template = new URL(runTemplateUrl('12345'));
+    expect(template.pathname).toBe(`/${runTemplateDbName('12345')}`);
+    expect(template.searchParams.get('host')).toBe(PG_SOCKET_DIR);
+  });
+
+  it('the empty-host form is not accepted: new URL throws on it, which is why it is not the default', () => {
+    expect(() => new URL('postgresql://holger@/hadron_test?host=/var/run/postgresql')).toThrow();
+  });
+});
