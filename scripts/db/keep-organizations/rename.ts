@@ -44,6 +44,8 @@ export interface Moved {
 
 export interface RenamePlan {
   moved: Moved[];
+  /** #8266: the moved rows whose new URN the input's `renames` names, as `<kind> <old> -> <new>`. */
+  renamedByMap: string[];
   /** Rows whose column holds a mention, per `table.column`: each is rewritten. */
   rewrites: Record<string, number>;
   /** Nodes that read APPROVED and whose title, abstract or content is rewritten: under their new URN, approve again on the target. */
@@ -59,7 +61,7 @@ export interface RenamePlan {
 }
 
 /** A plan without a rename: fresh lists each time, so no caller can change another's. */
-export const noRename = (): Omit<RenamePlan, 'moved'> => ({
+export const noRename = (): Omit<RenamePlan, 'moved' | 'renamedByMap'> => ({
   rewrites: {},
   approvalsSuperseded: [],
   approvalSnapshotRewritten: [],
@@ -74,8 +76,20 @@ const REWRITTEN = 'SELECT id FROM pg_temp.keep_rewritten_nodes';
 /** The approval-hashed fields (approvalHash.ts): a rewrite of one of them supersedes an approval. */
 const APPROVED_FIELDS = ['name', 'abstract', 'content'];
 
-/** The moved rows, from the keep sets `buildKeepSets` filled, with their new URNs. */
-export async function movedUrns(c: Client, serverOrganization: string): Promise<Moved[]> {
+/** The part of a new URN after its owner: one segment, as a slug. */
+const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * The moved rows, from the keep sets `buildKeepSets` filled, with their new URNs: `<serverOrganization>:<slug>`, or the
+ * one `renames` names (#8266). A key that is not a moved row (in any letter case), a key named twice, or a new URN that
+ * is not `<serverOrganization>:<slug>` refuses. Whether a new URN is free is judged after, for every moved row alike
+ * (`refuseCollisions`).
+ */
+export async function movedUrns(
+  c: Client,
+  serverOrganization: string,
+  renames: Readonly<Record<string, string>> = {},
+): Promise<Moved[]> {
   const { rows } = await c.query(
     `SELECT 'agent' AS kind, urn, owner_user_id IS NOT NULL AS personal FROM agents WHERE id IN (${MOVED_AGENTS})
      UNION ALL SELECT 'memory', urn, owner_user_id IS NOT NULL FROM memories WHERE id IN (${MOVED_MEMORIES}) ORDER BY 1, 2`,
@@ -86,11 +100,25 @@ export async function movedUrns(c: Client, serverOrganization: string): Promise<
     throw new KeepRefusal(
       `keepAgents would move what a person owns to the server organization, which nobody has decided: ${personal.join(', ')}`,
     );
-  return rows.map((r) => {
+  const moved: Moved[] = rows.map((r) => {
     const cut = (r.urn as string).indexOf(':');
     if (cut < 1) throw new KeepRefusal(`${r.kind} ${r.urn}: the URN has no owner part to rename`);
     return { kind: r.kind, old: r.urn, new: serverOrganization + (r.urn as string).slice(cut) };
   });
+  const byOld = new Map(moved.map((m) => [m.old.toLowerCase(), m]));
+  const wrong: string[] = [];
+  const named = new Set<string>();
+  for (const [old, to] of Object.entries(renames)) {
+    const m = byOld.get(old.toLowerCase());
+    if (!m) wrong.push(`${old} is not an Agent or memory that keepAgents moves`);
+    else if (named.has(old.toLowerCase())) wrong.push(`${old} is named twice`);
+    else if (!to.startsWith(`${serverOrganization}:`) || !SLUG.test(to.slice(serverOrganization.length + 1)))
+      wrong.push(`${old} -> ${to} is not ${serverOrganization}:<slug>`);
+    else m.new = to;
+    named.add(old.toLowerCase());
+  }
+  if (wrong.length) throw new KeepRefusal(`renames:\n${wrong.join('\n')}`);
+  return moved;
 }
 
 /**
@@ -265,11 +293,18 @@ async function nodeUrns(c: Client, rewrite: (s: string) => string, sql: string, 
  * set
  * `rewritten_nodes` (every kept node with a mention), which the plan hash covers like every other keep set.
  */
-export async function planRename(c: Client, cat: Catalog, serverOrganization: string): Promise<RenamePlan> {
+export async function planRename(
+  c: Client,
+  cat: Catalog,
+  serverOrganization: string,
+  renames: Readonly<Record<string, string>> = {},
+): Promise<RenamePlan> {
   await c.query('CREATE TEMP TABLE IF NOT EXISTS keep_rewritten_nodes (id text PRIMARY KEY)');
   await c.query('TRUNCATE keep_rewritten_nodes');
-  const moved = await movedUrns(c, serverOrganization);
-  if (!moved.length) return { moved, ...noRename() };
+  const moved = await movedUrns(c, serverOrganization, renames);
+  const named = new Set(Object.keys(renames).map((k) => k.toLowerCase()));
+  const renamedByMap = moved.filter((m) => named.has(m.old.toLowerCase())).map((m) => `${m.kind} ${m.old} -> ${m.new}`);
+  if (!moved.length) return { moved, renamedByMap, ...noRename() };
   await refuseCollisions(c, cat, moved);
   const { source, rewrite } = matcher(moved);
   const columns = await scannable(c, cat);
@@ -392,6 +427,7 @@ export async function planRename(c: Client, cat: Catalog, serverOrganization: st
   );
   return {
     moved,
+    renamedByMap,
     rewrites,
     approvalsSuperseded,
     approvalSnapshotRewritten,
