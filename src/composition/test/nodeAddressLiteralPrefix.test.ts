@@ -130,4 +130,22 @@ describe('node address prefix selection', () => {
     } });
     expect(await activeRuns()).toMatchObject({ count: 1 });
   });
+
+  it('the transfer preview counts only runs currently at the memory\'s own address', async () => {
+    const user = await db.user.findFirstOrThrow({ where: { githubId: 7158 } });
+    const mem = await db.memory.create({ data: { ownerUserId: user.id, userId: user.id, urn: 'lit-owner:a_b', name: 'Own', class: 'private' } });
+    const org = await db.organization.findFirstOrThrow({ where: { urn: 'lit-own' } });
+    const agent = await db.agent.create({ data: { organizationId: org.id, urn: 'lit-own:agent', name: 'agent' } });
+    const app = await db.app.create({ data: { organizationId: org.id, urn: 'lit-own:app', name: 'app' } });
+    const run = (curNodeUrn: string) => db.appRun.create({ data: {
+      id: generateId(), ownerUserId: user.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING',
+      entryNodeUrn: 'elsewhere:start', curNodeUrn,
+    } });
+    const activeRuns = async () => (await M.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org.id, targetClass: 'knowledge', dryRun: true }, ctx))
+      .dependents.find((d: { kind: string }) => d.kind === 'Active runs');
+    await run('lit-owner:aXb:flow');
+    expect(await activeRuns()).toMatchObject({ count: 0 });
+    await run('lit-owner:a_b:flow');
+    expect(await activeRuns()).toMatchObject({ count: 1 });
+  });
 });
