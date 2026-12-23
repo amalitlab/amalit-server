@@ -839,6 +839,11 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['a blank-only line of two blanks after a break', '</textarea>\n***\n   \t\n  ~~~'],
     ['`- \\t` after a break: an empty item', '</textarea>\n***\n- \t\n  ~~~'],
     ['a closed top-level fence whose closer is the last line', '</textarea>\n#\n*\n--\n  ~~~\n~~~'],
+    // E001's LOCAL delta at f093476c. F2: `[b]:` in the HTML block `<y>` opens is the block's text, so no blank line goes before the closer.
+    // F3: under a paragraph `* \t` and `- \t` interrupt it as empty items (a bullet and a space; a tab, so no setext underline).
+    ['F2: `[b]:` inside an HTML block', '- --\n    >\n<y>\n  ```\n[b]:'],
+    ['F3: `* \\t` under `=` after a tab break', '</textarea>\n*\t**\n=\n* \t\n  ~~~\n~~~'],
+    ['F3: `- \\t` under `--` after `- ~~~`', '</textarea>\n- ~~~\n--\n- \t\n  ~~~\n~~~'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);

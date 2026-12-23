@@ -2113,11 +2113,14 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       /^[ \t]*\r?$/.test(line.slice(it[1].length + it[2].length)) || (/^\d/.test(it[2]) && !/^1[.)]$/.test(it[2]));
     let opensNoItem: boolean = endsList || (atBlock && (blankAfter || (underParagraph && interruptsNothing(item!))));
     // Two blanks or more after the marker are a character after the first for marked's `list` rule, so where no paragraph is open (after a
-    // thematic break or a heading) the line is an empty item (`-\t--` / `- \t`: E001's LOCAL delta at b7db1861, F1). Not for `-` and spaces
-    // alone: that is a setext underline to `lheading`, whose text may run back across a break (`--` / `***` / `-  `). Under a paragraph this
-    // is #6600 item 10, carried to #8211.
+    // thematic break or a heading) the line is an empty item (`-\t--` / `- \t`: E001's LOCAL delta at b7db1861, F1). Under a paragraph too
+    // where the marker interrupts one (`-`, `*`, `+`, `1.` or `1)` then a blank: marked's paragraph rule) and `lheading` cannot take the line:
+    // as text it is a bullet and a space, which no heading's text holds, and as an underline it has a tab (`=` / `* \t`, `--` / `- \t`: E001's
+    // LOCAL delta at f093476c, F3). Not for `-` and spaces alone, anywhere: that is a setext underline, whose text may run back across a
+    // break (`--` / `***` / `-  `); that form under a paragraph is what stays of #6600 item 10 (#8211).
     const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
-    if (opensNoItem && !endsList && !underParagraph && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest))) opensNoItem = false;
+    if (opensNoItem && !endsList && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest)) &&
+      (!underParagraph || (!quotePara && /^(?:[-*+]|1[.)])$/.test(item![2]) && /^ /.test(rest)))) opensNoItem = false;
     if (item !== null && opensNoItem && /^[ \t]{2,}\r?$/.test(rest)) markerBlanksDoubt = true;
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
@@ -2832,6 +2835,18 @@ function closeOnce(text: string): string | null {
 /** {@link tryCloseFenceAtEnd}: a line that is a link label and a colon with nothing after them (marked reads its destination on the next line). */
 const DANGLING_LINK_LABEL = /^ {0,3}\[(?!\s*\])(?:\\[^]|[^[\]\\])+\]:[ \t]*\r?$/;
 
+/** {@link tryCloseFenceAtEnd}: whether a line of the text's last block (back to a blank line) starts with `<` within three spaces. Read from the end. */
+function lastBlockMayHoldHtml(text: string): boolean {
+  for (let end = text.length; ;) {
+    const start = text.lastIndexOf('\n', end - 1) + 1;
+    const line = text.slice(start, end);
+    if (/^[ \t]*\r?$/.test(line)) return false;
+    if (/^ {0,3}</.test(line)) return true;
+    if (start === 0) return false;
+    end = start - 1;
+  }
+}
+
 /** Fixed text: no body, no length. */
 function warnNoCloser(): void {
   console.warn('spec_document_fence_close_failed: no closing lines leave the next anchor live; the body is shown as authored');
@@ -2854,7 +2869,11 @@ function tryCloseFenceAtEnd(text: string, legacy = false): string | null {
   // A last line that is a link label and a colon alone is a definition whose destination marked takes from the next line, so a closer right
   // under it would be that destination, not a fence line: a blank line keeps them apart (E001's LOCAL delta at b7db1861, F2: `x` / `- \t` /
   // `  ~~~` / `[b]:`). Not in the legacy pass.
-  const sep = (text.endsWith('\n') ? '' : '\n') + (!legacy && DANGLING_LINK_LABEL.test(text.replace(/\r?\n$/, '').slice(text.replace(/\r?\n$/, '').lastIndexOf('\n') + 1)) ? '\n' : '');
+  // Not where a line of that last block may open an HTML block (`<y>` above `[b]:`): there the label is the block's text, and a blank line
+  // would end the block before the closer (E001's LOCAL delta at f093476c, F2).
+  const trimmed = text.replace(/\r?\n$/, '');
+  const sep = (text.endsWith('\n') ? '' : '\n') +
+    (!legacy && DANGLING_LINK_LABEL.test(trimmed.slice(trimmed.lastIndexOf('\n') + 1)) && !lastBlockMayHoldHtml(trimmed) ? '\n' : '');
   if (container === true) {
     // #7453: asked only here, where the body would be left as it is, so no body that gets a closer today gets another one.
     const run = legacy ? null : topFenceOpenPastItems(text);
