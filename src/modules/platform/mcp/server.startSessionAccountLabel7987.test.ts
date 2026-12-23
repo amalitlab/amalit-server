@@ -34,7 +34,7 @@ describe('hadron_start_session accountLabel (#7987)', () => {
 
   it('refuses a blank label and writes no session', async () => {
     const out = await createTestableMcpServer(auth()).callToolText('hadron_start_session', { description: 'plain', accountLabel: '  ' });
-    expect(out).toContain('accountLabel is an account label of 1 to 64 characters');
+    expect(out).toContain('accountLabel must be an account label');
     expect(await db.session.count()).toBe(0);
   });
 });

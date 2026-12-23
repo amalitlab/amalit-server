@@ -116,7 +116,11 @@ export async function attributeAccountUse(db: Pick<PrismaClient, 'agentTask' | '
     WITH b AS (${segments}),
     ev AS (
       SELECT e.created_at, e.tokens_in, e.tokens_out, s.account_label AS account,
-             CASE WHEN s.deleted_at IS NULL THEN s.worker_id END AS worker_id
+             -- A worker is named only while the session stands and only if it is this App's own (a start gates that, but no
+             -- constraint holds it): any other worker id never reaches a row or a cursor.
+             CASE WHEN s.deleted_at IS NULL
+                   AND EXISTS (SELECT 1 FROM workers w WHERE w.id = s.worker_id AND w.app_id = ${q.appId})
+                  THEN s.worker_id END AS worker_id
         FROM sessions s
         JOIN usage_events e ON e.session_id = s.id
        WHERE s.app_id = ${q.appId} AND s.started_at < ${to}

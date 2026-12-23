@@ -221,7 +221,8 @@ export const accountUsageQueries = {
       return {
         rows: page.map(({ r }) => ({
           account: r.account,
-          worker: r.workerId ? { id: r.workerId, name: r.workerName ?? '' } : null,
+          // Only a worker this App holds is named; any other reads as none (cor:agt:140:03, the plan's section 4).
+          worker: r.workerId && r.workerName !== null ? { id: r.workerId, name: r.workerName } : null,
           task: r.taskId ? taskById.get(r.taskId) ?? null : null,
           events: r.events,
           taskAmbiguousEvents: r.taskAmbiguousEvents,

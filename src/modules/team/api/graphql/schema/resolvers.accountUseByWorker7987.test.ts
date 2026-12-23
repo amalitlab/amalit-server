@@ -289,6 +289,21 @@ describe('the App fence', () => {
     expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
   });
 
+  it('a session of this App bound to another App\'s worker names no worker, in the row or in a cursor', async () => {
+    // A start refuses this (the worker must be the session's App's), but no constraint holds it, so the read does too.
+    const s = await session({ workerId: cid, label: 'team-a' });
+    const own = await session({ workerId: ada, label: 'team-a' });
+    await use({ sessionId: s, min: 10 });
+    await use({ sessionId: own, min: 10 });
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 },
+      { account: 'team-a', worker: null, task: null, events: 1, ambiguous: 0 },
+    ]);
+    const page = await read(member, { first: 1 }) as { nextCursor: string };
+    expect(Buffer.from(page.nextCursor, 'base64url').toString('utf8')).not.toContain(cid);
+    expect(JSON.stringify(await read(member, {}))).not.toContain(cid);
+  });
+
   it('a worker ref of another App answers like a worker that does not exist', async () => {
     const s = await session({ workerId: ada, label: 'team-a' });
     await use({ sessionId: s, min: 20 });

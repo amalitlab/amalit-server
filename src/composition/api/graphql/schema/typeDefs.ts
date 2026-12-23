@@ -1163,8 +1163,8 @@ const restTypeDefs = `#graphql
     transcriptPath: String
     """
     #7987: the account label (see SessionInput.accountLabel), recorded on a session the redemption starts only. An open
-    session it resumes keeps the label of its start: never overwritten, never filled. Blank or longer than 64 characters:
-    BAD_USER_INPUT, before any claim is spent.
+    session it resumes keeps the label of its start: never overwritten, never filled. A label that breaks SessionInput.accountLabel's
+    rule: BAD_USER_INPUT, before any claim is spent.
     """
     accountLabel: String
     """
@@ -6319,8 +6319,9 @@ const restTypeDefs = `#graphql
     """
     #7987 (account usage S2; the draft account-use attribution rule, not yet in the corpus):
     the subscription account this session runs on, as the label the host's collector writes on its account-usage
-    snapshots (hrn:node:hadronmemory.com:specs:cor:agt:140:01). Trimmed; 1 to 64 characters, otherwise BAD_USER_INPUT
-    before anything is written. Recorded once, at this start, and never changed after: a resume neither overwrites nor
+    snapshots (hrn:node:hadronmemory.com:specs:cor:agt:140:01). Trimmed, then held to the collector's rule: not blank, no @
+    (never an email address), no control character, at most 64 bytes; otherwise BAD_USER_INPUT before anything is
+    written, without echoing the value. Recorded once, at this start, and never changed after: a resume neither overwrites nor
     fills it, so every use of the session is attributed to this account (accountUseByWorker). Omitted or null records none.
     """
     accountLabel: String
@@ -7571,7 +7572,8 @@ const restTypeDefs = `#graphql
     none the row has no task; with several it has no task and counts the use in taskAmbiguousEvents, never giving it to one
     of them. Nothing is dropped: a session with no worker, a deleted session and a session that recorded no account are
     reported with no worker or no account. An event the App stamped from a session that is gone or is another App's is
-    reported with neither, so another App's worker or account is never named. The window is at most 31 days; to after
+    reported with neither, so another App's worker or account is never named, and a session's worker that is not this App's
+    own is never named either. The window is at most 31 days; to after
     from. account narrows to one label; workerRef (an id or worker URN) to one worker of this App, and one of another App
     answers BAD_USER_INPUT exactly like one that names nothing. Rows are ordered by account (none last), worker name (none
     last), then task (none first), and paged by first (default 50, 1 to 200) and the opaque cursor after. Arguments are
@@ -16328,7 +16330,7 @@ const restTypeDefs = `#graphql
   type AccountUseRow {
     "The label the session recorded at its start; null when it recorded none, or the session is gone or another App's."
     account: String
-    "Null when the session had no worker, was deleted, is gone or is another App's."
+    "Null when the session had no worker, was deleted, is gone or is another App's, or its worker is not this App's."
     worker: AccountUseWorker
     "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents)."
     task: AccountUseTask

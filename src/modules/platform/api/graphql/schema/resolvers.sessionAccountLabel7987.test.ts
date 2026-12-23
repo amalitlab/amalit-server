@@ -56,12 +56,26 @@ describe('startSession records the account label once, at the start', () => {
     expect(await label(s.id)).toBeNull();
   });
 
-  it('accepts 64 characters and refuses 65, a blank label and an empty one, before anything is written', async () => {
+  it('accepts 64 bytes and refuses 65, a blank label and an empty one, before anything is written', async () => {
     expect(await label((await start({ accountLabel: 'x'.repeat(64) })).id)).toBe('x'.repeat(64));
     await db.session.updateMany({ data: { endedAt: new Date() } });
     for (const bad of ['x'.repeat(65), '   ', '']) {
       const id = generateId();
       expect(await code(start({ accountLabel: bad }, id))).toBe('BAD_USER_INPUT');
+      expect(await db.session.findUnique({ where: { id } })).toBeNull();
+    }
+  });
+
+  it('holds the collector\'s rule: bytes not characters, no @, no control character, no unpaired surrogate (cor:agt:140:01)', async () => {
+    // 21 three-byte characters are 63 bytes; 22 are 66 bytes though only 22 characters.
+    expect(await label((await start({ accountLabel: '€'.repeat(21) })).id)).toBe('€'.repeat(21));
+    await db.session.updateMany({ data: { endedAt: new Date() } });
+    for (const bad of ['€'.repeat(22), 'ada@example.com', 'team\ta', 'team\u007fa', 'team\ud800a']) {
+      const id = generateId();
+      const err = await start({ accountLabel: bad }, id).then(() => null, (e: unknown) => e as { message: string; extensions?: { code?: string } });
+      expect(err?.extensions?.code).toBe('BAD_USER_INPUT');
+      // The refusal never echoes the value: a refused label may be an email address.
+      expect(err?.message).not.toContain(bad);
       expect(await db.session.findUnique({ where: { id } })).toBeNull();
     }
   });
