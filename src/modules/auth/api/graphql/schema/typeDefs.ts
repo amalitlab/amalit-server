@@ -173,7 +173,7 @@ export const authTypeDefs = `#graphql
     email: String
     "Avatar image URL (#2574, hrn:node:hadronmemory.com:specs:cor:acl:070:01). Identity tier: visible to any signed-in viewer."
     avatarUrl: String
-    "Platform roles; an empty list is returned to viewers without personal-field access."
+    "Platform roles; an empty list is returned to viewers without personal-field access, and to a worker session's credential on its holder's own row (it acts with no platform role)."
     roles: [Role!]!
     maxReferrals: Int
   }
