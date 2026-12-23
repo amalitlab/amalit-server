@@ -806,6 +806,11 @@ describe('#6600: E001\'s LOCAL delta at b7db1861', () => {
     ['F2: a closed top-level fence before an unclosed one', '</textarea>\n#\n*\n--\n  ~~~\n~~~\n ~~~'],
     ['F2: a closer under `[b]:` (tilde)', 'x\n- \t\n  ~~~\n[b]:'],
     ['F2: a closer under `[b]:` (backtick)', 'x\n- \t\n  ```\n[b]:'],
+    // The author's differential at the first fix: a tab break that ends an item only where marked's list loop ends it (an empty item before
+    // it, a bullet-like start), and one a setext underline below takes for heading text.
+    ['a tab break after two empty items', '</textarea>\n-\n-\n *  \t**\n\tc\n   ~~~'],
+    ['a bullet-like tab break under `1.\\t>`', '</textarea>\n-\n1.\t>\n *  \t**\n\tc\n   ~~~'],
+    ['`--` / `_\\t__` / `-`: heading text', '</textarea>\n-\n--\n_\t__\n-\n  ~~~'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);

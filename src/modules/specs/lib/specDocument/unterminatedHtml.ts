@@ -2052,6 +2052,15 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
   const prefixEnd = text.lastIndexOf('\n', from - 1) + 1;
   const runBeforeMayClose = (f: number): boolean => fenceRunBeforeMayClose(text, f, prefixEnd, look);
+  // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces).
+  const underlineAhead = (e: number): boolean => {
+    for (let c = e; c !== -1 && c + 1 < to;) {
+      const ce = text.indexOf('\n', c + 1);
+      if (/^ {0,3}(?:=+|-+) *\r?$/.test(text.slice(c + 1, ce === -1 ? text.length : ce))) return true;
+      c = ce;
+    }
+    return false;
+  };
   for (let s = from + 1; s < to;) {
     const e = text.indexOf('\n', s);
     const line = text.slice(s, e === -1 ? text.length : e);
@@ -2142,9 +2151,16 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // included) marked takes it as one more paragraph line.
     // The line's shape is tested first and `base` found only for a line that has it, so a long run of plain lines costs nothing per open item.
     // A thematic break takes tabs between its marks as well as spaces at the top level (marked's `hr`: ` *  \t**`, E001's LOCAL delta at
-    // fc3f77cd), but spaces only while an item is open (the `hrRegex` of marked's list loop: `_\t__` under `* >` ends no item, E001's LOCAL
-    // delta at b7db1861, F1).
-    const endsShape = (listed.length > 0 ? ENDS_ITEM_SHAPE : ENDS_TOP_SHAPE).exec(line.slice(indent));
+    // fc3f77cd). marked's list loop tests a line with spaces only, so one with a tab ends an open item only where the item ends there anyway:
+    // it takes no lazy line, or the line starts like a bullet (`* `, `- `: its next-item test). A lazy line stays the item's (`_\t__` under
+    // `* >`: E001's LOCAL delta at b7db1861, F1). Under a paragraph with a setext underline ahead in this range, `lheading` may take the line
+    // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`).
+    const shapeAt = line.slice(indent);
+    let endsShape = ENDS_ITEM_SHAPE.exec(shapeAt);
+    if (endsShape === null && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
+      const top = ENDS_TOP_SHAPE.exec(shapeAt);
+      if (top !== null && !(underParagraph && underlineAhead(e))) endsShape = top;
+    }
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
