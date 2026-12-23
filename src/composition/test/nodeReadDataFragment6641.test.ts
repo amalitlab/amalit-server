@@ -42,6 +42,10 @@ async function node(loc: string, content: string, memoryId = mem.id) {
 
 const read = (ref: string, c: Context = adminCtx()) => Q.node({}, { ref }, c);
 const batch = (refs: string[], c: Context = adminCtx()) => Q.nodeBatch({}, { refs }, c);
+// A write's refusal, as the caller sees it: its code and its message.
+const refusal = (e: Error & { extensions?: { code?: unknown } }) => ({ code: e.extensions?.code ?? e.constructor.name, message: e.message });
+// A write resolves `<node>#data` as a literal loc through the shared resolveNodeRef, which names no node: not found.
+const WRITE_REFUSAL = { code: 'NODE_NOT_FOUND', message: 'Node not found' };
 
 const mcpAuth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` } as AuthContext);
 const mcpGet = (ref: string, userId = admin, roles = ['ADMIN']) =>
@@ -196,8 +200,39 @@ describe('#6641 GraphQL: the gate runs on the resolved parent (acceptance 3, cor
     const missing = await batch([`${urn('never')}#data`], ctx(outsider));
     expect(denied.nodes).toEqual([]);
     expect(denied.unavailable).toEqual([`${urn('secret')}#data`]);
-    expect(JSON.stringify({ ...denied, unavailable: denied.unavailable.map((r: string) => r.replace('secret', 'X')) }))
-      .toBe(JSON.stringify({ ...missing, unavailable: missing.unavailable.map((r: string) => r.replace('never', 'X')) }));
+    expect(JSON.stringify({ ...denied, unavailable: denied.unavailable.map((r: string) => r.replaceAll('secret', 'X')) }))
+      .toBe(JSON.stringify({ ...missing, unavailable: missing.unavailable.map((r: string) => r.replaceAll('never', 'X')) }));
+  });
+
+  // PR #8209 BLIND (Jessie) P2: refs naming one denied node twice must each be listed, as two refs naming nothing are. Deduping
+  // them on the resolved id before the gate listed one ref, which told the caller the two named one existing node.
+  it('a denied node named plainly and by #data lists both refs, as a missing node named twice does', async () => {
+    await node('secret', 'SECRET');
+    const denied = await batch([urn('secret'), `${urn('secret')}#data`], ctx(outsider));
+    const missing = await batch([urn('never'), `${urn('never')}#data`], ctx(outsider));
+    expect(denied.nodes).toEqual([]);
+    expect(denied.unavailable).toEqual([urn('secret'), `${urn('secret')}#data`]);
+    expect(missing.unavailable).toEqual([urn('never'), `${urn('never')}#data`]);
+    // The reverse order too (PR #8209 SECURITY, Riana).
+    const deniedRev = await batch([`${urn('secret')}#data`, urn('secret')], ctx(outsider));
+    const missingRev = await batch([`${urn('never')}#data`, urn('never')], ctx(outsider));
+    expect(deniedRev.unavailable).toEqual([`${urn('secret')}#data`, urn('secret')]);
+    expect(missingRev.unavailable).toEqual([`${urn('never')}#data`, urn('never')]);
+  });
+
+  it('a denied node named by URN and by id lists both refs, as a missing URN and a missing id do', async () => {
+    const secret = await node('secret', 'SECRET');
+    const ghost = generateId();
+    const denied = await batch([urn('secret'), secret.id], ctx(outsider));
+    const missing = await batch([urn('never'), ghost], ctx(outsider));
+    expect(denied.unavailable).toEqual([urn('secret'), secret.id]);
+    expect(missing.unavailable).toEqual([urn('never'), ghost]);
+  });
+
+  it('unavailable keeps the caller order whether a ref is denied or missing', async () => {
+    await node('secret', 'SECRET');
+    expect((await batch([urn('secret'), urn('never')], ctx(outsider))).unavailable).toEqual([urn('secret'), urn('never')]);
+    expect((await batch([urn('never'), urn('secret')], ctx(outsider))).unavailable).toEqual([urn('never'), urn('secret')]);
   });
 });
 
@@ -220,10 +255,24 @@ describe('#6641 GraphQL batch: echo and once-only (acceptance 4)', () => {
 describe('#6641 GraphQL: a write through a #data address does not act on the parent (acceptance 5)', () => {
   it('deleteNode(nodeRef: <node>#data) leaves the node in place', async () => {
     const topic = await node('topic', 'TOPIC');
-    const out = await M.deleteNode({}, { nodeRef: `${urn('topic')}#data` }, adminCtx()).then(() => 'deleted', (e: Error) => e.message);
-    expect(out).not.toBe('deleted');
+    const out = await M.deleteNode({}, { nodeRef: `${urn('topic')}#data` }, adminCtx()).then(() => 'deleted', refusal);
+    expect(out).toEqual(WRITE_REFUSAL);
     const row = await db.node.findUnique({ where: { id: topic.id } });
     expect(row?.deletedAt ?? null).toBeNull();
+  });
+
+  it('updateNode(ref: <node>#data) leaves the node unchanged', async () => {
+    const topic = await node('topic', 'TOPIC');
+    const out = await M.updateNode({}, { input: { ref: `${urn('topic')}#data`, content: 'CHANGED' } }, adminCtx()).then(() => 'updated', refusal);
+    expect(out).toEqual(WRITE_REFUSAL);
+    expect((await db.node.findUnique({ where: { id: topic.id } }))?.content).toBe('TOPIC');
+  });
+
+  it('moveNode(sourceRef: <node>#data) leaves the node where it is', async () => {
+    const topic = await node('topic', 'TOPIC');
+    const out = await M.moveNode({}, { sourceRef: `${urn('topic')}#data`, targetUrn: urn('elsewhere') }, adminCtx()).then(() => 'moved', refusal);
+    expect(out).toEqual(WRITE_REFUSAL);
+    expect((await db.node.findUnique({ where: { id: topic.id } }))?.loc).toBe('topic');
   });
 });
 
@@ -270,6 +319,6 @@ describe('#6641 MCP (existing behaviour, recorded): the same addresses', () => {
     expect(denied).toBe(missing);
     const deniedMany = await mcpGetMany([`${urn('secret')}#data`], outsider, ['READER']);
     expect(deniedMany).not.toContain('SECRET-BODY');
-    expect(deniedMany.replace('secret', 'X')).toBe((await mcpGetMany([`${urn('never')}#data`], outsider, ['READER'])).replace('never', 'X'));
+    expect(deniedMany.replaceAll('secret', 'X')).toBe((await mcpGetMany([`${urn('never')}#data`], outsider, ['READER'])).replaceAll('never', 'X'));
   });
 });
