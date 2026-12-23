@@ -18,6 +18,7 @@ const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const OWN_NAMES: Record<string, string> = {
   'src/shared/test/dbWorkers.ts': 'the harness: worker clones and run templates, named under the base by workerDbName and runTemplateDbName',
   'src/shared/test/schemaTemplate.ts': 'the harness: per-schema templates, named under the base by schemaTemplateDbName',
+  'src/shared/test/perWorkerDb.ts': 'the harness: a worker clone through createDatabaseFromTemplate, named by workerDbName',
   'src/shared/test/globalSetup.ts': 'the harness: provisions through dbWorkers.ts and schemaTemplate.ts',
   'src/shared/test/pruneLegacyTestDbs.ts': 'the harness: drops legacy clones, creates none',
   'src/shared/test/schemaTemplate8028.test.ts': 'reads the CREATE DATABASE text a fake admin connection is given; creates no database',
@@ -69,6 +70,14 @@ function unnamedCreates(text: string): string[] {
     const v = name && (name[1] ?? name[2]);
     if (!v || !declared(v, at)) out.push(`${at}: ${lines[at - 1].trim()}`);
   }
+  // The harness's own create, dbWorkers.ts createDatabaseFromTemplate(admin, name, template): its name is the second
+  // argument (#8218: edgeMarkPlan6720/6795 named their clones by hand through it, and the train's role was refused).
+  for (const m of text.matchAll(/\bcreateDatabaseFromTemplate\(\s*[\w!.]+\s*,\s*([^,)]*)/g)) {
+    const at = lineOf(m.index!);
+    if (isComment(at) || /^\s*(export\s+)?(async\s+)?function\b/.test(lines[at - 1])) continue;
+    const v = m[1].trim().match(/^(\w+)$/)?.[1];
+    if (!v || !declared(v, at)) out.push(`${at}: ${lines[at - 1].trim()}`);
+  }
   return out;
 }
 
@@ -98,8 +107,14 @@ describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.1744
     ['a name that is not from the helper', "const n = 'hand_named';\nawait c.query(`CREATE DATABASE \"${n}\"`);"],
     ['a name derived from a hand name', "const n = 'x';\nconst m = `${n}_y`;\nawait c.query(`CREATE DATABASE \"${m}\"`);"],
     ['a name declared after the site', "await c.query(`CREATE DATABASE \"${n}\"`);\nconst n = scratchDbName('a');"],
+    ['a hand name through the harness create', "const name = `em6720_${generateId()}`;\nawait createDatabaseFromTemplate(admin, name, template);"],
+    ['an expression through the harness create', "await createDatabaseFromTemplate(admin!, `x_${id}`, template);"],
   ])('refuses %s', (_what, text) => {
     expect(unnamedCreates(text)).not.toEqual([]);
+  });
+
+  it('admits a helper name through the harness create', () => {
+    expect(unnamedCreates("const name = scratchDbName('em6720');\nawait createDatabaseFromTemplate(admin!, name, template);")).toEqual([]);
   });
 
   it('admits a helper name, a name under one, a schema template under one, and comments', () => {
@@ -133,13 +148,13 @@ describe('#8028: databases a test creates are named under the base', () => {
 
   it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', () => {
     const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
-    const creating = files.filter((f) => /create\s+database/i.test(readFileSync(join(ROOT, f), 'utf8')));
+    const creating = files.filter((f) => /create\s+database|\bcreateDatabaseFromTemplate\(/i.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(creating.length).toBeGreaterThan(15);
     const unnamed = creating.filter((f) => !(f in OWN_NAMES))
       .flatMap((f) => unnamedCreates(readFileSync(join(ROOT, f), 'utf8')).map((site) => `${f}:${site}`));
     expect(unnamed).toEqual([]);
     // The exemptions stay true: each still exists and still creates (or drops) databases.
-    expect(Object.keys(OWN_NAMES).filter((f) => !/(create|drop)\s+database/i.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+    expect(Object.keys(OWN_NAMES).filter((f) => !/(create|drop)\s+database|\bcreateDatabaseFromTemplate\(/i.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
   });
 });
 
@@ -153,7 +168,7 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(11);
+    expect(ROLE_SKIPS).toHaveLength(12);
   });
 
   it('the files that ask are exactly the listed ones', () => {

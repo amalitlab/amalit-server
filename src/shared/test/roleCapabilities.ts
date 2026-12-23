@@ -53,5 +53,6 @@ export const ROLE_SKIPS: readonly { file: string; skips: string; needs: 'createR
   { file: 'scripts/db/keep-organizations.test.ts', skips: 'sees a session of another role without being superuser', needs: 'superuser', why: 'SET ROLE pg_signal_backend, whose members may end other roles\' sessions on the cluster' },
   { file: 'src/shared/test/schemaTemplate.test.ts', skips: 'serial mode base (#1922), three tests', needs: 'superuser', why: 'the serial rebuild drops public with pgvector in it, and its push creates the extension again' },
   { file: 'scripts/merge-train8028.test.ts', skips: 'the check\'s SQL finds a membership through a role in between', needs: 'createRole', why: 'creates roles and grants memberships between them' },
+  { file: 'src/modules/core/test/migrations/edgeMarkPlan6795.test.ts', skips: 'the #6853 describe (two tests) that reads plans through auto_explain', needs: 'superuser', why: 'LOAD \'auto_explain\' needs a superuser unless the library is in $libdir/plugins' },
   { file: 'src/modules/proj/lib/agentTasks/eventKeyRebase4111.test.ts', skips: 'the T5 mutant row DISABLE TRIGGER ALL', needs: 'superuser', why: 'DISABLE TRIGGER ALL takes the foreign keys\' system triggers' },
 ];
