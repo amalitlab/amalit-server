@@ -106,7 +106,7 @@ describe('#5976 item 4: the execution boundary', () => {
   it('the suite environment is an allow-list: no token, socket or HOME hint of the operator is handed to the runner', async () => {
     const seen: Array<Record<string, string>> = [];
     const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env); return { code: 1, report: '', unhandledReport: '' }; });
-    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a] });
+    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a], databaseUrl: 'postgresql://t@localhost:5432/checked' });
     expect(seen).toHaveLength(1);
     expect(Object.keys(seen[0]).filter((k) => /TOKEN|SSH_AUTH_SOCK/.test(k))).toEqual([]);
     expect(leaked(JSON.stringify(seen[0]))).toEqual([]);
