@@ -1,7 +1,8 @@
 /**
  * amalit-server#8083: the P3 follow-ups from the #8021 seats on the merge train's execution boundary (#5976 item 4).
- * Items 1-2 and 3-4 are from the SECURITY and BLIND seats at 10108db0; items 7-9 from the first BLIND delta. Item 3 is a
- * line in scripts/merge-train.md and item 4 a moved docblock, so neither has a pin. Synthetic sentinels only.
+ * Items 1-3 are from the SECURITY seat and 4-6 from the BLIND seat at 10108db0; items 7-9 from the first BLIND delta at
+ * aaa580d2. Item 3 is a note in scripts/merge-train.md and item 4 a moved docblock, so neither has a pin. Synthetic
+ * sentinels only.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
@@ -52,11 +53,15 @@ describe('#8083 items 1 and 6: readBatchFile reads at most its cap, counted in t
     expect(readBatchFile(file)).toBe('0123456789abcdefghij');
   });
 
-  it('item 6: the read is bounded by what it reads, not by the size fstat reported (a file that grows, or reports 0)', () => {
+  it('a cap that is not a non-negative integer is a caller error, thrown, not a quiet refusal', () => {
+    for (const cap of [-1, 1.5, Number.NaN]) expect(() => readBatchFile(join(root, 'x'), cap)).toThrow(TypeError);
+  });
+
+  it('item 6: the read is bounded by what it reads, not by the size fstat reported (a file that grows, or reports 0)', (ctx) => {
     // A procfs file is a regular file whose fstat size is 0, whatever it holds: the same shape as a file the batch grows
     // between the fstat and the read. Read up to fstat's size, it is empty; read in chunks to the end, it is whole.
     const status = '/proc/self/status';
-    if (!existsSync(status)) return;
+    if (!existsSync(status)) ctx.skip();
     expect(readBatchFile(status)).toMatch(/^Name:/);
     expect(readBatchFile(status, 10)).toBeUndefined();
   });
@@ -64,7 +69,7 @@ describe('#8083 items 1 and 6: readBatchFile reads at most its cap, counted in t
 
 describe('#8083 item 2: testDatabaseUrl refuses every libpq way to name another host or a secret', () => {
   it.each([
-    ['hostaddr', `postgresql://t@localhost/x?hostaddr=10.0.0.${8}`],
+    ['hostaddr', 'postgresql://t@localhost/x?hostaddr=10.0.0.8'],
     ['service', `postgresql://t@localhost/x?service=${SENTINEL}`],
     ['servicefile', `postgresql://t@localhost/x?servicefile=/etc/${SENTINEL}`],
   ])('%s is refused beside host', (_k, url) => {
@@ -133,6 +138,31 @@ describe('#8083 item 7: the probe takes its lists on stdin, not argv', () => {
 });
 
 describe('#8083 item 8: HOME and the bound paths are compared as real paths', () => {
+  it('the probe looks for each HOME entry under the real HOME and under the name HOME was given by (BLIND F1)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'secret'), SENTINEL);
+    const linkHome = join(root, 'home-link');
+    symlinkSync(home, linkHome);
+    let input: { paths: string[][] } | undefined;
+    const run = vi.fn((command: string, args: string[], opts: { input?: string }) => {
+      if (command === 'git') return { status: 0, stdout: `${join(root, 'repo', '.git')}\n` };
+      input = JSON.parse(opts.input ?? 'null');
+      return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
+    });
+    establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run });
+    expect(input?.paths).toContainEqual([join(home, 'secret'), join(linkHome, 'secret')]);
+  });
+
+  it('a path beside HOME whose name starts with two dots is not taken for a path outside it', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(join(home, '..cache'), { recursive: true });
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: join(home, '..cache') } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
   it('a HOME named through a symbolic link still refuses a bind of a direct entry of it', () => {
     const { worktree, runDir } = linkedWorktree();
     const home = join(root, 'operator-home');

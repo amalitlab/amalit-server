@@ -109,7 +109,7 @@ const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|ht
 // 1 is "no match"; anything else (a bad config line, dubious ownership, a failed include) means the settings were not read.
 const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
 process.stdout.write(JSON.stringify({
-  visible: paths.filter((p) => { try { fs.lstatSync(p); return true; } catch { return false; } }).length,
+  visible: paths.filter((forms) => forms.some((p) => { try { fs.lstatSync(p); return true; } catch { return false; } })).length,
   env: Object.keys(process.env).filter((k) => !allowed.has(k)).sort(),
   helper: lines.some((l) => /^(credential\\.|http\\..*extraheader |core\\.(sshcommand|askpass) )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
   gitUnread: git.status !== 0 && git.status !== 1,
@@ -131,20 +131,24 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   // HOME and every bound path are compared as real paths (#8083 item 8): bubblewrap binds what a link leads to, so a
   // HOME, or a bound path, named through a symbolic link must not slip past the checks below.
   let realHome, bound;
-  try {
-    realHome = realpathSync(home);
-    bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [realpathSync(a)] : []));
-  } catch { return { ok: false, reason: 'no execution boundary: cannot resolve the operator\'s home directory or a bound path to its real path' }; }
+  try { realHome = realpathSync(home); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot resolve the operator\'s home directory to its real path' }; }
+  // sandboxArgs binds only paths that exist, so each bound source resolves unless it vanished in between.
+  try { bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [realpathSync(a)] : [])); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot resolve a bound path to its real path' }; }
   // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
   // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead.
-  const shallow = bound.filter((b) => { const r = relative(realHome, b); return !r.startsWith('..') && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
+  const shallow = bound.filter((b) => { const r = relative(realHome, b); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
   if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it` };
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
-  try { entries = readdirSync(realHome).map((e) => join(realHome, e)); }
+  try { entries = readdirSync(realHome); }
   catch { return { ok: false, reason: 'no execution boundary: cannot list the operator\'s home directory to probe it' }; }
   const passedThrough = (p) => bound.some((b) => b === p || b.startsWith(`${p}${sep}`));
-  const hidden = entries.filter((p) => !passedThrough(p));
+  // Each hidden entry is probed under the real HOME and, when HOME was named through a link, under that name too: an entry
+  // counts as visible when either form is (#8083 BLIND F1).
+  const hidden = entries.filter((e) => !passedThrough(join(realHome, e)))
+    .map((e) => [...new Set([join(realHome, e), join(home, e)])]);
   const allowed = [...new Set([...SUITE_ENV_PASSED, 'PATH', 'HOME', 'TMPDIR', 'PWD', 'COREPACK_HOME', 'pnpm_config_store_dir', 'npm_config_store_dir', 'GIT_CONFIG_NOSYSTEM', ...SLOT_ENV])];
   const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE],
     { encoding: 'utf8', input: JSON.stringify({ paths: hidden, allowed }), env: suiteEnv({}, from), timeout: 60_000 });
@@ -176,7 +180,8 @@ const BATCH_FILE_CHUNK_BYTES = 1024 * 1024;
  * operator file, a FIFO that would block the read forever, or a file too large to hold, so the read follows no link,
  * never waits, and accepts only a regular file of at most `maxBytes` (BATCH_FILE_MAX_BYTES unless a caller says less).
  * The cap counts the bytes read, in chunks to the end of the file, not the size fstat reported (#8083 items 1 and 6): a
- * file that grows after the fstat is still held to it, and nothing is allocated for bytes not yet read.
+ * file that grows after the fstat is still held to it, and the read buffer is one chunk, not the file's reported size
+ * (what was read is held until the end, so a file at the cap is held in full, then once more as the string).
  * O_NOFOLLOW covers the last component only; the directories above it are the run directory, a bind point the batch
  * cannot replace.
  */
