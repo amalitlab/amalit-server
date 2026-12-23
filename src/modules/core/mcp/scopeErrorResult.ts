@@ -1,4 +1,7 @@
-/** The error envelope of the scope tools, which the channel, register and active-scope tools above share (#7499). */
+/**
+ * The error envelope of the scope tools (#7499). Shared by `core`'s own tools (`scopeTools.ts`, `coreTools.ts`) and by the
+ * composition's `src/composition/mcp/channelTools.ts`, `registerTools.ts` and `server.ts`.
+ */
 import { GraphQLError } from 'graphql';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { AgentNotFoundError, AppNotFoundError, OrganizationNotFoundError } from '../../../shared/lib/entityRef/errors.js';

@@ -685,8 +685,21 @@ function recordUnderLock(run, repo, { head, prs, suite, wallSeconds, dropped, pu
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** The default runner: run a command without a shell. Returns `{ code, stdout, stderr }`. */
+/**
+ * #5976 item 4: settings every git of the train runs with, as command-line configuration (GIT_CONFIG_COUNT outranks every
+ * file): a git directory a batch reached could otherwise name a command for git to run as the operator.
+ */
+export const TRAIN_GIT_CONFIG = [['core.fsmonitor', 'false'], ['core.untrackedCache', 'false']];
+export function trainGitEnv(from = process.env) {
+  const n = Number.parseInt(from.GIT_CONFIG_COUNT ?? '0', 10);
+  const base = Number.isSafeInteger(n) && n > 0 ? n : 0;
+  const env = { ...from, GIT_CONFIG_COUNT: String(base + TRAIN_GIT_CONFIG.length) };
+  TRAIN_GIT_CONFIG.forEach(([k, v], i) => { env[`GIT_CONFIG_KEY_${base + i}`] = k; env[`GIT_CONFIG_VALUE_${base + i}`] = v; });
+  return env;
+}
+
 export function spawnRunner(cmd, args) {
-  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const r = spawnSync(cmd, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(cmd === 'git' ? { env: trainGitEnv() } : {}) });
   return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: r.stderr ?? (r.error ? String(r.error) : '') };
 }
 

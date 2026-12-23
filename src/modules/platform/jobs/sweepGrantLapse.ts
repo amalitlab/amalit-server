@@ -13,8 +13,12 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { sweepLapsedAgentGrants, type LapseSweepCursor } from '../lib/grants/lapseSweep.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const GRANT_LAPSE_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const GRANT_LAPSE_SWEEP_JOB = 'grant-lapse-sweep';
 
 export function startGrantLapseSweepLoop(
   db: PrismaClient,
@@ -32,7 +36,7 @@ export function startGrantLapseSweepLoop(
     try {
       // The cursor is saved after each committed page (onPage), not when the run returns: a run that throws on a late page keeps its
       // progress, so the next run resumes past the pages already judged instead of re-failing on the same prefix.
-      const out = await sweepLapsedAgentGrants(db, { after: cursor, onPage: (c) => { cursor = c; } });
+      const out = await runJobPass(GRANT_LAPSE_SWEEP_JOB, () => sweepLapsedAgentGrants(db, { after: cursor, onPage: (c) => { cursor = c; } }));
       if (out.grantsEnded > 0) {
         console.log(`[grant-lapse-sweep] ended ${out.grantsEnded} grants across ${out.pairsDeparted} (App, agent) pairs with no installation left`);
       }

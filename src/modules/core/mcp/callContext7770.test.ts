@@ -1,7 +1,7 @@
 /**
  * #7770: what the MCP call contexts (`callContext.ts`) hand a resolver, pinned by their values.
  *
- * The security review of #7741 found two mutants that broke no test: `mcpScopeCtx` without its `...mcpContextSessionFields` line and
+ * The security review of #7741 found two mutants that broke no test: the base context `callerCtx` (behind `mcpScopeCtx`) without its `...mcpContextSessionFields` line and
  * `mcpRecoveryCtx` without its `impersonation` line. Both are equivalent mutants: each field is set twice, by that line and by
  * `...mcpDelegatedPrincipal(auth)`, which every builder spreads last and which copies the projected principal (`sessionId`,
  * `impersonation`). Dropping one source changes no value, so no test can fail on it. The pins below are on the values a resolver

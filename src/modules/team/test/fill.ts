@@ -8,8 +8,8 @@
  * two providers, so the order among them does not change a result.
  *
  * The rule of the setup holds: **a filler loads its module when first called, never when this file is imported**, because
- * a module a setup file imports is evaluated before a test's `vi.mock` calls take effect. The one `beforeAll` here loads
- * `team`'s recorder before the first test of each file, when that file's mocks are in place.
+ * a module a setup file imports is evaluated before a test's `vi.mock` calls take effect. The one `beforeAll` here (at the top of the
+ * file) loads `team`'s recorder before the first test of each file, when that file's mocks are in place.
  */
 import { beforeAll } from 'vitest';
 import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../../shared/test/coldImportHookTimeout.js';
@@ -19,18 +19,20 @@ import {
   projNeeds, type AlarmDoors, type AssigneeStops, type AssignmentLaunch, type ContextResets, type EventPayloads, type HostKeyDoors,
   type MatcherTickSteps, type RegisterAnswers, type SessionEnds, type StallTickSteps, type WakeBudget,
 } from '../../proj/needs.js';
-import { loadTeamStoppedAndHeld } from './stoppedAndHeld.js';
+import { loadStoppedAndHeld } from './stoppedAndHeld.js';
+
+// `core`'s slot `recordedCall`, under the composition's name. It wraps a door's call, so a filler that loaded its module
+// first would start the call later than a server does; and a module this file imports is evaluated before a test's
+// mocks apply. So `team`'s recorder is loaded by the one hook below, before the first test of each file. The hook and
+// its state sit at the top of the file, not in `fillTeamForTests()`: a call to the filler inside a test (where a hook
+// does not fire) or a second call registers no second hook, and every fill reads the one recorder (#8046 F1).
+let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
+
+beforeAll(async () => {
+  recordedKeyCall = (await import('../lib/hostOperations/hostKey.js')).recordedKeyCall;
+}, COLD_IMPORT_HOOK_TIMEOUT_MS);
 
 export function fillTeamForTests(): void {
-  // `core`'s slot `recordedCall`, under the composition's name. It wraps a door's call, so a filler that loaded its module
-  // first would start the call later than a server does; and a module this file imports is evaluated before a test's
-  // mocks apply. So, like the slots above, `team`'s recorder is loaded before the first test of each file.
-  let recordedKeyCall: CoreNeeds['recordedCall'] | null = null;
-
-  beforeAll(async () => {
-    recordedKeyCall = (await import('../lib/hostOperations/hostKey.js')).recordedKeyCall;
-  }, COLD_IMPORT_HOOK_TIMEOUT_MS);
-
   coreNeeds.provide('recordedCall', 'team', (db, caller, use, call, countOf) => {
     if (recordedKeyCall === null) {
       throw new Error(
@@ -145,7 +147,7 @@ export function fillTeamForTests(): void {
     });
   });
   // `proj`'s slot `stoppedAndHeld` (hadron-server#6889), the same way: `team`'s own functions and values, loaded on the call.
-  projNeeds.provide('stoppedAndHeld', 'team', loadTeamStoppedAndHeld);
+  projNeeds.provide('stoppedAndHeld', 'team', loadStoppedAndHeld);
   // `proj`'s slot `alarmDoors` (hadron-server#6888), the same way: `team`'s own functions, loaded on the call.
   projNeeds.provide('alarmDoors', 'team', async () => {
     const hosts = await import('../lib/agentTasks/hosts.js');

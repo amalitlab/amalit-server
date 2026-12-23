@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import type { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../shared/test/helpers.js';
+import { cleanDb, truncateRowsSql } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { initializeCastChannelHeads, initializeNewRegisterHeads } from './resolveRegister.js';
@@ -32,9 +32,22 @@ async function castWorkers(n: number): Promise<string[]> {
  * #7837: `workers_grant_holder_gone` plans two statements for each deleted worker and no test here has a grant, so the workers go
  * with the trigger off (the transaction turns it on again, also when it fails). #7942: the sessions go first, as `cleanDb` deletes
  * them, because a served prompt another file of the shard left refuses the cascade from the workers (`served_prompts_session_owner_fkey`).
+ * #7991: the only foreign keys to `workers` that refuse this delete are `agent_tasks_owner_worker_id_fkey` and
+ * `agent_tasks_assignee_worker_id_fkey` (NO ACTION); every other key to `workers` cascades or sets null, and nothing below those
+ * cascades refuses (the full list, read from the catalog, is on the PR). A task another file of the shard left assigned to a worker
+ * failed every case here in shard 4 with 23503 on the assignee key (CI runs 51067160250, 51071648046, 51094223609, 51126449848 and
+ * 51127212198). So the tasks go first too, as `cleanDb` truncates them, with every table that references them (`cascade`: the
+ * blockers, counters, stop holds and lapsed-host episodes). That is the same helper and the same ACCESS EXCLUSIVE locks `cleanDb`
+ * takes on these tables a statement later, on this fork's own database, so a lock wait here is one `cleanDb` would meet anyway.
+ * The SQL is built from constant table names only (`truncateRowsSql` refuses anything that is not a plain table name), which is
+ * why `$executeRawUnsafe` is safe here; never pass it input.
+ * Scope: this fixes the victim only. The file whose last test leaves the task is not fixed here: any file that cleans in its
+ * `beforeEach` leaves its last test's rows for the next file of the fork. The other symptoms in #7991's first report are not this:
+ * keep-organizations on pg16 is #7984 (fixed by #7986), and the myChatsChoice3464C timeout is #2727.
  */
-async function deleteSessionsAndWorkers(): Promise<void> {
+async function deleteTasksSessionsAndWorkers(): Promise<void> {
   await db.$transaction([
+    db.$executeRawUnsafe(truncateRowsSql(['agent_tasks'], { cascade: true })),
     db.$executeRaw`DELETE FROM sessions`,
     db.$executeRaw`ALTER TABLE workers DISABLE TRIGGER workers_grant_holder_gone`,
     db.$executeRaw`DELETE FROM workers`,
@@ -43,7 +56,7 @@ async function deleteSessionsAndWorkers(): Promise<void> {
 }
 
 beforeEach(async () => {
-  await deleteSessionsAndWorkers();
+  await deleteTasksSessionsAndWorkers();
   await cleanDb(db);
   const t = `${Date.now()}-${Math.floor(Math.random() * 100_000)}`;
   const org = await db.organization.create({ data: { id: generateId(), name: 'seed', urn: `seed-${t}` } });
@@ -143,9 +156,26 @@ describe('#7448 seeding the positions of every worker', () => {
         pointerLevel: 'AGENT', provenanceRevSeq: 1, compiledContentHash: 'h',
       } satisfies Prisma.ServedPromptUncheckedCreateInput,
     });
-    await deleteSessionsAndWorkers();
+    await deleteTasksSessionsAndWorkers();
     expect(await db.worker.count()).toBe(0);
     expect(await db.session.count()).toBe(0);
     expect(await db.servedPrompt.count()).toBe(0);
+  });
+
+  it('a task owned by and assigned to a worker, with a child task, left by another file, does not refuse the delete of the workers', async () => {
+    // #7991: the agent_tasks owner and assignee keys are NO ACTION, so such a row refused this hook's delete with 23503 on every
+    // case of the file in shard 4; this builds that state by hand and runs the hook's own delete.
+    const [workerId] = await castWorkers(1);
+    const parent = await db.agentTask.create({
+      data: { id: generateId(), appId, title: 'left', ownerWorkerId: workerId, assigneeWorkerId: workerId, assignedAt: new Date() } satisfies Prisma.AgentTaskUncheckedCreateInput,
+    });
+    const child = await db.agentTask.create({
+      data: { id: generateId(), appId, title: 'child', ownerWorkerId: workerId, parentTaskId: parent.id } satisfies Prisma.AgentTaskUncheckedCreateInput,
+    });
+    await db.agentTaskBlocker.create({ data: { taskId: child.id, blockerTaskId: parent.id } });
+    await deleteTasksSessionsAndWorkers();
+    expect(await db.worker.count()).toBe(0);
+    expect(await db.agentTask.count()).toBe(0);
+    expect(await db.agentTaskBlocker.count()).toBe(0);
   });
 });

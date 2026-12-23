@@ -16,20 +16,22 @@ import { urnPrefix } from '../../../shared/lib/urnScheme.js';
 const NODE = 'acme.com:notes:a:b';
 const current = (type: string, rest: string) => `${urnPrefix(type)}${rest}`;
 const legacy = (type: string, rest: string) => `urn:${type}:${rest}`;
+type Spell = (type: string, rest: string) => string;
 
 describe('#7578 the strict doors: the current scheme is read, the legacy `urn:` is not', () => {
   it('an include tag: a current node URN is a URN target, a legacy one is read as a loc, never as a URN', () => {
     expect(parseIncludeTags(`{{> ${current('node', NODE)}}}`).map((t) => t.kind)).toEqual(['urn']);
+    // Intended (#7914 item 7): `urn:node:...` in an include tag is not a URN target, so it reads as a `loc` that happens to start with it.
     expect(parseIncludeTags(`{{> ${legacy('node', NODE)}}}`).map((t) => t.kind)).toEqual(['loc']);
   });
 
   it.each([
-    ['a skill-file header (isNodeUrn)', (urn: string) => isNodeUrn(urn)],
-    ['a task handle', (urn: string) => parseTaskHandle(urn.replace(':node:', ':agenttask:').replace(NODE, 'acme.com:ops:AT0.1')) !== null],
-    ['a node URN in a role-task body', (urn: string) => bodyNodeUrns(`See ${urn} for the steps.`).length > 0],
+    ['a skill-file header (isNodeUrn)', (spell: Spell) => isNodeUrn(spell('node', NODE))],
+    ['a task handle', (spell: Spell) => parseTaskHandle(spell('agenttask', 'acme.com:ops:AT0.1')) !== null],
+    ['a node URN in a role-task body', (spell: Spell) => bodyNodeUrns(`See ${spell('node', NODE)} for the steps.`).length > 0],
   ])('%s', (_name, accepts) => {
-    expect(accepts(current('node', NODE))).toBe(true);
-    expect(accepts(legacy('node', NODE))).toBe(false);
+    expect(accepts(current)).toBe(true);
+    expect(accepts(legacy)).toBe(false);
   });
 });
 
