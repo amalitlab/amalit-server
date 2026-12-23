@@ -26,11 +26,11 @@
  * with a registration holding it shared and waiting for its row (#4241 blind review, Diego P2-1).
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { normalizeFamily } from '../../../platform/lib/family.js';
 import { HOST_ID_PATTERN, isHostToken } from './types.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Who states which workers a host runs (the App's switch). */
 export const HOST_SETUP_SOURCES = ['host', 'server'] as const;

@@ -96,7 +96,7 @@ describe('a typed refusal further up still applies, and no answer carries the ma
     }
     const srv = createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
     const seen = breakTheMapper();
-    const text = await srv.callToolText('hadron_create_node', {
+    const text = await srv.callToolText('amalit_create_node', {
       urn: `urn:node:${memory.urn}:qa:messages:006-next`,
       name: '006-next',
       nodeType: 'chat-message',

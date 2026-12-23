@@ -22,17 +22,17 @@ beforeEach(async()=>{
  mcp=createTestableMcpServer({userId,roles:[],clientId:`user:${userId}`});
 });
 it('registered boolean, forwarding, same GraphQL sets and unchanged hit text (no timestamp)',async()=>{
- const shape=mcp.toolParamSchema('hadron_find_nodes','hasOpenThreads');
+ const shape=mcp.toolParamSchema('amalit_find_nodes','hasOpenThreads');
  expect(()=>shape.parse(true)).not.toThrow();expect(()=>shape.parse(false)).not.toThrow();expect(()=>shape.parse(undefined)).not.toThrow();expect(()=>shape.parse('true')).toThrow();
  for(const value of [true,false,undefined]){
   const gql=await resolvers.Query.findNodes(null,{query:'mcpgroom',mode:'keyword',filter:{memoryRefs:[memoryId],hasOpenThreads:value}},{db,userId,roles:[]});
-  const text=await mcp.callToolText('hadron_find_nodes',{memoryUrn,query:'mcpgroom',hasOpenThreads:value});
+  const text=await mcp.callToolText('amalit_find_nodes',{memoryUrn,query:'mcpgroom',hasOpenThreads:value});
   for(const loc of ['open','closed','none']){
    const label=`:${loc}`;if(gql.hits.some(h=>(h.node as {loc:string}).loc===loc))expect(text).toContain(label);else expect(text).not.toContain(label);
   }
   expect(text).not.toContain('oldestOpenThreadAt');
  }
- const omitted=await mcp.callToolText('hadron_find_nodes',{memoryUrn,query:'mcpgroom'});
- const explicitUndefined=await mcp.callToolText('hadron_find_nodes',{memoryUrn,query:'mcpgroom',hasOpenThreads:undefined});
+ const omitted=await mcp.callToolText('amalit_find_nodes',{memoryUrn,query:'mcpgroom'});
+ const explicitUndefined=await mcp.callToolText('amalit_find_nodes',{memoryUrn,query:'mcpgroom',hasOpenThreads:undefined});
  expect(explicitUndefined).toBe(omitted);
 });

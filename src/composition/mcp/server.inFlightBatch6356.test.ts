@@ -3,7 +3,7 @@
  * holds a tool call's slot until its work settles, and refuses a batch that can never be admitted.
  *
  * Over the real HTTP boundary and the real database. A tool call is held by an exclusive lock on `memories`, which
- * `hadron_list_memories` reads inside its call: the number of statements waiting on that lock is the number of tool
+ * `amalit_list_memories` reads inside its call: the number of statements waiting on that lock is the number of tool
  * calls that ran. The wait ignores any abort signal, so it also stands for a tool that does not look at the signal.
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
@@ -116,7 +116,7 @@ const answered = async (promise: Promise<Answer>, ms: number, why: string): Prom
   return answer!;
 };
 
-const listMemories = (id: number | string = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'hadron_list_memories', arguments: {} } });
+const listMemories = (id: number | string = 7) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'amalit_list_memories', arguments: {} } });
 const listTools = (id: number | string = 2) => ({ jsonrpc: '2.0', id, method: 'tools/list' });
 
 interface Answer { status: number; retryAfter: string | undefined; text: string }
@@ -267,7 +267,7 @@ describe('#6356 acceptance 4: the deadline', () => {
     const entry = messagesById(answer).get(1);
     expect(entry?.result).toBeUndefined();
     expect(entry?.error).toEqual({ code: -32000, message: expect.any(String), data: { code: 'MCP_CALL_DEADLINE' } });
-    expect(JSON.stringify(entry)).not.toMatch(/INTERNAL_SERVER_ERROR|requestId|hadron_list_memories|alice|ib-/i);
+    expect(JSON.stringify(entry)).not.toMatch(/INTERNAL_SERVER_ERROR|requestId|amalit_list_memories|alice|ib-/i);
 
     // The tool ignored the abort: it is still waiting on the lock, and its slot has been given back once.
     expect(await toolCallsWaiting()).toBe(1);

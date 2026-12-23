@@ -372,7 +372,7 @@ describe('N4 — the scope is read from the database at every call', () => {
     expect(await ack(c, [proof])).toEqual({ acknowledged: 1, unchanged: 0 });
   });
 
-  // #3082: 'an MCP key that names a session is refused, never narrowed' is removed: hadron_due_wakes / hadron_ack_wakes are disabled
+  // #3082: 'an MCP key that names a session is refused, never narrowed' is removed: amalit_due_wakes / amalit_ack_wakes are disabled
   // on MCP. The rule (APP_KEY_SESSION_BOUND for a named or failed-to-bind session) is pinned on the resolvers by the N5 test above
   // (`keyCtx(key, app.id, { sessionId })` and `{ sessionBindingRefused: true }`, due and ack, nothing written).
 

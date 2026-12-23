@@ -54,12 +54,12 @@ describe('#5489 a task-family role on a node that is not runnable is refused typ
     expect(await at('c')).toMatchObject({ role: null });
   });
 
-  it('MCP hadron_create_node and hadron_update_node answer [task_role_not_runnable]', async () => {
-    const created = await mcp().callToolText('hadron_create_node', { urn: urn('d'), name: 'd', role: 'task' });
+  it('MCP amalit_create_node and amalit_update_node answer [task_role_not_runnable]', async () => {
+    const created = await mcp().callToolText('amalit_create_node', { urn: urn('d'), name: 'd', role: 'task' });
     expect(created).toMatch(/^\[task_role_not_runnable\]/);
     expect(await at('d')).toBeNull();
-    await mcp().callToolText('hadron_create_node', { urn: urn('e'), name: 'e' });
-    const updated = await mcp().callToolText('hadron_update_node', { urn: urn('e'), role: 'task.y' });
+    await mcp().callToolText('amalit_create_node', { urn: urn('e'), name: 'e' });
+    const updated = await mcp().callToolText('amalit_update_node', { urn: urn('e'), role: 'task.y' });
     expect(updated).toMatch(/^\[task_role_not_runnable\]/);
     expect(await at('e')).toMatchObject({ role: null });
   });

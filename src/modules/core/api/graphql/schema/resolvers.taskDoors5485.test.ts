@@ -44,10 +44,10 @@ describe('#5485 createTaskNode', () => {
   });
 });
 
-describe('#5485 hadron_create_task', () => {
+describe('#5485 amalit_create_task', () => {
   it('writes role task (the MCP task doors take no role parameter)', async () => {
     const urn = (loc: string) => `hrn:node:door-org.test:corpus:${loc}`;
-    await mcp().callToolText('hadron_create_task', { urn: urn('m1'), name: 'm1' });
+    await mcp().callToolText('amalit_create_task', { urn: urn('m1'), name: 'm1' });
     expect(await at('m1')).toMatchObject({ isRunnable: true, role: 'task' });
   });
 });

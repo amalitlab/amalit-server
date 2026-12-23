@@ -81,10 +81,23 @@ export default defineConfig({
       HADRON_LOG_DETAIL: '',
       HADRON_SLOW_REQUEST_MS: '',
       HADRON_TRACE_PRISMA_ENGINE: '',
+      // #8039 (F14) — the current name too: readRenamedEnv reads AMALIT_TRACE_PRISMA_ENGINE first and falls back to the
+      // former name only when it is unset or blank, so a dev machine's .env setting either one would otherwise reach the suite.
+      AMALIT_TRACE_PRISMA_ENGINE: '',
       HADRON_MIGRATIONS_REFUSED: '',
       HADRON_COMMIT_SHA: '',
       HADRON_CHAT_ON_COMPLETE_SKIP_METRICS: '',
       HADRON_ASSET_SCAN_AUTO_CLEAN: '',
+      // #8108 — the current names too: readRenamedEnv reads AMALIT_<name> FIRST and the former name only when that is unset or blank, so a
+      // dev machine's .env setting AMALIT_<name> (Prisma loads it into every worker) would reach a test that reads process.env, where CI
+      // (no .env) never sees it. AMALIT_TRACE_PRISMA_ENGINE is pinned by #8105, not here.
+      AMALIT_PORT_FILE: '',
+      AMALIT_LOG_DETAIL: '',
+      AMALIT_SLOW_REQUEST_MS: '',
+      AMALIT_MIGRATIONS_REFUSED: '',
+      AMALIT_COMMIT_SHA: '',
+      AMALIT_CHAT_ON_COMPLETE_SKIP_METRICS: '',
+      AMALIT_ASSET_SCAN_AUTO_CLEAN: '',
       // #5431 — empty is the built-in revision cap, so a dev machine's .env cannot change what the suite keeps.
       PLATFORM_MAX_REV_COUNT: '',
       // #2990 — the graph-view queries are OFF by default in production; the suite runs them ON (flag lifted) so the

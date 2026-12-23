@@ -1,5 +1,4 @@
 import type { ApolloServerPlugin } from '@apollo/server';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldUsePlugin } from '../../../core/api/graphql/signingFieldUsePlugin.js';
 import { markHostKeyUsesHeld, rootFieldsFinished } from '../../../../shared/lib/requestHostKeyUse.js';
@@ -43,7 +42,7 @@ export function makeHostKeyUsePlugin(rootWaitMs: number): ApolloServerPlugin<Con
             await signing?.willSendResponse?.(ctx);
           } finally {
             // A failure above must not drop the uses the request holds: the row is written whatever the signing step did.
-            await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient, answeredRoots(ctx));
+            await settleRequestHostKeyUses(ctx.contextValue.db, answeredRoots(ctx));
           }
         },
       };

@@ -67,17 +67,10 @@ import { listPageTake } from '../../../shared/lib/listPage.js';
 import type { ModuleAdmission } from '../../../shared/lib/moduleManifest.js';
 import { modules } from '../../modules.js';
 
-export const QUERY_TOO_COMPLEX = 'QUERY_TOO_COMPLEX';
+import { QueryTooComplexError } from './queryTooComplexError.js';
 
-/** The thrown refusal, so the error boundary can recognise it by type. */
-export class QueryTooComplexError extends GraphQLError {
-  constructor(public readonly limit: 'depth' | 'cost', public readonly max: number) {
-    super('The GraphQL query is too complex.', {
-      extensions: { code: QUERY_TOO_COMPLEX, limit, max, http: { status: 400 } },
-    });
-    this.name = 'QueryTooComplexError';
-  }
-}
+// The refusal lives in its own file so the error boundary can name it without loading this plugin's module graph (#8004).
+export { QUERY_TOO_COMPLEX, QueryTooComplexError } from './queryTooComplexError.js';
 
 const PAGE_ARG = /^(first|last|limit|top|take|pageSize|count)$/;
 /** The largest default page size in common use across this schema's resolvers (100 for chat lists, 50 elsewhere). */

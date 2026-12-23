@@ -1603,7 +1603,7 @@ describe('hadron-cli#487 — Worker.hasLiveSession / lastActiveAt', () => {
   });
 
   it('does NOT count a LATE usage event either — the cap is the end, not the source', async () => {
-    // hadron_record_work takes an ended session on purpose (late attribution,
+    // amalit_record_work takes an ended session on purpose (late attribution,
     // cor:agt:020:05), so the same postdating arrives through a second door.
     const w = await cast({ agentRef: roleAgent.id, name: 'Iris' });
     const s = await bindAs(appMember.id, w.id);

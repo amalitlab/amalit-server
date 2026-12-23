@@ -155,34 +155,34 @@ describe('MCP content tools resolve includes like GraphQL (#2041)', () => {
   const mcp = (u: { id: string }) => createTestableMcpServer({ userId: u.id, roles: [], clientId: `user:${u.id}` });
   const bodyOf = (text: string) => text.split('\n\n---\n\n').slice(1).join('\n\n---\n\n');
 
-  it('hadron_get_node: resolves by default, raw:true returns the tag, same text as GraphQL', async () => {
+  it('amalit_get_node: resolves by default, raw:true returns the tag, same text as GraphQL', async () => {
     await mk('b', 'B');
     await mk('a', 'x {{> b}} y {{> nope}}');
-    const text = await mcp(reader).callToolText('hadron_get_node', { urn: urn('a') });
+    const text = await mcp(reader).callToolText('amalit_get_node', { urn: urn('a') });
     expect(bodyOf(text)).toBe(`x B y ${BROKEN_INCLUDE_NOTICE}`);
     const gql = (await run(NODE_Q, as(reader), { ref: urn('a') })).data as { node: { content: string } };
     expect(bodyOf(text)).toBe(gql.node.content);
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_node', { urn: urn('a'), raw: true }))).toBe('x {{> b}} y {{> nope}}');
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_node', { urn: urn('a'), raw: true }))).toBe('x {{> b}} y {{> nope}}');
   });
 
-  it('hadron_get_nodes and hadron_get_next_node resolve; raw:true keeps the stored text', async () => {
+  it('amalit_get_nodes and amalit_get_next_node resolve; raw:true keeps the stored text', async () => {
     await mk('b', 'B');
     await mk('p', null);
     await mk('p:1', 'first {{> b}}');
-    const batch = await mcp(reader).callToolText('hadron_get_nodes', { refs: [urn('p:1')] });
+    const batch = await mcp(reader).callToolText('amalit_get_nodes', { refs: [urn('p:1')] });
     expect(batch).toContain('first B');
     expect(batch).not.toContain('{{> b}}');
-    expect(await mcp(reader).callToolText('hadron_get_nodes', { refs: [urn('p:1')], raw: true })).toContain('first {{> b}}');
-    const next = await mcp(reader).callToolText('hadron_get_next_node', { parent: urn('p') });
+    expect(await mcp(reader).callToolText('amalit_get_nodes', { refs: [urn('p:1')], raw: true })).toContain('first {{> b}}');
+    const next = await mcp(reader).callToolText('amalit_get_next_node', { parent: urn('p') });
     expect(bodyOf(next)).toBe('first B');
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_next_node', { parent: urn('p'), raw: true }))).toBe('first {{> b}}');
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_next_node', { parent: urn('p'), raw: true }))).toBe('first {{> b}}');
   });
 
   it('an include the reader cannot read is the notice on MCP too, identical to a missing one', async () => {
     await mk('a1', `x {{> hrn:node:${foreignUrn}:secret}} y`);
     await mk('a2', 'x {{> nope}} y');
-    const a1 = bodyOf(await mcp(reader).callToolText('hadron_get_node', { urn: urn('a1') }));
-    const a2 = bodyOf(await mcp(reader).callToolText('hadron_get_node', { urn: urn('a2') }));
+    const a1 = bodyOf(await mcp(reader).callToolText('amalit_get_node', { urn: urn('a1') }));
+    const a2 = bodyOf(await mcp(reader).callToolText('amalit_get_node', { urn: urn('a2') }));
     expect(a1).toBe(a2);
     expect(a1).not.toContain('FOREIGN_SECRET');
   });
@@ -433,20 +433,20 @@ describe('literal include examples in Markdown code (#2135)', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: a.id } })).toBe(revs);
   });
 
-  it('MCP hadron_get_node, hadron_get_nodes and hadron_get_next_node serve the same text as GraphQL', async () => {
+  it('MCP amalit_get_node, amalit_get_nodes and amalit_get_next_node serve the same text as GraphQL', async () => {
     await mk('b', 'B');
     await mk('p', null);
     const stored = 'use `{{> b}}`\n```\n{{> b}}\n```\nthen {{> b}}';
     await mk('p:1', stored);
     const served = 'use `{{> b}}`\n```\n{{> b}}\n```\nthen B';
     expect(await read('p:1')).toBe(served);
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_node', { urn: urn('p:1') }))).toBe(served);
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_node', { urn: urn('p:1'), raw: true }))).toBe(stored);
-    const batch = await mcp(reader).callToolText('hadron_get_nodes', { refs: [urn('p:1')] });
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_node', { urn: urn('p:1') }))).toBe(served);
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_node', { urn: urn('p:1'), raw: true }))).toBe(stored);
+    const batch = await mcp(reader).callToolText('amalit_get_nodes', { refs: [urn('p:1')] });
     expect(batch).toContain(served);
-    expect(await mcp(reader).callToolText('hadron_get_nodes', { refs: [urn('p:1')], raw: true })).toContain(stored);
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_next_node', { parent: urn('p') }))).toBe(served);
-    expect(bodyOf(await mcp(reader).callToolText('hadron_get_next_node', { parent: urn('p'), raw: true }))).toBe(stored);
+    expect(await mcp(reader).callToolText('amalit_get_nodes', { refs: [urn('p:1')], raw: true })).toContain(stored);
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_next_node', { parent: urn('p') }))).toBe(served);
+    expect(bodyOf(await mcp(reader).callToolText('amalit_get_next_node', { parent: urn('p'), raw: true }))).toBe(stored);
   });
 
   it('the include-only read (mode includes) is unchanged: literal stays, active splices, variables untouched', async () => {

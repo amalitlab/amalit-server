@@ -1,6 +1,6 @@
 /** #3332: unchanged worker read/Team Agent gates shared without the resolver cycle. */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from './appParticipantRead.js';
 import { listAppInstallations, resolveAppInstallation } from '../appInstallations.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
@@ -9,6 +9,7 @@ import { AgentNotFoundError } from '../../../../shared/lib/entityRef/errors.js';
 import { isAppRefResolutionFailure } from '../../../../shared/lib/entityRef/appRefResolutionFailure.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { runMayReadTeam } from './runTeamRead.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Loc prefix of the role-definition branch in a Team Agent's system memory. */
 export const ROLES_BRANCH_PREFIX = 'roles:';
@@ -42,7 +43,7 @@ export const appNotFound = (): GraphQLError =>
  * pasted token would print back); a database failure propagates. A caller with an ambiguous legacy URN names the
  * App by id instead.
  */
-export async function resolveAppRefConcealed(db: Context['db'], appRef: string): Promise<{ id: string }> {
+export async function resolveAppRefConcealed(db: DbClient, appRef: string): Promise<{ id: string }> {
   try {
     return await resolveAppRef(db, appRef);
   } catch (e) {
@@ -84,7 +85,7 @@ export const forbidden = (): GraphQLError =>
  * deleted App's worker while its own field masks (`maySeeWorkerInternals`)
  * refused it. Found by the #1347 differential test; checked here, once.
  */
-export async function requireWorkerReadAccess(ctx: Context, app: AppRow): Promise<void> {
+export async function requireWorkerReadAccess(ctx: ContextBase, app: AppRow): Promise<void> {
   if (app.deletedAt) throw appNotFound();
   if (ctx.impersonation) {
     if (app.organizationId === null || app.organizationId !== ctx.impersonation.orgId) {
@@ -118,7 +119,7 @@ type TeamAgentRow = {
  * a guess. Also used by the team-chat and worklog bootstraps.
  */
 export async function locateTeamAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   teamAgentRef: string | null | undefined,
   opts: { doorTakesNoTeamAgentRef?: boolean } = {},

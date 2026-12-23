@@ -1,7 +1,7 @@
 /**
  * #6153 — what the node doors answer when a write names an App's install memory (`install: { appRef, agentRef }`)
  * instead of a memory, at the four doors that take it: GraphQL `createNode(input.install)` and
- * `updateNode(input.install)`, and MCP `hadron_create_node` and `hadron_update_node` (`install: { app, agent }`), which
+ * `updateNode(input.install)`, and MCP `amalit_create_node` and `amalit_update_node` (`install: { app, agent }`), which
  * delegate to the two GraphQL operations.
  *
  * The install memory is the App/Agent side's (#2044, cor:agt:040:06): the App's participant and manager gates, the
@@ -219,7 +219,7 @@ async function mcp(c: Case, own: string): Promise<unknown> {
   const u = users[(c.who ?? 'manager') as 'manager' | 'member' | 'stranger'];
   const before = await totals();
   try {
-    const text = await createTestableMcpServer({ userId: u.id, roles: ['READER'], clientId: `user:${u.id}` }).callToolText(`hadron_${c.op}_node`, params);
+    const text = await createTestableMcpServer({ userId: u.id, roles: ['READER'], clientId: `user:${u.id}` }).callToolText(`amalit_${c.op}_node`, params);
     const after = await totals();
     const row = await written(appOf(c), loc, before) as { node?: { content?: string } } | null;
     const moved = after.memories !== before.memories || after.nodes !== before.nodes || after.revisions !== before.revisions;
@@ -284,7 +284,7 @@ async function askAll(names: string[] = Object.keys(CASES)): Promise<Record<stri
 
 describe('#6153 a write that names an App\'s install memory: what each door answers', () => {
   // About fifty writes through the four doors, each under the App's authority locks: far more than vitest's 5 s on a slow runner.
-  it('createNode, updateNode, hadron_create_node and hadron_update_node answer every case as recorded', async () => {
+  it('createNode, updateNode, amalit_create_node and amalit_update_node answer every case as recorded', async () => {
     const seen = await askAll();
     if (readRenamedEnv('6153_RECORD') === '1' && !process.env.CI) {
       const { writeFileSync } = await import('node:fs');

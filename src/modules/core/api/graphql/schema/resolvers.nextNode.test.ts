@@ -1,5 +1,5 @@
 /**
- * #817 — `nextNode`, the GraphQL twin of `hadron_get_next_node`.
+ * #817 — `nextNode`, the GraphQL twin of `amalit_get_next_node`.
  *
  * The two ordering questions the issue asked to settle, pinned here AND
  * cross-checked against the MCP tool so guided reading order cannot diverge

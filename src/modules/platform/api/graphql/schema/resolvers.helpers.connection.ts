@@ -5,7 +5,7 @@
  * them, and connections are `platform`'s.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { scopeForOperation } from '../../../lib/emailOperationScopes.js';
 import { runEmailOperation, type ToolCalendarEvent, type ToolDriveFile } from '../../../lib/emailClient.js';
@@ -49,7 +49,7 @@ export class ConnectionNotFoundError extends GraphQLError {
  * grant row is the sole authority, so NO same-org check is added here.
  */
 export async function requireEmailConnection(
-  ctx: Context,
+  ctx: ContextBase,
   connectionRef: string,
   operation: string,
 ): Promise<{

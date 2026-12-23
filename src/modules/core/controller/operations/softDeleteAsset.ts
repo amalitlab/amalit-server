@@ -14,13 +14,14 @@ import { logAssetEvent } from '../../lib/asset/audit.js';
 import { AssetUploadError } from './beginAssetUpload.js';
 import type { AssetCallerContextV2 } from './beginAssetUpload.js';
 import { requireCurrentAssetMemoryWrite } from './assetMemoryWriteGate.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export interface SoftDeleteAssetInput {
   assetId: string;
 }
 
 export type IsAdminFor = (
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   organizationId: string,
 ) => Promise<boolean>;
@@ -64,7 +65,7 @@ export async function softDeleteAsset(
       throw new AssetUploadError('NOT_FOUND', 'asset not found');
     }
     const isUploader = current.uploadedBy === caller.userId;
-    const isAdmin = isUploader ? false : await isAdminFor(tx as PrismaClient, caller.userId, memory.organizationId);
+    const isAdmin = isUploader ? false : await isAdminFor(tx, caller.userId, memory.organizationId);
     if (!isUploader && !isAdmin) {
       throw new AssetUploadError('PERMISSION_DENIED', 'caller is not the uploader or an org admin');
     }

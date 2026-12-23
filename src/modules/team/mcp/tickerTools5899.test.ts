@@ -42,17 +42,17 @@ describe('#5899 the ticker tools stay dormant behind the MCP team cut', () => {
   it('registers no ticker subscribe or unsubscribe tool with the SDK (tools/list omits them)', () => {
     const tool = vi.fn();
     registerTickerTools({ tool } as never, { db: {} as never, auth: {} as never });
-    expect(tool.mock.calls.map(c => c[0])).not.toContain('hadron_ticker_unsubscribe');
-    expect(tool.mock.calls.map(c => c[0])).not.toContain('hadron_ticker_subscribe');
-    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['hadron_ticker_subscribe', 'hadron_ticker_unsubscribe']));
+    expect(tool.mock.calls.map(c => c[0])).not.toContain('amalit_ticker_unsubscribe');
+    expect(tool.mock.calls.map(c => c[0])).not.toContain('amalit_ticker_subscribe');
+    expect(DISABLED_TEAM_TOOLS).toEqual(expect.arrayContaining(['amalit_ticker_subscribe', 'amalit_ticker_unsubscribe']));
   });
 });
 
-describe('#5899 the dormant hadron_ticker_unsubscribe handler, called directly', () => {
+describe('#5899 the dormant amalit_ticker_unsubscribe handler, called directly', () => {
   afterEach(() => vi.restoreAllMocks());
   const handler = () => {
     registerTickerTools({ tool: vi.fn() } as never, { db: {} as never, auth: {} as never });
-    return captured.get('hadron_ticker_unsubscribe')!;
+    return captured.get('amalit_ticker_unsubscribe')!;
   };
   // The handler reads team's own map at call time (#6153), so the stand-in goes on that map.
   const M = tickerMutations as any;

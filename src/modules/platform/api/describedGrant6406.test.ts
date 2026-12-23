@@ -196,7 +196,7 @@ describe('acceptance 1 and 5: asked for, read, signed and used', () => {
     const mcp = createTestableMcpServer({ userId: manager.id, appId: w.appId, roles: ['READER'], clientId: `user:${manager.id}` } as AuthContext, {
       sessionId: `ss-${generateId()}`, cachedAppResolution: { kind: 'multi-app' },
     });
-    const viaMcp = await mcp.callTool('hadron_record_grant_use', { session: w.sessionId, grant: g, values: { act }, detail: 'the second use' });
+    const viaMcp = await mcp.callTool('amalit_record_grant_use', { session: w.sessionId, grant: g, values: { act }, detail: 'the second use' });
     expect((viaMcp as { isError?: boolean }).isError, viaMcp.content[0].text).toBeUndefined();
     expect(JSON.parse(viaMcp.content[0].text)).toMatchObject({ grantId: g, uses: 2, usesRemaining: 0 });
   });

@@ -1,7 +1,7 @@
 /**
  * #835 — MCP edge editing. GraphQL has had full edge CRUD since spec 037, but
- * MCP exposed only `hadron_create_edge`. So changing ONE edge's label forced
- * `hadron_update_node(edges:)`, whose argument REPLACES the node's entire
+ * MCP exposed only `amalit_create_edge`. So changing ONE edge's label forced
+ * `amalit_update_node(edges:)`, whose argument REPLACES the node's entire
  * outgoing set — a whole-set overwrite to express a single-edge intent, which
  * returns "Node updated" and reports nothing about the edges it dropped.
  *
@@ -116,9 +116,9 @@ const edgesOf = () =>
   db.edge.findMany({ where: { sourceId: source.id }, orderBy: { name: 'asc' } });
 
 describe('the hazard #835 exists to remove', () => {
-  it('hadron_update_node(edges:) silently destroys the siblings it was not given', async () => {
+  it('amalit_update_node(edges:) silently destroys the siblings it was not given', async () => {
     expect((await edgesOf()).length).toBe(3);
-    const out = await call('hadron_update_node', {
+    const out = await call('amalit_update_node', {
       urn: `${memUrn.replace(':', '::')}::${source.loc}`,
       edges: [{ targetUrn: t1.id, name: 'applies-when-renamed' }],
     });
@@ -170,7 +170,7 @@ describe('the hazard #835 exists to remove', () => {
     });
     try {
       await waitForChannelMemoryLockWaiters(memId, 1);
-      const updating = call('hadron_update_node', {
+      const updating = call('amalit_update_node', {
         urn: `${memUrn.replace(':', '::')}::${source.loc}`,
         content: 'must roll back with the rejected edge set',
         edges: [{ targetUrn: oldMessage.id, name: 'stale-target' }],
@@ -239,7 +239,7 @@ describe('the hazard #835 exists to remove', () => {
     });
     try {
       await waitForChannelMemoryLockWaiters(memId, 1);
-      const creating = call('hadron_create_node', {
+      const creating = call('amalit_create_node', {
         urn: `${memUrn.replace(':', '::')}::future-target`,
         name: 'future target',
       });
@@ -279,7 +279,7 @@ describe('the hazard #835 exists to remove', () => {
     }, { timeout: 20_000 });
 
     await held;
-    const clearing = call('hadron_update_node', {
+    const clearing = call('amalit_update_node', {
       urn: `${memUrn.replace(':', '::')}::${source.loc}`,
       edges: [],
     });
@@ -417,7 +417,7 @@ describe('the hazard #835 exists to remove', () => {
         SELECT pid FROM pg_locks WHERE locktype='advisory' AND NOT granted
           AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
           AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid AND objid=${key >>> 0}::bigint::oid AND objsubid=1`;
-      moving = call('hadron_move_node', {
+      moving = call('amalit_move_node', {
         urn: `urn:node:${memUrn}:review`, targetUrn: `urn:node:${movedMemory.urn}:moved:review`,
       });
       let movingPid = -1;
@@ -427,7 +427,7 @@ describe('the hazard #835 exists to remove', () => {
           SELECT ${memoryHolderPid}=ANY(pg_blocking_pids(${movingPid}::int)) AS blocked`;
         expect(blocked).toBe(true);
       }, { timeout: 8000, interval: 10 });
-      creating = call('hadron_create_node', {
+      creating = call('amalit_create_node', {
         urn: `${memUrn.replace(':', '::')}::future-moved-target`, name: 'future moved target',
       });
       let promotionPid = -1;
@@ -499,7 +499,7 @@ describe('the hazard #835 exists to remove', () => {
     // barrier is acquired before releasing the current one; only two are held
     // concurrently so the test does not consume Prisma's whole connection pool.
     const a1 = await hold(memId, source.loc);
-    const creating = call('hadron_create_node', {
+    const creating = call('amalit_create_node', {
       urn: `${memUrn.replace(':', '::')}::future-retry-target`,
       name: 'future retry target',
     });
@@ -578,7 +578,7 @@ describe('the hazard #835 exists to remove', () => {
 });
 
 /**
- * Source of the `hadron_update_edge` parameter shape. Since #2260 shapes live at module scope in server.ts
+ * Source of the `amalit_update_edge` parameter shape. Since #2260 shapes live at module scope in server.ts
  * (`SHAPE_HADRON_UPDATE_EDGE`), built once per process, not inline in the `server.tool` call. Since #236 they live in
  * coreToolShapes.ts (#46 seam D).
  */
@@ -589,10 +589,10 @@ function updateEdgeShapeSource(): string {
   return src.slice(start, src.indexOf('\n};', start));
 }
 
-describe('hadron_update_edge — the single-edge intent (#835)', () => {
+describe('amalit_update_edge — the single-edge intent (#835)', () => {
   it('renames ONE edge and leaves every sibling intact', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
-    const out = await call('hadron_update_edge', { edgeRef: target.id, name: 'applies-when-v2' });
+    const out = await call('amalit_update_edge', { edgeRef: target.id, name: 'applies-when-v2' });
     expect(out).toMatch(/Edge updated/);
     const after = await edgesOf();
     expect(after.length).toBe(3);
@@ -603,7 +603,7 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
 
   it('updates only the fields supplied — omitted ones are preserved', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
-    await call('hadron_update_edge', { edgeRef: target.id, description: 'why this applies' });
+    await call('amalit_update_edge', { edgeRef: target.id, description: 'why this applies' });
     const after = await db.edge.findUniqueOrThrow({ where: { id: target.id } });
     expect(after.description).toBe('why this applies');
     expect(after.name).toBe('documented-by'); // untouched
@@ -613,14 +613,14 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('accepts a fully-qualified edge URN as well as a PK', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'relates-to')!;
     const urn = `hrn:edge:${memUrn.replace(':', '::')}::${target.loc}`;
-    const out = await call('hadron_update_edge', { edgeRef: urn, name: 'relates-to-v2' });
+    const out = await call('amalit_update_edge', { edgeRef: urn, name: 'relates-to-v2' });
     expect(out).toMatch(/Edge updated/);
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).name).toBe('relates-to-v2');
   });
 
   it('#1057: the receipt echoes what CHANGED, read back from the store — never the untouched name', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
-    const out = await call('hadron_update_edge', { edgeRef: target.id, description: 'why this applies' });
+    const out = await call('amalit_update_edge', { edgeRef: target.id, description: 'why this applies' });
     expect(out).toMatch(/Edge updated: .* — description → "why this applies"$/m);
     // The URN legitimately contains the name (edge locs derive from it); what
     // must not appear is the old "(name)" echo or any claim the name changed.
@@ -629,25 +629,25 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
 
   it('#1057: a rename echoes the NEW name; an explicit null says cleared', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
-    expect(await call('hadron_update_edge', { edgeRef: target.id, name: 'applies-when-v3' }))
+    expect(await call('amalit_update_edge', { edgeRef: target.id, name: 'applies-when-v3' }))
       .toMatch(/— name → "applies-when-v3"$/m);
-    await call('hadron_update_edge', { edgeRef: target.id, description: 'x' });
-    expect(await call('hadron_update_edge', { edgeRef: target.id, description: null }))
+    await call('amalit_update_edge', { edgeRef: target.id, description: 'x' });
+    expect(await call('amalit_update_edge', { edgeRef: target.id, description: null }))
       .toMatch(/— description cleared$/m);
   });
 
   it('#1057: routing and structured fields report what they became; several fields are all listed', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'relates-to')!;
-    const out = await call('hadron_update_edge', {
+    const out = await call('amalit_update_edge', {
       edgeRef: target.id, priority: 3, condition: { '==': [1, 1] }, data: { k: 'v' }, isRunnable: true,
     });
     expect(out).toMatch(/— isRunnable → true; priority → 3; condition set; data set$/m);
-    expect(await call('hadron_update_edge', { edgeRef: target.id, condition: null, data: null }))
+    expect(await call('amalit_update_edge', { edgeRef: target.id, condition: null, data: null }))
       .toMatch(/— condition cleared; data cleared$/m);
   });
 
   it('returns tool-error text (not a crash) for an unknown edge', async () => {
-    const out = await call('hadron_update_edge', { edgeRef: generateId(), name: 'x' });
+    const out = await call('amalit_update_edge', { edgeRef: generateId(), name: 'x' });
     expect(out).toMatch(/not found/i);
     expect((await edgesOf()).length).toBe(3);
   });
@@ -657,38 +657,38 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   // even though Mutation.updateEdge uses explicit null to clear.
   it('an explicit null CLEARS a nullable field', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
-    await call('hadron_update_edge', { edgeRef: target.id, description: 'temporary' });
+    await call('amalit_update_edge', { edgeRef: target.id, description: 'temporary' });
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).description).toBe('temporary');
-    await call('hadron_update_edge', { edgeRef: target.id, description: null });
+    await call('amalit_update_edge', { edgeRef: target.id, description: null });
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).description).toBeNull();
   });
 
   // PR #861 review (Codex P2): updateEdge has always supported these; the
   // wrapper neither accepted nor forwarded them, leaving routing conditions
-  // uneditable over MCP entirely (hadron_update_node(edges:) has no such field).
+  // uneditable over MCP entirely (amalit_update_node(edges:) has no such field).
   it('sets and clears a JSONLogic routing condition', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
     // `var` is an allowed operator and the path must carry a valid scope
     // (memory./chat./agent./message.data.) — the validator rejects anything
     // else with INVALID_EDGE_CONDITION, which the wrapper surfaces as tool
     // text rather than crashing (covered below).
-    await call('hadron_update_edge', { edgeRef: target.id, condition: { var: 'message.data.stage' } });
+    await call('amalit_update_edge', { edgeRef: target.id, condition: { var: 'message.data.stage' } });
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).condition)
       .toEqual({ var: 'message.data.stage' });
-    await call('hadron_update_edge', { edgeRef: target.id, condition: null });
+    await call('amalit_update_edge', { edgeRef: target.id, condition: null });
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).condition).toBeNull();
   });
 
   it('surfaces an INVALID_EDGE_CONDITION as tool text, leaving the edge alone', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'applies-when')!;
-    const out = await call('hadron_update_edge', { edgeRef: target.id, condition: { var: 'nope.stage' } });
+    const out = await call('amalit_update_edge', { edgeRef: target.id, condition: { var: 'nope.stage' } });
     expect(out).toMatch(/valid scope/i);
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).condition).toBeNull();
   });
 
   it('sets edge data', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'relates-to')!;
-    await call('hadron_update_edge', { edgeRef: target.id, data: { weight: 3 } });
+    await call('amalit_update_edge', { edgeRef: target.id, data: { weight: 3 } });
     expect((await db.edge.findUniqueOrThrow({ where: { id: target.id } })).data).toEqual({ weight: 3 });
   });
 
@@ -715,17 +715,17 @@ describe('hadron_update_edge — the single-edge intent (#835)', () => {
   it('does not advertise retargeting, which it cannot do', () => {
     // #46 seam B, #7499: the edge tools live in core's edgeTools.ts.
     const src = readFileSync(new URL('../../../core/mcp/edgeTools.ts', import.meta.url), 'utf8');
-    expect(src.indexOf("'hadron_update_edge'")).toBeGreaterThan(-1);
-    const desc = src.slice(src.indexOf("'hadron_update_edge'"), src.indexOf("'hadron_delete_edge'"));
+    expect(src.indexOf("'amalit_update_edge'")).toBeGreaterThan(-1);
+    const desc = src.slice(src.indexOf("'amalit_update_edge'"), src.indexOf("'amalit_delete_edge'"));
     expect(desc).not.toMatch(/relabel or retarget/);
     expect(desc).toMatch(/canNOT move an edge to a different source or target/);
   });
 });
 
-describe('hadron_delete_edge — removing one relationship (#835)', () => {
+describe('amalit_delete_edge — removing one relationship (#835)', () => {
   it('deletes ONE edge and leaves the others and both nodes alone', async () => {
     const target = (await edgesOf()).find((e) => e.name === 'documented-by')!;
-    const out = await call('hadron_delete_edge', { edgeRef: target.id });
+    const out = await call('amalit_delete_edge', { edgeRef: target.id });
     expect(out).toMatch(/Edge deleted/);
     const after = await edgesOf();
     expect(after.map((e) => e.name).sort()).toEqual(['applies-when', 'relates-to']);
@@ -735,7 +735,7 @@ describe('hadron_delete_edge — removing one relationship (#835)', () => {
   });
 
   it('returns tool-error text for an unknown edge', async () => {
-    const out = await call('hadron_delete_edge', { edgeRef: generateId() });
+    const out = await call('amalit_delete_edge', { edgeRef: generateId() });
     expect(out).toMatch(/not found/i);
     expect((await edgesOf()).length).toBe(3);
   });
@@ -749,8 +749,8 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
     readFileSync(new URL('../../../../composition/mcp/server.ts', import.meta.url), 'utf8')
     + readFileSync(new URL('../../../core/mcp/coreToolShapes.ts', import.meta.url), 'utf8');
 
-  it('hadron_update_node advertises that `edges` REPLACES, not merges', () => {
-    // Pre-#835 the warning lived only on the SAFE tool (hadron_create_edge
+  it('amalit_update_node advertises that `edges` REPLACES, not merges', () => {
+    // Pre-#835 the warning lived only on the SAFE tool (amalit_create_edge
     // advertised being non-destructive) while the dangerous one said merely
     // "Replace outgoing edges (the full set on this node)".
     const src = serverSource();
@@ -763,8 +763,8 @@ describe('the destructive semantics are legible at the callsite (#835 item 2)', 
 
   it('...and points at the single-edge tools as the alternative', () => {
     const src = serverSource();
-    expect(src).toMatch(/To change ONE edge, use hadron_update_edge instead/);
-    expect(src).toMatch(/to add one without touching the others, use hadron_create_edge/);
+    expect(src).toMatch(/To change ONE edge, use amalit_update_edge instead/);
+    expect(src).toMatch(/to add one without touching the others, use amalit_create_edge/);
   });
 });
 

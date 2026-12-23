@@ -1,5 +1,5 @@
 /**
- * #700: hadron_get_node (and its batch form) refuses a federated `<urn>@<instance>` with `[federation_not_supported]`
+ * #700: amalit_get_node (and its batch form) refuses a federated `<urn>@<instance>` with `[federation_not_supported]`
  * (hrn:node:hadronmemory.com:specs:cor:urn:010:02): never "not found", never resolved to the local node.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -24,7 +24,7 @@ beforeEach(async () => {
 const call = async (tool: string, args: Record<string, unknown>) =>
   (await createTestableMcpServer({ userId, roles: ['READER'] }).callTool(tool, args)) as { isError?: boolean; content: { text: string }[] };
 
-describe('hadron_get_node on a federated URN (#700)', () => {
+describe('amalit_get_node on a federated URN (#700)', () => {
   it.each([
     'hrn:node:acme.test:mem:loc@other.example',
     'urn:node:acme.test::mem::loc@other.example',
@@ -33,14 +33,14 @@ describe('hadron_get_node on a federated URN (#700)', () => {
     'hrn:node:nobody.test:nomem:loc@other.example',
     'hrn:eventcode:acme.test:agent:code@other.example',
   ])('%s is refused [federation_not_supported]', async (urn) => {
-    const result = await call('hadron_get_node', { urn });
+    const result = await call('amalit_get_node', { urn });
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toMatch(/^\[federation_not_supported\] .*Federation is not supported yet/);
     expect(result.content[0]!.text).not.toMatch(/not found|local body|other\.example/i);
   });
 
-  it('hadron_get_nodes refuses the batch the same way', async () => {
-    const result = await call('hadron_get_nodes', { refs: ['hrn:node:acme.test:mem:loc@other.example'] });
+  it('amalit_get_nodes refuses the batch the same way', async () => {
+    const result = await call('amalit_get_nodes', { refs: ['hrn:node:acme.test:mem:loc@other.example'] });
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toMatch(/^\[federation_not_supported\] /);
     expect(result.content[0]!.text).not.toContain('local body');
@@ -52,17 +52,17 @@ describe('hadron_get_node on a federated URN (#700)', () => {
     'hrn:node:user:holger::mem::loc',
     'hrn:node:acme.test:mem:ke@y',
   ])('control: %s does not get the federation code', async (urn) => {
-    const result = await call('hadron_get_node', { urn });
+    const result = await call('amalit_get_node', { urn });
     expect(result.content[0]!.text).not.toContain('federation');
   });
 });
 
-describe('hadron_run_action on a federated URN (#700)', () => {
+describe('amalit_run_action on a federated URN (#700)', () => {
   it.each([
     'hrn:eventcode:acme.test:agent:code@other.example',
     'hrn:node:acme.test:mem:loc@other.example',
   ])('%s is refused [federation_not_supported]', async (urn) => {
-    const result = await call('hadron_run_action', { urn });
+    const result = await call('amalit_run_action', { urn });
     expect(result.isError).toBe(true);
     expect(result.content[0]!.text).toMatch(/^\[federation_not_supported\] /);
     expect(result.content[0]!.text).not.toMatch(/not found|local body|other\.example/i);

@@ -1,6 +1,6 @@
 /**
  * #5435 — follow-ups to #5390's chatbot container parents (reviewers' P3s on PR #5417):
- * - item 2, test gaps: an MCP writer on a non-Agent memory gains no parents; hadron_create_parent_node at
+ * - item 2, test gaps: an MCP writer on a non-Agent memory gains no parents; amalit_create_parent_node at
  *   `prompts:<name>:<stage>` adds `prompts` and `prompts:<name>`; and `missingChatbotContainers` never returns a loc the
  *   same write is itself creating (its pre-filter).
  * - item 3: `createChatbotContainers` refuses a loc that is not a container (a family root or `prompts:<name>`) with the
@@ -39,17 +39,17 @@ beforeEach(async () => {
 });
 
 describe('#5435 item 2: MCP writers', () => {
-  it('hadron_create_node on a knowledge memory gains no parents', async () => {
+  it('amalit_create_node on a knowledge memory gains no parents', async () => {
     await db.memory.create({ data: { id: generateId(), organizationId: orgId, urn: `${ORG}:know`, name: 'know', class: 'knowledge', vectorIndexEnabled: false } });
     const k = await db.memory.findFirstOrThrow({ where: { urn: `${ORG}:know` } });
-    const out = await mcp().callToolText('hadron_create_node', { urn: `hrn:node:${ORG}:know:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
+    const out = await mcp().callToolText('amalit_create_node', { urn: `hrn:node:${ORG}:know:prompts:welcome:greet`, name: 'greet', nodeType: 'system', content: 'hi' });
     expect(out).not.toMatch(/denied|refus|error/i);
     expect(await liveLocs(k.id)).toEqual(['prompts:welcome:greet']);
   });
 
-  it('hadron_create_parent_node at `prompts:<name>:<stage>` adds `prompts` and `prompts:<name>`', async () => {
+  it('amalit_create_parent_node at `prompts:<name>:<stage>` adds `prompts` and `prompts:<name>`', async () => {
     const a = await bareAgent('stage-parent');
-    const out = await mcp().callToolText('hadron_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet' });
+    const out = await mcp().callToolText('amalit_create_parent_node', { urn: `hrn:node:${a.urn}:prompts:welcome:greet`, name: 'greet' });
     expect(out).not.toMatch(/denied|refus|error/i);
     expect(await liveLocs(a.memoryId)).toEqual(['prompts', 'prompts:welcome', 'prompts:welcome:greet']);
   });

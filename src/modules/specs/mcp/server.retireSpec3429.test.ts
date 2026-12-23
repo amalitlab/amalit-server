@@ -1,4 +1,4 @@
-/** #3429: `hadron_retire_spec` delegates to the one door, so it refuses and writes exactly what GraphQL `retireSpec` does. */
+/** #3429: `amalit_retire_spec` delegates to the one door, so it refuses and writes exactly what GraphQL `retireSpec` does. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -31,10 +31,10 @@ beforeEach(async () => {
   other = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'mcp-other', draftCorpus: true }, gql());
 });
 
-describe('hadron_retire_spec (#3429)', () => {
+describe('amalit_retire_spec (#3429)', () => {
   it('rescinds: the same text and one revision as the GraphQL door', async () => {
     const x = await spec('m:010:01'); const y = await spec('m:010:02');
-    const a = await mcp().callToolText('hadron_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'gone', summary: 'old' });
+    const a = await mcp().callToolText('amalit_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'gone', summary: 'old' });
     expect(a).toContain('spec retired (rescind)');
     const b = await resolvers.Mutation.retireSpec(null, { input: { ref: y.id, form: 'RESCIND', expectedRevision: await revision(y.id), reason: 'gone', summary: 'old' } } as never, gql()) as { node: { abstract: string; content: string } };
     const ax = await db.node.findUniqueOrThrow({ where: { id: x.id } });
@@ -44,7 +44,7 @@ describe('hadron_retire_spec (#3429)', () => {
 
   it('supersedes: one superseded-by edge, in the same transaction', async () => {
     const x = await spec('m:020:01'); const y = await spec('m:020:02');
-    const text = await mcp().callToolText('hadron_retire_spec', { ref: x.id, form: 'supersede', successorRef: y.id, expectedRevision: await revision(x.id) });
+    const text = await mcp().callToolText('amalit_retire_spec', { ref: x.id, form: 'supersede', successorRef: y.id, expectedRevision: await revision(x.id) });
     expect(text).toContain('superseded-by edge:');
     expect(await db.edge.count({ where: { sourceId: x.id, targetId: y.id, name: 'superseded-by', deletedAt: null } })).toBe(1);
   });
@@ -53,7 +53,7 @@ describe('hadron_retire_spec (#3429)', () => {
     const x = await spec('m:030:01'); const live = await spec('m:030:02'); const foreign = await spec('m:030:03', other.id);
     await db.edge.create({ data: { id: generateId(), memoryId: mem.id, sourceId: live.id, targetId: x.id, loc: 'k1', name: 'superseded-by' } });
     const before = await state(x.id);
-    const call = async (input: Record<string, unknown>) => mcp().callToolText('hadron_retire_spec', { ref: x.id, expectedRevision: await revision(x.id), ...input });
+    const call = async (input: Record<string, unknown>) => mcp().callToolText('amalit_retire_spec', { ref: x.id, expectedRevision: await revision(x.id), ...input });
     expect(await call({ form: 'rescind', expectedRevision: 999, reason: 'r', summary: 's' })).toContain('[node_write_conflict]');
     expect(await call({ form: 'supersede', successorRef: x.id })).toContain('[node_write_conflict]');
     expect(await call({ form: 'supersede', successorRef: foreign.id })).toContain('[node_write_conflict]');
@@ -62,12 +62,12 @@ describe('hadron_retire_spec (#3429)', () => {
     expect(await call({ form: 'rescind', reason: ' ', summary: 's' })).toContain('[bad_user_input]');
     expect(await state(x.id)).toBe(before);
     // A spec that already has a successor link is refused through MCP exactly as through GraphQL.
-    expect(await mcp().callToolText('hadron_retire_spec', { ref: live.id, form: 'rescind', expectedRevision: await revision(live.id), reason: 'r', summary: 's' })).toContain('[node_write_conflict]');
+    expect(await mcp().callToolText('amalit_retire_spec', { ref: live.id, form: 'rescind', expectedRevision: await revision(live.id), reason: 'r', summary: 's' })).toContain('[node_write_conflict]');
   });
 
   it('an over-cap composed abstract is the typed refusal text, not an opaque internal error (#4669 QA P2)', async () => {
     const x = await spec('m:040:01');
-    const text = await mcp().callToolText('hadron_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's'.repeat(1990) });
+    const text = await mcp().callToolText('amalit_retire_spec', { ref: x.id, form: 'rescind', expectedRevision: await revision(x.id), reason: 'r', summary: 's'.repeat(1990) });
     expect(text).toContain('Abstract exceeds 2000-character cap');
     expect(text.toLowerCase()).not.toContain('internal');
   });

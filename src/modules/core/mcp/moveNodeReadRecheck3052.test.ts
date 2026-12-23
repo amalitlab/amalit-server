@@ -1,4 +1,4 @@
-/** #3052: hadron_move_node repeats the source content-read refusal inside the deciding transaction (MCP twin of #3039). */
+/** #3052: amalit_move_node repeats the source content-read refusal inside the deciding transaction (MCP twin of #3039). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
@@ -77,10 +77,10 @@ const expectWriteRecheckRefusal = (result: unknown) =>
 const expectRefusal = (result: unknown, memoryUrn: string) =>
   expect(result).toEqual({ content: [{ type: 'text', text: 'Source memory not found.' }], isError: true });
 
-describe('#3052 hadron_move_node source read recheck', () => {
+describe('#3052 amalit_move_node source read recheck', () => {
   it('allows the reader and moves the node', async () => {
     const f = await fixture();
-    const out = text(await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') }));
+    const out = text(await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') }));
     expect(out).not.toMatch(/not found|denied/i);
     expect(await db.node.findUniqueOrThrow({ where: { id: f.node.id } })).toMatchObject({ memoryId: f.destination.id, loc: 'moved' });
   });
@@ -90,7 +90,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
   it('allows the reader to move a populated source, and that move changes the seeded rows', async () => {
     const f = await fixture();
     const before = await populate(f);
-    const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
+    const result = await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     // MCP success may omit the optional flag; an explicit error must never pass this control.
     expect('isError' in result ? result.isError ?? false : false).toBe(false);
     expect(text(result)).not.toMatch(/not found|denied|internal/i);
@@ -103,7 +103,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
 
   it('refuses a write-only manager at preflight with the existing text and no change', async () => {
     const f = await fixture(); const before = await populate(f); await f.removeRead();
-    const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
+    const result = await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     expectRefusal(result, f.memoryUrn);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
   });
@@ -112,7 +112,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const f = await fixture();
     const before = await populate(f);
     const seam = beforeTransaction(f.removeRead);
-    const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
+    const result = await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     expect(seam.calls()).toBeGreaterThanOrEqual(1);
     expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
@@ -122,7 +122,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const f = await fixture();
     const before = await populate(f);
     beforeTransaction(f.removeRead);
-    const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.sourceUrn, renameToLeaf: true });
+    const result = await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.sourceUrn, renameToLeaf: true });
     expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);
     expect((await db.node.findUniqueOrThrow({ where: { id: f.node.id } })).name).toBe('Source');
@@ -133,7 +133,7 @@ describe('#3052 hadron_move_node source read recheck', () => {
     const before = await populate(f);
     vi.spyOn(archive, 'validateArchivePlan').mockImplementationOnce(async () => { throw new archive.ArchivePlanStaleError(); });
     const seam = beforeTransaction(f.removeRead, 2);
-    const result = await f.server.callTool('hadron_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
+    const result = await f.server.callTool('amalit_move_node', { urn: f.sourceUrn, targetUrn: f.destUrn('moved') });
     expect(seam.calls()).toBeGreaterThanOrEqual(2);
     expectWriteRecheckRefusal(result);
     expect(await state([f.memory.id, f.destination.id])).toEqual(before);

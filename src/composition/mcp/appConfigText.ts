@@ -8,6 +8,6 @@
 export const NO_ACTIVE_APP_HINT =
   `If you're calling from a project directory, set 'app' in '.amalit/config.json' (or '.hadron/config.json', which is still read).`;
 
-/** The `hadron_list_apps` tool description. */
+/** The `amalit_list_apps` tool description. */
 export const LIST_APPS_DESCRIPTION =
-  'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.amalit/config.json` (or `.hadron/config.json`) resolves to.';
+  'List the Amalit Apps you have access to. Use this to find an App to pass to amalit_set_active_app, or to check what an `app` field in `.amalit/config.json` (or `.hadron/config.json`) resolves to.';

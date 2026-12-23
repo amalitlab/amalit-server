@@ -237,7 +237,7 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
     });
   });
 
-  describe('hadron_create_node (r1)', () => {
+  describe('amalit_create_node (r1)', () => {
     it('refuses a revive of a governed tombstone with no claim, and stamps a match', async () => {
       const first = await create('a', { authoredWith: claim() });
       await tombstone(first.id);

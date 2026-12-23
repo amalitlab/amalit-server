@@ -48,6 +48,7 @@ import { findLiveMemoryShares, type WholeLiveShares } from '../lib/memoryShareEn
 import { foreignIdentityScopedMemoryFilter } from '../lib/auth/memoryOwnership.js';
 import { agentDefinitionIds, isAgentDefinitionRow } from '../lib/auth/agentDefinitionRow.js';
 import { memoizedMemoryAccess } from '../lib/auth/memoryAccessMemo.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The normalized callers, one per credential context and binding, so the per-call access memo (keyed by caller) still hits. */
 const gateCallers = new WeakMap<AuthContext, { sessionId: string | undefined; refused: boolean; caller: AuthContext }>();
@@ -90,7 +91,7 @@ export function refusedKeyBinding(auth: AuthContext): boolean {
 }
 
 export async function getMemoryAccess(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
 ): Promise<Map<string, string>> {
   auth = gateCaller(auth);
@@ -278,7 +279,7 @@ export const EXPLICIT_REF: MemoryGateOptions = Object.freeze({ explicitRef: true
  *   key (#6413, as directMemoryOwner reads it), never an App's key.
  */
 async function strictOwnerCallAppId(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: { appId: string | null },
   opts: MemoryGateOptions,
@@ -343,7 +344,7 @@ interface ShareArmOptions extends MemoryGateOptions {
  * arm does not widen a selected App's view.
  */
 async function shareAdmits(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: { id: string; class: string; userId: string | null; appId: string | null; organizationId: string | null; userMemoryOfAgentId: string | null },
   opts: ShareArmOptions,
@@ -365,7 +366,7 @@ async function shareAdmits(
  * memories are ignored.
  */
 async function loadKnownShares(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   rows: ReadonlyArray<{ id: string; class: string; userId: string | null; organizationId: string | null }>,
   roles?: WholeLiveShares,
@@ -384,7 +385,7 @@ async function loadKnownShares(
 
 /**
  * #6352: the personal memories shared with the caller that the canonical row gate admits, for enumeration
- * (`getAccessibleMemoryIds`, `hadron_list_memories`). Empty for every caller the share arm refuses, without a query.
+ * (`getAccessibleMemoryIds`, `amalit_list_memories`). Empty for every caller the share arm refuses, without a query.
  * Candidates are the caller's live shares on live personal memories, read once; the decision is
  * {@link filterReadableMemoryIds}', handed those shares (#6958), so a listing never shows a share the point gate would
  * refuse (App scope included). `opts.access` and `opts.personalAppKeyIds` are the caller's own, when it has read them.
@@ -419,7 +420,7 @@ export async function readableSharedMemoryIds(
  * AgentMemoryItem.role caps.
  */
 export async function canWriteToMemory(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
   opts: MemoryGateOptions = {},
@@ -455,7 +456,7 @@ interface MemoryWriteRowOptions extends ShareArmOptions {
  * A batch's preloads (`access`, `definitionIds`) only replace lookups this function would otherwise make for itself.
  */
 async function canWriteToMemoryRow(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryWriteRow,
   opts: MemoryWriteRowOptions = {},
@@ -465,7 +466,7 @@ async function canWriteToMemoryRow(
 }
 
 async function canWriteToMemoryRowAsHolder(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryWriteRow,
   opts: MemoryWriteRowOptions = {},
@@ -659,7 +660,7 @@ export async function filterWritableMemoryIds(
  * canonical content gate. An App's install memory keeps its own audience rules (installMemory.ts) and is not answered here.
  */
 export async function isWriteBeyondRead(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
 ): Promise<boolean> {
@@ -739,7 +740,7 @@ function readsOwnNoAppHolding(auth: AuthContext, memory: MemoryReadRow): boolean
 /** Apply the canonical MCP memory-read gate to a row that is already loaded. */
 /** The row read gate: the holder's gates ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4). */
 async function canReadMemoryRow(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryReadRow,
   opts: MemoryReadRowOptions = {},
@@ -748,7 +749,7 @@ async function canReadMemoryRow(
 }
 
 async function canReadMemoryRowAsHolder(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memory: MemoryReadRow,
   opts: MemoryReadRowOptions = {},
@@ -907,7 +908,7 @@ async function canReadMemoryRowAsHolder(
  * (added 2026-05-24) follow the same rules in this layer.
  */
 export async function canReadMemory(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
   opts: { access?: Map<string, string> } & MemoryGateOptions = {},
@@ -935,7 +936,7 @@ export async function canReadMemory(
  * Callers with a narrower or multi-Agent App fold may pass it as `opts.access`.
  */
 export async function filterReadableMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryIds: Iterable<string>,
   opts: {
@@ -1040,7 +1041,7 @@ export async function getAccessibleMemoryIds(
 ): Promise<string[]> {
   auth = gateCaller(auth);
   if (refusedKeyBinding(auth)) return [];
-  // #7552: `isPlatformAdmin` is the one test of the platform role; `hadron_run_task`'s discovery (`listRunnableMemories`) skips
+  // #7552: `isPlatformAdmin` is the one test of the platform role; `amalit_run_task`'s discovery (`listRunnableMemories`) skips
   // its second row gate on the same test, because this branch has already judged every candidate with that gate.
   if (isPlatformAdmin(auth)) {
     const all = await db.memory.findMany({
@@ -1122,7 +1123,7 @@ export async function explainWriteRefusal(
     if (auth.userId && (await memoryAccessRules().appIdReach.participatingAppIds({ db, caller: auth })).includes(memory.appId)) {
       return ' You participate in this memory\'s App but hold only a read grant on it; writing needs a write grant (a read-write item role or the App\'s write access).';
     }
-    return ' This memory belongs to an App: writing it needs participation in that App (hadron_list_apps, then hadron_set_active_app).';
+    return ' This memory belongs to an App: writing it needs participation in that App (amalit_list_apps, then amalit_set_active_app).';
   }
   if (memory.class === 'group') {
     return ' Writing a group memory needs a MemoryMember writer or owner grant on it.';

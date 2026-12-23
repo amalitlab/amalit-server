@@ -29,10 +29,11 @@ import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mut
 import { attestedAuthoring } from '../../../../core/lib/authoringAttestation.js';
 import { claimingDoor, type AuthoredWithInput } from '../../../../core/lib/taskUsed.js';
 import { assertManualRunAllowed, mintManualRun } from './resolvers.appRun.js';
+import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
 import { lockInstallAuthorityFirst } from './installMemory.js';
-import { type Context, requireMemoryWriteAccess, concealUnreadableDenial, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, concealUnreadableDenial, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { OwnerRef } from '../../../../auth/lib/owner.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -191,6 +192,8 @@ export const importNodeMutations = {
       const app = await assertManualRunAllowed(ctx, { entryNodeUrn, appRef: runAppRef, runAsSelf, agentRef: input.agentRef });
       // #5733: after the run gate and before the fetch and the write, so a refusal leaves no imported node behind.
       assertNoReservedJsonKey({ taskArgs: input.taskArgs });
+      // Before the node is written, as the check above.
+      assertNoReservedRunKey('taskArgs', input.taskArgs);
       taskRun = { entryNodeUrn, app, runAsSelf, importedMemoryUrn: importedMemory.urn };
     }
 
@@ -250,7 +253,7 @@ export const importNodeMutations = {
     // eagerly, so an upsert without the required `name` column would reject
     // even though only the update branch could run (the same constraint
     // that shaped updateNode in Phase 0).
-    const store = (writeCtx: Context, transaction?: NonNullable<Parameters<typeof writeNodeCore>[3]>['transaction']) => writeNodeCore(
+    const store = (writeCtx: ContextBase, transaction?: NonNullable<Parameters<typeof writeNodeCore>[3]>['transaction']) => writeNodeCore(
       {
         memoryId,
         loc,

@@ -1,7 +1,7 @@
 /**
  * #3786 (Charles QA F1, filed from #3776's stamped QA matrix): MCP
- * `hadron_move_node` was the one #992 writer door that never typed its
- * refusal. `hadron_create_node` / `hadron_update_node` answer the named
+ * `amalit_move_node` was the one #992 writer door that never typed its
+ * refusal. `amalit_create_node` / `amalit_update_node` answer the named
  * refusal (pinned in server.chatSeqConflict2622.test.ts — where the V13
  * [seq_protected] pre-write gate usually fires first) and GraphQL `moveNode`
  * answers CHAT_MESSAGE_SEQ_CONFLICT (src/lib/chatSeqUnique.test.ts), but a
@@ -65,7 +65,7 @@ beforeEach(async () => {
   );
 });
 
-describe('MCP hadron_move_node — the #992 typed refusal (#3786)', () => {
+describe('MCP amalit_move_node — the #992 typed refusal (#3786)', () => {
   it('refuses rebasing a seq-bearing message into a taken (chat, seq) as [chat_message_seq_conflict], source untouched', async () => {
     // Chat `qa` holds seq 1; chat `qb` holds its own seq 1. The target loc in
     // `qa` is FREE, so no urn-exists refusal — the only collision is the
@@ -73,7 +73,7 @@ describe('MCP hadron_move_node — the #992 typed refusal (#3786)', () => {
     await seedChatMessage('qa:messages:001-first', 1);
     const moverId = await seedChatMessage('qb:messages:001-x', 1);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${memory.urn}:qb:messages:001-x`,
       targetUrn: `urn:node:${memory.urn}:qa:messages:001-moved`,
     });
@@ -96,7 +96,7 @@ describe('MCP hadron_move_node — the #992 typed refusal (#3786)', () => {
     // silent: the move succeeds exactly as before the fix.
     await seedChatMessage('qb:messages:001-x', 1);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${memory.urn}:qb:messages:001-x`,
       targetUrn: `urn:node:${memory.urn}:qc:messages:001-x`,
     });
@@ -120,7 +120,7 @@ describe('MCP hadron_move_node — the #992 typed refusal (#3786)', () => {
     const parentId = await seedChatMessage('qb:messages:002-parent', 2);
     const childId = await seedChatMessage('qb:messages:002-parent:m1', 1);
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${memory.urn}:qb:messages:002-parent`,
       targetUrn: `urn:node:${memory.urn}:qa:messages:009-parent`,
     });

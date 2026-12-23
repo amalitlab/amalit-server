@@ -6,7 +6,7 @@
  *  3. The URN sniff serves tasks: `hrn:agenttask:…:AT0.N` (and the served lower-case `…:at0.n`) sniffs as a URN and finds the
  *     task; `AT0.N` stays free text (name + urn), unchanged.
  *  4. The #3945 gate is inherited through URN input: an unreadable task's exact URN is indistinguishable from a nonexistent
- *     one in hits and `total`, and no userless caller gets a task hit. MCP `hadron_search` still returns no task.
+ *     one in hits and `total`, and no userless caller gets a task hit. MCP `amalit_search` still returns no task.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -206,10 +206,10 @@ describe('#3950 item 4: the #3945 gate holds through URN input', () => {
     expect(gone.total).toBe(0);
   });
 
-  it('MCP hadron_search returns no task for the full URN, though GraphQL does for the same caller', async () => {
+  it('MCP amalit_search returns no task for the full URN, though GraphQL does for the same caller', async () => {
     const urnX = await served(taskX, userCtx(participant));
     expect(ids(await Q.globalSearch({}, { query: urnX }, userCtx(participant)))).toContain(taskX.id);
-    const text = await createTestableMcpServer({ userId: participant.id, roles: ['READER'] }).callToolText('hadron_search', { query: urnX });
+    const text = await createTestableMcpServer({ userId: participant.id, roles: ['READER'] }).callToolText('amalit_search', { query: urnX });
     expect(text).not.toContain('[agentTask]');
     expect(text).not.toContain('Rotate the zebra keys');
   });

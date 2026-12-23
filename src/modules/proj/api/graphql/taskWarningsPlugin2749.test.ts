@@ -228,11 +228,11 @@ describe('encrypted merge and restore, and a section save', () => {
   it('a section save that introduces a pin advises through the MCP carrier; re-saving the same pin does not', async () => {
     const client = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
     const urn = `hrn:node:${memoryUrn}:section`;
-    expect(await client.callToolText('hadron_create_parent_node', { urn, name: 'Section', description: 'no pins' })).not.toContain('include.pin.unkept');
-    const saved = await client.callToolText('hadron_create_parent_node', { urn, name: 'Section', description: pin() });
+    expect(await client.callToolText('amalit_create_parent_node', { urn, name: 'Section', description: 'no pins' })).not.toContain('include.pin.unkept');
+    const saved = await client.callToolText('amalit_create_parent_node', { urn, name: 'Section', description: pin() });
     expect(saved).toContain(`Warning [${WARNING.code}]: ${WARNING.text}`);
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: 'section' } })).content).toContain(pin());
-    expect(await client.callToolText('hadron_create_parent_node', { urn, name: 'Section', description: pin() })).not.toContain('include.pin.unkept');
+    expect(await client.callToolText('amalit_create_parent_node', { urn, name: 'Section', description: pin() })).not.toContain('include.pin.unkept');
   });
 });
 

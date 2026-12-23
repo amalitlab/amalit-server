@@ -185,17 +185,17 @@ describe('MCP inline node tools (#5733): the node core\'s refusal, after authori
     expect(text).not.toContain(SECRET);
   };
 
-  it('hadron_create_node: nested data and properties keys → refused, no row', async () => {
-    shape(await mcp(admin.id).callToolText('hadron_create_node', { urn: urn('n1'), name: 'N', data: PROTO_DEEP() }), 'data.list[1].__proto__');
-    shape(await mcp(admin.id).callToolText('hadron_create_node', { urn: urn('n1'), name: 'N', properties: j(`{"a":{"__proto__":{"p":"${SECRET}"}}}`) }), 'properties.a.__proto__');
+  it('amalit_create_node: nested data and properties keys → refused, no row', async () => {
+    shape(await mcp(admin.id).callToolText('amalit_create_node', { urn: urn('n1'), name: 'N', data: PROTO_DEEP() }), 'data.list[1].__proto__');
+    shape(await mcp(admin.id).callToolText('amalit_create_node', { urn: urn('n1'), name: 'N', properties: j(`{"a":{"__proto__":{"p":"${SECRET}"}}}`) }), 'properties.a.__proto__');
     expect(await nodes()).toBe(0);
   });
 
-  it('hadron_update_node: a nested data key → refused, node and revisions unchanged', async () => {
+  it('amalit_update_node: a nested data key → refused, node and revisions unchanged', async () => {
     await make();
     const before = await nodeRow();
     const revs = await revisions();
-    shape(await mcp(admin.id).callToolText('hadron_update_node', { urn: urn('n1'), data: PROTO_DEEP() }), 'data.list[1].__proto__');
+    shape(await mcp(admin.id).callToolText('amalit_update_node', { urn: urn('n1'), data: PROTO_DEEP() }), 'data.list[1].__proto__');
     expect(await nodeRow()).toEqual(before);
     expect(await revisions()).toBe(revs);
   });
@@ -205,8 +205,8 @@ describe('MCP inline node tools (#5733): the node core\'s refusal, after authori
     // #5733 PR 2 (BLIND F7): the answer for the key equals the answer for clean data, so it is the write denial itself and
     // not some unrelated failure that merely lacks the refusal's text.
     for (const [tool, args] of [
-      ['hadron_create_node', { urn: urn('n9'), name: 'N' }],
-      ['hadron_update_node', { urn: urn('n1') }],
+      ['amalit_create_node', { urn: urn('n9'), name: 'N' }],
+      ['amalit_update_node', { urn: urn('n1') }],
     ] as [string, any][]) {
       const clean = await mcp(outsider.id).callToolText(tool, { ...args, data: { list: [{ ok: 1 }] } });
       const dirty = await mcp(outsider.id).callToolText(tool, { ...args, data: PROTO_DEEP() });

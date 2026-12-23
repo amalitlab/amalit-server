@@ -1,5 +1,5 @@
 /**
- * #819 — `validateMemory`, the GraphQL twin of `hadron_validate`.
+ * #819 — `validateMemory`, the GraphQL twin of `amalit_validate`.
  *
  * Two things the issue asked to settle, both pinned here:
  *   - a large memory is BOUNDED (findings capped) but `totalFindings` still

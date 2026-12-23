@@ -78,9 +78,9 @@ describe('comment tools: a thread through MCP', () => {
     const asOther = mcp(other.id);
 
     // No feedback yet: the cue is omitted.
-    expect(await asWriter.callToolText('hadron_get_node', { urn: targetUrn() })).not.toContain('Feedback:');
+    expect(await asWriter.callToolText('amalit_get_node', { urn: targetUrn() })).not.toContain('Feedback:');
 
-    const created = await asWriter.callToolText('hadron_create_comment', { targetRef: targetUrn(), body: 'Is this right?', quote: 'The rule' });
+    const created = await asWriter.callToolText('amalit_create_comment', { targetRef: targetUrn(), body: 'Is this right?', quote: 'The rule' });
     expect(created).toContain('Commented.');
     expect(created).toContain(`user hrn:user:cmt-writer (you)`);
     expect(created).toContain('OPEN · anchored at r1 (current)');
@@ -91,50 +91,50 @@ describe('comment tools: a thread through MCP', () => {
     expect(root).toEqual({ nodeType: 'comment', commentMeta: { authorKey: `u:${writer.id}`, targetNodeId: target.id } });
 
     // The target node read now carries the cue; a comment read says what it is.
-    const nodeRead = await asOther.callToolText('hadron_get_node', { urn: targetUrn() });
+    const nodeRead = await asOther.callToolText('amalit_get_node', { urn: targetUrn() });
     expect(nodeRead).toContain('Feedback: 1 open thread, 0 resolved, 1 comment');
-    const batch = await asOther.callToolText('hadron_get_nodes', { refs: [targetUrn()] });
+    const batch = await asOther.callToolText('amalit_get_nodes', { refs: [targetUrn()] });
     expect(batch).toContain('Feedback: 1 open thread, 0 resolved, 1 comment');
-    const commentRead = await asOther.callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:comments:${rootId}` });
+    const commentRead = await asOther.callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:comments:${rootId}` });
     expect(commentRead).toContain('Feedback: this node is a comment');
 
-    const replied = await asOther.callToolText('hadron_reply_to_comment', { commentRef: rootId, body: 'Yes, see the spec.' });
+    const replied = await asOther.callToolText('amalit_reply_to_comment', { commentRef: rootId, body: 'Yes, see the spec.' });
     expect(replied).toContain(`reply in thread ${rootId}`);
     expect(replied).toContain('user hrn:user:cmt-other (you)');
 
-    const edited = await asWriter.callToolText('hadron_edit_comment', { commentRef: rootId, body: 'Is this still right?', expectedRevision: 1 });
+    const edited = await asWriter.callToolText('amalit_edit_comment', { commentRef: rootId, body: 'Is this still right?', expectedRevision: 1 });
     expect(edited).toContain('Is this still right?');
     expect(edited).toContain('expectedRevision 2.');
 
     // Any writer may resolve, not only the author.
-    const resolved = await asOther.callToolText('hadron_resolve_comment_thread', { commentRef: rootId, expectedRevision: 2 });
+    const resolved = await asOther.callToolText('amalit_resolve_comment_thread', { commentRef: rootId, expectedRevision: 2 });
     expect(resolved).toContain('RESOLVED by user hrn:user:cmt-other');
 
-    const listed = await asWriter.callToolText('hadron_list_comments', { targetRef: targetUrn() });
+    const listed = await asWriter.callToolText('amalit_list_comments', { targetRef: targetUrn() });
     expect(listed).toContain(`Feedback on ${targetUrn()} (The rule, now r1): threads 1–1 of 1.`);
     expect(listed).toContain(COMMENT_FRAMING);
     expect(listed).toContain('Is this still right?');
     expect(listed).toContain('    - '); // the reply, nested
     expect(listed).toContain('Yes, see the spec.');
-    expect(await asWriter.callToolText('hadron_list_comments', { targetRef: targetUrn(), state: ['OPEN'] })).toContain('No comment threads in state OPEN');
+    expect(await asWriter.callToolText('amalit_list_comments', { targetRef: targetUrn(), state: ['OPEN'] })).toContain('No comment threads in state OPEN');
 
     // #1721: resolve and reopen change only the thread state, not the revision.
-    await asWriter.callToolText('hadron_reopen_comment_thread', { commentRef: rootId, expectedRevision: 2 });
+    await asWriter.callToolText('amalit_reopen_comment_thread', { commentRef: rootId, expectedRevision: 2 });
     // It has a reply, so deleting it leaves a stub.
-    const deleted = await asWriter.callToolText('hadron_delete_comment', { commentRef: rootId, expectedRevision: 2 });
+    const deleted = await asWriter.callToolText('amalit_delete_comment', { commentRef: rootId, expectedRevision: 2 });
     expect(deleted).toContain('[deleted');
     expect(deleted).not.toContain('Is this still right?');
 
-    const got = await asOther.callToolText('hadron_get_comment', { commentRef: `hrn:node:${memory.urn}:comments:${rootId}` });
+    const got = await asOther.callToolText('amalit_get_comment', { commentRef: `hrn:node:${memory.urn}:comments:${rootId}` });
     expect(got).toContain(`Comment on ${targetUrn()} (The rule).`);
     expect(got).toContain('[deleted');
   });
 
   it('describes every tool as feedback, and names the DAC worker binding on create', async () => {
     const s = mcp(writer.id);
-    for (const name of ['hadron_list_comments', 'hadron_get_comment']) expect(s.toolDescription(name)).toContain(COMMENT_FRAMING);
-    expect(s.toolDescription('hadron_create_comment')).toContain('feedback beside it, never an edit of it');
-    expect(s.toolDescription('hadron_create_comment')).toContain('hadron_start_session');
+    for (const name of ['amalit_list_comments', 'amalit_get_comment']) expect(s.toolDescription(name)).toContain(COMMENT_FRAMING);
+    expect(s.toolDescription('amalit_create_comment')).toContain('feedback beside it, never an edit of it');
+    expect(s.toolDescription('amalit_create_comment')).toContain('amalit_start_session');
   });
 });
 
@@ -158,37 +158,37 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
     {
       name: 'a reader cannot comment', userId: () => reader.id, expected: 'COMMENT_FORBIDDEN',
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: 'x' }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
     },
     {
       name: 'an outsider cannot see the target (no oracle) — write', userId: () => outsider.id, expected: 'COMMENT_TARGET_NOT_FOUND',
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: 'x' }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
     },
     {
       name: 'an outsider cannot see the target (no oracle) — read', userId: () => outsider.id, expected: 'COMMENT_TARGET_NOT_FOUND',
       gql: (_, ctx) => Q.commentThreads(null, { targetRef: target.id }, ctx),
-      tool: 'hadron_list_comments', args: () => ({ targetRef: target.id }),
+      tool: 'amalit_list_comments', args: () => ({ targetRef: target.id }),
     },
     {
       name: 'one open thread per author', userId: () => writer.id, expected: 'COMMENT_OPEN_THREAD_EXISTS', setup: writerThread,
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: 'again' }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: 'again' }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: 'again' }),
     },
     {
       name: 'only the author edits', userId: () => other.id, expected: 'COMMENT_NOT_AUTHOR', setup: writerThread,
       gql: (s, ctx) => M.editComment(null, { commentRef: s.root, body: 'hijack', expectedRevision: 1 }, ctx),
-      tool: 'hadron_edit_comment', args: (s) => ({ commentRef: s.root, body: 'hijack', expectedRevision: 1 }),
+      tool: 'amalit_edit_comment', args: (s) => ({ commentRef: s.root, body: 'hijack', expectedRevision: 1 }),
     },
     {
       name: 'a writer who is neither author nor manager cannot delete', userId: () => other.id, expected: 'COMMENT_NOT_AUTHOR', setup: writerThread,
       gql: (s, ctx) => M.deleteComment(null, { commentRef: s.root, expectedRevision: 1 }, ctx),
-      tool: 'hadron_delete_comment', args: (s) => ({ commentRef: s.root, expectedRevision: 1 }),
+      tool: 'amalit_delete_comment', args: (s) => ({ commentRef: s.root, expectedRevision: 1 }),
     },
     {
       name: 'a stale revision conflicts', userId: () => writer.id, expected: 'NODE_WRITE_CONFLICT', setup: writerThread,
       gql: (s, ctx) => M.editComment(null, { commentRef: s.root, body: 'b', expectedRevision: 7 }, ctx),
-      tool: 'hadron_edit_comment', args: (s) => ({ commentRef: s.root, body: 'b', expectedRevision: 7 }),
+      tool: 'amalit_edit_comment', args: (s) => ({ commentRef: s.root, body: 'b', expectedRevision: 7 }),
     },
     {
       name: 'a reply cannot be resolved', userId: () => writer.id, expected: 'COMMENT_NOT_TOP_LEVEL',
@@ -197,17 +197,17 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
         return { reply: (await M.replyToComment(null, { commentRef: root, body: 'r' }, gqlCtx(other.id))).id };
       },
       gql: (s, ctx) => M.resolveCommentThread(null, { commentRef: s.reply, expectedRevision: 1 }, ctx),
-      tool: 'hadron_resolve_comment_thread', args: (s) => ({ commentRef: s.reply, expectedRevision: 1 }),
+      tool: 'amalit_resolve_comment_thread', args: (s) => ({ commentRef: s.reply, expectedRevision: 1 }),
     },
     {
       name: 'a comment is not a target', userId: () => other.id, expected: 'COMMENT_TARGET_IS_COMMENT', setup: writerThread,
       gql: (s, ctx) => M.createComment(null, { targetRef: s.root, body: 'x' }, ctx),
-      tool: 'hadron_create_comment', args: (s) => ({ targetRef: s.root, body: 'x' }),
+      tool: 'amalit_create_comment', args: (s) => ({ targetRef: s.root, body: 'x' }),
     },
     {
       name: 'an empty body is invalid', userId: () => writer.id, expected: 'COMMENT_BODY_INVALID',
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: '   ' }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: '   ' }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: '   ' }),
     },
     {
       name: 'a private memory is not commentable', userId: () => writer.id, expected: 'COMMENT_MEMORY_NOT_COMMENTABLE',
@@ -218,12 +218,12 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
         return { node: (await db.node.create({ data: { id: generateId(), memoryId: priv.id, loc: 'note', name: 'Note', content: 'n' } })).id };
       },
       gql: (s, ctx) => M.createComment(null, { targetRef: s.node, body: 'x' }, ctx),
-      tool: 'hadron_create_comment', args: (s) => ({ targetRef: s.node, body: 'x' }),
+      tool: 'amalit_create_comment', args: (s) => ({ targetRef: s.node, body: 'x' }),
     },
     {
       name: 'an anchor past the current revision is invalid', userId: () => writer.id, expected: 'COMMENT_ANCHOR_REVISION_INVALID',
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: 'x', anchorRevision: 5 }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: 'x', anchorRevision: 5 }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: 'x', anchorRevision: 5 }),
     },
     {
       name: 'a deleted stub takes no reply', userId: () => other.id, expected: 'COMMENT_DELETED',
@@ -235,7 +235,7 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
         return { root };
       },
       gql: (s, ctx) => M.replyToComment(null, { commentRef: s.root, body: 'r' }, ctx),
-      tool: 'hadron_reply_to_comment', args: (s) => ({ commentRef: s.root, body: 'r' }),
+      tool: 'amalit_reply_to_comment', args: (s) => ({ commentRef: s.root, body: 'r' }),
     },
     {
       name: "a stub a manager left cannot be edited by its author", userId: () => writer.id, expected: 'COMMENT_DELETED',
@@ -246,23 +246,23 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
         return { root };
       },
       gql: (s, ctx) => M.editComment(null, { commentRef: s.root, body: 'b', expectedRevision: 2 }, ctx),
-      tool: 'hadron_edit_comment', args: (s) => ({ commentRef: s.root, body: 'b', expectedRevision: 2 }),
+      tool: 'amalit_edit_comment', args: (s) => ({ commentRef: s.root, body: 'b', expectedRevision: 2 }),
     },
     {
       name: 'an open thread cannot be reopened', userId: () => writer.id, expected: 'COMMENT_THREAD_STATE', setup: writerThread,
       gql: (s, ctx) => M.reopenCommentThread(null, { commentRef: s.root, expectedRevision: 1 }, ctx),
-      tool: 'hadron_reopen_comment_thread', args: (s) => ({ commentRef: s.root, expectedRevision: 1 }),
+      tool: 'amalit_reopen_comment_thread', args: (s) => ({ commentRef: s.root, expectedRevision: 1 }),
     },
     {
       name: 'a missing comment is not found', userId: () => writer.id, expected: 'COMMENT_NOT_FOUND',
       setup: async () => ({ missing: generateId() }),
       gql: (s, ctx) => M.replyToComment(null, { commentRef: s.missing, body: 'r' }, ctx),
-      tool: 'hadron_reply_to_comment', args: (s) => ({ commentRef: s.missing, body: 'r' }),
+      tool: 'amalit_reply_to_comment', args: (s) => ({ commentRef: s.missing, body: 'r' }),
     },
     {
       name: 'a non-comment is not a comment', userId: () => writer.id, expected: 'COMMENT_NOT_FOUND',
       gql: (_, ctx) => M.deleteComment(null, { commentRef: target.id, expectedRevision: 1 }, ctx),
-      tool: 'hadron_delete_comment', args: () => ({ commentRef: target.id, expectedRevision: 1 }),
+      tool: 'amalit_delete_comment', args: () => ({ commentRef: target.id, expectedRevision: 1 }),
     },
     {
       name: 'impersonation never writes a comment', userId: () => writer.id, expected: 'COMMENT_IMPERSONATION_REFUSED',
@@ -271,7 +271,7 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
         return { auth: { impersonation, roles: [] }, ctx: { impersonation } };
       },
       gql: (_, ctx) => M.createComment(null, { targetRef: target.id, body: 'x' }, ctx),
-      tool: 'hadron_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
+      tool: 'amalit_create_comment', args: () => ({ targetRef: target.id, body: 'x' }),
     },
   ];
 
@@ -289,8 +289,8 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
   it('carries the refusal extensions an agent acts on (threadId, currentRevision)', async () => {
     const { root } = await writerThread();
     const asWriter = mcp(writer.id);
-    expect(await asWriter.callToolText('hadron_create_comment', { targetRef: target.id, body: 'again' })).toContain(`threadId: ${root}`);
-    expect(await asWriter.callToolText('hadron_edit_comment', { commentRef: root, body: 'b', expectedRevision: 9 })).toContain('currentRevision: 1');
+    expect(await asWriter.callToolText('amalit_create_comment', { targetRef: target.id, body: 'again' })).toContain(`threadId: ${root}`);
+    expect(await asWriter.callToolText('amalit_edit_comment', { commentRef: root, body: 'b', expectedRevision: 9 })).toContain('currentRevision: 1');
   });
 
   it('an empty page under a nonzero total answers cleanly (limit 0, offset past the end; #1676 review P2)', async () => {
@@ -299,7 +299,7 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
     for (const args of [{ limit: 0 }, { offset: 5 }]) {
       const viaGraphql = await Q.commentThreads(null, { targetRef: target.id, ...args }, gqlCtx(reader.id));
       expect(viaGraphql).toMatchObject({ items: [], total: 1 });
-      const text = await asReader.callToolText('hadron_list_comments', { targetRef: target.id, ...args });
+      const text = await asReader.callToolText('amalit_list_comments', { targetRef: target.id, ...args });
       expect(text, JSON.stringify(args)).toContain(`No threads on this page: offset ${args.offset ?? 0} of 1 thread on ${target.id}.`);
       expect(text).toContain(COMMENT_FRAMING);
     }
@@ -311,25 +311,25 @@ describe('comment tools: parity with the GraphQL gate (no drift)', () => {
     await M.deleteComment(null, { commentRef: root, expectedRevision: 1 }, gqlCtx(admin.id));
     const asReader = mcp(reader.id);
     for (const text of [
-      await asReader.callToolText('hadron_list_comments', { targetRef: target.id }),
-      await asReader.callToolText('hadron_get_comment', { commentRef: root }),
+      await asReader.callToolText('amalit_list_comments', { targetRef: target.id }),
+      await asReader.callToolText('amalit_get_comment', { commentRef: root }),
     ]) {
       expect(text).toContain('[deleted');
       expect(text).not.toContain('mine');
     }
-    const outsiderRead = await mcp(outsider.id).callToolText('hadron_get_node', { urn: targetUrn() });
+    const outsiderRead = await mcp(outsider.id).callToolText('amalit_get_node', { urn: targetUrn() });
     expect(outsiderRead).not.toContain('Feedback:');
     expect(outsiderRead).not.toContain(target.id);
   });
 
   it('a malformed ref is the caller\'s input: a [bad_user_input] envelope, not an internal error', async () => {
-    const text = await mcp(writer.id).callToolText('hadron_reply_to_comment', { commentRef: 'not-a-ref', body: 'r' });
+    const text = await mcp(writer.id).callToolText('amalit_reply_to_comment', { commentRef: 'not-a-ref', body: 'r' });
     expect(text).toMatch(/^\[bad_user_input\] /);
   });
 
   it('a comment the caller cannot read is not found, never described', async () => {
     const { root } = await writerThread();
-    expect(await mcp(outsider.id).callToolText('hadron_get_comment', { commentRef: root })).toMatch(/^\[comment_not_found\]/);
+    expect(await mcp(outsider.id).callToolText('amalit_get_comment', { commentRef: root })).toMatch(/^\[comment_not_found\]/);
   });
 });
 
@@ -378,7 +378,7 @@ describe('comment tools over HTTP: a worker session the CLI started (GraphQL), p
       return text;
     };
 
-    const created = await call('hadron_create_comment', { targetRef: `hrn:node:cmtmcp.example:team-shared:plan`, body: 'From Iris' });
+    const created = await call('amalit_create_comment', { targetRef: `hrn:node:cmtmcp.example:team-shared:plan`, body: 'From Iris' });
     expect(created).toContain('worker Iris (hrn:worker:cmtmcp.example:team:iris) (you)');
 
     const meta = await db.commentMeta.findFirstOrThrow({ where: { targetNodeId: appTarget.id }, include: { node: { select: { createdBy: true, createdByWorkerId: true } } } });

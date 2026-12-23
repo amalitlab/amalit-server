@@ -5,8 +5,8 @@
  * pins WHY those hashes moved and that the server still parses the three input shapes the same way:
  * a string and null are accepted, omission is accepted, anything else is refused as input.
  *
- * Twelve fields on five tools move: hadron_edit_comment.quote, hadron_update_node.{role,abstract,content},
- * hadron_update_edge.{name,description}, hadron_update_review.role, hadron_amend_question.{background,whyNow,assignee,
+ * Twelve fields on five tools move: amalit_edit_comment.quote, amalit_update_node.{role,abstract,content},
+ * amalit_update_edge.{name,description}, amalit_update_review.role, amalit_amend_question.{background,whyNow,assignee,
  * neededBy,defaultAction}. Fields that were already a union with another member (`data`, `condition`, ...) keep `anyOf`.
  */
 import { describe, expect, it } from 'vitest';
@@ -17,11 +17,11 @@ const AUTH = { userId: 'u-a', roles: ['ADMIN'], clientId: 'github:a' };
 
 /** tool -> the string-or-null inputs, and the required arguments that make a call otherwise well-formed. */
 const NULLABLE: Record<string, { fields: string[]; required: Record<string, unknown> }> = {
-  hadron_edit_comment: { fields: ['quote'], required: { commentRef: 'x', expectedRevision: 1 } },
-  hadron_update_node: { fields: ['role', 'abstract', 'content'], required: { urn: 'x' } },
-  hadron_update_edge: { fields: ['name', 'description'], required: { edgeRef: 'x' } },
-  hadron_update_review: { fields: ['role'], required: { urn: 'x' } },
-  hadron_amend_question: {
+  amalit_edit_comment: { fields: ['quote'], required: { commentRef: 'x', expectedRevision: 1 } },
+  amalit_update_node: { fields: ['role', 'abstract', 'content'], required: { urn: 'x' } },
+  amalit_update_edge: { fields: ['name', 'description'], required: { edgeRef: 'x' } },
+  amalit_update_review: { fields: ['role'], required: { urn: 'x' } },
+  amalit_amend_question: {
     fields: ['background', 'whyNow', 'assignee', 'neededBy', 'defaultAction'],
     required: { ref: 'x', expectedRevision: 1, reason: 'r' },
   },
@@ -62,7 +62,7 @@ describe('#4575 nullable inputs on the wire', () => {
   it('keeps update_edge.condition and .data (unions with another member) as anyOf', async () => {
     await withClient(async (client) => {
       const { tools } = await client.listTools();
-      const edge = tools.find((t) => t.name === 'hadron_update_edge')?.inputSchema as { properties: Record<string, { anyOf?: unknown[] }> };
+      const edge = tools.find((t) => t.name === 'amalit_update_edge')?.inputSchema as { properties: Record<string, { anyOf?: unknown[] }> };
       expect(edge.properties.condition.anyOf).toHaveLength(2);
       expect(edge.properties.data.anyOf).toHaveLength(2);
     });

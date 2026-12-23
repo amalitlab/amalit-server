@@ -2,7 +2,7 @@
  * #1577 — GraphQL `appRun(ref:)` is no existence oracle: a run the caller may
  * not read answers exactly like a run that does not exist (null), never
  * Forbidden. The platform's concealment posture (#1316, #1381; Ada #5919),
- * matching MCP `hadron_get_run`. Only an authorization denial is concealed.
+ * matching MCP `amalit_get_run`. Only an authorization denial is concealed.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';

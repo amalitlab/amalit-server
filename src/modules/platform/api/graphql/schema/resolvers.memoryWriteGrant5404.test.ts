@@ -77,10 +77,10 @@ const write = (memoryId: string, loc: string) => writeNodeCore(
 );
 const nodeAt = (memoryId: string, loc: string) => db.node.findFirst({ where: { memoryId, loc, deletedAt: null } });
 const mcpGet = (memory: { urn: string }, loc: string) => createTestableMcpServer(f.principal as never)
-  .callToolText('hadron_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
+  .callToolText('amalit_get_node', { urn: `hrn:node:${memory.urn}:${loc}` });
 const auth = () => f.principal as never;
 /** The run's own tool surface (what a run's model calls): the node write door with the destination named. The MCP server's
- * hadron_create_node names no destination (#2484: only the write door and the run pre-check do), so a write grant never answers
+ * amalit_create_node names no destination (#2484: only the write door and the run pre-check do), so a write grant never answers
  * there, before or after #5404. */
 const toolCreate = (memory: { urn: string }, loc: string) =>
   amalitCreateNode.execute({ db, run: f.run, principal: f.principal, log: () => undefined } as never, { urn: `hrn:node:${memory.urn}:${loc}`, name: 'n', content: 'via tool' });

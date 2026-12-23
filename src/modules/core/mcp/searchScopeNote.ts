@@ -1,6 +1,6 @@
 /**
  * The `scope:` line of a scoped search (plan §2 S3). #7499: moved from the composition's MCP server with
- * `hadron_find_nodes`; `hadron_search` and `hadron_set_active_scope`, still there, print it from here.
+ * `amalit_find_nodes`; `amalit_search` and `amalit_set_active_scope`, still there, print it from here.
  */
 import type { SearchScopeResolution } from '../lib/scopes.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
