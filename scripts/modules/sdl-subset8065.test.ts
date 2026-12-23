@@ -39,4 +39,12 @@ describe('#8065 a schema that is part of another', () => {
     expect(problems('enum A { X }')).toEqual(['A: an enum, the whole schema has an object type']);
     expect(problems('scalar Nope')).toEqual(['Nope: not a type in the whole schema']);
   });
+  it('names a missing object field, an interface the type does not implement, and an interface that is an object', () => {
+    expect(problems('type A { nope: Int }')).toEqual(['A.nope: not a field in the whole schema']);
+    expect(problems('interface Named { name: String } type B implements Named { name: String g: Int }')).toContain('B: implements Named, which the whole schema type does not');
+    expect(problems('interface A { name: String }')).toEqual(['A: an interface, the whole schema has an object type']);
+  });
+  it('is one way: what the whole schema has and the part lacks is no problem', () => {
+    expect(problems('type A { name: String }')).toEqual([]);
+  });
 });

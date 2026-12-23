@@ -2,6 +2,10 @@
  * Whether one schema is a part of another (hadron-server#8065, follow-up of #8058): what `core-v1.sdl` must be of
  * `graphql.sdl`. By name, by kind, and below the name: a field's type, an argument and its type, an input field, an enum
  * value, a union member and an interface the type implements. Returns the problems, one line each; none means a part.
+ *
+ * One way on purpose: it asks whether everything the PART states is the whole's. A field, argument or value the whole
+ * has and the part lacks is no problem (a part is smaller). Not compared: default values, directives, descriptions and
+ * the root type names.
  */
 import { isEnumType, isInputObjectType, isInterfaceType, isObjectType, isScalarType, isUnionType, type GraphQLNamedType, type GraphQLSchema } from 'graphql';
 

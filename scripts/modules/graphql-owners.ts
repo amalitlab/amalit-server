@@ -168,17 +168,17 @@ async function buildIndex(manifests: ReadonlyArray<{ name: string; graphql?: { r
   const index: Index = new Map();
   // One `seen` set per module, not one for all: an object two modules both reach (a shared map) must be recorded for
   // each of them, or the second claim is skipped and a double claim goes unseen (#7926).
-  const visitedByModule = new Map<string, Set<object>>();
-  const visitedBy = (module: string): Set<object> => { let set = visitedByModule.get(module); if (!set) visitedByModule.set(module, set = new Set()); return set; };
+  const seenBy = new Map<string, Set<object>>();
+  const seenOf = (module: string): Set<object> => { let set = seenBy.get(module); if (!set) seenBy.set(module, set = new Set()); return set; };
   for (const manifest of manifests) {
-    visit(index, manifest.graphql?.resolvers, manifest.name, 0, visitedBy(manifest.name));
-    visit(index, manifest.composedResolvers, manifest.name, 0, visitedBy(manifest.name));
+    visit(index, manifest.graphql?.resolvers, manifest.name, 0, seenOf(manifest.name));
+    visit(index, manifest.composedResolvers, manifest.name, 0, seenOf(manifest.name));
   }
   for (const file of resolverFiles()) {
     const module = folderOfPath(file);
     if (!module || module === 'shared' || module === 'composition') continue;
     const exported = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
-    for (const value of Object.values(exported)) visit(index, value, module, 0, visitedBy(module));
+    for (const value of Object.values(exported)) visit(index, value, module, 0, seenOf(module));
   }
   return index;
 }
@@ -207,6 +207,7 @@ export function parseTableOwners(text: string): Map<string, string> {
     const row = line.split('\t');
     // A row shorter than the header has lost a column: the owner it names may be another column's value (#8065).
     if (row.length < columns.length) throw new Error(`scripts/modules/table-owners.tsv line ${at + 1} has ${row.length} columns and the header has ${columns.length}: "${line}".`);
+    if (owners.has(row[0])) throw new Error(`scripts/modules/table-owners.tsv lists the model "${row[0]}" twice (line ${at + 1}): its owner cannot be decided.`);
     owners.set(row[0], row[2]);
   });
   return owners;
@@ -340,6 +341,11 @@ interface Written { file: SourceFile; node: ts.Node }
  */
 let writtenIndex: Map<string, Written[]> | null = null;
 
+/** How many parsed composition files and how many indexed fields the caches hold: what a test reads to see a reset empty them (#8065). */
+export function compositionCacheSize(): { files: number; fields: number } {
+  return { files: sourceFiles.size, fields: writtenIndex?.size ?? 0 };
+}
+
 /** Forgets the parsed composition files and the field index, so the next run reads the files again (#8065). */
 export function resetCompositionCaches(): void {
   writtenIndex = null;
@@ -461,9 +467,12 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
     if (!manifest.graphql) continue;
     // The parser reads the text, so a description, a comment, a `#` inside a string and several declarations on one line are
     // read as GraphQL does (#8065). An extension (`extend type X`) adds to a type and does not state it. Text with no
-    // definition (a module with no schema text of its own) is no text to parse.
-    if (!manifest.graphql.typeDefs.trim()) continue;
-    for (const definition of parse(manifest.graphql.typeDefs, { noLocation: true }).definitions) {
+    // definition (empty, or only comments) is no text to parse; text that does not parse fails, naming the module.
+    if (!manifest.graphql.typeDefs.replace(/#.*$/gm, '').trim()) continue;
+    let definitions: ReturnType<typeof parse>['definitions'];
+    try { definitions = parse(manifest.graphql.typeDefs, { noLocation: true }).definitions; }
+    catch (error) { throw new Error(`The schema text of the module "${manifest.name}" does not parse: ${error instanceof Error ? error.message : String(error)}`); }
+    for (const definition of definitions) {
       if (definition.kind !== Kind.OBJECT_TYPE_DEFINITION && definition.kind !== Kind.INTERFACE_TYPE_DEFINITION && definition.kind !== Kind.INPUT_OBJECT_TYPE_DEFINITION
         && definition.kind !== Kind.ENUM_TYPE_DEFINITION && definition.kind !== Kind.UNION_TYPE_DEFINITION && definition.kind !== Kind.SCALAR_TYPE_DEFINITION) continue;
       const name = definition.name.value;
@@ -545,10 +554,10 @@ export async function collectOwners(input: OwnerInput): Promise<Owners> {
   const allowed = new Set(input.homeless ?? HOMELESS_TYPES);
   const holes = Object.entries(types).filter(([name, entry]) => !entry.home && !allowed.has(name)).map(([name]) => name);
   if (holes.length) throw new Error(`No home for ${holes.join(', ')}: no module's schema text states it, none of its fields has a resolver and no field returns it. Give it a home, or list it in HOMELESS_TYPES.`);
-  const stale = [...allowed].filter((name) => types[name]?.home);
+  const stale = [...allowed].filter((name) => Object.hasOwn(types, name) && types[name].home);
   if (stale.length) throw new Error(`HOMELESS_TYPES lists ${stale.join(', ')}, which now has a home: remove it from the list.`);
-  const gone = [...allowed].filter((name) => !types[name]);
-  if (gone.length) throw new Error(`HOMELESS_TYPES lists ${gone.join(', ')}, which is not in the schema: remove it from the list.`);
+  const gone = [...allowed].filter((name) => !Object.hasOwn(types, name));
+  if (gone.length) throw new Error(`HOMELESS_TYPES lists ${gone.join(', ')}, which is not an object or interface type of the schema: remove it from the list.`);
 
   const upward: UpwardField[] = [];
   for (const [typeName, entry] of Object.entries(types)) {

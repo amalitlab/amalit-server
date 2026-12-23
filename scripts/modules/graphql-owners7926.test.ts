@@ -4,9 +4,12 @@
  * through an object two modules share is seen, a type with no home must be on the list, and a table-owners file whose
  * columns moved is refused.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import '../../src/composition/hooks.js';
 import { collectOwners, HOMELESS_TYPES, parseTableOwners } from './graphql-owners.js';
+
+// The first call of a run imports every resolver file: about 2 s here, over 5 s on a loaded runner (#8065).
+vi.setConfig({ testTimeout: 120_000 });
 
 /** A resolver function is found by identity, so each field gets a function of its own. */
 const mk = () => () => 'x';
@@ -23,7 +26,7 @@ describe('#7926 a module that is not in MODULE_ORDER is refused, not ranked lowe
         { name: 'nonesuch', composedResolvers: { Planted: { a } } },
       ],
     })).rejects.toThrow('The module "nonesuch" is not in MODULE_ORDER');
-  }, 120_000);
+  });
 });
 
 describe('#7926 the schema text that states a type', () => {
@@ -45,7 +48,7 @@ describe('#7926 the schema text that states a type', () => {
   it('a type declared in the schema text of two modules fails, naming both', async () => {
     await expect(collectOwners(base('type Planted { a: String }\ntype Other { b: String }', 'type Other { b: String }')))
       .rejects.toThrow('The type Other is declared in the schema text of more than one place (core and auth)');
-  }, 120_000);
+  });
 
   it('a line of a description or a comment that starts with "type X" does not state X', async () => {
     const text = '"""\nWhat Planted is.\ntype Other { in a description }\n"""\ntype Planted { a: String }\n# type Other { in a comment }';
