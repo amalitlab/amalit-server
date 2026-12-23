@@ -138,6 +138,7 @@ import { liveTxContext, withAuthorizedTx } from '../../../../auth/api/graphql/sc
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { deriveFamily, normalizeFamily } from '../../../lib/family.js';
+import { accountLabelOrThrow } from '../../../lib/accountLabel.js';
 import { assertInstructionPlacement, isTaskRole, modernTaskKind } from '../../../../core/lib/instructionRoles.js';
 import { assertSpecPlacement } from '../../../../core/lib/specPlacement.js';
 import { BOOT_PROMPT_COMPILED_ROLE, COMPILED_BOOT_PROMPT_WHERE, NOT_COMPILED_BOOT_PROMPT_WHERE, isCompiledBootPrompt, modernBootPromptKind } from '../../../lib/bootPrompt.js';
@@ -918,6 +919,8 @@ type ResumeSessionInput = {
   /** #4291: refreshed on an open session it resumes, recorded on one it starts. */
   effort?: string | null;
   transcriptPath?: string | null;
+  /** #7987: recorded on a session the redemption starts; an open session it resumes keeps its start label. */
+  accountLabel?: string | null;
   /**
    * #3822: the worker the caller expects to recover (the CLI worktree's last-bound worker). #5163: a reference, an id
    * or a worker URN (cor:api:140:01).
@@ -1125,6 +1128,8 @@ export const sessionMutations = {
       // from the model, then the tool. Refused before anything is written when
       // given in a shape no family has; a matching input, never authorization.
       refuseBlankModel(input.llmModel);
+      // #7987: the account the session runs on, judged here with the other start inputs, before anything is written.
+      const accountLabel = accountLabelOrThrow(input.accountLabel);
       let family: string | null = null;
       if (input.family != null && input.family.trim() !== '') {
         family = normalizeFamily(input.family);
@@ -1942,6 +1947,8 @@ export const sessionMutations = {
           host: input.host,
           tool: input.tool,
           family,
+          // #7987: written once, here; nothing after the start changes it (a resume neither overwrites nor fills it).
+          accountLabel,
           // #1709 (cor:agt:070:08): the launch, recorded on the session; the hold is unchanged.
           ...(launch ? {
             launchHostId: launch.grant.hostId,
@@ -2211,6 +2218,9 @@ export const sessionMutations = {
       const explicitFamily = explicitFamilyOrThrow(given.family);
       const explicitEffort = explicitEffortOrThrow(given.effort);
       refuseBlankModel(given.llmModel);
+      // #7987: a bad account label refuses before any claim is read or spent. It is recorded only on a session this
+      // redemption STARTS (a rotation); an open session it resumes keeps the label of its start, never overwritten or filled.
+      const accountLabel = accountLabelOrThrow(given.accountLabel);
       // #3822: likewise a blank expected worker refuses before any read. Null or omitted means no narrowing.
       const expectedRef = given.expectedWorkerRef == null ? null : given.expectedWorkerRef.trim();
       if (expectedRef === '') {
@@ -2369,6 +2379,7 @@ export const sessionMutations = {
             family: given.family ?? undefined,
             effort: given.effort ?? undefined,
             transcriptPath: given.transcriptPath ?? undefined,
+            accountLabel: accountLabel ?? undefined,
           } as SessionInput,
         }, ctx);
         await ctx.db.resumeClaim.update({ where: { id: c.id }, data: { resumedSessionId: started.id } });

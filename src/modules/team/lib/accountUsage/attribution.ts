@@ -1,0 +1,170 @@
+/**
+ * #7987 (account usage S2) — a use of an account, attributed to the worker whose session made it and to the task that worker
+ * held, per the DRAFT rule proposed as cor:agt:140:06 (Vera's spec draft `spec-drafts:agt:account-use-attribution` in
+ * hrn:mem:hadronmemory.com:hadron-dev-team-shared; Proposed, unminted). A "use" is a usage event of the App; its account is
+ * the label its session recorded at its start (`sessions.account_label`, Holger's QWL answer A).
+ *
+ * WHICH EVENTS ARE THE APP'S. Two kinds, read in one statement, never both for one event:
+ *  1. events whose session is the App's (`sessions.app_id`). A worker's own request carries its session, not the App
+ *     (`usage_events.app_id` is the request's App credential or selection, so it is usually null for a worker), so the
+ *     session is the App fence. Reported with the session's account, and with its worker unless the session is deleted.
+ *  2. events the App itself stamped (`usage_events.app_id`) whose session is gone (hard-deleted: SET NULL), was never set,
+ *     or is another App's. Reported with NO account and NO worker: another App's session never names its worker or its
+ *     account here (cross-tenant), and a gone session has neither to give.
+ * An event with no App and no session left (a worker's event whose session was hard-deleted) belongs to no App any more and
+ * cannot be reported under one; that is a fact of the data, not a filter.
+ *
+ * THE TASK. A use belongs to the task the worker held when it held exactly one started task of the App: assigned to the
+ * worker, started at or before the use, and not finished or cancelled at it (start up to, not including, the end). With
+ * none it is the worker's with no task; with several it is the worker's with no task and counted in
+ * `taskAmbiguousEvents`, never given to one of them (draft S6). A hand-back or a reassignment clears `startedAt`, so a
+ * task's current start is its current assignee's; an earlier holder's use of it reads as no task.
+ *
+ * COST. Each worker's tasks cut time into segments at their starts and ends; `width_bucket` places an event in its segment
+ * by binary search over that worker's sorted boundaries, so the statement groups by (account, worker, segment) without a
+ * per-event join to tasks. The rows read are the App's events in the window (at most {@link MAX_WINDOW_MS}).
+ */
+import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+
+export const MAX_WINDOW_MS = 31 * 24 * 3_600_000;
+
+export interface AttributionQuery {
+  appId: string;
+  from: Date;
+  to: Date;
+  /** Only this account label. */
+  account?: string | null;
+  /** Only this worker (already resolved within the App). */
+  workerId?: string | null;
+}
+
+/** One group: (account, worker, task). Null account, worker or task means unattributed for that part. */
+export interface AttributedUse {
+  account: string | null;
+  workerId: string | null;
+  taskId: string | null;
+  events: number;
+  /** Of `events`, those recorded while the worker held several started tasks (only on a row with no task). */
+  taskAmbiguousEvents: number;
+  tokensIn: bigint;
+  tokensOut: bigint;
+}
+
+interface HeldTask { id: string; workerId: string; start: number; end: number | null }
+
+/** A timestamp column holds UTC without a zone (Prisma's DateTime): the boundary is written the same way. */
+const naive = (ms: number): string => new Date(ms).toISOString().replace('Z', '');
+
+async function heldTasks(db: Pick<PrismaClient, 'agentTask'>, q: AttributionQuery): Promise<HeldTask[]> {
+  const rows = await db.agentTask.findMany({
+    where: {
+      appId: q.appId,
+      assigneeWorkerId: q.workerId ?? { not: null },
+      startedAt: { not: null, lt: q.to },
+      OR: [{ finishedAt: null, cancelledAt: null }, { finishedAt: { gt: q.from } }, { cancelledAt: { gt: q.from } }],
+    },
+    select: { id: true, assigneeWorkerId: true, startedAt: true, finishedAt: true, cancelledAt: true },
+  });
+  const out: HeldTask[] = [];
+  for (const r of rows) {
+    const ends = [r.finishedAt, r.cancelledAt].filter((d): d is Date => d !== null).map((d) => d.getTime());
+    const end = ends.length ? Math.min(...ends) : null;
+    const start = r.startedAt!.getTime();
+    if (end !== null && (end <= q.from.getTime() || end <= start)) continue;
+    out.push({ id: r.id, workerId: r.assigneeWorkerId!, start, end });
+  }
+  return out;
+}
+
+/** Each worker's sorted, distinct segment boundaries: every start and end of its tasks. */
+function boundariesOf(tasks: readonly HeldTask[]): Map<string, number[]> {
+  const sets = new Map<string, Set<number>>();
+  for (const t of tasks) {
+    const s = sets.get(t.workerId) ?? new Set<number>();
+    s.add(t.start);
+    if (t.end !== null) s.add(t.end);
+    sets.set(t.workerId, s);
+  }
+  return new Map([...sets].map(([w, s]) => [w, [...s].sort((a, b) => a - b)]));
+}
+
+/** The tasks a worker held through segment `seg` (1-based: [bounds[seg-1], bounds[seg])); segment 0 precedes every task. */
+function heldIn(tasks: readonly HeldTask[], bounds: readonly number[], seg: number): HeldTask[] {
+  if (seg === 0) return [];
+  const at = bounds[seg - 1];
+  return tasks.filter((t) => t.start <= at && (t.end === null || at < t.end));
+}
+
+type Bucket = { account: string | null; workerId: string | null; seg: number; events: number; tokensIn: bigint; tokensOut: bigint };
+
+export async function attributeAccountUse(db: Pick<PrismaClient, 'agentTask' | '$queryRaw'>, q: AttributionQuery): Promise<AttributedUse[]> {
+  const tasks = await heldTasks(db, q);
+  const bounds = boundariesOf(tasks);
+  const values = [...bounds].map(([w, b]) => Prisma.sql`(${w}::text, ${b.map(naive)}::text[]::timestamp(3)[])`);
+  const segments = values.length
+    ? Prisma.sql`SELECT * FROM (VALUES ${Prisma.join(values)}) AS v(worker_id, bounds)`
+    : Prisma.sql`SELECT NULL::text AS worker_id, NULL::timestamp(3)[] AS bounds WHERE false`;
+  const filters: Prisma.Sql[] = [];
+  if (q.account != null) filters.push(Prisma.sql`ev.account = ${q.account}`);
+  if (q.workerId != null) filters.push(Prisma.sql`ev.worker_id = ${q.workerId}`);
+  const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
+  // The columns are zone-less UTC; a zoned parameter would be read in the connection's time zone and shift the window.
+  const from = Prisma.sql`${naive(q.from.getTime())}::timestamp(3)`;
+  const to = Prisma.sql`${naive(q.to.getTime())}::timestamp(3)`;
+
+  const buckets = await db.$queryRaw<Bucket[]>`
+    WITH b AS (${segments}),
+    ev AS (
+      SELECT e.created_at, e.tokens_in, e.tokens_out, s.account_label AS account,
+             CASE WHEN s.deleted_at IS NULL THEN s.worker_id END AS worker_id
+        FROM sessions s
+        JOIN usage_events e ON e.session_id = s.id
+       WHERE s.app_id = ${q.appId} AND s.started_at < ${to}
+         AND e.created_at >= ${from} AND e.created_at < ${to} AND e.deleted_at IS NULL
+      UNION ALL
+      SELECT e.created_at, e.tokens_in, e.tokens_out, NULL::text, NULL::text
+        FROM usage_events e
+        LEFT JOIN sessions s ON s.id = e.session_id
+       WHERE e.app_id = ${q.appId}
+         AND e.created_at >= ${from} AND e.created_at < ${to} AND e.deleted_at IS NULL
+         AND (s.id IS NULL OR s.app_id IS DISTINCT FROM ${q.appId})
+    )
+    SELECT ev.account AS "account", ev.worker_id AS "workerId",
+           COALESCE(width_bucket(ev.created_at, b.bounds), 0)::int AS "seg",
+           count(*)::int AS "events",
+           COALESCE(sum(ev.tokens_in), 0)::bigint AS "tokensIn",
+           COALESCE(sum(ev.tokens_out), 0)::bigint AS "tokensOut"
+      FROM ev
+      LEFT JOIN b ON b.worker_id = ev.worker_id
+      ${where}
+     GROUP BY 1, 2, 3`;
+
+  const byWorker = new Map<string, HeldTask[]>();
+  for (const t of tasks) byWorker.set(t.workerId, [...(byWorker.get(t.workerId) ?? []), t]);
+  const groups = new Map<string, AttributedUse>();
+  for (const k of buckets) {
+    let taskId: string | null = null;
+    let ambiguous = false;
+    if (k.workerId !== null) {
+      const held = heldIn(byWorker.get(k.workerId) ?? [], bounds.get(k.workerId) ?? [], k.seg);
+      if (held.length === 1) taskId = held[0].id;
+      ambiguous = held.length > 1;
+    }
+    const key = JSON.stringify([k.account, k.workerId, taskId]);
+    const g = groups.get(key) ?? { account: k.account, workerId: k.workerId, taskId, events: 0, taskAmbiguousEvents: 0, tokensIn: 0n, tokensOut: 0n };
+    g.events += k.events;
+    if (ambiguous) g.taskAmbiguousEvents += k.events;
+    g.tokensIn += BigInt(k.tokensIn);
+    g.tokensOut += BigInt(k.tokensOut);
+    groups.set(key, g);
+  }
+  return [...groups.values()];
+}
+
+/** The start of the App's earliest session that recorded an account: before it, no use can carry one. Null when none has. */
+export async function labelledSince(db: Pick<PrismaClient, 'session'>, appId: string): Promise<Date | null> {
+  const first = await db.session.findFirst({
+    where: { appId, accountLabel: { not: null } }, orderBy: { startedAt: 'asc' }, select: { startedAt: true },
+  });
+  return first?.startedAt ?? null;
+}

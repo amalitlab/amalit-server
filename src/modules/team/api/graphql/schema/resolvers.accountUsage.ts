@@ -10,6 +10,8 @@ import { type Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { taskError, withReadableApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { loadAccountUsageCensus } from '../../../lib/accountUsage/load.js';
 import { listUsageAccounts } from '../../../lib/accountUsage/list.js';
+import { attributeAccountUse, labelledSince, MAX_WINDOW_MS, type AttributedUse } from '../../../lib/accountUsage/attribution.js';
+import { resolveWorkerRefsInApp } from '../../../../platform/lib/entityRef/workerRef.js';
 import {
   addBurn, incompleteAccount, newestSnapshot, projectAccount, withWorkerCount, FIVE_HOUR_MINUTES, SEVEN_DAY_MINUTES,
   type UsageSnapshot, type WindowBasis, type WindowProjection,
@@ -77,6 +79,31 @@ function parseWhatIf(raw: WhatIfInput | null | undefined, account: string): What
 export const ACCOUNT_LIST_KEY_TX_TIMEOUT_MS = 30_000;
 /** #3907: the projection's key arm shares the listing's value (one number, one revoker wait). */
 export const ACCOUNT_USAGE_KEY_TX_TIMEOUT_MS = ACCOUNT_LIST_KEY_TX_TIMEOUT_MS;
+
+
+// ── #7987: accountUseByWorker ──────────────────────────────────────────────────────────────────────────────────────────
+const USE_PAGE_DEFAULT = 50;
+const USE_PAGE_MAX = 200;
+
+type UseRow = AttributedUse & { workerName: string | null };
+/** The order and the cursor: account (none last), worker name then id (none last), task (none first) then id. */
+const useKey = (r: UseRow): string[] => [
+  r.account === null ? '1' : '0', r.account ?? '',
+  r.workerId === null ? '1' : '0', r.workerName ?? '', r.workerId ?? '',
+  r.taskId === null ? '0' : '1', r.taskId ?? '',
+];
+const compareKeys = (a: readonly string[], b: readonly string[]): number => {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  return 0;
+};
+const encodeCursor = (key: string[]): string => Buffer.from(JSON.stringify(key)).toString('base64url');
+function decodeCursor(after: string): string[] {
+  let key: unknown;
+  try { key = JSON.parse(Buffer.from(after, 'base64url').toString('utf8')); } catch { key = null; }
+  if (!Array.isArray(key) || key.length !== 7 || !key.every((k) => typeof k === 'string')) throw badInput('after is not a cursor this read gave.');
+  return key as string[];
+}
+const instant = (v: Date | string): Date => (v instanceof Date ? v : new Date(v));
 
 export const accountUsageQueries = {
   // #3853 (cor:agt:140:05): the accounts the projection would find history for. Same gate as the projection (no allowRun), no
@@ -150,4 +177,59 @@ export const accountUsageQueries = {
       };
       return result;
     }, false, ACCOUNT_USAGE_KEY_TX_TIMEOUT_MS),
+
+  accountUseByWorker: async (
+    _: unknown,
+    { appRef, from: rawFrom, to: rawTo, account, workerRef, first, after }: {
+      appRef: string; from: Date | string; to: Date | string; account?: string | null; workerRef?: string | null; first?: number | null; after?: string | null;
+    },
+    ctx: Context,
+  ) =>
+    withReadableApp(ctx, appRef, async (c, app) => {
+      // Judged only after the gate, so a caller outside the App learns nothing from a malformed argument either.
+      const from = instant(rawFrom);
+      const to = instant(rawTo);
+      if (!(from.getTime() < to.getTime())) throw badInput('to must be after from.');
+      if (to.getTime() - from.getTime() > MAX_WINDOW_MS) throw badInput('The window is at most 31 days.');
+      const size = first ?? USE_PAGE_DEFAULT;
+      if (!Number.isInteger(size) || size < 1 || size > USE_PAGE_MAX) throw badInput(`first must be a whole number from 1 to ${USE_PAGE_MAX}.`);
+      if (account != null && (account.length === 0 || account.length > MAX_LABEL)) throw badInput('account must be an account label of 1 to 64 characters.');
+      const cursor = after != null ? decodeCursor(after) : null;
+      let workerId: string | null = null;
+      if (workerRef != null) {
+        // An id or a worker URN, answered for this App only: another App's worker and one that names nothing read alike.
+        workerId = (await resolveWorkerRefsInApp(c.db, app.id, [workerRef])).get(workerRef) ?? null;
+        if (workerId === null) throw badInput('workerRef names no worker of this App.');
+      }
+      const [uses, since] = await Promise.all([
+        attributeAccountUse(c.db, { appId: app.id, from, to, account, workerId }),
+        labelledSince(c.db, app.id),
+      ]);
+      // Names and titles of this App's own workers and tasks only (every id here came from this App's rows).
+      const workerIds = [...new Set(uses.map((u) => u.workerId).filter((w): w is string => w !== null))];
+      const taskIds = [...new Set(uses.map((u) => u.taskId).filter((t): t is string => t !== null))];
+      const [workers, tasks] = await Promise.all([
+        workerIds.length ? c.db.worker.findMany({ where: { appId: app.id, id: { in: workerIds } }, select: { id: true, name: true } }) : [],
+        taskIds.length ? c.db.agentTask.findMany({ where: { appId: app.id, id: { in: taskIds } }, select: { id: true, handle: true, title: true } }) : [],
+      ]);
+      const workerById = new Map(workers.map((w) => [w.id, w]));
+      const taskById = new Map(tasks.map((t) => [t.id, t]));
+      const rows: UseRow[] = uses.map((u) => ({ ...u, workerName: u.workerId ? workerById.get(u.workerId)?.name ?? null : null }));
+      const ordered = rows.map((r) => ({ r, key: useKey(r) })).sort((a, b) => compareKeys(a.key, b.key));
+      const rest = cursor ? ordered.filter((o) => compareKeys(o.key, cursor) > 0) : ordered;
+      const page = rest.slice(0, size);
+      return {
+        rows: page.map(({ r }) => ({
+          account: r.account,
+          worker: r.workerId ? { id: r.workerId, name: r.workerName ?? '' } : null,
+          task: r.taskId ? taskById.get(r.taskId) ?? null : null,
+          events: r.events,
+          taskAmbiguousEvents: r.taskAmbiguousEvents,
+          tokensIn: r.tokensIn.toString(),
+          tokensOut: r.tokensOut.toString(),
+        })),
+        nextCursor: rest.length > size ? encodeCursor(page[page.length - 1].key) : null,
+        since,
+      };
+    }, false, ACCOUNT_USAGE_KEY_TX_TIMEOUT_MS, { countOf: (out) => out.rows.length }),
 };

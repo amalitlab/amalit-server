@@ -85,7 +85,8 @@ async function task(o: { workerId: string; startedMin: number; finishedMin?: num
     data: {
       id: generateId(), appId: o.appId ?? app.id, title: o.title ?? 'T', ownerUserId: member, assigneeWorkerId: o.workerId,
       status: o.finishedMin != null ? 'finished' : o.cancelledMin != null ? 'cancelled' : 'started',
-      startedAt: at(o.startedMin),
+      assignedAt: at(o.startedMin), startedAt: at(o.startedMin),
+      resultOutcome: o.finishedMin != null ? 'succeeded' : null,
       finishedAt: o.finishedMin != null ? at(o.finishedMin) : null,
       cancelledAt: o.cancelledMin != null ? at(o.cancelledMin) : null,
     },
@@ -93,7 +94,7 @@ async function task(o: { workerId: string; startedMin: number; finishedMin?: num
   });
 }
 
-const QUERY = `query Q($appRef: String!, $from: DateTime!, $to: DateTime!, $account: String, $workerRef: String, $first: Int, $after: String) {
+const QUERY = `query Q($appRef: ID!, $from: DateTime!, $to: DateTime!, $account: String, $workerRef: ID, $first: Int, $after: String) {
   accountUseByWorker(appRef: $appRef, from: $from, to: $to, account: $account, workerRef: $workerRef, first: $first, after: $after) {
     rows { account worker { id name } task { id title } events taskAmbiguousEvents tokensIn tokensOut }
     nextCursor
