@@ -24,6 +24,8 @@ import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
  * vectorize). Trade-off: hadron_find_nodes previews and any future RAG/preview
  * surface on encrypted memories require an active session key, the same
  * way `content` reads already do. Documented in PR-201 review round-2.
+ *
+ * A field added here needs its row in {@link SEALED_FIELDS}.
  */
 export interface EncryptedNodeFields {
   abstract: string | null;
@@ -114,44 +116,70 @@ export function isAuthenticatedDataEnvelope(value: unknown, key: EncryptionKey):
   }
 }
 
+/** How one field is sealed at rest under a memory's key. */
+interface Sealing {
+  /** The stored envelope, its GCM tag authenticating under `key`. */
+  isSealed(value: unknown, key: EncryptionKey): boolean;
+  /** The stored form of a plaintext value. */
+  seal(value: unknown, key: EncryptionKey): unknown;
+  /** The plaintext of a stored value; a value without the envelope's shape is returned as it is. */
+  open(value: unknown, key: EncryptionKey): unknown;
+}
+
+/** A string is stored as its ciphertext behind the marker. */
+const textSealing: Sealing = {
+  isSealed: (value, key) => isAuthenticatedStringEnvelope(value as string | null | undefined, key),
+  seal: (value, key) => markCiphertext(encryptString(value as string, key)),
+  open: (value, key) => (isCiphertext(value as string) ? decryptString(stripCiphertextPrefix(value as string), key) : value),
+};
+
+/** JSON is serialized, encrypted, and wrapped in a small object so Prisma's Json type still accepts it. */
+const jsonSealing: Sealing = {
+  isSealed: isAuthenticatedDataEnvelope,
+  seal: (value, key) => {
+    const ct = encryptJson(value, key);
+    return ct ? { __enc: ct } : value;
+  },
+  open: (value, key) => {
+    if (typeof value !== 'object') return value;
+    const wrapped = value as { __enc?: string };
+    return Object.keys(wrapped).length === 1 && typeof wrapped.__enc === 'string' ? decryptJson(wrapped.__enc, key) : value;
+  },
+};
+
 /**
- * True when any of a node's encrypted fields (abstract, content, data: the fields `applyEncryption` and `applyDecryption`
- * handle) is still the stored envelope under `key`. The tag is authenticated, so plaintext that only looks like an
- * envelope is not sealed. For a caller that must never pass ciphertext on as text: keep this in step with those two when
- * the field list or the wrapper changes.
+ * The one list of sealed fields (#7869): encrypt, decrypt and {@link hasSealedFields} all read it, so none of them can
+ * miss a field. Spec 031 — `abstract` is encrypted under the same envelope as `content`.
  */
-export function hasSealedFields<T extends Partial<EncryptedNodeFields>>(node: T, key: EncryptionKey): boolean {
-  return isAuthenticatedStringEnvelope(node.abstract, key)
-    || isAuthenticatedStringEnvelope(node.content, key)
-    || isAuthenticatedDataEnvelope(node.data, key);
+export const SEALED_FIELDS = {
+  abstract: textSealing,
+  content: textSealing,
+  data: jsonSealing,
+} satisfies Record<keyof EncryptedNodeFields, Sealing>;
+
+const SEALED_FIELD_NAMES = Object.keys(SEALED_FIELDS) as Array<keyof EncryptedNodeFields>;
+
+/**
+ * True when any field of {@link SEALED_FIELDS} is still the stored envelope under `key`. The tag is authenticated, so
+ * plaintext that only looks like an envelope is not sealed. The converse does not hold: a stored envelope that does not
+ * authenticate under `key` (another key, damage) is not reported, so false is no proof that a node holds no ciphertext.
+ */
+export function hasSealedFields(node: Partial<EncryptedNodeFields>, key: EncryptionKey): boolean {
+  return SEALED_FIELD_NAMES.some((field) => SEALED_FIELDS[field].isSealed(node[field], key));
 }
 
 function applyEncryption<T extends Partial<EncryptedNodeFields>>(
   payload: T,
   key: EncryptionKey,
 ): T {
-  const out: T = { ...payload };
-  // Spec 031 — abstract is encrypted under the same envelope as content.
-  if (payload.abstract !== undefined && payload.abstract !== null) {
-    if (!isAuthenticatedStringEnvelope(payload.abstract, key)) {
-      out.abstract = markCiphertext(encryptString(payload.abstract, key));
-    }
+  const out: Partial<EncryptedNodeFields> = { ...payload };
+  for (const field of SEALED_FIELD_NAMES) {
+    const value = payload[field];
+    if (value === undefined || value === null) continue;
+    const { isSealed, seal } = SEALED_FIELDS[field];
+    if (!isSealed(value, key)) out[field] = seal(value, key) as never;
   }
-  if (payload.content !== undefined && payload.content !== null) {
-    if (!isAuthenticatedStringEnvelope(payload.content, key)) {
-      out.content = markCiphertext(encryptString(payload.content, key));
-    }
-  }
-  if (payload.data !== undefined && payload.data !== null) {
-    // JSON data is serialized then encrypted. We wrap the ciphertext in a
-    // small JSON object so Prisma's Json type still accepts it.
-    const existing = payload.data as Record<string, unknown>;
-    if (!isAuthenticatedDataEnvelope(existing, key)) {
-      const ct = encryptJson(payload.data, key);
-      out.data = ct ? ({ __enc: ct } as unknown as T['data']) : payload.data;
-    }
-  }
-  return out;
+  return out as T;
 }
 
 /**
@@ -186,18 +214,10 @@ function applyDecryption<T extends Partial<EncryptedNodeFields>>(
   node: T,
   key: EncryptionKey,
 ): T {
-  // Spec 031 — abstract decrypts under the same envelope as content.
-  if (node.abstract != null && isCiphertext(node.abstract)) {
-    node.abstract = decryptString(stripCiphertextPrefix(node.abstract), key);
-  }
-  if (node.content != null && isCiphertext(node.content)) {
-    node.content = decryptString(stripCiphertextPrefix(node.content), key);
-  }
-  if (node.data != null && typeof node.data === 'object') {
-    const wrapped = node.data as { __enc?: string };
-    if (Object.keys(wrapped).length === 1 && typeof wrapped.__enc === 'string') {
-      node.data = decryptJson(wrapped.__enc, key);
-    }
+  const fields: Partial<EncryptedNodeFields> = node;
+  for (const field of SEALED_FIELD_NAMES) {
+    const value = fields[field];
+    if (value !== undefined && value !== null) fields[field] = SEALED_FIELDS[field].open(value, key) as never;
   }
   return node;
 }

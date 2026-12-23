@@ -717,11 +717,12 @@ export type OwnerWrittenOp = 'create' | 'update' | 'delete' | 'move' | 'merge' |
 
 /**
  * What a generic door is about to do to a kept record, or at an address a record reserves. `core` names the
- * operation; the family words its refusal.
+ * operation; the family words its refusal. #7499 PR 4: `rename` (a same-address move that re-derives a record's name)
+ * and `overwrite` (a move that evicts a record from the address it takes), for the MCP move.
  */
 export type KeptRecordOp =
   | 'create' | 'move' | 'delete' | 'merge' | 'extract' | 'extract-and-move'
-  | 'edit-history' | 'delete-revision' | 'clear-history';
+  | 'edit-history' | 'delete-revision' | 'clear-history' | 'rename' | 'overwrite';
 
 /** The nodes of a family that only the owner's own operation writes. */
 export interface OwnerWrittenNodes {
@@ -1270,9 +1271,10 @@ export interface MemoryAccessRules {
     /**
      * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
      * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
-     * anchors and locks, which those writes never took. Nothing for any other memory.
+     * anchors and locks, which those writes never took. Nothing for any other memory. #7499 PR 4: a move names both its
+     * ends, and their authorities are taken in one acquisition, in the one global order (never one call per end).
      */
-    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string }): Promise<void>;
+    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }): Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
     anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };

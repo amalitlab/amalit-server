@@ -19,8 +19,9 @@
 //   started, the hand-back is missing  readiness is read again: false hands back and comments, true leaves it started
 //   started, nobody knows by whom      forgotten and reported: only a start this script CONFIRMED is ever handed back,
 //                                      because you may have started the task on purpose since
-//   handed back, the comment missing   comments, unless a PR comment already starts "Merge task <handle> rejected" and
-//                                      carries this script's signature (one that quotes it does not count); a comment
+//   handed back, the comment missing   comments, unless a PR comment already starts "Merge task <handle> rejected",
+//                                      carries this script's signature line and was posted by the login `gh` runs as
+//                                      (one that quotes it, or comes from another account, does not count); a comment
 //                                      posted after the PR moved on says the head it names is no longer the PR's
 //   handed back by hand                forgotten: that is not this script's reject
 //   ended, or given to someone else    forgotten
@@ -88,10 +89,11 @@ export const realFs = {
 
 /**
  * Whether a process with `pid` runs on this host: true when it does (EPERM: as someone else), false only when none does
- * (ESRCH), null when the host cannot say (an out-of-range pid, any other error).
+ * (ESRCH), null when the host cannot say (an out-of-range pid, any other error). `kill` is `process.kill` unless a test
+ * passes another (#8070).
  */
-export const pidRuns = (pid) => {
-  try { process.kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM' ? true : e?.code === 'ESRCH' ? false : null; }
+export const pidRuns = (pid, kill = (p, sig) => process.kill(p, sig)) => {
+  try { kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM' ? true : e?.code === 'ESRCH' ? false : null; }
 };
 
 /** A task id or handle as the journal must hold it: it goes to `amalit` as an argument (#7750 F7). */
@@ -247,17 +249,26 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     return false;
   };
   const forgetter = (e) => (why) => { log(`${apply ? 'FORGET ' : 'would forget'} #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
+  /** The GitHub login `gh` runs as, read once: the author of every comment this script posts; null when unreadable. */
+  let ownLogin;
+  const me = () => {
+    if (ownLogin === undefined) { const out = tryRun('gh', ['api', 'user', '--jq', '.login']); ownLogin = out?.trim() || null; }
+    return ownLogin;
+  };
   /**
-   * True when one of the PR's comments IS this reject's (#7750 F8): it starts with the marker and has this script's
-   * signature as a line of its own, in any case. A comment that quotes the marker (a reply, a review) does not count;
-   * null when unreadable.
+   * True when one of the PR's comments IS this reject's (#7750 F8): it starts with the marker, has this script's
+   * signature as a line of its own, in any case, and was posted by the login this run's `gh` posts as (#8070). A
+   * comment that quotes the marker (a reply, a review), or carries both from another account, does not count; null when
+   * the comments or the login are unreadable.
    */
   const prTold = (e) => {
-    const out = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[].body | @json']);
+    const login = me();
+    if (login === null) return null;
+    const out = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[] | {login: .user.login, body} | @json']);
     if (out === null) return null;
-    const bodies = [];
-    for (const line of out.split('\n').filter((l) => l.trim())) { try { bodies.push(JSON.parse(line)); } catch { return null; } }
-    return bodies.some((b) => typeof b === 'string' && b.startsWith(`Merge task ${e.handle} rejected`) && signs(b));
+    const rows = [];
+    for (const line of out.split('\n').filter((l) => l.trim())) { try { rows.push(JSON.parse(line)); } catch { return null; } }
+    return rows.some((c) => c?.login === login && typeof c.body === 'string' && c.body.startsWith(`Merge task ${e.handle} rejected`) && signs(c.body));
   };
   /** Settle an entry whose task was handed back since the entry was written: tell the PR if this script's hand-back has not. */
   const settleHandedBack = (e, t) => {
