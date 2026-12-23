@@ -7,7 +7,7 @@
  *
  * (a) an unexpected GraphQL fault is still captured and sent, with its request-scoped data intact: two concurrent
  *     requests each set a tag and a breadcrumb on their isolation scope, and each event carries its own only;
- * (b) the collector receives only our spans (scope `hadron-server`, the request lines' names), none of Sentry's or a
+ * (b) the collector receives only our spans (scope `amalit-server`, the request lines' names), none of Sentry's or a
  *     library's; since slice 3c also our metrics (at /v1/metrics, same key), which carry nothing of the library's;
  * (c) Sentry's envelopes hold no span or transaction at all (its tracing is null) and none of our trace ids.
  */
