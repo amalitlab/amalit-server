@@ -291,7 +291,7 @@ export const specCorpusMutations = {
       for (const memoryUrn of memoryUrns) {
         const aliasPrefix = safeNodeUrnV2(memoryUrn, parentLoc).slice(urnPrefix('node').length) + ':';
         const aliases = await tx.urnAlias.findMany({
-          where: { entityType: 'NODE', urn: { startsWith: aliasPrefix } },
+          where: { entityType: 'NODE', urn: { startsWith: escapePrismaLikePattern(aliasPrefix) } },
           select: { urn: true },
         });
         for (const alias of aliases) {
