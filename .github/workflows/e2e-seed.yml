@@ -23,6 +23,7 @@ on:
       - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
+      - 'src/composition/lib/startModuleJobs.ts'
       - 'prisma/schema.prisma'
   merge_group:
   push:
@@ -39,6 +40,7 @@ on:
       - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
+      - 'src/composition/lib/startModuleJobs.ts'
       - 'prisma/schema.prisma'
 
 permissions:
