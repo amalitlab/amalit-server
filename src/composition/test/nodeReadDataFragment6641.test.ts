@@ -116,7 +116,7 @@ describe('#6641 GraphQL: literal loc first, then the parent (acceptance 2)', () 
 
 describe('#6641 GraphQL: an inherited node through a #data address (acceptance 2)', () => {
   let reader: string;
-  let child: { memUrn: string };
+  let child: { id: string; memUrn: string };
   let releaseId: string;
 
   async function agent(slug: string, extendsId?: string) {
