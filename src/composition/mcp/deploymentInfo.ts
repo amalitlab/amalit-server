@@ -720,7 +720,7 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // argument or return type used it since #7791 removed `App.role` and the `role` argument, and #7895 dropped the `apps.role` column and its database enum, so no operation could name
 // it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
 // unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
-// and the GraphQL reference in the docs (companion issues). No migration, no MCP change.
+// the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
 export const HADRON_SERVER_VERSION = '0.125.0';
 
 /**

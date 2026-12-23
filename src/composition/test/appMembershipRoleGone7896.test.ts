@@ -27,8 +27,11 @@ describe('#7896 the AppMembershipRole enum is gone', () => {
   it('a client that declares a variable of the type gets a validation error; a plain App selection is valid', () => {
     const schema = buildSchema(typeDefs);
     const old = validate(schema, parse('query ($r: AppMembershipRole) { __typename }'));
-    expect(old.map((e) => e.message)).toContain('Unknown type "AppMembershipRole".');
+    // graphql-js may append "Did you mean ..." to this message when a similarly named type exists: match the start only.
+    expect(old.map((e) => e.message).some((m) => m.startsWith('Unknown type "AppMembershipRole".'))).toBe(true);
     expect(validate(schema, parse('{ __typename }'))).toEqual([]);
+    // A selection of real `App` fields stays valid.
+    expect(validate(schema, parse('{ app(ref: "x") { id name } }'))).toEqual([]);
   });
 
   it('composition/index.d.ts no longer declares it', async () => {

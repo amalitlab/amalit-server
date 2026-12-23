@@ -2495,8 +2495,6 @@ const restTypeDefs = `#graphql
     IOT
   }
 
-  # 008-agent-installation: User↔App membership join carrying a per-App role
-  # validated against the parent Agent's installation_policy.memberRoles.
   """
   #1073 — what a releaseWorker call actually DID, rather than what the caller
   predicted it would do.
