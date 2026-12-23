@@ -20,7 +20,7 @@ import type { PrismaClient } from '../../generated/prisma/index.js';
 export type CommittedUseCounter = (db: PrismaClient, ids: string[]) => Promise<number>;
 /**
  * The references of one KIND to uses of a call's own transaction, with the counter that asks about that kind: a row id (a use
- * written in the call's transaction), or, in a request that collects its uses (#6234), a transaction id. The counter says, in
+ * written in the call's transaction), or, in a request that holds its uses (#6234), a transaction id. The counter says, in
  * one query for all of them, how many COMMITTED (#7045).
  */
 export type TxUseGroup = { ids: string[]; count: CommittedUseCounter };
@@ -34,13 +34,15 @@ export type RequestHostKeyUse = {
   txRows: TxUseGroup[];
   settles?: boolean;
   /** #6234: the uses held for the request's one row; present only once the plugin that writes it has started. */
-  uses?: ParkedHostKeyUse[];
+  uses?: HeldHostKeyUse[];
   /** #6234: the held uses were handed to the writer (once per request). */
   taken?: boolean;
   /** #6234: how many root fields have started, the next one's position. */
-  roots?: number;
+  rootCount?: number;
   /** #6234: the root fields still running (settled, never rejected), which the request's row waits for. */
   running?: Array<Promise<unknown>>;
+  /** #7866: every root field that started, by its ordinal and its response key (the alias if it has one). */
+  rootFields?: Array<{ ordinal: number; key: string }>;
 };
 export const requestHostKeyUseStorage = new AsyncLocalStorage<RequestHostKeyUse>();
 
@@ -98,7 +100,7 @@ export function inHostKeyUseOperation(): boolean {
  * order within the request. `xid` names the transaction a use recorded in a call's own transaction belongs to: it counts only
  * if that transaction COMMITTED (a rolled-back try, a deadlock retry, records nothing). A use recorded apart has none.
  */
-export type ParkedHostKeyUse = {
+export type HeldHostKeyUse = {
   root: number;
   seq: number;
   appKeyId: string;
@@ -111,23 +113,23 @@ export type ParkedHostKeyUse = {
   xid: string | null;
 };
 
-/** The request collects its uses for one row ({@link markHostKeyUsesCollected}): only the plugin that writes that row turns this on. */
-export function collectsHostKeyUses(): boolean {
+/** The request holds its uses for one row ({@link markHostKeyUsesHeld}): only the plugin that writes that row turns this on. */
+export function holdsHostKeyUses(): boolean {
   return requestHostKeyUseStorage.getStore()?.uses !== undefined;
 }
 
 /** The plugin that writes the request's one row announces itself: from here the use writers hold their uses for it. */
-export function markHostKeyUsesCollected(): void {
+export function markHostKeyUsesHeld(): void {
   const store = requestHostKeyUseStorage.getStore();
   if (store && !store.uses) store.uses = [];
 }
 
 /**
- * Hold a use for the request's one row. False when the request does not collect (no store, or no plugin to write it): the
+ * Hold a use for the request's one row. False when the request does not hold (no store, or no plugin to write it): the
  * caller then writes its own row, as outside a GraphQL request. A use held apart marks the request at once (it stands); one
  * held in a transaction marks it through `countCommitted`, judged at the operation's end, like {@link markHostKeyTxRow}.
  */
-export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, countCommitted?: CommittedUseCounter): boolean {
+export function holdHostKeyUse(use: Omit<HeldHostKeyUse, 'root' | 'seq'>, countCommitted?: CommittedUseCounter): boolean {
   const store = requestHostKeyUseStorage.getStore();
   // After the row was written (a root field still running when the answer went, which the settlement waits for, so this is
   // the backstop): the caller writes its own row rather than lose the use.
@@ -139,26 +141,41 @@ export function parkHostKeyUse(use: Omit<ParkedHostKeyUse, 'root' | 'seq'>, coun
 }
 
 /**
- * Wait until every root field of the request has finished. graphql-js answers as soon as a refused NON-NULL root field
- * nulls the whole `data`, while its siblings may still be running, and those record their uses when they finish: the
- * request's row must wait for them, or their uses would be lost. A root started while waiting is waited for too.
+ * Wait until every root field of the request has finished, or `boundMs` has passed (#7479 item 3). graphql-js answers as soon
+ * as a refused NON-NULL root field nulls the whole `data`, while its siblings may still be running, and those record their
+ * uses when they finish: the request's row waits for them, so one row holds them all. A root started while waiting is waited
+ * for too. The wait is BOUNDED, because a sibling that hangs would otherwise hold the answer to the caller with it: true when
+ * every root finished, false at the bound. At the bound the row is written with what it holds, and a use a root records
+ * after that is written on its own row (the backstop in {@link holdHostKeyUse}: the use is never lost, only not in the one row).
  */
-export async function rootFieldsFinished(): Promise<void> {
+export async function rootFieldsFinished(boundMs: number = Number.POSITIVE_INFINITY): Promise<boolean> {
   const store = requestHostKeyUseStorage.getStore();
+  const deadline = Date.now() + boundMs;
   // The batch is taken BEFORE the await: a root that starts while it is awaited is past `seen` and waited for next round.
   for (let seen = 0; store?.running && seen < store.running.length;) {
     const batch = store.running.slice(seen);
     seen += batch.length;
-    await Promise.all(batch);
+    if (!Number.isFinite(boundMs)) { await Promise.all(batch); continue; }
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(true), Math.max(0, deadline - Date.now())); });
+    const timedOut = await Promise.race([Promise.all(batch).then(() => false), late]);
+    clearTimeout(timer);
+    if (timedOut) return false;
   }
+  return true;
 }
 
 /** The uses the request held, once: a second call (a context shared by two settlements) gets none, so the row is written once. */
-export function takeParkedHostKeyUses(): ParkedHostKeyUse[] {
+export function takeHeldHostKeyUses(): HeldHostKeyUse[] {
   const store = requestHostKeyUseStorage.getStore();
   if (!store?.uses || store.taken) return [];
   store.taken = true;
   return store.uses;
+}
+
+/** #7866: the root fields that started in this request, in order, each with the key it answers under in the response. */
+export function startedRootFields(): ReadonlyArray<{ ordinal: number; key: string }> {
+  return requestHostKeyUseStorage.getStore()?.rootFields ?? [];
 }
 
 /** The root field (its position among the operation's root fields) the current code runs under. */
@@ -194,8 +211,10 @@ function atRootOrdinal(resolve: FieldResolver): FieldResolver {
   return function (this: unknown, ...args: unknown[]) {
     const store = requestHostKeyUseStorage.getStore();
     if (!store) return resolve.apply(this, args);
-    const ordinal = store.roots ?? 0;
-    store.roots = ordinal + 1;
+    const ordinal = store.rootCount ?? 0;
+    store.rootCount = ordinal + 1;
+    const key = (args[3] as { path?: { key?: unknown } } | undefined)?.path?.key;
+    if (typeof key === 'string') (store.rootFields ??= []).push({ ordinal, key });
     const out = rootFieldOrdinal.run(ordinal, () => resolve.apply(this, args));
     if (out && typeof (out as { then?: unknown }).then === 'function') {
       (store.running ??= []).push(Promise.resolve(out).then(() => undefined, () => undefined));

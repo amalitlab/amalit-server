@@ -20,6 +20,7 @@ import { CronExpressionParser } from 'cron-parser';
 import type { PrismaClient, AgentSchedule } from '../../../generated/prisma/index.js';
 import { mintAppRun, RunLaunchDeniedError } from './appRuns.js';
 import { bootPromptRefusalCode } from '../lib/bootPrompt/refusal.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Next occurrence strictly after `from` in the schedule's timezone. */
 export function nextCronOccurrence(cron: string, timezone: string, from = new Date()): Date {
@@ -116,6 +117,9 @@ export async function schedulerTick(db: PrismaClient, now = new Date()): Promise
   return minted;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const SCHEDULER_JOB = 'scheduler';
+
 /** Start the periodic scheduler loop (default 60s). Returns the interval handle. */
 export function startSchedulerLoop(
   db: PrismaClient,
@@ -123,6 +127,6 @@ export function startSchedulerLoop(
 ): NodeJS.Timeout {
   const intervalMs = opts.intervalMs ?? 60_000;
   return setInterval(() => {
-    schedulerTick(db).catch((err) => console.error('[scheduler] tick error:', err));
+    runJobPass(SCHEDULER_JOB, () => schedulerTick(db)).catch((err) => console.error('[scheduler] tick error:', err));
   }, intervalMs);
 }

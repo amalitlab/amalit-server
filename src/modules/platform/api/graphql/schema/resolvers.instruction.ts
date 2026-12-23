@@ -2,6 +2,7 @@ import type { Context } from '../../../../core/api/graphql/schema/resolvers.help
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { appendCredentialInstructionEvent, type CredentialAct } from '../../../lib/agentTasks/events.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -11,11 +12,15 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 import { mayReadAppTasks } from './appAccessGate.js';
 import { resolveTaskRef } from '../../../lib/projNeedsCalls.js';
 import { readableInstructionMessageApp } from './resolvers.teamChat.js';
+import { currentUrnTypePrefixPattern } from '../../../../../shared/lib/urnScheme.js';
+
+/** The current schemes' `agenttask:` prefix, in any letter case (a refusal of the legacy `urn:` is deliberate). */
+const CURRENT_TASK_URN_PREFIX = currentUrnTypePrefixPattern('agenttask');
 
 /** #3307: reuse the actual task/channel read gates on the transaction's caller, then narrow to this App. */
 export async function readActInstruction(ctx: Context, appId: string, instruction: ActInstruction): Promise<boolean> {
   if (instruction.kind === 'TASK') {
-    if (!/^hrn:agenttask:/i.test(instruction.ref)) return false;
+    if (!CURRENT_TASK_URN_PREFIX.test(instruction.ref)) return false;
     const taskId = await resolveTaskRef(ctx, instruction.ref);
     // The instruction gate needs the App identity, never the task's description, properties or result.
     const task = taskId ? await ctx.db.agentTask.findUnique({ where: { id: taskId }, select: { appId: true } }) : null;
@@ -69,11 +74,27 @@ export async function admitAppManagement(
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // The authority/membership lock set belongs to this ownership scope; a transfer must be retried with new anchors.
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) throw refuse();
+  if (!(await credentialReachesManagedApp(ctx, app))) throw refuse();
   const admission = await (keepRuns ? requireInstructedActKeepingRuns : requireInstructedAct)(ctx, app.id, instruction, () => managesApp(ctx, app, 'manage'), readActInstruction, refuse);
   // The lock set came from the first admission. Never adopt a different principal after those locks were taken.
   if (expected && (expected.kind !== admission.kind || expected.userId !== admission.userId
     || (expected.kind === 'instructed-worker' && admission.kind === 'instructed-worker' && (expected.workerId !== admission.workerId || expected.agentId !== admission.agentId)))) throw refuse();
   return admission;
+}
+
+/**
+ * #7970 (QWK A, cor:dmo:050:12): a worker session's credential manages only Apps of the organization (or person) that
+ * owns its own App, even when its holder manages another one; the holder does that as themselves. The bound is
+ * `isAppParticipant`'s (`sessionCredentialReachesApp`, #1880 S4), asked of the credential's own row. A caller without a
+ * credential is not judged here. Inside `admitAppManagement` a refusal is the door's own `refuse()`; a door whose unknown
+ * App answers otherwise asks this first, after its ref resolves, and answers as for an unknown App (`admitMemberAct`,
+ * `leaveApp`, `appKeyInventoryScope`).
+ */
+export async function credentialReachesManagedApp(
+  ctx: Context,
+  app: { organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  return !ctx.workerCredential || sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app);
 }
 
 /** Lock actor and subject in canonical assignment/row order; a hold release cannot pass the final check. */

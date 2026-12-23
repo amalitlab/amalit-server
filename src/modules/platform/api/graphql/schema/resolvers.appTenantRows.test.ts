@@ -222,7 +222,9 @@ describe('hadron-internal#92 the agent chat list', () => {
     const own = await row(orgApp, 'own', org.id, null);
     const other = await row(orgApp, 'other', elsewhere.id, null);
     for (const [m, id] of [[own, 'own'], [other, 'other']] as const) {
-      await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: `chats:c-${id}`, name: 'chat', nodeType: 'chat', content: '' } as never });
+      const root = await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: `chats:c-${id}`, name: 'chat', nodeType: 'chat', content: '' } as never });
+      // #3464 slice C: the list is the turn's choice, so each chat records the Agent; only the tenant keeps `other` out.
+      await db.chatRootCounter.create({ data: { chatRootNodeId: root.id, agentId: agent.id } });
     }
     const chats = await Q.myChats({}, { agentRef: agent.id }, ctxOf(userAuth(member.id)));
     expect(chats.map((c: { loc: string }) => c.loc)).toEqual(['chats:c-own']);

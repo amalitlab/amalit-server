@@ -28,14 +28,14 @@ export async function readableSupersedingSessionId(
  */
 export async function supersededRefusalOf(
   ctx: Context, sessionId: string,
-  owns?: (row: { appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
+  owns?: (row: { id: string; appId: string | null; userId: string | null; launchOperationId: string | null }) => boolean,
 ): Promise<GraphQLError | null> {
   // #3818 review P2: classify an execution binding only for its accepted principal shapes, never a credential failure.
   if (!(ctx.appId && !ctx.userId) && !(ctx.userId && !ctx.impersonation)) return null;
   // V66: V24 names the worker's current open session, independently of V25's immediate successor.
   const old = await ctx.db.session.findUnique({
     where: { id: sessionId },
-    select: { endedAt: true, endReason: true, workerId: true, appId: true, userId: true, launchOperationId: true },
+    select: { id: true, endedAt: true, endReason: true, workerId: true, appId: true, userId: true, launchOperationId: true },
   });
   if (!old?.endedAt || old.endReason !== 'superseded') return null;
   // `owns`: ownership judged on the SAME row read as the lifecycle state, so a session that changed hands and ended
@@ -71,7 +71,33 @@ export function sessionSupersededEnvelope(error: GraphQLError) {
     ...(typeof sessionId === 'string' && typeof startedAt === 'string' ? { sessionId, startedAt } : {}) };
 }
 
-export function respondSessionSuperseded(res: import('express').Response, error: unknown): boolean {
+/**
+ * #1880 (S3), #7702 item 1: the refusal of a worker session credential's own binding (it named another session, or its
+ * session stopped binding). A class of its own, so {@link respondSessionRefused} answers exactly these as a refused session
+ * and never any other GraphQL `UNAUTHENTICATED` error that reaches it.
+ */
+export class CredentialBindingRefusal extends GraphQLError {
+  readonly status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message, { extensions: { code, http: { status } } });
+    this.name = 'CredentialBindingRefusal';
+    this.status = status;
+  }
+}
+
+/**
+ * Answer a refused session binding on a transport that has no GraphQL envelope: a credential binding's refusal (403 or 401,
+ * {@link CredentialBindingRefusal}) or a superseded session (409). Returns whether it answered.
+ */
+export function respondSessionRefused(res: import('express').Response, error: unknown): boolean {
+  // #1880 (S3): the other typed refusal of a session binding, a worker session's credential that named another session or
+  // whose own stopped binding. Same answer on every transport that has no GraphQL envelope.
+  if (error instanceof CredentialBindingRefusal) {
+    if (res.headersSent) return false;
+    noteSessionRefused();
+    res.status(error.status).json({ error: error.message, code: error.extensions.code });
+    return true;
+  }
   if (!isSessionSupersededError(error)) return false;
   if (res.headersSent) return false; // Let Express's final handler delegate/close a response already started.
   const { message, ...details } = sessionSupersededEnvelope(error);

@@ -4,8 +4,8 @@ import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.j
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { stampEmbeddingObligation } from '../../../services/embedding/obligation.js';
 // nodeMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
-import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinkKeys, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
-import { edgeQueries } from './resolvers.query.edge.js';
+import { attachReverseEdgeWarning, attachReverseEdgeWarnings, linkKey, liveOutgoingLinks, recordNewLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink } from '../../../lib/reverseEdgeWarning.js';
+import { edgeQueries, edgeMemoriesReadable } from './resolvers.query.edge.js';
 import { edgeDisplayOrder, outgoingEdgeRows } from '../../../lib/edgeOrder.js';
 import { foreignEdgeMemoryIds } from '../../../lib/foreignEdgeMemories.js';
 import {
@@ -69,6 +69,7 @@ import {
 import { enqueueNodeEmbedding, pendingAtForRevival } from '../../../services/embedding/enqueue.js';
 import { canReadMemory, isWriteBeyondRead } from '../../../mcp/access-control.js';
 import { forbiddenError } from '../../../../../shared/lib/refusals.js';
+import { SHARE_TAKE_OUT_REFUSAL } from '../../../lib/auth/granteeShareAccess.js';
 import { sessionKeyCache } from '../../../lib/sessionKeyCache.js';
 import { enforceNodeSchemaOnWrite, normalizeObjectType, normalizeRole } from '../../../lib/enforceNodeSchema.js';
 import {
@@ -93,9 +94,11 @@ import {
   SubtreeMoveIntoSelfError,
   SubtreeMoveSourceChangedError,
   CrossMemoryMoveUnsupportedError,
+  MoveNeedsOwnReadError,
   SubtreeMoveSchemaViolationError,
   type MoveNodeSubtreeResult,
 } from '../../../lib/nodeSubtreeMove.js';
+import { requireOwnRead } from '../../../lib/auth/ownRead.js';
 import { announceNodesMoved } from '../../../lib/nodesMoved.js';
 import {
   NodeLocConflictError,
@@ -152,6 +155,7 @@ import {
   throwOnReservedExtractionSpec,
   throwOnInvalidEntryCondition,
   requireMemoryWriteAccess,
+  refuseShareTakeOut,
   memoryWriteForbidden,
   isMemoryReadableCached,
   concealUnreadableDenial,
@@ -371,7 +375,8 @@ export async function classifyFailedUpdate(
  */
 export function graphqlReverseEdgeWarnings(ctx: Context, links: NewLink[]) {
   return reverseEdgeWarnings(ctx.db, links, tx => getAccessibleMemoryIds(withoutRequestCaches(ctx, tx)),
-    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)));
+    async (tx, id) => !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches(ctx, tx)),
+    (tx, memories) => edgeMemoriesReadable(withoutRequestCaches(ctx, tx), memories));
 }
 
 async function writeNodeCoreRaw(
@@ -1266,10 +1271,11 @@ async function writeNodeCoreRaw(
         // #6948: the set as it stood just before this write, read in the write's own transaction before the delete, so
         // a save that sends its links again makes none of them new. Only a GraphQL operation gets advice (afterCommit).
         if (includeWarningLifetime.graphql) {
-          const before = await liveOutgoingLinkKeys(tx, writtenNode.id);
-          inlineNewLinks = resolvedEdges.flatMap((edge, i) => before.has(linkKey(edge.targetNodeId, edge.name)) ? [] : [{
+          const before = await liveOutgoingLinks(tx, writtenNode.id);
+          inlineNewLinks = resolvedEdges.map((edge, i) => ({
             sourceId: writtenNode.id, targetId: edge.targetNodeId, name: edge.name, memoryId: writtenNode.memoryId, loc: inlineLocs[i]!,
-          }]);
+            heldIn: before.get(linkKey(edge.targetNodeId, edge.name)),
+          }));
         }
         // Derived INCLUDE edges (#2040) belong to the content writer, not the
         // client's edge list: they survive an inline-edge replacement.
@@ -1296,7 +1302,7 @@ async function writeNodeCoreRaw(
           // Both inline writers must refuse a skipped edge and roll back the
           // enclosing node mutation instead of reporting a partial save.
           if (count !== resolvedEdges.length) {
-            throw new GraphQLError('An edge loc is already occupied; choose unique edge locs.', {
+            throw new GraphQLError('An edge loc is already occupied; give each edge a name or a loc of its own.', {
               extensions: { code: 'EDGE_LOC_CONFLICT' },
             });
           }
@@ -1811,6 +1817,10 @@ async function writeNodeCoreRaw(
             // validate before reconciliation/snapshot/revival side effects.
             if (authoritative) {
               await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${authoritative.id} FOR UPDATE`;
+              // #7824: the row wait can be long, and a membership revoked during it must still refuse. The check in
+              // assertMemoryWriteStateStable above ran before this wait, so judge write access again on the
+              // transaction's own view, without the request caches.
+              await authorizeWrite(withoutRequestCaches(ctx, tx));
               authoritative = await tx.node.findUniqueOrThrow({ where: { id: authoritative.id } });
               if (authoritative.loc !== input.loc || authoritative.memoryId !== input.memoryId) {
                 throw movedConflict(authoritative.memoryId, authoritative.loc);
@@ -2650,21 +2660,6 @@ export async function nodeDoorTxContext(ctx: Context, tx: Prisma.TransactionClie
 }
 
 /**
- * #6352: a MemoryShare lets its grantee read, and a writer write, the owner's personal memory in place. Whether a grantee
- * may also take content into another memory over MCP (`hadron_move_node`, `cloneNode`'s and `mergeNodes`' copy) is not
- * decided yet, so those doors stay refused to a grantee, as before MCP honoured shares. GraphQL `moveNode` asks write
- * access to both memories and admits a writer grantee (cor:api:190:02). Only a share admits a person other than the owner
- * to write a personal memory (canWriteToMemory), so "not the owner" here means "admitted by a share".
- */
-export const SHARE_MOVE_OUT_REFUSAL = 'Forbidden: moving content out of a shared memory is not yet open to a grantee of the share';
-export const SHARE_COPY_OUT_REFUSAL = 'Forbidden: copying content out of a shared memory is not yet open to a grantee of the share';
-export async function isShareMoveOut(db: Context['db'], userId: string | null | undefined, sourceMemoryId: string): Promise<boolean> {
-  if (!userId) return false;
-  const memory = await db.memory.findUnique({ where: { id: sourceMemoryId }, select: { class: true, userId: true } });
-  return memory?.class === 'personal' && memory.userId !== userId;
-}
-
-/**
  * The pre-lock write check of the merge and history doors, answering by cor:api:140:03: `notFound` is the door's own
  * missing-node answer. This permission is provisional: only the door's own fenced transaction makes its write decision.
  */
@@ -2760,6 +2755,7 @@ export const nodeMoveOps = {
       await assertLocWritable(ctx.db, source.memoryId, source.loc, 'move');
       const crossMemory = destMemoryId !== source.memoryId;
       if (crossMemory) {
+        await refuseShareTakeOut(ctx, source.memoryId);
         await requireMemoryWriteAccess({ ...ctx, installWritePreflight: true }, destMemoryId);
       }
 
@@ -2797,6 +2793,7 @@ export const nodeMoveOps = {
             // #3031: moving content requires the source read reach again after the authority wait.
             // Match resolveExistingNode's refusal; install-memory audiences remain in their own gate.
             if (await isWriteBeyondRead(tx as never, txCtx, source.memoryId)) throw nodeNotFoundError(sourceRef);
+            if (crossMemory) await refuseShareTakeOut(txCtx, source.memoryId);
             // #5128 (cor:api:190:01): an over-limit subtree is refused here, after every gate above (so the count tells a
             // caller nothing about a subtree they could not move) and before any lock or write.
             if (!isSameSlot) await assertMoveWithinSizeLimit(tx, source);
@@ -2923,6 +2920,7 @@ export const nodeMoveOps = {
         if (e instanceof SubtreeMoveSourceChangedError) {
           throw new GraphQLError(e.message, { extensions: { code: 'CONFLICT', nodeId: e.nodeId } });
         }
+        if (e instanceof MoveNeedsOwnReadError) throw forbiddenError(e.message);
         if (
           e instanceof CrossMemoryMoveUnsupportedError ||
           e instanceof SubtreeMoveSchemaViolationError
@@ -4490,7 +4488,7 @@ export const nodeMutations = {
           });
         } catch (e) {
           if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
-            throw new GraphQLError(`Edge loc "${edgeLoc}" is already occupied; choose a unique loc.`, {
+            throw new GraphQLError(`Edge loc "${edgeLoc}" is already occupied; give the edge a name or a loc of its own.`, {
               extensions: { code: 'EDGE_LOC_CONFLICT' },
             });
           }
@@ -4742,13 +4740,14 @@ export const nodeMutations = {
         });
       }
       const { destMemoryId, destLoc } = await resolveRelocationTarget(ctx, selectedSource, targetUrn, targetMemoryRef);
-      // #6352: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in place. A copy into
-      // another memory is not yet open to a grantee (as before MCP honoured shares), so it must be readable without the
-      // share arm; a clone inside the shared memory is an ordinary write there.
+      // #6352, cor:dmo:060:08: a MemoryShare lets its grantee read (and a writer write) the owner's personal memory in
+      // place. Copying into another memory is the owner's, so the source must be readable without the share arm; a clone
+      // inside the shared memory is an ordinary write there.
       if (destMemoryId !== selectedSource.memoryId &&
         !(await canReadMemory(ctx.db, ctx, selectedSource.memoryId, { withoutShare: true }))) {
-        throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+        throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
       }
+      if (destMemoryId !== selectedSource.memoryId) await requireOwnRead(ctx.db, ctx, selectedSource.memoryId); // hadron-internal#157
       const effects: Array<() => void> = [];
       const written = await ctx.db.$transaction(async tx => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [selectedSource.memoryId, destMemoryId] });
@@ -4758,6 +4757,7 @@ export const nodeMutations = {
           { withoutShare: destMemoryId !== selectedSource.memoryId }))) {
           throw nodeNotFoundError(sourceRef);
         }
+        if (destMemoryId !== selectedSource.memoryId) await requireOwnRead(tx, txCtx, selectedSource.memoryId);
         // A raw writer may have changed the source's content while leaving its
         // old task/human stamp. Reconcile under the source row lock and copy the
         // resulting state; the clone's own fingerprint would otherwise certify
@@ -4951,12 +4951,14 @@ export const nodeMutations = {
         if (touchesSource) {
           writeMemories.add(source.memoryId);
           await nodeDoorWritePreflight(ctx, source.memoryId, sourceNotFound);
+          await refuseShareTakeOut(ctx, source.memoryId);
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId))) {
           throw sourceNotFound();
         } else if (!(await canReadMemory(ctx.db, ctx, source.memoryId, { withoutShare: true }))) {
-          // #6352: a share admits reading the source; copying it into another memory is not yet open (cloneNode parity).
-          throw forbiddenError(SHARE_COPY_OUT_REFUSAL);
+          // cor:dmo:060:08: a share admits reading the source; copying it into another memory is the owner's.
+          throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
         }
+        await requireOwnRead(ctx.db, ctx, source.memoryId); // hadron-internal#157
       }
       authedMemories.add(source.memoryId);
       // Spec 049 S4: neither endpoint may be a Channel's address — the target
@@ -5113,6 +5115,8 @@ export const nodeMutations = {
         for (const memoryId of authedMemories) {
           if (!(await isMemoryReadableCached(txCtx, memoryId))) throw nodeNotFoundError(rawSource);
         }
+        if (source.memoryId !== target.memoryId) await refuseShareTakeOut(txCtx, source.memoryId);
+        if (source.memoryId !== target.memoryId) await requireOwnRead(tx, txCtx, source.memoryId);
 
         // #1187 — DECLARE the complete key set first, in the one global order.
         // A merge takes two keys and used to take them target-then-source,
@@ -5508,6 +5512,12 @@ export const nodeMutations = {
       if (!revision) throw notFound();
       const sourceMemoryId = revision.memoryId ?? node.memoryId;
       if (!canRead(sourceMemoryId)) throw notFound();
+      // hadron-internal#157: a revision kept from the memory the node left brings that memory's content into this one.
+      // cor:dmo:060:08: so a share grantee of that memory is refused.
+      if (sourceMemoryId !== node.memoryId) {
+        await refuseShareTakeOut(ctx, sourceMemoryId);
+        await requireOwnRead(ctx.db, ctx, sourceMemoryId);
+      }
       const [sourceEncryption, destinationEncryption] = await Promise.all([
         getMemoryEncryptionInfo(ctx.db, sourceMemoryId),
         getMemoryEncryptionInfo(ctx.db, node.memoryId),
@@ -5607,6 +5617,10 @@ export const nodeMutations = {
         const txCtx = await nodeDoorTxContext(ctx, tx, [node.memoryId, sourceMemoryId]);
         await concealUnreadableNodeDenial(txCtx, node.memoryId, notFound, () => requireMemoryWriteAccess(txCtx, node.memoryId));
         if (!(await isMemoryReadableCached(txCtx, node.memoryId)) || !(await isMemoryReadableCached(txCtx, sourceMemoryId))) throw notFound();
+        if (sourceMemoryId !== node.memoryId) {
+          await refuseShareTakeOut(txCtx, sourceMemoryId);
+          await requireOwnRead(tx, txCtx, sourceMemoryId);
+        }
 
         // Spec 049 S4: lock-then-gate — the check above is the fast refusal.
         await lockLocForWrite(tx, node.memoryId, node.loc);

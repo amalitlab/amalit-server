@@ -15,7 +15,7 @@ import type { ActInstruction } from '../../../lib/auth/actInstruction.js';
 import { restoreAsset } from '../../../controller/operations/restoreAsset.js';
 import {
   type Context,
-  isOrgAdminFor,
+  isOrgAdminForCaller,
 } from './resolvers.helpers.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -94,7 +94,7 @@ export const assetMutations = {
         ctx.db,
         { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
-        isOrgAdminFor,
+        isOrgAdminForCaller(ctx),
       );
     },
 
@@ -108,7 +108,7 @@ export const assetMutations = {
         ctx.db,
         { ...projectAuthContext(ctx), userId: ctx.userId },
         { assetId },
-        isOrgAdminFor,
+        isOrgAdminForCaller(ctx),
       );
     },
 

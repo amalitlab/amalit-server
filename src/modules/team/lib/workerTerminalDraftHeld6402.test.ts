@@ -1,6 +1,7 @@
 /**
  * #6402 (hadron-cli#3782) — `WorkerTerminalReason` gains `draft_held`: the host holds a chat delivery because the
- * prompt holds a draft. One new closed reason and nothing else (Holger ruled QGO B: the roster shows the hold, no
+ * prompt holds a draft. One new closed reason and nothing else (Holger ruled QGO B, ruling comment
+ * https://github.com/amalitlab/amalit-server/issues/6402#issuecomment-7684235751: the roster shows the hold, no
  * alarm): accepted with `locked` or `dark`, as every reason is, and refused for `busy` and `idle`.
  *
  * Holding a draft means an agent IS on the terminal, so the reason stays out of `AGENT_ABSENT_REASONS`; that decision
@@ -11,6 +12,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError, buildASTSchema, parse } from 'graphql';
 import { ApolloServer } from '@apollo/server';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -86,6 +88,21 @@ describe('#6402 the CHECK on workers.terminal (a write that bypasses the resolve
 
   it.each(['busy', 'idle'])('refuses draft_held with status %s', async (status) => {
     await expect(rawWrite(row(status))).rejects.toThrow(/chk_workers_terminal_shape/);
+  });
+});
+
+describe('#7646 the draft_held texts say the host reports it with locked', () => {
+  const clause = 'The host reports it with status locked';
+  it('the SDL description says so, says dark does not hold back a desired start, and still says the server accepts either', () => {
+    const value = (buildASTSchema(parse(typeDefs)).getType('WorkerTerminalReason') as any).getValues().find((v: { name: string }) => v.name === 'draft_held');
+    expect(value.description).toContain(clause);
+    expect(value.description).toContain('with dark it does not hold back a desired start');
+    expect(value.description).toContain('accepted with locked or dark');
+  });
+  it('the workerTerminal.ts comment says the same', () => {
+    const src = readFileSync(new URL('./workerTerminal.ts', import.meta.url), 'utf8');
+    expect(src).toContain(clause);
+    expect(src).toContain('with dark it does not hold back a desired start');
   });
 });
 

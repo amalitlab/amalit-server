@@ -3,6 +3,7 @@
  * Explicit expiry protection also preserves unusual longer-TTL rows.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
+import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 const MIN_RETENTION_SECONDS = 86400; // Above every current ceremony TTL (largest: SIGN, 600s); pinned against callers.
 const DEFAULT_RETENTION_SECONDS = 30 * 86400;
@@ -104,18 +105,21 @@ function logSweepFailure(label: 'passkey-ceremony-sweep' | 'act-confirmation-swe
 /** One tick: each sweep in its own try, so a throw in the first never skips the second (#7240). */
 export async function runPasskeyCeremonySweeps(db: PrismaClient): Promise<void> {
   try {
-    const count = await sweepPasskeyCeremonies(db);
+    const count = await jobStep('passkey-ceremonies', () => sweepPasskeyCeremonies(db));
     if (count) console.log(`[passkey-ceremony-sweep] deleted ${count} retired ceremonies`);
   } catch (error) {
     logSweepFailure('passkey-ceremony-sweep', error);
   }
   try {
-    const requests = await sweepActConfirmationRequests(db);
+    const requests = await jobStep('act-confirmations', () => sweepActConfirmationRequests(db));
     if (requests) console.log(`[act-confirmation-sweep] deleted ${requests} ended act confirmation requests`);
   } catch (error) {
     logSweepFailure('act-confirmation-sweep', error);
   }
 }
+
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const PASSKEY_CEREMONY_SWEEP_JOB = 'passkey-ceremony-sweep';
 
 /** Serial, restart-safe schedule. Stop cancels the timer and drains the active run. */
 export function startPasskeyCeremonySweepLoop(
@@ -131,7 +135,7 @@ export function startPasskeyCeremonySweepLoop(
   let timer: NodeJS.Timeout;
   const tick = () => {
     if (stopped) return;
-    running = runPasskeyCeremonySweeps(db).finally(() => {
+    running = runJobPass(PASSKEY_CEREMONY_SWEEP_JOB, () => runPasskeyCeremonySweeps(db)).finally(() => {
       running = null;
       if (!stopped) timer = setTimeout(tick, intervalMs);
     });

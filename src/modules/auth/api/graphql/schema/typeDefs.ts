@@ -359,6 +359,12 @@ export const authTypeDefs = `#graphql
     id: ID!
     adminUser: User!
     targetUser: User!
+    """
+    The organization the session was started in, as that organization's own read answers for the caller (hrn:node:hadronmemory.com:specs:cor:acl:110:02, Proposed).
+    A caller who can no longer read it (the audit actor or the impersonated target after leaving it) gets a closed projection: id, urn, name,
+    createdAt, updatedAt and listedOnMarketplace. The audit actor named this organization when starting the session, so the record keeps
+    saying which one it was. Every other field of Organization is empty or an error for that caller (the members list is an error), never the organization's own data.
+    """
     organization: Organization!
     reason: String
     createdAt: DateTime!
@@ -906,7 +912,7 @@ export const authTypeDefs = `#graphql
     Accepts the entity's ID or URN.
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01), judged after the org-admin gate.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
@@ -923,7 +929,7 @@ export const authTypeDefs = `#graphql
     Platform invite — no org association, just onboards a new user
 
     Limits (#2984): expiresInDays is a whole number from 1 to 10 and maxActivations from 2 to 1000; omitted or
-    null means 10 days and two activations (Holger V49). 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
+    null means 10 days and two activations. 0, negatives, an explicit 1 for maxActivations and larger values are refused as BAD_USER_INPUT
     (hrn:node:hadronmemory.com:specs:cor:api:260:01).
     """
     inviteUser(name: String, email: String, githubUsername: String, maxActivations: Int, expiresInDays: Int): UserInvitation!
@@ -932,14 +938,16 @@ export const authTypeDefs = `#graphql
     NOT_FOUND for an unknown slug, an id supplied as the slug, or a revoked-by-removal
     invitation; UNAUTHENTICATED when signed out; BAD_USER_INPUT for an expired invitation or
     one whose issuer lost the authority to invite; CONFLICT when the invitation has reached
-    its maximum uses or the caller already accepted it. A refusal changes nothing.
+    its maximum uses or the caller already accepted it; FORBIDDEN when the caller issued the invitation
+    and holds the platform ADMIN or OWNER role as their only claim on the organization (no live ADMIN or OWNER
+    membership), which never lets them in or raises their role (hrn:node:hadronmemory.com:specs:cor:acl:010:01). A refusal changes nothing.
     """
     acceptInvitation(slug: String!): Boolean!
     # Organization membership (platform ADMIN or org OWNER/ADMIN).
     # #4142 (S6 chunk F): the deprecated orgId/userId aliases dropped; both
     # survivors resolve id / slug / URN (user: id / email / handle / URN).
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. A user who is already a live member is refused with CONFLICT. A caller whose only claim on the organization is the platform ADMIN or OWNER role may add others but not themselves: adding themselves is refused FORBIDDEN, whatever the role (hrn:node:hadronmemory.com:specs:cor:acl:010:01).
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, adding a member with role OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED
@@ -958,7 +966,7 @@ export const authTypeDefs = `#graphql
       role: Role!
     ): OrgMember!
     """
-    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner.
+    orgRef and userRef accept what their argument descriptions list: an id, a slug or URN, and for a user also an email or handle. Refused with NOT_FOUND when the user is not a live member, and with CONFLICT when it would demote the organization's last live owner. A caller whose only claim on the organization is the platform ADMIN or OWNER role may re-role others but not themselves: any change of their own role, lowering included, is refused FORBIDDEN (hrn:node:hadronmemory.com:specs:cor:acl:010:01). For such a caller with no membership of the organization at all, FORBIDDEN is the answer, not NOT_FOUND: the refusal comes before the membership is looked up. An organization ADMIN or OWNER who is also a platform admin may change their own role as any organization ADMIN or OWNER may, except that their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise themselves to OWNER and an OWNER may step down, unless they are the last owner.
 
     Passkey confirmation (#6560, hrn:node:hadronmemory.com:specs:cor:aut:040): where passkey signing and registration
     are both on, making a member who is not an owner an OWNER is never done in the call. A person acting as themselves is refused PASSKEY_CONFIRMATION_REQUIRED

@@ -39,6 +39,9 @@ export type OpenTaskUnknown = 'refused' | 'malformed' | 'timeout' | 'page_cap';
  * The number of open tasks the worker holds, or null when it cannot be established. Never throws. `onUnknown`, when
  * given, is called ONCE with the closed reason when the answer is null for one of those four causes (an unbound
  * worker or App reads nothing and reports nothing); it is handed nothing the read returned.
+ *
+ * `hadronCli`, a parameter of this function and of `openTaskLine`, is the `amalit` binary; it is named after the config key
+ * it comes from, which is stored in every host's config and stays (#7469).
  */
 export function countOpenTasks(
   run: OpenTaskRun, hadronCli: string, app: string, workerId: string,

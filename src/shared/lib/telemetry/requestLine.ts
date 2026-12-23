@@ -51,6 +51,9 @@ export function stableCode(value: unknown): string | null {
   return typeof value === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(value) ? value : null;
 }
 
+/** The database work a line counts. */
+type DbCounts = Pick<WorkScope, 'dbOps' | 'dbMs' | 'dbRows'>;
+
 /** The response, as far as the line needs it. */
 export interface ClosedResponse {
   statusCode: number;
@@ -61,7 +64,13 @@ export interface ClosedResponse {
 /**
  * The lines one closed request writes: one per tool call when the request carried any (a request with exactly one
  * call is that call, so its line carries the whole request's duration and database work), otherwise one for the
- * request.
+ * request. In a request with several calls, the first call's line also carries the request's own work, done outside
+ * any call (the key and session lookups before the calls): its window starts with the request and its counts include
+ * those operations, so every operation of the request is counted on exactly one line (#8003).
+ *
+ * The window is exact only for work done before the calls. The request's own work done after the last call is counted on
+ * the first line too, and a span made of it lies after that line's window, which ends when the first call ends (#8015).
+ * Counts and the span cap are right; only the nesting of such a span in its parent's window is not.
  */
 export function requestLineFields(scope: WorkScope, response: ClosedResponse, requestId: string | null, now = performance.now()): Array<Record<string, unknown>> {
   return requestLineRecords(scope, response, requestId, now).map((record) => record.fields);
@@ -84,7 +93,7 @@ export function requestLineRecords(scope: WorkScope, response: ClosedResponse, r
     if ((work.outcome ?? 'ok') === 'ok' && fallbackOutcome !== 'ok') return fallbackOutcome;
     return work.outcome ?? 'ok';
   };
-  const line = (work: WorkScope, counts: WorkScope, startedAt: number, durationMs: number): RequestLineRecord => ({
+  const line = (work: WorkScope, counts: DbCounts, startedAt: number, durationMs: number, dbScopes: readonly WorkScope[]): RequestLineRecord => ({
     fields: {
       event: 'request',
       surface: scope.surface,
@@ -102,15 +111,31 @@ export function requestLineRecords(scope: WorkScope, response: ClosedResponse, r
     },
     startedAt,
     endedAt: startedAt + durationMs,
+    dbScopes,
   });
   if (scope.children.length === 1) {
     const only = scope.children[0];
-    return [line(only, scope, scope.startedAt, requestMs)];
+    return [line(only, scope, scope.startedAt, requestMs, [scope, only])];
   }
   if (scope.children.length > 1) {
-    return scope.children.map((child) => line(child, child, child.startedAt, child.durationMs ?? now - child.startedAt));
+    // #8003: the request's own operations hold slots of the root's span cap (spans.ts), so they go with a line that makes
+    // spans of them: the first call's, which is the one that follows the work before the calls.
+    // `own` is the request's totals minus its calls' totals. That is the request's own work only because recordDbOperation
+    // (workScope.ts) counts each operation in its scope and in every scope above it, the root included (#8015).
+    const own = { dbOps: scope.dbOps, dbMs: scope.dbMs, dbRows: scope.dbRows };
+    for (const child of scope.children) {
+      own.dbOps -= child.dbOps;
+      own.dbMs -= child.dbMs;
+      own.dbRows -= child.dbRows;
+    }
+    return scope.children.map((child, i) => {
+      const endedAt = child.startedAt + (child.durationMs ?? now - child.startedAt);
+      if (i > 0) return line(child, child, child.startedAt, endedAt - child.startedAt, [child]);
+      const counts = { dbOps: child.dbOps + own.dbOps, dbMs: child.dbMs + own.dbMs, dbRows: child.dbRows + own.dbRows };
+      return line(child, counts, scope.startedAt, endedAt - scope.startedAt, [scope, child]);
+    });
   }
-  return [line(scope, scope, scope.startedAt, requestMs)];
+  return [line(scope, scope, scope.startedAt, requestMs, [scope])];
 }
 
 /** Write the lines of a closed request, then hand them to telemetry (#7099) when it is on. Never throws. */

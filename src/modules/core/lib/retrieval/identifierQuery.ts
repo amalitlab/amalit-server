@@ -21,6 +21,7 @@
  * Anything else returns null and searches exactly as before. Regex mode never calls this.
  */
 import { parseUrnV2, splitNodeUrn, UrnNotQualifiedError, UrnParseError } from '../../../../shared/lib/urn.js';
+import { hasAnyScheme } from '../../../../shared/lib/urnScheme.js';
 
 export interface IdentifierQuery {
   /** The text to search: the loc of a node URN, the fragment after a memory URN, or the loc-shaped query itself. */
@@ -31,9 +32,6 @@ export interface IdentifierQuery {
 
 /** Quotes and parentheses: the boolean grammar reads them as more than a word. A leading `-` (negation) is checked in isLocShaped. */
 const GRAMMAR_CHARS = /["()]/;
-
-/** The URN schemes the shared library reads (`hrn:`, and the legacy `urn:`). */
-const URN_SCHEME = /^(?:hrn|urn):/i;
 
 function parsedType(token: string): { type: string; segments: string[] } | null {
   try {
@@ -73,7 +71,7 @@ export function readIdentifierQuery(raw: string): IdentifierQuery | null {
     }
     // Any other URN type (a memory alone, an agent, …) names no loc: searched as before. So does a token with a URN
     // scheme the library will not parse (`hrn:garbage`, a node URN with no loc): it is not a loc either.
-    if (parsed || URN_SCHEME.test(q)) return null;
+    if (parsed || hasAnyScheme(q)) return null;
     return isLocShaped(q) ? { query: q, memoryRef: null } : null;
   }
   const head = q.slice(0, ws);

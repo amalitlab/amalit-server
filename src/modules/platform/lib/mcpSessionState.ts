@@ -174,6 +174,7 @@ export async function loadMcpSessionState(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context;
@@ -196,6 +197,7 @@ export async function loadMcpSessionState(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context;

@@ -31,6 +31,8 @@
  * description text names the CLI command `amalit` (was `hadron`, renamed in amalit-cli v2.0.0). Tool names are unchanged.
  * #7430 amended exactly two (hadron_start_session / hadron_whoami): start takes `agent` and binds a worker again, and whoami names an
  * agent-only row.
+ * #7587 amended exactly one (hadron_list_apps): its description names `.amalit/config.json` first and `.hadron/config.json` as the
+ * fallback (was `.hadron/config.json` alone).
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';

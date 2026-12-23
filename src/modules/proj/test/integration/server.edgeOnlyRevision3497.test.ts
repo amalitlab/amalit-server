@@ -1,5 +1,5 @@
 /** #3497: registered MCP inline writer keeps edge-only current tokens reusable. */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { createTestableMcpServer } from '../../../../composition/mcp/server.js';
@@ -9,16 +9,11 @@ import { createNodeRevision, buildNodeRevisionSnapshot } from '../../../core/lib
 import { lockMemoryConfigExclusive } from '../../../core/lib/governedRole.js';
 import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
+import * as taskReadGate from '../../../core/mcp/taskReadGate.js';
 import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
-// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (server.ts recoveryCtx).
-const reader = vi.hoisted(() => ({ calls: 0, override: null as boolean | null }));
-vi.mock('../../mcp/taskReadGate.js', async (orig) => {
-  const m = await orig<typeof import('../../mcp/taskReadGate.js')>();
-  return { ...m, mcpReadsTask: (auth: Parameters<typeof m.mcpReadsTask>[0]) => {
-    const real = m.mcpReadsTask(auth);
-    return async (...a: Parameters<typeof real>) => { reader.calls++; return reader.override ?? real(...a); };
-  } };
-});
+// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (core's mcpRecoveryCtx); only the #3558 describe below installs it, and restores just this spy.
+const reader = { calls: 0, override: null as boolean | null };
+const realReadsTask = taskReadGate.mcpReadsTask;
 let userId:string,memoryId:string,source:any,a:any,b:any;
 const ctx=():Context=>({db,userId,roles:['ADMIN']});
 const mcp=()=>createTestableMcpServer({userId,roles:['ADMIN'],clientId:`user:${userId}`});
@@ -70,6 +65,14 @@ describe('#3497 MCP inline edges',()=>{
 
 /** #3558 B1 + B2 on the MCP door (cor:dmo:060:04, rulings 0149 + 0198). */
 describe('#3558 MCP governed node: edge-only needs no attestation', () => {
+ let readerSpy: { mockRestore(): void };
+ beforeEach(() => {
+  readerSpy = vi.spyOn(taskReadGate, 'mcpReadsTask').mockImplementation((auth) => {
+   const real = realReadsTask(auth);
+   return async (...a) => { reader.calls++; return reader.override ?? real(...a); };
+  });
+ });
+ afterEach(() => readerSpy.mockRestore());
  let govMemoryId: string, taskId: string, gov: any, tgt: any, other: any;
  const gurn = (loc: string) => `hrn:node:edges3497-mcp.example:gov:${loc}`;
  const claim = () => ({ task: taskId, revision: 1 });
