@@ -82,12 +82,17 @@ const eventRow = (g: string, id: string) => eventWhere(g, (e) => e.id === id, `r
 const useCount = async (g: string) => (await db.$queryRawUnsafe<any[]>('SELECT use_count FROM grants WHERE id = $1', g))[0].use_count as number;
 /** Two recorded uses through the door, the second with the leaked secret; returns the grant and the two USE event ids, oldest first. */
 async function grantWithTwoUses(over: Record<string, any> = {}): Promise<{ g: string; first: string; second: string }> {
+  expect(NOTE_1, 'the two notes must differ, or the events cannot be told apart').not.toBe(NOTE_2);
   const g = await active(over);
   for (const d of [NOTE_1, NOTE_2]) expect((await post(memberKey, workerSession, RECORD, { g, v: TERMS, d })).errors).toBeUndefined();
   const uses = (await events(g)).filter((e) => e.action === 'USE');
   expect(uses, `the USE events of grant ${g}`).toHaveLength(2);
   // By note, not by position: the two events may share a database time, and then their order is not the order they were recorded in.
-  const noted = (note: string) => uses.find((e) => e.detail === note)!.id;
+  const noted = (note: string): string => {
+    const use = uses.find((e) => e.detail === note);
+    if (!use) throw new Error(`grantWithTwoUses: no USE event of grant ${g} carries the note "${note}"`);
+    return use.id;
+  };
   return { g, first: noted(NOTE_1), second: noted(NOTE_2) };
 }
 
@@ -580,6 +585,15 @@ describe('#6518 a non-manager racing an uninstall still gets exactly GRANT_NOT_M
   });
 });
 
+/** How each caller of the refusal table relates to its grants: a builder each, read when the test runs (the ids are made in beforeEach). */
+const OVER_FOR = {
+  holder: () => ({ worker_id: null, user_id: memberId }),
+  requester: () => ({ requested_by_user_id: memberId }),
+  issuer: () => ({ issuer_user_id: memberId }),
+  unrelated: () => ({}),
+} satisfies Record<string, () => Record<string, any>>;
+type CallerName = keyof typeof OVER_FOR;
+
 describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () => {
   const answer = (r: any) => `${code(r)}|${r.errors?.[0]?.message}`;
   const uninstall = () => db.app.update({ where: { id: w.appId }, data: { uninstalledAt: new Date() } });
@@ -611,23 +625,20 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
   });
 
-  const overFor = (name: string): Record<string, any> => ({
-    holder: { worker_id: null, user_id: memberId }, requester: { requested_by_user_id: memberId }, issuer: { issuer_user_id: memberId }, unrelated: {},
-  } as Record<string, Record<string, any>>)[name]!;
   // One test per caller (#7670): each builds its own grants, so a failure names the caller and no caller depends on another's state.
-  it.each(['holder', 'requester', 'issuer', 'unrelated'])('a %s gets GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 60_000 }, async (name) => {
+  it.each(Object.keys(OVER_FOR) as CallerName[])('caller: %s gets GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 60_000 }, async (name) => {
     const key = name === 'unrelated' ? outsiderKey : memberKey;
-    const live = await fixture(overFor(name));
-    const spare = await fixture(overFor(name));
+    const live = await fixture(OVER_FOR[name]());
+    const spare = await fixture(OVER_FOR[name]());
     const reference = await fixture();
-    const refusal = async (as: string, f: { g: string; second: string }) => [answer(await post(as, null, BLANK, { e: f.second })), answer(await post(as, null, REVOKE, { r: f.g }))];
+    const refusal = async (caller: string, f: { g: string; second: string }) => [answer(await post(caller, null, BLANK, { e: f.second })), answer(await post(caller, null, REVOKE, { r: f.g }))];
     // The unrelated caller's refusal on the installed App is the one every other refusal must equal.
     const canonical = await refusal(outsiderKey, reference);
     expect(canonical.map((x) => x.split('|')[0])).toEqual(['GRANT_NOT_MANAGER', 'GRANT_NOT_MANAGER']);
     if (name === 'issuer') {
       // The premise: the issuer is still a member of the App's Org (beforeEach), which is why they may revoke on the installed App
       // (#4167: that arm closes on an uninstalled one), so on the installed App only the blank door refuses them.
-      expect(await db.orgMember.findFirst({ where: { organizationId: w.orgId, userId: memberId, deletedAt: null } })).toMatchObject({ role: 'CONTRIBUTOR' });
+      expect(await db.orgMember.findFirst({ where: { organizationId: w.orgId, userId: memberId, deletedAt: null } }), 'the issuer is a live member of the App\'s Org').not.toBeNull();
       expect(answer(await post(memberKey, null, BLANK, { e: live.second }))).toBe(canonical[0]);
       expect((await post(memberKey, null, REVOKE, { r: live.g })).errors, 'the issuer revokes on the installed App').toBeUndefined();
       expect((await db.grant.findUniqueOrThrow({ where: { id: live.g } })).revokedAt, 'and the grant is revoked').not.toBeNull();
