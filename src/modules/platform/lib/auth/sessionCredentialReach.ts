@@ -113,6 +113,20 @@ export async function sessionCredentialAppWhere(
   return owner.app.ownerUserId ? { organizationId: null, ownerUserId: owner.app.ownerUserId } : null;
 }
 
+/**
+ * hadron-internal#202: may a worker session's credential read this Agent? One of its own App's owner, or one installed in
+ * an App of that owner (an imported or granted Agent its App runs). A credential it cannot find reaches none.
+ */
+export async function sessionCredentialReachesAgent(
+  db: OwnerDb & Pick<PrismaClient, 'appAgent'>,
+  credentialId: string,
+  agent: { id: string; organizationId: string | null; ownerUserId: string | null },
+): Promise<boolean> {
+  if (await sessionCredentialReachesApp(db, credentialId, agent)) return true;
+  const where = await sessionCredentialAppWhere(db, credentialId);
+  return !!where && (await db.appAgent.findFirst({ where: { agentId: agent.id, app: { ...where, deletedAt: null } }, select: { agentId: true } })) !== null;
+}
+
 /** #7970: {@link sessionCredentialReachesApp} for many Apps, the credential's row read once: the Apps of `apps` it reaches. */
 export async function sessionCredentialAppsReached<A extends { organizationId: string | null; ownerUserId: string | null }>(
   db: OwnerDb,

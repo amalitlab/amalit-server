@@ -200,6 +200,7 @@ import { readStateMutations } from '../../modules/team/api/graphql/schema/resolv
 // narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
+import { credentialIsNarrowed } from '../../modules/core/lib/auth/credentialReach.js';
 import {
   composeWorkerPrompt,
   describeServedWorker,
@@ -1946,7 +1947,7 @@ export function createMcpServerInstance(
       if (!auth.userId) return textResult('No accessible apps.');
       const held = await resolveUserAppsWithMeta(auth.userId, db);
       // hadron-internal#202 (cor:dmo:050:12): a worker session's credential lists only the Apps of its own App's owner.
-      const apps = auth.workerCredential ? await sessionCredentialAppsReached(db, auth.workerCredential.id, held) : held;
+      const apps = !credentialIsNarrowed(auth) ? held : auth.workerCredential?.id ? await sessionCredentialAppsReached(db, auth.workerCredential.id, held) : [];
       if (apps.length === 0) {
         return textResult(
           'No accessible apps. Ask an App owner to add you, or visit the Amalit portal to create one.',

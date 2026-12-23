@@ -23,6 +23,7 @@ import { mintUserApiKey } from '../../modules/auth/middleware/auth.js';
 import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootPrompt.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { canReadApp } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { sessionCredentialAppWhere, sessionCredentialAppsReached } from '../../modules/platform/lib/auth/sessionCredentialReach.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -61,6 +62,7 @@ async function org(name: string, outsider = false): Promise<Org> {
   await serveAgentBootPrompt(db, agent.id, 'Boot.');
   await db.appAgent.create({ data: { appId, agentId: agent.id } });
   const publicAgentId = (await db.agent.create({ data: { organizationId: orgId, name: `${name} pub`, urn: `${urn}:pub`, visibility: 'PUBLIC' } })).id;
+  await db.appAgent.create({ data: { appId, agentId: publicAgentId } });
   return { orgId, appId, agentId: agent.id, publicAgentId };
 }
 
@@ -172,6 +174,9 @@ describe('hadron-internal#202: the App and Agent reads ask the credential\'s own
     expect(await graphql(cred, AGENT, { a: away.publicAgentId })).toBe(`OK {"agent":{"id":"${away.publicAgentId}","name":"away pub"}}`);
     expect(await graphql(cred, AGENT, { a: home.agentId })).toBe(`OK {"agent":{"id":"${home.agentId}","name":"home eng"}}`);
     expect(await graphql(key, AGENT, { a: away.agentId })).toBe(`OK {"agent":{"id":"${away.agentId}","name":"away eng"}}`);
+    // The Agent of "away" once installed in the credential's own App (an Agent of another owner its App runs) is read.
+    await db.appAgent.create({ data: { appId: home.appId, agentId: away.agentId } });
+    expect(await graphql(cred, AGENT, { a: away.agentId })).toBe(`OK {"agent":{"id":"${away.agentId}","name":"away eng"}}`);
   }, 60_000);
 
   it('a credential for a person\'s App reads and lists that App, and not the organization App its holder is a member of', async () => {
@@ -186,5 +191,27 @@ describe('hadron-internal#202: the App and Agent reads ask the credential\'s own
     const listed = await mcp(piaCred, 'amalit_list_apps');
     expect(listed).toMatch(/^1 accessible app:/);
     expect(listed).not.toContain(`away-${s}.test:app`);
+  }, 60_000);
+
+  it('Agent.apps under a PUBLIC Agent of "away": the credential gets no App of "away"; Leo\'s key gets it', async () => {
+    const NESTED = 'query($a:ID!){agent(ref:$a){id apps{id}}}';
+    expect(await graphql(cred, NESTED, { a: away.publicAgentId })).toBe(`OK {"agent":{"id":"${away.publicAgentId}","apps":[]}}`);
+    expect(await graphql(key, NESTED, { a: away.publicAgentId })).toBe(`OK {"agent":{"id":"${away.publicAgentId}","apps":[{"id":"${away.appId}"}]}}`);
+    expect(await graphql(cred, NESTED, { a: home.publicAgentId })).toBe(`OK {"agent":{"id":"${home.publicAgentId}","apps":[{"id":"${home.appId}"}]}}`);
+  }, 60_000);
+
+  it('the apps list\'s owner clause keeps exactly the Apps the credential reaches, for an organization\'s and a person\'s credential', async () => {
+    const pia = await personalApp(db, `pia202w-${s}`);
+    await db.appMember.upsert({ where: { appId_userId: { appId: pia.app.id, userId: pia.user.id } }, update: {}, create: { appId: pia.app.id, userId: pia.user.id, role: 'owner' } });
+    await credentialFor(pia.app.id, pia.agent.id, pia.user.id, 'Pom');
+    const all = await db.app.findMany({ select: { id: true, organizationId: true, ownerUserId: true } });
+    const ids = (rows: Array<{ id: string }>) => rows.map((r) => r.id).sort();
+    for (const holderId of [holder, pia.user.id]) {
+      const { id } = await db.workerSessionCredential.findFirstOrThrow({ where: { holderUserId: holderId }, select: { id: true } });
+      const where = await sessionCredentialAppWhere(db, id);
+      const listed = await db.app.findMany({ where: where!, select: { id: true } });
+      expect(ids(listed), `holder ${holderId}`).toEqual(ids(await sessionCredentialAppsReached(db, id, all)));
+      expect(listed.length).toBe(1);
+    }
   }, 60_000);
 });
