@@ -249,7 +249,7 @@ describe('#8292 a platform admin keeps the path it had', () => {
     expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id });
   });
 
-  it('a platform admin is charged once per begin, inside the consent transaction as on main', async () => {
+  it('a platform admin is charged once per begin, as on main', async () => {
     const p = await people();
     await assertRateReadiness(db);
     await withinOneRateWindow(db, 'CREDENTIALS');
