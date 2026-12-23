@@ -594,7 +594,7 @@ async function runMerge(
               ];
             }),
           );
-          // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and every other writer (the
+          // #1777 D1777-fence: Memory rows before node rows, matching moveNodeSubtree and the other writers pinned in memoryBeforeNodeOrder1777.test.ts (the
           // channel lock and the address set are already held). The resolver's one-time flag check can go stale
           // between batches, so pin both flags before reconciliation mints history.
           await lockMergeMemoryRows(tx);
@@ -775,7 +775,7 @@ async function runMerge(
         ...tgtRows.map((row) => [row.id, targetMemoryId] as const),
       ]);
       // #1777 D1777-fence: Memory rows first (both flags pinned before the first drift reconciliation snapshot),
-      // then the node rows in id order, as on every other writer.
+      // then the node rows in id order, as in the other writers pinned in memoryBeforeNodeOrder1777.test.ts.
       await lockMergeMemoryRows(tx);
       for (const id of foldIds) {
         await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${id} FOR UPDATE`;

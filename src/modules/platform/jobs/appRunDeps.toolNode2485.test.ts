@@ -28,7 +28,7 @@ describe('makeProdRunDeps().llmTools (#2485)', () => {
   it('passes the hop\'s flow node into the tool context', async () => {
     const deps = makeProdRunDeps(db);
     const run = { id: 'r1', organizationId: 'o1', appId: 'a1', userId: null } as unknown as AppRun;
-    await deps.llmTools(run, {} as never, { prompt: 'x' }, ['hadron_log'], {
+    await deps.llmTools(run, {} as never, { prompt: 'x' }, ['amalit_log'], {
       onToolCall: async () => true,
       log: () => {},
       nodeUrn: 'org::flows::flow:report',

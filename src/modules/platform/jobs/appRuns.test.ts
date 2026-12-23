@@ -85,7 +85,7 @@ function deps(overrides: Partial<RunExecutionDeps> = {}): RunExecutionDeps {
       tokensOut: 20,
       provider: 'anthropic',
       model: 'test',
-      toolCalls: [{ name: 'hadron_log', ok: true, ms: 1 }],
+      toolCalls: [{ name: 'amalit_log', ok: true, ms: 1 }],
     })),
     writeOutput: vi.fn(async () => 'node-id-1'),
     selectNext: vi.fn(async () => null),
@@ -551,15 +551,15 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
   it('a tools hop runs the loop, gates each call through the activation row, and lands the audit on the trail (plan-tools phase 2)', async () => {
     const run = await mint();
     const d = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_create_node'] })),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_create_node'] })),
       llmTools: vi.fn(async (_run, _resolved, _req, toolNames, opts) => {
-        expect(toolNames).toEqual(['hadron_create_node']);
+        expect(toolNames).toEqual(['amalit_create_node']);
         // Simulate the loop: one costed call + one author log line.
-        expect(await opts.onToolCall('tool.hadron_create_node', 1)).toBe(true);
+        expect(await opts.onToolCall('tool.amalit_create_node', 1)).toBe(true);
         opts.log('created the task node');
         return {
           text: 'done acting', tokensIn: 60, tokensOut: 20, provider: 'anthropic', model: 'test',
-          toolCalls: [{ name: 'hadron_create_node', ok: true, ms: 12 }],
+          toolCalls: [{ name: 'amalit_create_node', ok: true, ms: 12 }],
         };
       }),
     });
@@ -568,16 +568,16 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     // The gated call cost 1 action + 1 for the terminal write.
     expect(after.budgetActions).toBe((run.budgetActions ?? 0) - 2);
     const trail = after.hops as Array<Record<string, unknown>>;
-    expect(trail[0].toolCalls).toEqual([{ name: 'hadron_create_node', ok: true, ms: 12 }]);
+    expect(trail[0].toolCalls).toEqual([{ name: 'amalit_create_node', ok: true, ms: 12 }]);
     expect(trail[0].logs).toEqual(['created the task node']);
     expect(d.llm).not.toHaveBeenCalled(); // tool hops use the loop, not plain text
   });
 
-  it('hadron_fail maps to AUTHOR_FAIL — deliberate, not malfunction (D-TL-6)', async () => {
+  it('amalit_fail maps to AUTHOR_FAIL — deliberate, not malfunction (D-TL-6)', async () => {
     const { AuthorFailError } = await import('../../../composition/lib/runner/tools/index.js');
     const run = await mint();
     const d = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
       llmTools: vi.fn(async () => { throw new AuthorFailError('note has no recipient'); }),
     });
     expect(await executeAppRun(db, run.id, d)).toBe('failed');
@@ -589,8 +589,8 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const { ToolDeniedError, ToolExecutionError } = await import('../lib/llm/index.js');
     const r1 = await mint();
     const d1 = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
-      llmTools: vi.fn(async () => { throw new ToolDeniedError('hadron_create_node'); }),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
+      llmTools: vi.fn(async () => { throw new ToolDeniedError('amalit_create_node'); }),
     });
     expect(await executeAppRun(db, r1.id, d1)).toBe('failed');
     expect(((await db.appRun.findUniqueOrThrow({ where: { id: r1.id } })).failure as { code?: string }).code)
@@ -598,8 +598,8 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
 
     const r2 = await mint();
     const d2 = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
-      llmTools: vi.fn(async () => { throw new ToolExecutionError('hadron_create_node', 'boom'); }),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
+      llmTools: vi.fn(async () => { throw new ToolExecutionError('amalit_create_node', 'boom'); }),
     });
     expect(await executeAppRun(db, r2.id, d2)).toBe('failed');
     expect(((await db.appRun.findUniqueOrThrow({ where: { id: r2.id } })).failure as { code?: string }).code)
@@ -611,19 +611,19 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const { generateWithTools } = await import('../lib/llm/index.js');
     const { resolveRunTools } = await import('../../../composition/lib/runner/tools/index.js');
     const { runContext } = await import('./appRunDeps.js');
-    const tool = resolveRunTools(['hadron_team_snapshot']);
+    const tool = resolveRunTools(['amalit_team_snapshot']);
     expect(tool.unknown).toEqual([]);
     let asked = 0;
     sdkModel.model = new MockLanguageModelV4({ doGenerate: async () => {
       asked++;
-      return { content: [{ type: 'tool-call', toolCallId: 'snapshot', toolName: 'hadron_team_snapshot',
+      return { content: [{ type: 'tool-call', toolCallId: 'snapshot', toolName: 'amalit_team_snapshot',
         input: JSON.stringify({ since: '2026-10-20T00:00:00Z', until: '2026-10-21T00:00:00Z' }) }],
         finishReason: { unified: 'tool-calls', raw: 'x' }, warnings: [],
         usage: { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } } } as never;
     } });
     const run = await mint(); // Existing App defaults off; no report may be saved.
     const d = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_team_snapshot'] })),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_team_snapshot'] })),
       resolveConfig: vi.fn(async () => ({ ownerType: 'HADRON_SERVER', config: { provider: 'anthropic', model: 'test' } }) as never),
       llmTools: async (r, resolved, req, _names, opts) => generateWithTools(resolved, req, tool.tools, {
         onToolCall: opts.onToolCall, toolCtx: { log: opts.log, db, run: r, principal: runContext(db, r) },
@@ -636,7 +636,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
   });
 
   it.each([
-    ['hadron_fail', 'AUTHOR_FAIL'],
+    ['amalit_fail', 'AUTHOR_FAIL'],
     ['denied', 'ACTIVATION_DENIED'],
     ['throws', 'TOOL_FAILED'],
   ])('#2412: on the real ai SDK a %s terminal fails the run as %s and the model is asked once', async (kind, code) => {
@@ -644,7 +644,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const { generateWithTools } = await import('../lib/llm/index.js');
     const { amalitFail } = await import('../../../composition/lib/runner/tools/index.js');
     const usage = { inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 2, text: 2, reasoning: 0 } };
-    const tool = kind === 'hadron_fail' ? 'hadron_fail' : 't';
+    const tool = kind === 'amalit_fail' ? 'amalit_fail' : 't';
     const steps = [
       { content: [{ type: 'tool-call', toolCallId: '1', toolName: tool, input: '{}' }], finishReason: { unified: 'tool-calls', raw: 'x' }, usage, warnings: [] },
       { content: [{ type: 'text', text: 'carried on' }], finishReason: { unified: 'stop', raw: 'x' }, usage, warnings: [] },
@@ -654,7 +654,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const t = { name: 't', description: 'd', inputSchema: { type: 'object', properties: {} }, cost: 1, execute: async () => { throw new Error('boom'); } };
     const run = await mint();
     const d = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
       resolveConfig: vi.fn(async () => ({ ownerType: 'HADRON_SERVER', config: { provider: 'anthropic', model: 'test' } }) as never),
       llmTools: async (r, resolved, req, _names, opts) => generateWithTools(resolved, req, [amalitFail, t as never], {
         onToolCall: kind === 'denied' ? async () => false : opts.onToolCall,
@@ -694,7 +694,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const realDeps = async (tools: unknown[]) => {
       const { generateWithTools } = await import('../lib/llm/index.js');
       return deps({
-        loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
+        loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
         resolveConfig: vi.fn(async () => ({ ownerType: 'HADRON_SERVER', config: { provider: 'anthropic', model: 'test' } }) as never),
         llmTools: async (r, resolved, req, _names, opts) => generateWithTools(resolved, req, tools as never, {
           onToolCall: opts.onToolCall,
@@ -762,7 +762,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
 
     it('a tool terminal after a completed step counts that step too and still maps to AUTHOR_FAIL', async () => {
       const { amalitFail } = await import('../../../composition/lib/runner/tools/index.js');
-      await script(call('t', '1', 10, 2), call('hadron_fail', '2', 20, 3), text(1, 1));
+      await script(call('t', '1', 10, 2), call('amalit_fail', '2', 20, 3), text(1, 1));
       const run = await mint();
       await executeAppRun(db, run.id, await realDeps([readOnly(), amalitFail]));
       const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
@@ -882,7 +882,7 @@ describe('executeAppRun — edge-walking loop (plan-multi-node)', () => {
     const { NoToolSupportError } = await import('../lib/llm/index.js');
     const run = await mint();
     const d = deps({
-      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['hadron_log'] })),
+      loadNodeSpec: vi.fn(async () => ({ extractionSpec: null, hasOutput: false, tools: ['amalit_log'] })),
       llmTools: vi.fn(async () => {
         throw new NoToolSupportError('glm');
       }),

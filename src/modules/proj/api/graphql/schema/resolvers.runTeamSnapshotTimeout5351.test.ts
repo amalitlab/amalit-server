@@ -1,5 +1,5 @@
 /**
- * #5351 — the run team-snapshot read (`hadron_team_snapshot`, src/lib/runner/tools/teamSnapshotTools.ts) bounds its
+ * #5351 — the run team-snapshot read (`amalit_team_snapshot`, src/lib/runner/tools/teamSnapshotTools.ts) bounds its
  * statements in the database with the roster read's budget (#4476 / #4482): transaction-local `statement_timeout`
  * at TEAM_READ_TX_TIMEOUT_MS and, on PG17+, the `transaction_timeout` backstop a margin past it.
  *
@@ -73,9 +73,9 @@ async function mintRun(): Promise<AppRun> {
     triggerKind: 'SCHEDULE', triggerId, entryNodeUrn: 'hrn:node:snap5351.example:flows:report', status: 'RUNNING' } });
 }
 function snapshotTool() {
-  const found = resolveRunTools(['hadron_team_snapshot']);
+  const found = resolveRunTools(['amalit_team_snapshot']);
   expect(found.unknown).toEqual([]);
-  return found.tools.find(t => t.name === 'hadron_team_snapshot')!;
+  return found.tools.find(t => t.name === 'amalit_team_snapshot')!;
 }
 async function callSnapshot() {
   const run = await mintRun();

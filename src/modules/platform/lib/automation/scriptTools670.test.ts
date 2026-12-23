@@ -5,7 +5,7 @@ import { summarizeAutomation } from './approvalSummary.js';
 
 describe('script node tools in the automation pin and summary (#670)', () => {
   it('flowToolNames includes the script call tool beside data.tools', () => {
-    expect(flowToolNames({ tools: ['hadron_log'] })).toEqual(['hadron_log']);
+    expect(flowToolNames({ tools: ['amalit_log'] })).toEqual(['amalit_log']);
     expect(flowToolNames({ script: { call: { tool: 'mcp__crm__lookup', args: {} } } })).toEqual(['mcp__crm__lookup']);
     expect(flowToolNames(null)).toEqual([]);
     expect(flowToolNames({ script: { call: {} } })).toEqual([]);
@@ -14,10 +14,10 @@ describe('script node tools in the automation pin and summary (#670)', () => {
   it('the approval summary lists a script node tool', () => {
     const pin = {
       entryId: 'n1', flows: ['n1'], userId: null, absentPartials: [],
-      nodes: { n1: { urn: 'hrn:node:o:m:flow:s', state: { name: 'Alert', data: { script: { call: { tool: 'hadron_send_email', args: {} } } } } } },
+      nodes: { n1: { urn: 'hrn:node:o:m:flow:s', state: { name: 'Alert', data: { script: { call: { tool: 'amalit_send_email', args: {} } } } } } },
     } as never;
     const summary = summarizeAutomation(pin, { kind: 'MANUAL' } as never);
-    expect(summary.flows[0]!.tools).toEqual(['hadron_send_email']);
-    expect(summary.tools).toEqual(['hadron_send_email']);
+    expect(summary.flows[0]!.tools).toEqual(['amalit_send_email']);
+    expect(summary.tools).toEqual(['amalit_send_email']);
   });
 });

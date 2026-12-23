@@ -1276,7 +1276,7 @@ export interface MemoryAccessRules {
      */
     definition: (ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }) => Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
-    anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
+    anchors: (ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }) => Promise<AuthorityAnchor[]>;
   };
 }
 

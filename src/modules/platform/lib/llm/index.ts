@@ -574,7 +574,7 @@ export async function generateWithTools(
     if (err instanceof LlmInvocationError) throw withMeasuredUsage(err);
     // Transient (⇒ bus-redelivery retry) ONLY while no SIDE-EFFECTING tool
     // has executed (D-TL-6, refined per PR-540 Gemini): cost-0 tools are
-    // retry-safe — reads are pure, and hadron_log writes only to the
+    // retry-safe — reads are pure, and amalit_log writes only to the
     // in-memory hop element, which a transient reset never persisted.
     const costOf = new Map(toolDefs.map((t) => [t.name, t.cost]));
     const sideEffectRan = toolCalls.some((c) => c.ok && (costOf.get(c.name) ?? 1) > 0);

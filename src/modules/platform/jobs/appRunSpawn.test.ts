@@ -4,7 +4,7 @@
  * through the real launch gate, the exactly-once callback claim under
  * repeated completion signals, item-callbacks once per child, the
  * cancelled-last-child case, partial-denial-as-data, the depth cap, and
- * the hadron_child_runs scope rules.
+ * the amalit_child_runs scope rules.
  */
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
@@ -101,7 +101,7 @@ beforeEach(async () => {
   await serveAgentBootPrompt(db, agentId, 'Test boot prompt.');
 });
 
-describe('hadron_spawn — dispatch (D-SP-1/-3/-5)', () => {
+describe('amalit_spawn — dispatch (D-SP-1/-3/-5)', () => {
   it('mints one child per item through the real launch gate, parent view + item as payload', async () => {
     const parent = await mintParent({ topic: 'digest', __aiConfigName: 'plumbing' });
     const out = await spawn3(parent, { callback: CALLBACK });
@@ -268,7 +268,7 @@ describe('appRuns(parentRunRef:) — the run-tree filter (#548)', () => {
   });
 });
 
-describe('hadron_child_runs (D-SP-6)', () => {
+describe('amalit_child_runs (D-SP-6)', () => {
   it('lists children with outcomes, excludes coordination runs, defaults to own parent', async () => {
     const parent = await mintParent();
     await spawn3(parent, { callback: CALLBACK });

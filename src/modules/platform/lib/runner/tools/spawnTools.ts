@@ -1,12 +1,12 @@
 /**
  * Fan-out tools (plan-spawn, D-2026-05-09-018/-019):
  *
- *  - hadron_spawn — dispatch one independent child run per item, each
+ *  - amalit_spawn — dispatch one independent child run per item, each
  *    walking `process_item`'s flow under the parent's principal. Optional
  *    `callback` (fires ONCE when all children are terminal) and
  *    `item_callback` (fires per child). The parent flow continues — no
  *    waiting state; the callback pattern replaces parent-side waiting.
- *  - hadron_child_runs — the reserved "h-children" aggregation surface:
+ *  - amalit_child_runs — the reserved "h-children" aggregation surface:
  *    lets a callback run read its siblings' outcomes.
  *
  * Per-item mints go through the FULL launch gate (quota, policy, encrypted,
@@ -28,7 +28,7 @@ const MAX_SPAWN_DEPTH = (() => {
 })();
 
 export const amalitSpawn: RunToolDef = {
-  name: 'hadron_spawn',
+  name: 'amalit_spawn',
   description:
     'Fan out: start one independent child run per item, each executing the process_item ' +
     'flow node with that item in its payload. Returns immediately with counts — children ' +
@@ -71,14 +71,14 @@ export const amalitSpawn: RunToolDef = {
     const items = Array.isArray(args.items) ? (args.items as unknown[]) : null;
     const processItem = typeof args.process_item === 'string' ? args.process_item : '';
     if (!items || items.length === 0 || !processItem) {
-      throw new Error('hadron_spawn: "items" (non-empty array) and "process_item" (node URN) are required.');
+      throw new Error('amalit_spawn: "items" (non-empty array) and "process_item" (node URN) are required.');
     }
     if (items.length > MAX_SPAWN_ITEMS) {
-      throw new Error(`hadron_spawn: ${items.length} items exceeds the per-call cap of ${MAX_SPAWN_ITEMS}.`);
+      throw new Error(`amalit_spawn: ${items.length} items exceeds the per-call cap of ${MAX_SPAWN_ITEMS}.`);
     }
     const itemKey = typeof args.item_key === 'string' && args.item_key.length > 0 ? args.item_key : 'item';
     if (itemKey.startsWith('__')) {
-      throw new Error('hadron_spawn: "item_key" must not use the reserved "__" prefix.');
+      throw new Error('amalit_spawn: "item_key" must not use the reserved "__" prefix.');
     }
     // '' ≡ absent (PR-547 review, Gemini): an empty string must not persist
     // as a callback URN and fail at mint time.
@@ -105,7 +105,7 @@ export const amalitSpawn: RunToolDef = {
       cursor = p?.parentRunId ?? null;
     }
     if (depth >= MAX_SPAWN_DEPTH) {
-      throw new Error(`hadron_spawn: spawn depth ${depth + 1} exceeds RUN_MAX_SPAWN_DEPTH (${MAX_SPAWN_DEPTH}).`);
+      throw new Error(`amalit_spawn: spawn depth ${depth + 1} exceeds RUN_MAX_SPAWN_DEPTH (${MAX_SPAWN_DEPTH}).`);
     }
 
     // One fan-out per run (v1) — a second call would clobber the claim state.
@@ -114,7 +114,7 @@ export const amalitSpawn: RunToolDef = {
       select: { spawn: true, eventData: true, data: true },
     });
     if (fresh.spawn) {
-      throw new Error('hadron_spawn: this run already fanned out — one spawn per run in v1.');
+      throw new Error('amalit_spawn: this run already fanned out — one spawn per run in v1.');
     }
 
     // Persist config BEFORE minting, with the dispatch guard up (D-SP-4):
@@ -182,7 +182,7 @@ export const amalitSpawn: RunToolDef = {
       // path on the parent's terminal (PR-547 review, Gemini).
       await ctx.db.$executeRaw`UPDATE app_runs SET spawn = NULL WHERE id = ${ctx.run.id}`;
       // A fan-out that fanned out NOTHING is a malfunction (→ TOOL_FAILED).
-      throw new Error(`hadron_spawn: no children could be spawned (${deniedReasons.join('; ')}).`);
+      throw new Error(`amalit_spawn: no children could be spawned (${deniedReasons.join('; ')}).`);
     }
     ctx.log(`spawned ${spawned}/${items.length} child runs for ${processItem}${denied ? ` (${denied} denied)` : ''}`);
     return { spawned, denied, ...(deniedReasons.length > 0 ? { deniedReasons } : {}) };
@@ -190,7 +190,7 @@ export const amalitSpawn: RunToolDef = {
 };
 
 export const amalitChildRuns: RunToolDef = {
-  name: 'hadron_child_runs',
+  name: 'amalit_child_runs',
   description:
     'List the child runs of a fan-out with their outcomes — status, extracted data, ' +
     'position, failure. Defaults to the fan-out THIS run belongs to (the common case ' +
@@ -211,7 +211,7 @@ export const amalitChildRuns: RunToolDef = {
         ? args.parentRunId
         : ctx.run.parentRunId;
     if (!parentRunId) {
-      throw new Error('hadron_child_runs: no parentRunId given and this run has no parent.');
+      throw new Error('amalit_child_runs: no parentRunId given and this run has no parent.');
     }
     // Same-app scope: a run cannot read another App's fan-outs.
     const parent = await ctx.db.appRun.findUnique({
@@ -219,7 +219,7 @@ export const amalitChildRuns: RunToolDef = {
       select: { appId: true },
     });
     if (!parent || parent.appId !== ctx.run.appId) {
-      throw new Error(`hadron_child_runs: fan-out "${parentRunId}" not found for this App.`);
+      throw new Error(`amalit_child_runs: fan-out "${parentRunId}" not found for this App.`);
     }
     const children = await ctx.db.appRun.findMany({
       where: { parentRunId },

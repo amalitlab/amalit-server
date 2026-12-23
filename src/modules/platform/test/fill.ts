@@ -6,8 +6,10 @@
  *
  * **Order:** every `platform` filler runs first, as one block, before the fillers of the modules above it (`fillAboveCore.ts`
  * calls `fillPlatformForTests()` ahead of them). Before #6897 these fillers sat among the other modules' in that file, so
- * `platform`'s slots were filled in that interleaved order; no slot has two providers, so the result is the same set of
- * `provide` calls, but a `beforeAll` here (`nodeFamilies`) registers earlier than it did.
+ * `platform`'s slots were filled in that interleaved order. The set of `provide` calls is the same, and a slot with one provider
+ * has the same provider. A `several: true` slot (`urnKinds`, `ownerKinds`, `nodesUsed`, ...) lists its providers in the order they
+ * are filled in; `platform`'s was already first in that list, and filling its block first keeps it there. A `beforeAll` here
+ * (`nodeFamilies`) registers earlier than it did.
  *
  * The rule of the setup holds: **a filler loads its module when first called, never when this file is imported**, because
  * a module a setup file imports is evaluated before a test's `vi.mock` calls take effect. This file imports only

@@ -37,19 +37,24 @@ export class ExportFailureWarning {
    * result callback threw passes through and is not counted: it was counted, or not, by the result it was given.
    */
   exportThrough<R extends ExportResult>(exportFn: (callback: (result: R) => void) => void, resultCallback: (result: R) => void): void {
-    let callbackThrew: { error: unknown } | null = null;
+    // Two plain variables: TypeScript does not narrow what a closure assigns. They are read in the catch below, so they
+    // tell a callback's throw from the exporter's only when the callback ran, and threw, before `exportFn` threw: a
+    // synchronous throw.
+    let callbackThrew = false;
+    let callbackError: unknown;
     try {
       exportFn((result) => {
         this.noteResult(result);
         try {
           resultCallback(result);
         } catch (error) {
-          callbackThrew = { error };
+          callbackThrew = true;
+          callbackError = error;
           throw error;
         }
       });
     } catch (err) {
-      if (callbackThrew === null || (callbackThrew as { error: unknown }).error !== err) this.note(err);
+      if (!callbackThrew || callbackError !== err) this.note(err);
       throw err;
     }
   }

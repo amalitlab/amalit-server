@@ -143,7 +143,7 @@ function readPlan(
     who === null ||
     ![who.database, who.oid, who.cluster].every((x) => typeof x === 'string')
   ) {
-    throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
+    throw new KeepRefusal(`${path}: the plan has no database identity: make the plan again`);
   }
   // #7929: the names of the organizations that went, which the check scans the kept rows for.
   const names = p.removed as { ids?: unknown; urns?: unknown; handles?: unknown } | undefined;
@@ -159,7 +159,7 @@ function readPlan(
   // list: one without `moved` predates #7862, and so has no `movedHash` either.
   const moved = p.moved;
   if (!Array.isArray(moved) || !moved.every((m) => typeof m?.old === 'string' && typeof m?.new === 'string'))
-    throw new KeepRefusal(`${path}: moved is not a list of renames: run plan again`);
+    throw new KeepRefusal(`${path}: moved is not a list of renames: make the plan again`);
   // #8135 item 2: as for `removed`, a plan file that lost or changed a rename is refused, not run: the check would no
   // longer look for that old URN. A plan from before the hash is refused too. A guard against mistakes, not tampering.
   if (p.movedHash === undefined) throw new KeepRefusal(`${path}: the plan has no movedHash: make the plan again`);

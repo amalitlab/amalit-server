@@ -381,7 +381,8 @@ export async function searchReplaceInSpecNodes(
   // #1777: a deadlock victim answers the retryable MEMORY_WRITE_CONFLICT.
   const applied = await mapDeadlockToWriteConflict(memoryId, () => ctx.db.$transaction(async (tx) => {
     // Channel creation takes this memory key. #1777 D1777-fence: the Memory row comes before the selected Nodes,
-    // the order every node writer takes (structure lock, then Memory row, then Node rows by id). Mode stays
+    // the order the node writers pinned in memoryBeforeNodeOrder1777.test.ts take (structure lock, then Memory row, then Node rows by id;
+    // this writer's own pin is in resolvers.searchReplaceSpec.test.ts). Mode stays
     // FOR NO KEY UPDATE from the first lock, so nothing is upgraded.
     await lockMemoryStructure(tx, memoryId);
     await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
