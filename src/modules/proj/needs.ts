@@ -130,7 +130,7 @@
  * | Slot | Member | Lock it takes in the transaction it is handed |
  * |---|---|---|
  * | `assigneeStops` | `refuseStoppedAssignee` | none (reads the live signals under the caller's stop fence) |
- * | `wakeBudget` | `lockWakeBudget` | advisory `wakebudget:<appId>`, exclusive, after the worker-pool locks and before the worker row |
+ * | `wakeBudget` | `lockWakeBudget` | advisory `wakebudget:<appId>`, exclusive, after the reports-to lock, after the worker locks and the member row when the write takes them (pinned in `platform/test/taskWriteTx7497.test.ts`), and before the worker row; a ticker's self-end takes no worker locks, so there it follows the reports-to lock directly (`team/test/integration/taskWriteSlots6890.test.ts`) |
  * | `assignmentLaunch` | `launchForAssignment` | none in the caller's; its own transaction after the commit |
  * | `sessionEnds` | `requestSessionEnd` | the request row it writes; it reads under the per-worker lock the caller holds |
  * | | `withdrawSessionEndRequests` | the request rows, by one conditional update |

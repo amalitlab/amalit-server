@@ -22,6 +22,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { LEAVE_APP_REFUSAL } from './resolvers.mutation.app.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
@@ -256,7 +257,7 @@ describe('#3347 preflight-to-locked Session-principal substitution (the doors ca
   const REMOVAL = 'Forbidden: only org admins, App owners, or the user themselves can remove members';
   const refusal: Record<SubstitutionDoor, string> = {
     retire: WORKERS, delete: WORKERS, deletePreview: WORKERS,
-    add: 'Forbidden: only org admins or App owners can manage members', remove: REMOVAL, leave: REMOVAL,
+    add: 'Forbidden: only org admins or App owners can manage members', remove: REMOVAL, leave: LEAVE_APP_REFUSAL, // #6602: leaveApp's locked re-check answers with leaveApp's own fixed sentence, not the removal text
   };
   // #4740 N2: what each control's act did, as a before/after diff of the App's rows (not only RESOLVED). `deletePreview` writes
   // nothing and returns its attestation payload; the others change exactly the rows named here.

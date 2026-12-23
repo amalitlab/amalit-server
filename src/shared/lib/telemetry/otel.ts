@@ -116,7 +116,7 @@ export class FailureReportingExporter implements SpanExporter {
 
   /** `now` is monotonic by default (#7857). */
   constructor(private readonly inner: SpanExporter, now?: () => number) {
-    this.warning = new ExportFailureWarning('a span export failed; those spans are lost', 'traces', now);
+    this.warning = new ExportFailureWarning('span exports failed since the last report; those spans are lost', 'traces', now);
   }
 
   export(spans: Parameters<SpanExporter['export']>[0], resultCallback: Parameters<SpanExporter['export']>[1]): void {

@@ -158,6 +158,17 @@ describe('#7753 a name that holds an underscore or a dot still gets a valid slug
   });
 });
 
+describe('#7794 two generated names that map to one slug in one batch', () => {
+  it('`Run_once` and `Run.once` differ as names but both slug to `run-once-ana`: the second created takes the `-2` suffix', async () => {
+    const { worker } = await preS8Worker('Ana', [['Run_once'], ['Run.once']]);
+    const r = await apply(worker.id);
+    expect(r.created).toHaveLength(2);
+    const tickers = await liveTickers();
+    expect(tickers.map((t) => t.name).sort()).toEqual(['Run.once · Ana', 'Run_once · Ana']);
+    expect(tickers.map((t) => t.slug).sort()).toEqual(['run-once-ana', 'run-once-ana-2']);
+  });
+});
+
 describe('#2096 name clash, floor and cap are all-or-nothing', () => {
   it('pin 4: a hand-built live ticker with a would-be generated name refuses the whole call, zero rows', async () => {
     const { worker } = await preS8Worker();

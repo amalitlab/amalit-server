@@ -104,7 +104,7 @@ export class FailureReportingMetricExporter implements PushMetricExporter {
 
   /** `now` is monotonic by default (#7857). */
   constructor(private readonly inner: PushMetricExporter, now?: () => number) {
-    this.warning = new ExportFailureWarning('a metric export failed; those metrics are lost', 'metrics', now);
+    this.warning = new ExportFailureWarning('metric exports failed since the last report; those metrics are lost', 'metrics', now);
     if (inner.selectAggregation) this.selectAggregation = inner.selectAggregation.bind(inner);
   }
 
