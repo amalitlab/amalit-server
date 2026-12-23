@@ -122,7 +122,7 @@ describe('#5976 item 4: the execution boundary', () => {
       expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
       ctx.skip();
     }
-    const result = await suite({ isolate: fence.isolate });
+    const result = await suite({ isolate: fence.isolate, databaseUrl: fence.databaseUrl });
     expect(result.status, JSON.stringify(result)).toBe('PASS');
     expect(ran()).toBe(true);
     expect(leaked(leak())).toEqual([]);
@@ -148,7 +148,7 @@ describe('#5976 item 4: the execution boundary', () => {
     const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
     const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' } });
     expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
-    expect(readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8')).toContain('databaseUrl: fence.databaseUrl');
+    // That test hands it on to every command is pinned by behaviour in merge-train8083.test.ts (item 5).
   });
 
   it('a report the batch replaced with a link to an operator file is not read through the link', () => {

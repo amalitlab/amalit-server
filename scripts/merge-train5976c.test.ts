@@ -12,13 +12,15 @@ import { DIAGNOSTIC_LIMIT, safeDiagnostic } from './merge-train-diagnostic.mjs';
 // @ts-expect-error — plain .mjs module without declarations
 import { safeDiagnostic as pushSafeDiagnostic } from './merge-train-push.mjs';
 // @ts-expect-error — plain .mjs module without declarations
-import { execSuiteCommand, readBuildState, runBuiltSuite, verifyBuiltHead } from './merge-train-test.mjs';
+import { execSuiteCommand, readBuildState, runBuiltSuite, testDatabaseUrl, verifyBuiltHead } from './merge-train-test.mjs';
 // @ts-expect-error — plain .mjs module without declarations
 import { HELP } from './merge-train.mjs';
 
 const GUIDE = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
 /** #5976 item 4: these pins test the runner and the guide, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
 
 describe('#5976 C safeDiagnostic: one definition for push and test', () => {
   it('is the same function in both places, so neither can drift', () => {
@@ -307,7 +309,7 @@ describe('#5976 C a failed preparation step says why, without a secret', () => {
   };
   const prepare = (failing: number, answer: Record<string, unknown>) => {
     const run = runnerFailingAt(failing, answer);
-    return runBuiltSuite(batch, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
+    return runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
   };
 
   // Kills: a reason that drops the diagnostic (the old `${command} ${args[0]} failed`); one that keeps the stderr's start; one that is unbounded.
@@ -467,27 +469,20 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   const quiet = JSON.stringify({ version: 1, unhandledErrors: 0 });
   const calls = (run: ReturnType<typeof vi.fn>) => run.mock.calls as unknown as [string, string[], { env: Record<string, string> }][];
   const okRun = () => vi.fn(async (_c: string, _a: string[], o: { report?: string }) => ({ code: 0, report: o.report ? passingReport : undefined, unhandledReport: o.report ? quiet : undefined }));
-  const withTestDatabase = async (value: string | undefined, body: () => Promise<void>) => {
-    const saved = process.env.TEST_DATABASE_URL;
-    if (value === undefined) delete process.env.TEST_DATABASE_URL; else process.env.TEST_DATABASE_URL = value;
-    try { await body(); } finally { if (saved === undefined) delete process.env.TEST_DATABASE_URL; else process.env.TEST_DATABASE_URL = saved; }
-  };
   const row = (name: string) => GUIDE.split('\n').find((l) => l.startsWith(`| ${name} |`)) ?? '';
 
-  // Kills: a changed default (user, port, database) with the guide left as it was, and the reverse.
+  // Kills: a changed default (user, port, database) with the guide left as it was, and the reverse. Since #8083 item 5 the
+  // default and the override live in testDatabaseUrl (the boundary's check), and every command gets the URL it returned.
   it('the guide states the default test database the code uses, and TEST_DATABASE_URL overrides it', async () => {
     const stated = /`(postgresql:\/\/[^`]+)`/.exec(row('Test database'))?.[1];
     expect(stated).toBeTruthy();
-    await withTestDatabase(undefined, async () => {
-      const run = okRun();
-      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
-      for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe(stated);
-    });
-    await withTestDatabase('postgresql://synthetic@example.test:5999/other', async () => {
-      const run = okRun();
-      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
-      for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe('postgresql://synthetic@example.test:5999/other');
-    });
+    expect(testDatabaseUrl({})).toEqual({ ok: true, url: stated });
+    const override = 'postgresql://synthetic@localhost:5999/other';
+    expect(testDatabaseUrl({ TEST_DATABASE_URL: override })).toEqual({ ok: true, url: override });
+    const run = okRun();
+    await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: override, run, ...reportOpts });
+    expect(calls(run).length).toBeGreaterThan(0);
+    for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe(override);
     expect(row('Test database')).toContain('TEST_DATABASE_URL');
   });
   // Kills: the typecheck moved under `--test-slot`, or run outside tsc-slot.
@@ -496,14 +491,14 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`tsc-slot`')).toContain(stated);
     for (const useTestSlot of [false, true]) {
       const run = okRun();
-      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
+      await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
       const names = calls(run).map(([command]) => command);
       expect(names).toEqual(['pnpm', 'pnpm', 'tsc-slot', useTestSlot ? 'test-slot' : 'pnpm']);
       expect(calls(run)[2][1].join(' ')).toBe('run -- pnpm tsc --noEmit');
       expect(calls(run)[2][2].env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
     }
     const rerun = okRun();
-    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run: rerun, ...reportOpts });
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, databaseUrl: CHECKED_DB, run: rerun, ...reportOpts });
     expect(calls(rerun).map(([command]) => command)).toEqual(['pnpm']);
   });
   // Kills: the 4-fork cap under --test-slot or the 12-fork cap removed; a changed message.
@@ -512,7 +507,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`--test-slot`')).toContain(message);
     for (const [workers, useTestSlot, ok] of [[12, false, true], [13, false, false], [0, false, false], [4, true, true], [5, true, false]] as const) {
       const run = okRun();
-      const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers, useTestSlot });
+      const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, workers, useTestSlot });
       expect(result.status === 'ERROR' && result.reason === message, `${workers} ${useTestSlot}`).toBe(!ok);
       expect(run.mock.calls.length > 0, `${workers} ${useTestSlot}`).toBe(ok);
     }
@@ -520,7 +515,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: AMALIT_TEST_MAX_WORKERS, AMALIT_TEST_PARALLEL or AMALIT_TEST_SLOW not set.
   it('sets the fork count, parallel mode and the slow tests for every step', async () => {
     const run = okRun();
-    await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers: 7 });
+    await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, workers: 7 });
     for (const [, , options] of calls(run)) {
       expect(options.env.AMALIT_TEST_MAX_WORKERS).toBe('7');
       expect(options.env.AMALIT_TEST_PARALLEL).toBe('1');
@@ -532,7 +527,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: the timeout message changed without the guide.
   it('test-slot exit 75 with no report is "test-slot timed out; no suite ran", as the guide says', async () => {
     const run = vi.fn(async (command: string) => (command === 'test-slot' ? { code: 75 } : { code: 0 }));
-    const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot: true, workers: 4 });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, ...reportOpts, useTestSlot: true, workers: 4 });
     expect(result).toEqual({ status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' });
     expect(row('`--test-slot`')).toContain('test-slot timed out; no suite ran');
   });
@@ -552,7 +547,7 @@ describe('#5976 C the recovery text in scripts/merge-train.md names what the cod
     expect(source).toContain("join(reportDir, 'vitest.json')");
     expect(source).toContain("mkdtempSync(join(tmpdir, 'mtr-'))");
     const run = vi.fn(async () => ({ code: 0 }));
-    await runBuiltSuite({ worktree: '/disk/train' }, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
+    await runBuiltSuite({ worktree: '/disk/train' }, null, { isolate: passThrough, databaseUrl: CHECKED_DB, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
     const options = run.mock.calls.at(-1)?.[2] as { report?: string; unhandledReportPath?: string };
     expect(options.unhandledReportPath).toBe(`${options.report}.unhandled`);
     expect(GUIDE).toMatch(/holds `vitest\.json`, `vitest\.json\.unhandled`, the run's own `pnpm-store\/` and whatever the batch\s+left in its `\/tmp`, so `rmdir` refuses it/);

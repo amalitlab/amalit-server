@@ -22,7 +22,9 @@ import * as train from './merge-train.mjs';
 import { establishBoundary } from './merge-train-test.mjs';
 /** #5976 item 4: these pins test the runner, not the execution boundary, so each command runs as given. */
 const passThrough = (command: string, args: string[]) => [command, args];
-const openBoundary = () => ({ ok: true, isolate: passThrough });
+/** The test database URL a boundary checked (#8083 item 5: runBuiltSuite never falls back to the environment). */
+const CHECKED_DB = 'postgresql://t@localhost:5432/hadron_test';
+const openBoundary = () => ({ ok: true, isolate: passThrough, databaseUrl: CHECKED_DB });
 
 const REPO = 'amalitlab/hadron-server';
 

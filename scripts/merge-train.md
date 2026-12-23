@@ -255,13 +255,17 @@ subsets share the store; those subsets are the same batch's PRs.
 
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason
 (`no execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds
-is the operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there; the probe
+is the operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there (both are
+compared as real paths, after symbolic links, since bubblewrap binds what a link leads to); the probe
 does not run (user namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's
 HOME (other than the directories a bind passes through), an environment variable outside the allow-list, a HOME other
 than the sandbox's, or a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
 remote or `url.*` URL with userinfo, a `core.sshCommand` or `core.askPass`) in the configuration the worktree reads; the
 probe cannot read that configuration at all; or `TEST_DATABASE_URL` (which becomes the batch's `DATABASE_URL`) carries
-a password or names a host other than this one. The reason names counts and variable names, never a value. A host
+a password or a key (`password`, `sslpassword`, `passfile`, `sslkey`) or names a host other than this one, or a
+parameter through which libpq could (`host`, `hostaddr`, `service`, `servicefile`). The batch's `DATABASE_URL` is only
+ever the URL that check returned: a boundary that names none runs nothing. The reason names counts and variable names,
+never a value. A host
 without a working bubblewrap therefore stops testing until it has one.
 
 **Residual access.** What the batch can still reach, by design or because the boundary does not cover it:
@@ -276,9 +280,14 @@ without a working bubblewrap therefore stops testing until it has one.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.
-- **The batch writes its own Vitest report.** `test` reads it as a regular file only (no link, no FIFO, at most 512 MB),
-  but its content is the batch's word: a PASS attests the head, the clean tree and a report from code that could not
+- **The batch writes its own Vitest report.** `test` reads it as a regular file only (no link, no FIFO, at most 512 MB
+  counted in the bytes read, not the size the file reports), but its content is the batch's word: a PASS attests the head, the clean tree and a report from code that could not
   reach the operator, not that the batch's tests are honest. That is what the reviews are for.
+- **A preparation failure's reason is partly the batch's text.** When install, generate or the typecheck fails, the
+  result's `reason` ends with the last 1000 characters of the command's output, scrubbed of credentials and escapes
+  (`merge-train-diagnostic.mjs`) but otherwise as the batch printed it, and that reason goes on into the receipts. A
+  batch can therefore place text there (markdown, an @mention) that appears under the train's identity: read it as
+  the batch's words, not the train's.
 - **The repository's git directory**, read-only: every object in it, including objects fetched from any other remote
   of that repository, and its configuration (the probe refuses only the credential settings above).
 - **The other batches' worktrees under `TMPDIR` are not mounted**, but the worktree under test is writable; `test`
