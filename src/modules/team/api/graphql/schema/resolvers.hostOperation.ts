@@ -651,7 +651,7 @@ export const hostOperationMutations = {
         notes.push({ workerId: id, report: { status: r.status, repair: r.repair, repairReason: r.repairReason } });
         stored.push({ id, urn: composeWorkerUrn(app.urn, w.slug) });
       }
-      await storeWorkerTerminals(tx, writes);
+      await storeWorkerTerminals(tx, writes, now);
       // #5704: each alarm's own episode, under the workers' row locks.
       await noteRelaunchReports(tx, { appId: app.id, reports: notes, now });
       await recordHostKeyUse(tx, host, 'terminal', { count: stored.length });
