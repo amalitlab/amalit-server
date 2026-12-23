@@ -178,6 +178,7 @@ import { refuseBillingMemberRole } from '../../../../auth/lib/auth/billingRole.j
 import { forbiddenError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { isUserHolding, userHoldingCreatorMayRead } from '../../../lib/auth/userHolding.js';
 import { withFsProjectionRollback } from '../../../lib/fsProjectionRollback.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /**
  * #5184 — a personal or private memory with an App keeps its slug
@@ -1666,7 +1667,7 @@ export const memoryMutations = {
           where: {
             memoryId: source.id,
             deletedAt: null,
-            NOT: { OR: [{ loc: parent.loc }, { loc: { startsWith: `${parent.loc}:` } }] },
+            NOT: { OR: [{ loc: parent.loc }, { loc: { startsWith: escapePrismaLikePattern(`${parent.loc}:`) } }] },
           },
           select: { id: true },
         });

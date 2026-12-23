@@ -12,6 +12,7 @@
  */
 
 import type { Prisma } from '../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /**
  * The `seq` a NEW node at `loc` should take to append to its sibling list, or
@@ -43,7 +44,7 @@ export async function nextSiblingSeq(
       memoryId,
       deletedAt: null,
       seq: { not: null },
-      ...(parentPrefix ? { loc: { startsWith: parentPrefix } } : {}),
+      ...(parentPrefix ? { loc: { startsWith: escapePrismaLikePattern(parentPrefix) } } : {}),
       // Exclude the node itself; for root-level locs (no parentPrefix) also let
       // the DB drop nested nodes so we don't scan the whole memory's ordered
       // rows (PR #309 review). Array NOT = AND of negations.

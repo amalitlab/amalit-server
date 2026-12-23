@@ -17,6 +17,7 @@
  * refuse every move; a set but invalid value warns once per process, without the value. Read per call.
  */
 import { Prisma } from '../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 export const MOVE_NODE_MAX_NODES_DEFAULT = 5_000;
 export const MOVE_NODE_MAX_NODES_CEILING = 30_000;
@@ -89,7 +90,7 @@ export async function assertMoveWithinSizeLimit(
 ): Promise<void> {
   const limit = moveNodeMaxNodes();
   const descendants = await tx.node.count({
-    where: { memoryId: source.memoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: source.memoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
   });
   const count = descendants + 1;
   if (count > limit) throw new SubtreeMoveTooLargeError(limit, count);

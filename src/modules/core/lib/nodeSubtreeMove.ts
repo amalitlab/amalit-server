@@ -88,6 +88,7 @@ import {
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { OWN_READ_REFUSAL, readsInOwnRight } from './auth/ownRead.js';
 import { requireNodeHeadroom, sameMemoryOwner } from '../../auth/lib/ownerLimits/nodes.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /** A node OUTSIDE the moving set already occupies a destination slot. */
 export class SubtreeMoveCollisionError extends Error {
@@ -213,7 +214,7 @@ export async function findHeldEdgeLocs(tx: Prisma.TransactionClient, memoryId: s
   for (let i = 0; i < bases.length; i += BASE_LOOKUP_CHUNK) {
     const chunk = bases.slice(i, i + BASE_LOOKUP_CHUNK);
     const rows = await tx.edge.findMany({
-      where: { memoryId, OR: [{ loc: { in: chunk } }, ...chunk.map((b) => ({ loc: { startsWith: `${b}:` } }))] },
+      where: { memoryId, OR: [{ loc: { in: chunk } }, ...chunk.map((b) => ({ loc: { startsWith: escapePrismaLikePattern(`${b}:`) } }))] },
       select: { loc: true },
     });
     for (const row of rows) held.add(row.loc);
@@ -370,7 +371,7 @@ export async function moveNodeSubtree(
   // The subtree: the source node's descendants, on ':' path boundaries (so
   // `findings:auth` doesn't sweep in `findings:auth-v2`).
   const firstDescendants = await tx.node.findMany({
-    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
     select: { id: true },
   });
   // #1323 (@codex P1, PR #1339): every moved row is row-locked and its
@@ -426,7 +427,7 @@ export async function moveNodeSubtree(
     throw new SubtreeMoveSourceChangedError(source.id);
   }
   const descendants = await tx.node.findMany({
-    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: `${source.loc}:` } },
+    where: { memoryId: srcMemoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${source.loc}:`) } },
   });
   const lockedIds = [source.id, ...descendants.map((d) => d.id)].sort();
   if (lockedIds.length !== reconcileIds.length || lockedIds.some((id, i) => id !== reconcileIds[i])) {

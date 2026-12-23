@@ -496,7 +496,7 @@ export const nodeQueries = {
       // Project only what picking a winner needs; the chosen node is fetched in
       // full through node(ref:) below.
       const descendants = await ctx.db.node.findMany({
-        where: { memoryId: parent.memoryId, loc: { startsWith: prefix }, deletedAt: null },
+        where: { memoryId: parent.memoryId, loc: { startsWith: escapePrismaLikePattern(prefix) }, deletedAt: null },
         select: { id: true, loc: true, seq: true },
       });
       // DIRECT children only — no further ':' beyond the prefix. Prisma can't
@@ -1378,7 +1378,7 @@ export const nodeQueries = {
             }
           : {}),
         ...(f.tags?.length ? tagsFilter(f.tags) : {}),
-        ...(f.locPrefix ? { loc: { startsWith: f.locPrefix } } : {}),
+        ...(f.locPrefix ? { loc: { startsWith: escapePrismaLikePattern(f.locPrefix) } } : {}),
         ...(f.createdBy ? { createdBy: f.createdBy } : {}),
         ...((f.updatedAfter || f.updatedBefore)
           ? { updatedAt: {
@@ -2455,7 +2455,7 @@ export const nodeQueries = {
         const rows = await ctx.db.node.findMany({
           where: {
             memoryId: batchInheritance ? { in: batchInheritance.memoryIds } : memId,
-            loc: { startsWith: locPrefix! },
+            loc: { startsWith: escapePrismaLikePattern(locPrefix!) },
             deletedAt: null,
             ...(batchInheritance && batchInheritance.excludeNodeIds.length > 0 ? { id: { notIn: batchInheritance.excludeNodeIds } } : {}),
             ...(branchOnlyPrefixes ? { OR: branchNodeWhereArms(new Map([[memId, branchOnlyPrefixes]])) as Prisma.NodeWhereInput[] } : {}),
