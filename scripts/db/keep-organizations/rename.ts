@@ -24,6 +24,7 @@ import { sha256Hex } from '../../../src/modules/platform/lib/bootCompile/provena
 import { type Catalog, KeepRefusal, keepWhere, quoteIdent } from './engine.js';
 import {
   DERIVED_COLUMNS,
+  DROPPED_COLUMNS,
   ENCRYPTED_NODE_COLUMNS,
   ENCRYPTED_NODE_TABLES,
   IDENTITY_COLUMNS,
@@ -56,7 +57,10 @@ export interface RenamePlan {
   recompileOnTarget: string[];
   /** Encrypted memories, whose abstract, content and data are ciphertext and were not scanned. */
   notScanned: string[];
-  /** Vectors of rewritten nodes, deleted: the target's embedding job builds them again. */
+  /**
+   * Vectors of rewritten nodes and of nodes with a vector whose text names a moved URN (DROPPED_COLUMNS), all of each
+   * node's, deleted: the target's embedding job builds them again.
+   */
   embeddingsDropped: number;
 }
 
@@ -73,6 +77,8 @@ export const noRename = (): Omit<RenamePlan, 'moved' | 'renamedByMap'> => ({
 const MOVED_AGENTS = 'SELECT id FROM pg_temp.keep_moved_agents';
 const MOVED_MEMORIES = 'SELECT id FROM pg_temp.keep_moved_memories';
 const REWRITTEN = 'SELECT id FROM pg_temp.keep_rewritten_nodes';
+/** The nodes embedded again: the rewritten ones, and those with a vector whose text names a moved URN (DROPPED_COLUMNS). */
+const REEMBEDDED = 'SELECT id FROM pg_temp.keep_reembedded_nodes';
 /** The approval-hashed fields (approvalHash.ts): a rewrite of one of them supersedes an approval. */
 const APPROVED_FIELDS = ['name', 'abstract', 'content'];
 
@@ -197,6 +203,8 @@ export async function scannable(c: Client, cat: Catalog): Promise<Column[]> {
   const named = [
     ...IDENTITY_COLUMNS,
     ...SECRET_COLUMNS,
+    ...Object.keys(DROPPED_COLUMNS),
+    ...Object.entries(DROPPED_COLUMNS).map(([n, node]) => `${n.slice(0, n.indexOf('.'))}.${node}`),
     ...ENCRYPTED_NODE_TABLES.flatMap((t) => ENCRYPTED_NODE_COLUMNS.map((col) => `${t}.${col}`)),
   ];
   const missing = [...named.filter((n) => !all.has(n)), ...SIGNED_TABLES.filter((t) => !cat.tables.includes(t))];
@@ -301,6 +309,8 @@ export async function planRename(
 ): Promise<RenamePlan> {
   await c.query('CREATE TEMP TABLE IF NOT EXISTS keep_rewritten_nodes (id text PRIMARY KEY)');
   await c.query('TRUNCATE keep_rewritten_nodes');
+  await c.query('CREATE TEMP TABLE IF NOT EXISTS keep_reembedded_nodes (id text PRIMARY KEY)');
+  await c.query('TRUNCATE keep_reembedded_nodes');
   const moved = await movedUrns(c, serverOrganization, renames);
   const named = new Set(Object.keys(renames).map((k) => k.toLowerCase()));
   const renamedByMap = moved.filter((m) => named.has(m.old.toLowerCase())).map((m) => `${m.kind} ${m.old} -> ${m.new}`);
@@ -315,6 +325,8 @@ export async function planRename(
     const n = Number((await c.query(`SELECT count(*) AS n ${rowsWithMention(x, kept)}`, [source])).rows[0].n);
     if (!n) continue;
     const name = `${x.table}.${x.column}`;
+    // Never rewritten: the row goes with every vector of its node, counted in embeddingsDropped below.
+    if (x.klass === 'dropped') continue;
     // Rebuilt by its trigger from the rewritten source row (mentions.ts, DERIVED_COLUMNS); the check reads it after.
     if (x.klass === 'derived') {
       if (REWRITE_TRIGGERS[DERIVED_COLUMNS[name]] !== 'run')
@@ -373,6 +385,14 @@ export async function planRename(
     [source],
   );
   await c.query('ANALYZE keep_rewritten_nodes');
+  await c.query(`INSERT INTO keep_reembedded_nodes ${REWRITTEN}`);
+  for (const x of columns.filter((y) => y.klass === 'dropped'))
+    await c.query(
+      `INSERT INTO keep_reembedded_nodes SELECT DISTINCT t.${quoteIdent(DROPPED_COLUMNS[`${x.table}.${x.column}`])} FROM ${quoteIdent(x.table)} t
+        WHERE ${keepWhere(cat, x.table)} AND ${holdsMention(x)} ON CONFLICT DO NOTHING`,
+      [source],
+    );
+  await c.query('ANALYZE keep_reembedded_nodes');
   const textColumns = nodeColumns.filter((x) => APPROVED_FIELDS.includes(x.column));
   const textHit = nodeHit(textColumns);
   const node = `SELECT m.urn AS mem, t.loc FROM nodes t JOIN memories m ON m.id = t.memory_id WHERE t.id IN (${REWRITTEN}) AND (${textHit})`;
@@ -421,7 +441,7 @@ export async function planRename(
   const embeddingsDropped = Number(
     (
       await c.query(
-        `SELECT count(*) AS n FROM node_embeddings t WHERE ${keepWhere(cat, 'node_embeddings')} AND t.node_id IN (${REWRITTEN})`,
+        `SELECT count(*) AS n FROM node_embeddings t WHERE ${keepWhere(cat, 'node_embeddings')} AND t.node_id IN (${REEMBEDDED})`,
       )
     ).rows[0].n,
   );
@@ -493,7 +513,7 @@ const BATCH = 2000;
 export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promise<void> {
   if (!p.moved.length) return;
   const { source, rewrite } = matcher(p.moved);
-  const dropped = (await c.query(`DELETE FROM node_embeddings WHERE node_id IN (${REWRITTEN})`)).rowCount;
+  const dropped = (await c.query(`DELETE FROM node_embeddings WHERE node_id IN (${REEMBEDDED})`)).rowCount;
   if (dropped !== p.embeddingsDropped)
     throw new KeepRefusal(`node_embeddings: ${dropped} vector(s) dropped, the plan says ${p.embeddingsDropped}`);
   const done: Record<string, number> = {};
@@ -606,7 +626,7 @@ export async function applyRename(c: Client, cat: Catalog, p: RenamePlan): Promi
       embedding_failed_at = NULL,
       embedding_error = CASE WHEN ${indexed} AND (SELECT is_encrypted FROM memories WHERE id = nodes.memory_id) THEN $4 ELSE NULL END,
       embedding_attempts = 0, embedding_truncated_chunks = NULL
-    WHERE id = ANY ($1::text[])`,
+    WHERE id = ANY ($1::text[]) OR id IN (${REEMBEDDED})`,
     [all, RAW_CHAT_TURN_LOC_PATTERN, SYSTEM_MEMORY_CLASS, FRESH_PLAINTEXT_REQUIRED],
   );
 }

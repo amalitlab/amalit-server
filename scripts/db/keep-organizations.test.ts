@@ -1047,6 +1047,44 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
     ).toEqual([{ pending: true, token: true }]);
     expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
   });
+  it('never rewrites a vector passage that names a moved URN: drops every vector of its node and asks for new ones (Otto #202419)', async () => {
+    // v-k: Otto's case, a rewritten node's passage (it fired node_embedding_no_text_when_encrypted's refusal at plan).
+    // v-s and v-s2: a stale passage of a node the rename does not rewrite, and its sibling that names nothing.
+    await seed(`${TOP};
+      UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_index, chunk_text) VALUES
+        ('v-k', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, 0, 'cites gone.test:agent-sys'),
+        ('v-s', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 0, 'once cited gone.test:agent-sys'),
+        ('v-s2', 'n-s-child', 's-child', 'chunk', 'x', 'y', 768, 1, 'names nothing')`);
+    expect(mentionClass('node_embeddings', 'chunk_text', false)).toBe('dropped');
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings, p.rewrites['node_embeddings.chunk_text']]).toEqual([
+      3,
+      { before: 3, keep: 0 },
+      undefined,
+    ]);
+    expect(await column('SELECT count(*)::text AS v FROM node_embeddings')).toEqual(['0']);
+    // The stale node is embedded again, and nothing else about it changes: its text never named the URN.
+    expect(
+      await sql(
+        url,
+        `SELECT rev_seq, embedding_pending_at IS NOT NULL AS pending, embedding_work_token IS NOT NULL AS token FROM nodes WHERE id = 'n-s-child'`,
+      ),
+    ).toEqual([{ rev_seq: 1, pending: true, token: true }]);
+  });
+  it('keeps the vector of an encrypted memory: it holds no passage, so nothing names a moved URN (#8266 acceptance 7)', async () => {
+    await seed(`${TOP}; UPDATE memories SET is_encrypted = true WHERE id = 'k-client';
+      INSERT INTO node_embeddings (id, node_id, memory_id, kind, provider, model, dim, chunk_text) VALUES
+        ('v-enc', 'n-k-client', 'k-client', 'chunk', 'x', 'y', 768, NULL)`);
+    const p = await cutDown(SHARED);
+    expect([p.embeddingsDropped, p.tables.node_embeddings]).toEqual([0, { before: 1, keep: 1 }]);
+    expect(
+      await sql(
+        url,
+        `SELECT e.chunk_text, n.embedding_pending_at IS NOT NULL AS pending FROM node_embeddings e JOIN nodes n ON n.id = e.node_id`,
+      ),
+    ).toEqual([{ chunk_text: null, pending: false }]);
+  });
   it('refuses a coverage fingerprint of a source whose text the rename changes', async () => {
     await seed(`${TOP};
       UPDATE nodes SET content = 'cites gone.test:agent-sys' WHERE id = 'n-s-child';
