@@ -84,8 +84,27 @@ export function waitersBehindIn(waiters: readonly LockWaiter[], holderPid: numbe
  * take the closure.
  *
  * A caller that pairs this read with a second one (`pg_locks` for an exact advisory key, say) reads two snapshots, not one
- * atomic view: a backend can start or stop waiting between them. Keep such pairs inside a retrying poll, where a mismatch costs
- * one more round.
+ * atomic view: a backend can start or stop waiting between them. That can go wrong in two ways.
+ * - A false negative: the second read misses what the first saw. Inside a retrying poll it costs one more round.
+ * - A false match (#8219): each read matches, but the two facts never held at the same moment. That is excluded only when
+ *   the HOLDER keeps the key from before the first read until after the second. A wait on a key whose holder still holds
+ *   it ends only by the holder releasing it or by the waiter's statement failing (a lock or statement timeout, or the
+ *   deadlock detector picking it), and that failure reaches the test as an error. So while the holder holds the key, a
+ *   waiter seen on it is still on it at the later read, and a waiter on a key the holder holds waits behind the holder at
+ *   that same moment. Both reads then describe one instant: the later read's.
+ *
+ * The sites that pair the two reads all have that shape. The holder is a transaction the test itself parks, holding the
+ * key, and it releases only after the check returns:
+ * - `waitForMemoryKey` in `resolvers.searchReplaceGovernance1213` and `resolvers.governanceMemory1213`. It also re-proves
+ *   the holder still holds the key after both reads (`expectHoldsMemoryKey`).
+ * - The restore pin in `governanceMemory1213`. `owner` is held until `release.resolve()` in its `finally`.
+ * - `nodeLockCompatibility2054`. A is parked at `pauseOn` and released in the `finally`.
+ * - `resolvers.attestationSeams3437`. The create is parked at the admission seam until the check returns.
+ * - `resolvers.searchReplace`. The bulk write is parked by `pauseBulkAfterWriting` until `paused.release()`.
+ * - `blockedBehind` in `races2170`. `first` is held at its fence until `race` releases it.
+ * The `restoreUnretire` pair is not such a pair: its `pg_locks` read is a precondition (B holds its insert), and the
+ * closure read alone decides the wait. A new pair whose holder can release between the reads must not rely on this: read
+ * the lock identity and the waits-for edge in one statement instead.
  */
 export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): Promise<Map<number, LockWaiter>> {
   return waitersBehindIn(await readLockWaiters(db), Number(holderPid));

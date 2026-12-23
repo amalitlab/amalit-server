@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // @ts-expect-error — plain .mjs module without declarations
-import { DIAGNOSTIC_LIMIT, safeDiagnostic } from './merge-train-diagnostic.mjs';
+import { DIAGNOSTIC_LIMIT, INPUT_LIMIT, safeDiagnostic } from './merge-train-diagnostic.mjs';
 // @ts-expect-error — plain .mjs module without declarations
 import { safeDiagnostic as pushSafeDiagnostic } from './merge-train-push.mjs';
 // @ts-expect-error — plain .mjs module without declarations
@@ -1242,5 +1242,160 @@ describe('#8057 a secret flag followed by a flag, and the pins the #8048 reads a
   it('leaves a certificate alone', () => {
     const text = '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----';
     expect(safeDiagnostic(text)).toBe(text);
+  });
+});
+
+// #8173: the follow-ups of #8162's reads. Every input is synthetic. The items left out are named in the header of
+// scripts/merge-train-diagnostic.mjs.
+describe('#8173 userinfo before a later scheme in one word (item 1)', () => {
+  // Kills: the part before the first scheme never read for userinfo.
+  it.each([
+    ['u:SYNTHLS1@db.example.test:5432?next=https://x.test', '[REDACTED]@db.example.test:5432?next=https://x.test'],
+    ['u:SYNTHLS2@h.test?next=https://a:SYNTHLS3@x.test', '[REDACTED]@h.test?next=https://[REDACTED]@x.test'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  it('keeps an address before a scheme', () => {
+    for (const text of ['a@b.test?next=https://x.test', 'git@github.test:org/repo?u=https://x.test']) expect(safeDiagnostic(text), text).toBe(text);
+  });
+});
+
+describe('#8173 the secret flags of other clients (item 2)', () => {
+  // Kills: no rule for the client's flag; a value read as one word only.
+  it.each([
+    ['psql -h db -W SYNTHCL1', 'SYNTHCL1'],
+    ['pg_dump -W "SYNTHCL2 b"', 'SYNTHCL2'],
+    ['redis-cli -h h -a SYNTHCL3 ping', 'SYNTHCL3'],
+    ['docker exec db /usr/bin/redis-cli -a -SYNTHCL4', 'SYNTHCL4'],
+    ['mycli -pSYNTHCL5 db', 'SYNTHCL5'],
+    ['htpasswd -b .htpasswd bob SYNTHCL6', 'SYNTHCL6'],
+    ['htpasswd -cbB .htpasswd bob "x y SYNTHCL7"', 'SYNTHCL7'],
+    ['Command failed: htpasswd -nb bob SYNTHCL8;tail', 'SYNTHCL8'],
+    ['docker login -u u --password-stdin <<< SYNTHCL9', 'SYNTHCL9'],
+    ['docker login --password-stdin <<<"two SYNTHCL10"', 'SYNTHCL10'],
+    ['docker login -u u --password-stdin reg.test <<<SYNTHCL11', 'SYNTHCL11'],
+    ["docker login <<< $'a SYNTHCL12' --password-stdin", 'SYNTHCL12'],
+  ])('redacts the secret in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a flag rule that does not look for its client; psql's `-W` taking the next flag.
+  it('leaves the same flags of other commands alone', () => {
+    for (const text of ['ls -a dir', 'git commit -a -m x', 'psql -W -h db', 'gcc -W all x.c', 'htpasswd -D .htpasswd bob', 'cat <<< hello', 'htpasswd-like -b a b c']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8173 the _key names of signing and login keys (item 3)', () => {
+  // Kills: any one of the five prefixes missing.
+  it.each([
+    ['ssh_key=SYNTHKY1', 'SYNTHKY1'],
+    ['deploy_key: SYNTHKY2', 'SYNTHKY2'],
+    ['SIGNING_KEY=SYNTHKY3', 'SYNTHKY3'],
+    ['encryption-key=SYNTHKY4', 'SYNTHKY4'],
+    ['masterKey: SYNTHKY5', 'SYNTHKY5'],
+    ['--ssh-key SYNTHKY6', 'SYNTHKY6'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: the OpenSSH tool names read as key names.
+  it('leaves the OpenSSH tools and the database keys alone', () => {
+    for (const text of ['ssh-keygen: command not found', 'ssh-keyscan: connect refused', 'primary_key=id', 'sort_key: name', 'my-key: x']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8173 a letters-only Basic credential (item 4)', () => {
+  // Kills: no decoded-pair rule.
+  it.each(['user:pass', 'synth:pw', 'a:b'])('redacts Basic base64(%s)', (pair) => {
+    const encoded = Buffer.from(pair).toString('base64').replace(/=+$/, '');
+    expect(safeDiagnostic(`sent Basic ${encoded} to the host`)).toBe('sent Basic [REDACTED] to the host');
+  });
+  // Kills: a rule that stops before the padding a real header keeps.
+  it.each(['u:pw', 'user:pass!', 'a:bc'])('redacts the padded Basic base64(%s)', (pair) => {
+    const encoded = Buffer.from(pair).toString('base64');
+    expect(safeDiagnostic(`sent Basic ${encoded} to the host`)).toBe('sent Basic [REDACTED] to the host');
+  });
+  // Kills: any word after `Basic` redacted.
+  it('keeps prose', () => {
+    for (const text of ['Basic installation failed', 'Basic auth is not set', 'Basic authentication failed', 'Basic configuration', 'Basic usage']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8173 the input is bounded before it is normalised (item 6)', () => {
+  // Kills: no guard; a guard that prints a cut of the input.
+  it('prints nothing of an input over the bound', () => {
+    const out = safeDiagnostic(`password=SYNTHBIG1 ${'x'.repeat(INPUT_LIMIT)}`);
+    expect(out).toBe(`[not printed: the input is over ${INPUT_LIMIT} characters]`);
+    expect(safeDiagnostic(`${'x'.repeat(INPUT_LIMIT)} password=SYNTHBIG2`, { tail: true })).toBe(out);
+  });
+  // Kills: an off-by-one that refuses the bound itself.
+  it('still reads an input at the bound', () => {
+    expect(safeDiagnostic(`${'x '.repeat(INPUT_LIMIT / 2 - 5)}the end   `, { tail: true })).toContain('the end');
+  });
+});
+
+describe('#8173 a short flag of a command nested in another (items 8, 9, 12, 13, 15)', () => {
+  // Kills: an exception applied although the text before the flag names a command that takes a password; a lead-in that hides it.
+  it.each([
+    ['ssh host sshpass -p 12345 x', '12345'],
+    ['git x sshpass -p SYNTHNE1', 'SYNTHNE1'],
+    ['git x curl -u a:SYNTHNE2 https://h.test', 'SYNTHNE2'],
+    ['git x mongosh -u u -p SYNTHNE3', 'SYNTHNE3'],
+    ['ssh h docker login -p 12345', '12345'],
+    ['docker login: git -u u -p SYNTHNE4', 'SYNTHNE4'],
+    ['command -v git docker login -p SYNTHNE5', 'SYNTHNE5'],
+    ['command -v git -p SYNTHNE6', 'SYNTHNE6'],
+    ['docker run -p 80:80 img sshpass -p 12:34 ssh h', '12:34'],
+    ['ls -p -p SYNTHNE7', 'SYNTHNE7'],
+    ['mkdir -p -p SYNTHNE8', 'SYNTHNE8'],
+    ['sort -u -u SYNTHNE9', 'SYNTHNE9'],
+  ])('redacts it in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: an exception kept when the 240-character window is cut, so an open quote before it reads as closed.
+  it('keeps nothing when the text before the flag was cut', () => {
+    expect(safeDiagnostic(`x -c a="${'git '.repeat(100)}-p SYNTHCUT1" y`)).not.toContain('SYNTHCUT1');
+  });
+});
+
+describe('#8173 whatever the strips remove joins two lines (item 11)', () => {
+  // Kills: any of these missing from what counts as a line join.
+  it.each([
+    ['ESC E', '\u001bE'],
+    ['ESC D', '\u001bD'],
+    ['ESC M', '\u001bM'],
+    ['ESC 8', '\u001b8'],
+    ['CSI d', '\u001b[4d'],
+    ['CSI L', '\u001b[L'],
+    ['CSI P', '\u001b[P'],
+    ['CSI X', '\u001b[X'],
+    ['backspace', '\b'],
+    ['C1 IND', '\u0084'],
+    ['C1 RI', '\u008d'],
+    ['an OSC', '\u001b]0;t\u0007'],
+    ['a BEL', '\u0007'],
+    ['a NUL', '\u0000'],
+  ])('%s', (_name, move) => {
+    expect(safeDiagnostic(`git status${move}plink -p SYNTHLJ1`)).not.toContain('SYNTHLJ1');
+  });
+  // Kills: a colour code or an invisible format character counted as a join.
+  it.each(['\u001b[m', '\u001b[1;32m', '\u001b[38:5:1m', '\u200b'])('keeps the exception after %j', (mark) => {
+    expect(safeDiagnostic(`${mark}mkdir -p x`)).toBe('mkdir -p x');
+  });
+});
+
+// Item 14: the guards #8162 added without a pin. These pass on main; each kills a mutant.
+describe('#8173 the wrapper options and the quote-aware lead-in (item 14)', () => {
+  // Kills: an option missing from the wrapper list.
+  it.each(['-H', '-S', '-b', '-k', '-P', '-v'])('keeps mkdir -p after sudo %s', (option) => {
+    expect(safeDiagnostic(`sudo ${option} mkdir -p x`)).toBe(`sudo ${option} mkdir -p x`);
+  });
+  // Kills: a lead-in taken from inside a quote.
+  it('does not take a lead-in inside a quote', () => {
+    expect(safeDiagnostic("git commit -m 'note: x' -p src")).toBe("git commit -m 'note: x' -p src");
   });
 });

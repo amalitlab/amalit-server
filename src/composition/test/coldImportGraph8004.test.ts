@@ -49,6 +49,9 @@ const HEAVY = [
   'src/tools/gh/integrations/github/rootPages.ts',
 ];
 
+/** The generated client's entry: over 2 MB, the schema inlined (#8064). Its error classes and `sql` are in `shared/integrations/db/prismaRuntime.ts`. */
+const CLIENT = path.normalize('src/generated/prisma/index.js');
+
 /** True when a declaration's bindings are all types, so the transform erases the import. */
 function typeOnly(clause: ts.ImportClause | undefined): boolean {
   if (!clause) return false; // `import './x.js'` runs the file
@@ -72,6 +75,10 @@ function staticImports(file: string): string[] {
     }
     if (!spec || !ts.isStringLiteral(spec) || !spec.text.startsWith('.')) continue;
     const base = path.join(path.dirname(file), spec.text);
+    if (path.normalize(base) === CLIENT) {
+      out.push(CLIENT);
+      continue;
+    }
     const hit = [base.replace(/\.js$/, '.ts'), base.replace(/\.js$/, '/index.ts'), `${base}.ts`, path.join(base, 'index.ts')]
       .find((c) => existsSync(path.join(ROOT, c)));
     if (hit) out.push(path.normalize(hit));
@@ -85,6 +92,7 @@ function graph(entry: string): Map<string, string[]> {
   const queue = [entry];
   while (queue.length) {
     const f = queue.shift()!;
+    if (f === CLIENT) continue;
     for (const g of staticImports(f)) {
       if (via.has(g)) continue;
       via.set(g, [...via.get(f)!, g]);
@@ -100,6 +108,13 @@ describe('the test setup hooks import small graphs (#8004)', () => {
     const reached = HEAVY.filter((h) => g.has(h)).map((h) => g.get(h)!.join(' -> '));
     expect(reached, 'a heavy file is reachable; import the light file or load it on the call').toEqual([]);
     expect(g.size, `${entry} loads ${g.size} project files`).toBeLessThanOrEqual(maxFiles);
+  });
+
+  // #8064: nothing the setup evaluates or a hook imports loads the generated client, so a test file that uses no database never does.
+  // `fillAboveCore.ts` and `core/test/fill.ts` stand for the setup files' static imports; the hooks' imports are the entries above.
+  const SETUP = ['src/composition/test/fillAboveCore.ts', 'src/modules/core/test/fill.ts', ...HOOK_ENTRIES.map((h) => h.entry)];
+  it.each(SETUP)('%s does not load the generated client', (entry) => {
+    expect(graph(entry).get(CLIENT)?.join(' -> ')).toBeUndefined();
   });
 
   it('the walk sees through the re-exports that keep the old import paths working', () => {
