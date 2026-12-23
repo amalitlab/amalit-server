@@ -141,6 +141,9 @@ describe('#7702 item 5: a switch-on that times out waiting for the table lock', 
       const started = Date.now();
       const error = await credential.recordCredentialSwitchOn(db).then(() => null, (e: unknown) => e);
       expect({ held: !released, bounded: Date.now() - started < 9_000 }).toEqual({ held: true, bounded: true });
+      // The ordering: `lock_timeout` sits below Prisma's transaction timeout, so Postgres's cancel arrives, as itself.
+      const cause = (error as { cause?: { code?: string; meta?: { code?: string } } }).cause;
+      expect([cause?.code, cause?.meta?.code]).toEqual(['P2010', '55P03']);
       expect((error as GraphQLError).extensions.code).toBe('AUTH_STORE_BUSY');
       expect(await db.workerSessionCredentialSwitchOn.count()).toBe(0);
     } finally {

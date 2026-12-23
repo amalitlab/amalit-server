@@ -43,7 +43,7 @@
  *
  * One exception, outside those two resolvers: `platform`'s switch-on transaction of the worker session credential
  * (`recordCredentialSwitchOn`) turns EVERY P2028 into this error, an expired one included, and its
- * `lock_timeout` (55P03) too, because that transaction has rolled back and is safe to send again (#7702 item 5, #8088).
+ * `lock_timeout` (55P03) too, because that transaction is idempotent and safe to send again (#7702 item 5, #8088).
  */
 import type { Response } from 'express';
 import { GraphQLError } from 'graphql';

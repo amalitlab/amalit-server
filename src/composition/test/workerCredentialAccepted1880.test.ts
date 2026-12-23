@@ -42,6 +42,7 @@ beforeAll(async () => {
 });
 afterAll(() => closeServerIfStarted(server));
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   provideAuthNeeds();
 });

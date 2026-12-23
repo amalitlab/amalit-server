@@ -299,15 +299,14 @@ export function resetCredentialSwitchOnMemo(): void {
 }
 
 /**
- * The transaction that waits for the table lock. It gives up in two ways, and in both it has rolled back and holds
- * nothing, so it is safe to send again: the retryable AUTH_STORE_BUSY like a busy store, never a server error and never a
- * refused credential (#7702 item 5).
- *  - Prisma's P2028: it could not start (no connection within `maxWait`), or it outlasted its timeout.
+ * The transaction that waits for the table lock. It gives up in two ways, and either is the retryable AUTH_STORE_BUSY like
+ * a busy store, never a server error and never a refused credential (#7702 item 5). Sending it again is safe because it is
+ * idempotent: the row is written once (`skipDuplicates`), and only the call that wrote it ends anything.
  *  - Postgres's 55P03, from the transaction's `lock_timeout`: the lock was not free in time (#8088). Prisma's timeout does
- *    not interrupt a statement already waiting, so without it the answer came only when the holder let go. Both limits
- *    are 5 s, so by the time the statement is cancelled Prisma's has usually passed too and the error that arrives is
- *    P2028; the 55P03 arm is for the cancel arriving as itself.
- * All share the reason `POOL_WAIT`; a separate one would change the answer's body. Any other fault keeps its own error.
+ *    not interrupt a statement already waiting, so without it the answer came only when the holder let go. It is 4 s, BELOW
+ *    Prisma's 5 s transaction timeout, so that the cancel arrives first and as itself.
+ *  - Prisma's P2028: it could not start (no connection within `maxWait`), or it outlasted its timeout.
+ * Both share the reason `POOL_WAIT`; a separate one would change the answer's body. Any other fault keeps its own error.
  */
 async function runSwitchOnTransaction(db: PrismaClient): Promise<{ ended: number }> {
   try {
@@ -325,7 +324,7 @@ async function switchOnTransaction(db: PrismaClient): Promise<{ ended: number }>
     // `SELECT … FOR UPDATE` takes, so a door holding a credential row FOR UPDATE could get in first and then wait on this
     // transaction's update of that row while this one waits on it. EXCLUSIVE conflicts with ROW SHARE (and admits only
     // plain reads), so such a door waits here instead.
-    await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
+    await tx.$executeRaw`SET LOCAL lock_timeout = '4s'`;
     await tx.$executeRaw`LOCK TABLE worker_session_credentials IN EXCLUSIVE MODE`;
     const at = new Date();
     const { count: first } = await tx.workerSessionCredentialSwitchOn.createMany({ data: [{ id: SWITCH_ON_ID, firstOnAt: at }], skipDuplicates: true });
