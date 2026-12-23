@@ -330,7 +330,7 @@ export function safeDiagnostic(value, { tail = false } = {}) {
     // stays; and a digit-less one of sixteen or more letters with at least three capitals, which prose does not have.
     .replace(/\bBasic\s+(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{8,}={0,2}/g, 'Basic [REDACTED]')
     .replace(/\bBasic\s+(?=(?:[a-z]*[A-Z]){3})[A-Za-z]{16,}={0,2}/g, 'Basic [REDACTED]')
-    .replace(/\bBasic\s+([A-Za-z]{4,}(?![A-Za-z0-9+/=]))/g, redactBasicPair)
+    .replace(/\bBasic\s+([A-Za-z]{4,}={0,2})(?![A-Za-z0-9+/=])/g, redactBasicPair)
     // The userinfo of any URL scheme (https, ssh, postgresql, redis, mongodb+srv, ...), up to the LAST `@` of the word, so a
     // password with an unencoded `/` or `@` is covered too.
     .replace(/\S+/g, redactUserinfo)

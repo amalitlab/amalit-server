@@ -1312,6 +1312,11 @@ describe('#8173 a letters-only Basic credential (item 4)', () => {
     const encoded = Buffer.from(pair).toString('base64').replace(/=+$/, '');
     expect(safeDiagnostic(`sent Basic ${encoded} to the host`)).toBe('sent Basic [REDACTED] to the host');
   });
+  // Kills: a rule that stops before the padding a real header keeps.
+  it.each(['u:pw', 'user:pass!', 'a:bc'])('redacts the padded Basic base64(%s)', (pair) => {
+    const encoded = Buffer.from(pair).toString('base64');
+    expect(safeDiagnostic(`sent Basic ${encoded} to the host`)).toBe('sent Basic [REDACTED] to the host');
+  });
   // Kills: any word after `Basic` redacted.
   it('keeps prose', () => {
     for (const text of ['Basic installation failed', 'Basic auth is not set', 'Basic authentication failed', 'Basic configuration', 'Basic usage']) {
