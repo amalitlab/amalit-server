@@ -123,6 +123,9 @@ export function splitWholeNodeUrn(input: string): NodeLikeUrnParts {
  *
  * For reads only. It is deliberately not part of the shared `resolveNodeRef`, which writes use too: an operation that acts
  * on the whole node refuses a fragment (`nodeFragmentRefusal`) and must never be pointed at the parent through this.
+ *
+ * A ref the tolerant split refuses has no parent address (null): the read of the ref as given reports it, so nothing is
+ * swallowed here that the caller would otherwise see.
  */
 export function dataFragmentParentRef(ref: string): string | null {
   let fragment: string | undefined;

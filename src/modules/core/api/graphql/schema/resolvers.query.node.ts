@@ -998,8 +998,9 @@ export const nodeQueries = {
       };
       const hit = await readAt(ref);
       if (hit) return hit;
-      // A `memory:`-scoped ref is a loc, not a URN: the fragment is a URN's (cor:urn:010:04), so the scoped form has no parent.
-      const parentRef = memoryRef != null && memoryRef !== '' ? null : dataFragmentParentRef(ref);
+      // Only a full node URN has a parent address (cor:urn:010:04); a bare loc, even under `memoryRef`, has none. A URN given
+      // with `memoryRef` is read as a URN (Form 2), so it falls back to its parent as it does without one (PR #8209 LOCAL, Jerry).
+      const parentRef = dataFragmentParentRef(ref);
       return parentRef ? readAt(parentRef) : null;
     },
 
@@ -2425,7 +2426,6 @@ export const nodeQueries = {
             return { ref, ids: [id, parentId].filter((x): x is string => x !== null) };
           }),
         );
-        for (const { ref, ids } of resolved) if (ids.length === 0) unavailable.push(ref);
         const candidateIds = [...new Set(resolved.flatMap((r) => r.ids))];
         // The access filter scopes to readable memories, so a denied node is
         // simply absent from the result — reported indistinguishably from a
@@ -2441,18 +2441,21 @@ export const nodeQueries = {
         const rows = found.filter((n) => explicitInherited.has(n.id) || admitted.has(n.memoryId));
         const byId = new Map(rows.map((n) => [n.id, n]));
         for (const n of await branchRowsAmong(candidateIds.filter((id) => !byId.has(id)))) byId.set(n.id, n);
+        // cor:api:040:03: a ref the gate admits no candidate for is listed under its own string, in caller order, whether it
+        // resolved to a node or to nothing. Only ADMITTED nodes are deduped: deduping a denied node's refs (a URN and its id,
+        // or `x` and `x#data`) would list fewer refs than the same refs naming nothing do (PR #8209 BLIND, Jessie P2).
         refByNodeId = new Map();
         for (const { ref, ids } of resolved) {
-          if (ids.length === 0) continue;
-          const id = ids.find((c) => byId.has(c)) ?? ids[0]!;
+          const id = ids.find((c) => byId.has(c));
+          if (id === undefined) {
+            unavailable.push(ref);
+            continue;
+          }
           // First occurrence wins — its ref is the one echoed back and its
           // position sets the input order (a node named plainly and by `#data` is returned once).
-          if (!refByNodeId.has(id)) refByNodeId.set(id, ref);
-        }
-        for (const [id, ref] of refByNodeId) {
-          const n = byId.get(id);
-          if (n) ordered.push(n);
-          else unavailable.push(ref);
+          if (refByNodeId.has(id)) continue;
+          refByNodeId.set(id, ref);
+          ordered.push(byId.get(id)!);
         }
       } else {
         // #1316: an unreadable memory answers MEMORY_NOT_FOUND exactly like a
