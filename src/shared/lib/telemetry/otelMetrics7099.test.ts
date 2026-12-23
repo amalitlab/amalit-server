@@ -82,11 +82,12 @@ function request(name: string, ops = 0, outcome = 'ok', response = done) {
 describe('#7099 3c request metrics', () => {
   it('every request counts, sampled or not: duration by surface, name and outcome class; db_ops by surface and name', async () => {
     quietLog();
-    const t = telemetryAt(0); // no request trace is kept
+    const t = telemetryAt(0); // no request trace is kept by the ratio
     request('query findNodes', 3);
     request('query findNodes', 1);
     request('mutation createNode', 0, 'FORBIDDEN');
-    expect(t.spans.getFinishedSpans()).toEqual([]);
+    // #7100: a failed request is kept at any ratio, as its root only; the two fast ok ones are not.
+    expect(t.spans.getFinishedSpans().map((s) => s.name)).toEqual(['mutation createNode']);
 
     const all = await collected(t.reader);
     const duration = metric(all, 'hadron.request.duration');
@@ -197,6 +198,19 @@ describe('#7099 3c job metrics', () => {
     ]));
     expect(points(steps)).toHaveLength(3);
     expect(JSON.stringify(all)).not.toContain('mk7099jobmessage');
+  });
+
+  it('a pass whose body throws a typed code is a server error, not a refusal (#7939)', async () => {
+    quietLog();
+    const t = telemetryAt(0);
+    // `runJobPass` rethrows the body's error: catch it before the metric is read.
+    await expect(runJobPass('mk-job', async () => {
+      throw Object.assign(new Error('mk7939jobmessage'), { code: 'NOT_FOUND' });
+    })).rejects.toThrow('mk7939jobmessage');
+    const all = await collected(t.reader);
+    const pass = metric(all, 'hadron.job.pass.duration');
+    expect(points(pass).map((p) => p.attributes)).toEqual([{ 'hadron.job': 'mk-job', 'hadron.outcome_class': 'server_error' }]);
+    expect(JSON.stringify(all)).not.toContain('mk7939jobmessage');
   });
 });
 
@@ -312,5 +326,52 @@ describe('#7099 3c export', () => {
     vi.spyOn(t.metrics.recorder, 'request').mockImplementation(() => { throw new Error('mk7099recorder'); });
     request('query findNodes');
     expect(t.spans.getFinishedSpans().map((s) => s.name)).toEqual(['query findNodes']);
+  });
+});
+
+describe('#7100 gate amendment: a pass without work is counted, not written (Judy, BLIND F2 at e360cf5d)', () => {
+  const passCounts = async (reader: MetricReader, job: string) => Object.fromEntries(points(metric(await collected(reader), 'hadron.job.pass.duration'))
+    .filter((p) => p.attributes['hadron.job'] === job).map((p) => [p.attributes['hadron.outcome_class'], histCount(p)]));
+
+  it('an empty pass writes no line and no span but is counted; a pass with work, a failing pass and a failed step write both', async () => {
+    const t = telemetryAt(0);
+    const lines: Array<Record<string, unknown>> = [];
+    undo.push(redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'info'));
+    const didWork = (n: number) => n > 0;
+    await runJobPass('mk-quiet', () => 0, { didWork });
+    expect(lines).toEqual([]);
+    expect(t.spans.getFinishedSpans()).toEqual([]);
+    await runJobPass('mk-quiet', () => 3, { didWork });
+    await expect(runJobPass('mk-quiet', () => { throw Object.assign(new Error('x'), { code: 'P2028' }); }, { didWork })).rejects.toThrow('x');
+    await runJobPass('mk-quiet', async () => { await jobStep('leg', () => { throw new Error('leg'); }).catch(() => undefined); return 0; }, { didWork });
+    expect(lines.map((l) => [l.event, l.outcome, l.failed_steps])).toEqual([['job.pass', 'ok', 0], ['job.pass', 'P2028', 0], ['job.pass', 'ok', 1]]);
+    expect(t.spans.getFinishedSpans().filter((s) => s.name === 'mk-quiet')).toHaveLength(3);
+    // All four passes are counted, the quiet one with them.
+    expect(await passCounts(t.reader, 'mk-quiet')).toEqual({ ok: 3, server_error: 1 });
+  });
+
+  it('a pass whose lock another instance holds is lock_held, never ok: counted in its own class, written only if it did work', async () => {
+    const t = telemetryAt(0);
+    const lines: Array<Record<string, unknown>> = [];
+    undo.push(redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'info'));
+    const options = { didWork: (r: { ran: boolean }) => r.ran, lockHeld: (r: { ran: boolean }) => !r.ran };
+    await runJobPass('mk-lock', () => ({ ran: false }), options);
+    expect(lines).toEqual([]);
+    // Written anyway when the loop says it did work: the outcome is still lock_held.
+    await runJobPass('mk-lock', () => ({ ran: false }), { lockHeld: options.lockHeld });
+    await runJobPass('mk-lock', () => ({ ran: true }), options);
+    expect(lines.map((l) => l.outcome)).toEqual(['lock_held', 'ok']);
+    expect(t.spans.getFinishedSpans().filter((s) => s.name === 'mk-lock')).toHaveLength(2);
+    expect(await passCounts(t.reader, 'mk-lock')).toEqual({ lock_held: 2, ok: 1 });
+    expect(jobOutcomeClass('lock_held')).toBe('lock_held');
+  });
+
+  it('a predicate that throws leaves the pass written; a pass with no options is always written', async () => {
+    telemetryAt(0);
+    const lines: Array<Record<string, unknown>> = [];
+    undo.push(redirectLogOutput((line) => { lines.push(JSON.parse(line)); }, 'info'));
+    await expect(runJobPass('mk-judge', () => 1, { didWork: () => { throw new Error('judge'); } })).resolves.toBe(1);
+    await runJobPass('mk-judge', () => 0);
+    expect(lines.map((l) => l.job)).toEqual(['mk-judge', 'mk-judge']);
   });
 });

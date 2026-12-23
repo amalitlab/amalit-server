@@ -417,3 +417,77 @@ export const SHAPE_HADRON_CHECK_NODE_SCHEMA = {
 export const SHAPE_HADRON_SYNC_GRAPH = {
   memoryUrn: z.string().describe('Fully-qualified memory URN, e.g. "acme.com:mmdata"'),
 };
+
+// The governed doors' shapes (#1201; #7499 PR 3: moved beside their tools out of the composition's MCP server).
+
+const governedDoorArgs = {
+  authoredWith: AUTHORED_WITH_ARG,
+  urn: z.string().describe('Fully-qualified node URN (hrn:node:<root>:<memory>:<loc>).'),
+  name: z.string().optional().describe('Node name. Required when creating.'),
+  description: z.string().optional().describe('Short description'),
+  abstract: z.string().optional().describe('Paragraph-length summary (max 2000 chars); for the long form use `content`.'),
+  content: z.string().optional().describe('Markdown content'),
+  // The same lenient schema as the generic node tools ("a,b" or an array),
+  // so a call the generic tool accepted replays through the door
+  // unchanged (@codex, PR #1305).
+  tags: tagsInputSchema.optional().describe('Tags'),
+  nodeType: z.string().optional().describe('Node classification. Distinct from the governed kind — see Node.role.'),
+  seq: z.number().optional().describe('Sort order among siblings (lower values first)'),
+  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
+  data: jsonObjectInput().optional().describe('Runtime data bag'),
+};
+
+/** #4864: the CREATE door's own arguments, beside the shared ones. Absent from the update door: an edit never lists a task. */
+export const taskCreateArgs = {
+  ...governedDoorArgs,
+  agent: z.string().optional().describe('The Agent (ID or URN) whose tasks index lists this task. Give it with `trigger`; the task must be created in that Agent\'s own system memory.'),
+  trigger: z.string().optional().describe('The trigger label of the tasks-index edge: what the Agent\'s task list shows for this task. One line of at most 200 characters. Give it with `agent`.'),
+  skill: z
+    .object({ name: z.string(), description: z.string() })
+    .optional()
+    .describe('Opt-in skill export: writes an enabled properties.exports.claudeSkill block with this name and description, checked by the skill lint (an error refuses the whole call). Omit it and no block is written.'),
+};
+
+/**
+ * The UPDATE doors additionally accept their own governed signal, so a
+ * governed node can be RETIRED through the door that owns it. Absent from the
+ * create args on purpose — there the tool is the statement of intent.
+ */
+//
+// PER KIND, not shared (@copilot, PR #1203). A single arg set carrying both
+// signals reads as if both are actionable on both tools, and they are not:
+// `isRunnable` through the review door is refused by the gate every time,
+// because the review door owns the review kind and not the task kind. A
+// description that promises an argument the gate always refuses is worse than
+// no argument.
+export const taskUpdateArgs = {
+  ...governedDoorArgs,
+  mergeExports: z
+    .boolean()
+    .optional()
+    .describe('Merge instead of replace (#1291). When true, the WHOLE `properties` is a PATCH, not only `exports`: named keys are replaced whole, except `exports`, which merges per host and per field (null removes a host); keys you do not name are kept, and the merge is atomic against concurrent edits. `properties` must then be an object. Omit or false: `properties` replaces the whole bag, as before.'),
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  isRunnable: z
+    .boolean()
+    .optional()
+    .describe('Set false to RETIRE this task — it stops being runnable. Omit to preserve. This door is the only way to change it: the generic surface is refused, because clearing the signal is how a governed node is un-governed.'),
+};
+
+export const reviewUpdateArgs = {
+  ...governedDoorArgs,
+  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
+  role: z
+    .string()
+    .nullable()
+    .optional()
+    .describe('Set null to RETIRE this node from the review kind. Omit to preserve. This door is the only way to change it, including moving it between "review" and a dotted "review.<sub-role>" (#1322). Setting it to another GOVERNED family ("spec" / "spec.*") is refused — that kind has its own door.'),
+};
+
+// #1345 review (@codex): the review family is authored here, sub-roles included.
+export const reviewCreateArgs = {
+  ...governedDoorArgs,
+  role: z
+    .string()
+    .optional()
+    .describe('Which member of the review family to create: "review" (the default) or a dotted sub-role such as "review.security" (#1322). Anything outside the review family is refused.'),
+};

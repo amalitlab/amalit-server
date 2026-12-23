@@ -126,6 +126,7 @@ describe('the slots of `auth`', () => {
       endDepartedMemberGrants: ['platform'],
       personAccessReduced: ['platform'],
       checkWorkerSessionCredential: ['platform'],
+      workerSessionCredentialLiveInTx: ['platform'],
     });
   });
 });

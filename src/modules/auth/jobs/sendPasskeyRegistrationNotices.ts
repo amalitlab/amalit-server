@@ -13,6 +13,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isEmailSenderConfigured, sendPasskeyRegisteredNotice, type PasskeyNoticeContent } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { MAX_NOTICE_ATTEMPTS, NOTICE_LEASE_MS } from './sendUserDeletionNotices.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const PASSKEY_CANCEL_PATH = '/passkeys/cancel';
 
@@ -82,6 +83,9 @@ export async function processPasskeyRegistrationNotices(
   return terminal;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const PASSKEY_REGISTRATION_NOTICE_JOB = 'passkey-registration-notice';
+
 /** Start the recurring pass (every minute, first run after 30s). */
 export function startPasskeyRegistrationNoticeLoop(
   db: PrismaClient,
@@ -91,7 +95,7 @@ export function startPasskeyRegistrationNoticeLoop(
   const initialDelayMs = options.initialDelayMs ?? 30 * 1000;
   const run = async () => {
     try {
-      await processPasskeyRegistrationNotices(db);
+      await runJobPass(PASSKEY_REGISTRATION_NOTICE_JOB, () => processPasskeyRegistrationNotices(db));
     } catch (err) {
       console.error('[passkey-registration-notice] pass failed:', err);
     }

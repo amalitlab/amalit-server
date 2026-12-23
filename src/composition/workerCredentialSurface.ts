@@ -19,7 +19,8 @@ import { AUTHORIZATION_DENIED_CODE } from '../modules/auth/lib/auth/authorizatio
 import { fragmentMap, topLevelFieldNames } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
 import { otherSessionRefusal, WORKER_CREDENTIAL_OTHER_SESSION } from '../modules/platform/lib/requestSessionBinding.js';
 
-type Rule = { own?: string; required?: true; refuse?: readonly string[] };
+/** `required` only beside `own` (#7701, blind P3): it is the own argument's, and a rule without one has nothing to require. */
+type Rule = { own: string; required?: true; refuse?: readonly string[] } | { own?: undefined; required?: undefined; refuse?: readonly string[] };
 type Surface = Readonly<Record<string, Rule>>;
 
 const listed = (names: string): Surface => Object.fromEntries(names.trim().split(/\s+/).map((name) => [name, {}]));
@@ -61,7 +62,7 @@ export const WORKER_CREDENTIAL_SURFACE = {
       cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
       acknowledgeAlarm setAgentTaskStallSchedule setSaturationAlarmWakeRoles reportExternalTasks setAppRoleList recordAppAction
       createTicker updateTicker deleteTicker subscribeWorker unsubscribeWorker applyAgentTickerTemplates setAppTickerSettings setAppDeliverySettings
-      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setAppProperties
+      setWorkerWakeSettings acknowledgeWakes acknowledgeDeliveryBatches setTeamPause setAppSweepMode setWorkerLeaveAlone setWorkerLifecycle setAppProperties
       setTeamStopSignal liftTeamStopSignal setWorkerAvailability setModelFamilyAvailability setAppModelGroup deleteAppModelGroup
       assignHostWorker unassignHostWorker updateAgentTeamHost setHostSetupSource issueHostOperation
       castWorker retireWorker updateWorker renameWorker changeWorkerAgent deleteWorker setWorkerReportsTo
@@ -122,19 +123,36 @@ type Verdict = null | { kind: 'not-listed' } | { kind: 'other-session' } | { kin
 
 const ruleOf = (surface: Surface, name: string): Rule | undefined => (Object.hasOwn(surface, name) ? surface[name] : undefined);
 
+/** A path that crosses a list: its value is not one argument, so it is never read as absent (#7701 item 5, F7). */
+const THROUGH_A_LIST = Symbol('through a list');
+
 const at = (args: unknown, path: string): unknown =>
-  path.split('.').reduce<unknown>((value, key) => (value as Record<string, unknown> | null | undefined)?.[key], args);
+  path.split('.').reduce<unknown>((value, key) => {
+    if (value === THROUGH_A_LIST || Array.isArray(value)) return THROUGH_A_LIST;
+    return (value as Record<string, unknown> | null | undefined)?.[key];
+  }, args);
+
+/**
+ * The session argument judged: its path, and whether leaving it out means the person. #7701 item 5 (F7): `required` is the
+ * rule's own `own` argument's alone, so it is passed with the path and never carried over to MCP's `session`.
+ */
+type SessionArgument = { path: string; required: boolean };
+const ownArgument = (rule: Rule | undefined): SessionArgument | null => (rule?.own ? { path: rule.own, required: rule.required === true } : null);
+const MCP_SESSION: SessionArgument = { path: 'session', required: false };
 
 /** One call judged against its rule. An absent session is the credential's own, except where leaving it out means the person. */
-function judge(rule: Rule | undefined, args: unknown, ownSessionId: string, sessionArgument = rule?.own): Verdict {
+export function judge(rule: Rule | undefined, args: unknown, ownSessionId: string, sessionArgument: SessionArgument | null = ownArgument(rule)): Verdict {
   if (!rule) return { kind: 'not-listed' };
   for (const argument of rule.refuse ?? []) {
     const value = at(args, argument);
-    if (value !== undefined && value !== null && value !== false) return { kind: 'argument', argument };
+    // A refused argument reached through a list is refused whatever its items say: it is not proven absent.
+    if (value === THROUGH_A_LIST || (value !== undefined && value !== null && value !== false)) return { kind: 'argument', argument };
   }
   if (!sessionArgument) return null;
-  const named = at(args, sessionArgument);
-  if (named === undefined || named === null || named === '') return rule.required ? { kind: 'argument', argument: sessionArgument } : null;
+  const named = at(args, sessionArgument.path);
+  // A session named through a list names many: never the credential's own by default (F7, the `own` path through a list).
+  if (named === THROUGH_A_LIST) return { kind: 'argument', argument: sessionArgument.path };
+  if (named === undefined || named === null || named === '') return sessionArgument.required ? { kind: 'argument', argument: sessionArgument.path } : null;
   return typeof named === 'string' && named.trim() === ownSessionId ? null : { kind: 'other-session' };
 }
 
@@ -195,7 +213,7 @@ export function workerCredentialToolRefusal(auth: Caller, tool: string, args: un
   if (!own) return null;
   const rule = ruleOf(WORKER_CREDENTIAL_SURFACE.tool, tool);
   const verdict = judge(rule, args, own)
-    ?? judge(rule, args, own, 'session');
+    ?? judge(rule, args, own, MCP_SESSION);
   if (!verdict) return null;
   const code = verdict.kind === 'other-session' ? WORKER_CREDENTIAL_OTHER_SESSION.toLowerCase() : 'worker_credential_surface';
   return { isError: true, content: [{ type: 'text', text: `[${code}] ${refusalText(verdict, tool)} Nothing was read or written.` }] };

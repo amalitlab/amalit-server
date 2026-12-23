@@ -21,6 +21,7 @@ import { mirrorDueAtSql } from '../integrations/github/mirrorDueTime.js';
 import { mutateMirrorFiles, hasIncompleteMirrorMutation } from '../integrations/github/mirrorFileMutation.js';
 import { settleMirrorObligations, tryTakeAttemptSeq, type MirrorObligationRef, type MirrorSettlement } from '../integrations/github/mirrorObligations.js';
 import { toNaiveUtc } from '../../../shared/lib/naiveUtc.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const MAX_ATTEMPTS = 10;
 const INTERVAL_MS = 10 * 60_000;
@@ -225,10 +226,13 @@ export async function gitMirrorSweepTick(db: PrismaClient, now = new Date()): Pr
   } finally { running = false; }
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const GIT_MIRROR_SWEEP_JOB = 'git-mirror-sweep';
+
 /** First pass is one full interval later; never races startup clone creation. */
 export function startGitMirrorObligationSweepLoop(db: PrismaClient, intervalMs = INTERVAL_MS): NodeJS.Timeout | null {
   if (process.env.NODE_ENV === 'test' || process.env.DISABLE_GIT_MIRROR_SWEEP === 'true') return null;
   return setInterval(() => {
-    void gitMirrorSweepTick(db).catch(err => console.error('[git-mirror-sweep] Run failed', mirrorFailureMetadata(err, 'sweep', 'SWEEP')));
+    void runJobPass(GIT_MIRROR_SWEEP_JOB, () => gitMirrorSweepTick(db)).catch(err => console.error('[git-mirror-sweep] Run failed', mirrorFailureMetadata(err, 'sweep', 'SWEEP')));
   }, intervalMs);
 }

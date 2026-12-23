@@ -8,7 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
-import { resolvers } from '../../../composition/api/graphql/schema/resolvers.js';
+import { nodeMutations } from '../api/graphql/schema/resolvers.mutation.node.js';
 import { objectMutations, objectQueries } from '../api/graphql/schema/resolvers.object.js';
 import * as locValidation from '../lib/validateLoc.js';
 import * as urnValidation from '../../../shared/lib/urn.js';
@@ -25,7 +25,9 @@ const privateDetail = 'Invalid `prisma.node.upsert()` at /srv/hadron/src/private
 const failure = () => new Prisma.PrismaClientValidationError(privateDetail, { clientVersion: Prisma.prismaVersion.client });
 // Resolver maps include heterogeneous GraphQL signatures; the spies only
 // replace an async failure at the delegation boundary.
-const mutations = resolvers.Mutation as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+// #7499 PR 3: the node write tools call core's own `nodeMutations` (the composed map serves the same functions, pinned by
+// `moduleResolverMapsMatchComposed.test.ts`), so the spies sit there.
+const mutations = nodeMutations as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
 // The object tools call core's own maps (#7499), so a spy on the composed copy would not reach them.
 const ownMutations = objectMutations as unknown as typeof mutations;
 const ownQueries = objectQueries as unknown as typeof mutations;
@@ -61,18 +63,18 @@ function assertSanitized(result: unknown) {
 
 describe('#1695 MCP raw-fallback sites', () => {
   it.each([
-    ['hadron_create_task', 'createTaskNode', { urn, name: 'Test' }],
-    ['hadron_update_task', 'updateTaskNode', { urn, content: 'Test' }],
-    ['hadron_create_review', 'createReviewNode', { urn, name: 'Test' }],
-    ['hadron_update_review', 'updateReviewNode', { urn, content: 'Test' }],
-    ['hadron_update_node_data', 'updateNodeData', { nodeUrn: urn, data: {} }],
-    ['hadron_create_object', 'createObject', { memoryUrn, type: 'item', fields: {} }],
-    ['hadron_update_object', 'updateObject', { ref: urn, fields: {} }],
-    ['hadron_delete_object', 'deleteObject', { ref: urn }],
-    ['hadron_replace_text', 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
-  ])('%s redacts a deep Prisma failure and reports failure', async (tool, resolver, args) => {
+    ['hadron_create_task', mutations, 'createTaskNode', { urn, name: 'Test' }],
+    ['hadron_update_task', mutations, 'updateTaskNode', { urn, content: 'Test' }],
+    ['hadron_create_review', mutations, 'createReviewNode', { urn, name: 'Test' }],
+    ['hadron_update_review', mutations, 'updateReviewNode', { urn, content: 'Test' }],
+    ['hadron_update_node_data', mutations, 'updateNodeData', { nodeUrn: urn, data: {} }],
+    ['hadron_create_object', ownMutations, 'createObject', { memoryUrn, type: 'item', fields: {} }],
+    ['hadron_update_object', ownMutations, 'updateObject', { ref: urn, fields: {} }],
+    ['hadron_delete_object', ownMutations, 'deleteObject', { ref: urn }],
+    ['hadron_replace_text', mutations, 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
+  ])('%s redacts a deep Prisma failure and reports failure', async (tool, map, resolver, args) => {
     const error = failure();
-    vi.spyOn(resolver in ownMutations ? ownMutations : mutations, resolver).mockRejectedValueOnce(error);
+    vi.spyOn(map, resolver).mockRejectedValueOnce(error);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, args));
     expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ error }));

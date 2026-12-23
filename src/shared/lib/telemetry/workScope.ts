@@ -30,6 +30,11 @@ export interface DbSpanRecord {
   readonly startedAt: number;
   readonly ms: number;
   readonly failed: boolean;
+  /**
+   * #7100: a span the database engine reported (`AMALIT_TRACE_PRISMA_ENGINE`, prismaEngine.ts), not an operation of its
+   * own: it is not one of the scope's `db_ops`. Its operation is a fixed label (`engine.db_query`).
+   */
+  readonly engine?: true;
 }
 
 export interface WorkScope {
@@ -143,7 +148,10 @@ export function noteSessionRefused(): void {
   if (scope) scope.session = 'refused';
 }
 
-/** Count one database operation in the current scope and every scope above it. Outside a scope it counts nowhere. */
+/**
+ * Count one database operation in the current scope and every scope above it. Outside a scope it counts nowhere.
+ * requestLine.ts relies on the roll-up: a batch's own work is the root's totals minus its calls' totals (#8015).
+ */
 export function recordDbOperation(ms: number, rows: number): void {
   for (let scope = storage.getStore(); scope; scope = scope.parent ?? undefined) {
     scope.dbOps += 1;

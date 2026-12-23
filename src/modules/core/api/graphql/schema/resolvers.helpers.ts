@@ -7,7 +7,7 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole, carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -77,12 +77,14 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership
 import { SUBSCRIPTION_WRITE_CLASSES } from '../../../lib/auth/memorySubscriptionAccess.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
 import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
-import { granteeShareAccess, refusedShareArm } from '../../../lib/auth/granteeShareAccess.js';
+import {
+  granteeShareAccess, isShareTakeOut, refusedShareArm, SHARE_TAKE_OUT_REFUSAL,
+} from '../../../lib/auth/granteeShareAccess.js';
 import type { SystemRecordMemo } from '../../../needs.js';
 import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
-import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -1958,6 +1960,14 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
 }
 
 /**
+ * The GraphQL form of {@link isShareTakeOut}: every door that moves or merges content from one memory into another asks
+ * it for the source, after the source's write check, and again inside its transaction where the write check is repeated.
+ */
+export async function refuseShareTakeOut(ctx: Pick<Context, 'db' | 'userId'>, sourceMemoryId: string): Promise<void> {
+  if (await isShareTakeOut(ctx.db, ctx.userId, sourceMemoryId)) throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
+}
+
+/**
  * Verify the caller has write access to a specific memory.
  *
  * #6383 (hrn:node:hadronmemory.com:specs:cor:dmo:010:04, ruling 0195): a SOFT-DELETED memory takes no writes, whoever
@@ -2590,16 +2600,21 @@ export async function requireMemorySharePrincipal(
 // ── Asset upload helpers (spec 004-asset-upload) ──────────────────────────
 
 /**
- * Pluggable admin check used by `setAgentAssetUploadEnabled`. Returns
+ * Pluggable admin check used by `setAgentAssetUploadEnabled`, `softDeleteAsset` and `restoreAsset`. Returns
  * true for platform-level ADMIN/OWNER roles or for org-level ADMIN/OWNER
  * via OrgMember.
+ *
+ * #7701 item 8 (#1880 QMD): the platform role is read from the user row, so it is skipped for a caller that carries
+ * none (`carriesNoPlatformRole`: an impersonated session, a worker session's credential). `caller` is required for that
+ * reason: a call site binds it (`isOrgAdminForCaller(ctx)`), so none can drop it.
  */
 export async function isOrgAdminFor(
   db: PrismaClient,
   userId: string,
   organizationId: string,
+  caller: { impersonation?: unknown; workerCredential?: unknown },
 ): Promise<boolean> {
-  const user = await db.user.findUnique({
+  const user = carriesNoPlatformRole(caller) ? null : await db.user.findUnique({
     where: { id: userId },
     select: { roles: true },
   });
@@ -2612,6 +2627,11 @@ export async function isOrgAdminFor(
     where: { organizationId, userId, ...LIVE_ORG_MEMBERSHIP },
   });
   return !!member && (member.role === 'ADMIN' || member.role === 'OWNER');
+}
+
+/** {@link isOrgAdminFor} bound to the request's caller, in the shape the asset operations take. */
+export function isOrgAdminForCaller(caller: { impersonation?: unknown; workerCredential?: unknown }) {
+  return (db: PrismaClient, userId: string, organizationId: string): Promise<boolean> => isOrgAdminFor(db, userId, organizationId, caller);
 }
 
 export function assetUrn(memoryUrn: string, assetId: string): string {

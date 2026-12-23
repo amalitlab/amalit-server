@@ -6,9 +6,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { readBuildState, verifyBuiltHead, writeTestState, TEST_STATE_FILE, PUSH_STATE_FILE, PUSH_ATTEMPT_FILE } from './merge-train-test.mjs';
 export { PUSH_STATE_FILE, PUSH_ATTEMPT_FILE };
 import { spawnRunner, list, inBlockedWindow, assertOriginIsRepo } from './merge-train.mjs';
+import { safeDiagnostic } from './merge-train-diagnostic.mjs';
 
 // PUSH_STATE_FILE and PUSH_ATTEMPT_FILE are defined once in merge-train-test.mjs (`test` reads them too) and re-exported above.
 // #6206: the attempt marker is written just before the irreversible push and never removed by this code. The verified receipt
@@ -21,16 +23,7 @@ class PendingVerification extends Error {}
 /** #5976: a fresh, successful read of origin/main showed the tested head is not on it. Definitive, unlike a failed or lagging read. */
 class NotPublished extends Error {}
 
-/** Keep actionable git/gh diagnostics, scrub credential-bearing URL/header/token forms, and bound printed output. */
-export function safeDiagnostic(value) {
-  return String(value ?? '')
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\b(https?|ssh):\/\/[^\s/]*@/gi, '$1://[REDACTED]@')
-    .replace(/\bAuthorization:\s*(?:Basic|Bearer)\s+\S+/gi, 'Authorization: [REDACTED]')
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+|hdr_[A-Za-z0-9_]+|sk-[A-Za-z0-9_-]+)/g, '[REDACTED]')
-    .replace(/\b((?:password|passwd|token|secret|api[_-]?key)\s*[=:]\s*)[^\s&'"<>]+/gi, '$1[REDACTED]')
-    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim().slice(0, 1000);
-}
+export { safeDiagnostic };
 const diagnostic = r => { const s = safeDiagnostic(r.stderr); return s ? `: ${s}` : ''; };
 function readJson(run, command, args) {
   const r = run(command, args);
@@ -115,13 +108,17 @@ function writeAtomicRecord(gitDir, name, record) {
     renameSync(join(staging, TEST_STATE_FILE), join(gitDir, name));
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
-/** The receipt already on disk when it is a verified one for exactly this batch and exactly these verified PRs; otherwise null. */
+/**
+ * The receipt already on disk when it is a verified one for exactly this batch and exactly these verified PRs; otherwise null.
+ * The PR lists are compared by value (same order, same keys and values), not by their JSON text, so the order of a PR object's
+ * keys does not decide it (#8001).
+ */
 function readKeptReceipt(gitDir, record) {
   let r;
   try { r = JSON.parse(readFileSync(join(gitDir, PUSH_STATE_FILE), 'utf8')); } catch { return null; }
   const same = r && r.version === 1 && r.verified === true && r.status === 'PUSHED' && r.repo === record.repo && r.baseMain === record.baseMain &&
     r.batchHead === record.batchHead && typeof r.pushedAt === 'string' && Number.isFinite(Date.parse(r.pushedAt)) &&
-    JSON.stringify(r.prs) === JSON.stringify(record.prs);
+    isDeepStrictEqual(r.prs, record.prs);
   return same ? r : null;
 }
 const writePushReceipt = (gitDir, record) => writeAtomicRecord(gitDir, PUSH_STATE_FILE, record);

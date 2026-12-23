@@ -638,7 +638,9 @@ describe('#4855 the grant itself: worker-ref terms, no wildcard, no designation 
 
   it('no table or column designates a lifecycle worker (the grant is the authority): no session_lifecycle column, no restart end reason', async () => {
     const cols = await db.$queryRawUnsafe<Array<{ column_name: string }>>(`SELECT column_name FROM information_schema.columns WHERE table_name = 'workers' AND column_name ILIKE '%lifecycle%'`);
-    expect(cols).toEqual([]);
+    // #6211: `lifecycle_override` is the worker's own run lifecycle (LONG_LIVED or SHORT_LIVED, Holger QDU 2026-12-07), not
+    // a designation of who may restart a session; it is the only lifecycle column, and no other may appear.
+    expect(cols.map((c) => c.column_name)).toEqual(['lifecycle_override']);
     const reasons = await db.$queryRawUnsafe<Array<{ enumlabel: string }>>(`SELECT e.enumlabel FROM pg_enum e JOIN pg_type t ON t.oid = e.enumtypid WHERE t.typname = 'SessionEndReason'`);
     expect(reasons.map((r) => r.enumlabel)).not.toContain('dark_restart');
   });

@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { hostKeyDoorRecorded, markHostKeyUsesCollected, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { hostKeyDoorRecorded, markHostKeyUsesHeld, requestHostKeyUseStorage } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js';
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
@@ -83,12 +83,12 @@ describe('#7045 F3: one count for every transaction-written row', () => {
       await recordHostKeyUse(tx, { appKeyId: keyId, appId: w.appId, hostId: 'orca1' }, 'read', { count: 1 });
       throw new Error('rollback');
     }).catch(() => undefined);
-  const check = async (calls: Array<() => Promise<unknown>>, collecting = false) =>
+  const check = async (calls: Array<() => Promise<unknown>>, holding = false) =>
     requestHostKeyUseStorage.run(store(), async () => {
-      if (collecting) markHostKeyUsesCollected(); // #6234: what a GraphQL request does: the uses are held, not written
+      if (holding) markHostKeyUsesHeld(); // #6234: what a GraphQL request does: the uses are held, not written
       for (const call of calls) await call();
       // A written row is asked for by `count`, a held use by its transaction's status: one query either way.
-      const spy = collecting ? vi.spyOn(db, '$queryRaw') : vi.spyOn(db.hostKeyUse, 'count');
+      const spy = holding ? vi.spyOn(db, '$queryRaw') : vi.spyOn(db.hostKeyUse, 'count');
       try {
         return { recorded: await hostKeyDoorRecorded(db), queries: spy.mock.calls.length };
       } finally {

@@ -330,8 +330,8 @@
  *   takes the authority locks of the row `FOR SHARE` before it decides; on the pooled client it takes none, and its
  *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
- *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
- *   transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
+ *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first`, `allFirst` and `definition` lock
+ *   on the transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
  *   and `readGrantReach.reachesAnyone` only read, and `systemRecordAudience.batch` reads nothing.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
@@ -1100,7 +1100,9 @@ export interface MemoryAccessRules {
      * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
      * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
      *
-     * Input: memory ids, of any class. Result: the subset of them a live Agent points at; ownership and tenant play no part.
+     * Input: the ids of `system` rows (its one caller, `agentDefinitionIds`, passes no other class; the memory-only record
+     * returns every id it is given, which is only right for that reason). Result: the subset a live Agent points at;
+     * ownership and tenant play no part.
      */
     liveAgentDefinitionMemoryIds(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
@@ -1264,6 +1266,12 @@ export interface MemoryAccessRules {
     first(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryId: string }): Promise<void>;
     /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
     allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    /**
+     * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
+     * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
+     * anchors and locks, which those writes never took. Nothing for any other memory.
+     */
+    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string }): Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
     anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };
