@@ -37,6 +37,17 @@ describe('#7902 item 7: federatedRefResult answers as fed\'s federationRefusalOf
     expect(result).toEqual(fed ? urnRefusalResult(fed) : null);
     if (federated) expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringMatching(/^\[federation_not_supported\] /) }] });
   });
+
+  // #8164 item 6: parity with `urnRefusalResult` alone cannot notice both drifting together; the text itself is pinned once.
+  it('a node URN at an instance: the full literal answer', () => {
+    expect(federatedRefResult('hrn:node:acme.example:notes:intro@other.example')).toEqual({
+      isError: true,
+      content: [{
+        type: 'text',
+        text: '[federation_not_supported] The URN names an entity on another server ("<urn>@<instance>"). Federation is not supported yet; use a URN of this server, without the "@" suffix.',
+      }],
+    });
+  });
 });
 
 describe('#7902 item 7: federationRefusalResult', () => {
@@ -90,7 +101,7 @@ describe('#7902 item 7: scopeNoteLine', () => {
     expect(line).not.toContain('[degraded:scope_narrowed]');
   });
   it('names the dropped memories, singular and plural, with the degraded code', () => {
-    expect(scopeNoteLine(r({ droppedCount: 1 }))).toMatch(/ — 1 memory in this scope are not readable by you and were dropped\. \[degraded:scope_narrowed\]$/);
+    expect(scopeNoteLine(r({ droppedCount: 1 }))).toMatch(/ — 1 memory in this scope is not readable by you and was dropped\. \[degraded:scope_narrowed\]$/);
     expect(scopeNoteLine(r({ droppedCount: 3 }))).toMatch(/ — 3 memories in this scope are not readable by you and were dropped\. \[degraded:scope_narrowed\]$/);
   });
 });

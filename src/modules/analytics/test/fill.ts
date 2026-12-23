@@ -5,7 +5,7 @@
  * this file imports no module above `core`.
  *
  * **Not here:** `platform`'s slot `usageActivity` (`analytics` provides it, but its register and type are `platform`'s and
- * `analytics` may not import `platform`) stays in `src/composition/test/fillAboveCore.ts`, as does `analytics`' own slot
+ * `analytics` may not import `platform`) stays in `src/composition/test/fillComposition.ts`, as does `analytics`' own slot
  * `requestCountsAsActivity`, which `platform` provides.
  *
  * **Order:** `fillAboveCore.ts` calls `fillAnalyticsForTests()` after chatbot's. No slot here has a second provider, so the
@@ -41,7 +41,7 @@ export function fillAnalyticsForTests(): void {
   coreNeeds.provide('nodesUsed', 'analytics', (db, use, nodes, user) => {
     if (recordNodeUsage === null) {
       throw new Error(
-        "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/composition/test/fillAboveCore.ts " +
+        "core's slot nodesUsed was called before the test setup loaded the usage recorder (src/modules/analytics/test/fill.ts " +
           'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
       );
     }

@@ -6,7 +6,7 @@
  * that decides whether the node at an address is still the same node:
  *
  *   - GraphQL `createNode` (writeNodeCore mode 'create', spec 039 Phase 0 D1)  → refuses
- *   - runner `hadron_create_node` (src/lib/runner/tools/nodeTools.ts)          → refuses
+ *   - runner `amalit_create_node` (src/lib/runner/tools/nodeTools.ts)          → refuses
  *   - MCP `amalit_create_node` (src/mcp/server.ts)                             → OVERWROTE
  *
  * ...and the overwriting one is the surface AGENTS drive. The content was

@@ -138,7 +138,7 @@ describe('mintAssetDownloadUrl', () => {
   });
 
   it('allows download of a run-created asset (uploadedBy NULL)', async () => {
-    // hadron_store_file writes uploadedBy: null. Under the old
+    // amalit_store_file writes uploadedBy: null. Under the old
     // uploader-identity gate `null !== userId` held for every caller,
     // so server-authored assets were permanently undownloadable.
     await seedAsset({ uploadedBy: null });

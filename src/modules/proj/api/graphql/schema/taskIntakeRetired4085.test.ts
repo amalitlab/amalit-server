@@ -28,11 +28,14 @@ describe('#4085 retired intake surfaces', () => {
     expect((resolvers.Mutation as Record<string, unknown>).claimUntrackedTaskItems).toBeUndefined();
   });
 
-  it('a run no longer has the untracked list and claim tools; hadron_task_create stays', () => {
+  it('a run no longer has the untracked list and claim tools; amalit_task_create stays', () => {
     const names = TASK_TOOLS.map((t) => t.name);
-    expect(names).toContain('hadron_task_create');
-    expect(names).not.toContain('hadron_task_untracked_list');
-    expect(names).not.toContain('hadron_task_untracked_claim');
+    expect(names).toContain('amalit_task_create');
+    // #4534: under either prefix, so the pin does not pass only because the tools were renamed.
+    for (const prefix of ['hadron_', 'amalit_']) {
+      expect(names).not.toContain(`${prefix}task_untracked_list`);
+      expect(names).not.toContain(`${prefix}task_untracked_claim`);
+    }
   });
 
   it('the retired source files are gone', () => {
@@ -59,6 +62,7 @@ describe('#4085 the retired names survive nowhere else (string-level residue, wh
   const root = fileURLToPath(new URL('../../../../../../', import.meta.url));
   const retired = [
     'hadron_task_untracked',
+    'amalit_task_untracked', // #4534: the name the rename would have given it
     'untrackedTaskItems',
     'claimUntrackedTaskItems',
     'UntrackedTaskItem',

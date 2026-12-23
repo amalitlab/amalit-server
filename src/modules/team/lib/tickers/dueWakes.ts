@@ -154,6 +154,28 @@ const utcDay = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTC
 export const isStoppedShortLived = (lifecycle: string, activity: { holdsOpenSession: boolean } | undefined): boolean =>
   lifecycle === 'SHORT_LIVED' && !(activity?.holdsOpenSession ?? false);
 
+/**
+ * #8152: where a worker stands in one due-wakes pass, in the order the per-worker loop applies the checks: a stopped
+ * short-lived worker is handed nothing and counts nothing (#4234), before the dormant check; a dormant worker is never due
+ * but its mentions are counted, before either pause; then the worker's own pause; then the team pause (#2138), which
+ * still lets a stop notice through alone (#2022, R105).
+ */
+export type WorkerStanding = 'stopped' | 'dormant' | 'paused' | 'team-paused' | 'due';
+
+export function workerStanding(s: { stopped: boolean; dormant: boolean; ownPaused: boolean; teamPaused: boolean }): WorkerStanding {
+  if (s.stopped) return 'stopped';
+  if (s.dormant) return 'dormant';
+  if (s.ownPaused) return 'paused';
+  if (s.teamPaused) return 'team-paused';
+  return 'due';
+}
+
+/**
+ * #8152: does the loop read the scanned messages for a worker of this standing? Only for a dormant one (its count) and a
+ * due one (its wake). A team-paused worker's only possible wake is its stop notice, which carries no channel.
+ */
+export const readsMessages = (s: WorkerStanding): boolean => s === 'dormant' || s === 'due';
+
 /** The default daily wake budget: roster × (86,400 ÷ default self-subscribe cadence) × 2 (Q11). */
 export function defaultWakeBudget(roster: number, selfSubscribeCadenceSeconds: number): number {
   return Math.floor(roster * (86_400 / selfSubscribeCadenceSeconds) * 2);
@@ -641,9 +663,26 @@ export async function computeDueWakes(args: {
     countedOf.set(w.id, list);
   }
 
-  // One read per channel, from the lowest floor any worker needs.
+  // #8152 (#7127 item 5): each worker's standing, judged once, before the scan, in the order the loop below applies it.
+  // Only a worker whose result the loop uses is searched for: a stopped short-lived worker and a paused one (its own pause or
+  // a team pause) that is not dormant use no scanned message (a team-paused worker's stop-only wake reads none). A dormant
+  // worker stays in the scan, paused or not: its `dormant` count is read from the scanned messages (cor:agt:080:08, :14). A
+  // ticker that is not due is not a skip: a mention can still wake the worker.
+  const standingOf = new Map<string, WorkerStanding>();
+  for (const w of workers) {
+    standingOf.set(w.id, workerStanding({
+      stopped: isStoppedShortLived(effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle), activity.get(w.id)),
+      dormant: isWorkerDormant(activity.get(w.id)?.lastActiveAt, settings.sessionDormancyDays, now),
+      ownPaused: !!settingsOf.get(w.id)?.pausedUntil && settingsOf.get(w.id)!.pausedUntil!.getTime() > now.getTime(),
+      teamPaused: pendingOf.get(w.id) === 'TEAM_PAUSED',
+    }));
+  }
+  const scanned = (workerId: string) => readsMessages(standingOf.get(workerId)!);
+
+  // One read per channel, from the lowest floor any scanned worker needs.
   const floorOf = new Map<string, number>();
-  for (const list of countedOf.values()) {
+  for (const [workerId, list] of countedOf) {
+    if (!scanned(workerId)) continue;
     for (const c of list) {
       const lo = Math.max(c.seen, c.delivered);
       if (c.head > lo) floorOf.set(c.channelId, Math.min(floorOf.get(c.channelId) ?? Infinity, lo));
@@ -651,6 +690,7 @@ export async function computeDueWakes(args: {
   }
   const watchersOf = new Map<string, Watcher[]>();
   for (const w of workers) {
+    if (!scanned(w.id)) continue;
     const own = mentionTokenOf(w.name);
     const subsHere = subsOf.get(w.id) ?? [];
     const mentionsImmediate = (settingsOf.get(w.id)?.mentions ?? 'IMMEDIATE') === 'IMMEDIATE';
@@ -716,19 +756,20 @@ export async function computeDueWakes(args: {
     // type into, so it is handed nothing. Its mentions wait in the channel for its next run to read; a task starts that
     // run through the desired state (only a task starts it, G8), with the task as its first prompt.
     // #6211: the worker's own lifecycle when it has one, else its Agent's.
-    if (isStoppedShortLived(effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle), activity.get(w.id))) continue;
-    const isDormant = isWorkerDormant(activity.get(w.id)?.lastActiveAt, settings.sessionDormancyDays, now);
-    if (isDormant) {
+    // #8152: the standing judged before the scan (workerStanding), so the scan and this loop cannot disagree on who is skipped.
+    const standing = standingOf.get(w.id)!;
+    if (standing === 'stopped') continue;
+    if (standing === 'dormant') {
       const n = relevantMentionCount(inputs, w.id, workerTokens);
       if (n > 0) dormant.push({ workerId: w.id, mentions: n });
       continue; // never due
     }
     // A worker's own pause holds a stop notice too (cor:agt:080:11, Decided; Vera's receipt §4): it waits.
-    if (ws?.pausedUntil && ws.pausedUntil.getTime() > now.getTime()) continue; // a pause silences ticks AND mentions (Q2)
+    if (standing === 'paused') continue; // a pause silences ticks AND mentions (Q2)
     const stop = stopOf.get(w.id);
     // #2138 §3.6: a TEAM pause silences EVERY reason (ticks of every kind, mentions, task events), exactly as a worker's own pause does.
     // #2022: except one stop-signal notice (Holger R105), which then travels alone.
-    const teamPaused = pendingOf.get(w.id) === 'TEAM_PAUSED';
+    const teamPaused = standing === 'team-paused';
     if ((teamPaused) && !stop) continue;
     const stopReason = (n: PendingStopNotice) => ({ kind: 'STOP' as const, eventId: n.eventId, signalId: n.signalId, level: n.level, notice: n.notice, interrupt: n.interrupt });
     if (teamPaused) {

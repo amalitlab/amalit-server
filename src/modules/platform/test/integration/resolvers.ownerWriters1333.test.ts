@@ -492,7 +492,7 @@ describe('the App, its AppAgent link and its Agent are held while the write deci
   }, 30_000);
 });
 
-describe('the live headless path: hadron_update_node under the real run principal (Peter, #125592)', () => {
+describe('the live headless path: amalit_update_node under the real run principal (Peter, #125592)', () => {
   const ENTRY = () => `${org.urn}:mem:flow:entry`;
 
   /** The App's own team space (class app) with an OWNER-role rule: the one org memory a userless run reads by itself. */
@@ -520,7 +520,7 @@ describe('the live headless path: hadron_update_node under the real run principa
     // The production dispatch of a script node's declared tool call (no model needed): callScript -> admitAndExecuteTool.
     try {
       await makeProdRunDeps(db).callScript!(run as never, {
-        tool: 'hadron_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
+        tool: 'amalit_update_node', args: { urn: `hrn:node:${target.urn}:${loc}`, content: 'after' },
       } as never, { onToolCall: async () => true, log: vi.fn(), nodeUrn: ENTRY() } as never);
       return { code: 'OK', message: '' };
     } catch (e) {
@@ -541,7 +541,7 @@ describe('the live headless path: hadron_update_node under the real run principa
       },
     });
     try {
-      await makeProdRunDeps(db).callScript!(run as never, { tool: 'hadron_read_node', args: { urn: `hrn:node:${target.urn}:${loc}` } } as never,
+      await makeProdRunDeps(db).callScript!(run as never, { tool: 'amalit_read_node', args: { urn: `hrn:node:${target.urn}:${loc}` } } as never,
         { onToolCall: async () => true, log: vi.fn(), nodeUrn: ENTRY() } as never);
       return 'OK';
     } catch (e) {

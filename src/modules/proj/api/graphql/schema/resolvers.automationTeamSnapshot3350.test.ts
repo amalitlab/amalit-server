@@ -56,9 +56,9 @@ async function mintRun(userId: string | null = null, forApp = appId): Promise<Ap
 }
 const toolCtx = (run: AppRun) => ({ db, run, principal: runContext(db, run), log: vi.fn() });
 function snapshotTool() {
-  const found = resolveRunTools(['hadron_team_snapshot']);
+  const found = resolveRunTools(['amalit_team_snapshot']);
   expect(found.unknown, 'new run tool must exist').toEqual([]);
-  return found.tools.find(t => t.name === 'hadron_team_snapshot')!;
+  return found.tools.find(t => t.name === 'amalit_team_snapshot')!;
 }
 async function denied(p: Promise<unknown>, code: string) {
   const e = await p.then(() => null, error => error);

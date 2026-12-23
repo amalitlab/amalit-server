@@ -47,13 +47,13 @@ describe('platform registers its own test fillers (#6897)', () => {
 
   it('the composition runs platform\'s filler before the modules above', () => {
     expect(setupCode).toContain('fillPlatformForTests();');
-    // Whatever the modules above still fill in `fillAboveCore.ts` (the first `<module>Needs.provide(` line, whichever
-    // module it is) and the fillers of `proj` and `team` come after platform's block, so the pin names no one filler (#8046 F3).
+    // `fillAboveCore.ts` fills nothing itself since #8153: platform's filler comes before the composition's own
+    // (`fillCompositionForTests();`) and before the fillers of `proj` and `team`, so the pin names no other filler (#8046 F3).
     const platformAt = setupCode.indexOf('fillPlatformForTests();');
-    const firstProvide = setupCode.search(/^\s*\w+Needs\.provide\(/m);
-    expect(firstProvide, 'fillAboveCore.ts still fills a slot itself').toBeGreaterThan(0);
+    const compositionAt = setupCode.indexOf('fillCompositionForTests();');
+    expect(compositionAt, 'fillAboveCore.ts calls the composition filler').toBeGreaterThan(0);
     expect(platformAt).toBeGreaterThanOrEqual(0);
-    expect(platformAt).toBeLessThan(firstProvide);
+    expect(platformAt).toBeLessThan(compositionAt);
     expect(platformAt).toBeLessThan(setupCode.indexOf('fillProjForTests();'));
     expect(platformAt).toBeLessThan(setupCode.indexOf('fillTeamForTests();'));
   });

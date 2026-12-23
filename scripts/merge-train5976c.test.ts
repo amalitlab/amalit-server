@@ -99,7 +99,8 @@ describe('#5976 C safeDiagnostic: header and bearer forms', () => {
     const cases: [string, string, string][] = [
       ['https://user:SYNTHPASS@github.com/o/r.git', 'SYNTHPASS', 'https://[REDACTED]@github.com/o/r.git'],
       ['ssh://git:SYNTHKEY@github.com/o/r.git', 'SYNTHKEY', 'ssh://[REDACTED]@github.com/o/r.git'],
-      ['token=SYNTHTOK&x=1', 'SYNTHTOK', 'token=[REDACTED]&x=1'],
+      // #8057: a bare value runs to whitespace, so `&x=1` goes with the secret (a secret kept is worse than a message lost).
+      ['token=SYNTHTOK&x=1', 'SYNTHTOK', 'token=[REDACTED]'],
       ['NPM_TOKEN=SYNTHNPM', 'SYNTHNPM', 'NPM_TOKEN=[REDACTED]'],
       ['export DB_PASSWORD: SYNTHDB', 'SYNTHDB', 'export DB_PASSWORD: [REDACTED]'],
       ['password: SYNTHPW', 'SYNTHPW', 'password: [REDACTED]'],
@@ -151,7 +152,8 @@ describe('#5976 C safeDiagnostic: the forms the first review found (a closed lis
   it.each([
     ['pnpm --password SYNTHFLAG1 install', 'SYNTHFLAG1', 'pnpm --password [REDACTED] install'],
     ['cmd --token=SYNTHFLAG2 -v', 'SYNTHFLAG2', 'cmd --token=[REDACTED] -v'],
-    ['cmd -p --api-key SYNTHFLAG3', 'SYNTHFLAG3', 'cmd -p --api-key [REDACTED]'],
+    // #8057: a flag-shaped word is no longer a reason to keep -p's value, except for the mysql family (below); the value of -p goes, and so does the key's.
+    ['cmd -p --api-key SYNTHFLAG3', 'SYNTHFLAG3', 'cmd -p [REDACTED] [REDACTED]'],
     ['cmd --registry-token SYNTHFLAG4 x', 'SYNTHFLAG4', 'cmd --registry-token [REDACTED] x'],
   ])('redacts the value of the flag in %s', (input, secret, expected) => {
     const out = safeDiagnostic(input);
@@ -595,7 +597,8 @@ describe('#8025 the four pin gaps the reviews of #7998 found', () => {
   it('redacts an X-Amz-Credential value as well as the signature', () => {
     const out = safeDiagnostic('https://s3.example.test/x?X-Amz-Credential=SYNTHCRED1%2F20261222&X-Amz-Date=20261222');
     expect(out).not.toContain('SYNTHCRED1');
-    expect(out).toContain('X-Amz-Date=20261222');
+    // #8057: the value runs to whitespace, so the parameters after it go too (a secret kept is worse than a message lost).
+    expect(out).toBe('https://s3.example.test/x?X-Amz-Credential=[REDACTED]');
   });
 });
 
@@ -639,9 +642,11 @@ describe('#8025 the further forms named in the issue', () => {
   ])('redacts the value of -p in %s', (input, secret) => {
     expect(safeDiagnostic(input)).not.toContain(secret);
   });
-  it('leaves -p with a port number, or followed by another flag, alone', () => {
+  it('leaves -p with a port (ssh, docker run), or a bare mysql -p before another flag, alone', () => {
     expect(safeDiagnostic('ssh -p 2222 host')).toBe('ssh -p 2222 host');
     expect(safeDiagnostic('mkdir -p --verbose dir')).toBe('mkdir -p --verbose dir');
+    expect(safeDiagnostic('mysql -p --host db.example.test')).toBe('mysql -p --host db.example.test');
+    expect(safeDiagnostic('docker exec db mysql -pSYNTHEXEC1')).toBe('docker exec db mysql -p[REDACTED]');
   });
   // Kills: a flag value read as one word (a quote does not hide the rest); no `=` form for --user.
   it.each([
@@ -754,6 +759,27 @@ describe('#8025 the cost of a long line is linear in its length', () => {
     ['a secret name and colon repeated', 'token: '.repeat(N / 7)],
     ['a pass flag and its value repeated', '--pass x '.repeat(N / 9)],
     ['a private key header with no body repeated', '-----BEGIN A '.repeat(N / 13)],
+    // #8057: the two shapes the #8048 reads measured (a flag followed by a run alternating `_` and `-`: 14 s at 200k; whitespace after a key marker: 4.9 s at 100k).
+    ['a flag then a run alternating underscore and hyphen', `--${'_-'.repeat(N / 2)}`],
+    ['a word, a flag, then a run alternating hyphen and underscore', `x -${'-_'.repeat(N / 2)}`],
+    ['whitespace after -----BEGIN', `-----BEGIN${' '.repeat(N)}`],
+    ['whitespace after -----END inside a key', `-----BEGIN PRIVATE KEY-----\n-----END${' '.repeat(N)}`],
+    // #8057: the shapes of the rules it adds.
+    ['-u repeated', '-u '.repeat(N / 3)],
+    ['mysql with attached -p repeated', `mysql ${'-pX '.repeat(N / 4)}`],
+    ['short flags between semicolons', 'a;-p x;'.repeat(N / 7)],
+    ['short flags between newlines', 'git\n-p x '.repeat(N / 9)],
+    ['user:pw@host words', 'a:b@c '.repeat(N / 6)],
+    ['one word of colons ending in an at sign', `${'a:'.repeat(N / 2)}@h`],
+    ['one word of at signs', 'a@'.repeat(N / 2)],
+    ['Digest repeated', 'Digest a=1 '.repeat(N / 11)],
+    ['response= repeated', 'response='.repeat(N / 9)],
+    ['response= then hex digits', `response=${'a'.repeat(N)}`],
+    ['token prefixes repeated', `${'hf_'.repeat(N / 6)} ${'SK'.repeat(N / 4)} ${'pypi-'.repeat(N / 10)}`],
+    ['fullwidth letters', 'ｐ'.repeat(N)],
+    ['a short secret name repeated', 'my_auth '.repeat(N / 8)],
+    ['secret flags repeated', '--token '.repeat(N / 8)],
+    ['a bare value with delimiters repeated', 'password=a,b&'.repeat(N / 13)],
   ];
   it.each(shapes)('%s', (_name, text) => {
     const started = Date.now();
@@ -869,6 +895,352 @@ describe('#8025 the forms the second reads found', () => {
   });
   it('keeps what a non-secret name says', () => {
     expect(safeDiagnostic('user=bob host=db1 mode=fast')).toBe('user=bob host=db1 mode=fast');
-    expect(safeDiagnostic('x_auth=ok author=ann')).toBe('x_auth=ok author=ann');
+    // #8057: `x_auth=ok` is no longer here: a name ending in `_auth` is redacted (`my_auth=X` was a leak; a secret kept is worse than a message lost).
+    expect(safeDiagnostic('author=ann oauth=on')).toBe('author=ann oauth=on');
+  });
+});
+
+// #8057: the gaps found at #8048's head and the follow-ups of its reads. Every input is synthetic. Where two rules conflict, the secret
+// wins over the message (the header of scripts/merge-train-diagnostic.mjs): what a rule keeps is a short closed list, pinned below.
+const parts = (...pieces: string[]) => pieces.join('');
+
+describe('#8057 a secret that holds a delimiter loses its whole value', () => {
+  // Kills: a bare value that stops at `,` `&` `<` `>` or `}`.
+  it.each([
+    ['password=SYNTH,COMMA1', 'password=[REDACTED]'],
+    ['password=SYNTH&AMP1', 'password=[REDACTED]'],
+    ['password=SYNTH}BRACE1', 'password=[REDACTED]'],
+    ['password=SYNTH<LT1', 'password=[REDACTED]'],
+    ['token: SYNTH>GT1 next', 'token: [REDACTED] next'],
+    ['--password SYNTH,FLAGC1 next', '--password [REDACTED] next'],
+    ['{token:SYNTH}BRACE2}', '{token:[REDACTED]'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  it('still stops at whitespace and at a closing quote', () => {
+    expect(safeDiagnostic('password=a,b user=bob')).toBe('password=[REDACTED] user=bob');
+    expect(safeDiagnostic('{"password":"a,b","user":"bob"}')).toContain('"user":"bob"');
+  });
+  // The trade, pinned: what follows the secret in the same word goes with it.
+  it('takes the rest of the word with it', () => {
+    expect(safeDiagnostic('https://h.test/p?password=SYNTH&AMP2&user=bob ok')).toBe('https://h.test/p?password=[REDACTED] ok');
+  });
+});
+
+describe('#8057 -p attached to its value (the mysql family only)', () => {
+  // Kills: no attached rule; the rule not reading a quoted value; a command list without mysqldump or mariadb.
+  it.each([
+    ['mysql -pSYNTHATT1 db', 'SYNTHATT1'],
+    ["mysql -p'SYNTHATT2 x' db", 'SYNTHATT2'],
+    ['mysqldump --opt -pSYNTHATT3 db', 'SYNTHATT3'],
+    ['mariadb-dump -pSYNTHATT4 db', 'SYNTHATT4'],
+    ['Command failed: mysqladmin -u root -pSYNTHATT5 status', 'SYNTHATT5'],
+    ['mysql -p12345 db', '12345'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: an attached rule that does not look at the command; one that reads past a `;` or `&&`.
+  it('leaves an attached -p of another command alone', () => {
+    for (const text of ['gcc -pthread x.c', 'find . -print', 'cc -pipe -pedantic x.c', 'mysql db; gcc -pthread x.c', 'mysql db && gcc -pthread x.c']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  it('keeps what else the line says', () => {
+    expect(safeDiagnostic('mysql -pSYNTHATT6 db')).toBe('mysql -p[REDACTED] db');
+  });
+});
+
+describe('#8057 the token shapes named in the issue', () => {
+  // Built from parts, so no source line holds a whole token; each carries SYNTH.
+  const shapes: Array<[string, string]> = [
+    ['an AWS STS key id', parts('ASIA', 'SYNTH'.padEnd(16, '0'))],
+    ['a Stripe restricted key', parts('rk_', 'live_', 'SYNTH0123456789')],
+    ['a Stripe webhook secret', parts('whsec_', 'SYNTH0123456789ab')],
+    ['a Slack app-level token', parts('xapp-', '1-SYNTHA01-123-abcdef0123')],
+    ['a HuggingFace token', parts('hf_', 'SYNTH'.padEnd(34, '0'))],
+    ['a PyPI token', parts('pypi-', 'SYNTH'.padEnd(48, '0'))],
+    ['a DigitalOcean token', parts('dop_', 'v1_', 'SYNTH0123456789ab')],
+    ['a Twilio key', parts('SK', 'ab12'.repeat(8))],
+    ['a GitLab service account token', parts('glsa_', 'SYNTH_0123456789')],
+    ['a Linear key', parts('lin_', 'api_', 'SYNTH0123456789ab')],
+  ];
+  // Kills: the shape missing from the token list.
+  it.each(shapes)('redacts %s', (_name, token) => {
+    expect(safeDiagnostic(`failed with ${token} in the header`)).toBe('failed with [REDACTED] in the header');
+  });
+  // Kills: a prefix matched without its length or its boundary.
+  it('leaves words that start like one alone', () => {
+    for (const text of ['hf_hub_download failed', 'pypi-mirror failed', 'SKIP_CI=1', 'ASIA-PACIFIC', 'whsec_ok', 'lin_api_v2', 'glsa_ok', 'dop_v1_x', 'xapp-ok', parts('SK', 'ab12'.repeat(8), 'ff')]) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 names without a listed secret word', () => {
+  // Kills: no `auth`, `cred`, `dsn`, `sessionid` or whole-name `key` rule; one that needs `_auth` to start with an underscore.
+  it.each([
+    ['auth=SYNTHN1', 'SYNTHN1'],
+    ['key=SYNTHN2', 'SYNTHN2'],
+    ['cred=SYNTHN3', 'SYNTHN3'],
+    ['creds: SYNTHN4', 'SYNTHN4'],
+    ['sessionid=SYNTHN5', 'SYNTHN5'],
+    ['session_id: SYNTHN6', 'SYNTHN6'],
+    ['dsn=SYNTHN7', 'SYNTHN7'],
+    ['SENTRY_DSN=SYNTHN8', 'SYNTHN8'],
+    ['X-Auth: SYNTHN9', 'SYNTHN9'],
+    ['my_auth=SYNTHN10', 'SYNTHN10'],
+    ['{"key":"SYNTHN11"}', 'SYNTHN11'],
+    ['--key SYNTHN12', 'SYNTHN12'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a name test by prefix or by substring.
+  it('leaves names that only contain them alone', () => {
+    for (const text of ['author=ann', 'oauth=on', 'primary_key=id', 'keyboard=us', 'monkey=1', 'creditor=x', 'session=abc', 'dsnet=1']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 a Digest response', () => {
+  // Kills: no Digest rule; one that stops at the first word; no response rule.
+  it.each([
+    ['Digest username="u", realm="r", response="SYNTHDIG1abc"', 'SYNTHDIG1abc'],
+    ['Authorization Digest username="u", nonce="n", response="SYNTHDIG2"', 'SYNTHDIG2'],
+    ['response=0123456789abcdef0123456789abcdef', '0123456789abcdef'],
+    ['response: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"', '0123456789abcdef'],
+  ])('redacts it in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('leaves a response that is not a digest alone', () => {
+    for (const text of ['response=200', 'response: ok', 'Digest mismatch: sha256 differs', 'response=0123abc']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 userinfo without a scheme', () => {
+  // Kills: no rule for a word with a colon before its at sign.
+  it.each([
+    ['user:SYNTHNOSCH1@db.example.test:5432', '[REDACTED]@db.example.test:5432'],
+    ['connect to "user:SYNTHNOSCH2@db.example.test" failed', 'connect to "[REDACTED]@db.example.test" failed'],
+    ['user:SYNTHNOSCH3@db.example.test/path?x=1', '[REDACTED]@db.example.test/path?x=1'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  // Kills: a rule that takes any word with an at sign, or does not look at what follows it.
+  it('leaves an address, an scp path, an image digest and a path alone', () => {
+    for (const text of ['a@b.com', 'git@github.com:org/repo.git', 'nginx:1.25@sha256:abcdef0123456789', 'registry.test:5000/img:1.2@sha256:abc', 'src/a:b@c.d', 'user@host:22']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 fullwidth and compatibility letters are read as the letters they stand for', () => {
+  // Kills: no NFKC step.
+  it.each([
+    ['ｐａｓｓｗｏｒｄ＝SYNTHFW1', 'SYNTHFW1'],
+    [parts('ｇｈｐ', '_SYNTHFW2abcdef'), 'SYNTHFW2'],
+    ['Ａｕｔｈｏｒｉｚａｔｉｏｎ: Bearer SYNTHFW3', 'SYNTHFW3'],
+  ])('redacts %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('keeps the text of a coloured line: a colour code is not a line break', () => {
+    expect(safeDiagnostic('\u001b[31mmkdir -p x\u001b[0m failed')).toBe('mkdir -p x failed');
+  });
+  it('writes a compatibility form as its letters in what it keeps (the one change to a message)', () => {
+    expect(safeDiagnostic('ﬁle not found')).toBe('file not found');
+  });
+});
+
+describe('#8057 what a short flag or a name keeps, and what it still redacts', () => {
+  // Kills: a -p or -u rule that does not look at the command.
+  it.each([
+    'mkdir -p build/out failed',
+    'docker run -p 8080:80 img',
+    'docker run --rm --name web -p 80:80 img',
+    'docker container create -p 80:80 img',
+    'podman run -p 8080:80 img',
+    'nerdctl run -p 8080:80 img',
+    'docker run -p 127.0.0.1:8080:80 img',
+    'docker run -p 5000-5010:5000-5010 img',
+    'docker run -p 53:53/udp img',
+    'CI=1 git push -u origin main',
+    'sudo -E mkdir -p x',
+    'env -i git push -u origin main',
+    'sudo -n git push -u origin main',
+    'env mkdir -p x',
+    // Inside single quotes a backslash is a plain character: this one ends at the second quote, so the flag after it is the command's own.
+    "git add 'a\\' -p src",
+    'git -c "x=it\'s" push -u origin main',
+    'git -c core.pager="less -R" push -u origin main',
+    'Command failed: git push -u origin main',
+    'mkdir --parents -p build/out',
+    'mkdir my-p -p build/out',
+    'sort --unique -u names',
+    'time mkdir -p x',
+    'nohup mkdir -p x',
+    'exec mkdir -p x',
+    'command mkdir -p x',
+    'nice mkdir -p x',
+    'docker run -p 8080:80 -p 8443:443 img',
+    '(git status) mkdir -p x',
+    'mkdir -m 755 -p build/out failed',
+    'cp -p a b',
+    'install -p a b',
+    'rsync -p a b',
+    'ls -p dir',
+    'git push -u origin main',
+    'git add -p src',
+    'sort -u names',
+    'uniq -u names',
+    'ls -u dir',
+    '+ mkdir -p x/y',
+    'sudo mkdir -p /opt/x',
+    'Command failed: mkdir -p build/out',
+    'mkdir -v -p build/out failed',
+    '/usr/bin/mkdir -p build/out',
+    '(mkdir -p build/out)',
+  ])('keeps %s', (text) => {
+    expect(safeDiagnostic(text)).toBe(text);
+  });
+  // Kills: a carve-out that reads past `;`, `|`, `&&` or a newline, one for the whole docker family, or one for a name that looks harmless.
+  it.each([
+    ['docker login -u user -p SYNTHKEEP1', 'SYNTHKEEP1'],
+    ['sshpass -p SYNTHKEEP2 ssh h', 'SYNTHKEEP2'],
+    ['docker login -p SYNTHKEEP3 -u u', 'SYNTHKEEP3'],
+    ['git status; docker login -p SYNTHKEEP4', 'SYNTHKEEP4'],
+    ['git log | sshpass -p SYNTHKEEP5 ssh h', 'SYNTHKEEP5'],
+    ['git log\ndocker login -p SYNTHKEEP6', 'SYNTHKEEP6'],
+    ['git log && mongo -u u -p SYNTHKEEP7', 'SYNTHKEEP7'],
+    ['mkdir x; curl -u user:SYNTHKEEP8 https://h.test', 'SYNTHKEEP8'],
+    ['cmd -p SYNTHKEEP9', 'SYNTHKEEP9'],
+    // #8057 BLIND read: the command a flag belongs to is the one that runs it, not a word that merely stands in the same line.
+    ['git clone "$(curl -u admin:SYNTHKEEP10 https://h.example.test/x)"', 'SYNTHKEEP10'],
+    ['git clone `curl -u admin:SYNTHKEEP11 https://h.example.test/x`', 'SYNTHKEEP11'],
+    ['docker run --rm img sshpass -p SYNTHKEEP12 ssh host', 'SYNTHKEEP12'],
+    ['docker run --rm img curl -u admin:SYNTHKEEP13 https://h.example.test', 'SYNTHKEEP13'],
+    ['docker run -u SYNTHKEEP14 -p 8080:80 img', 'SYNTHKEEP14'],
+    ['git log && (sshpass -p SYNTHKEEP15 ssh host)', 'SYNTHKEEP15'],
+    // The value's shape keeps nothing: a number or a flag-shaped word is a secret after any command that is not on the list.
+    ['sshpass -p 12345678 ssh host', '12345678'],
+    ['docker login -u user -p 12345678', '12345678'],
+    ['sshpass -p -SYNTHKEEP16 ssh host', 'SYNTHKEEP16'],
+    ['MySQL -pSYNTHKEEP31 db', 'SYNTHKEEP31'],
+    ['gitsecrets -p SYNTHKEEP32', 'SYNTHKEEP32'],
+    ['docker run -p 12345678 img', '12345678'],
+    ['docker login -p 8080:80', '8080:80'],
+    ['ssh -p SYNTHKEEP17 host', 'SYNTHKEEP17'],
+    ['ssh -p 12345678 host', '12345678'],
+    // The three readers' forms (#8057): a command is the first word of its own segment, a lone `&`, a backtick, `$(` and a carriage return start a new one, and a flag inside a quote is not an option.
+    ['git status & docker login -p SYNTHKEEP18', 'SYNTHKEEP18'],
+    ['git status\rdocker login -p SYNTHKEEP19', 'SYNTHKEEP19'],
+    ["git -c core.sshCommand='sshpass -p SYNTHKEEP20 ssh' fetch", 'SYNTHKEEP20'],
+    ["git -c alias.x='!curl -u u:SYNTHKEEP21 https://h.test' x", 'SYNTHKEEP21'],
+    ['git -c core.sshCommand="sshpass -p SYNTHKEEP34 ssh" fetch', 'SYNTHKEEP34'],
+    ['docker run img mongo -u u -p SYNTHKEEP22', 'SYNTHKEEP22'],
+    // QA delta read: the first -p of a command is its own; a second belongs to what is nested in its arguments, and a closed group ends a command.
+    ['mkdir -p x docker login -p SYNTHKEEP44', 'SYNTHKEEP44'],
+    ['ls -p docker login -p SYNTHKEEP45', 'SYNTHKEEP45'],
+    ['mkdir -p "a b" docker login -p SYNTHKEEP46', 'SYNTHKEEP46'],
+    ['(git status) docker login -p SYNTHKEEP47', 'SYNTHKEEP47'],
+    ['sort -u a docker login -u SYNTHKEEP48', 'SYNTHKEEP48'],
+    // BLIND delta read: a value of a wrapper's option is not the command.
+    ['sudo -g git curl -u admin:SYNTHKEEP35 https://h.test', 'SYNTHKEEP35'],
+    ['sudo -h git sshpass -p SYNTHKEEP36 ssh h', 'SYNTHKEEP36'],
+    ['sudo -C ls docker login -p SYNTHKEEP37', 'SYNTHKEEP37'],
+    ['sudo -g mkdir sshpass -p SYNTHKEEP38 ssh h', 'SYNTHKEEP38'],
+    ['nice -n 5 git push -p SYNTHKEEP39', 'SYNTHKEEP39'],
+    // The text the control strip joins is not read as one command: a vertical tab, a form feed, a line separator.
+    ['git status\vdocker login -p SYNTHKEEP40', 'SYNTHKEEP40'],
+    ['git status\fdocker login -p SYNTHKEEP41', 'SYNTHKEEP41'],
+    ['git status\u2028docker login -p SYNTHKEEP42', 'SYNTHKEEP42'],
+    ['git status\u2029docker login -p SYNTHKEEP43', 'SYNTHKEEP43'],
+    // SECURITY delta read: every separator and erase the strips remove joins two lines; a wrapper option's value is not the command; quotes are read as a shell reads them.
+    ['git status\u001cdocker login -p SYNTHKEEP49', 'SYNTHKEEP49'],
+    ['git status\u001ddocker login -p SYNTHKEEP50', 'SYNTHKEEP50'],
+    ['git status\u001edocker login -p SYNTHKEEP51', 'SYNTHKEEP51'],
+    ['git status\u001fdocker login -p SYNTHKEEP52', 'SYNTHKEEP52'],
+    ['git status\u0085docker login -p SYNTHKEEP53', 'SYNTHKEEP53'],
+    ['git status\u001b[2Kdocker login -p SYNTHKEEP54', 'SYNTHKEEP54'],
+    ['git status\u001b[1Adocker login -p SYNTHKEEP55', 'SYNTHKEEP55'],
+    ['sudo -u git sshpass -p SYNTHKEEP56 ssh h', 'SYNTHKEEP56'],
+    ['exec -a git sshpass -p SYNTHKEEP57 ssh h', 'SYNTHKEEP57'],
+    ['env -u git docker login -p SYNTHKEEP58', 'SYNTHKEEP58'],
+    ['sudo -u mkdir sshpass -p SYNTHKEEP59 ssh h', 'SYNTHKEEP59'],
+    ['git -c core.sshCommand="sshpass \\" -p SYNTHKEEP60 ssh" fetch', 'SYNTHKEEP60'],
+    ["curl -d 'kind: git push' -u admin:SYNTHKEEP61 https://h.test", 'SYNTHKEEP61'],
+    ['curl -d "kind: git push" -u admin:SYNTHKEEP62 https://h.test', 'SYNTHKEEP62'],
+    ['docker login run -u u -p SYNTHKEEP23', 'SYNTHKEEP23'],
+    ['docker login -u git -p SYNTHKEEP24', 'SYNTHKEEP24'],
+    ['git diff $(sshpass -p SYNTHKEEP25 ssh h)', 'SYNTHKEEP25'],
+    ['podman create img sshpass -p SYNTHKEEP26 ssh h', 'SYNTHKEEP26'],
+    ['gitleaks -p SYNTHKEEP27', 'SYNTHKEEP27'],
+    ['git status $(docker login -p SYNTHKEEP28)', 'SYNTHKEEP28'],
+    ['npm run docker login -p SYNTHKEEP29', 'SYNTHKEEP29'],
+    ['docker run img mysql -u u -p SYNTHKEEP30', 'SYNTHKEEP30'],
+    ['curl -u 12345678 https://h.example.test', '12345678'],
+  ])('still redacts %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // `pass: 12` (a count of one to three digits) and `pwd: /home/x/work` (a directory under a well-known root), for those exact names only.
+  it.each(['pwd: /home/x/work', 'PWD=/home/runner/work/r', 'pass: 12', 'pass=3 fail=0', 'pass: 123'])('keeps %s', (text) => {
+    expect(safeDiagnostic(text)).toBe(text);
+  });
+  // Kills: the count or the directory kept for any name, or without its bound.
+  it.each([
+    ['pass: 1234', 'pass: [REDACTED]'],
+    ['pass: 123456', 'pass: [REDACTED]'],
+    ['password: 12', 'password: [REDACTED]'],
+    ['db_pass=12', 'db_pass=[REDACTED]'],
+    ['--pass 12', '--pass [REDACTED]'],
+    ['pwd=/AbCdEf', 'pwd=[REDACTED]'],
+    ['pwd: /home/x and more', 'pwd: /home/x and more'],
+    ['mysql_pwd=/home/x', 'mysql_pwd=[REDACTED]'],
+    ['pwd: /home/x/work+SYNTHKEEP10', 'pwd: [REDACTED]'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+});
+
+describe('#8057 a secret flag followed by a flag, and the pins the #8048 reads asked for', () => {
+  // Kills: a flag that takes the next flag as its value, so the secret after it stays.
+  it('reads the next flag on its own', () => {
+    expect(safeDiagnostic('x --token --password SYNTHFF1')).toBe('x --token --password [REDACTED]');
+    expect(safeDiagnostic('x --api-key --db_pass SYNTHFF2 y')).toBe('x --api-key --db_pass [REDACTED] y');
+    expect(safeDiagnostic('x --password -123')).toBe('x --password [REDACTED]');
+    // A single-dash flag next is a flag too.
+    expect(safeDiagnostic('x --api-key -password SYNTHFF3 y')).toBe('x --api-key -password [REDACTED] y');
+  });
+  // Kills: a flag rule that needs two hyphens.
+  it('redacts the value of a single-dash secret flag', () => {
+    expect(safeDiagnostic('-password SYNTHSD1')).toBe('-password [REDACTED]');
+    expect(safeDiagnostic('x -token SYNTHSD2 y')).toBe('x -token [REDACTED] y');
+  });
+  // Kills: a pass that scans a redacted value again and finds a name inside it.
+  it('does not read inside a value it redacted', () => {
+    expect(safeDiagnostic('--password "a --db_pass b" next')).toBe('--password [REDACTED] next');
+    expect(safeDiagnostic('password="x token=y" next')).toBe('password=[REDACTED] next');
+  });
+  // Kills: a name with no value taking the next word, or the text after it.
+  it('leaves a secret name with no value as it is', () => {
+    expect(safeDiagnostic('password=')).toBe('password=');
+    expect(safeDiagnostic('error: token:')).toBe('error: token:');
+    expect(safeDiagnostic('x password= ')).toBe('x password=');
+  });
+  // Kills: the footer, the `[A-Z]` words of the header, and the BLOCK suffix each missing from the key pattern.
+  it.each([
+    ['-----BEGIN ENCRYPTED PRIVATE KEY-----\nSYNTHKP1\n-----END ENCRYPTED PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHKP2\n-----END PGP PRIVATE KEY BLOCK----- after', '[REDACTED] after'],
+    ['-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHKP3\n-----END OPENSSH PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PRIVATE KEY-----\nSYNTHKP4\n-----END\nPRIVATE KEY-----\ntail', '[REDACTED]\ntail'],
+    ['-----BEGIN RSA EC DSA PRIVATE KEY-----\nSYNTHKP5\n-----END RSA EC DSA PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PRIVATE KEY-----\nSYNTHKP6\n-----END   \n  PRIVATE  \n KEY-----   after', '[REDACTED]   after'],
+  ])('redacts the key in %s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  it('leaves a certificate alone', () => {
+    const text = '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----';
+    expect(safeDiagnostic(text)).toBe(text);
   });
 });

@@ -102,8 +102,8 @@ describe('#8094 item 9: a session argument naming its own session by handle is i
   for (const mode of ['sessionless', 'sessionful'] as const) {
     it(`MCP (${mode}): the handle of its own session is accepted, the handle of another is refused`, async () => {
       const node = { urn: 'hrn:node:wci.test:none:x', name: 'x' };
-      expect(said(await tool(mode, a.raw, 'hadron_create_node', { ...node, session: a.handle }))).toContain('Memory not found');
-      const other = await tool(mode, a.raw, 'hadron_create_node', { ...node, session: b.handle });
+      expect(said(await tool(mode, a.raw, 'amalit_create_node', { ...node, session: a.handle }))).toContain('Memory not found');
+      const other = await tool(mode, a.raw, 'amalit_create_node', { ...node, session: b.handle });
       if (mode === 'sessionless') expect([other.status, other.json.code]).toEqual([403, 'WORKER_CREDENTIAL_OTHER_SESSION']);
       else expect(said(other)).toContain('[worker_credential_other_session]');
     });
@@ -114,20 +114,20 @@ describe('#8094 item 9, the other branches (BLIND P2/P3 at c5e336b0)', () => {
   const open = async (id: string) => (await db.session.findUniqueOrThrow({ where: { id }, select: { endedAt: true } })).endedAt === null;
 
   for (const mode of ['sessionless', 'sessionful'] as const) {
-    it(`MCP (${mode}): a tool whose own argument is \`id\` (hadron_end_session) judges a handle by the id it resolves to`, async () => {
-      const other = await tool(mode, a.raw, 'hadron_end_session', { id: b.handle });
+    it(`MCP (${mode}): a tool whose own argument is \`id\` (amalit_end_session) judges a handle by the id it resolves to`, async () => {
+      const other = await tool(mode, a.raw, 'amalit_end_session', { id: b.handle });
       // Both modes answer this one as a tool result: the id is the tool's own argument, not the request's session name.
       expect(said(other), JSON.stringify(other.json).slice(0, 300)).toContain('[worker_credential_other_session]');
       expect(await open(b.sessionId)).toBe(true);
       // Its own handle is its own: not refused as another session (it ends the credential's own session, so this goes last).
-      const own = await tool(mode, a.raw, 'hadron_end_session', { id: a.handle });
+      const own = await tool(mode, a.raw, 'amalit_end_session', { id: a.handle });
       expect(said(own)).not.toContain('[worker_credential_other_session]');
       expect(own.status).toBe(200);
     });
 
     it(`MCP (${mode}): a handle that names no session is refused as another session, not accepted`, async () => {
       const node = { urn: 'hrn:node:wci.test:none:x', name: 'x' };
-      const unknown = await tool(mode, a.raw, 'hadron_create_node', { ...node, session: 'no-such-handle-00' });
+      const unknown = await tool(mode, a.raw, 'amalit_create_node', { ...node, session: 'no-such-handle-00' });
       if (mode === 'sessionless') expect(unknown.status).toBeGreaterThanOrEqual(400);
       else expect(said(unknown)).toContain('[worker_credential_other_session]');
     });
