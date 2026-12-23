@@ -175,26 +175,28 @@ describe('the acceptance cases', () => {
     ]);
   });
 
-  it('S3: a hard-deleted session leaves an event this App stamped: reported unattributed with no account, never dropped', async () => {
+  it('S3: a session deleted after the use (ordinary deletion, soft) is reported unattributed, never dropped, never to another worker', async () => {
+    // Only erasure and the miscast-worker delete remove a session for good; that use is the draft's S8 (pinned below).
     const s = await session({ workerId: ada, label: 'team-a' });
+    const t = await task({ workerId: ada, startedMin: 0 });
     await use({ sessionId: s, appId: app.id, min: 20 });
-    await db.session.delete({ where: { id: s } });
-    expect(await rowsOf()).toEqual([{ account: null, worker: null, task: null, events: 1, ambiguous: 0 }]);
+    await use({ sessionId: s, min: 21 });
+    await db.session.update({ where: { id: s }, data: { deletedAt: new Date() } });
+    const rows = await rowsOf();
+    expect(rows).toEqual([{ account: 'team-a', worker: null, task: null, events: 2, ambiguous: 0 }]);
+    expect(JSON.stringify(rows)).not.toContain(t.id);
   });
 
-  it('S8: a session removed for good takes with it the use whose event carries no App; ordinary (soft) deletion keeps it', async () => {
+  it('S8: a session removed for good takes its use from every App, stamped or not; ordinary (soft) deletion keeps it', async () => {
     // Erasure and the miscast-worker delete are the only hard deletes of a session (draft S8, "what an erasure takes with it").
     const gone = await session({ workerId: ada, label: 'team-a' });
     const soft = await session({ workerId: bea, label: 'team-a' });
     await use({ sessionId: gone, min: 20 }); // a worker's own request: no App on the event
-    await use({ sessionId: gone, appId: app.id, min: 21 }); // stamped with the App: stays, unattributed
+    await use({ sessionId: gone, appId: app.id, min: 21 }); // stamped with the App: gone as well
     await use({ sessionId: soft, min: 22 });
     await db.session.delete({ where: { id: gone } });
     await db.session.update({ where: { id: soft }, data: { deletedAt: new Date() } });
-    expect(await rowsOf()).toEqual([
-      { account: 'team-a', worker: null, task: null, events: 1, ambiguous: 0 },
-      { account: null, worker: null, task: null, events: 1, ambiguous: 0 },
-    ]);
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: null, task: null, events: 1, ambiguous: 0 }]);
   });
 
   it('a session with no worker is unattributed under its account', async () => {
@@ -416,6 +418,13 @@ describe('the App fence', () => {
     const theirs = await session({ workerId: cid, appId: appB.id, label: 'team-b' });
     await use({ sessionId: null, appId: appB.id, min: 10 });
     await use({ sessionId: theirs, appId: appB.id, min: 11 });
+    const ours = await session({ workerId: ada, label: 'team-a' });
+    await use({ sessionId: ours, min: 12 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
+  });
+
+  it('an event this App stamped that never had a session is outside the rule and not reported', async () => {
+    await use({ sessionId: null, appId: app.id, min: 10 });
     const ours = await session({ workerId: ada, label: 'team-a' });
     await use({ sessionId: ours, min: 12 });
     expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);

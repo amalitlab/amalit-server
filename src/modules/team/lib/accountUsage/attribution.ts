@@ -8,14 +8,14 @@
  *  1. events whose session is the App's (`sessions.app_id`). A worker's own request carries its session, not the App
  *     (`usage_events.app_id` is the request's App credential or selection, so it is usually null for a worker), so the
  *     session is the App fence. Reported with the session's account, and with its worker unless the session is deleted.
- *  2. events the App itself stamped (`usage_events.app_id`) whose session is gone (hard-deleted: SET NULL), was never set,
- *     or is another App's. Reported with NO account and NO worker: another App's session never names its worker or its
- *     account here (cross-tenant), and a gone session has neither to give.
+ *  2. events the App itself stamped (`usage_events.app_id`) in another App's session. Reported with NO account and NO
+ *     worker: another App's session never names its worker or its account here (cross-tenant).
+ * An event with no session is outside the rule (the draft's scope): the account is recorded on the session, so it has none.
+ * The data cannot tell an event whose session was removed (SET NULL) from one that never had a session, so neither is read.
  * WHAT IS NOT REPORTED (the draft's S8, "what an erasure takes with it"). Ordinary session deletion is soft (`deleted_at`)
  * and drops nothing: arm 1 still reads it. Only two paths remove sessions for good: person-data erasure
  * (`erasePersonData`) and the miscast-worker delete (`resolvers.worker.ts`, which the census allows only for a pristine
- * casting). Their events lose the session (SET NULL); one that carries no App (a worker's own request) then belongs to no
- * App and is reported for none, as the rule says. One that carries an App stays in arm 2, unattributed.
+ * casting). Their events lose the session (SET NULL) and are reported for no App, whether or not they carry one.
  *
  * THE TASK. A use belongs to the task the worker held when it held exactly one started task of the App. The task rows
  * name it: a row's current holder holds the task from the later of its start and its assignment (draft; a reassignment
@@ -142,7 +142,7 @@ export async function attributeAccountUse(db: Pick<PrismaClient, 'agentTask' | '
       SELECT e.created_at, e.tokens_in, e.tokens_out, NULL::text, NULL::text
         FROM usage_events e
         LEFT JOIN sessions s ON s.id = e.session_id
-       WHERE e.app_id = ${q.appId}
+       WHERE e.app_id = ${q.appId} AND e.session_id IS NOT NULL
          AND e.created_at >= ${from} AND e.created_at < ${to} AND e.deleted_at IS NULL
          AND (s.id IS NULL OR s.app_id IS DISTINCT FROM ${q.appId})
     )

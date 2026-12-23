@@ -7573,14 +7573,14 @@ const restTypeDefs = `#graphql
     the use in taskAmbiguousEvents, never giving it to one of them. Two limits under-attribute, never misattribute (the
     draft's S9 and S10): a task names only its current holder, so an earlier holder's use of a task that has since moved to
     another worker has no task; and a use has no task when the task's history shows the worker holding another task then
-    that has left it since (handed back, rejected, released, parked, moved away or cancelled), or cannot prove who held a
-    task when. Nothing is dropped: a session with no worker, a deleted session and a session that recorded no account are
-    reported with no worker or no account. An event the App stamped from a session that is gone or is another App's is
-    reported with neither, so another App's worker or account is never named, and a session's worker that is not this App's
-    own is never named either. One exception, per the draft's S8 (what an erasure takes with it): two paths remove sessions
-    for good, person-data erasure and the miscast-worker delete (a pristine casting only), and a use whose session they
-    removed and whose event carries no App is no longer reported for any App; an event that carries an App stays reported,
-    unattributed. Ordinary (soft) deletion drops nothing. The window is at most 31 days; to after
+    that has left it since (handed back, rejected, parked, moved away or cancelled), or cannot prove who held a
+    task when. A usage event with no session is outside the rule and not reported, even one the App stamped: the account
+    is recorded on the session, so it has none. So, per the draft's S8 (what an erasure takes with it), the two paths that
+    remove sessions for good, person-data erasure and the miscast-worker delete (a pristine casting only), take a removed
+    session's use from every App: its events lose the session and are no longer reported. Otherwise nothing is dropped: a
+    session with no worker, a deleted (soft) session and a session that recorded no account are reported with no worker or
+    no account. An event the App stamped from another App's session is reported with neither, so another App's worker or
+    account is never named, and a session's worker that is not this App's own is never named either. The window is at most 31 days; to after
     from. account narrows to one label; workerRef (an id or worker URN) to one worker of this App, and one of another App
     answers BAD_USER_INPUT exactly like one that names nothing. Rows are ordered by account (none last), worker name (none
     last), then task (none first), and paged by first (default 50, 1 to 200) and the opaque cursor after. Arguments are
@@ -16335,9 +16335,9 @@ const restTypeDefs = `#graphql
 
   "#7987: one group of accountUseByWorker: the use of one account by one worker under one task. A null part is unattributed."
   type AccountUseRow {
-    "The label the session recorded at its start; null when it recorded none, or the session is gone or another App's."
+    "The label the session recorded at its start; null when it recorded none, or the session is another App's."
     account: String
-    "Null when the session had no worker, was deleted, is gone or is another App's, or its worker is not this App's."
+    "Null when the session had no worker, was deleted (soft), or is another App's, or its worker is not this App's."
     worker: AccountUseWorker
     "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents), or when the task could not be proven: an earlier holder's use of a task that moved to another worker, or a use beside a task that has since left the worker or whose history proves nothing (the draft's S9 and S10)."
     task: AccountUseTask
