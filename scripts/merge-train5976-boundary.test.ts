@@ -328,11 +328,10 @@ describe('#5976 item 4: the execution boundary', () => {
   it('a socket URL is refused for the batch, and the batch default stays TCP (#8236)', () => {
     const socket = defaultTestDbUrl({ env: {}, socketExists: true });
     expect(socket).toContain('host=/var/run/postgresql');
-    expect(testDatabaseUrl({ TEST_DATABASE_URL: socket })).toEqual({ ok: false, reason: expect.stringMatching(/other than this one/) });
-    expect(testDatabaseUrl({ TEST_DATABASE_URL: 'postgresql://holger@localhost/hadron_test?host=/var/run/postgresql' }).ok).toBe(false);
-    expect(testDatabaseUrl({})).toEqual({ ok: true, url: 'postgresql://holger@localhost:5432/hadron_test' });
-    // with no TEST_DATABASE_URL the batch takes its own default, never the harness's, whether or not the socket exists
+    expect(testDatabaseUrl({ TEST_DATABASE_URL: socket }).ok).toBe(false);
+    // with no TEST_DATABASE_URL the batch takes its own default, never the harness's socket default
     expect(testDatabaseUrl({})).toEqual({ ok: true, url: TCP_TEST_DB_URL });
+    expect(testDatabaseUrl({})).not.toEqual({ ok: true, url: socket });
   });
 
   it('test refuses before any batch command runs, records the refusal as an ERROR result, and leaves no lock', async () => {

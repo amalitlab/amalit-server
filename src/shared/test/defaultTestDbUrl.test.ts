@@ -29,7 +29,7 @@ describe('defaultTestDbUrl (#8236)', () => {
     expect(defaultTestDbUrl({ env, socketExists: false })).toBe(env.TEST_DATABASE_URL);
   });
 
-  it('with no option, it reads process.env and the real socket path', () => {
+  it('with no option, it reads process.env (the override wins over whatever the real socket path holds)', () => {
     vi.stubEnv('TEST_DATABASE_URL', 'postgresql://ci@localhost:5433/ci_db');
     expect(defaultTestDbUrl()).toBe('postgresql://ci@localhost:5433/ci_db');
   });
@@ -49,8 +49,13 @@ describe('the URL helpers take the one accepted socket form (#8236)', () => {
     expect(baseDbName(socket)).toBe('hadron_test');
   });
 
-  it('isLocalDbHost is true for it', () => {
+  it('isLocalDbHost is true for it, and false when host= names another machine (the parameter replaces the URL host)', () => {
     expect(isLocalDbHost(socket)).toBe(true);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=localhost')).toBe(true);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=db.prod.example.com')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=10.0.0.5')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=/var/run/postgresql&host=db.prod.example.com')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@db.prod.example.com/db?host=/var/run/postgresql')).toBe(false);
   });
 
   it('baseTestDbUrl, workerDbUrl, maintenanceUrl and runTemplateUrl keep host= and change only what they name', () => {

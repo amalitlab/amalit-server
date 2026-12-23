@@ -1,5 +1,5 @@
 /**
- * #8236 (step 2, Holger's QYB decision): where the test harness connects when `TEST_DATABASE_URL` is not set.
+ * #8236 (step 2, the decision recorded on that issue): where the test harness connects when `TEST_DATABASE_URL` is not set.
  *
  * On a host whose Postgres has a unix socket at `/var/run/postgresql` (orca1, where `holger` is admitted by `peer` on it) the
  * default is the one accepted socket form, `postgresql://holger@localhost/hadron_test?host=/var/run/postgresql`. It parses with
@@ -8,12 +8,15 @@
  * accepted: `new URL` throws on it.
  *
  * Anywhere else (a machine without that socket: macOS, a dev box with Postgres on TCP only, a CI lane) the default stays the
- * TCP URL it has always been, so the socket default removes no platform. `TEST_DATABASE_URL`, when set, wins as before.
+ * TCP URL it has always been. `TEST_DATABASE_URL`, when set, wins as before, and it is the escape hatch: the socket's existence
+ * does not prove that `holger` may log in over it (a socket with `peer` and no map for the OS user refuses). A host whose socket
+ * exists but does not admit `holger` sets `TEST_DATABASE_URL` to its TCP URL. The file name carries the default port 5432; a
+ * cluster on another port has another socket file, which this does not look for (set `TEST_DATABASE_URL` there too).
  *
  * Imports nothing above `shared`, and only `node:fs`: `vitest.config.ts` and `dbWorkers.ts` both ask it. The merge train does NOT:
  * `scripts/merge-train-test.mjs` keeps its own TCP default and refuses a `host=` parameter (`scripts/merge-train5976-boundary.test.ts`).
  */
-import { existsSync } from 'node:fs';
+import { statSync } from 'node:fs';
 
 /** The directory Postgres keeps its unix socket in on a Debian-family host, and the socket file inside it. */
 export const PG_SOCKET_DIR = '/var/run/postgresql';
@@ -36,5 +39,10 @@ export function defaultTestDbUrl(opts: DefaultTestDbUrlOptions = {}): string {
   const env = opts.env ?? process.env;
   const set = env.TEST_DATABASE_URL;
   if (set !== undefined) return set;
-  return (opts.socketExists ?? existsSync(PG_SOCKET_FILE)) ? SOCKET_TEST_DB_URL : TCP_TEST_DB_URL;
+  return (opts.socketExists ?? socketFileExists()) ? SOCKET_TEST_DB_URL : TCP_TEST_DB_URL;
+}
+
+/** A unix socket at {@link PG_SOCKET_FILE} (the shell scripts test `-S`: a regular file of that name is not a socket). */
+function socketFileExists(): boolean {
+  try { return statSync(PG_SOCKET_FILE).isSocket(); } catch { return false; }
 }

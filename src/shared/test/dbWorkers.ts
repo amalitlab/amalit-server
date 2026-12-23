@@ -268,8 +268,8 @@ export function runTemplateUrl(runId: string, base = baseDbName()): string {
  * machine assumption. Remote DBs remain unsupported.
  */
 export function isLocalDbHost(url = baseTestDbUrl()): boolean {
-  const host = new URL(url).hostname;
-  return (
+  const u = new URL(url);
+  const isLocalName = (host: string): boolean => (
     host === '' ||
     host === 'localhost' ||
     host === '127.0.0.1' ||
@@ -277,6 +277,13 @@ export function isLocalDbHost(url = baseTestDbUrl()): boolean {
     host === '::1' ||
     host.endsWith('.localhost')
   );
+  if (!isLocalName(u.hostname)) return false;
+  // #8236: a `host=` parameter replaces the URL's host for node-postgres and libpq, so `postgresql://holger@localhost/db?host=db.example`
+  // connects to db.example. It counts as local only when it is a socket directory (an absolute path) or a local name.
+  for (const h of u.searchParams.getAll('host')) {
+    if (!h.startsWith('/') && !isLocalName(h)) return false;
+  }
+  return true;
 }
 
 /** Postgres NAMEDATALEN - 1. Longer identifiers are TRUNCATED, not rejected. */

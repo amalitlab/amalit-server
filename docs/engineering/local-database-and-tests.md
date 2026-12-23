@@ -28,7 +28,10 @@ accepted: `new URL` throws on it, and `dbWorkers.ts` parses every URL with it. W
 box with TCP only, CI), the default is the TCP URL, unchanged. The rule lives in one helper,
 `src/shared/test/defaultTestDbUrl.ts` (`vitest.config.ts` and `dbWorkers.ts`'s `baseTestDbUrl` both ask it); the three dev scripts
 (`scripts/dev-setup.sh`, `scripts/reset-db.sh`, `scripts/dev-from-prod-snapshot.sh`) carry the same rule in shell. `TEST_DATABASE_URL`,
-when set, wins. A checkout's `.env` `DATABASE_URL` is its own: it is not rewritten by this default. The merge train is not the
+when set, wins, and it is the escape hatch: a socket that exists does not prove `holger` may log in over it (a `peer` rule with no
+map for your OS user refuses), so a host in that state sets `TEST_DATABASE_URL` to its TCP URL; the helper looks only for the default
+port's socket file `.s.PGSQL.5432` and tests that it is a socket, as the scripts' `-S` does. `isLocalDbHost` also inspects a `host=`
+parameter: a socket directory or a local name counts as local, another machine's name does not. A checkout's `.env` `DATABASE_URL` is its own: it is not rewritten by this default. The merge train is not the
 harness: `scripts/merge-train-test.mjs` keeps its TCP default and refuses a `host=` parameter, so the batch stays on TCP as
 `hadron_train` (pinned in `scripts/merge-train5976-boundary.test.ts`).
 
