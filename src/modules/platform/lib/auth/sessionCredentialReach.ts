@@ -11,6 +11,8 @@ import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { AccessOperation } from '../../../core/needs.js';
 
 type Db = Pick<PrismaClient, 'workerSessionCredential' | 'app' | 'memory' | 'worker'>;
+/** What reading the credential's row and its App's owner needs (the App predicates ask only that). */
+type OwnerDb = Pick<PrismaClient, 'workerSessionCredential' | 'app'>;
 
 type CredentialOwner = {
   credential: { appId: string; holderUserId: string; workerId: string };
@@ -24,7 +26,7 @@ type CredentialOwner = {
  * the MCP access map, and so scopes its memo to one tool call with `AsyncLocalStorage`, never to the connection.) A list
  * asks the rule once for all its rows instead (`filterReadableMemoryRecords`).
  */
-async function credentialOwner(db: Db, credentialId: string): Promise<CredentialOwner | null> {
+async function credentialOwner(db: OwnerDb, credentialId: string): Promise<CredentialOwner | null> {
   const credential = await db.workerSessionCredential.findUnique({
     where: { id: credentialId },
     select: { appId: true, holderUserId: true, workerId: true },
@@ -90,7 +92,7 @@ export async function sessionCredentialAllows(
  * `isAppParticipant`, the one App-participation predicate, as impersonation bounds it to one organization.
  */
 export async function sessionCredentialReachesApp(
-  db: Db,
+  db: OwnerDb,
   credentialId: string,
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
@@ -99,7 +101,7 @@ export async function sessionCredentialReachesApp(
 
 /** #7970: {@link sessionCredentialReachesApp} for many Apps, the credential's row read once: the Apps of `apps` it reaches. */
 export async function sessionCredentialAppsReached<A extends { organizationId: string | null; ownerUserId: string | null }>(
-  db: Db,
+  db: OwnerDb,
   credentialId: string,
   apps: readonly A[],
 ): Promise<A[]> {

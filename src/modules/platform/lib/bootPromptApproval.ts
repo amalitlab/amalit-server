@@ -36,11 +36,12 @@ export type BootPromptApprovalGate =
   | { placed: true; refusal: BootPromptApprovalRefusalCode | null };
 
 export type BootPromptApprovalCaller = {
-  db: Pick<PrismaClient, 'memory' | 'agent' | 'app' | 'orgMember' | 'appMember'>;
+  db: Pick<PrismaClient, 'memory' | 'agent' | 'app' | 'orgMember' | 'appMember' | 'workerSessionCredential'>;
   userId?: string;
   impersonation?: unknown;
   roles?: readonly string[];
   clientId?: string | null;
+  workerCredential?: Readonly<{ id: string }>;
 };
 
 /**
