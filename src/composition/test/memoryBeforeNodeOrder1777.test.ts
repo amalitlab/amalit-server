@@ -412,7 +412,7 @@ describe('deadlock-victim answer of a merge with committed batches (#1777 D1777-
       return real(...a);
     }) as never);
     const err = await mergeMemoryGraph(db, {
-      ownerLimitCaller: null, sourceMemoryId: mem.id, targetMemoryId: other.id, fields: new Set(['CONTENT', 'EDGES']),
+      ownerLimitCaller: null, authorizeSource: null, sourceMemoryId: mem.id, targetMemoryId: other.id, fields: new Set(['CONTENT', 'EDGES']),
       deleteSourceMem: false, editor: { userId }, batchSize: 1, classifyPageSize: 1,
     }).then(() => null, (e) => e);
     expect(err?.extensions?.code).toBe('MEMORY_WRITE_CONFLICT');
