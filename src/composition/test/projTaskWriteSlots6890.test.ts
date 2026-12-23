@@ -17,13 +17,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { projNeeds } from '../../modules/proj/needs.js';
 import { codeWithoutComments } from '../../shared/test/fillerPins.js';
 
-const TASK_SLOTS = ['assigneeStops', 'wakeBudget', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
+const TASK_SLOTS = ['assigneeStops', 'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads'] as const;
 type TaskSlot = (typeof TASK_SLOTS)[number];
 
 /** `team`'s own functions, as `team` defines them: what each slot must hold, not what a test substitutes. */
 async function teamFunctions(): Promise<Record<TaskSlot, Record<string, unknown>>> {
   const enforce = await import('../../modules/team/lib/stopSignals/enforce.js');
-  const dueWakes = await import('../../modules/team/lib/tickers/dueWakes.js');
   const launch = await import('../../modules/team/lib/hostOperations/launch.js');
   const sessionEnd = await import('../../modules/team/lib/hostOperations/sessionEnd.js');
   const contextReset = await import('../../modules/team/lib/contextReset/contextReset.js');
@@ -31,7 +30,6 @@ async function teamFunctions(): Promise<Record<TaskSlot, Record<string, unknown>
   const darkWorker = await import('../../modules/team/lib/agentTasks/darkWorker.js');
   return {
     assigneeStops: { refuseStoppedAssignee: enforce.refuseStoppedAssignee },
-    wakeBudget: { lockWakeBudget: dueWakes.lockWakeBudget },
     assignmentLaunch: { launchForAssignment: launch.launchForAssignment },
     sessionEnds: { requestSessionEnd: sessionEnd.requestSessionEnd, withdrawSessionEndRequests: sessionEnd.withdrawSessionEndRequests },
     contextResets: { requestContextResetSafely: contextReset.requestContextResetSafely },
@@ -72,7 +70,6 @@ describe('an empty task-door slot refuses, it never answers "nothing to do" (#68
       // The calls the task doors make: each rejects, so the door fails; none answers as if there were nothing to do.
       const tx = {} as never;
       await expect(calls.refuseStoppedAssignee(tx, 'app', 'worker', new Date())).rejects.toThrow(NeedsUnfilledError);
-      await expect(calls.lockWakeBudget(tx, 'app')).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.launchForAssignment(tx, { appId: 'a', taskId: 't', workerId: 'w' })).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.requestSessionEnd(tx, {} as never)).rejects.toThrow(NeedsUnfilledError);
       await expect(calls.withdrawSessionEndRequests(tx, 'w', new Date())).rejects.toThrow(NeedsUnfilledError);

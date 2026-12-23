@@ -23,7 +23,7 @@ const TEAM_SLOTS = {
     'hostKeyUseReads', 'postStamps', 'actionAnswers', 'pendingChecks', 'hostKeys',
   ],
   proj: [
-    'matcherTickSteps', 'stallTickSteps', 'stoppedAndHeld', 'alarmDoors', 'registerAnswers', 'assigneeStops', 'wakeBudget',
+    'matcherTickSteps', 'stallTickSteps', 'stoppedAndHeld', 'alarmDoors', 'registerAnswers', 'assigneeStops',
     'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads',
   ],
 } as const;
@@ -43,11 +43,11 @@ describe('team registers its own test fillers (#6897)', () => {
   const setupCode = read('src/composition/test/fillAboveCore.ts');
   const fillFileCode = read('src/modules/team/test/fill.ts');
 
-  it('team fills exactly its 25 slots, under its own name, and nothing else', () => {
+  it('team fills exactly its 24 slots, under its own name, and nothing else', () => {
     restore = clearRegisters(REGISTERS);
     fillTeamForTests();
     const expected = Object.entries(TEAM_SLOTS).flatMap(([r, slots]) => slots.map((s) => `${r}.${s}`));
-    expect(expected).toHaveLength(25);
+    expect(expected).toHaveLength(24);
     const filled = filledSlots(REGISTERS);
     expect(filled.map((f) => f.at).sort()).toEqual(expected.sort());
     for (const f of filled) expect(f.providers, f.at).toEqual(['team']);
@@ -68,7 +68,7 @@ describe('team registers its own test fillers (#6897)', () => {
     expect(fillFileCode.indexOf('beforeAll(')).toBeLessThan(fillFileCode.indexOf('export function fillTeamForTests'));
   });
 
-  it('in the test setup, every one of the 25 slots has team as its provider', () => {
+  it('in the test setup, every one of the 24 slots has team as its provider', () => {
     for (const [register, slots] of Object.entries(TEAM_SLOTS)) {
       const providers = providersOf(BY_NAME[register as keyof typeof TEAM_SLOTS]);
       for (const slot of slots) expect(providers[slot], `${register}.${slot}`).toContain('team');

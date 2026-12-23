@@ -15,7 +15,6 @@
  * | `stoppedAndHeld` | Which workers are stopped, held, ending a session or launchable now, and the App's stop fence | `team` | the same |
  * | `alarmDoors` | What the doors of the alarm settings and of availability ask of `team`: the host-lapse lock, the end of a live context reset, the team's health | `team` | the same |
  * | `assigneeStops` | Refuse a task write that names a stopped worker as its assignee | `team` | the same |
- * | `wakeBudget` | Lock the App's wake budget inside a task write | `team` | the same |
  * | `assignmentLaunch` | Start an assigned worker through its host, after the write | `team` | the same |
  * | `sessionEnds` | Ask, or withdraw, an assignee's session end inside a task write | `team` | the same |
  * | `contextResets` | Ask an assignee's context reset inside a task's end | `team` | the same |
@@ -105,7 +104,7 @@
  *
  * Task creation, assignment, reassignment, rejection, finishing and cancellation (`api/graphql/schema/resolvers.agentTask.ts`)
  * and the matcher's assignment (`lib/agentTasks/matcher.ts`) take part in `team`'s stop signals, host operations,
- * session ends, context resets and wake budget, and read `team`'s host key doors and its view of an event's payload.
+ * session ends and context resets, and read `team`'s host key doors and its view of an event's payload.
  * Each such effect is one slot here, filled by `team` with its own functions as they are; `lib/agentTasks/taskWriteNeeds.ts`
  * holds the calls, each under the name and with the arguments of the function that answers it, so a task door calls
  * it where and as it called `team`'s function: the same client, the same place in the transaction, the same lock
@@ -130,7 +129,6 @@
  * | Slot | Member | Lock it takes in the transaction it is handed |
  * |---|---|---|
  * | `assigneeStops` | `refuseStoppedAssignee` | none (reads the live signals under the caller's stop fence) |
- * | `wakeBudget` | `lockWakeBudget` | advisory `wakebudget:<appId>`, exclusive, after the reports-to lock, after the worker locks and the member row when the write takes them (pinned in `platform/test/taskWriteTx7497.test.ts`), and before the worker row; a ticker's self-end takes no worker locks, so there it follows the reports-to lock directly (`team/test/integration/taskWriteSlots6890.test.ts`) |
  * | `assignmentLaunch` | `launchForAssignment` | none in the caller's; its own transaction after the commit |
  * | `sessionEnds` | `requestSessionEnd` | the request row it writes; it reads under the per-worker lock the caller holds |
  * | | `withdrawSessionEndRequests` | the request rows, by one conditional update |
@@ -245,12 +243,6 @@ export interface AssigneeStops {
   readonly refuseStoppedAssignee: (tx: Prisma.TransactionClient, appId: string, workerId: string, now: Date, taskId?: string) => Promise<void>;
 }
 
-/** `team`'s wake-budget lock, for a task write that needs it before a worker row (#5899). */
-export interface WakeBudget {
-  /** LOCKS: the App's wake budget, one advisory transaction lock. */
-  readonly lockWakeBudget: (tx: Pick<Prisma.TransactionClient, '$executeRaw'>, appId: string) => Promise<void>;
-}
-
 /** `team`'s start of an assigned worker through its host (cor:agt:070:08). */
 export interface AssignmentLaunch {
   /** After the assignment committed, on the root client, in a transaction of its own; never throws. Answers the operation id, or null. */
@@ -322,8 +314,6 @@ export interface ProjNeeds {
   alarmDoors: () => Promise<AlarmDoors>;
   /** `team`'s stopped-assignee check. See "The task doors' slots" at the head of this file. */
   assigneeStops: () => Promise<AssigneeStops>;
-  /** `team`'s wake-budget lock. The same. */
-  wakeBudget: () => Promise<WakeBudget>;
   /** `team`'s start of an assigned worker. The same. */
   assignmentLaunch: () => Promise<AssignmentLaunch>;
   /** `team`'s session-end requests. The same. */
@@ -344,7 +334,6 @@ export const projNeeds = defineNeeds<ProjNeeds>('proj', {
   stoppedAndHeld: { required: true },
   alarmDoors: { required: true },
   assigneeStops: { required: true },
-  wakeBudget: { required: true },
   assignmentLaunch: { required: true },
   sessionEnds: { required: true },
   contextResets: { required: true },
