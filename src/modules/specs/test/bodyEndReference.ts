@@ -1959,6 +1959,8 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     if (!shortestRun.has(c)) shortestRun.set(c, shortestFenceRunBefore(text, c, prefixEnd));
     return shortestRun.get(c)! <= len;
   };
+  // Whether a line with a marker and two blanks or more after it opened no item here (see the closed top-level fence below).
+  let markerBlanksDoubt = false;
   // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces).
   const underlineAhead = (e: number): boolean => {
     for (let c = e; c !== -1 && c + 1 < to;) {
@@ -2016,6 +2018,9 @@ function markedFenceUnder(text: string, from: number, to: number): number {
       if (fence.closeEnd === -1) return f;
       // A closed fence at the top level ends every open item and holds its lines as code to its closer: the walk goes on after that line, where
       // a later fence may open that nothing closes (E001's LOCAL delta at b7db1861, F2). A closer past this range is not followed.
+      // Not after a bare `[b]:` (marked takes this line for the definition's destination: no fence opens), nor after a marker and two blanks
+      // that opened no item here (#6600 item 10: under a paragraph marked opens an item there, which may hold a fence the walk put at the top).
+      if (markerBlanksDoubt || DANGLING_LINK_LABEL.test(text.slice(text.lastIndexOf('\n', s - 2) + 1, s - 1))) return -1;
       if (text.lastIndexOf('\n', fence.closeEnd - 1) + 1 >= to || fence.closeEnd === text.length) return -1;
       listed.length = 0;
       kinds.length = 0;
@@ -2050,12 +2055,13 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // fc3f77cd). marked's list loop tests a line with spaces only, so one with a tab ends an open item only where the item ends there anyway:
     // it takes no lazy line, or the line starts like a bullet (`* `, `- `: its next-item test). A lazy line stays the item's (`_\t__` under
     // `* >`: E001's LOCAL delta at b7db1861, F1). Under a paragraph with a setext underline ahead in this range, `lheading` may take the line
-    // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`); not a line `lheading` refuses (` -  \t--`: a bullet and a space).
+    // as heading text, so it is read as main reads it there (`--` / `_\t__` / `-`); not a line `lheading` refuses (` -  \t--`: a bullet and a space),
+    // nor the end tag's own paragraph (`lheading` starts at no HTML line, and the paragraph stops at the break: `-\t--` / `- `).
     const shapeAt = line.slice(indent);
     let endsShape = ENDS_ITEM_SHAPE.exec(shapeAt);
     if (endsShape === null && (listed.length === 0 || noLazy || /^[-*][ \t]/.test(shapeAt))) {
       const top = ENDS_TOP_SHAPE.exec(shapeAt);
-      if (top !== null && !(underParagraph && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
+      if (top !== null && !(underParagraph && !ownParagraph && !LHEADING_REFUSES.test(line.replace(/\r$/, '')) && underlineAhead(e))) endsShape = top;
     }
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
@@ -2105,6 +2111,7 @@ function markedFenceUnder(text: string, from: number, to: number): number {
     // is #6600 item 10, carried to #8211.
     const rest = line.slice(item === null ? 0 : item[1].length + item[2].length);
     if (opensNoItem && !endsList && !underParagraph && /^[ \t]{2,}\r?$/.test(rest) && !(item![2] === '-' && /^ *\r?$/.test(rest))) opensNoItem = false;
+    if (item !== null && opensNoItem && /^[ \t]{2,}\r?$/.test(rest)) markerBlanksDoubt = true;
     // QA delta at 5d9a09e9: a bare `-` under a paragraph line ends the paragraph in marked: the lines above it back to the first one a heading's
     // text cannot hold become a setext heading (the paragraph before them ends, the end tag's own included), and a bare marker after it opens
     // an item. Right under a line a heading's text cannot be, it opens an item instead; right under the end tag's own line it stays paragraph

@@ -814,6 +814,12 @@ describe('#6600: E001\'s LOCAL delta at b7db1861', () => {
     // The second run: ` -  \t--` is no heading text (a bullet and a space), so `- ` under it is no underline either.
     ['a bullet-like tab break, `- `, a tab-led line', '</textarea>\n -  \t--\n- \n\tc\n  ~~~'],
     ['a bullet-like tab break, `- `, indented code', '</textarea>\n -  \t--\n- \n\t\tcode\n  ~~~'],
+    // The third run: `-\t--` under the end tag's own line is a break (no heading text: `lheading` starts at no HTML line); a closed fence is
+    // not walked past after a bare `[b]:` (the line is its destination) or after `- \t` under a paragraph (#6600 item 10).
+    ['`-\\t--` under the end tag, `- `, a tab-led line', '</textarea>\n-\t--\n- \n\tc\n  ~~~'],
+    ['`***`, `[b]:`, then `~~~` as its destination', '</textarea>\n***\n[b]:\n~~~\n~~~\n  ~~~'],
+    ['`-  `, `[b]:`, then `~~~` as its destination', '</textarea>\n-  \n[b]:\n~~~\n~~~\n   ~~~'],
+    ['`\\t# h`, `- \\t`, an item fence, then a closed pair', '</textarea>\n\t# h\n- \t\n  ```\n```\n```'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);
