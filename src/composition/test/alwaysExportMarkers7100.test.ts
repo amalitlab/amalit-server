@@ -147,13 +147,13 @@ describe('#7100 planted markers on refused requests reach no always-exported spa
     await db.memory.create({ data: { id: generateId(), name: 'ae-kb', urn: `ae-${generateId().toLowerCase()}.test:kb`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' } as never });
 
     // cor:api:090:01 — a refused pattern, over MCP and GraphQL.
-    const regexMcp = await mcp('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
+    const regexMcp = await mcp('amalit_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
     expect(refused(regexMcp.text), regexMcp.text).toBe(true);
     const regexGql = await graphql({ query: 'query($q: String) { findNodes(query: $q, mode: regex) { __typename } }', variables: { q: MARK.regex } });
     expect(refused(regexGql.text), regexGql.text).toBe(true);
 
     // cor:dmo:050:24 — the task finder against an Agent that does not exist for the caller, over MCP and GraphQL.
-    const finderMcp = await mcp('hadron_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
+    const finderMcp = await mcp('amalit_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
     expect(refused(finderMcp.text), finderMcp.text).toBe(true);
     const finderGql = await graphql({ query: 'query($a: ID, $p: String) { agentInstructions(agentRef: $a, phrase: $p) { state } }', variables: { a: nowhere, p: MARK.phrase } });
     expect(refused(finderGql.text), finderGql.text).toBe(true);
@@ -193,7 +193,7 @@ describe('#7100 planted markers on refused requests reach no always-exported spa
     // Seven refused requests, each its own root, plus the job pass and its step (a pass is always kept).
     const requestRoots = work.filter((s) => !s.parentSpanContext && !s.name.startsWith('ae-'));
     expect(requestRoots.map((s) => s.name).sort()).toEqual([
-      'hadron_find_nodes', 'hadron_get_instructions', 'mutation createSecret', 'mutation createSecret', 'mutation revealSecret',
+      'amalit_find_nodes', 'amalit_get_instructions', 'mutation createSecret', 'mutation createSecret', 'mutation revealSecret',
       'query agentInstructions', 'query findNodes',
     ]);
     for (const root of requestRoots) {
