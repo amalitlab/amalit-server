@@ -386,6 +386,8 @@ export async function mayReadAppRunWithoutOrgRole(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
+  // hadron-internal#191: asked here as well as in `canReadAppRun`, so this exported arm never admits on its own.
+  if (!(await credentialReachesRunApp(ctx, run))) return false;
   // #5077 (F3a-2; cor:dmo:050:12): a run of an App a person owns (no organization) is read by the App's own key and by a
   // user for their own run (the arms below), never by a platform admin and never by an impersonated session, a run
   // principal or an ambiguous actor. The person-run branch comes first, so no organization arm sees a null id.
@@ -412,6 +414,9 @@ export async function canReadAppRun(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
+  // hadron-internal#191 (QXB A, cor:dmo:050:12): before both arms, so neither the own-run arm nor the organization
+  // READER arm admits a worker session's credential to a run of another owner's App.
+  if (!(await credentialReachesRunApp(ctx, run))) return false;
   if (await mayReadAppRunWithoutOrgRole(ctx, run)) return true;
   // #5077 (F3a-2): a run of an App a person owns has no organization READER to fall back to; whoever manages that App (its
   // owner, an owner-role member) reads every run of it. Never `requireOrgRole` with a null id.
@@ -423,6 +428,19 @@ export async function canReadAppRun(
     if (err instanceof GraphQLError && err.extensions?.code === 'FORBIDDEN') return false;
     throw err;
   }
+}
+
+/**
+ * hadron-internal#191 (QXB A, cor:dmo:050:12): a worker session's credential reads the runs of Apps of its own App's owner
+ * only, whatever its holder may read; another owner's run is as no run. True for every caller without a credential, so
+ * it only takes away. The owner is the run's organization, or for a run with none the App's owning person.
+ */
+async function credentialReachesRunApp(ctx: Context, run: { appId: string; organizationId: string | null }): Promise<boolean> {
+  if (!ctx.workerCredential) return true;
+  const owner = run.organizationId !== null
+    ? { organizationId: run.organizationId, ownerUserId: null }
+    : await ctx.db.app.findUnique({ where: { id: run.appId }, select: { organizationId: true, ownerUserId: true } });
+  return !!owner && sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, owner);
 }
 
 /**
@@ -1459,6 +1477,11 @@ export const appRunQueries = {
     if (!organizationId) {
       throw new GraphQLError('Provide appRef or orgRef.', { extensions: { code: 'BAD_USER_INPUT' } });
     }
+    // hadron-internal#191: a worker session's credential lists the runs of its own App's owner only; another
+    // organization answers as a missing App, the same as the READER gate's denial below.
+    if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, { organizationId, ownerUserId: null }))) {
+      throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
+    }
     if (!isPlatformAdmin(ctx)) {
       try {
         await requireOrgRole(ctx, organizationId, 'READER');
@@ -1583,6 +1606,9 @@ export const appRunQueries = {
       if (!(await managesPersonalAppOf(ctx, app.id))) {
         throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
       }
+    } else if (!(await credentialReachesRunApp(ctx, { appId: app.id, organizationId: app.organizationId }))) {
+      // hadron-internal#191: an organization's App outside the credential's owner reads as a missing App.
+      throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
     } else if (!isPlatformAdmin(ctx)) {
       try {
         // Owner-or-org READER — App may be org-owned or user-owned (spec 047).

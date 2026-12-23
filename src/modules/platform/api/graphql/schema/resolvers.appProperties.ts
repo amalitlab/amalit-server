@@ -20,6 +20,7 @@ import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { requireAppRead, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { actorManagesApp, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './appAccessGate.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { writeInApp } from './taskWriteTx.js';
@@ -47,6 +48,9 @@ function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> 
         ? { id: a.id, organizationId: a.organizationId, ownerUserId: a.ownerUserId }
         : await ctx.db.app.findUnique({ where: { id: a.id }, select: { id: true, organizationId: true, ownerUserId: true } });
       if (!app) return false;
+      // hadron-internal#191 (QXB A, cor:dmo:050:12): a worker session's credential reads the properties of Apps of its own
+      // App's owner only, whatever its holder may read (the manager arm below asks the same bound, #7970).
+      if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
       try {
         await requireAppRead(ctx, app);
         return true;
