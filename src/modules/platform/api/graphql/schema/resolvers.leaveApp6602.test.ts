@@ -9,6 +9,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-18' };
+// Deliberately a literal, not LEAVE_APP_REFUSAL: this pins the bytes clients see, so a change to the constant must fail here.
 const SENTENCE = "Forbidden: a worker session needs its holder's instruction, or a live signed app.members grant held by the worker or its role Agent, to leave an App. A host-launched session needs the grant.";
 const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
@@ -19,6 +20,7 @@ const answer = async (p: Promise<unknown>) => {
 const snapshot = async () => ({
  members: await db.appMember.findMany({ where: { appId: f.app.id }, orderBy: { userId: 'asc' } }),
  events: await db.agentTeamEvent.findMany({ where: { appId: f.app.id }, orderBy: { id: 'asc' } }),
+ grants: await db.$queryRaw`SELECT * FROM grants WHERE app_id = ${f.app.id} ORDER BY id`,
 });
 beforeEach(async () => {
  await cleanDb(db);
@@ -38,29 +40,57 @@ beforeEach(async () => {
  f = { ...f, agent, worker, session };
 });
 
+const refusedSentence = { code: 'FORBIDDEN', message: SENTENCE };
+const giveGrant = async (overrides: Record<string, unknown> = {}) => {
+ const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+ await ensureTestAction('app.members');
+ await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+  user_id: null, agent_id: f.agent.id, action: 'app.members', action_values: {}, max_uses: null,
+  activated_at: raw(DB_NOW), verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id, ...overrides,
+ } as never);
+ return { raw, DB_NOW };
+};
+
 /** #6602 / cor:dmo:050:12: one fixed refusal sentence for every cause; code stays FORBIDDEN. */
 describe('#6602 leaveApp worker-admission refusal text', () => {
  it('no grant: the fixed sentence, FORBIDDEN, nothing written', async () => {
   const before = await snapshot();
-  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
-  expect(await snapshot()).toEqual(before);
- });
- it('expired grant: byte-identical sentence', async () => {
-  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
-  await ensureTestAction('app.members');
-  await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
-   user_id: null, agent_id: f.agent.id, action: 'app.members', action_values: {}, max_uses: null,
-   activated_at: raw(DB_NOW), expires_at: raw(`${DB_NOW} - interval '1 second'`),
-   verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
-  } as never);
-  const before = await snapshot();
-  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual(refusedSentence);
   expect(await snapshot()).toEqual(before);
  });
  it('host-launched session that sends an instruction: byte-identical sentence', async () => {
   await db.session.update({ where: { id: f.session.id }, data: { launchOperationId: generateId(), launchHostId: generateId(), launchIssuedBy: 'manager' } });
   const before = await snapshot();
-  expect(await answer(M.leaveApp({}, { appRef: f.app.id, instruction: live }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id, instruction: live }, bound()))).toEqual(refusedSentence);
   expect(await snapshot()).toEqual(before);
+ });
+ for (const cause of ['expired', 'revoked', 'not-yet-active', 'erased-signer', 'signer-lost-management', 'other-agent'] as const) {
+  it(`${cause} grant: byte-identical sentence, nothing written`, async () => {
+   const { raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+   const overrides: Record<string, unknown> = {};
+   if (cause === 'expired') overrides.expires_at = raw(`${DB_NOW} - interval '1 second'`);
+   if (cause === 'revoked') { overrides.revoked_at = raw(DB_NOW); overrides.revoked_by = f.other.id; }
+   if (cause === 'not-yet-active') overrides.activated_at = null;
+   if (cause === 'erased-signer') overrides.issuer_user_id = null;
+   if (cause === 'other-agent') {
+    const next = await M.createAgent({}, { orgRef: f.org.id, name: 'Next', personaRole: 'qa-engineer' }, ctx({ userId: f.other.id }));
+    overrides.agent_id = next.id;
+   }
+   if (cause === 'signer-lost-management') await db.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
+   await giveGrant(overrides);
+   const before = await snapshot();
+   expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual(refusedSentence);
+   expect(await snapshot()).toEqual(before);
+  });
+ }
+ // Positive controls: the same fixture admits, so the refusals above do not come from a broken fixture.
+ it('control: a live role-Agent grant admits the leave', async () => {
+  await giveGrant();
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual({ code: 'RESOLVED', message: '' });
+  expect(await db.appMember.findUnique({ where: { appId_userId: { appId: f.app.id, userId: f.holder.id } } })).toBeNull();
+ });
+ it('control: a holder instruction admits the leave', async () => {
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id, instruction: live }, bound()))).toEqual({ code: 'RESOLVED', message: '' });
+  expect(await db.appMember.findUnique({ where: { appId_userId: { appId: f.app.id, userId: f.holder.id } } })).toBeNull();
  });
 });
