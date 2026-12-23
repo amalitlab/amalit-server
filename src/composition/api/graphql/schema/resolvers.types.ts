@@ -73,6 +73,7 @@ import {
   APP_INCLUDE,
   getAccessibleMemoryIds,
   holdsContentReadIndependently,
+  passesAgentManageGate,
 } from '../../../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import {
   loadAppUrn,
@@ -1719,6 +1720,15 @@ export const typeResolvers = {
     },
     // #6113: stored in hundredths, read as the decimal.
     waitingTaskWeight: (a: { waitingTaskWeightHundredths?: number }) => (a.waitingTaskWeightHundredths ?? 100) / 100,
+    // #6114: the weight expression is shown only to whoever manages the Agent (updateAgent's own gate); null to every
+    // other reader of the Agent, a PUBLIC Agent's included. A parent missing a column the gate reads is re-read.
+    weightExpression: async (a: { id: string; organizationId?: string | null; ownerUserId?: string | null; weightExpression?: string | null }, _: unknown, ctx: Context) => {
+      const row = a.organizationId !== undefined && a.ownerUserId !== undefined && a.weightExpression !== undefined
+        ? { organizationId: a.organizationId, ownerUserId: a.ownerUserId, weightExpression: a.weightExpression }
+        : await ctx.db.agent.findUnique({ where: { id: a.id }, select: { organizationId: true, ownerUserId: true, weightExpression: true } });
+      if (!row?.weightExpression) return null;
+      return (await passesAgentManageGate(ctx, row)) ? row.weightExpression : null;
+    },
     // 036-ai-service-config: registry-backed reads of the Agent's
     // 'default' config (legacy ai_* columns dropped). Never return the
     // encrypted key itself. Identity fields remain public; the preview follows

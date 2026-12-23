@@ -3210,6 +3210,16 @@ export const workerFieldResolvers = {
       return (await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { lifecycleOverride: true } }))?.lifecycleOverride ?? null;
     },
     /**
+     * #6114 (slice 2 of #6106): the worker's own open-task limit (`setWorkerOpenTaskLimit`), null when it follows its
+     * Agent's. WORKING STATE, masked to null like lifecycleOverride. The limit that applies is the lesser of this and the
+     * Agent's (proj/lib/agentTasks/matcher.ts `effectiveOpenTaskLimit`).
+     */
+    openTaskLimit: async (worker: { id: string; appId: string; openTaskLimit?: number | null }, _: unknown, ctx: Context) => {
+      if (!(await maySeeWorkerInternals(ctx, worker.appId))) return null;
+      if (worker.openTaskLimit !== undefined) return worker.openTaskLimit;
+      return (await ctx.db.worker.findUnique({ where: { id: worker.id }, select: { openTaskLimit: true } }))?.openTaskLimit ?? null;
+    },
+    /**
      * The worker's URN (#991). See `resolveWorkerUrnField`.
      *
      * An identity scalar, ungated like `name`: it discloses the App's slug, and
