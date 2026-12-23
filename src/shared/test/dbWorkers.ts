@@ -101,6 +101,16 @@ export function baseDbName(url = baseTestDbUrl()): string {
 }
 
 /**
+ * #8028: whether `name` is a test database: one of the two test bases, `hadron_test` (local development, hosted CI)
+ * and `hadron_train_test` (the merge train's role, scripts/merge-train.md, "The test database role"), or a database
+ * named under one of them (`<base>_...`: a worker's clone, a schema template, a scratch database). The one place a
+ * guard that refuses to touch anything else (a fixture that seeds, a helper that changes a database default) asks.
+ */
+export function isTestDatabaseName(name: string): boolean {
+  return /^hadron_(?:train_)?test(?:_|$)/.test(name);
+}
+
+/**
  * This run's id — the vitest MAIN process's pid, stamped into `process.env` by
  * `globalSetup` before any worker is forked, and inherited from there.
  *

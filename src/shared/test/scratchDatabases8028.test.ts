@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { scratchDbName, baseDbName } from './dbWorkers.js';
+import { scratchDbName, baseDbName, isTestDatabaseName } from './dbWorkers.js';
 import { ROLE_SKIPS, suiteRoleCapabilities } from './roleCapabilities.js';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -168,7 +168,7 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(12);
+    expect(ROLE_SKIPS).toHaveLength(13);
   });
 
   it('the files that ask are exactly the listed ones', () => {
@@ -181,5 +181,23 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
     expect(other).toEqual([]);
     expect(sites).toEqual([`caps.${needs}`]);
     expect(text).toMatch(/#8028/);
+  });
+});
+
+// Colette's QA FAIL at ffd9c5aa (AT0.17444.1.12): two guards that refuse to touch anything but a test database named
+// only `hadron_test`, so they refused the train's `hadron_train_test_<fp>`. A guard asks the one helper instead.
+describe('#8028: a guard knows the train\'s test databases as test databases', () => {
+  it('both bases and the databases named under them are test databases; nothing else is', () => {
+    for (const name of ['hadron_test', 'hadron_test_s0123456789abcdef', 'hadron_test_rabc_p1_2', 'hadron_train_test',
+      'hadron_train_test_s0123456789abcdef', 'hadron_train_test_xprobe_0a1b2c3d']) expect(isTestDatabaseName(name), name).toBe(true);
+    for (const name of ['hadron', 'hadron_dev', 'hadron_train', 'hadron_train_empty', 'hadron_testing', 'hadron_train_tests',
+      'xhadron_test', 'postgres', '']) expect(isTestDatabaseName(name), name).toBe(false);
+  });
+
+  it('no source spells its own test-database name pattern', () => {
+    const own = [...sources('src'), ...sources('scripts')]
+      .filter((f) => !['src/shared/test/dbWorkers.ts', SELF].includes(f))
+      .filter((f) => /\/\^hadron_(?:train_)?test/.test(readFileSync(join(ROOT, f), 'utf8')));
+    expect(own).toEqual([]);
   });
 });
