@@ -10,7 +10,8 @@
  *   3. The child's own moved node still beats the base's inherited one through `#data`, as through the plain address.
  *   4. The inherited read's own access rule decides: a caller who cannot read the child answers exactly as for a missing loc.
  *   5. An unregistered fragment (`#x`) of an inherited node stays not found / unavailable: only a registered fragment
- *      decomposes with a `literalLoc`, so only `#data` reaches the parent fallback.
+ *      decomposes with a `literalLoc` (pinned in src/modules/core/lib/splitNodeUrnTolerant.test.ts, #8235 item 6), so only
+ *      `#data` reaches the parent fallback.
  *   6. The fragment notice: present when the read fell back to the parent loc, absent when the literal row matched.
  * #8235 (the two tools' lookup is one helper, `inheritedNodeAtRef`; its access rule unchanged):
  *   7. The child's own live `<loc>` beats a base row whose loc is literally `<loc>#data`, on both tools.
@@ -24,7 +25,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { inheritedNodeAtRef } from '../../modules/core/mcp/nodeReadTools.js';
-import { splitNodeUrnTolerant } from '../../modules/core/lib/splitNodeUrnTolerant.js';
+import { noteFragment } from '../../modules/core/mcp/readProjection.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 let org: { id: string; urn: string };
@@ -36,8 +37,9 @@ let seq = 0;
 let base: { id: string; mem: string; memUrn: string };
 let child: { id: string; mem: string; memUrn: string };
 
-// The notice `noteFragment` prepends when a `#data` read resolved to the node itself (readProjection.ts).
-const DATA_NOTICE = 'Note: "#data" addresses this node\'s data';
+// The notice `noteFragment` prepends when a `#data` read resolved to the node itself, built by `noteFragment` itself (#8235
+// item 5), so a change of its wording cannot leave the "absent" pins green on a stale copy.
+const DATA_NOTICE = noteFragment('', 'data').trimEnd();
 
 const urn = (loc: string, memUrn: string) => `hrn:node:${memUrn}:${loc}`;
 const childUrn = (loc: string) => urn(loc, child.memUrn);
@@ -151,12 +153,6 @@ describe('#8194 MCP: the inherited read\'s own access rule decides (Vera\'s FIT 
 });
 
 describe('#8194 MCP: an unregistered fragment of an inherited node stays not found', () => {
-  it('only a registered fragment carries a literalLoc, so only #data reaches the parent fallback', () => {
-    expect(splitNodeUrnTolerant(`${childUrn('processes:release')}#data`).literalLoc).toBe('processes:release#data');
-    expect(splitNodeUrnTolerant(`${childUrn('processes:release')}#x`).literalLoc).toBeUndefined();
-    expect(splitNodeUrnTolerant(childUrn('processes:release')).literalLoc).toBeUndefined();
-  });
-
   it('#x is not found on amalit_get_node and unavailable on amalit_get_nodes', async () => {
     await node('processes:release', 'INHERITED-BODY', base.mem);
     const one = await getNode(`${childUrn('processes:release')}#x`);

@@ -33,6 +33,11 @@ describe('splitNodeUrnTolerant', () => {
     });
   });
 
+  it('offers a literalLoc only for a registered fragment, so only #data reaches a read\'s parent fallback (#8194, #8235)', () => {
+    expect(splitNodeUrnTolerant('hrn:node:acme.com:specs:processes:release#data').literalLoc).toBe('processes:release#data');
+    expect(splitNodeUrnTolerant('hrn:node:acme.com:specs:processes:release#x').literalLoc).toBeUndefined();
+  });
+
   it('offers no literalLoc when there is no fragment to reinterpret', () => {
     expect(splitNodeUrnTolerant('hrn:node:acme.com:specs:cor:urn')).not.toHaveProperty(
       'literalLoc',
