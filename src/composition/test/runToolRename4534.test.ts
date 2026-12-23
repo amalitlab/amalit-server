@@ -4,12 +4,18 @@
  * Carried from pull request 1 (#7715, BLIND F2 on AT0.16522.2): the rename script kept run-tool names by a hand-made list,
  * so a missed name would have been left behind silently. That list is gone; these tests are what fails instead.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RUN_TOOL_NAMES, resolveRunTools } from '../lib/runner/tools/index.js';
 import { currentRunToolName, FORMER_RUN_TOOL_NAMES } from '../../modules/platform/lib/runner/runToolNames.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { generateId } from '../../shared/lib/id.js';
+import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
+
+vi.mock('../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(async () => null) }));
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 
@@ -57,5 +63,28 @@ describe('#4534 the run tools are amalit_*', () => {
   it('the rename script has no run-tool context left to keep a former name in', () => {
     const script = readFileSync(join(root, 'scripts/rename/rename-mcp-tools.mjs'), 'utf8');
     for (const gone of ['SHARED_WITH_RUN_TOOLS', 'RUN_TOOL_FILES', 'RUN_TOOL_LINE']) expect(script).not.toContain(gone);
+  });
+});
+
+describe('#4534 effectiveActionPolicy reads a renamed run tool as the run\'s gate does', () => {
+  it('DENY wins under both names; an allow on either name allows both', async () => {
+    await cleanDb(db);
+    const org = await db.organization.create({ data: { id: generateId(), name: 'rn-org', urn: 'rn-org' } });
+    const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'rn-app', urn: 'rn-org::rn-app' } });
+    const admin = await db.user.create({ data: { githubId: 94534, githubUsername: 'rn-admin', roles: ['READER'] } });
+    await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
+    const ctx = { db, roles: ['READER'], userId: admin.id } as Context;
+    const explain = (action: string) => resolvers.Query.effectiveActionPolicy({}, { appRef: app.id, action }, ctx);
+
+    await db.organization.update({ where: { id: org.id }, data: { policy: { allow: ['tool.hadron_send_email'] } } });
+    await db.app.update({ where: { id: app.id }, data: { policy: { allow: ['run.execute'] } } });
+    for (const action of ['tool.hadron_send_email', 'tool.amalit_send_email']) {
+      const verdict = await explain(action);
+      expect(verdict.allowed, action).toBe(false);
+      expect(verdict.layers.map((l: { layer: string; allowed: boolean }) => [l.layer, l.allowed])).toEqual([['org', true], ['app', false]]);
+    }
+
+    await db.app.update({ where: { id: app.id }, data: { policy: { allow: ['tool.amalit_send_email'] } } });
+    for (const action of ['tool.hadron_send_email', 'tool.amalit_send_email']) expect((await explain(action)).allowed, action).toBe(true);
   });
 });
