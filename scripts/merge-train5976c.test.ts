@@ -152,7 +152,8 @@ describe('#5976 C safeDiagnostic: the forms the first review found (a closed lis
   it.each([
     ['pnpm --password SYNTHFLAG1 install', 'SYNTHFLAG1', 'pnpm --password [REDACTED] install'],
     ['cmd --token=SYNTHFLAG2 -v', 'SYNTHFLAG2', 'cmd --token=[REDACTED] -v'],
-    ['cmd -p --api-key SYNTHFLAG3', 'SYNTHFLAG3', 'cmd -p --api-key [REDACTED]'],
+    // #8057: a flag-shaped word is no longer a reason to keep -p's value, except for the mysql family (below); the value of -p goes, and so does the key's.
+    ['cmd -p --api-key SYNTHFLAG3', 'SYNTHFLAG3', 'cmd -p [REDACTED] [REDACTED]'],
     ['cmd --registry-token SYNTHFLAG4 x', 'SYNTHFLAG4', 'cmd --registry-token [REDACTED] x'],
   ])('redacts the value of the flag in %s', (input, secret, expected) => {
     const out = safeDiagnostic(input);
@@ -641,9 +642,11 @@ describe('#8025 the further forms named in the issue', () => {
   ])('redacts the value of -p in %s', (input, secret) => {
     expect(safeDiagnostic(input)).not.toContain(secret);
   });
-  it('leaves -p with a port number, or followed by another flag, alone', () => {
+  it('leaves -p with a port (ssh, docker run), or a bare mysql -p before another flag, alone', () => {
     expect(safeDiagnostic('ssh -p 2222 host')).toBe('ssh -p 2222 host');
     expect(safeDiagnostic('mkdir -p --verbose dir')).toBe('mkdir -p --verbose dir');
+    expect(safeDiagnostic('mysql -p --host db.example.test')).toBe('mysql -p --host db.example.test');
+    expect(safeDiagnostic('docker exec db mysql -pSYNTHEXEC1')).toBe('docker exec db mysql -p[REDACTED]');
   });
   // Kills: a flag value read as one word (a quote does not hide the rest); no `=` form for --user.
   it.each([
@@ -1054,8 +1057,14 @@ describe('#8057 what a short flag or a name keeps, and what it still redacts', (
     'docker run -p 8080:80 img',
     'docker run --rm --name web -p 80:80 img',
     'docker container create -p 80:80 img',
-    'podman run -u deploy -p 8080:80 img',
+    'podman run -p 8080:80 img',
     'nerdctl run -p 8080:80 img',
+    'docker run -p 127.0.0.1:8080:80 img',
+    'docker run -p 5000-5010:5000-5010 img',
+    'docker run -p 53:53/udp img',
+    'CI=1 git push -u origin main',
+    'sudo -E mkdir -p x',
+    'env -i git push -u origin main',
     'cp -p a b',
     'install -p a b',
     'rsync -p a b',
@@ -1085,6 +1094,39 @@ describe('#8057 what a short flag or a name keeps, and what it still redacts', (
     ['git log && mongo -u u -p SYNTHKEEP7', 'SYNTHKEEP7'],
     ['mkdir x; curl -u user:SYNTHKEEP8 https://h.test', 'SYNTHKEEP8'],
     ['cmd -p SYNTHKEEP9', 'SYNTHKEEP9'],
+    // #8057 BLIND read: the command a flag belongs to is the one that runs it, not a word that merely stands in the same line.
+    ['git clone "$(curl -u admin:SYNTHKEEP10 https://h.example.test/x)"', 'SYNTHKEEP10'],
+    ['git clone `curl -u admin:SYNTHKEEP11 https://h.example.test/x`', 'SYNTHKEEP11'],
+    ['docker run --rm img sshpass -p SYNTHKEEP12 ssh host', 'SYNTHKEEP12'],
+    ['docker run --rm img curl -u admin:SYNTHKEEP13 https://h.example.test', 'SYNTHKEEP13'],
+    ['docker run -u SYNTHKEEP14 -p 8080:80 img', 'SYNTHKEEP14'],
+    ['git log && (sshpass -p SYNTHKEEP15 ssh host)', 'SYNTHKEEP15'],
+    // The value's shape keeps nothing: a number or a flag-shaped word is a secret after any command that is not on the list.
+    ['sshpass -p 12345678 ssh host', '12345678'],
+    ['docker login -u user -p 12345678', '12345678'],
+    ['sshpass -p -SYNTHKEEP16 ssh host', 'SYNTHKEEP16'],
+    ['MySQL -pSYNTHKEEP31 db', 'SYNTHKEEP31'],
+    ['gitsecrets -p SYNTHKEEP32', 'SYNTHKEEP32'],
+    ['docker run -p 12345678 img', '12345678'],
+    ['docker login -p 8080:80', '8080:80'],
+    ['ssh -p SYNTHKEEP17 host', 'SYNTHKEEP17'],
+    ['ssh -p 12345678 host', '12345678'],
+    // The three readers' forms (#8057): a command is the first word of its own segment, a lone `&`, a backtick, `$(` and a carriage return start a new one, and a flag inside a quote is not an option.
+    ['git status & docker login -p SYNTHKEEP18', 'SYNTHKEEP18'],
+    ['git status\rdocker login -p SYNTHKEEP19', 'SYNTHKEEP19'],
+    ["git -c core.sshCommand='sshpass -p SYNTHKEEP20 ssh' fetch", 'SYNTHKEEP20'],
+    ["git -c alias.x='!curl -u u:SYNTHKEEP21 https://h.test' x", 'SYNTHKEEP21'],
+    ['git -c core.sshCommand="sshpass -p SYNTHKEEP34 ssh" fetch', 'SYNTHKEEP34'],
+    ['docker run img mongo -u u -p SYNTHKEEP22', 'SYNTHKEEP22'],
+    ['docker login run -u u -p SYNTHKEEP23', 'SYNTHKEEP23'],
+    ['docker login -u git -p SYNTHKEEP24', 'SYNTHKEEP24'],
+    ['git diff $(sshpass -p SYNTHKEEP25 ssh h)', 'SYNTHKEEP25'],
+    ['podman create img sshpass -p SYNTHKEEP26 ssh h', 'SYNTHKEEP26'],
+    ['gitleaks -p SYNTHKEEP27', 'SYNTHKEEP27'],
+    ['git status $(docker login -p SYNTHKEEP28)', 'SYNTHKEEP28'],
+    ['npm run docker login -p SYNTHKEEP29', 'SYNTHKEEP29'],
+    ['docker run img mysql -u u -p SYNTHKEEP30', 'SYNTHKEEP30'],
+    ['curl -u 12345678 https://h.example.test', '12345678'],
   ])('still redacts %s', (input, secret) => {
     expect(safeDiagnostic(input)).not.toContain(secret);
   });

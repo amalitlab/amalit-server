@@ -94,32 +94,68 @@ function redactByName(text, head, value, { flags = false, keeps } = {}) {
 }
 
 /** Where a command may start: after `;`, `|`, `||`, `&&` or a newline. */
-const COMMAND_BREAK = /&&|\|\||[;|\n]/g;
+/** A command ends at `;`, `|`, `||`, `&`, `&&` or a newline, and a command substitution or subshell starts a new one (`$(curl -u ...)`, `` `curl -u ...` ``, `(mkdir -p x)`). */
+const COMMAND_BREAK = /[;|&\n`(]/g;
 const DOCKERS = new Set(['docker', 'podman', 'nerdctl']);
+/** Words that run the next command: `sudo mkdir -p x` is `mkdir`. A closed list. */
+const WRAPPERS = new Set(['sudo', 'env', 'time', 'nohup', 'exec', 'command', 'nice']);
 /** Commands whose `-p` is `--parents`, `--preserve` or `--partial`, and whose `-u` is `--unique`, `--update` or an upstream. A closed list: add one here with its pin. */
 const KEEPS_DASH_P = new Set(['mkdir', 'cp', 'install', 'rsync', 'ls']);
 const KEEPS_DASH_U = new Set(['sort', 'uniq', 'ls']);
 const MYSQL_FAMILY = /^(?:mysql[\w-]*|mariadb[\w-]*)$/i;
-const commandWord = (word) => word.replace(/^["'(]+/, '').replace(/^.*\//, '');
+/** A published port: `8080:80`, `127.0.0.1:8080:80`, `5000-5010:5000-5010/udp`. */
+const PORT_MAPPING = /^(?:[\d.]+:)?\d+(?:-\d+)?:\d+(?:-\d+)?(?:\/(?:tcp|udp|sctp))?$/;
+const commandWord = (word) => word.replace(/^["']+/, '').replace(/^.*\//, '');
 
 /**
- * Whether `-p` or `-u` is a known non-secret here, from the words before it in the same command: `mkdir -p`, `cp -p`, `install -p`,
- * `rsync -p`, `ls -p`; `git ... -p` and `git ... -u` (an upstream); `docker run -p 8080:80` (and create, podman, nerdctl); `sort -u`.
- * `docker login -u u -p secret` and `sshpass -p secret` are not in it. Anything not named here is redacted.
+ * The command a segment runs and its subcommand, from the words of the segment before the flag: the first word that is not an
+ * option, a prompt or trace mark (`+`, `$`), an assignment (`CI=1`) or a wrapper (`sudo`), after the last `: ` (`Command failed: mkdir -p x`
+ * runs `mkdir`; a lead-in of any other shape makes the command unknown, and its flag is redacted). The command is the segment's own: text before a `;`, `|`, `&&`, newline,
+ * backtick or `(` belongs to another command, and a word later in the segment is an argument, not the command.
  */
-function keepsShortFlag(flag, words) {
-  const last = words[words.length - 1];
-  const git = words.includes('git');
-  const container = words.some((word) => DOCKERS.has(word)) && words.some((word) => word === 'run' || word === 'create');
-  return flag === '-p' ? KEEPS_DASH_P.has(last) || git || container : KEEPS_DASH_U.has(last) || git || container;
+function commandOf(segment) {
+  const lead = segment.lastIndexOf(': ');
+  const words = (lead < 0 ? segment : segment.slice(lead + 2)).split(/\s+/).filter(Boolean);
+  let command = '';
+  for (let i = 0; i < words.length; i += 1) {
+    const word = commandWord(words[i]);
+    if (word.startsWith('-') || /^[+$#>]+$/.test(word) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || WRAPPERS.has(word)) continue;
+    if (!command) { command = word; continue; }
+    return { command, subcommand: word, subsubcommand: commandWord(words.slice(i + 1).find((w) => !w.startsWith('-')) ?? '') };
+  }
+  return { command, subcommand: '', subsubcommand: '' };
+}
+
+/** A `"` or `'` opened and not closed before the flag: the flag is inside a quoted value (`git -c core.sshCommand='sshpass -p S ssh' fetch`), not an option of the command. */
+const opensQuote = (segment) => (segment.match(/"/g) ?? []).length % 2 === 1 || (segment.match(/'/g) ?? []).length % 2 === 1;
+
+/**
+ * Whether `-p` or `-u` is a known non-secret here, judged by the command it belongs to and nothing else in the line: `mkdir -p`,
+ * `cp -p`, `install -p`, `rsync -p`, `ls -p`; `git ... -p` and `git ... -u` (an upstream); `docker run -p 8080:80` (and create, podman,
+ * nerdctl: a published port, nothing else); `ssh -p 2222`; `sort -u`; a bare `mysql -p` before another flag. `docker login -u u -p
+ * secret`, `sshpass -p secret`, `curl -u a:b` inside `git clone "$(...)"` and `-p 12345678` after any other command are not in it.
+ * Anything not named here is redacted.
+ */
+function keepsShortFlag(flag, value, segment) {
+  if (opensQuote(segment)) return false;
+  const { command, subcommand, subsubcommand } = commandOf(segment);
+  if (command === 'git') return true;
+  if (flag === '-u') return KEEPS_DASH_U.has(command);
+  if (KEEPS_DASH_P.has(command)) return true;
+  if (DOCKERS.has(command)) {
+    const verb = subcommand === 'container' ? subsubcommand : subcommand;
+    return (verb === 'run' || verb === 'create') && PORT_MAPPING.test(value);
+  }
+  if (command === 'ssh') return /^\d{1,5}$/.test(value);
+  return MYSQL_FAMILY.test(command) && value.startsWith('-');
 }
 
 /**
  * `-u user:pass` (curl), `-p secret` (docker login, sshpass, mongo) and, for the mysql family only, the attached `-psecret` or `-p'a b'`.
- * `-p 2222` (a port) and `-p --other-flag` stay. What the command is comes from the words before the flag in the same command
- * (a `;`, `|`, `&&` or newline starts a new one), at most six and 240 characters of them, so the cost is the text's length.
+ * What the command is comes from the text before the flag in the same command (see `COMMAND_BREAK`), at most 240 characters of it, so the
+ * cost is the text's length; a command whose name is further back than that is not known, and its flag is redacted.
  */
-function redactShortFlags(text) {
+function redactShortFlags(text, { keeps = true } = {}) {
   const context = (source) => {
     const starts = [0];
     for (const m of source.matchAll(COMMAND_BREAK)) starts.push(m.index + m[0].length);
@@ -130,19 +166,18 @@ function redactShortFlags(text) {
         const mid = (lo + hi + 1) >> 1;
         if (starts[mid] <= index) lo = mid; else hi = mid - 1;
       }
-      const from = Math.max(starts[lo], index - 240);
-      return source.slice(from, index).split(/\s+/).filter((word) => word && !word.startsWith('-')).slice(-6).map(commandWord);
+      return source.slice(Math.max(starts[lo], index - 240), index);
     };
   };
   const before = context(text);
   text = text.replace(new RegExp(`(^|\\s)(-[up])(\\s+)(${FLAG_VALUE})`, 'g'), (match, pre, flag, gap, value, offset) => {
-    if (flag === '-p' && (/^\d+$/.test(value) || value.startsWith('-'))) return match;
-    if (keepsShortFlag(flag, before(offset + pre.length))) return match;
+    if (keeps && keepsShortFlag(flag, value, before(offset + pre.length))) return match;
     return `${pre}${flag}${gap}[REDACTED]`;
   });
   const beforeAttached = context(text);
   return text.replace(new RegExp(`(^|\\s)-p(?=\\S)(?!-)(${FLAG_VALUE})`, 'g'), (match, pre, value, offset) =>
-    beforeAttached(offset + pre.length).some((word) => MYSQL_FAMILY.test(word)) ? `${pre}-p[REDACTED]` : match);
+    // Any word of the segment: `docker exec db mysql -pSECRET` runs mysql, and redacting more is the safe side here.
+    beforeAttached(offset + pre.length).split(/\s+/).some((word) => MYSQL_FAMILY.test(commandWord(word))) ? `${pre}-p[REDACTED]` : match);
 }
 
 /** The userinfo of a URL in one whitespace-free word, up to the last `@` of the word. One scan per word, so a long run cannot cost more than its length. */
@@ -181,7 +216,11 @@ function redactSchemeless(word) {
 export function safeDiagnostic(value, { tail = false } = {}) {
   // NFKC first: fullwidth and other compatibility forms (`ｐａｓｓｗｏｒｄ＝x`, `ｇｈｐ_...`) become the letters the rules read. Whatever it makes, the
   // escape and control strippers below see, so a token broken by an invisible character is whole again before it is matched.
-  let text = String(value ?? '')
+  const raw = String(value ?? '');
+  // A carriage return is removed below, so a token it broke is whole again; that also joins the lines it separated, and a command's own word could then
+  // be read as the command of the next line. So no -p or -u exception applies to text that held one (a progress line costs a message, never a secret).
+  const lineJoined = raw.includes('\r');
+  let text = raw
     .normalize('NFKC')
     .replace(ANSI, '')
     .replace(CONTROL, '')
@@ -211,7 +250,7 @@ export function safeDiagnostic(value, { tail = false } = {}) {
   text = redactByName(text, FLAG_HEAD, FLAG_VALUE, { flags: true });
   // `--user=u:p`, `--proxy-user u:p`, then the short flags `-u user:pass`, `-p X` and mysql's `-pX` (see redactShortFlags).
   text = text.replace(new RegExp(`(^|\\s)(--user(?:\\s+|=)|--proxy-user(?:\\s+|=))${FLAG_VALUE}`, 'g'), '$1$2[REDACTED]');
-  text = redactShortFlags(text);
+  text = redactShortFlags(text, { keeps: !lineJoined });
   // `name=value`, `name: value`, `"name": "value"`, `env[name]=value`: the value of a secret name.
   text = redactByName(text, NAME_HEAD, VALUE, { keeps: keepsValue });
   // A signed URL's parameter, in a query string or not (`X-Amz-Signature` ends in `signature`; `X-Amz-Credential` and `X-Amz-Security-Token` are names with a secret word, the rule above).
