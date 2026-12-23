@@ -12,6 +12,9 @@
  *   5. An unregistered fragment (`#x`) of an inherited node stays not found / unavailable: only a registered fragment
  *      decomposes with a `literalLoc`, so only `#data` reaches the parent fallback.
  *   6. The fragment notice: present when the read fell back to the parent loc, absent when the literal row matched.
+ * #8235 (the two tools' lookup is one helper, `inheritedNodeAtRef`; its access rule unchanged):
+ *   7. The child's own live `<loc>` beats a base row whose loc is literally `<loc>#data`, on both tools.
+ *   8. A caller who reads the child but not the base still reads the base's node through the child, on both tools.
  * The tests live in `composition` because they drive the MCP tools through the assembled server.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -25,6 +28,9 @@ import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 let org: { id: string; urn: string };
 let reader: string;
 let outsider: string;
+let appOnly: string;
+// #8235: a counter, not Math.random, so a failing run's names are the same on the next run.
+let seq = 0;
 let base: { id: string; mem: string; memUrn: string };
 let child: { id: string; mem: string; memUrn: string };
 
@@ -47,13 +53,14 @@ async function agent(slug: string, extendsId?: string) {
   return { id: a.id, mem: m.id, memUrn };
 }
 
-const mcpAuth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` } as AuthContext);
+// Typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
+const mcpAuth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const getNode = (ref: string, userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_node', { urn: ref });
 const getNodes = (refs: string[], userId = reader) => createTestableMcpServer(mcpAuth(userId)).callToolText('amalit_get_nodes', { refs });
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = ++seq;
   org = await db.organization.create({ data: { name: 'Inherit', urn: `inherit8194-${n}.example` }, select: { id: true, urn: true } });
   reader = (await db.user.create({ data: { handle: `inh-reader-${n}`, roles: ['READER'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: reader, role: 'READER' } });
@@ -64,6 +71,9 @@ beforeEach(async () => {
   const app = await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } });
   await db.appAgent.create({ data: { appId: app.id, agentId: child.id } });
   await db.appMember.create({ data: { appId: app.id, userId: reader, role: 'member' } });
+  // #8235: a member of that App who is no member of the organization, so the base (ORGANIZATION) is closed to them.
+  appOnly = (await db.user.create({ data: { handle: `inh-apponly-${n}`, roles: ['READER'] } })).id;
+  await db.appMember.create({ data: { appId: app.id, userId: appOnly, role: 'member' } });
 });
 
 describe('#8194 MCP: an inherited node through the child\'s #data address (the issue\'s repro table)', () => {
@@ -154,5 +164,30 @@ describe('#8194 MCP: an unregistered fragment of an inherited node stays not fou
     expect(many).not.toContain('INHERITED-BODY');
     expect(many).toContain('1 unavailable');
     expect(many).toContain(`${childUrn('processes:release')}#x`);
+  });
+});
+
+describe('#8235 MCP: one lookup for both tools, its access rule unchanged', () => {
+  it('the child\'s own live <loc> beats a base row whose loc is literally <loc>#data, on both tools', async () => {
+    await node('q', 'CHILD-Q', child.mem);
+    await node('q#data', 'BASE-LITERAL', base.mem);
+    for (const text of [await getNode(childUrn('q#data')), await getNodes([childUrn('q#data')])]) {
+      expect(text).toContain('CHILD-Q');
+      expect(text).not.toContain('BASE-LITERAL');
+      expect(text).toContain(DATA_NOTICE); // the child's own row is the parent loc: '#data' was resolved away
+    }
+  });
+
+  it('a caller who reads the child but not the base reads the base\'s node through the child, on both tools', async () => {
+    await node('processes:release', 'INHERITED-BODY', base.mem);
+    // Control: the base itself is closed to this caller, on both tools.
+    expect(await getNode(urn('processes:release', base.memUrn), appOnly)).not.toContain('INHERITED-BODY');
+    expect(await getNodes([urn('processes:release', base.memUrn)], appOnly)).toContain('1 unavailable');
+    for (const ref of [childUrn('processes:release'), `${childUrn('processes:release')}#data`]) {
+      expect(await getNode(ref, appOnly)).toContain('INHERITED-BODY');
+      const many = await getNodes([ref], appOnly);
+      expect(many).toContain('INHERITED-BODY');
+      expect(many).not.toContain('unavailable');
+    }
   });
 });
