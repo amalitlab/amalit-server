@@ -2495,13 +2495,6 @@ const restTypeDefs = `#graphql
     IOT
   }
 
-  enum AppMembershipRole {
-    OWNER
-    ADMIN
-    CONTRIBUTOR
-    READER
-  }
-
   # 008-agent-installation: User↔App membership join carrying a per-App role
   # validated against the parent Agent's installation_policy.memberRoles.
   """

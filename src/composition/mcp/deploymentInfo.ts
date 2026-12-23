@@ -716,7 +716,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
 // and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
 // gates and every answer are unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.124.0';
+// 0.125.0 — BREAKING (GraphQL SDL; no operation changes) (#7896, follow-up of #4574): the enum `AppMembershipRole` (OWNER, ADMIN, CONTRIBUTOR, READER) leaves the schema. No field,
+// argument or return type used it since #7791 removed `App.role` and the `role` argument, and #7895 dropped the `apps.role` column and its database enum, so no operation could name
+// it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
+// unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
+// and the GraphQL reference in the docs (companion issues). No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.125.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
