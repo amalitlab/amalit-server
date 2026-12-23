@@ -23,13 +23,26 @@ export async function waitForLockWaiters(db: PrismaClient, n = 1, timeoutMs = 10
 export interface LockWaiter { pid: number; query: string; waitEvent: string | null; blockers: number[] }
 
 /**
- * What the waits-for helpers read with: the Prisma client (or a transaction client), or a raw `pg` client or pool. A
- * read inside the holder's own transaction is fine: `pg_stat_activity` is not transactional.
+ * What the waits-for helpers read with: the Prisma client (or a transaction client), or a raw `pg` client or pool. A read
+ * inside a transaction (the holder's own, say) is snapshotted: Postgres collects `pg_stat_activity`'s backend list, with each
+ * row's `query` and `state`, at the transaction's first read and shows that until the transaction ends (only the wait event is
+ * read live). So every read here first drops that snapshot ({@link clearActivitySnapshot}).
  */
 export type LockWaitReader = Pick<PrismaClient, '$queryRaw'> | { query(text: string): Promise<{ rows: unknown[] }> };
 
+/**
+ * #8213: `pg_stat_clear_snapshot()`, so the next `pg_stat_activity` read in this transaction sees the backends as they are now,
+ * not as they were at the transaction's first read. Outside a transaction it is a no-op. Its own statement: inside one
+ * statement Postgres does not order it before the read.
+ */
+async function clearActivitySnapshot(db: LockWaitReader): Promise<void> {
+  if ('$queryRaw' in db) await db.$queryRaw`SELECT pg_stat_clear_snapshot()::text`;
+  else await db.query('SELECT pg_stat_clear_snapshot()::text');
+}
+
 async function readLockWaiters(db: LockWaitReader): Promise<LockWaiter[]> {
   type Row = { pid: number; query: string | null; wait_event: string | null; blockers: number[] };
+  await clearActivitySnapshot(db);
   const rows = '$queryRaw' in db
     ? await db.$queryRaw<Row[]>`
         SELECT pid, query, wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
@@ -69,6 +82,10 @@ export function waitersBehindIn(waiters: readonly LockWaiter[], holderPid: numbe
  * later waiter from a one-hop check, and a test polling for one then times out under load
  * (`hrn:node:hadronmemory.com:hadron-server:findings:pg-blocking-pids-one-hop-misses-queued-waiters`). Read once, then
  * take the closure.
+ *
+ * A caller that pairs this read with a second one (`pg_locks` for an exact advisory key, say) reads two snapshots, not one
+ * atomic view: a backend can start or stop waiting between them. Keep such pairs inside a retrying poll, where a mismatch costs
+ * one more round.
  */
 export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): Promise<Map<number, LockWaiter>> {
   return waitersBehindIn(await readLockWaiters(db), Number(holderPid));
@@ -77,19 +94,6 @@ export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): 
 /** #8117: whether `waiterPid` waits behind `holderPid`, directly or queued behind other waiters ({@link lockWaitersBehind}). */
 export async function isWaitingBehind(db: LockWaitReader, holderPid: number, waiterPid: number): Promise<boolean> {
   return (await lockWaitersBehind(db, holderPid)).has(Number(waiterPid));
-}
-
-/** #8117: one backend's `pg_stat_activity` row as text, for a failure message that names why a wait was not seen. */
-export async function describeBackend(db: LockWaitReader, pid: number): Promise<string> {
-  type Row = Record<string, unknown>;
-  const rows = '$queryRaw' in db
-    ? await db.$queryRaw<Row[]>`
-        SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers, left(query, 300) AS query
-        FROM pg_stat_activity WHERE pid = ${Number(pid)}::int`
-    : (await db.query(`
-        SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers, left(query, 300) AS query
-        FROM pg_stat_activity WHERE pid = ${Number(pid) | 0}`)).rows as Row[];
-  return rows[0] ? JSON.stringify(rows[0]) : `backend ${pid}: no such backend`;
 }
 
 /**
@@ -107,10 +111,12 @@ export async function waitForLockWaitersBlockedBy(
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const behind = await lockWaitersBehind(db, blockerPid);
+    const waiters = await readLockWaiters(db);
+    const behind = waitersBehindIn(waiters, Number(blockerPid));
     if (behind.size >= n) return;
     if (Date.now() > deadline) {
-      throw new Error(`waitForLockWaitersBlockedBy: ${behind.size} of ${n} backend(s) blocked behind pid ${blockerPid} within ${timeoutMs}ms; lock waiters: ${JSON.stringify(await readLockWaiters(db))}`);
+      // The same read the count came from, so the message shows what the decision saw.
+      throw new Error(`waitForLockWaitersBlockedBy: ${behind.size} of ${n} backend(s) blocked behind pid ${blockerPid} within ${timeoutMs}ms; lock waiters: ${JSON.stringify(waiters)}`);
     }
     await new Promise((r) => setTimeout(r, 5));
   }

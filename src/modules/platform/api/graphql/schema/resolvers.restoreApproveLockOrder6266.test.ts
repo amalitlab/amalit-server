@@ -75,12 +75,15 @@ async function waitFor(pred: () => Promise<boolean>, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** The backends waiting behind `blocker` (its waits-for closure, #8117; not a count of every waiter in the database). */
+/**
+ * The backends waiting on `blocker` itself: the members of its waits-for closure (#8117) that name `blocker` among their
+ * blockers. A backend queued behind one of them is in the closure but is not a waiter on `blocker` (#8213 BLIND P2-2).
+ */
 async function waitersOn(blocker: number): Promise<number[]> {
-  return [...(await lockWaitersBehind(db, blocker)).keys()];
+  return [...(await lockWaitersBehind(db, blocker)).values()].filter((w) => w.blockers.includes(blocker)).map((w) => w.pid);
 }
 
-/** Wait until exactly one backend waits on `blocker`, and return it. */
+/** Wait until exactly one backend waits on `blocker` itself, and return it; waiters queued behind that one do not count. */
 async function waiterOn(blocker: number, what: string): Promise<number> {
   let found: number[] = [];
   await waitFor(async () => (found = await waitersOn(blocker)).length === 1, what);
