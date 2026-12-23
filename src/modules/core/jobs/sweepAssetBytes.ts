@@ -47,6 +47,7 @@ import { decryptStorageKey } from '../lib/asset/encryption.js';
 import { ORPHAN_MIN_AGE_MS } from '../lib/asset/retention.js';
 import { sessionKeyCache } from '../lib/sessionKeyCache.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Rows examined per run (one HEAD each). */
 export const BYTES_SWEEP_BATCH_SIZE = 200;
@@ -208,6 +209,9 @@ export async function sweepAssetBytes(
   return outcome;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const ASSET_BYTES_SWEEP_JOB = 'asset-bytes-sweep';
+
 /**
  * Run the sweep on an interval for the server's lifetime. Hourly: each run is
  * a bounded batch, so the whole table is covered over several runs. No-ops
@@ -223,7 +227,7 @@ export function startAssetBytesSweepLoop(
     if (!isObjectStoreConfigured() || inFlight) return;
     inFlight = true;
     try {
-      const outcome = await sweepAssetBytes({ db });
+      const outcome = await runJobPass(ASSET_BYTES_SWEEP_JOB, () => sweepAssetBytes({ db }));
       if (outcome.missing > 0 || outcome.deferred > 0) {
         // eslint-disable-next-line no-console
         console.log(

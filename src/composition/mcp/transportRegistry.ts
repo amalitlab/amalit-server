@@ -34,6 +34,7 @@ import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
 import { selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
+import { runJobPass } from '../../shared/lib/telemetry/jobLine.js';
 
 /** The options `createMcpServerInstance` takes, named so the factory handed to this module can be typed without `server.ts`. */
 export type McpServerInstanceOptions = {
@@ -292,15 +293,17 @@ export function reserveMcpSession(principalKey: string, res: Response): McpSessi
 
 let mcpTransportSweepTimer: NodeJS.Timeout | null = null;
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const MCP_TRANSPORT_SWEEP_JOB = 'mcp-transport-sweep';
+
 /** Starts the idle-transport sweep on its OWN timer (not the session reaper's, so one flag cannot disable both). */
 export function startMcpTransportSweepLoop(): void {
   if (mcpTransportSweepTimer) return;
   mcpTransportSweepTimer = setInterval(() => {
-    try {
-      sweepIdleMcpTransports();
-    } catch (err) {
+    // #7100: the sweep is synchronous; runJobPass calls it at once and hands a throw back as the rejection below.
+    void runJobPass(MCP_TRANSPORT_SWEEP_JOB, () => sweepIdleMcpTransports(), { didWork: (closed) => closed > 0 }).catch((err) => {
       mcpLog('error', 'mcp_transport_sweep_failed', { message: err instanceof Error ? err.message : String(err) });
-    }
+    });
   }, SWEEP_INTERVAL_MS);
   mcpTransportSweepTimer.unref?.();
 }
