@@ -106,7 +106,7 @@ describe('#8229 the move script matcher (rewriteFormerRootsInText)', () => {
   });
 
   it.each([
-    `mail a@${OLD} now`, `hrn:org:hadronmemory.community`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
+    `mail a@${OLD} now`, `mail a@${OLD}:dev`, `hrn:org:hadronmemory.community`, `hrn:org:x.${OLD}`, `hrn:org:${OLD}.x`, `x.${OLD}:dev`,
     `${OLD}:other`, `https://${OLD}:443/x`, `a::${OLD}::b`, `hrn:node:org-a:${OLD}`, `hrn:node:org-a:dev:${OLD}`, `${OLD}:dev`,
   ])('leaves a near-miss alone: %s', (text) => {
     const bare = text === `${OLD}:dev` ? new Set<string>() : new Set(['dev']);
