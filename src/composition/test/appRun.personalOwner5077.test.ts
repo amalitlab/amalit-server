@@ -180,11 +180,11 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       if (await runReadsNode(db, runContext(db, run), run, b.memory.id, 'entry')) return 'read';
       throw new Error('refused');
     }],
-    ['hadron_read_node', async (_a, b, run) => { const out = await call(amalitReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_update_node', async (_a, b, run) => { const out = await call(amalitUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
-    ['hadron_find_nodes (named memory)', async (_a, b, run) => {
+    ['amalit_read_node', async (_a, b, run) => { const out = await call(amalitReadNode, run, { urn: b.entryUrn }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_create_node', async (_a, b, run) => { const out = await call(amalitCreateNode, run, { urn: `hrn:node:${b.memory.urn}:fresh`, name: 'fresh' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_update_node', async (_a, b, run) => { const out = await call(amalitUpdateNode, run, { urn: b.entryUrn, content: 'pwned' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_store_file', async (_a, b, run) => { const out = await call(amalitStoreFile, run, { urn: `hrn:node:${b.memory.urn}:file`, filename: 'f.txt', contentType: 'text/plain', content: 'x' }); if (out?.error || out?.isError) throw new Error('refused'); return out; }],
+    ['amalit_find_nodes (named memory)', async (_a, b, run) => {
       const out = await call(amalitFindNodes, run, { query: 'Entry', memoryUrn: `hrn:mem:${b.memory.urn}` });
       // The tool answers `hits`; an empty list is the fence's answer for a memory outside the run's owner.
       if (out?.error || out?.isError || !(out.hits?.length > 0)) throw new Error('refused');
@@ -194,7 +194,7 @@ describe('#5077 acceptance 4: another person\'s memory at every reader of the ru
       await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: (await db.memory.findFirstOrThrow({ where: { ownerUserId: run.ownerUserId! } })).id } }, data: { data: { output: { writeTo: `hrn:node:${b.memory.urn}:out` } } } });
       return makeProdRunDeps(db).writeOutput(run, run.entryNodeUrn, 'text');
     }],
-    ['hadron_record_content_validation', async (_a, b, run) => {
+    ['amalit_record_content_validation', async (_a, b, run) => {
       const node = await db.node.findFirstOrThrow({ where: { memoryId: b.memory.id, loc: 'entry' } });
       // Only the memory guard's answer counts as its refusal: past it, the resolver refuses this fixture for another reason
       // (no validation task configured), which the control below shows for A's own node.
@@ -343,7 +343,7 @@ describe('#5077 acceptance 7: quota', () => {
 });
 
 describe('#5077 acceptance 8: organization-only tools', () => {
-  const orgOnly = ['hadron_send_sms', 'hadron_send_email', 'web_poll_start', 'web_poll_cancel', 'web_poll_list', 'github_issue_snapshot', 'mcp__srv__tool', 'ha__home__get_state'];
+  const orgOnly = ['amalit_send_sms', 'amalit_send_email', 'web_poll_start', 'web_poll_cancel', 'web_poll_list', 'github_issue_snapshot', 'mcp__srv__tool', 'ha__home__get_state'];
   for (const tool of orgOnly) {
     it(`a node naming ${tool} fails NODE_LOAD_FAILED with no model call`, async () => {
       const a = await person('pa5077');
@@ -362,11 +362,11 @@ describe('#5077 acceptance 8: organization-only tools', () => {
 
   it('a script node naming an organization-only tool fails the same way', async () => {
     const a = await person('pa5077');
-    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: 'hadron_send_sms', args: {} } } } } });
+    await db.node.update({ where: { loc_memoryId: { loc: 'entry', memoryId: a.memory.id } }, data: { data: { script: { call: { tool: 'amalit_send_sms', args: {} } } } } });
     const run = await mintFor(a, { userId: a.user.id });
     await executeAppRun(db, run.id, { ...makeProdRunDeps(db), writeOutput: vi.fn(async () => null) });
     const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
-    expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining('Tool(s) not available to an App a person owns: hadron_send_sms.') });
+    expect(after.failure).toMatchObject({ code: 'NODE_LOAD_FAILED', message: expect.stringContaining('Tool(s) not available to an App a person owns: amalit_send_sms.') });
   });
 
   const handlers: Array<[RunToolDef, Record<string, unknown>]> = [
@@ -397,7 +397,7 @@ describe('#5077 acceptance 8: organization-only tools', () => {
       .rejects.toMatchObject({ extensions: { code: 'ACTION_TICKET_REQUIRED' } });
   });
 
-  it('pin (Q6): hadron_team_snapshot refuses a person\'s run (runMayReadTeam is unchanged and fails closed)', async () => {
+  it('pin (Q6): amalit_team_snapshot refuses a person\'s run (runMayReadTeam is unchanged and fails closed)', async () => {
     const a = await person('pa5077');
     const run = await runningRun(a);
     const out = await call(amalitTeamSnapshot, run, { since: '2026-11-01T00:00:00Z' }).catch((e: unknown) => ({ thrown: e }));

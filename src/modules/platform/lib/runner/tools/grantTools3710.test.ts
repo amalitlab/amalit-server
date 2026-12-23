@@ -1,13 +1,13 @@
 /**
  * #3710 (Grants S2a-run; cor:acl:140:05 "An agent reads its own grants", cor:agt:010:01 rev 45, cor:acl:040:02): the run tool
- * `hadron_list_grants`. A run lists the grants it holds in its OWN App: its agent's and the App's own (Peter on #4598), through S2a's
+ * `amalit_list_grants`. A run lists the grants it holds in its OWN App: its agent's and the App's own (Peter on #4598), through S2a's
  * data-layer read (`listGrantsForRunAgent`), ids and scalars only, with `allows` and NO state label (Patrick, 2026-11-09). Pins:
  *   1  every state listed, with `allows` from the one live function and the stored facts; App-held rows included;
  *   2  two Apps, two agents: no other App's grant (App-held or not), no other agent's, not the same agent's grant in another App
  *      (item 20b), not a base agent's (20a), nothing held by a worker or a person, and a grant living in ANOTHER App that only names
  *      this App as grantee is not listed;
  *   3  a run without an agent has no branch: it is refused and reads nothing (mutant: an agentless fallback);
- *   4  the policy chain gates `tool.hadron_list_grants`, at cost 0;
+ *   4  the policy chain gates `tool.amalit_list_grants`, at cost 0;
  *   5  eligibility and the rows are read in ONE snapshot (RepeatableRead), so no concurrent change can split them, and an existing
  *      transaction below RepeatableRead is refused (BLIND P2s and delta on #4598).
  * Plus the principal guard, closed arguments, a deleted App's concealment and an uninstalled or unlicensed agent.
@@ -42,7 +42,7 @@ const call = async (run: AppRun, args: Record<string, unknown> = {}) => amalitLi
 const agentGrant = (agentId: string, appId: string, over: Record<string, unknown> = {}) => insertGrant(w, { user_id: null, agent_id: agentId, app_id: appId, ...over } as never);
 const newAgent = (name: string, extra: Record<string, unknown> = {}) => db.agent.create({ data: { organizationId: w.orgId, name, urn: `${w.orgUrn}:${name}-${generateId().slice(0, 6)}`, ...extra } });
 
-describe('hadron_list_grants (#3710)', () => {
+describe('amalit_list_grants (#3710)', () => {
   it('1: lists the run agent\'s grants in every state, with allows and no state label, ids and scalars only', async () => {
     const run = await mintRun(w.appId, w.agentId);
     const pending = await agentGrant(w.agentId, w.appId);
@@ -205,16 +205,16 @@ describe('hadron_list_grants (#3710)', () => {
     await expect(call(agentless)).rejects.toMatchObject({ extensions: { code: 'GRANT_READ_NO_AGENT' } });
   });
 
-  it('4: tool.hadron_list_grants is registered at cost 0 and deniable through the policy chain', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_list_grants']);
+  it('4: tool.amalit_list_grants is registered at cost 0 and deniable through the policy chain', () => {
+    const { tools, unknown } = resolveRunTools(['amalit_list_grants']);
     expect(unknown).toEqual([]);
-    const def = tools.find((t) => t.name === 'hadron_list_grants')!;
+    const def = tools.find((t) => t.name === 'amalit_list_grants')!;
     expect(def.cost).toBe(0);
     expect(def.policyAction).toBeUndefined();
     const restrictive = parsePolicyLink({ allow: ['run.execute', 'llm.invoke'] });
-    expect(evaluatePolicyChain('tool.hadron_list_grants', [restrictive])).toBe(false);
-    expect(evaluatePolicyChain('tool.hadron_list_grants', [parsePolicyLink({ allow: ['tool.hadron_list_grants'] })])).toBe(true);
-    expect(evaluatePolicyChain('tool.hadron_list_grants', [parsePolicyLink({ allow: ['*'] }), restrictive])).toBe(false);
+    expect(evaluatePolicyChain('tool.amalit_list_grants', [restrictive])).toBe(false);
+    expect(evaluatePolicyChain('tool.amalit_list_grants', [parsePolicyLink({ allow: ['tool.amalit_list_grants'] })])).toBe(true);
+    expect(evaluatePolicyChain('tool.amalit_list_grants', [parsePolicyLink({ allow: ['*'] }), restrictive])).toBe(false);
   });
 
   it('refuses a principal that is not this run\'s run principal', async () => {

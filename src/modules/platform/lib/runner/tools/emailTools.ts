@@ -57,7 +57,7 @@ async function refundEmailQuota(db: PrismaClient, scopeKind: QuotaScopeKind, sco
 }
 
 export const amalitSendEmail: RunToolDef = {
-  name: 'hadron_send_email',
+  name: 'amalit_send_email',
   description:
     'Send ONE plain-text email to one recipient through the organization\'s configured Resend sender. ' +
     'Every send draws on daily App and organization email quotas and burns one ' +
@@ -75,18 +75,18 @@ export const amalitSendEmail: RunToolDef = {
   cost: 1,
   execute: async (ctx, args) => {
     // #5077: organization-only; a person's run is refused before any query or counter.
-    const runOrgId = requireOrgTenantForTool(requireOwnerRefOf(ctx.run), 'hadron_send_email');
+    const runOrgId = requireOrgTenantForTool(requireOwnerRefOf(ctx.run), 'amalit_send_email');
     const to = String(args.to ?? '').trim();
     const subject = typeof args.subject === 'string' ? args.subject.trim() : '';
     const text = typeof args.text === 'string' ? args.text.trim() : '';
     if (!EMAIL_RE.test(to) || /[\r\n]/.test(to)) {
-      throw new Error('hadron_send_email: "to" must be one valid email address.');
+      throw new Error('amalit_send_email: "to" must be one valid email address.');
     }
     if (subject.length === 0 || subject.length > MAX_EMAIL_SUBJECT_CHARS || /[\r\n]/.test(subject)) {
-      throw new Error(`hadron_send_email: "subject" must be 1-${MAX_EMAIL_SUBJECT_CHARS} characters with no newlines.`);
+      throw new Error(`amalit_send_email: "subject" must be 1-${MAX_EMAIL_SUBJECT_CHARS} characters with no newlines.`);
     }
     if (text.length === 0 || text.length > MAX_EMAIL_TEXT_CHARS) {
-      throw new Error(`hadron_send_email: "text" must be 1-${MAX_EMAIL_TEXT_CHARS} characters.`);
+      throw new Error(`amalit_send_email: "text" must be 1-${MAX_EMAIL_TEXT_CHARS} characters.`);
     }
     if (!isResendToolConfigured()) {
       throw new GraphQLError('Agent email sending is not configured (RESEND_TOOL_URL unset).', {
@@ -111,18 +111,18 @@ export const amalitSendEmail: RunToolDef = {
 
     const masked = maskEmailAddress(to);
     if (!(await consumeQuota(db, 'app', run.appId, 'email.send', defaultQuotaLimit('app', 'email.send')))) {
-      ctx.log(`hadron_send_email: skipped — app email quota exhausted (to ${masked})`);
+      ctx.log(`amalit_send_email: skipped — app email quota exhausted (to ${masked})`);
       return { isError: true, error: 'Daily email quota for this App is exhausted. Do not retry today.' };
     }
     if (!(await consumeQuota(db, 'org', runOrgId, 'email.send', defaultQuotaLimit('org', 'email.send')))) {
       await refundEmailQuota(db, 'app', run.appId);
-      ctx.log(`hadron_send_email: skipped — organization email quota exhausted (to ${masked})`);
+      ctx.log(`amalit_send_email: skipped — organization email quota exhausted (to ${masked})`);
       return { isError: true, error: 'Daily email quota for this organization is exhausted. Do not retry today.' };
     }
     if (!(await consumeActionTicket(db, { organizationId: runOrgId }, run.appId, 'comm.outbound', run.id))) {
       await refundEmailQuota(db, 'app', run.appId);
       await refundEmailQuota(db, 'org', runOrgId);
-      ctx.log(`hadron_send_email: skipped — no comm.outbound ticket (to ${masked})`);
+      ctx.log(`amalit_send_email: skipped — no comm.outbound ticket (to ${masked})`);
       return {
         isError: true,
         error:
@@ -146,7 +146,7 @@ export const amalitSendEmail: RunToolDef = {
       if (err instanceof GraphQLError && err.extensions?.code === 'RESEND_TOOL_ERROR') {
         const emailErrorCode =
           typeof err.extensions.emailErrorCode === 'string' ? err.extensions.emailErrorCode : undefined;
-        ctx.log(`hadron_send_email: rejected${emailErrorCode ? ` (${emailErrorCode})` : ''} (to ${masked})`);
+        ctx.log(`amalit_send_email: rejected${emailErrorCode ? ` (${emailErrorCode})` : ''} (to ${masked})`);
         return {
           isError: true,
           error: `The email was not sent: ${err.message} Do not retry with the same input.`,
@@ -156,7 +156,7 @@ export const amalitSendEmail: RunToolDef = {
       throw err;
     }
 
-    ctx.log(`hadron_send_email: sent to ${masked} (${text.length} chars, id ${result.id})`);
+    ctx.log(`amalit_send_email: sent to ${masked} (${text.length} chars, id ${result.id})`);
     return { sent: true, id: result.id, to: masked };
   },
 };

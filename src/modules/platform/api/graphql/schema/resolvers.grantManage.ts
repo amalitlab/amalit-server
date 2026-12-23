@@ -373,7 +373,7 @@ export const grantManageMutations = {
 
 /**
  * #4767 (Grants R6; cor:acl:140:03 item 5, ruling 0255 item 21): a headless run of agent A withdraws a PENDING grant A's
- * own run asked for (`requested_by_run_id`). The run tool `hadron_withdraw_grant` is the one door onto this; GraphQL
+ * own run asked for (`requested_by_run_id`). The run tool `amalit_withdraw_grant` is the one door onto this; GraphQL
  * `withdrawGrant` keeps refusing a run principal (its worker-session arm is the R6 door for sessions, above).
  *
  * The requester is the ROW's fact — its holder agent plus its run column — never the calling run's identity: a later run of

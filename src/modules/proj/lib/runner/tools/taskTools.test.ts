@@ -1,7 +1,7 @@
 import { settledTeamEventQueries, useTeamEventHorizonTimeout } from '../../../../../shared/test/teamEventHorizon.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../../platform/lib/workerSignature.js';
 /**
- * hadron_task_create — a headless run creates root agent tasks in its own App
+ * amalit_task_create — a headless run creates root agent tasks in its own App
  * (#1756, cor:agt:050:06, Holger team chat #7799). The run is the creator: it
  * is recorded as such, never as a person or a worker, and it can reach only
  * its own App. Runs never become owners or assignees themselves.
@@ -65,14 +65,14 @@ beforeEach(async () => {
 });
 
 describe('registry', () => {
-  it('hadron_task_create is a cost-1 run tool', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_task_create']);
+  it('amalit_task_create is a cost-1 run tool', () => {
+    const { tools, unknown } = resolveRunTools(['amalit_task_create']);
     expect(unknown).toEqual([]);
-    expect(tools.find((t) => t.name === 'hadron_task_create')?.cost).toBe(1);
+    expect(tools.find((t) => t.name === 'amalit_task_create')?.cost).toBe(1);
   });
 });
 
-describe('hadron_task_create (#1756)', () => {
+describe('amalit_task_create (#1756)', () => {
   it('creates a root task in the run\'s own App and records the run as its creator', async () => {
     const run = await mintRun({ userId: person.id });
     const out = (await amalitTaskCreate.execute(toolCtx(run), { title: 'Fix the failing build' })) as { id: string };

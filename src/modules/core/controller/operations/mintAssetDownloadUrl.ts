@@ -70,7 +70,7 @@ export async function mintAssetDownloadUrl(
   // check, which was uploader-identity scoping from before cross-user
   // visibility existed. It denied an org member a colleague's file in
   // a memory they can read, and — because `uploadedBy` is NULL for
-  // run-created assets (hadron_store_file) — `null !== userId` made
+  // run-created assets (amalit_store_file) — `null !== userId` made
   // every server-authored asset permanently undownloadable by anyone.
   //
   // Unreadable reports NOT_FOUND, not PERMISSION_DENIED: a distinct

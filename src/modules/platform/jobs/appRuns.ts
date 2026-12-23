@@ -875,7 +875,7 @@ export interface RunExecutionDeps {
 /** Trigger payload + envelope, envelope wins; `__`-keys (plumbing like
  *  `__aiConfigName`) never leak into templates or conditions (D-MN-1).
  *  BOTH sources are filtered — a persisted envelope is history, not a
- *  trusted channel (PR-532 review, Copilot). Exported for hadron_spawn:
+ *  trusted channel (PR-532 review, Copilot). Exported for amalit_spawn:
  *  children inherit the parent's view as trigger payload (D-SP-3). */
 export function mergedView(
   eventData: unknown,
@@ -1182,7 +1182,7 @@ async function executeAppRunInner(
       let result: LlmResult;
       let extracted: Record<string, unknown> | null = null;
       let toolCalls: LlmToolLoopResult['toolCalls'] | null = null;
-      const hopLogs: string[] = []; // hadron_log sink → this hop's trail element
+      const hopLogs: string[] = []; // amalit_log sink → this hop's trail element
       try {
         if (spec.script) {
           // #670 (cor:agt:010:04): the declared call, no model. Args render BEFORE any admission (a missing
@@ -1382,7 +1382,7 @@ async function executeAppRunInner(
         finishedAt: Date.now(),
         tokensSpent: spent,
         // Tool-hop audit (plan-tools D-TL-7): what the LLM called + the
-        // author's hadron_log lines. Omitted entirely on non-tool hops.
+        // author's amalit_log lines. Omitted entirely on non-tool hops.
         ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
         ...(hopLogs.length > 0 ? { logs: hopLogs } : {}),
       });

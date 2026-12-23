@@ -198,11 +198,11 @@ describe('#1332 MCP amalit_record_content_validation', () => {
   });
 });
 
-describe('#1332 run tool hadron_record_content_validation', () => {
+describe('#1332 run tool amalit_record_content_validation', () => {
   it('is a cost-1 run tool', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_record_content_validation']);
+    const { tools, unknown } = resolveRunTools(['amalit_record_content_validation']);
     expect(unknown).toEqual([]);
-    expect(tools.find((t) => t.name === 'hadron_record_content_validation')?.cost).toBe(1);
+    expect(tools.find((t) => t.name === 'amalit_record_content_validation')?.cost).toBe(1);
   });
 
   it('records as this run whatever runId it sends: another run\'s id is a label, never an identity', async () => {
