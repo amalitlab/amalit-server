@@ -19,7 +19,7 @@ import { assertFullyQualifiedUrn, splitNodeUrn, UrnNotQualifiedError } from '../
 import { deriveEdgeLoc, isAuthoredLoc, normalizeAuthoredEdgeLoc } from '../lib/edgeLoc.js';
 import { InvalidLocError, validateLoc } from '../lib/validateLoc.js';
 import { validateLocOrThrow } from '../lib/validateLocOrThrow.js';
-import { DEFAULT_EDGE_TYPE, readEdgeType } from '../lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../lib/edgeType.js';
 import { liveEdgeEndpointSet, lockEdgeEndpointMemories, lockLiveEdgeEndpoints } from '../lib/edgeEndpointLock.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { mirrorEdgeSourceAfterCommit } from '../lib/events/mirrorEdgeSource.js';
@@ -125,6 +125,8 @@ export async function resolveEdgeRefs(
       if (!tgt || !(await canReadMemory(db, auth, tgt.memoryId, EXPLICIT_REF))) {
         return { error: 'Edge target not found' };
       }
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
+      const norm = normalizeRoutingEdgeWrite({ name: edge.name, type });
       resolved.push({
         targetNodeId,
         targetLoc: tgt.loc,
@@ -133,7 +135,7 @@ export async function resolveEdgeRefs(
         loc, // #4738/#4813: '' is no authored loc, it derives
         description: edge.description ?? null,
         isRunnable: edge.isRunnable ?? null,
-        ...(type !== undefined ? { type } : {}),
+        type: norm.type ?? type,
       });
     } catch (err) {
       if (err instanceof NodeNotFoundError) {
@@ -300,6 +302,8 @@ export async function addEdge(args: {
     if (e instanceof GraphQLError) return { error: `[bad_user_input] ${e.message}` };
     throw e;
   }
+  // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
+  edgeType = normalizeRoutingEdgeWrite({ name, type: edgeType }).type ?? edgeType;
   const edgeLoc =
     authoredLoc != null && authoredLoc !== '' ? authoredLoc : deriveEdgeLoc(sourceNode.loc, name, target.loc, edgeType);
   // An absent or empty loc derives from the endpoints. As with GraphQL's

@@ -4521,6 +4521,9 @@ export const coreTypeDefs = `#graphql
     #   non-nullable Int, so null is never a meaningful value for it.
     # - type (#721): null is likewise UNSET (createEdge stores relation;
     #   updateEdge keeps the stored value); the column is NOT NULL.
+    #   #721 slice 2 (temporary, removed in slice 4): a bare routing name (next or
+    #   next.*) with NO type gives type next (never a priority); an explicit type
+    #   always wins.
     # Clients that serialize unset args as explicit nulls must omit them
     # instead, or they will clear stored conditions/data on update.
     #

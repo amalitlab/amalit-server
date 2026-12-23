@@ -1,5 +1,5 @@
 import { requireClient } from '../../../../../shared/integrations/db/dbClient.js';
-import { readEdgeType } from '../../../lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -922,6 +922,8 @@ async function writeNodeCoreRaw(
                 extensions: { code: 'NODE_NOT_FOUND' },
               });
             }
+            const inlineType = readEdgeType(e.type); // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
+            const norm = normalizeRoutingEdgeWrite({ name: e.name, type: inlineType }); // #721 slice 2: the temporary write-time shim
             resolvedEdges.push({
               targetNodeId,
               targetLoc: tgt.loc,
@@ -930,7 +932,7 @@ async function writeNodeCoreRaw(
               loc: edgeLoc, // #4738/#4813: '' is no authored loc, it derives
               description: e.description ?? null,
               isRunnable: e.isRunnable ?? null,
-              type: readEdgeType(e.type), // #721: trimmed; empty is BAD_USER_INPUT; omitted = the default `relation`
+              type: norm.type ?? inlineType,
             });
           } catch (err) {
             if (err instanceof NodeNotFoundError) {
@@ -4406,7 +4408,9 @@ export const nodeMutations = {
       // already refuse with their own typed codes.
       assertStorableText({ name, loc, description, data, condition, type });
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
-      const edgeType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
+      const readType = readEdgeType(type); // #721: trimmed; empty or non-string is BAD_USER_INPUT; null/omitted = default
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
+      const edgeType = normalizeRoutingEdgeWrite({ name, type: readType }).type ?? readType;
       // #4461: only a CALLER-SUPPLIED loc is held to the contract (incl. the total cap). A derived loc is
       // `<src>:<name>:<tgt>`: two already-valid node locs and the name slugified to one valid atom of at most 64
       // characters (`deriveEdgeLoc`), so it is valid by construction and only its TOTAL can exceed the cap, through
@@ -4604,7 +4608,7 @@ export const nodeMutations = {
       assertNoReservedJsonKey({ data, condition }); // #5733: after the gates, before any write
       // #721: null and omitted both KEEP the stored type (the column is NOT NULL); a type change moves no loc (a derived
       // loc is not rewritten by it) and appends no revision to the source node.
-      const nextType = readEdgeType(type);
+      const readType = readEdgeType(type);
       let priorName: string | null = null;
       const updatedEdge = await ctx.db.$transaction(async (tx) => {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [edgeMem.memoryId] });
@@ -4630,7 +4634,14 @@ export const nodeMutations = {
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
         // #6948: the name as the edge held it just before this write (read under the edge lock).
-        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
+        const prior = await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true, type: true } });
+        priorName = prior?.name ?? null;
+        // #721 slice 2, the temporary write-time shim, only for a RENAME of an edge that still has the default type: a bare
+        // routing name with no type gives `next` (the type only, never a priority). A stored explicit type is never
+        // replaced, and resending the unchanged name changes nothing (BLIND P1: pin 2, an update that does not mention
+        // `type` keeps the stored value).
+        const renamedDefault = name != null && name !== prior?.name && prior?.type === DEFAULT_EDGE_TYPE;
+        const nextType = (renamedDefault ? normalizeRoutingEdgeWrite({ name, type: readType }).type : undefined) ?? readType;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {

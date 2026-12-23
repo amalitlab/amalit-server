@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
+import { planRename, type RenamePlan } from './rename.js';
 import { RULES, SEEDED } from './rules.js';
 
 export interface KeepInput {
@@ -32,6 +33,12 @@ export interface KeepInput {
    * value, because the operator has read them; one more fails it. A name the scan does not read is refused.
    */
   allowReferences?: string[];
+  /**
+   * URNs of Agents of an owner who is not kept, kept all the same (#7862). Each, every Agent it extends or imports
+   * whose owner is not kept either, and their system memories move to `serverOrganization` and are renamed to its
+   * domain.
+   */
+  keepAgents: string[];
 }
 
 export class KeepRefusal extends Error {}
@@ -68,7 +75,7 @@ export interface Identity {
   oid: string;
   cluster: string;
 }
-export interface Plan {
+export interface Plan extends RenamePlan {
   hash: string;
   /** The database the plan was made in: `check` refuses a plan file that names another one. */
   identity: Identity;
@@ -114,17 +121,21 @@ export interface Removed {
 }
 /** A hash of what went, in the plan's order: a term dropped, added or changed is another hash (#8000 item 2). */
 export const removedDigest = (r: Removed): string =>
-  createHash('sha256').update(JSON.stringify([r.ids, r.urns, r.handles])).digest('hex');
+  createHash('sha256')
+    .update(JSON.stringify([r.ids, r.urns, r.handles]))
+    .digest('hex');
 
 export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const quoteLiteral = (s: string) => `'${s.replaceAll("'", "''")}'`;
 const keepSetSelect = (name: string) => `SELECT id FROM pg_temp.${quoteIdent(`keep_${name}`)}`;
 
+/** An empty `keepAgents` is left out, so an input written before #7862 keeps its digest. */
 export const inputDigest = (input: KeepInput) =>
   createHash('sha256')
     .update(
       JSON.stringify(
         Object.entries(input)
+          .filter(([k, v]) => !(k === 'keepAgents' && Array.isArray(v) && !v.length))
           .map(([k, v]) => [k, Array.isArray(v) ? [...v].sort() : v])
           .sort(([a], [b]) => (a < b ? -1 : 1)),
       ),
@@ -137,6 +148,21 @@ export const inputDigest = (input: KeepInput) =>
  */
 const OWNER_STAYS = `COALESCE(organization_id IN (${keepSetSelect('organizations')}) OR (organization_id IS NULL
   AND owner_user_id IN (${keepSetSelect('full_users')})), false)`;
+
+/**
+ * The owner of a moved Agent or memory is not lost: `moveToServer` gives it `serverOrganization` before the wipe
+ * (#7862). Column -> the keep set of the moved rows of its table.
+ */
+const MOVES_WITH_ITS_OWNER: Readonly<Record<string, string>> = {
+  'agents.organization_id': 'moved_agents',
+  'agents.owner_user_id': 'moved_agents',
+  'memories.organization_id': 'moved_memories',
+  'memories.owner_user_id': 'moved_memories',
+};
+const notMoved = (r: { table: string; column: string }) => {
+  const moved = MOVES_WITH_ITS_OWNER[`${r.table}.${r.column}`];
+  return moved ? ` AND t.id NOT IN (${keepSetSelect(moved)})` : '';
+};
 
 /** References cleared on rows that go, so that a circle of RESTRICT or NO ACTION keys can be deleted at all. */
 const CIRCLES = ['agents.extends_agent_id', 'grants.signature_id'];
@@ -370,7 +396,11 @@ async function fillKeepSet(c: Client, name: string, select: string): Promise<voi
 const PLAN_READS = ['app_keys', 'host_registrations'];
 
 /** Every name the operator gave must be exactly one row. A typing error must never read as "keep nothing". */
-async function named(c: Client, what: 'organizations' | 'apps' | 'users', names: string[]): Promise<string[]> {
+async function named(
+  c: Client,
+  what: 'organizations' | 'apps' | 'agents' | 'users',
+  names: string[],
+): Promise<string[]> {
   const column = what === 'users' ? 'handle' : 'urn';
   const { rows } = await c.query(
     `SELECT id, ${column} AS name FROM ${what} WHERE ${column} = ANY ($1::text[]) AND deleted_at IS NULL`,
@@ -398,6 +428,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   const removed = await named(c, 'apps', input.removeApps);
   const uninstalled = await named(c, 'apps', input.uninstallApps);
   const credentialApps = await named(c, 'apps', input.keepCredentialsOfApps);
+  const namedAgents = await named(c, 'agents', input.keepAgents);
 
   await fillKeepSet(c, 'organizations', ids(orgs));
   // Who only a removed App ties to a kept organization goes with that App.
@@ -425,6 +456,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
       'agents',
       `WITH RECURSIVE need(id) AS (
         SELECT id FROM agents WHERE ${OWNER_STAYS}
+        UNION ${ids(namedAgents)}
         UNION SELECT agent_id FROM app_agents WHERE app_id IN (${keepSetSelect('apps')})
         UNION SELECT agent_id FROM workers WHERE app_id IN (${keepSetSelect('apps')})
         UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
@@ -463,17 +495,58 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
   }
   await fillKeepSet(c, 'credential_apps', ids(credentialApps));
 
+  // #7862: the named Agents, what they extend or import, and their system memories move when their owner is not kept.
+  const ownerKept = (
+    await c.query(`SELECT urn FROM agents WHERE id IN (${ids(namedAgents)}) AND ${OWNER_STAYS} ORDER BY 1`)
+  ).rows.map((r) => r.urn);
+  if (ownerKept.length)
+    throw new KeepRefusal(`keepAgents names an Agent whose owner is kept anyway: ${ownerKept.join(', ')}`);
+  await fillKeepSet(
+    c,
+    'moved_agents',
+    `WITH RECURSIVE need(id) AS (
+      ${ids(namedAgents)}
+      UNION SELECT b.id FROM need n CROSS JOIN LATERAL (
+        SELECT extends_agent_id FROM agents WHERE id = n.id AND extends_agent_id IS NOT NULL
+        UNION ALL SELECT imported_agent_id FROM agent_imports WHERE parent_agent_id = n.id) b(id)
+    ) SELECT id FROM agents WHERE id IN (SELECT id FROM need) AND NOT ${OWNER_STAYS}`,
+  );
+  // An import's grant belongs to the importing Agent's organization (agent_imports.agent_org_grant_org_id): with that
+  // organization gone, the import would be deleted while what it imports moves. Nobody has decided whether a grant
+  // moves.
+  const imports = (
+    await c.query(
+      `SELECT p.urn || ' imports ' || i.urn AS n FROM agent_imports x
+        JOIN agents p ON p.id = x.parent_agent_id JOIN agents i ON i.id = x.imported_agent_id
+      WHERE x.parent_agent_id IN (${keepSetSelect('moved_agents')})
+        AND x.agent_org_grant_org_id NOT IN (${keepSetSelect('organizations')}) ORDER BY 1`,
+    )
+  ).rows.map((r) => r.n);
+  if (imports.length)
+    throw new KeepRefusal(
+      'keepAgents: an import of a moved Agent stands on a grant of an organization that is not kept, ' +
+        `so it would be deleted while the Agent it imports moves: ${imports.join(', ')}`,
+    );
+  await fillKeepSet(
+    c,
+    'moved_memories',
+    `SELECT system_memory_id FROM agents WHERE id IN (${keepSetSelect('moved_agents')})
+      AND system_memory_id IN (SELECT id FROM memories WHERE NOT ${OWNER_STAYS})`,
+  );
+
   const foreign = (
     await c.query(
       `SELECT 'agent ' || urn AS name FROM agents WHERE id IN (${keepSetSelect('agents')}) AND NOT ${OWNER_STAYS}
+        AND id NOT IN (${keepSetSelect('moved_agents')})
      UNION ALL SELECT 'memory ' || urn FROM memories WHERE id IN (${keepSetSelect('memories')}) AND NOT ${OWNER_STAYS}
+        AND id NOT IN (${keepSetSelect('moved_memories')})
        ORDER BY 1`,
     )
   ).rows.map((r) => r.name);
   if (foreign.length)
     throw new KeepRefusal(
       `kept Agents stand on rows of an owner who is not kept. Keep the organization, ` +
-        `or name the person under people: ${foreign.join(', ')}`,
+        `name the person under people, or name the Agent under keepAgents: ${foreign.join(', ')}`,
     );
 
   const targets = new Set(cat.refs.map((r) => r.target));
@@ -495,7 +568,7 @@ export async function buildKeepSets(c: Client, cat: Catalog, input: KeepInput): 
       'users',
       `SELECT u.id FROM ${quoteIdent(r.table)} t
         JOIN users u ON u.id = ${r.array ? `ANY (t.${quoteIdent(r.column)})` : `t.${quoteIdent(r.column)}`}
-      WHERE ${keepWhere(cat, r.table)}`,
+      WHERE ${keepWhere(cat, r.table)}${notMoved(r)}`,
     );
   }
 }
@@ -512,7 +585,7 @@ export function lostWhere(cat: Catalog, r: Ref): string {
   return `${keepWhere(cat, r.table)} AND ${isLost(cat, r)}`;
 }
 function isLost(cat: Catalog, r: Ref): string {
-  if (!r.array) return isLeavingRow(cat, r);
+  if (!r.array) return `(${isLeavingRow(cat, r)}${notMoved(r)})`;
   return `EXISTS (SELECT 1 FROM unnest(t.${quoteIdent(r.column)}) e(id)
     JOIN ${quoteIdent(r.target)} x ON x.${quoteIdent(cat.key.get(r.target)!)} = e.id
     WHERE e.id NOT IN (${keepSetSelect(r.target)}))`;
@@ -654,6 +727,9 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     )
   ).rows.map((r) => r.name as string);
   const alreadyBroken = await broken(c, cat, (t) => keepWhere(cat, t));
+  const rename = await planRename(c, cat, input.serverOrganization);
+  // The vectors of a rewritten node go, and the target builds them again.
+  tables.node_embeddings = { ...tables.node_embeddings, keep: tables.node_embeddings.keep - rename.embeddingsDropped };
   const gone = `SELECT id, urn FROM organizations WHERE id NOT IN (${keepSetSelect('organizations')})`;
   const removed: Removed = {
     ids: (await c.query(`SELECT id AS term FROM (${gone}) g ORDER BY 1`)).rows.map((r) => r.term as string),
@@ -676,6 +752,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     droppedHoldings,
     removed,
     removedHash: removedDigest(removed),
+    ...rename,
   };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
@@ -696,6 +773,25 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
       };`,
     );
   return { hash: digest.digest('hex'), identity, input: inputDigest(input), ...body };
+}
+
+/**
+ * The moved Agents and memories get `serverOrganization` as their owner, before their old owner goes (#7862). Triggers
+ * are off.
+ */
+export async function moveToServer(c: Client, input: KeepInput): Promise<void> {
+  if (!(await c.query('SELECT 1 FROM organizations WHERE urn = $1', [input.serverOrganization])).rowCount)
+    throw new KeepRefusal('serverOrganization does not exist');
+  for (const [table, moved] of [
+    ['agents', 'moved_agents'],
+    ['memories', 'moved_memories'],
+  ]) {
+    await c.query(
+      `UPDATE ${table} SET organization_id = (SELECT id FROM organizations WHERE urn = $1), owner_user_id = NULL
+        WHERE id IN (${keepSetSelect(moved)})`,
+      [input.serverOrganization],
+    );
+  }
 }
 
 /** Delete what goes and clear the links to it. Triggers are off; foreign keys stay on. */

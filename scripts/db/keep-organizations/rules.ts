@@ -235,11 +235,17 @@ export const RULES: Readonly<Record<string, Rule>> = {
   installed_modules: 'all',
   ai_service_configs: need({ 'organization_id?': 'organizations', 'app_id?': 'apps', 'agent_id?': 'agents' }),
   rate_limit_policies: 'all',
+  // An alias of a moved Agent or memory, or of a node or edge in a moved memory, names the old owner's domain: it goes
+  // with the rename (#7862).
   urn_aliases: sql(
     "CASE t.entity_type::text WHEN 'ORGANIZATION' THEN t.entity_id IN ({organizations}) ",
-    "WHEN 'MEMORY' THEN t.entity_id IN ({memories}) WHEN 'AGENT' THEN t.entity_id IN ({agents}) ",
-    "WHEN 'APP' THEN t.entity_id IN ({apps}) WHEN 'NODE' THEN t.entity_id IN ({nodes}) ",
-    "WHEN 'EDGE' THEN t.entity_id IN ({edges}) ELSE false END",
+    "WHEN 'MEMORY' THEN t.entity_id IN ({memories}) AND t.entity_id NOT IN ({moved_memories}) ",
+    "WHEN 'AGENT' THEN t.entity_id IN ({agents}) AND t.entity_id NOT IN ({moved_agents}) ",
+    "WHEN 'APP' THEN t.entity_id IN ({apps}) ",
+    "WHEN 'NODE' THEN t.entity_id IN ({nodes}) ",
+    'AND t.entity_id NOT IN (SELECT id FROM nodes WHERE memory_id IN ({moved_memories})) ',
+    "WHEN 'EDGE' THEN t.entity_id IN ({edges}) ",
+    'AND t.entity_id NOT IN (SELECT id FROM edges WHERE memory_id IN ({moved_memories})) ELSE false END',
   ),
   usage_activity_cells: sql(
     't.scope_id IN (SELECT id FROM organizations WHERE id IN ({organizations}) ',
