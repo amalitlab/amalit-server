@@ -7,7 +7,7 @@
  * can inherit them, and a new file needs nothing.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,7 @@ function victim(): string {
 }
 const state = (v: string): string => {
   const g = (...a: string[]) => execFileSync('git', ['-C', v, ...a], { encoding: 'utf8', env: withoutCallerGitRepo(process.env) });
-  return [g('log', '--oneline', '--all'), g('status', '--porcelain'), readFileSync(join(v, '.git', 'config'), 'utf8')].join('\n--\n');
+  return [g('log', '--oneline', '--all'), g('status', '--porcelain'), g('stash', 'list'), readFileSync(join(v, '.git', 'config'), 'utf8')].join('\n--\n');
 };
 
 describe('#6573 the variables that choose a git repository never reach a child', () => {
@@ -50,21 +50,37 @@ describe('#6573 the variables that choose a git repository never reach a child',
     expect(env.GIT_DIR).toBe('/somewhere'); // a copy: the caller's object is not touched
   });
 
-  it('the list names what git reads to find a repository, an index, a work tree or injected config', () => {
-    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_CONFIG', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT'])
-      expect(REPO_SELECTING_GIT_VARS, k).toContain(k);
-    // The variables a test sets for itself on purpose stay: identity, the global config switches, the ceiling.
-    for (const k of ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_CEILING_DIRECTORIES'])
+  it('the list is exactly what git reads to find a repository, an index or a work tree', () => {
+    expect([...REPO_SELECTING_GIT_VARS].sort()).toEqual(
+      [
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+        'GIT_COMMON_DIR',
+        'GIT_DIR',
+        'GIT_GRAFT_FILE',
+        'GIT_INDEX_FILE',
+        'GIT_INTERNAL_SUPER_PREFIX',
+        'GIT_NAMESPACE',
+        'GIT_OBJECT_DIRECTORY',
+        'GIT_PREFIX',
+        'GIT_QUARANTINE_PATH',
+        'GIT_REPLACE_REF_BASE',
+        'GIT_SHALLOW_FILE',
+        'GIT_WORK_TREE',
+      ].sort(),
+    );
+    // What stays: the identity and the ceiling a test sets for itself, and the config a run may inject (it reads, never selects or writes).
+    for (const k of ['GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_CEILING_DIRECTORIES', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS'])
       expect(REPO_SELECTING_GIT_VARS, k).not.toContain(k);
   });
 
-  it('isolateGitEnv clears the worker environment, and the numbered config entries with it', () => {
-    const env: NodeJS.ProcessEnv = { GIT_DIR: '/x', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'user.name', GIT_CONFIG_VALUE_0: 'v', KEEP: '1' };
+  it('isolateGitEnv clears the repo-choosing variables in place and leaves injected config alone', () => {
+    const env: NodeJS.ProcessEnv = { GIT_DIR: '/x', GIT_INDEX_FILE: '/y', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*', KEEP: '1' };
     isolateGitEnv(env);
-    expect(env).toEqual({ KEEP: '1' });
+    expect(env).toEqual({ GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*', KEEP: '1' });
   });
 
   it('the setup file does it to the worker: with GIT_DIR exported, a fixture repo is the fixture, the caller\'s is unchanged', async () => {
+    vi.resetModules(); // the import below must run the file again, whatever ran before this test (-t, .only, shuffle)
     const v = victim();
     const before = state(v);
     vi.stubEnv('GIT_DIR', join(v, '.git'));
@@ -83,9 +99,44 @@ describe('#6573 the variables that choose a git repository never reach a child',
     expect(state(v)).toBe(before);
   });
 
-  it('the setup file is wired in the vitest config, ahead of every test file', () => {
-    // Read as text: the config is outside the `src` tree this file is compiled in.
-    const config = readFileSync(fileURLToPath(new URL('../../../vitest.config.ts', import.meta.url)), 'utf8');
-    expect(/setupFiles:\s*\[\s*'\.\/src\/shared\/test\/gitEnvSetup\.ts'/.test(config)).toBe(true);
+  it('a vitest worker started under GIT_DIR, with the setup file as its only setup, runs git on its own directory', () => {
+    const v = victim();
+    const before = state(v);
+    const dir = tmp();
+    const setup = fileURLToPath(new URL('./gitEnvSetup.ts', import.meta.url));
+    writeFileSync(join(dir, 'vitest.config.mjs'), `export default { test: { globals: true, include: ['probe.test.mjs'], setupFiles: [${JSON.stringify(setup)}] } };\n`);
+    writeFileSync(
+      join(dir, 'probe.test.mjs'),
+      [
+        "import { spawnSync } from 'node:child_process';",
+        "import { mkdtempSync } from 'node:fs';",
+        "import { tmpdir } from 'node:os';",
+        "import { join } from 'node:path';",
+        "test('the worker has no GIT_DIR and its git acts on its own directory', () => {",
+        '  expect(process.env.GIT_DIR).toBeUndefined();',
+        "  const d = mkdtempSync(join(tmpdir(), 'gitenv6573-probe-'));",
+        "  for (const a of [['init', '-q', '-b', 'main'], ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'probe'], ['config', 'user.name', 'probe']])",
+        "    expect(spawnSync('git', a, { cwd: d, encoding: 'utf8' }).status).toBe(0);",
+        '});',
+        '',
+      ].join('\n'),
+    );
+    const vitest = fileURLToPath(new URL('../../../node_modules/vitest/vitest.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [vitest, 'run', '--root', dir, '--config', join(dir, 'vitest.config.mjs')], {
+      encoding: 'utf8',
+      env: { ...process.env, GIT_DIR: join(v, '.git'), GIT_INDEX_FILE: join(v, '.git', 'index') },
+      timeout: 90_000,
+    });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    expect(state(v)).toBe(before);
+  });
+
+  it('the setup file is wired in every vitest config that sets its own setup files', () => {
+    // Read as text: the configs are outside the `src` tree this file is compiled in. `vitest.dbops.config.ts` spreads the base `test` block, so it has the base's list.
+    const text = (rel: string) => readFileSync(fileURLToPath(new URL(`../../../${rel}`, import.meta.url)), 'utf8');
+    const wired = /setupFiles:\s*\[\s*['"]\.\/src\/shared\/test\/gitEnvSetup\.ts['"]/;
+    expect(wired.test(text('vitest.config.ts'))).toBe(true);
+    expect(wired.test(text('scripts/ops/vitest.private.config.ts'))).toBe(true);
+    expect(text('vitest.dbops.config.ts')).toMatch(/\.\.\.base\.test/);
   });
 });

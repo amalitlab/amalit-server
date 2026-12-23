@@ -2,9 +2,15 @@
  * The environment variables that make `git` act on a repository other than the one in its working directory (#6573).
  * A test that runs `git` in a temporary directory gets them from whoever started it: a pre-commit hook, a wrapper or a
  * worktree script exports `GIT_DIR`, and every fixture commit, staged file and `git config` then lands in the caller's
- * repository. Drop them from the environment a child process inherits. The identity (`GIT_AUTHOR_*`), the global config
- * switches (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`) and `GIT_CEILING_DIRECTORIES` stay: tests set those on purpose,
- * and none of them chooses a repository.
+ * repository. Drop them from the environment a child process inherits.
+ *
+ * What stays, on purpose: the identity (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`) and `GIT_CEILING_DIRECTORIES`, which tests set
+ * for themselves; and everything that only reads configuration (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`,
+ * `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n`, `GIT_CONFIG_PARAMETERS`): none of them chooses a repository or writes one, and a run
+ * may inject `safe.directory`, `protocol.file.allow` or credential settings that its fixtures need. The global config is
+ * not pointed at `/dev/null` either: no test under `scripts/` runs `git config --global` or `--system`, and forcing it would
+ * change the identity every other test's git sees. A denylist, not an allowlist, for the same reason: an allowlist of what
+ * tests set would drop what a CI run injects on purpose. A variable git adds later that chooses a repository is added here.
  */
 export const REPO_SELECTING_GIT_VARS: readonly string[] = [
   'GIT_DIR',
@@ -19,14 +25,9 @@ export const REPO_SELECTING_GIT_VARS: readonly string[] = [
   'GIT_REPLACE_REF_BASE',
   'GIT_GRAFT_FILE',
   'GIT_SHALLOW_FILE',
-  // Config injected through the environment reaches the repository's own settings just as a `git config` write does.
-  'GIT_CONFIG',
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_CONFIG_COUNT',
+  'GIT_INTERNAL_SUPER_PREFIX', // set by a superproject's `git submodule` for the git it runs in the submodule
 ];
-/** `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`: the numbered entries `GIT_CONFIG_COUNT` announces. */
-const NUMBERED_CONFIG = /^GIT_CONFIG_(KEY|VALUE)_\d+$/;
-const chooses = (name: string): boolean => REPO_SELECTING_GIT_VARS.includes(name) || NUMBERED_CONFIG.test(name);
+const chooses = (name: string): boolean => REPO_SELECTING_GIT_VARS.includes(name);
 
 /** A copy of `env` without the variables that choose a repository. */
 export function withoutCallerGitRepo(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

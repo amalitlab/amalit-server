@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     ...base.test,
     include: ['scripts/ops/*.test.ts'],
-    setupFiles: [],
+    // No application DB or graph harness here, but the git variables that choose a repository are dropped like everywhere else (#6573).
+    setupFiles: ['./src/shared/test/gitEnvSetup.ts'],
     globalSetup: [],
     fileParallelism: false,
     maxWorkers: 1,
