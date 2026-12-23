@@ -399,10 +399,18 @@ describe('the episodes: one end for the batch, and one bad row costs only its ow
   it.each([['PAUSED'], ['HALTED'], ['LEAVE_ALONE']])('a stay-down report whose reason is the chosen state %s neither opens an episode nor updates the open one', async (reason) => {
     const [fresh, continuing] = mine;
     const opened = await openEpisode(continuing.id);
-    await send([
-      rep(fresh.id, { ...refusedRelaunch, repairReason: reason }),
-      rep(continuing.id, { ...refusedRelaunch, repairReason: reason }),
-    ]);
+    // The table's own CHECK refuses such an episode too, and the savepoint would hide that refusal: the rows alone could not
+    // tell "never attempted" from "attempted and undone", so the line a failed episode write leaves must be absent too.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      await send([
+        rep(fresh.id, { ...refusedRelaunch, repairReason: reason }),
+        rep(continuing.id, { ...refusedRelaunch, repairReason: reason }),
+      ]);
+      expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes('relaunch_stuck'))).toEqual([]);
+    } finally {
+      warn.mockRestore();
+    }
     expect(await db.relaunchStuckEpisode.count({ where: { workerId: fresh.id } })).toBe(0);
     expect(await db.relaunchStuckEpisode.findUniqueOrThrow({ where: { id: opened.id }, select: { repair: true, repairReason: true, endedAt: true } }))
       .toEqual({ repair: 'NO_SNAPSHOT', repairReason: null, endedAt: null });
