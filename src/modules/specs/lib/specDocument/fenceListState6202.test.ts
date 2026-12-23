@@ -549,8 +549,6 @@ describe('#6024 (scope ruling at cf415d09): a delimiter-row-shaped line escapes 
 describe('#6600: list shapes after an end tag, fixed', () => {
   it.each([
     ['item 5 (D10): four blanks after a marker take no lazy line in marked', '-    a\ntext\n-\n  ~~~'],
-    ['item 10: a marker followed by two blanks opens an empty item (after a break)', '***\n-  \n  ~~~\n- a\n~~~'],
-    ['item 10: a marker followed by two blanks opens an empty item (after an item)', '* a\n-  \n  ~~~\n- a\n~~~'],
     ['comment 1: a blank line ends the HTML block that holds the marker', '- a\n\n  b\nc\n  ~~~'],
     ['comment 1, with one more paragraph line', '- a\n\n  b\nc\nd\n  ~~~'],
   ])('%s', (_name, rest) => {
@@ -559,6 +557,26 @@ describe('#6600: list shapes after an end tag, fixed', () => {
     const out = neutraliseBodyEnd(body);
     expect(losers(out)).toEqual([]);
     expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+});
+
+// #6600 item 10 is not fixed here: Xabat's ruling (https://github.com/amalitlab/amalit-server/issues/6600#issuecomment-8002329004) carries it
+// to amalit-server#8211 with items 9 and 11. marked opens an empty item after a marker and two blanks or more; the walk reads such a line as
+// main does, paragraph text, because each way of modelling it traded new marked losses where a setext heading's text or underline takes the
+// line. These pins hold main's result until #8211 lands.
+describe('#6600 item 10, not fixed here (#8211)', () => {
+  it.each([
+    ['after a break', '</textarea>\n***\n-  \n  ~~~\n- a\n~~~'],
+    ['after an item', '</textarea>\n* a\n-  \n  ~~~\n- a\n~~~'],
+  ])('still lost in marked, as on main: %s', (_name, body) => {
+    expect(losers(neutraliseBodyEnd(body, () => undefined))).toEqual(['marked']);
+  });
+  it('under a bare marker: kept in every reader, escaped as on main (an over-escape)', () => {
+    const body = '</textarea>\n*\n-  \n    - c\n   ~~~';
+    expect(losers(body)).toEqual([]);
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(out).not.toBe(body);
+    expect(losers(out)).toEqual([]);
   });
 });
 
@@ -596,7 +614,6 @@ describe('#6600: bodies no reader loses stay byte for byte', () => {
     ['bare: a tab to the content column', '-\ta\ntext\n-\n  ~~~'],
     ['bare: a tab-led lazy line', '- a\n\tb\ntext\n-\n  ~~~'],
     ['a tab-led line after a bare marker stays in its item', '</textarea>\n-\n-\n\t\tcode\n  ~~~'],
-    ['a marker followed by two blanks under a bare marker is an item', '</textarea>\n*\n-  \n    - c\n   ~~~'],
   ])('%s', (_name, body) => {
     expect(losers(body)).toEqual([]);
     expect(neutraliseBodyEnd(body)).toBe(body);
