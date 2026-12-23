@@ -10,7 +10,8 @@
  *   colon-qualified    6 statements per distinct link   (was 8)
  *
  * The cost is still linear in the distinct links: what is left per link depends on the link (its own aliases, its own prefix).
- * The pins below are the measured numbers, so a change that raises them is seen and argued for.
+ * The pins below are budgets, the measured numbers: a change that raises them is seen and argued for. They are upper bounds, not
+ * equalities, because Prisma merges identical `findUnique` calls issued in the same tick, so a run may send fewer.
  *
  * The three protections are checked with more targets of each kind than the scan resolves at once, and all in one scan:
  * the bare loc of a corpus node wins over a node alias at the same address; an address with two live alias targets is
@@ -73,19 +74,19 @@ describe('#6794 what a dangling bare link costs', () => {
   };
   // Each added source is a node too, and a node costs the scan nothing but its row in the corpus page: the marginal figure is per distinct link.
 
-  it('a short loc costs 2 statements per distinct link', async () => {
-    expect(await marginal((k) => `dangling-${k}`, 6, 12)).toBe(2);
+  it('a short loc costs at most 2 statements per distinct link', async () => {
+    expect(await marginal((k) => `dangling-${k}`, 6, 12)).toBeLessThanOrEqual(2);
   });
 
-  it('a colon-qualified loc costs 6 statements per distinct link', async () => {
-    expect(await marginal((k) => `cor:gone${k}:010:01`, 6, 12)).toBe(6);
+  it('a colon-qualified loc costs at most 6 statements per distinct link', async () => {
+    expect(await marginal((k) => `cor:gone${k}:010:01`, 6, 12)).toBeLessThanOrEqual(6);
   });
 
   it('a link cited by many nodes is resolved once', async () => {
     await corpusOf(['[[dangling-x]]']);
     const once = await statements();
     for (let k = 0; k < 8; k++) await spec(`dup:${k}:010`, `Dup ${k}`, '[[dangling-x]]');
-    expect(await statements()).toBe(once);
+    expect(await statements()).toBeLessThanOrEqual(once);
   });
 });
 
