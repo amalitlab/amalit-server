@@ -198,6 +198,7 @@ export function registerQuestionTools(server: McpServer, deps: { db: PrismaClien
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   });
   const run = async (fn: (ctx: Context) => Promise<string>) => {
     try {

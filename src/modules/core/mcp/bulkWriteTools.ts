@@ -59,6 +59,7 @@ export function registerBulkWriteTools(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
 
       // The resolver accepts IDs OR URNs for both selectors, so URNs pass
@@ -159,6 +160,7 @@ export function registerBulkWriteTools(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
       try {
         const result = await nodeMutations.updateNodes(

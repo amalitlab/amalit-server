@@ -18,7 +18,7 @@ import { mcpReadsTask } from './taskReadGate.js';
  * What every context here carries from the connection's caller — appId + sessionId are load-bearing (#206). `sessionId` is set
  * twice on purpose: by `mcpContextSessionFields` and again by the last spread, `mcpDelegatedPrincipal`, which copies the projected
  * principal (#7770). Either alone delivers it, so dropping one changes no value; `callContext7770.test.ts` pins the values and
- * fails only when both go. `workerCredential` comes from that last spread too (the projected principal copies it, #8140).
+ * fails only when both go. The explicit `workerCredential` follows that spread (the projected principal copies the same value, #8140): before it, tsc names it overwritten (TS2783).
  */
 const callerCtx = (auth: AuthContext): Context => ({
   db,
@@ -31,6 +31,7 @@ const callerCtx = (auth: AuthContext): Context => ({
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
+  workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
 });
 
 /** GraphQL Context for the scope tools. */
@@ -70,6 +71,7 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
   roles: auth.roles as Context['roles'],
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
+  workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
 });
 
 /** The GraphQL context of the object and edge tools. */

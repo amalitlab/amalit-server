@@ -26,7 +26,7 @@ export function registerAutomationTeamSnapshotGrantTools(server: McpServer, { db
     appKeyId: auth.appKeyId ?? undefined, clientId: auth.clientId ?? undefined, ...mcpContextSessionFields(auth),
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined, impersonation: auth.impersonation,
-    ...mcpDelegatedPrincipal(auth) });
+    ...mcpDelegatedPrincipal(auth), workerCredential: auth.workerCredential });
   const call = async (fn: () => Promise<unknown>) => {
     try { return { content: [{ type: 'text' as const, text: JSON.stringify(await fn()) }] }; }
     catch (e) {

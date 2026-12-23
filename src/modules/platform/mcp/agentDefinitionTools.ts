@@ -106,6 +106,7 @@ function contextOf(db: PrismaClient, auth: AuthContext): Context {
     organizationId: auth.organizationId ?? undefined,
     impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth),
+    workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
   };
 }
 

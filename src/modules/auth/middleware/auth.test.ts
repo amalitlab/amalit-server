@@ -796,7 +796,7 @@ describe('the credential a request carries', () => {
         });
         const ended = await credentialContextOf(makeReq(`Bearer ${endedKey}`), db);
 
-        expect(JSON.stringify(unknown)).toBe('{}');
+        expect(JSON.stringify(unknown)).toBe('{"workerCredential":null}');
         for (const ctx of [revoked, deleted, ended]) {
           expect(JSON.stringify(ctx)).toBe(JSON.stringify(unknown));
         }

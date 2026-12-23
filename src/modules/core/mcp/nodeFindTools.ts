@@ -252,6 +252,7 @@ export function registerNodeFindTools(
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         ...mcpDelegatedPrincipal(auth),
+        workerCredential: auth.workerCredential, // after the spread, which carries the same value (#8140)
       };
 
       // Spec 049 Phase 3 — the ladder. An explicit selector above outranks the

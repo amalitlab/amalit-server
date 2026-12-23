@@ -580,10 +580,10 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
 
   it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
     // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
-    // names `workerCredential`; one that does neither judges someone other than the caller, and is listed here with why.
-    const judgesAnother: Record<string, string> = {
-      'src/modules/platform/lib/auth/instructedAct.ts': 'the grant issuer\'s standing; the caller\'s own right is allowsHolder on ctx',
-    };
+    // names `workerCredential` (#8140: the field is required, so a context that judges someone other than the caller says
+    // `workerCredential: null`, as the grant issuer's standing does in instructedAct.ts: the caller's own right is
+    // allowsHolder on ctx). None is left that does neither.
+    const judgesAnother: Record<string, string> = {};
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const path = `${dir}/${e.name}`;
       if (e.isDirectory()) return e.name === 'generated' ? [] : files(path);
