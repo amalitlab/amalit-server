@@ -13,7 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
+import { lockWaitersBehind, waitForLockWaitersBlockedBy } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { acquireLockSet } from '../../lib/nodeSubtreeLock.js';
 import { reloadOwnerDefaultLimitsForTests } from '../../../auth/lib/ownerLimits/defaults.js';
@@ -111,8 +111,7 @@ describe('#5015 owner-limit races at the node write', { timeout: 20_000 }, () =>
     let transferred = false;
     try {
       await waitForLockWaitersBlockedBy(db, h.pid, 1);
-      const [{ pid }] = await db.$queryRaw<Array<{ pid: number }>>`
-        SELECT pid FROM pg_stat_activity WHERE ${h.pid}::int = ANY(pg_blocking_pids(pid))`;
+      const pid = [...(await lockWaitersBehind(db, h.pid)).keys()][0]!; // #8117: the create, waiting behind the holder
       transfer = resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: mO, userRef: u, targetClass: 'private' } as never, ctx(u))
         .then(() => { transferred = true; });
       // The transfer waits on the create (its memory row), not on the holder.

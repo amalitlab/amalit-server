@@ -15,6 +15,7 @@ import { cleanDb } from '../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../../../composition/mcp/server.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { isWaitingBehind } from '../../../shared/test/lockWait.js';
 
 function latch() { let resolve!: () => void; const promise = new Promise<void>((r) => { resolve = r; }); return { promise, resolve }; }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -125,9 +126,10 @@ async function run(label: string, R: string, startA: () => Promise<unknown>, sta
           SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
             AND pid=${backendB} AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid
-            AND objid=${key >>> 0}::bigint::oid AND objsubid=1
-            AND ${backendA}=ANY(pg_blocking_pids(${backendB}::int))) AS waiting`;
+            AND objid=${key >>> 0}::bigint::oid AND objsubid=1) AS waiting`;
         expect(waiting).toBe(true);
+        // #8117: B waits behind A, directly or queued behind another waiter.
+        expect(await isWaitingBehind(db, backendA, backendB)).toBe(true);
       }, { timeout: 8000, interval: 10 });
       expect(await holds(backendB, hR)).toBe(false);
       bHoldsD = await holds(backendB, hD);

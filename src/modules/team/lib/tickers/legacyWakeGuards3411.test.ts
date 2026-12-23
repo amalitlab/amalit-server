@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { ensureChannelWithRoot } from '../../../platform/lib/channels.js';
 import { appendChatMessage } from '../../../platform/lib/chatRoot.js';
@@ -150,11 +151,11 @@ function traced(hooks: Hooks): Context['db'] {
   }) as unknown as Context['db'];
 }
 
-/** A backend of this database that `pid` currently blocks (the proof that a participant is really waiting). */
+/** A backend of this database waiting behind `pid`, directly or queued behind another waiter (#8117): the proof that a
+ * participant is really waiting. */
 async function blockedBy(pid: number): Promise<number | null> {
-  const rows = await db.$queryRaw<{ pid: number }[]>`
-    SELECT a.pid FROM pg_stat_activity a WHERE a.datname = current_database() AND ${pid} = ANY(pg_blocking_pids(a.pid))`;
-  return rows[0]?.pid ?? null;
+  const [first] = (await lockWaitersBehind(db, pid)).keys();
+  return first ?? null;
 }
 async function until<T>(what: string, probe: () => Promise<T | null | false>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;
