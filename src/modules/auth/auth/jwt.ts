@@ -27,14 +27,14 @@ export interface AmalitJwtPayload extends JWTPayload {
 /**
  * The issuer (cor:aut:010:01). amalit-server#8230 renamed it from `hadron-server` to `amalit-server`: verification accepts
  * BOTH for the 6-month window, so a token signed before the deploy keeps its session, and refuses any other issuer.
- * Which one is SIGNED follows Holger's question QXV (hadron-dev-team-shared:questions:QXV):
- * until it is answered this keeps signing the former name, so an older image can still verify a token minted by this
- * one after a rollback (the gate's item 2). The audience stays `hadron` (spec FIT on #8230; a rename is its own decision).
+ * Signing keeps the former name (Holger's QXV, answer B): an older image can still verify a token minted by this one
+ * after a rollback. amalit-server#8240 flips signing to the new name once this image is the oldest rollback target;
+ * amalit-server#8241 drops the former name when the window ends. The audience stays `hadron` (spec FIT on #8230).
  */
-const JWT_ISSUER = 'amalit-server';
+const JWT_NEW_ISSUER = 'amalit-server';
 const JWT_FORMER_ISSUER = 'hadron-server';
 const JWT_SIGNING_ISSUER = JWT_FORMER_ISSUER;
-const JWT_ACCEPTED_ISSUERS = [JWT_ISSUER, JWT_FORMER_ISSUER];
+const JWT_ACCEPTED_ISSUERS = [JWT_NEW_ISSUER, JWT_FORMER_ISSUER];
 const JWT_AUDIENCE = 'hadron';
 const JWT_EXPIRY = process.env.JWT_EXPIRY || '7d';
 /// #421: signJwt only emits HS256; jose would accept any HS* on this key

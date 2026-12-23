@@ -84,19 +84,49 @@ describe('#8230 the former name is not reported anywhere', () => {
     return /\.ts$/.test(name) && !/\.test\.ts$/.test(name) ? [path] : [];
   });
 
-  // A quoted `hadron-server` in served code is a name the server reports (or accepts). The JWT issuer is the one kept on
-  // purpose: verification accepts both names for the window, and signing follows QXV. Anything else names the new
-  // constant (`SERVICE_NAME`) or is a comment, which the rename of comments handles in its own step.
-  it('no source file outside jwt.ts quotes hadron-server', () => {
+  // BLIND F3 on #8233: any `hadron-server` in served or build code is a name the server reports or accepts, quoted or
+  // not, so the scan matches it ANYWHERE outside a comment line. It skips only an issue reference (`hadron-server#123`,
+  // `hadron-server issue 5009`, `hadron-server #242`): that names the repository, not the server. Everything else must
+  // be on the allowlist, each entry with its reason; an entry that no longer matches fails too, so the list cannot rot.
+  // scripts/ is not scanned: there the name is the repository's (issue references, the repo slug), never one the
+  // running server reports.
+  const ISSUE_REF = /hadron-server(?:#|\s+#|\s+issue\s+)\d/g;
+  const ALLOWED: { where: RegExp; line: RegExp; why: string }[] = [
+    { where: /^src\/modules\/auth\/auth\/jwt\.ts$/, line: /JWT_FORMER_ISSUER = 'hadron-server'/,
+      why: 'the former JWT issuer, still verified for the window (#8241 drops it)' },
+    { where: /^Dockerfile$/, line: /'\/tmp\/hadron-server\.port'/,
+      why: 'the health probe reads the former port file for the window (#8241 drops it)' },
+    { where: /\/typeDefs\.ts$/, line: /hadron-server/,
+      why: 'SDL description prose; the lowercase-name prose step renames it with the SDL lockstep' },
+    { where: /^src\/composition\/mcp\/server\.ts$/, line: /Returns the identity of the hadron-server/,
+      why: 'tool description prose (hashed by the tool golden); renamed in the prose step' },
+  ];
+  const repoRoot = join(srcRoot, '..');
+  const scanned = (): { file: string; lines: string[] }[] => [
+    ...files(srcRoot).map((file) => ({ file: relative(repoRoot, file), lines: readFileSync(file, 'utf8').split('\n') })),
+    ...['Dockerfile', 'package.json'].map((file) => ({ file, lines: readFileSync(join(repoRoot, file), 'utf8').split('\n') })),
+  ];
+  it('no served or build file names hadron-server outside the allowlist', () => {
     const offenders: string[] = [];
-    for (const file of files(srcRoot)) {
-      const lines = readFileSync(file, 'utf8').split('\n');
+    const used = new Set<number>();
+    for (const { file, lines } of scanned()) {
       lines.forEach((line, i) => {
-        if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
-        if (/['"`]hadron-server(?:['"`]|[-.][\w./-]*['"`$])/.test(line)) offenders.push(`${relative(srcRoot, file)}:${i + 1}`);
+        if (/^\s*(\/\/|\*|\/\*|#)/.test(line)) return;
+        if (!/hadron-server/.test(line.replace(ISSUE_REF, ''))) return;
+        const hit = ALLOWED.findIndex((a) => a.where.test(file) && a.line.test(line));
+        if (hit === -1) offenders.push(`${file}:${i + 1}`);
+        else used.add(hit);
       });
     }
-    expect(offenders.filter((o) => !o.startsWith('modules/auth/auth/jwt.ts:'))).toEqual([]);
+    expect(offenders).toEqual([]);
+    expect(ALLOWED.filter((_, i) => !used.has(i)).map((a) => a.why)).toEqual([]);
+  });
+
+  it('the scan catches every shape BLIND F3 named', () => {
+    const caught = (line: string) => /hadron-server/.test(line.replace(ISSUE_REF, ''));
+    for (const line of ["const f = '/tmp/hadron-server.port';", "fetch('https://x/hadron-server');",
+      'const n = `${prefix}hadron-server`;', 'log(`hadron-server listening`);']) expect(caught(line)).toBe(true);
+    for (const line of ['see hadron-server#4534', '(hadron-server issue 5009)', 'Spec 034 (hadron-server #242)']) expect(caught(line)).toBe(false);
   });
 
   it('the Sentry init tag and the NATS client name are the shared constant', () => {
