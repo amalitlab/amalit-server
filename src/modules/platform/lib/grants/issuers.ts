@@ -48,7 +48,7 @@ async function requireAppManager(ctx: ContextBase, appRef: string, values?: unkn
  * hadron-internal#162 (hrn:node:hadronmemory.com:specs:cor:dmo:050:13): {@link requireAppManager}, and the signer manages the App
  * in their own right, not by a platform role alone.
  */
-async function requireAppManagerInOwnRight(ctx: Context, appRef: string, values?: unknown): Promise<void> {
+async function requireAppManagerInOwnRight(ctx: ContextBase, appRef: string, values?: unknown): Promise<void> {
   await requireAppManager(ctx, appRef, values);
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({ where: { id, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });

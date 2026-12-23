@@ -143,9 +143,11 @@ describe('hadron-internal#162: the signer of bootprompt.compile.approve on an or
     expect(await sign(platformOwner, ACTION, { compiledNode: [nodeId] }, own.id)).toBe('FORBIDDEN');
   });
 
-  it('the other actions a manager of the App signs are unchanged for a platform admin', async () => {
-    for (const action of ['workers.staff', 'app.members', 'worker.session.restart']) {
-      expect(await sign(platformAdmin, action, {}), action).toBe('OK');
+  it('the other actions a manager of the App signs are unchanged for a platform role', async () => {
+    for (const [name, p] of byRoleAlone()) {
+      for (const action of ['workers.staff', 'app.members', 'worker.session.restart']) {
+        expect(await sign(p, action, {}), `${name} ${action}`).toBe('OK');
+      }
     }
   });
 });
