@@ -52,6 +52,7 @@ import { canWriteToMemory } from '../../core/mcp/access-control.js';
 import { runAuthContext } from '../../auth/lib/auth/runPrincipal.js';
 import type { RunExecutionDeps, RunNodeSpec } from './appRuns.js';
 import { dispatchRunCallback } from '../api/webhooks.js';
+import { currentRunToolName } from '../lib/runner/runToolNames.js';
 
 export function runContext(db: PrismaClient, run: AppRun): Context {
   return { db, ...runAuthContext(run) };
@@ -119,7 +120,9 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
       }
       let tools: string[] | null = null;
       if (Array.isArray(data.tools)) {
-        const names = (data.tools as unknown[]).filter((t): t is string => typeof t === 'string');
+        // #4534: a former run-tool name (`amalit_*`) becomes the current one here, ONCE, before anything judges it;
+        // a node that declares both names gets the tool once (runToolNames.ts).
+        const names = [...new Set((data.tools as unknown[]).filter((t): t is string => typeof t === 'string').map(currentRunToolName))];
         if (names.length > 0) {
           // #5077: a run of an App a person owns refuses the organization-only tools here, before any model call.
           const refused = orgOnlyToolsRefused(requireOwnerRefOf(run), names);
@@ -165,7 +168,7 @@ export function makeProdRunDeps(db: PrismaClient): RunExecutionDeps {
               `a script node has one body (cor:agt:010:04 rule 1).`,
           );
         }
-        const name = call.tool;
+        const name = currentRunToolName(call.tool); // #4534: the same one translation as `data.tools`
         // #5077: the same organization-only refusal for a script node's one tool.
         const refusedScript = orgOnlyToolsRefused(requireOwnerRefOf(run), [name]);
         if (refusedScript.length > 0) throw new Error(orgOnlyToolsMessage(refusedScript));

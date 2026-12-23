@@ -307,7 +307,7 @@ export function registerNodeWriteTools(
       // Issue #1181 — a LIVE node at (loc, memoryId) REFUSES rather than being
       // overwritten, which is parity with the two sibling surfaces: the GraphQL
       // `createNode` mutation (writeNodeCore mode 'create', spec 039 Phase 0 D1,
-      // resolvers.mutation.node.ts) and the runner's own hadron_create_node tool
+      // resolvers.mutation.node.ts) and the runner's own amalit_create_node tool
       // (src/lib/runner/tools/nodeTools.ts). Until that gate existed, one tool
       // name had two opposite behaviours on the operation that decides whether
       // the node at an address is still the same node — and the overwriting one

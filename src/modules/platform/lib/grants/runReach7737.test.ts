@@ -68,13 +68,13 @@ describe('a run reads a grant of an action that never reaches runs as allowing n
     for (const [name, id] of Object.entries(ids)) expect(out.grants.find((g) => g.id === id)?.allows, name).toBe(false);
   });
 
-  it('the exception is stated where a run reads it (hadron_list_grants) and on Grant.allows, naming each action', async () => {
+  it('the exception is stated where a run reads it (amalit_list_grants) and on Grant.allows, naming each action', async () => {
     const { typeDefs } = await import('../../../../composition/api/graphql/schema/typeDefs.js');
     const sdl = Array.isArray(typeDefs) ? typeDefs.join('\n') : String(typeDefs);
     const allowsDescription = /"([^"\n]*)"\n\s*allows: Boolean!/.exec(sdl)?.[1] ?? '';
     expect(allowsDescription.length, 'the description of Grant.allows was found (a reformat of the SDL breaks this parse, not the wording)').toBeGreaterThan(0);
     for (const name of RUN_UNREACHED_ACTIONS) {
-      expect(amalitListGrants.description, `hadron_list_grants names ${name}`).toContain(name);
+      expect(amalitListGrants.description, `amalit_list_grants names ${name}`).toContain(name);
       expect(allowsDescription, `Grant.allows names ${name}`).toContain(name);
     }
   });

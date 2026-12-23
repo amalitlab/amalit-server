@@ -2,7 +2,7 @@ import { assertPinnedToolIdentity } from '../../automation/pins.js';
 /**
  * Dynamic run tools backed by REGISTERED EXTERNAL MCP SERVERS (the
  * hadrontool-mcp conduit). The static registry in index.ts covers built-in
- * `hadron_*` tools; anything named `mcp__<slug>__<tool>` resolves here
+ * `amalit_*` tools; anything named `mcp__<slug>__<tool>` resolves here
  * instead — against the run org's McpServer rows and a live `tools/list`
  * from the conduit at hop start.
  *

@@ -1,7 +1,7 @@
 /**
  * QA red test (hadron-server#862 spike point 1): generateWithTools over the REAL
  * `ai` SDK (only the provider factories are replaced, with a deterministic
- * MockLanguageModelV4). A tool terminal (hadron_fail, policy denial, handler
+ * MockLanguageModelV4). A tool terminal (amalit_fail, policy denial, handler
  * throw) must reject generateWithTools with the un-wrapped error (D-TL-6).
  */
 import { describe, it, expect, vi } from 'vitest';
@@ -61,8 +61,8 @@ describe('generateWithTools on the real ai SDK: tool terminals end the run', () 
     expect(steps()).toBe(1);
   });
 
-  it('hadron_fail rejects with AuthorFailError', async () => {
-    const steps = script(callStep('hadron_fail', '1', 10, 2), textStep(20, 3));
+  it('amalit_fail rejects with AuthorFailError', async () => {
+    const steps = script(callStep('amalit_fail', '1', 10, 2), textStep(20, 3));
     await expect(
       generateWithTools(resolved, req, [amalitFail], { toolCtx: stubCtx() }),
     ).rejects.toBeInstanceOf(AuthorFailError);
@@ -85,7 +85,7 @@ describe('generateWithTools on the real ai SDK: tool terminals end the run', () 
   it('with two calls in one step the first terminal is the one that propagates', async () => {
     const steps = script({
       content: [
-        { type: 'tool-call', toolCallId: '1', toolName: 'hadron_fail', input: '{}' },
+        { type: 'tool-call', toolCallId: '1', toolName: 'amalit_fail', input: '{}' },
         { type: 'tool-call', toolCallId: '2', toolName: 't', input: '{}' },
       ],
       finishReason: { unified: 'tool-calls', raw: 'x' }, usage: U(10, 2), warnings: [],

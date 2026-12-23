@@ -250,7 +250,7 @@ describe('#3437 item 4: the seams a `carry` context would silently open', () => 
     });
   });
 
-  describe('hadron_store_file (r3)', () => {
+  describe('amalit_store_file (r3)', () => {
     it('states no claim, so a reference over a governed tombstone refuses and leaves no asset', async () => {
       const first = await create('files:report', { authoredWith: claim() });
       await tombstone(first.id);
