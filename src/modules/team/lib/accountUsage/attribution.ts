@@ -11,8 +11,11 @@
  *  2. events the App itself stamped (`usage_events.app_id`) whose session is gone (hard-deleted: SET NULL), was never set,
  *     or is another App's. Reported with NO account and NO worker: another App's session never names its worker or its
  *     account here (cross-tenant), and a gone session has neither to give.
- * An event with no App and no session left (a worker's event whose session was hard-deleted) belongs to no App any more and
- * cannot be reported under one; that is a fact of the data, not a filter.
+ * WHAT IS NOT REPORTED (the draft's S8, "what an erasure takes with it"). Ordinary session deletion is soft (`deleted_at`)
+ * and drops nothing: arm 1 still reads it. Only two paths remove sessions for good: person-data erasure
+ * (`erasePersonData`) and the miscast-worker delete (`resolvers.worker.ts`, which the census allows only for a pristine
+ * casting). Their events lose the session (SET NULL); one that carries no App (a worker's own request) then belongs to no
+ * App and is reported for none, as the rule says. One that carries an App stays in arm 2, unattributed.
  *
  * THE TASK. A use belongs to the task the worker held when it held exactly one started task of the App: assigned to the
  * worker, started at or before the use, and not finished or cancelled at it (start up to, not including, the end). With

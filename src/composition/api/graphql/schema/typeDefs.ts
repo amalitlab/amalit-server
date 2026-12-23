@@ -7573,7 +7573,10 @@ const restTypeDefs = `#graphql
     of them. Nothing is dropped: a session with no worker, a deleted session and a session that recorded no account are
     reported with no worker or no account. An event the App stamped from a session that is gone or is another App's is
     reported with neither, so another App's worker or account is never named, and a session's worker that is not this App's
-    own is never named either. The window is at most 31 days; to after
+    own is never named either. One exception, per the draft's S8 (what an erasure takes with it): two paths remove sessions
+    for good, person-data erasure and the miscast-worker delete (a pristine casting only), and a use whose session they
+    removed and whose event carries no App is no longer reported for any App; an event that carries an App stays reported,
+    unattributed. Ordinary (soft) deletion drops nothing. The window is at most 31 days; to after
     from. account narrows to one label; workerRef (an id or worker URN) to one worker of this App, and one of another App
     answers BAD_USER_INPUT exactly like one that names nothing. Rows are ordered by account (none last), worker name (none
     last), then task (none first), and paged by first (default 50, 1 to 200) and the opaque cursor after. Arguments are

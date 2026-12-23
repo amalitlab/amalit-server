@@ -160,6 +160,21 @@ describe('the acceptance cases', () => {
     expect(await rowsOf()).toEqual([{ account: null, worker: null, task: null, events: 1, ambiguous: 0 }]);
   });
 
+  it('S8: a session removed for good takes with it the use whose event carries no App; ordinary (soft) deletion keeps it', async () => {
+    // Erasure and the miscast-worker delete are the only hard deletes of a session (draft S8, "what an erasure takes with it").
+    const gone = await session({ workerId: ada, label: 'team-a' });
+    const soft = await session({ workerId: bea, label: 'team-a' });
+    await use({ sessionId: gone, min: 20 }); // a worker's own request: no App on the event
+    await use({ sessionId: gone, appId: app.id, min: 21 }); // stamped with the App: stays, unattributed
+    await use({ sessionId: soft, min: 22 });
+    await db.session.delete({ where: { id: gone } });
+    await db.session.update({ where: { id: soft }, data: { deletedAt: new Date() } });
+    expect(await rowsOf()).toEqual([
+      { account: 'team-a', worker: null, task: null, events: 1, ambiguous: 0 },
+      { account: null, worker: null, task: null, events: 1, ambiguous: 0 },
+    ]);
+  });
+
   it('a session with no worker is unattributed under its account', async () => {
     const s = await session({ workerId: null, label: 'team-a' });
     await use({ sessionId: s, min: 20 });
