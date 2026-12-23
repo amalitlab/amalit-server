@@ -23,6 +23,7 @@ import { splitNodeUrn, UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
+import type { Role } from '../../generated/prisma/index.js';
 
 type Resolver = (p: unknown, a: unknown, c: Context) => Promise<any>;
 const Q = resolvers.Query as unknown as Record<string, Resolver>;
@@ -32,6 +33,8 @@ let org: { id: string; urn: string };
 let mem: { id: string; urn: string };
 let admin: string;
 let outsider: string;
+// #8235: a counter, not Math.random, so a failing run's names are the same on the next run.
+let seq = 0;
 
 const ctx = (userId: string, roles: string[] = ['READER']): Context => ({ db, userId, roles } as Context);
 const adminCtx = () => ctx(admin, ['ADMIN']);
@@ -48,15 +51,16 @@ const refusal = (e: Error & { extensions?: { code?: unknown } }) => ({ code: e.e
 // A write resolves `<node>#data` as a literal loc through the shared resolveNodeRef, which names no node: not found.
 const WRITE_REFUSAL = { code: 'NODE_NOT_FOUND', message: 'Node not found' };
 
-const mcpAuth = (userId: string, roles: string[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` } as AuthContext);
-const mcpGet = (ref: string, userId = admin, roles = ['ADMIN']) =>
+// #8235: typed, not cast: a field AuthContext lacks, or a role that is not a Role, fails tsc here.
+const mcpAuth = (userId: string, roles: Role[]): AuthContext => ({ userId, roles, clientId: `user:${userId}` });
+const mcpGet = (ref: string, userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_node', { urn: ref });
-const mcpGetMany = (refs: string[], userId = admin, roles = ['ADMIN']) =>
+const mcpGetMany = (refs: string[], userId = admin, roles: Role[] = ['ADMIN']) =>
   createTestableMcpServer(mcpAuth(userId, roles)).callToolText('amalit_get_nodes', { refs });
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = ++seq;
   org = await db.organization.create({ data: { name: 'Frag', urn: `frag6641-${n}.example` }, select: { id: true, urn: true } });
   admin = (await db.user.create({ data: { handle: `frag-admin-${n}`, roles: ['ADMIN'] } })).id;
   await db.orgMember.create({ data: { organizationId: org.id, userId: admin, role: 'ADMIN' } });
