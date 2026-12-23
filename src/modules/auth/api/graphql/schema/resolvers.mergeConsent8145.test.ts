@@ -248,4 +248,13 @@ describe('#8292 a platform admin keeps the path it had', () => {
     const c = await db.userMergeConsent.findUniqueOrThrow({ where: { proofHash: hash(r.proof) } });
     expect(c).toMatchObject({ sourceUserId: p.source.id, targetUserId: p.target.id, requestedBy: p.admin.id });
   });
+
+  it('a platform admin is charged once per begin, inside the consent transaction as on main', async () => {
+    const p = await people();
+    await assertRateReadiness(db);
+    await withinOneRateWindow(db, 'CREDENTIALS');
+    await begin(person(p.admin.id, { roles: ['ADMIN'], limiterIdentity: transportRateIdentity({ userId: p.admin.id }, '203.0.113.82') }), p.source.id, p.target.id);
+    const rows = await db.rateLimitBucket.findMany({ where: { fieldClass: 'CREDENTIALS', dimension: 'principal' }, select: { used: true } });
+    expect(rows.reduce((m, r) => (r.used > m ? r.used : m), 0n)).toBe(1n);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });

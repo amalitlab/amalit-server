@@ -26,8 +26,13 @@ const denied = () => new GraphQLError('Both accounts must approve this merge aft
  * ADMIN/OWNER, as before. Org support (QYH) is not admitted here yet. Both are
  * judged again under the account locks, so a requester deleted or demoted
  * before the lock is refused.
+ *
+ * `charged`: the caller already charged this attempt to CREDENTIALS before it
+ * resolved any ref (a requester who is no platform admin, #8292), so it is not
+ * charged a second time here.
  */
-export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string, rateIdentity: RateIdentity) {
+export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: string, targetUserId: string, requestedBy: string,
+  rateIdentity: RateIdentity, { charged = false }: { charged?: boolean } = {}) {
   if (sourceUserId === targetUserId) throw denied();
   const proof = randomBytes(32).toString('hex');
   const holder = requestedBy === sourceUserId || requestedBy === targetUserId;
@@ -46,7 +51,7 @@ export async function beginUserMergeConsent(db: PrismaClient, sourceUserId: stri
     if (live >= MERGE_CONSENT_LIVE_CAP) throw new GraphQLError(
       `You already have ${MERGE_CONSENT_LIVE_CAP} merge requests waiting. Complete one or let it expire, then start another.`,
       { extensions: { code: 'MERGE_CONSENT_LIMIT_REACHED', limit: MERGE_CONSENT_LIVE_CAP } });
-    await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
+    if (!charged) await admitRateInTx(tx, 'CREDENTIALS', rateIdentity);
     const expiresAt = new Date(now.getTime() + MERGE_CONSENT_TTL_MS);
     await tx.userMergeConsent.create({ data: { proofHash: digest(proof), sourceUserId, targetUserId, requestedBy,
       scope: SCOPE, createdAt: now, expiresAt } });

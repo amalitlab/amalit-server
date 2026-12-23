@@ -1,4 +1,5 @@
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
+import { admitRate } from '../../../lib/rateLimit/index.js';
 // orgMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { GraphQLError } from 'graphql';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
@@ -282,20 +283,27 @@ export const orgMutations = {
      * A caller who is no platform admin learns nothing about the refs: a ref that names no live account and a pair
      * the caller is not part of refuse with the same FORBIDDEN, before anything is written. A platform admin keeps
      * the ref errors it saw on main.
+     *
+     * #8292 BLIND P2: such a caller may still name itself and any ref, and a proof against FORBIDDEN tells whether
+     * that ref names an account. So every attempt it makes is charged to CREDENTIALS before a ref resolves: a miss
+     * costs what a hit costs, and once the budget is spent both answer RATE_LIMITED. What stays is a probe bounded by
+     * that budget (and only while the class is ENFORCING), the same bound the sign-in paths carry.
      */
     beginMergeUsersConsent: async (_: unknown, { source, target }: { source: string; target: string }, ctx: AuthRequest) => {
       if (!ctx.userId || ctx.apiKeyId || ctx.sessionId || ctx.impersonation || ctx.appId) throw forbiddenError();
-      const support = isPlatformAdmin(ctx);
+      const callerIsPlatformAdmin = isPlatformAdmin(ctx);
+      const rateIdentity = ctx.limiterIdentity ?? transportRateIdentity(ctx);
+      if (!callerIsPlatformAdmin) await admitRate(ctx.db, 'CREDENTIALS', rateIdentity);
       let s: { id: string }, t: { id: string };
       try {
         [s, t] = await Promise.all([resolveUserRef(ctx.db, source), resolveUserRef(ctx.db, target)]);
       } catch (e) {
-        if (support || !(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError ||
+        if (callerIsPlatformAdmin || !(e instanceof UserNotFoundError || e instanceof UrnNotQualifiedError || e instanceof UrnParseError ||
           e instanceof AmbiguousUserRefError)) throw e;
         throw forbiddenError();
       }
-      if (!support && ctx.userId !== s.id && ctx.userId !== t.id) throw forbiddenError();
-      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, ctx.limiterIdentity ?? transportRateIdentity(ctx));
+      if (!callerIsPlatformAdmin && ctx.userId !== s.id && ctx.userId !== t.id) throw forbiddenError();
+      return beginUserMergeConsent(ctx.db, s.id, t.id, ctx.userId, rateIdentity, { charged: !callerIsPlatformAdmin });
     },
 
     approveMergeUsersConsent: async (_: unknown, { proof, source, target }: { proof: string; source: string; target: string }, ctx: AuthRequest) =>
