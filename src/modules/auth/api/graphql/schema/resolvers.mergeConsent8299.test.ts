@@ -7,6 +7,7 @@ import { orgMutations } from './resolvers.mutation.org.js';
 import { transportRateIdentity } from '../../../lib/rateLimit/identity.js';
 import { beginUserMergeConsent } from '../../../lib/userMergeConsent.js';
 import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { ImpersonationContext } from '../../../lib/auth/impersonation.js';
 
 // amalit-server#8299 (hrn:node:hadronmemory.com:specs:cor:api:010:02, 'Who May Call It': "Never an App key, an App, an
 // impersonated session, or a session bound to a worker"): approving a merge consent is a person-only act, so its door is
@@ -44,40 +45,44 @@ const noProofReads = new Proxy(db, {
   },
 }) as typeof db;
 
-/** Each non-person shape the shared gate names, as the party with signed login evidence. `scope` runs the call in it. */
-const NON_PERSON: ReadonlyArray<readonly [string, Partial<AuthRequest>, (<T>(fn: () => Promise<T>) => Promise<T>)?]> = [
-  ['a refused session binding', { sessionBindingRefused: true }],
-  ['a worker credential', { workerCredential: { id: 'cred', sessionId: 'sess', workerId: 'worker' } } as Partial<AuthRequest>],
-  ['a bound MCP worker', {}, (fn) => runAsActor({ workerId: 'm8299-worker', agentId: 'm8299-agent' }, fn)],
-  ['an ambiguous MCP actor', {}, (fn) => runAsActor({ workerId: null, agentId: null, ambiguousSessionIds: ['s1', 's2'] }, fn)],
-  ['a run principal', { clientId: 'run:m8299-run' }],
+/** Runs a call in the request-actor scope a shape needs; most need none. */
+type Scope = <T>(fn: () => Promise<T>) => Promise<T>;
+const plain: Scope = (fn) => fn();
+interface Shape { label: string; extra: Partial<AuthRequest>; scope?: Scope }
+
+/** Each non-person shape the shared gate names, as the party with signed login evidence. */
+const NON_PERSON: Shape[] = [
+  { label: 'a refused session binding', extra: { sessionBindingRefused: true } },
+  { label: 'a worker credential', extra: { workerCredential: { id: 'cred', sessionId: 'sess', workerId: 'worker' } } as Partial<AuthRequest> },
+  { label: 'a bound MCP worker', extra: {}, scope: (fn) => runAsActor({ workerId: 'm8299-worker', agentId: 'm8299-agent' }, fn) },
+  { label: 'an ambiguous MCP actor', extra: {}, scope: (fn) => runAsActor({ workerId: null, agentId: null, ambiguousSessionIds: ['s1', 's2'] }, fn) },
+  { label: 'a run principal', extra: { clientId: 'run:m8299-run' } },
 ];
 
+const impersonation: ImpersonationContext = { sessionId: 'imp', actorUserId: 'admin', orgId: 'org', expiresAt: new Date(Date.now() + 60_000) };
 /** The credential classes approve refused by its own list before #8299 (with MERGE_CONSENT_REQUIRED); now FORBIDDEN, as begin. */
-const CREDENTIAL_CLASSES: ReadonlyArray<readonly [string, Partial<AuthRequest>]> = [
-  ['a user API key', { apiKeyId: 'key' }],
-  ['an App key', { appId: 'app', appKeyId: 'app-key' } as Partial<AuthRequest>],
-  ['a session-bound credential', { sessionId: 'session' }],
-  ['an impersonation', { impersonation: { adminUserId: 'admin', reason: 'test' } } as Partial<AuthRequest>],
-  ['no user', { userId: undefined }],
+const CREDENTIAL_CLASSES: Shape[] = [
+  { label: 'a user API key', extra: { apiKeyId: 'key' } },
+  { label: 'an App key', extra: { appId: 'app', appKeyId: 'app-key' } as Partial<AuthRequest> },
+  { label: 'a session-bound credential', extra: { sessionId: 'session' } },
+  { label: 'an impersonation', extra: { impersonation } },
+  { label: 'no user', extra: { userId: undefined } },
 ];
-
-const plain = <T>(fn: () => Promise<T>) => fn();
 
 describe('#8299 only a person acting as themselves approves a merge consent', () => {
-  it.each(NON_PERSON)('a party through %s, with signed login evidence, is refused FORBIDDEN and the consent is untouched', async (_l, extra, scope = plain) => {
+  it.each(NON_PERSON)('a party through $label, with signed login evidence, is refused FORBIDDEN and the consent is untouched', async ({ extra, scope = plain }) => {
     const c = await consent();
     await expect(scope(() => c.approve(c.party(extra)))).rejects.toMatchObject(forbidden);
     await c.untouched();
   });
 
-  it.each(CREDENTIAL_CLASSES)('a party through %s is refused FORBIDDEN, the code begin gives, and the consent is untouched', async (_l, extra) => {
+  it.each(CREDENTIAL_CLASSES)('a party through $label is refused FORBIDDEN, the code begin gives, and the consent is untouched', async ({ extra }) => {
     const c = await consent();
     await expect(c.approve(c.party(extra))).rejects.toMatchObject(forbidden);
     await c.untouched();
   });
 
-  it.each([...NON_PERSON, ...CREDENTIAL_CLASSES])('%s is refused before the proof is read: a db that throws on the consent table answers FORBIDDEN', async (_l, extra, scope = plain) => {
+  it.each([...NON_PERSON, ...CREDENTIAL_CLASSES])('$label is refused before the proof is read: a db that throws on the consent table answers FORBIDDEN', async ({ extra, scope = plain }) => {
     const c = await consent();
     await expect(scope(() => c.approve(c.party({ ...extra, db: noProofReads })))).rejects.toMatchObject(forbidden);
     await expect(scope(() => c.approve(c.party({ ...extra, db: noProofReads }), 'no-such-proof'))).rejects.toMatchObject(forbidden);

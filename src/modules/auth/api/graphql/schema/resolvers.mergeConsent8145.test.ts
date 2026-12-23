@@ -259,7 +259,7 @@ describe('#8292 a platform admin keeps the path it had', () => {
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
 
-// #8292 BLIND F5 (Axel): account merge is a person-only act (cor:dmo:050:12; personAsThemselves.ts), so its begin door is
+// #8292 BLIND F5 (Axel): account merge is a person-only act (cor:api:010:02; personAsThemselves.ts), so its begin door is
 // the shared person gate, not a hand-written list. Open to every person now, it must refuse each non-person shape the
 // gate names: a refused session binding (a worker whose session ended must not become its human driver, cor:agt:050:08),
 // a run principal and a worker credential.
