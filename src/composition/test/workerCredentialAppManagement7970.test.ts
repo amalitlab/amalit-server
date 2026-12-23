@@ -17,6 +17,7 @@
  * `hadron_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
  * pinned here or a list of what is not App management, so a new field is not left out silently.
  */
+import { createHash } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -515,8 +516,8 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     const session = await db.session.create({ data: { id: generateId(), appId, agentId: team.agentId, workerId: worker.id, type: 'DEVELOPER' } as never });
     const id = (await db.workerSessionCredential.create({
       data: {
-        sessionId: session.id, workerId: worker.id, appId, holderUserId: holder, keyHash: `h190-${generateId()}`, keyPreview: 'x190',
-        issuedVia: 'test', lineageKind: 'test',
+        sessionId: session.id, workerId: worker.id, appId, holderUserId: holder, keyHash: createHash('sha256').update(generateId()).digest('hex'), keyPreview: 'x190',
+        issuedVia: 'bind', lineageKind: 'token',
       } as never,
     })).id;
     return { db, userId: holder, roles: [] as string[], workerCredential: { id, sessionId: session.id, workerId: worker.id } } as unknown as Context;
