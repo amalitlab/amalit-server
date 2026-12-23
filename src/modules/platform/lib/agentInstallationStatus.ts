@@ -3,9 +3,10 @@
  *
  * A list of Apps asks one field per App, so a read per App would be an N+1 (the repo has no DataLoader, see
  * `costCorrectionReads.ts`). Every ask that arrives while the batch is open joins it (it closes after a short quiet spell, see QUIET_MS), keyed on the request's context object: one request never
- * reads another's, and the batch is dropped when it fires. R5 (Riana, AT0.5009.8): the batch is fed only the (App, Agent) pairs
- * the resolver has already passed through the audience and the Agent read gate, so it never reads a grant for an App the
- * gate dropped; it reads no role (that is the resolver's, once per organization per request).
+ * reads another's, and the batch is dropped when it fires. The batch is fed only the (App, Agent) pairs
+ * the resolver has already passed through the audience and the Agent read gate, so no pair is asked for an App the gate
+ * dropped; it reads no role (that is the resolver's, once per organization per request). It reads the licences of the Agents x
+ * Apps cross product of the pairs asked and extracts the asked pairs, so a pair nobody asked can be read, never returned.
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { appInstallVerdictsForAgents, type AppInstallUnusableReason } from './appAgent.js';
@@ -22,7 +23,11 @@ type Batch = { touch: () => void; pairs: Map<string, { appId: string; agentId: s
 const open = new WeakMap<object, Batch>();
 const keyOf = (appId: string, agentId: string) => `${appId}:${agentId}`;
 
-export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string, agentId: string): Promise<AppInstallVerdict> {
+/**
+ * One (App, Agent) install verdict, read in the request's one batch. Not {@link appInstallVerdictsForAgents} (many at once, no
+ * batching, the shared definition of usable) and not the resolver `agentInstallationOf` (the audience and the Agent gate first).
+ */
+export function batchedAppInstallVerdict(key: object, db: PrismaClient, appId: string, agentId: string): Promise<AppInstallVerdict> {
   let batch = open.get(key);
   if (!batch) {
     const pairs = new Map<string, { appId: string; agentId: string }>();
@@ -59,7 +64,7 @@ export function appInstallVerdictOf(key: object, db: PrismaClient, appId: string
 }
 
 /** The fine reasons are told only to a caller allowed to act on them; everyone else in the install-list audience reads this one. */
-export const COARSE_REASON = 'LICENSE_UNAVAILABLE' as const;
+const COARSE_REASON = 'LICENSE_UNAVAILABLE' as const;
 
 /** What a caller who may not read the fine reason is told: an App fact stays, every licence cause is one value. */
 export function coarsen(reason: AppInstallUnusableReason): AppInstallUnusableReason | typeof COARSE_REASON {
