@@ -20,10 +20,33 @@ export type ValidateResult =
   | { ok: false; error: EvaluationError };
 
 /**
+ * #6114: what a caller of the same engine allows beyond the shared shape, operator, size and depth rules. The edge
+ * condition's own rules ({@link EDGE_CONDITION_RULES}) are one instance; the task-weight expression of
+ * `proj/lib/agentTasks/taskWeight.ts` is another, with its own variables and no clock.
+ */
+export interface LogicExpressionRules {
+  /** Judge one literal variable path (a `var` path, or a `missing` / `missing_some` field). */
+  checkVarPath: (path: string) => ValidateResult;
+  /**
+   * Refuse a `var` whose path is itself an expression (`{"var": {"var": "x"}}`), so every variable the expression reads
+   * is one `checkVarPath` judged. Unset keeps the edge condition's behaviour, which defers such a path to the recursion.
+   */
+  literalVarPathsOnly?: boolean;
+}
+
+/**
  * Validates a JSONLogic edge condition. Null/undefined is valid (means
  * the edge fires unconditionally).
  */
 export function validateEdgeCondition(condition: unknown): ValidateResult {
+  return validateLogicExpression(condition, EDGE_CONDITION_RULES);
+}
+
+/**
+ * #6114: the edge condition's structural walk under the caller's own variable rules. Null/undefined is valid. The
+ * operator allowlist (`V1_OPERATORS`), the size and the depth bounds are the engine's and hold for every caller.
+ */
+export function validateLogicExpression(condition: unknown, rules: LogicExpressionRules): ValidateResult {
   if (condition === null || condition === undefined) {
     return { ok: true };
   }
@@ -46,10 +69,10 @@ export function validateEdgeCondition(condition: unknown): ValidateResult {
     );
   }
 
-  return walkAst(condition, 0);
+  return walkAst(condition, 0, rules);
 }
 
-function walkAst(node: unknown, depth: number): ValidateResult {
+function walkAst(node: unknown, depth: number, rules: LogicExpressionRules): ValidateResult {
   if (depth > MAX_AST_DEPTH) {
     return failure(
       'AST_TOO_DEEP',
@@ -60,7 +83,7 @@ function walkAst(node: unknown, depth: number): ValidateResult {
 
   if (Array.isArray(node)) {
     for (const child of node) {
-      const r = walkAst(child, depth + 1);
+      const r = walkAst(child, depth + 1, rules);
       if (!r.ok) return r;
     }
     return { ok: true };
@@ -95,26 +118,30 @@ function walkAst(node: unknown, depth: number): ValidateResult {
 
   // var: validate the path against scope and reserved-name rules.
   if (operator === 'var') {
-    const r = checkVarReference(args);
+    const r = checkVarReference(args, rules);
     if (!r.ok) return r;
   }
   // missing / missing_some: validate each field path.
   if (operator === 'missing' || operator === 'missing_some') {
     const paths = extractFieldPaths(operator, args);
     for (const p of paths) {
-      const r = checkVarPath(p);
+      const r = rules.checkVarPath(p);
       if (!r.ok) return r;
     }
   }
 
-  return walkAst(args, depth + 1);
+  return walkAst(args, depth + 1, rules);
 }
 
-function checkVarReference(args: unknown): ValidateResult {
+function checkVarReference(args: unknown, rules: LogicExpressionRules): ValidateResult {
   // var args can be: a string path, an array [path, default], or null/empty
   // (= the entire data bag). Anything else is structurally invalid.
-  if (args === null || args === undefined) return { ok: true };
-  if (Array.isArray(args) && args.length === 0) return { ok: true };
+  if (args === null || args === undefined || (Array.isArray(args) && args.length === 0)) {
+    // The whole data bag. #6114: a caller that names every variable refuses it, so nothing is read unjudged.
+    return rules.literalVarPathsOnly
+      ? failure('UNKNOWN_SCOPE', 'a var must name one variable; the whole data bag is not an input', {})
+      : { ok: true };
+  }
 
   let path: unknown;
   if (typeof args === 'string') {
@@ -124,19 +151,26 @@ function checkVarReference(args: unknown): ValidateResult {
   } else if (typeof args === 'object') {
     // Nested expression — recursion in walkAst handles its operators
     // and var refs. Nothing scope-checkable here at this level.
-    return { ok: true };
+    return rules.literalVarPathsOnly ? computedPathRefused() : { ok: true };
   } else {
-    return { ok: true };
+    return rules.literalVarPathsOnly ? computedPathRefused() : { ok: true };
   }
 
   if (typeof path !== 'string') {
     // Computed path (an expression) — defer to recursion.
-    return { ok: true };
+    return rules.literalVarPathsOnly ? computedPathRefused() : { ok: true };
   }
-  return checkVarPath(path);
+  return rules.checkVarPath(path);
 }
 
-function checkVarPath(path: string): ValidateResult {
+function computedPathRefused(): ValidateResult {
+  return failure('UNKNOWN_SCOPE', 'a var path must be a literal string naming one variable', {});
+}
+
+/** The edge condition's variable rules: a known scope or a time builtin, and never a reserved name. */
+export const EDGE_CONDITION_RULES: LogicExpressionRules = { checkVarPath: checkEdgeVarPath };
+
+function checkEdgeVarPath(path: string): ValidateResult {
   if (VALID_BUILTINS.includes(path)) return { ok: true };
 
   const hasScope = VALID_SCOPE_PREFIXES.some((p) => path.startsWith(p));

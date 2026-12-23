@@ -1,3 +1,4 @@
+import { parseWeightExpression } from '../../../lib/agentTasks/taskWeight.js';
 import { validateChatLimitSettings } from '../../../lib/chatTurnLimits.js';
 // agentMutations — extracted from resolvers.ts Mutation (split step 2). No behavior change.
 import { collectInstallGrantReport, withLicenceInstallGrantRequests } from '../../../lib/grants/installRequests.js';
@@ -186,6 +187,8 @@ export interface CreateAgentCoreInput {
   openTaskLimit?: number | null;
   /** #6113: the waiting-task weight, a decimal from 0.1 to 1 (at most two places): omitted or null is 1. */
   waitingTaskWeight?: number | null;
+  /** #6114: the weight expression (JSONLogic text): omitted or null is none (slice 1's rule). */
+  weightExpression?: string | null;
   /** #2171 (R211): omitted/null = the default, owner and member. */
   memberRoles?: string[] | null;
 }
@@ -597,6 +600,7 @@ export async function createAgentCore(ctx: Context, input: CreateAgentCoreInput)
         ...(input.contextCap != null ? { contextCap: parseContextCap(input.contextCap) } : {}),
         ...(input.openTaskLimit != null ? { openTaskLimit: parseOpenTaskLimit(input.openTaskLimit) } : {}),
         ...(input.waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(input.waitingTaskWeight) } : {}),
+        ...(input.weightExpression != null ? { weightExpression: parseWeightExpressionInput(input.weightExpression) } : {}),
         createdBy: ctx.userId ?? ctx.clientId ?? null,
       },
       include: AGENT_INCLUDE,
@@ -759,6 +763,20 @@ function parseWaitingTaskWeight(v: unknown): number {
   throw new GraphQLError('waitingTaskWeight is a number from 0.1 to 1 with at most two decimal places.', { extensions: { code: 'BAD_USER_INPUT' } });
 }
 
+/**
+ * #6114 (slice 2 of #6106): an Agent's weight expression as sent: a JSONLogic expression as text, at most 2,000
+ * characters, reading only the task facts of `TASK_WEIGHT_INPUTS` (never `properties`, QWX A) with the edge-condition
+ * engine's operators. Anything else is BAD_USER_INPUT, judged here so nothing invalid is stored. Returns the text as sent;
+ * an empty or blank text is null (no expression).
+ */
+function parseWeightExpressionInput(v: unknown): string | null {
+  if (typeof v !== 'string') throw new GraphQLError('weightExpression is a JSONLogic expression as text.', { extensions: { code: 'BAD_USER_INPUT' } });
+  if (v.trim() === '') return null;
+  const parsed = parseWeightExpression(v);
+  if (!parsed.ok) throw new GraphQLError(`weightExpression ${parsed.message}.`, { extensions: { code: 'BAD_USER_INPUT' } });
+  return v;
+}
+
 function parseOpenTaskLimit(v: unknown): number {
   if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1 || v > OPEN_TASK_LIMIT_MAX) {
     throw new GraphQLError(`openTaskLimit is a whole number from 1 to ${OPEN_TASK_LIMIT_MAX}.`, { extensions: { code: 'BAD_USER_INPUT' } });
@@ -769,7 +787,7 @@ function parseOpenTaskLimit(v: unknown): number {
 export const agentMutations = {
     createAgent: async (
       _: unknown,
-      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; memberRoles?: string[] | null },
+      { orgRef: orgId, name, slug, description, systemMemoryRef, visibility, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, weightExpression, memberRoles }: { orgRef?: string | null; name: string; slug?: string | null; description?: string; systemMemoryRef?: string | null; visibility?: string; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; weightExpression?: string | null; memberRoles?: string[] | null },
       ctx: Context,
     ) => {
       // spec 047: an agent is owned by EXACTLY ONE of an org or a user. `orgRef`
@@ -858,13 +876,14 @@ export const agentMutations = {
         contextCap,
         openTaskLimit,
         waitingTaskWeight,
+        weightExpression,
         memberRoles,
       });
     },
 
     updateAgent: async (
       _: unknown,
-      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
+      { ref, name, urn, description, systemMemoryRef, visibility, listedOnMarketplace, type, surfaces, personaRole, usesTasks, resetContextAfterTask, mayEditAnyTask, lifecycle, contextCap, openTaskLimit, waitingTaskWeight, weightExpression, registerDefaults, memberRoles, defaultChatHome, chatTurnLimits }: { ref: string; name?: string; urn?: string; description?: string; systemMemoryRef?: string | null; visibility?: string; listedOnMarketplace?: boolean; type?: 'ASSISTANT' | 'CHATBOT'; surfaces?: string[]; personaRole?: string | null; usesTasks?: boolean | null; resetContextAfterTask?: boolean | null; mayEditAnyTask?: boolean | null; lifecycle?: 'LONG_LIVED' | 'SHORT_LIVED' | null; contextCap?: number | null; openTaskLimit?: number | null; waitingTaskWeight?: number | null; weightExpression?: string | null; registerDefaults?: { mentionOnly?: boolean | null } | null; memberRoles?: string[] | null; defaultChatHome?: 'APP_SHARED' | 'PERSONAL' | 'PRIVATE' | null; chatTurnLimits?: unknown },
       ctx: Context,
     ) => {
       // #929 review: normalize persona dressing (blank-after-trim clears).
@@ -1360,6 +1379,10 @@ export const agentMutations = {
           // #6113: the same gate and lock as openTaskLimit; null and omitted change nothing. Raising it makes a waiting task
           // count more, which takes no task from a worker either.
           ...(waitingTaskWeight != null ? { waitingTaskWeightHundredths: parseWaitingTaskWeight(waitingTaskWeight) } : {}),
+          // #6114: the same gate and lock as openTaskLimit. Omitted leaves it; null or a blank text clears it (slice 1's rule).
+          // A new expression takes no task from a worker: the matcher re-reads it on the Agent row it holds, so it only
+          // changes further matches.
+          ...(weightExpression !== undefined ? { weightExpression: weightExpression === null ? null : parseWeightExpressionInput(weightExpression) } : {}),
           // #5027 (cor:acl:030:01): the same gate and lock as usesTasks. Omitted leaves it; an explicit null clears it
           // (today's behaviour). The enum is checked by the schema, so no other value reaches here.
           ...(defaultChatHome !== undefined ? { defaultChatHome } : {}),

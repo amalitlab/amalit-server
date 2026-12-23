@@ -59,6 +59,8 @@ async function judgeCall(c: ContextBase, appRef: string, tasks: PreviewItemInput
         subject: {
           appId: inApp.app.id, requirements: facts.requirements as Prisma.JsonValue | null, closeSessionWhenDone: p.closeSessionWhenDone, createdByWorkerId: facts.createdByWorkerId,
           runFamily: facts.runSettings?.family, runModel: facts.runSettings?.model, runTier: facts.runSettings?.tier, runEffort: facts.runSettings?.effort,
+          // #6114: what a worker's weight expression would read of the new task once it holds it.
+          source: p.source ?? null, references: p.references as unknown as Prisma.JsonValue,
         },
       });
     });

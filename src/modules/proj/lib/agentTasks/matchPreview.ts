@@ -12,9 +12,10 @@
  */
 import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 import {
-  MATCH_SKIP_REASONS, eligibleFor, freeFamiliesOf, judgeMatch, listCandidates, loadMatchRoster, loadRetiredCandidates, needsHostStart, underOpenTaskLimit, WEIGHT_SCALE,
+  MATCH_SKIP_REASONS, eligibleFor, freeFamiliesOf, judgeMatch, listCandidates, loadMatchRoster, loadRetiredCandidates, needsHostStart, taskWeightFactsOf, underOpenTaskLimit,
   type MatchFailureReason, type MatchSkipReason, type MatchSubject, type WorkerWorkState,
 } from './matcher.js';
+import { weighTask } from '../../../platform/lib/agentTasks/taskWeight.js';
 
 /** One task of the previewed call: a task to match, or one that names its assignee and so only takes that worker. */
 export type PreviewTask = { subject: MatchSubject; named: boolean; namedWorkerId: string | null };
@@ -30,11 +31,14 @@ export type MatchPreview = { takenAt: Date; items: PreviewItem[]; refusal: { pos
 /**
  * `w` as it would be once it also holds a task of this call, assigned at `at`. Every derived field follows from the count
  * and the load. #6113: the room test reads the WEIGHTED load first, so the new task adds its own weight to it: a task of
- * this call has no open child, so it weighs {@link WEIGHT_SCALE} (a whole task), never a waiting task's reduced weight.
+ * this call has no open child, so without an expression it weighs {@link WEIGHT_SCALE} (a whole task), never a waiting
+ * task's reduced weight. #6114: with one, it weighs what the worker's rule gives the new pending task (its own weight 1).
  */
-function holding(w: WorkerWorkState, closeSessionWhenDone: boolean, at: Date): WorkerWorkState {
+function holding(w: WorkerWorkState, subject: MatchSubject, at: Date): WorkerWorkState {
+  const added = weighTask(taskWeightFactsOf({ id: '', status: 'pending', source: subject.source ?? null, references: subject.references ?? [], requirements: subject.requirements }, 0), w.weighing).weightHundredths;
+  const closeSessionWhenDone = subject.closeSessionWhenDone;
   const room = {
-    openTaskCount: w.openTaskCount + 1, openTaskLoadHundredths: w.openTaskLoadHundredths + WEIGHT_SCALE,
+    openTaskCount: w.openTaskCount + 1, openTaskLoadHundredths: w.openTaskLoadHundredths + added,
     openTaskLimit: w.openTaskLimit, holdsSessionEndingTask: w.holdsSessionEndingTask || closeSessionWhenDone,
   };
   const freeFamilies = freeFamiliesOf({ retired: false, ...room, families: w.families, availability: w.availability });
@@ -50,7 +54,7 @@ export async function previewMatches(
   const taken = new Map<string, number>();
   const take = (workerId: string, position: number, subject: MatchSubject, at: Date) => {
     if (distinct) taken.set(workerId, position);
-    else roster.states = roster.states.map((w) => (w.id === workerId ? holding(w, subject.closeSessionWhenDone, at) : w));
+    else roster.states = roster.states.map((w) => (w.id === workerId ? holding(w, subject, at) : w));
   };
   // Named workers first, later positions included: the real call writes every task before it matches the first one.
   tasks.forEach((t, i) => { if (t.namedWorkerId) take(t.namedWorkerId, i + 1, t.subject, now); });

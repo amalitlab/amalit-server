@@ -214,6 +214,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_agent_tasks_weight_hundredths",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_agent_tasks_zero_backlog",
       "kind": "check-constraint",
       "file": "agent-task-number-invariants.sql",
@@ -275,6 +281,12 @@
     },
     {
       "name": "chk_agents_waiting_task_weight",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_agents_weight_expression_length",
       "kind": "check-constraint",
       "file": "agent-task-matching-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
@@ -1192,6 +1204,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_workers_open_task_limit",
+      "kind": "check-constraint",
+      "file": "agent-task-matching-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_workers_terminal_shape",
       "kind": "check-constraint",
       "file": "host-operation-invariants.sql",
@@ -1279,6 +1297,12 @@
       "name": "agent_base_guard",
       "kind": "function",
       "file": "agent-base-invariants.sql",
+      "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_task_weight_reset_on_assignee",
+      "kind": "function",
+      "file": "agent-task-matching-invariants.sql",
       "why": "Function created and owned by the raw-SQL corpus; lives outside the Prisma schema entirely."
     },
     {
@@ -2815,6 +2839,12 @@
       "name": "agent_tasks.trg_agent_tasks_waiting_mark_end",
       "kind": "trigger",
       "file": "agent-task-waiting-invariants.sql",
+      "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
+    },
+    {
+      "name": "agent_tasks.trg_agent_tasks_weight_reset_on_assignee",
+      "kind": "trigger",
+      "file": "agent-task-matching-invariants.sql",
       "why": "Trigger wiring an invariant to its table; lives outside the Prisma schema entirely."
     },
     {

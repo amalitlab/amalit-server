@@ -197,6 +197,7 @@ const HOST_AND_TEAM: Field[] = [
   f('setModelFamilyAvailability', 'mutation($a:ID!,$i:ActInstructionInput){setModelFamilyAvailability(input:{appRef:$a,family:"claude",state:AVAILABLE},instruction:$i){__typename}}', (t) => ({ a: t.appId })),
   f('setWorkerLeaveAlone', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLeaveAlone(input:{worker:$w,leaveAlone:true},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerLifecycle', 'mutation($w:String!,$i:ActInstructionInput){setWorkerLifecycle(input:{worker:$w,lifecycle:SHORT_LIVED},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
+  f('setWorkerOpenTaskLimit', 'mutation($w:String!,$i:ActInstructionInput){setWorkerOpenTaskLimit(input:{worker:$w,openTaskLimit:1},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
   f('setWorkerWakeSettings', 'mutation($w:String!,$i:ActInstructionInput){setWorkerWakeSettings(workerRef:$w,input:{mentions:OFF},instruction:$i){__typename}}', async (t) => ({ w: await t.worker() })),
 ];
 const TEAM_SETTINGS: Field[] = [
@@ -431,7 +432,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       __typename
       setReviewSchedule freezePullRequestHead assignReviewSeat recordReviewVerdict withdrawReviewVerdict recordReadyCall linkDefectToPullRequest
       createAgentTask createAgentTasks setAgentTaskPriority addAgentTaskBlocker removeAgentTaskBlocker updateAgentTask assignAgentTask
-      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
+      reassignAgentTask startAgentTask recordAgentTaskProgress setAgentTaskWeight setAgentTaskWaiting clearAgentTaskWaiting disposeAgentTaskFinding finishAgentTask
       cancelAgentTask releaseAgentTaskExternalId handBackAgentTask rejectAgentTask parkAgentTask cloneAgentTask makeAgentTaskReady
       acknowledgeAlarm reportExternalTasks recordAppAction acknowledgeWakes acknowledgeDeliveryBatches recordGrantUse setAssetPublicLink
       createNode createSpecNode reserveSpecCitation allocateSpecNode retireSpec renumberSpec updateSpecNode createReviewNode updateReviewNode

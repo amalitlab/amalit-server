@@ -2,6 +2,7 @@ import { refuseSeatFinishWithoutVerdict } from '../../../lib/agentTasks/seatVerd
 import { TASK_END_CONDITIONS, endConditionName, endConditionFromName, endConditionUnmet, storedEndConditions, type StoredTaskEndCondition } from '../../../lib/agentTasks/endConditions.js';
 import { unmetEndConditions } from './resolvers.prProtocol.js';
 import { hasUnstorableJsonText } from '../../../../platform/lib/agentTasks/references.js';
+import { parseTaskWeight, WEIGHT_SCALE } from '../../../../platform/lib/agentTasks/taskWeight.js';
 import { ALARM_HAS_RECORDED_END_SQL, effectiveWindows, waitingInEffect as waitingMarkInEffect } from '../../../lib/agentTasks/stall.js';
 import { appendAppActionEvent } from '../../../../platform/lib/agentTasks/events.js';
 import { escapePrismaLikePattern } from '../../../../core/lib/literalLocPrefix.js';
@@ -2626,6 +2627,36 @@ export const agentTaskMutations = {
   },
 
   /**
+   * #6114 (slice 2 of #6106; draft rule spec-drafts:agt:task-weight-and-worker-limit, Proposed, unminted): set the task's
+   * own weight (`AgentTask.weight`), an input of its assignee's Agent's weight expression. ONLY the task's current
+   * assignee, on its own task: never the sender, the owner, whoever may assign it or whoever manages the App, and no
+   * instruction arm (TASK_NOT_ASSIGNEE). An ended task is refused TASK_ENDED; an open task always has an assignee here
+   * (a backlog or queued task has none, so nobody is its assignee). 0.1 to 100 with at most two decimals, else
+   * BAD_USER_INPUT, judged before the task is read. The write takes the assignee's worker lock (mutateTask's `assignee`),
+   * so it is ordered with the matcher's room decision under the same lock. Any later change of assignee returns the
+   * weight to 1 (trg_agent_tasks_weight_reset_on_assignee). No event: the stamp `updatedBy` records who wrote it.
+   */
+  setAgentTaskWeight: async (_: unknown, { taskRef, weight }: { taskRef: string; weight: number }, ctx: Context) => {
+    // #6591 (cor:agt:070:07): an input refusal comes before `mutateTask`, so a host key's is recorded here, as setAgentTaskPriority's.
+    const judge = async () => {
+      const h = parseTaskWeight(weight);
+      if (h === null) throw badInput('weight is a number from 0.1 to 100 with at most two decimal places.');
+      return h;
+    };
+    const key = appKeyCaller(ctx);
+    const hundredths = key ? await recordedKeyCall(ctx.db, key, 'task_write', judge, null) : await judge();
+    const task = await mutateTask(ctx, taskRef, async (tx, task, actor) => {
+      if (!isAssignee(actor, task)) throw notAssignee(actor, "Only the task's assignee sets its weight.", { taskId: task.id });
+      refuseEnded(task);
+      if (task.weightHundredths === hundredths) return;
+      await tx.agentTask.update({ where: { id: task.id }, data: { weightHundredths: hundredths, ...updatedStamp(ctx) } });
+    }, { assignee: true });
+    // A lighter task can make room for queued work, as a priority change can reorder it.
+    await matchAfterChange(ctx.db, task.appId);
+    return task;
+  },
+
+  /**
    * #6207 (hrn:node:hadronmemory.com:specs:cor:agt:050:15, exception "A task waiting on a gate"; Holger QEA A, QEB A, QEC B):
    * set, or renew, the waiting mark on a STARTED task. While it is set and not past its end, stall.no-progress skips the task
    * (cor:agt:060:07). The assignee, or whoever may assign the task (cor:agt:050:01); anyone else TASK_NOT_OWNER (S7). `until`
@@ -4454,6 +4485,8 @@ export const agentTaskFieldResolvers = {
     },
     taskNumber: (t: TaskRow) => String(t.taskNumber),
     status: (t: TaskRow) => t.status.toUpperCase(),
+    // #6114: the task's own weight, read as the task is (whoever may read the task); stored in hundredths.
+    weight: (t: TaskRow) => (t.weightHundredths ?? WEIGHT_SCALE) / WEIGHT_SCALE,
     owner: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.ownerWorkerId, t.ownerUserId),
     assignee: (t: TaskRow, _: unknown, ctx: Context) => partyView(ctx, t.assigneeWorkerId, t.assigneeUserId),
     result: (t: TaskRow, _: unknown, ctx: Context) => {

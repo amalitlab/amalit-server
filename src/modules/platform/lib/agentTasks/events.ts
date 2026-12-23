@@ -962,6 +962,8 @@ export type ManagerAct =
   | 'worker.leave-alone' | 'app.sweep-mode'
   // #6211: a worker's own lifecycle.
   | 'worker.lifecycle'
+  // #6114: a worker's own open-task limit.
+  | 'worker.open-task-limit'
   // #4222: the host-setup doors (which workers a host runs, and the App's switch for it).
   | 'host-setup.assign' | 'host-setup.unassign' | 'host-setup.source'
   // #5259: a host's settings (joining and removing a host are person-only, so they record no instructed act).
