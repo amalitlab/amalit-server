@@ -12,6 +12,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { GraphQLError } from 'graphql';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../shared/test/lockWait.js';
 import { generateId } from '../../shared/lib/id.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
@@ -80,9 +81,7 @@ async function whileBlocked(hold: (tx: Tx) => Promise<unknown>, operation: () =>
       await hold(tx);
       answer = operation();
       for (let i = 0; ; i++) {
-        const [{ n }] = await db.$queryRaw<Array<{ n: bigint }>>`
-          SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
-        if (n > 0n) break;
+        if ((await lockWaitersBehind(db, pid)).size > 0) break; // #8117: the waits-for closure, not one hop
         if (i > 200) throw new Error('the operation never waited for the held rows');
         await new Promise((r) => setTimeout(r, 25));
       }

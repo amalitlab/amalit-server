@@ -23,6 +23,7 @@ import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../shared/test/lockWait.js';
 import { formatGraphQLError } from '../../modules/core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import {
@@ -1707,10 +1708,7 @@ describe('C1-C6: a template owned by an App', () => {
     let waiting = false;
     for (let i = 0; i < 40 && !waiting; i++) {
       await pause(100);
-      const rows = await db.$queryRaw<{ b: number[] }[]>`
-        SELECT pg_blocking_pids(pid) AS b FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> ${nodeHolder}`;
-      waiting = rows.some((r) => r.b.map(Number).includes(nodeHolder));
+      waiting = (await lockWaitersBehind(db, nodeHolder)).size > 0; // #8117: the waits-for closure, not one hop
     }
     expect(waiting).toBe(true);
     const uninstall = await answer(db.$transaction(async (tx) => {

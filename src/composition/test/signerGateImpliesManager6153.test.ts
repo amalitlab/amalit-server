@@ -45,6 +45,7 @@ import { signaturePayloadBytes, SIGNATURE_PAYLOAD_V3 } from '../../modules/core/
 import { computeApprovalHash } from '../../modules/core/lib/approvalHash.js';
 import { computeStampTag, mintStampSigningKey } from '../../modules/core/lib/signing/stampKeys.js';
 import { backendPid, deadline, within } from '../../shared/test/lockObserver.js';
+import { lockWaitersBehind } from '../../shared/test/lockWait.js';
 import { clearSignatureVerifyCache } from '../../modules/auth/lib/signing/verify.js';
 import { insertSoftPasskey, softPasskey } from '../../modules/auth/test/softPasskey.js';
 import { bootPromptOwnerOfMemory } from '../../modules/platform/lib/bootPromptApproval.js';
@@ -588,10 +589,8 @@ describe('#6153 the signer check waits for a demotion that holds its locks', () 
     let waited = false;
     while (!settled && !waited && dl.left() > 0) {
       await observer.query('SELECT pg_stat_clear_snapshot()');
-      const r = await observer.query<{ pid: number }>(
-        `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
-           AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, [gatePid]);
-      if (r.rows.length > 0) waited = true;
+      // #8117: behind the gate directly or queued behind another waiter (the waits-for closure).
+      if ((await lockWaitersBehind(observer, gatePid)).size > 0) waited = true;
       else await new Promise((res) => setTimeout(res, 25));
     }
     expect(waited, 'the completion waits on the demotion\'s locks before it judges the signer').toBe(true);
@@ -625,10 +624,8 @@ describe('#6153 the signer check waits for a demotion that holds its locks', () 
     let blockedPid: number | null = null;
     while (!settled && blockedPid === null && dl.left() > 0) {
       await observer.query('SELECT pg_stat_clear_snapshot()');
-      const r = await observer.query<{ pid: number }>(
-        `SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()
-           AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, [gatePid]);
-      if (r.rows.length > 0) blockedPid = Number(r.rows[0]!.pid);
+      const behind = [...(await lockWaitersBehind(observer, gatePid)).keys()]; // #8117: the waits-for closure
+      if (behind.length > 0) blockedPid = behind[0]!;
       else await new Promise((res) => setTimeout(res, 25));
     }
     expect(blockedPid, 'the completion waits on the node row the gate holds').not.toBeNull();

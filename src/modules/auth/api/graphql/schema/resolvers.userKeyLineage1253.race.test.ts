@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { mintUserApiKey } from '../../../middleware/auth.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -19,10 +20,9 @@ async function key() {
 async function blockedBy(pid: number): Promise<number> {
   const deadline = Date.now() + 7000;
   do {
-    const rows = await db.$queryRaw<Array<{ pid: number }>>`
-      SELECT pid FROM pg_stat_activity
-      WHERE datname = current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`;
-    if (rows[0]) return rows[0].pid;
+    // #8117: behind `pid` directly or queued behind another waiter (the waits-for closure), never one hop.
+    const [waiter] = (await lockWaitersBehind(db, pid)).keys();
+    if (waiter !== undefined) return waiter;
     await new Promise((resolve) => setTimeout(resolve, 10));
   } while (Date.now() < deadline);
   throw new Error('Expected transaction did not wait behind the staged backend');
