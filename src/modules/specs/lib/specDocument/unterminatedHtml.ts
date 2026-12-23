@@ -1943,6 +1943,10 @@ function escapeRegExpSource(s: string): string {
 // without its line end): a marker then a space, indented code, a fence, a block quote, a `#` run, a line that is one tag, a pipe delimiter row.
 export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}\t)| {0,3}(?:`{3,}|~{3,})| {0,3}>| {0,3}#{1,6}| {0,3}<[^\n>]+>$| {0,3}\|?(?:[:\- ]*\|)+[:\- ]*$)/;
 
+/** {@link markedFenceUnder}: a line that ends an open item (a `#` or `>` start, a thematic break with spaces only), and the same at the top level, where a break takes tabs too. */
+const ENDS_ITEM_SHAPE = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/;
+const ENDS_TOP_SHAPE = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/;
+
 /**
  * #5323 — where the first character of a fence opener is that marked opens on a line after `from` (the end of a line-head type 1 end tag's
  * line) and before `to` (the end of the HTML block that tag starts in CommonMark) with no line after it closing it; -1 otherwise. A line that
@@ -1952,9 +1956,6 @@ export const LHEADING_REFUSES = /^(?: {0,3}(?:[*+-]|\d{1,9}[.)]) |(?: {4}| {0,3}
  * first fence is looked for: once it closes, a later fence in the same item is not examined and the result is -1 (#6712 item 4: marked, CommonMark
  * and markdown-it all keep the anchor there, so escaping it would only over-escape; `unterminatedHtml6712.test.ts` pins it).
  */
-/** {@link markedFenceUnder}: a line that ends an open item (a `#` or `>` start, a thematic break with spaces only), and the same at the top level, where a break takes tabs too. */
-const ENDS_ITEM_SHAPE = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/;
-const ENDS_TOP_SHAPE = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/;
 function markedFenceUnder(text: string, from: number, to: number, look: Lookups): number {
   // After a list item's marker line, a fence indented to the item's content column is the item's content, which the item ends (#5465: a fence
   // indented less than that column is not). `listed` holds the content columns of the items still open, outermost first; the innermost one
@@ -2054,14 +2055,20 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   const runBeforeMayClose = (f: number): boolean => fenceRunBeforeMayClose(text, f, prefixEnd, look);
   // Whether a line with a marker and two blanks or more after it opened no item here (see the closed top-level fence below).
   let markerBlanksDoubt = false;
-  // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces).
+  // Whether a line after the one ending at `e`, before `to`, is a setext underline (`=` or `-` runs, trailing spaces). The start of the last
+  // such line in the range is found once, on the first question, so each later one is a comparison (Jorge's BLIND delta at f093476c: a scan
+  // per tab-break line made `a` / `_\t__` repeated quadratic).
+  let lastUnderline: number | undefined;
   const underlineAhead = (e: number): boolean => {
-    for (let c = e; c !== -1 && c + 1 < to;) {
-      const ce = text.indexOf('\n', c + 1);
-      if (/^ {0,3}(?:=+|-+) *\r?$/.test(text.slice(c + 1, ce === -1 ? text.length : ce))) return true;
-      c = ce;
+    if (lastUnderline === undefined) {
+      lastUnderline = -1;
+      for (let c = from; c !== -1 && c + 1 < to;) {
+        const ce = text.indexOf('\n', c + 1);
+        if (/^ {0,3}(?:=+|-+) *\r?$/.test(text.slice(c + 1, ce === -1 ? text.length : ce))) lastUnderline = c + 1;
+        c = ce;
+      }
     }
-    return false;
+    return e !== -1 && lastUnderline > e;
   };
   for (let s = from + 1; s < to;) {
     const e = text.indexOf('\n', s);

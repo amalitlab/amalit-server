@@ -826,3 +826,29 @@ describe('#6600: E001\'s LOCAL delta at b7db1861', () => {
     expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
   });
 });
+
+// Jorge's BLIND delta at f093476c: the new paths with CRLF line ends, a blank-only line of two blanks after a break (no marker: `item` is
+// null there), a closer on the body's last line (the mirror reads it through `closeEnd === text.length`), and the underline lookahead's cost.
+describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
+  it.each([
+    ['CRLF: `_\\t__` under `* >`', '</textarea>\r\n* >\r\n_\t__\r\n  ```\r\n```'],
+    ['CRLF: `-\\t--` then `- \\t`', '</textarea>\r\n-\t--\r\n- \t\r\n  ```\r\n```'],
+    ['CRLF: a closed top-level fence before an unclosed one', '</textarea>\r\n#\r\n*\r\n--\r\n  ~~~\r\n~~~\r\n ~~~'],
+    ['CRLF: a closer under `[b]:`', 'x\r\n- \t\r\n  ~~~\r\n[b]:'],
+    ['CRLF: `***`, `[b]:`, then `~~~` as its destination', '</textarea>\r\n***\r\n[b]:\r\n~~~\r\n~~~\r\n  ~~~'],
+    ['a blank-only line of two blanks after a break', '</textarea>\n***\n   \t\n  ~~~'],
+    ['`- \\t` after a break: an empty item', '</textarea>\n***\n- \t\n  ~~~'],
+    ['a closed top-level fence whose closer is the last line', '</textarea>\n#\n*\n--\n  ~~~\n~~~'],
+  ])('kept: %s', (_name, body) => {
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
+  });
+  it('the underline lookahead is found once per walk: `a` / `_\\t__` 20,000 times stays fast', () => {
+    // A scan per tab-break line took about 11.5 s for 16,000 repeats at f093476c; once per walk, under 0.1 s.
+    const body = `</textarea>\n${'a\n_\t__\n'.repeat(20_000)}-\n  ~~~`;
+    const start = performance.now();
+    neutraliseBodyEnd(body, () => undefined);
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
