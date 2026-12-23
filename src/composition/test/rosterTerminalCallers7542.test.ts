@@ -80,8 +80,8 @@ function code(body: string): string {
 }
 
 /** Whether `body`, the source of `name` (a path from `src/`), imports `target` (a path from `src/`), by a relative or a rooted specifier. */
-function imports(name: string, body: string, target: string, stripped = code(body)): boolean {
-  for (const [, specifier] of stripped.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
+function imports(name: string, body: string, target: string, text = code(body)): boolean {
+  for (const [, specifier] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
     const resolved = specifier!.startsWith('.') ? posix.join(dirname(name), specifier!) : specifier!;
     if (resolved === target || resolved.endsWith(`/${target}`)) return true;
   }
@@ -116,7 +116,7 @@ describe("#7542 the roster's terminal field and platform's workerTerminalView ha
   it('the resolver map\'s TeamRosterEntry is named in code only where it is defined', () => {
     const naming = holding('TeamRosterEntry').filter((file) => file.name !== SDL && /\bTeamRosterEntry\b/.test(codeOf(file))).map(({ name }) => name);
     expect(naming).toEqual([ROSTER]);
-    const roster = code(files.find((f) => f.name === ROSTER)!.body);
+    const roster = codeOf(files.find((f) => f.name === ROSTER)!);
     expect(roster.match(/\bTeamRosterEntry\b/g)).toHaveLength(1);
     expect(roster).toMatch(/\n {2}TeamRosterEntry: \{\n/);
   }, SCAN_TIMEOUT_MS);

@@ -49,6 +49,7 @@ import { hasAppRelationship } from '../../../lib/auth/appRelationship.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
 
@@ -426,12 +427,15 @@ export async function canReadAppRun(
  * #5077 (F3a-2; cor:dmo:050:12): does this caller manage the App a person owns, as themself? The owner and an owner-role
  * member (`managesApp`), never an App key, an impersonated session, a run principal or an ambiguous actor
  * (`isRefusedPrincipal`), and never a platform admin (`managesApp` stops at a person's App). False for an organization's
- * App and for an App that is gone, so it can only widen a person's-run gate.
+ * App and for an App that is gone, so it can only widen a person's-run gate. A worker session's credential manages only
+ * Apps of its own App's owner, whatever its holder manages (#7970, QWK A): another owner's App is as no App, so its runs
+ * read as unknown (`appRun`, `latestAppRun`, MCP `get_run`, `cancelAppRun`).
  */
 export async function managesPersonalAppOf(ctx: Context, appId: string): Promise<boolean> {
   if (isRefusedPrincipal(ctx)) return false;
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || app.organizationId !== null || app.ownerUserId === null) return false;
+  if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
   return managesApp(ctx, app, 'run-read');
 }
 

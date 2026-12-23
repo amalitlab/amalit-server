@@ -11,6 +11,7 @@ import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorization
 import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
+import { log } from '../../../../../shared/lib/log/index.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
 
 export const resolveAppRefArg = (
@@ -207,7 +208,7 @@ export async function appAsItsOwnReadAnswers<T extends { id: string; organizatio
     const admission = await requireAppRead(ctx, app);
     return admission ? recordAppAdmission(ctx, { ...app }, admission) : app;
   } catch (denied) {
-    if (!isAuthorizationDenial(denied)) console.error('[app-read] could not decide the App read; the answer carries no App:', denied);
+    if (!isAuthorizationDenial(denied)) log.error({ event: 'app.read_undecided', appId: app.id, err: denied }, 'could not decide the App read; the answer carries no App');
     return null;
   }
 }

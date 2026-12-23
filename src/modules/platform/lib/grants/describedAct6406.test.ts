@@ -108,6 +108,13 @@ describe('the words at creation (acceptance 2)', () => {
     for (const act of ['a\ud800b', 'a\udc00b', 'a\ud800', '\udc00\ud800']) expect((await refusal(create(act))).code).toBe('GRANT_VALUES_INVALID');
     expect(await grantCount()).toBe(0);
   });
+
+  it('a private-use or an unassigned code point is refused, never removed: U+E000, U+F8FF, the planes\' private-use ends, U+0378, U+FDD0, U+FFFF (#8022, #7736)', async () => {
+    for (const cp of [0xe000, 0xf8ff, 0xf0000, 0x10ffff, 0x378, 0xfdd0, 0xffff]) {
+      expect((await refusal(create(`Read the${U(cp)} logs`))).code, `U+${cp.toString(16)}`).toBe('GRANT_VALUES_INVALID');
+    }
+    expect(await grantCount()).toBe(0);
+  });
 });
 
 describe('the limit (acceptance 2)', () => {
@@ -215,6 +222,8 @@ describe('cover is exact equality of the words, in both spellings (acceptance 7)
       // Rows no door can write: the rule still opens nothing for them.
       ['*', WORDS, false], ['*', '*', false], [[WORDS], WORDS, false], [null, WORDS, false], [{ t: WORDS }, WORDS, false], ['', '', false], ['a\u200bb', 'a\u200bb', false],
       [WORDS, '*', false], [WORDS, 'a\u0000b', false],
+      // Private-use and unassigned code points (#8022): neither a stored row holding one nor a given one covers, even equal to each other.
+      ['a\ue000b', 'a\ue000b', false], ['a\u0378b', 'a\u0378b', false], [WORDS, 'a\ue000b', false], [WORDS, 'a\u0378b', false],
     ] as Array<[unknown, string, boolean]>) {
       const label = JSON.stringify([stored, given]).slice(0, 80);
       expect(valueCovers(a, 'act', stored, given), `memory ${label}`).toBe(covers);
@@ -356,7 +365,7 @@ describe('the sentence the signer reads (acceptance 5)', () => {
   });
 
   it('words no door would admit have no sentence at all, so nobody can sign them', () => {
-    for (const act of [undefined, null, '', ' ', '*', [WORDS], { t: WORDS }, 7, 'a\u202eb', 'a\rb', 'a\u0000b', 'a'.repeat(2001), 'a\ud800']) {
+    for (const act of [undefined, null, '', ' ', '*', [WORDS], { t: WORDS }, 7, 'a\u202eb', 'a\rb', 'a\u0000b', 'a'.repeat(2001), 'a\ud800', 'a\ue000b', 'a\u0378b']) {
       expect(() => render(act), JSON.stringify(act)?.slice(0, 40)).toThrow(GrantSummaryError);
     }
     for (const act of [undefined, null, '']) expect(() => render(act)).toThrow(expect.objectContaining({ reason: 'MISSING_VALUE' }));

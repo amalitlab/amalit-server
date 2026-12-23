@@ -46,6 +46,12 @@ describe('#7910 the client table: root field to module', () => {
         // serverInfo is written in the composition and would move to auth (it uses auth's sign-in pages), but auth's
         // endpoint does not serve it today: the one field the table says before the endpoint does.
         expect(says.filter((field) => !(name === 'auth' && root === 'Query' && field === 'serverInfo')), `${name} ${root}`).toEqual(serves);
+        // #7926: the exception must go when it is no longer true. Once auth's endpoint serves serverInfo, the line above
+        // passes without it, so this is what fails: remove the exception then.
+        if (name === 'auth' && root === 'Query') {
+          expect(says, 'the table says auth for serverInfo').toContain('serverInfo');
+          expect(serves, "auth's endpoint serves serverInfo now: drop the exception above").not.toContain('serverInfo');
+        }
       }
     }
   });
@@ -67,6 +73,19 @@ describe('#7910 the client table: root field to module', () => {
 });
 
 describe('#7910 the inventory', () => {
+  // #7926: how this list relates to the composition's `extend type` blocks. An upward field is any field whose module is
+  // above its type's home, however it got there: a block of `extend type` in `typeDefs.ts` adds fields to a type of a
+  // lower module (`Node`, `User`, `Organization`, `Memory`), and the resolvers of `resolvers.types.ts` and a module's
+  // `composedResolvers` add the rest (`Agent`, `Worker`, `App`, `AppRun`, `Session`). The list is a literal on purpose:
+  // a new upward field is a decision of the slices that move schema text, so it fails here until it is written down.
+  // The pin below holds the one link that can be read from the text: every type the composition extends has one.
+  it('every type the composition extends with `extend type` has an upward field', () => {
+    const extended = [...typeDefs.matchAll(/^\s*extend type (\w+)/gm)].map((m) => m[1]).filter((type) => type !== 'Query' && type !== 'Mutation');
+    expect(extended.length).toBeGreaterThan(0);
+    const upwardTypes = new Set(real.inventory.upward.map((u) => u.type));
+    for (const type of extended) expect(upwardTypes.has(type), `extend type ${type}`).toBe(true);
+  });
+
   it("pins today's upward fields: a field whose module is above its type's home", () => {
     expect(real.inventory.upward.map((u) => `${u.type}.${u.field}: ${u.module} > ${u.home}`)).toEqual([
       'Agent.registerDefaults: team > platform',
