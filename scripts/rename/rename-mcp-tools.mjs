@@ -84,6 +84,7 @@ const SKIP_PATH = [
   /^AGENTS\.md$/, // tells agents which tools to call NOW: it follows when the host they use serves the new names
   /^src\/shared\/mcp\/renamedToolNames\.ts$/, // the table of former names
   /^src\/modules\/platform\/lib\/runner\/runToolNames\.ts$/, // the table of former run-tool names
+  /(?:runToolPolicyChain8160|resolveRunTools8160)\.test\.ts$/, // pin the former run-tool names on purpose (#8160)
   /^src\/shared\/lib\/renamedRequestNames/, // former cookies
   /[Tt]oolRename4534\.test\.ts$/, // call and store the former names on purpose
   /taskIntakeRetired4085\.test\.ts$/, // pins that retired names are gone under both prefixes
