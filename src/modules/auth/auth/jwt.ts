@@ -27,7 +27,7 @@ export interface AmalitJwtPayload extends JWTPayload {
 /**
  * The issuer (cor:aut:010:01). amalit-server#8230 renamed it from `hadron-server` to `amalit-server`: verification accepts
  * BOTH for the 6-month window, so a token signed before the deploy keeps its session, and refuses any other issuer.
- * Which one is SIGNED follows Holger's QXV (https://hadronmemory.com/app/u/hrn:node:hadronmemory.com:hadron-dev-team-shared:questions:QXV):
+ * Which one is SIGNED follows Holger's question QXV (hadron-dev-team-shared:questions:QXV):
  * until it is answered this keeps signing the former name, so an older image can still verify a token minted by this
  * one after a rollback (the gate's item 2). The audience stays `hadron` (spec FIT on #8230; a rename is its own decision).
  */
