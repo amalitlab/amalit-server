@@ -726,6 +726,9 @@ describe('#6600: E001\'s LOCAL and Cedric\'s QA deltas at fc3f77cd', () => {
     ['QA: `x` / `1.` / `-  ` after an empty item', '</textarea>\n-  \nx\n1.\n-  \n  ~~~'],
     ['QA: `--` / `1.` / `-  ` after an empty ordered item', '</textarea>\n1.\n--\n1.\n-  \n  ~~~'],
     ['QA: `--` / `1.` / `-    `', '</textarea>\n-\n--\n1.\n-    \n  ~~~'],
+    // The author's four-line differential at the fix head: a `-` run under a bare marker, and `==` / `***` / `-  ` after an empty item.
+    ['`-` / `--` / `***` / `-  `', '</textarea>\n-\n--\n***\n-  \n  ~~~'],
+    ['`-  ` / `==` / `***` / `-  `', '</textarea>\n-  \n==\n***\n-  \n  ```'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);
