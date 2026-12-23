@@ -3,6 +3,11 @@
  * reads grows with the body. The first is a comparison with the pass as it was before (`bodyEndReference.ts`, test support only). The second
  * counts characters in two ways: what the lookups say they read, up to 2 MB, and what the counted string searches and regular expressions
  * of the pass read, whoever calls them, over more shapes and up to 64 KB. What a count cannot see (the steps inside one search) is on the clock.
+ *
+ * What the native count sees, and what it does not (hadron-internal#167): `indexOf`, `includes`, `lastIndexOf`, `trim`, `trimEnd`, `split` and every
+ * `RegExp.prototype.exec` call (so `.test`, `.matchAll`, `.match` and `.replace` with a pattern). Not counted: `startsWith`, `slice`, `replace` with a
+ * string, comparing two strings, and how far an anchored or sticky pattern got before it failed, which counts as 1 (`BARE_RAW_PLAIN_TAIL` is such a
+ * pattern: a failing test of it costs the count one, whatever it read). The wall-clock tests below stand in for those.
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -22,8 +27,9 @@ const lookupReads = (body: string): number => {
   return meter.chars;
 };
 /**
- * What the built-in string searches and regular expressions read while `run` runs. A search counts from where it starts to the end of what it
- * finds, or to the end of the text. An anchored or sticky pattern that does not match counts as one: how far it got cannot be seen from here.
+ * What the counted built-in string searches and regular expressions read while `run` runs (the list is in the header). A search counts from where
+ * it starts to the end of what it finds, or to the end of the text. An anchored or sticky pattern that does not match counts as one: how far it
+ * got cannot be seen from here.
  */
 function nativeReads(run: () => unknown): number {
   let chars = 0;
@@ -61,11 +67,14 @@ function nativeReads(run: () => unknown): number {
   }
   return chars;
 }
+/** A head or a tail: a fixed text, or one that grows with the size (so a rescan of it shows in the count, which a fixed one hides). */
+type Part = string | ((size: number) => string);
+const part = (of: Part, size: number): string => (typeof of === 'string' ? of : of(size));
 /** `unit` repeated up to `size` characters, between a head and a tail. */
-const filled = (unit: string, size: number, head = '', tail = ''): string => head + unit.repeat(Math.floor(size / unit.length)) + tail;
+const filled = (unit: string, size: number, head: Part = '', tail: Part = ''): string => part(head, size) + unit.repeat(Math.floor(size / unit.length)) + part(tail, size);
 
 /** [label, the repeated unit, head, tail]. The first is the shape the issue names; each other one makes another lookup of the walk repeat. */
-type Shape = [label: string, unit: string, head: string, tail: string];
+type Shape = [label: string, unit: string, head: Part, tail: Part];
 const LOOKUP_SHAPES: Shape[] = [
   ['quoted pre lines', '> <pre>\n', '', ''],
   ['quoted pre lines, CRLF', '> <pre>\r\n', '', ''],
@@ -110,24 +119,24 @@ const MORE_SHAPES: Shape[] = [
   ['fences behind declarations', '<!x y>~~~\n~~~\n', '', ''],
   ['fences in quotes', '> ```\n> a\n', '', ''],
   ['tags in list items', '- <pre>\n  x\n', '', ''],
-  ['tags on one line inside many quotes', '<b> ', '> '.repeat(500), ''],
-  ['tags on one line inside many list items', '<b> ', '- '.repeat(500), ''],
+  ['tags on one line inside many quotes', '<b> ', (size) => '> '.repeat(size / 16), ''],
+  ['tags on one line inside many list items', '<b> ', (size) => '- '.repeat(size / 16), ''],
   ['declarations under a definition', '[a]: /u\n<!x>\n', '', ''],
-  ['declarations on one line under many definitions', '[a]: /u\n', '', '<!x>'.repeat(300)],
+  ['declarations on one line under many definitions', '[a]: /u\n', '', (size) => '<!x>'.repeat(size / 32)],
   ['declarations under a lone equals sign', 'a\n=\n<!x y>\n', '', ''],
   ['block names that hide a start', '<div/x="<xmp>">\n', '', ''],
   // Each hidden start is read on by a raw reader of its own, from inside what the one before took for one token.
   ['hidden starts, a comment that never ends', 'a <!<script></script>`<!--`\n', '', ''],
   ['hidden starts, a comment that ends far off', 'a <!<script></script>`<!--`\n', '', '-->'],
-  ['hidden starts, a comment that ends before a long text', 'a <!<script></script>`<!--`\n', '', `-->${'x '.repeat(2000)}`],
+  ['hidden starts, a comment that ends before a long text', 'a <!<script></script>`<!--`\n', '', (size) => `-->${'x '.repeat(size / 4)}`],
   ['hidden starts, a raw element that never ends', 'a <!<script></script>`<style>`\n', '', ''],
   ['hidden starts, a raw element that ends far off', 'a <!<script></script>`<style>`\n', '', '</style>'],
   ['hidden starts, a quoted value that never ends', "a <!<script></script>`<b x='`\n", '', ''],
   ['hidden starts, a tag that runs through every line', 'a <!<script></script>`<b x="" y="`\n', '', ''],
   ['bogus end tags, a comment that never ends', 'a </<script></script>`<!--`\n', '', ''],
   // Several openers end at one `>`, and what is asked about it reads far.
-  ['openers of one start, a long plain tail', '<! ', '<!&lt;style>\n', `\n<title\nx>\n<b>${'x '.repeat(2000)}</b>`],
-  ['openers of one start, long blanks before it', '<! ', '<!&lt;style>\n', `\n${' '.repeat(4000)}<title x>\n<b>`],
+  ['openers of one start, a long plain tail', '<! ', '<!&lt;style>\n', (size) => `\n<title\nx>\n<b>${'x '.repeat(size / 4)}</b>`],
+  ['openers of one start, long blanks before it', '<! ', '<!&lt;style>\n', (size) => `\n${' '.repeat(size / 2)}<title x>\n<b>`],
   ['openers above one comment line', 'a <! ', '', '\n<!-->'],
   ['a bare declaration above many fences', '\n~~~\n', '<!\n', '<textarea>'],
 ];
@@ -135,36 +144,88 @@ const MORE_SHAPES: Shape[] = [
 /** A shape whose two halves grow together, so a search from the first half that reads on through the second shows. */
 const twoParts = (size: number): string => `${filled('<title\n|</script>', size / 2)}\`\`\`${filled('<![CDATA[</ \n\n', size / 2)}`;
 
-/** The work grows with the body: no faster (a tenth is left for the head and the tail), and not so much slower that part of the body went unread. */
-function expectGrowth(work: number, first: number, times: number): void {
+/**
+ * The work grows with the body: no faster (a tenth is left for the head and the tail). There is no lower bound on the growth, so a pass that
+ * comes to read less than its body (a sublinear shape) is no failure; a floor on the first count, half the first body's length, keeps the count
+ * itself alive (every shape counts at least 1.25 characters per character of body today).
+ */
+function expectGrowth(work: number, first: number, times: number, firstBodyLength: number): void {
+  expect(first).toBeGreaterThanOrEqual(firstBodyLength / 2);
   expect(work / first).toBeLessThan(times * 1.1);
-  expect(work / first).toBeGreaterThan(times * 0.5);
 }
 
 describe('what the pass reads grows with the body', () => {
   // Each size is compared with the first. The small ones come first, so a count that grows faster fails there and the large ones are not tried.
   const LOOKUP_SIZES = [8_000, 32_000, 128_000, 512_000, 2_000_000];
   it.each(LOOKUP_SHAPES)('the lookups: %s', (_label, unit, head, tail) => {
-    const first = lookupReads(filled(unit, LOOKUP_SIZES[0]!, head, tail));
-    expect(first).toBeGreaterThan(0);
-    for (const size of LOOKUP_SIZES.slice(1)) expectGrowth(lookupReads(filled(unit, size, head, tail)), first, size / LOOKUP_SIZES[0]!);
+    const firstBody = filled(unit, LOOKUP_SIZES[0]!, head, tail);
+    const first = lookupReads(firstBody);
+    for (const size of LOOKUP_SIZES.slice(1)) expectGrowth(lookupReads(filled(unit, size, head, tail)), first, size / LOOKUP_SIZES[0]!, firstBody.length);
   }, 60_000);
 
   const NATIVE_SIZES = [4_000, 16_000, 64_000];
   it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('every search and pattern: %s', (_label, unit, head, tail) => {
     const work = NATIVE_SIZES.map((size) => { const body = filled(unit, size, head, tail); return nativeReads(() => pass.neutraliseBodyEnd(body, quiet)); });
-    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!); });
+    const firstLength = filled(unit, NATIVE_SIZES[0]!, head, tail).length;
+    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!, firstLength); });
   }, 60_000);
 
   it('title lines, then a fence and CDATA lines: two parts that grow together', () => {
     const work = NATIVE_SIZES.map((size) => { const body = twoParts(size); return nativeReads(() => pass.neutraliseBodyEnd(body, quiet)); });
-    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!); });
+    NATIVE_SIZES.forEach((size, k) => { expectGrowth(work[k]!, work[0]!, size / NATIVE_SIZES[0]!, twoParts(NATIVE_SIZES[0]!).length); });
+  }, 60_000);
+
+  // The ratio test compares a shape with itself, so it cannot see a shape whose work is large from the first size on. An absolute budget can: the
+  // pass reads at most BUDGET characters per character of body, and the pass as it was (the reference) breaks the budget on these shapes at 32 KB.
+  // Quadratic shapes of the reference that stay under the budget at 32 KB are not listed: the budget does not show them.
+  const BUDGET = 800;
+  const REFERENCE_OVER_BUDGET = new Set([
+    'quoted pre lines', 'pre lines closed at the end', 'script lines whose literal end tag is at the end', 'bare declarations before one bracket',
+    'bare declarations before one hidden start', 'bare declarations inside a pre block', 'block names with a slash', 'fences behind declarations',
+    'declarations under a definition', 'declarations under a lone equals sign', 'hidden starts, a comment that ends far off',
+    'hidden starts, a comment that ends before a long text', 'hidden starts, a raw element that never ends', 'hidden starts, a raw element that ends far off',
+    'hidden starts, a tag that runs through every line',
+  ]);
+  it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('the work stays under the budget: %s', (label, unit, head, tail) => {
+    const body = filled(unit, 32_000, head, tail);
+    expect(nativeReads(() => pass.neutraliseBodyEnd(body, quiet))).toBeLessThan(BUDGET * body.length);
+    // The reference is quadratic on some shapes and takes a while at 32 KB, so it runs only where the answer is known.
+    if (REFERENCE_OVER_BUDGET.has(label)) expect(nativeReads(() => reference.neutraliseBodyEnd(body, quiet))).toBeGreaterThan(BUDGET * body.length);
   }, 60_000);
 
   it('the count sees a search that is repeated', () => {
     const work = [2_000, 8_000].map((size) => nativeReads(() => reference.neutraliseBodyEnd(filled('> <pre>\n', size), quiet)));
     expect(work[1]! / work[0]!).toBeGreaterThan(8);
   }, 60_000);
+
+  it.each([
+    ['.test', (t: string) => /c/.test(t)],
+    ['.exec', (t: string) => /c/.exec(t)],
+    ['.match with a global pattern', (t: string) => t.match(/c/g)],
+    ['.matchAll', (t: string) => [...t.matchAll(/c/g)]],
+    ['.replace with a global pattern', (t: string) => t.replace(/c/g, '')],
+    ['.split with a pattern', (t: string) => t.split(/c/)],
+    ['.split with a string', (t: string) => t.split('c')],
+    ['.indexOf', (t: string) => t.indexOf('c')],
+    ['.includes', (t: string) => t.includes('c')],
+    ['.lastIndexOf', (t: string) => t.lastIndexOf('c')],
+    ['.trim', (t: string) => t.trim()],
+  ])('the count sees %s', (_name, search) => {
+    expect(nativeReads(() => search('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac'))).toBeGreaterThan(40);
+  });
+  // The other side of the header: what the count does not see. If one of these starts to count, the header and the comments must change with it.
+  it.each([
+    ['.startsWith', (t: string) => t.startsWith('c')],
+    ['.slice', (t: string) => t.slice(10)],
+    ['.replace with a string', (t: string) => t.replace('c', '')],
+  ])('the count does not see %s', (_name, search) => {
+    expect(nativeReads(() => search('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac'))).toBe(0);
+  });
+  it('the count reads a failing anchored or sticky pattern as one, whatever it read', () => {
+    // `BARE_RAW_PLAIN_TAIL` is such a pattern in the pass.
+    expect(nativeReads(() => /^c/.test('a'.repeat(1000)))).toBe(1);
+    expect(nativeReads(() => { const sticky = /c/y; sticky.lastIndex = 0; return sticky.test('a'.repeat(1000)); })).toBe(1);
+  });
 
   it('quotes that deepen line by line', () => {
     // Every line is inside the quotes of all lines above it. Twice the lines are four times the characters.
@@ -200,16 +261,20 @@ describe('what the pass reads grows with the body', () => {
 });
 
 describe('the output is the one the pass gave before', () => {
+  // Both passes throw on a few bodies (hadron-internal#159): that is an outcome to compare, and it is compared by kind only, so a fix of #159 does
+  // not break every body that throws today. The bodies that throw on both sides are counted, though, so one that starts to throw (or stops) is seen:
+  // the count is pinned below, and a fix of #159 changes it on purpose.
+  const bothThrow: string[] = [];
   const expectSame = (body: string): void => {
     const [before, after] = [reference, pass].map((m) => {
       let noCloser = 0;
-      // Both passes throw on a few bodies (hadron-internal#159): that is an outcome to compare, too.
       try {
         const escaped = m.escapeUnterminatedHtml(body);
         const scans = m.scansOfLastCallForTests();
         return { escaped, scans, whole: m.neutraliseBodyEnd(body, () => { noCloser += 1; }), closeScans: m.scansOfLastCloseForTests(), noCloser };
-      } catch (error) { return { threw: String(error) }; }
+      } catch (error) { return { threw: error instanceof Error ? error.name : typeof error }; }
     });
+    if ('threw' in before! && 'threw' in after!) bothThrow.push(body);
     if (JSON.stringify(after) !== JSON.stringify(before)) expect({ body, ...after }).toEqual({ body, ...before });
   };
 
@@ -225,9 +290,14 @@ describe('the output is the one the pass gave before', () => {
   }, 60_000);
 
   const bodies = pinnedBodies();
+  const PINNED_BODIES_FLOOR = 1500;
+  const THROWING_PINNED_BODIES = 0;
   it('for every body the tests beside this one hold', () => {
-    expect(bodies.length).toBeGreaterThan(2000);
+    // The scan must still see the files beside this one: a floor that is a tripwire for a scan gone blind, not a measure. This file's own literals are
+    // not scanned (they are inputs of its other tests), so the count does not move with them. Raise the floor by hand when the pinned bodies grow a lot.
+    expect(bodies.length).toBeGreaterThan(PINNED_BODIES_FLOOR);
     bodies.forEach(expectSame);
+    expect(bothThrow).toHaveLength(THROWING_PINNED_BODIES);
   }, 60_000);
 
   it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { expectSame(body); });
@@ -262,6 +332,8 @@ describe('Node.specLint keeps its own bound', () => {
     lintSpec({ loc: 'cor:api:120:03', name: 'Format: X [cor:api:120:03]', role: 'spec.format', content }).map((f) => f.rule);
   it('judges a body of the most characters it takes and says so about a longer one', () => {
     const longest = filled('> <pre>\n', BODY_END_MAX_CHARS);
+    // The value is the longest body whose end is judged: a change of it is a change of this number, on purpose.
+    expect(BODY_END_MAX_CHARS).toBe(128_000);
     expect(longest).toHaveLength(BODY_END_MAX_CHARS);
     expect(lint(longest)).toEqual([]);
     // It reads the body and does not only pass it: the same length with an open tag at its end is a finding.
@@ -274,7 +346,7 @@ describe('Node.specLint keeps its own bound', () => {
 function pinnedBodies(): string[] {
   const folder = dirname(fileURLToPath(import.meta.url));
   const found = new Set<string>();
-  for (const file of readdirSync(folder).filter((f) => f.endsWith('.test.ts'))) {
+  for (const file of readdirSync(folder).filter((f) => f.endsWith('.test.ts') && f !== 'bodyEndLookups153.test.ts')) {
     const visit = (node: ts.Node): void => {
       if (ts.isImportDeclaration(node)) return;
       if (ts.isStringLiteralLike(node) && node.text.length < 6000 && /[<`~]/.test(node.text)) found.add(node.text);
