@@ -2,6 +2,8 @@
 -- Names are preserved, so the set is re-derivable: an edge goes back to 'relation' exactly where its type is 'next' AND its
 -- routing name (the explicit name, else the first loc atom after the source loc) still routes. An edge a writer typed 'next'
 -- on a name that does not route stays. The forward statement writes no priority, so nothing else needs undoing. The runner still reads names in slice 2, so routing is unchanged.
+-- Roll the app back to the slice-1 image FIRST: while a slice-2 image still serves, its write-time shim keeps writing 'next' on a
+-- bare routing name, and this statement would be undone by the next write.
 WITH routed AS (
   SELECT e.id
   FROM edges e

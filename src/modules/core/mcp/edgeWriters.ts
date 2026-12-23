@@ -125,7 +125,7 @@ export async function resolveEdgeRefs(
       if (!tgt || !(await canReadMemory(db, auth, tgt.memoryId, EXPLICIT_REF))) {
         return { error: 'Edge target not found' };
       }
-      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` and the index.
+      // #721 slice 2, the temporary write-time shim: a bare routing name with no type gives `next` (the type only, never a priority).
       const norm = normalizeRoutingEdgeWrite({ name: edge.name, type });
       resolved.push({
         targetNodeId,

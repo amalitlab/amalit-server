@@ -187,6 +187,16 @@ describe('#721 slice 2 backfill: parity with the runtime definition (one definit
   });
 });
 
+describe('#721 slice 2 backfill: an empty or missing name falls back to the loc, never the other way (BLIND P3 of #7746)', () => {
+  it('name "" with a routing loc segment and null with next.2 convert; "" with a plain segment does not', async () => {
+    const emptyRouting = await seed({ name: '', middle: 'next' });
+    const nullRouting = await seed({ name: null, middle: 'next.2' });
+    const emptyPlain = await seed({ name: '', middle: 'uses' });
+    await migrate();
+    expect([(await row(emptyRouting.id)).type, (await row(nullRouting.id)).type, (await row(emptyPlain.id)).type]).toEqual(['next', 'next', 'relation']);
+  });
+});
+
 describe('#721 slice 2 rollback: the reverse statement re-derives the set (names are preserved)', () => {
   it('sets type back to relation exactly where type is next and the routing name still matches; an explicit next on another name stays', async () => {
     const routed = await seed({ name: 'next.2' });

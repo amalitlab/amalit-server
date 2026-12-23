@@ -10,6 +10,7 @@ import { cleanDb } from '../../shared/test/helpers.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { addEdge, resolveEdgeRefs } from '../../modules/core/mcp/edgeWriters.js';
 import { normalizeRoutingEdgeWrite } from '../../modules/core/lib/edgeType.js';
+import { readEdgeSetMarks } from '../../modules/core/lib/edgeSetMark.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -96,11 +97,26 @@ describe('#721 slice 2 GraphQL updateEdge', () => {
     expect(await shape(e.id)).toMatchObject({ name: 'next.6', type: 'relation', priority: 0 });
   });
 
-  it('a name-only update to a routing name appends no revision to the source and still moves the edge-set marker once', async () => {
+  it('a name-only update to a routing name appends no revision to the source, gives type next and moves the edge-set marker once', async () => {
     const e = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, name: 'uses' }, ctx());
     const revs = await db.nodeRevision.count({ where: { nodeId: a.id } });
+    const marks = (await readEdgeSetMarks(db, [a.id])).get(a.id);
     await M.updateEdge(null, { edgeRef: e.id, name: 'next' }, ctx());
     expect(await db.nodeRevision.count({ where: { nodeId: a.id } })).toBe(revs);
+    expect((await row(e.id)).type).toBe('next');
+    expect((await readEdgeSetMarks(db, [a.id])).get(a.id)).toBe((marks ?? 0) + 1);
+  });
+
+  it('never replaces a stored explicit type (the BLIND P1 of #7746): a resent name, or a rename to a routing name, keeps it', async () => {
+    const mentions = await M.createEdge(null, { sourceRef: a.id, targetRef: b.id, name: 'next.5', type: 'mentions' }, ctx());
+    await M.updateEdge(null, { edgeRef: mentions.id, name: 'next.5', description: 'edited' }, ctx()); // an edit form resends every field
+    expect(await shape(mentions.id)).toMatchObject({ name: 'next.5', type: 'mentions' });
+    const dep = await M.createEdge(null, { sourceRef: a.id, targetRef: c.id, name: 'uses', type: 'depends_on' }, ctx());
+    await M.updateEdge(null, { edgeRef: dep.id, name: 'next.1' }, ctx());
+    expect(await shape(dep.id)).toMatchObject({ name: 'next.1', type: 'depends_on' });
+    const rel = await M.createEdge(null, { sourceRef: a.id, targetRef: d.id, name: 'next.9', type: 'relation' }, ctx());
+    await M.updateEdge(null, { edgeRef: rel.id, name: 'next.9' }, ctx()); // the same name again: not a rename, nothing to add
+    expect(await shape(rel.id)).toMatchObject({ name: 'next.9', type: 'relation' });
   });
 });
 

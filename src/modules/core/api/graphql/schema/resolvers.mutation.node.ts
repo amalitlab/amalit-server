@@ -1,4 +1,4 @@
-import { normalizeRoutingEdgeWrite, readEdgeType } from '../../../lib/edgeType.js';
+import { DEFAULT_EDGE_TYPE, normalizeRoutingEdgeWrite, readEdgeType } from '../../../lib/edgeType.js';
 import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../../lib/moveSizeLimit.js';
 import { attachEdgeSetMark, settleEdgeSetMark } from '../../../lib/edgeSetMark.js';
 import { safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
@@ -4632,10 +4632,14 @@ export const nodeMutations = {
         await assertNoOwnerWrittenNodes(tx, [current.source_id], 'update');
         await refuseGovernedEdge(tx, resolvedEdgeId);
         // #6948: the name as the edge held it just before this write (read under the edge lock).
-        priorName = (await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true } }))?.name ?? null;
-        // #721 slice 2, the temporary write-time shim, only when the update supplies a name: a bare routing name with no
-        // type gives `next` (the type only, never a priority). It only ever adds.
-        const nextType = (name != null ? normalizeRoutingEdgeWrite({ name, type: readType }).type : undefined) ?? readType;
+        const prior = await tx.edge.findUnique({ where: { id: resolvedEdgeId }, select: { name: true, type: true } });
+        priorName = prior?.name ?? null;
+        // #721 slice 2, the temporary write-time shim, only for a RENAME of an edge that still has the default type: a bare
+        // routing name with no type gives `next` (the type only, never a priority). A stored explicit type is never
+        // replaced, and resending the unchanged name changes nothing (BLIND P1: pin 2, an update that does not mention
+        // `type` keeps the stored value).
+        const renamedDefault = name != null && name !== prior?.name && prior?.type === DEFAULT_EDGE_TYPE;
+        const nextType = (renamedDefault ? normalizeRoutingEdgeWrite({ name, type: readType }).type : undefined) ?? readType;
         const updated = await tx.edge.update({
           where: { id: resolvedEdgeId },
           data: {
