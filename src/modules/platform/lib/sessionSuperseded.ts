@@ -71,16 +71,31 @@ export function sessionSupersededEnvelope(error: GraphQLError) {
     ...(typeof sessionId === 'string' && typeof startedAt === 'string' ? { sessionId, startedAt } : {}) };
 }
 
-/** The codes `bindCredentialSession` (`./requestSessionBinding.ts`) refuses with, and their HTTP status. */
-const CREDENTIAL_BINDING_STATUS: Record<string, number | undefined> = { WORKER_CREDENTIAL_OTHER_SESSION: 403, UNAUTHENTICATED: 401 };
+/**
+ * #1880 (S3), #7702 item 1: the refusal of a worker session credential's own binding (it named another session, or its
+ * session stopped binding). A class of its own, so {@link respondSessionRefused} answers exactly these as a refused session
+ * and never any other GraphQL `UNAUTHENTICATED` error that reaches it.
+ */
+export class CredentialBindingRefusal extends GraphQLError {
+  readonly status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message, { extensions: { code, http: { status } } });
+    this.name = 'CredentialBindingRefusal';
+    this.status = status;
+  }
+}
 
-export function respondSessionSuperseded(res: import('express').Response, error: unknown): boolean {
+/**
+ * Answer a refused session binding on a transport that has no GraphQL envelope: a credential binding's refusal (403 or 401,
+ * {@link CredentialBindingRefusal}) or a superseded session (409). Returns whether it answered.
+ */
+export function respondSessionRefused(res: import('express').Response, error: unknown): boolean {
   // #1880 (S3): the other typed refusal of a session binding, a worker session's credential that named another session or
   // whose own stopped binding. Same answer on every transport that has no GraphQL envelope.
-  const status = error instanceof GraphQLError ? CREDENTIAL_BINDING_STATUS[String(error.extensions?.code)] : undefined;
-  if (status && !res.headersSent) {
+  if (error instanceof CredentialBindingRefusal) {
+    if (res.headersSent) return false;
     noteSessionRefused();
-    res.status(status).json({ error: (error as GraphQLError).message, code: (error as GraphQLError).extensions.code });
+    res.status(error.status).json({ error: error.message, code: error.extensions.code });
     return true;
   }
   if (!isSessionSupersededError(error)) return false;

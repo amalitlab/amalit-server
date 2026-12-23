@@ -82,6 +82,9 @@ export default defineConfig({
       HADRON_LOG_DETAIL: '',
       HADRON_SLOW_REQUEST_MS: '',
       HADRON_TRACE_PRISMA_ENGINE: '',
+      // #8039 (F14) — the current name too: readRenamedEnv reads AMALIT_TRACE_PRISMA_ENGINE first and falls back to the
+      // former name only when it is unset or blank, so a dev machine's .env setting either one would otherwise reach the suite.
+      AMALIT_TRACE_PRISMA_ENGINE: '',
       HADRON_MIGRATIONS_REFUSED: '',
       HADRON_COMMIT_SHA: '',
       HADRON_CHAT_ON_COMPLETE_SKIP_METRICS: '',
