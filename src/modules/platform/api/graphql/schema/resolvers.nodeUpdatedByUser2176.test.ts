@@ -39,7 +39,7 @@ const stamps = async () => {
   const r = await db.node.findUniqueOrThrow({ where: { id: node.id } });
   return { user: r.updatedByUserId, worker: r.updatedByWorkerId, agent: r.updatedByAgentId };
 };
-const wire = (c: Context = { db, roles: ['READER'] }) =>
+const wire = (c: Context = { workerCredential: null, db, roles: ['READER'] }) =>
   db.node.findUniqueOrThrow({ where: { id: node.id } }).then((r) => N.updatedByUser(r, {}, c));
 
 beforeEach(async () => {
@@ -150,7 +150,7 @@ describe('Node.updatedByUser on the wire', () => {
     }
     const rows = await db.node.findMany({ where: { memoryId: memory.id } });
     const spy = vi.spyOn(db.user, 'findFirst');
-    const ctx: Context = { db, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, roles: ['READER'] };
     const out = await Promise.all(rows.map((r) => N.updatedByUser(r, {}, ctx)));
     expect(out.every((o) => o !== null)).toBe(true);
     expect(spy).toHaveBeenCalledTimes(2);

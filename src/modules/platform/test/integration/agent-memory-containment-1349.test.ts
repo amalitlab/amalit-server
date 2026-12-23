@@ -77,7 +77,7 @@ async function writes(appKey: string, target: string) {
 const lists = async (appKey: string, target: string) =>
   ((await gql(appKey, LIST, { m: mem[target]!.urn })).data?.memoryNodes?.total ?? 0) > 0;
 
-const mcpFor = (appId: string, userId?: string) => createTestableMcpServer({ appId, userId, roles: ['READER'] });
+const mcpFor = (appId: string, userId?: string) => createTestableMcpServer({ workerCredential: null, appId, userId, roles: ['READER'] });
 
 /** #1376: an App member (a user behind the App), the principal that still reaches memory through the agent's items. */
 async function memberOf(appId: string) {

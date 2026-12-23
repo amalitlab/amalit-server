@@ -14,7 +14,7 @@ import { keyEverHeldHostOperate, recordHostKeyUseApart } from './hostKeyNeeds.js
  * as another worker's, so the user alone cannot tell them apart. `id` is required for that reason.
  */
 export function ownsSession(
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } | null },
   session: { id: string; userId: string | null; appId: string | null; launchOperationId?: string | null },
 ): boolean {
   if (principal.impersonation) return false;

@@ -21,7 +21,7 @@ import {
 import { computeEffectiveAccess } from '../../../lib/auth/effectiveAccess.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, ...overrides, workerCredential: null };
 }
 
 let ownerId: string;

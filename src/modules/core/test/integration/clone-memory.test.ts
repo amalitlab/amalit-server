@@ -108,7 +108,7 @@ let org: { id: string; urn: string };
 let adminUser: { id: string };
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides, workerCredential: null };
 }
 
 beforeEach(async () => {
@@ -397,7 +397,7 @@ describe('cloneMemory', () => {
       resolvers.Mutation.cloneMemory(
         {},
         { ref: 'org-a::src-mem', targetUrn: 'org-a::clone-mem' },
-        { db, roles: [], userId: member.id } as Context,
+        { workerCredential: null, db, roles: [], userId: member.id } as Context,
       ),
     ).rejects.toThrow();
   });
@@ -435,7 +435,7 @@ describe('cloneMemory', () => {
     const clone = await resolvers.Mutation.cloneMemory(
       {},
       { ref: personal.id, targetUrn: 'org-a::notes-2' },
-      { db, roles: [], userId: owner.id } as Context,
+      { workerCredential: null, db, roles: [], userId: owner.id } as Context,
     );
     expect(clone.class).toBe('personal');
     expect(clone.userId).toBe(owner.id);
@@ -523,7 +523,7 @@ describe('cloneMemory', () => {
         { ref: 'org-a::src-mem', targetUrn: 'org-b::src-clone' },
         // roles: [] so the source gate resolves via the org-a ADMIN membership,
         // not a global-role bypass — the target gate is the real test here.
-        { db, roles: [], userId: adminUser.id } as Context,
+        { workerCredential: null, db, roles: [], userId: adminUser.id } as Context,
       );
       expect(clone.organizationId).toBe(orgB.id);
       expect(clone.urn).toBe('org-b:src-clone');
@@ -539,7 +539,7 @@ describe('cloneMemory', () => {
         resolvers.Mutation.cloneMemory(
           {},
           { ref: 'org-a::src-mem', targetUrn: 'org-b::src-clone' },
-          { db, roles: [], userId: adminUser.id } as Context,
+          { workerCredential: null, db, roles: [], userId: adminUser.id } as Context,
         ),
       ).rejects.toThrow(/non-reader membership/);
     });
@@ -583,7 +583,7 @@ describe('cloneMemory', () => {
       const clone = await resolvers.Mutation.cloneMemory(
         {},
         { ref: personal.id, targetUrn: 'org-b::x-notes' },
-        { db, roles: [], userId: owner.id } as Context,
+        { workerCredential: null, db, roles: [], userId: owner.id } as Context,
       );
       expect(clone.organizationId).toBe(orgB.id);
       expect(clone.class).toBe('personal');
@@ -652,7 +652,7 @@ describe('cloneMemory', () => {
       const clone = await resolvers.Mutation.cloneMemory(
         {},
         { ref: 'org-a::src-mem', targetUrn: 'org-b::src-clone' },
-        { db, roles: [], userId: adminUser.id } as Context,
+        { workerCredential: null, db, roles: [], userId: adminUser.id } as Context,
       );
       const cloneNodes = await db.node.findMany({ where: { memoryId: clone.id } });
       const cloneEdges = await db.edge.findMany({

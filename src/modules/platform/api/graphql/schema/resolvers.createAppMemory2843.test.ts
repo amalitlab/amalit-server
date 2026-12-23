@@ -11,7 +11,7 @@ import { waitForLockWaiters } from '../../../../../shared/test/lockWait.js';
 
 const M = resolvers.Mutation as any;
 let owner: any, stranger: any, participant: any, app: any, agent: any;
-const ctx = (userId = owner.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const ctx = (userId = owner.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
 const create = (c = ctx(), args: any = {}) => M.createAppMemory({}, { appRef: app.id, name: 'Owner Notes', shortDescription: 'Short', description: 'Full', tags: ['owner'], ...args }, c);
 const caught = async (promise: Promise<unknown>) => { try { await promise; throw new Error('expected refusal'); } catch (e) { return e; } };
 const denied = async (c: Context, args: any = {}, code = 'FORBIDDEN') => {

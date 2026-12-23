@@ -26,7 +26,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { name: 'Unretire', urn: 'unretire-3587.example' } });
   const user = await db.user.create({ data: { githubId: 3587001, githubUsername: 'unretire-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  ctx = { db, userId: user.id, roles: ['ADMIN'] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Unretire', visibility: 'PERSONAL' }, ctx);
   agentId = agent.id;
   memoryId = agent.systemMemoryId!;
@@ -111,7 +111,7 @@ describe('#6252 restore permits retired specs', () => {
     const rev = await save();
     await db.node.updateMany({ where: { memoryId, loc: 'specs:z' }, data: { tags: ['superseded'] } });
     const other = await db.user.create({ data: { githubId: 3587002, githubUsername: 'unretire-outsider', roles: [] } });
-    const e = await refusal(restore(rev, { db, userId: other.id, roles: [] }));
+    const e = await refusal(restore(rev, { workerCredential: null, db, userId: other.id, roles: [] }));
     expect(e.extensions?.code).not.toBe('RESTORE_WOULD_UNRETIRE_SPEC');
     expect(e.extensions?.locs).toBeUndefined();
     expect(JSON.stringify(e.message)).not.toContain('specs:z');

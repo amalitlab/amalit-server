@@ -28,7 +28,7 @@ async function grantStaffAction(appId: string, workerId: string, userId: string,
 const M = resolvers.Mutation as any;
 const STAFFING_EVENT_TYPES = ['member.added', 'member.role-changed', 'member.removed', 'worker.cast', 'worker.retired', 'worker.deleted'] as const;
 
-const ctxOf = (userId: string): Context => ({ db, userId, roles: ['READER'], clientId: `user:${userId}`,
+const ctxOf = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'], clientId: `user:${userId}`,
   get sessionId() { return currentActor()?.workerId === caster?.id ? casterSessionId : undefined; },
 });
 const events = (type?: string) => db.agentTeamEvent.findMany({

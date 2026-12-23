@@ -35,7 +35,7 @@ let userApp: { id: string };
 
 const asUser = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra } as Context);
 const keyAuth = (appId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ appId, roles: [], clientId: `app:${appId}`, ...extra } as AuthContext);
-const runAuth = (appId: string): AuthContext => ({ appId, roles: [], clientId: 'run:r1' } as AuthContext);
+const runAuth = (appId: string): AuthContext => ({ workerCredential: null, appId, roles: [], clientId: 'run:r1' } as AuthContext);
 const attach = (c: Context, memoryRef: string, appRef: string) => M.attachMemoryToApp(null, { memoryRef, appRef }, c);
 const detach = (c: Context, memoryRef: string, appRef: string) => M.detachMemoryFromApp(null, { memoryRef, appRef }, c);
 const codeOf = (e: any) => e?.extensions?.code ?? e?.code;
@@ -197,7 +197,7 @@ describe('attachMemoryToApp: the door', () => {
 
   it('person only: no user, an App key, a run, a worker session and an impersonation are refused', async () => {
     const m = await memory({});
-    const noUser = await attach({ db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e);
+    const noUser = await attach({ workerCredential: null, db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e);
     expect(codeOf(noUser)).toBe('UNAUTHENTICATED');
     const shapes: Array<Partial<Context>> = [
       { appKeyId: 'k1' }, { sessionId: 's1' }, { sessionBindingRefused: true }, { impersonation: { orgId: org.id } as never },
@@ -331,8 +331,8 @@ describe('the reach of a link, on both surfaces', () => {
     const key = await scopedKey(orgApp.id);
     expect(await reachFor(key, mine.id)).toEqual({ mcp: true, graphql: true }); // the control: the key reads it through the grant
     const shapes: Array<[string, AuthContext]> = [
-      ['bob, App selected', { userId: bob, appId: orgApp.id, roles: [], clientId: `user:${bob}` } as AuthContext],
-      ['bob, no selection', { userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext],
+      ['bob, App selected', { workerCredential: null, userId: bob, appId: orgApp.id, roles: [], clientId: `user:${bob}` } as AuthContext],
+      ['bob, no selection', { workerCredential: null, userId: bob, roles: [], clientId: `user:${bob}` } as AuthContext],
       ['impersonation', { ...key, impersonation: { orgId: org.id } } as AuthContext],
       ['session-bound key', { ...key, sessionId: generateId() } as AuthContext],
       ['refused binding', { ...key, sessionBindingRefused: true } as AuthContext],
@@ -600,7 +600,7 @@ describe('detachMemoryFromApp', () => {
   it('person only, and an unknown or deleted App is FORBIDDEN', async () => {
     const m = await memory({});
     await attach(asUser(alice), m.id, orgApp.id);
-    expect(codeOf(await detach({ db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e))).toBe('UNAUTHENTICATED');
+    expect(codeOf(await detach({ workerCredential: null, db, roles: [] } as Context, m.id, orgApp.id).then(() => null, (e: any) => e))).toBe('UNAUTHENTICATED');
     expect(await refusal(detach(asUser(alice, { appKeyId: 'k' }), m.id, orgApp.id))).toMatchObject({ code: 'FORBIDDEN' });
     const deleted = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Gone', urn: `${org.urn}:gone2`, deletedAt: new Date() } as never });
     expect(await refusal(detach(asUser(alice), m.id, deleted.id))).toMatchObject({ code: 'FORBIDDEN', message: 'Forbidden' });

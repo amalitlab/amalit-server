@@ -38,7 +38,7 @@ it('writes exactly one plain node in the working memory, with host-key authorshi
  expect(await db.node.count({where:{memoryId:f.kitMemory.id,loc:'sheds'}})).toBe(0);
  expect(await uses()).toHaveLength(1);
  const memory=await db.memory.findUniqueOrThrow({where:{id:f.kitMemory.id}});
- const tree=await createTestableMcpServer({userId:f.manager.id,roles:['READER']}).callToolText('amalit_list_nodes',{memoryUrn:`hrn:mem:${memory.urn}`,depth:1});
+ const tree=await createTestableMcpServer({ workerCredential: null,userId:f.manager.id,roles:['READER']}).callToolText('amalit_list_nodes',{memoryUrn:`hrn:mem:${memory.urn}`,depth:1});
  expect(tree).toMatch(/sheds.*missing.*use amalit_create_parent_node/);
  expect(await db.node.count({where:{memoryId:f.kitMemory.id,loc:'sheds'}})).toBe(0);
 });
@@ -113,7 +113,7 @@ it.each([false,true])('generic GraphQL and MCP writes stay refused, claimed=%s',
  if(during)await claimed();
  const other=await db.memory.create({data:{organizationId:f.orgId,name:'Other',urn:`other-${generateId()}`,class:'app',appId:f.app.id}});
  const memories=await db.memory.findMany({where:{id:{in:[f.kitMemory.id,other.id]}}});
- const server=createTestableMcpServer({appId:f.app.id,appKeyId:f.orca1.id,clientId:`app:${f.app.id}`});
+ const server=createTestableMcpServer({ workerCredential: null,appId:f.app.id,appKeyId:f.orca1.id,clientId:`app:${f.app.id}`});
  for(const mem of memories){
   const node=await f.checkpoint(mem.id),before=await db.node.findMany({orderBy:{id:'asc'}}),edgeCount=await db.edge.count();
   for(const loc of ['ordinary:probe','sheds:auto-test']){

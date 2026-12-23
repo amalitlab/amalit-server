@@ -21,7 +21,7 @@ let memoryId: string;
 let foreignUrn: string;
 let foreignMemoryId: string;
 let reader: { id: string };
-const ctx = (): Context => ({ db, userId: reader.id, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: reader.id, roles: [] });
 const mk = (loc: string, content: string | null, extra: Record<string, unknown> = {}) =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: loc, content, ...extra } });
 

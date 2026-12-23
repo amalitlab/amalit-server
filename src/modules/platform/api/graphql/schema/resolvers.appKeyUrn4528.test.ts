@@ -50,7 +50,7 @@ let otherApp: { id: string; urn: string };
 let key: { id: string };
 let otherKey: { id: string };
 
-const as = (name: keyof typeof users, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra });
+const as = (name: keyof typeof users, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra, workerCredential: null });
 const keyUrn = (appUrn: string, keyId: string) => `hrn:appkey:${appUrn}:${keyId}`;
 const resolve = (u: string, c: Context) => gql(RESOLVE, c, { u });
 
@@ -142,7 +142,7 @@ describe('#4528 resolveUrn appkey arm', () => {
       ['outsider', () => resolve(good, as('outsider'))],
       ['participant who does not manage keys', () => resolve(good, as('member'))],
       ['bound worker of a manager', () => runAsActor({ workerId: generateId(), agentId: generateId() }, () => resolve(good, as('admin')))],
-      ['App key', () => resolve(good, { db, appId: app.id, roles: [] } as Context)],
+      ['App key', () => resolve(good, { workerCredential: null, db, appId: app.id, roles: [] } as Context)],
       ['impersonated manager', () => resolve(good, as('admin', { impersonation: { sessionId: generateId(), actorUserId: users.outsider, orgId, expiresAt: new Date(Date.now() + 60000) } } as Partial<Context>))],
       ["another App's key id under this App's slug", () => resolve(keyUrn(app.urn, otherKey.id), as('admin'))],
       ['wrong arity (no key)', () => resolve(`hrn:appkey:${app.urn}`, as('admin'))],

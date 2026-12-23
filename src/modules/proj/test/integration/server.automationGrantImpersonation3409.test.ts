@@ -51,6 +51,7 @@ const auth = (impersonating: boolean): AuthContext => ({
   userId: managerId, roles: [], organizationId: orgId,
   ...(impersonating ? { impersonation: { sessionId: generateId(), actorUserId: adminId, orgId,
     expiresAt: new Date(Date.now() + 60_000) } } : {}),
+  workerCredential: null,
 });
 async function call(name: string, args: Record<string, unknown>, impersonating: boolean) {
   const server = withPositionalTool(new McpServer({ name: 'grant3409', version: '1' }));

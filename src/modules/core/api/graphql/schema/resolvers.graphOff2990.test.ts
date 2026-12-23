@@ -11,11 +11,12 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const Q = resolvers.Query as any;
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o, workerCredential: null });
 const EMPTY_NODES = '{"nodes":[],"total":0}';
 const EMPTY_EDGES = '{"edges":[],"total":0}';
 /** A db that fails the test on ANY use: the flagged path must return before touching the database at all. */
 const untouchable = (): Context => ({
+  workerCredential: null,
   db: new Proxy({}, { get: (_t, prop) => { throw new Error(`db.${String(prop)} touched with the graph view off`); } }) as never,
   userId: 'someone', roles: ['ADMIN'],
 });

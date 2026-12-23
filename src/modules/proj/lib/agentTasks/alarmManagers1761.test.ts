@@ -22,7 +22,7 @@ import { mergeUsers } from '../../../auth/test/mergeConsent.js';
 const M = resolvers.Mutation as any;
 
 const at = (hhmm: string): Date => new Date(`2026-10-09T${hhmm}:00Z`);
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
 async function expectCode(p: Promise<unknown>, code: string) {
   try {
@@ -138,9 +138,9 @@ describe('#1761 — a root task\'s alarm chain continues to the App\'s managers 
 
   it('differential: everyone in the list manages the App by the acknowledgement gate\'s own predicate', async () => {
     for (const userId of await appManagerUserIds(db, app)) {
-      expect(await managesApp({ db, userId, roles: ['READER'] }, app)).toBe(true);
+      expect(await managesApp({ workerCredential: null, db, userId, roles: ['READER'] }, app)).toBe(true);
     }
-    expect(await managesApp({ db, userId: plain.id, roles: ['READER'] }, app)).toBe(false);
+    expect(await managesApp({ workerCredential: null, db, userId: plain.id, roles: ['READER'] }, app)).toBe(false);
   });
 
   it('mergeUsers refuses an account named in an open alarm as a MANAGER entry, and proceeds once it is acknowledged', async () => {
@@ -234,7 +234,7 @@ describe('set equality: the chain\'s managers are managesApp\'s users minus the 
   /** Every candidate in `pool` that `managesApp` admits WITHOUT the platform-role arm (callers hold plain roles). */
   const managersByGate = async (a: typeof app, pool: { id: string }[]) => {
     const out: string[] = [];
-    for (const u of pool) if (await managesApp({ db, userId: u.id, roles: ['READER'] }, a)) out.push(u.id);
+    for (const u of pool) if (await managesApp({ workerCredential: null, db, userId: u.id, roles: ['READER'] }, a)) out.push(u.id);
     return out.sort();
   };
 
@@ -261,7 +261,7 @@ describe('set equality: the chain\'s managers are managesApp\'s users minus the 
   });
 
   it('the one asymmetry is the platform-admin arm: it gates, and is never listed', async () => {
-    expect(await managesApp({ db, userId: platformAdmin.id, roles: ['ADMIN'] }, app)).toBe(true);
+    expect(await managesApp({ workerCredential: null, db, userId: platformAdmin.id, roles: ['ADMIN'] }, app)).toBe(true);
     expect(await appManagerUserIds(db, app)).not.toContain(platformAdmin.id);
   });
 });

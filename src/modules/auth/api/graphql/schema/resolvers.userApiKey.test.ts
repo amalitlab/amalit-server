@@ -18,13 +18,13 @@ let user: { id: string };
 let otherUser: { id: string };
 
 function userCtx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, userId, roles: ['READER'], ...overrides };
+  return { db, userId, roles: ['READER'], ...overrides, workerCredential: null };
 }
 
 function appKeyCtx(appId: string, overrides: Partial<Context> = {}): Context {
   // AppKey-resolved caller: no userId set; matches what resolveAppKey
   // returns from src/middleware/auth.ts.
-  return { db, appId, roles: [], ...overrides };
+  return { db, appId, roles: [], ...overrides, workerCredential: null };
 }
 
 beforeEach(async () => {
@@ -348,7 +348,7 @@ describe('myUserApiKeys', () => {
     // toMatchObject(.extensions); this asserts the thrown shape is
     // explicitly a GraphQLError, not a plain Error).
     await expect(
-      resolvers.Query.myUserApiKeys(undefined, undefined, { db, roles: [] } as Context),
+      resolvers.Query.myUserApiKeys(undefined, undefined, { workerCredential: null, db, roles: [] } as Context),
     ).rejects.toBeInstanceOf(GraphQLError);
   });
 });

@@ -46,11 +46,11 @@ let app: { id: string };
 let server: { id: string };
 
 function ctxFor(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, roles: [], userId, ...overrides };
+  return { db, roles: [], userId, ...overrides, workerCredential: null };
 }
 
 function platformAdminCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: admin.id };
 }
 
 async function createConfig(
@@ -1507,7 +1507,7 @@ describe('#1482 — an org-less personal Agent never falls back to the host conf
     // This config-path control now carries real adopted execution identity.
     const flow = await db.memory.create({ data: { name: 'Run config control', urn: 'acme-036:run-config-control', class: 'app', organizationId: org.id, appId: orgApp.id } });
     await db.node.create({ data: { memoryId: flow.id, loc: 'entry', name: 'Entry', content: 'Host fallback', isRunnable: true } });
-    const automationPin = await captureSetupConsent(db, orgApp.id, null, 'hrn:node:acme-036:run-config-control:entry', { organizationId: org.id }, { appId: orgApp.id, organizationId: org.id }, { agentId: personalAgent.id });
+    const automationPin = await captureSetupConsent(db, orgApp.id, null, 'hrn:node:acme-036:run-config-control:entry', { organizationId: org.id }, { workerCredential: null, appId: orgApp.id, organizationId: org.id }, { agentId: personalAgent.id });
     const run = { appId: orgApp.id, agentId: personalAgent.id, organizationId: org.id, eventData: null, automationPin } as unknown as AppRun;
     expect((await makeProdRunDeps(db).resolveConfig(run)).ownerType).toBe('HADRON_SERVER');
     // An org Agent with no org config still falls back to the host, as before.
@@ -1627,7 +1627,7 @@ describe('#5075 — a person\'s App never borrows an organization\'s or the plat
       impersonation: { sessionId: 'synthetic', actorUserId: admin.id, orgId: org.id, expiresAt: new Date(Date.now() + 60_000) },
     });
     await expect(resolvers.Query.resolveAIConfig({}, { appRef: personApp.id }, impersonated)).rejects.toThrow(/Forbidden/);
-    await expect(resolvers.Query.resolveAIConfig({}, { appRef: personApp.id }, { db, roles: [], appId: personApp.id, appKeyId: 'k-5075' } as Context))
+    await expect(resolvers.Query.resolveAIConfig({}, { appRef: personApp.id }, { workerCredential: null, db, roles: [], appId: personApp.id, appKeyId: 'k-5075' } as Context))
       .rejects.toThrow(/Forbidden/);
     expect((await resolvers.Query.resolveAIConfig({}, { appRef: personApp.id }, ctxFor(owner.id))).apiKey).toBe('sk-app-5075');
   });

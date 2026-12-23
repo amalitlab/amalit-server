@@ -25,11 +25,11 @@ let bob: { id: string };
 
 function hybridAuth(userId: string): AuthContext {
   // OAuth/user MCP caller with an active-App selection: userId AND appId set.
-  return { userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
+  return { workerCredential: null, userId, appId: app.id, roles: ['READER'], clientId: `user:${userId}` };
 }
 function appKeyAuth(): AuthContext {
   // Pure App-key principal: appId only, no userId.
-  return { appId: app.id, clientId: `app:${app.id}` };
+  return { workerCredential: null, appId: app.id, clientId: `app:${app.id}` };
 }
 
 async function startSessionAs(auth: AuthContext): Promise<string> {
@@ -107,7 +107,7 @@ describe('MCP amalit_start_session → amalit_end_session write gate (#931)', ()
     const foreignApp = await db.app.create({
       data: { id: generateId(), organizationId: org2.id, name: 'gate-app2', urn: `${org2.urn}::gate-app2` },
     });
-    const srv = createTestableMcpServer({ appId: foreignApp.id, clientId: `app:${foreignApp.id}` });
+    const srv = createTestableMcpServer({ workerCredential: null, appId: foreignApp.id, clientId: `app:${foreignApp.id}` });
     const out = await srv.callToolText('amalit_end_session', { id: sessionId });
     expect(out).toContain('Forbidden');
   });

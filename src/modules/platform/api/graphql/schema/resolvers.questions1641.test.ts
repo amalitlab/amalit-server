@@ -29,7 +29,7 @@ let platformAdmin: { id: string };
 let orgId: string;
 let memory: { id: string; urn: string };
 
-const as = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const as = (userId = admin.id, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const D = (resolvers as unknown as { Question: Record<string, (v: any, a: unknown, ctx: Context) => any> }).Question;
@@ -454,7 +454,7 @@ describe('askQuestion (§4, §5, §7; #4426)', () => {
     try {
       const results = await Promise.all([
         ...Array.from({ length: 4 }, () => ask(log.row.id)),
-        ...Array.from({ length: 4 }, () => M.askQuestion(null, { logRef: log.row.id, input: simple() }, { db: second as never, userId: writer.id, roles: [] })),
+        ...Array.from({ length: 4 }, () => M.askQuestion(null, { logRef: log.row.id, input: simple() }, { workerCredential: null, db: second as never, userId: writer.id, roles: [] })),
       ]);
       const locs = results.map((r) => r.row.loc).sort();
       expect(new Set(locs).size).toBe(8);

@@ -68,6 +68,7 @@ function pickWriteFields(args: Record<string, unknown>): Record<string, unknown>
 
 function principalAuth(ctx: RunToolContext): AuthContext {
   return {
+    workerCredential: null,
     clientId: ctx.principal.clientId,
     userId: ctx.principal.userId,
     appId: ctx.principal.appId,

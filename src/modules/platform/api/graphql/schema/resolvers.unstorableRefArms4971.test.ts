@@ -27,7 +27,7 @@ import { readableInstructionMessageApp } from './resolvers.teamChat.js';
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
 const NUL = '\u0000';
 const HIGH = '\uD800';

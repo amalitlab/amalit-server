@@ -13,7 +13,7 @@ import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
-const ctx = (over: Partial<Context> = {}): Context => ({ db, ...over });
+const ctx = (over: Partial<Context> = {}): Context => ({ db, ...over, workerCredential: null });
 const ids = (page: { items: Array<{ id: string }> }) => page.items.map((a) => a.id).sort();
 const EMPTY = { items: [], total: 0 };
 

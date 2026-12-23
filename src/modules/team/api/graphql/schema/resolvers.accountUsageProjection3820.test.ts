@@ -25,7 +25,7 @@ afterAll(async () => { await server.stop(); await cleanDb(db); });
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let app: { id: string };
@@ -144,7 +144,7 @@ describe('the read gate is the team reads\' (V27, V36)', () => {
   it('the App\'s own key reads its own App; another App\'s key, a revoked key and no credential are refused as an absent App (V36)', async () => {
     await burn('team-a', 40, 1);
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
-    const keyCtx = (over: Partial<Context> = {}): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [], ...over });
+    const keyCtx = (over: Partial<Context> = {}): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [], ...over, workerCredential: null });
     const r = await Q.accountUsageProjection({}, { appRef: app.id, account: 'team-a' }, keyCtx());
     expect(seven(r).status).toBe('PROJECTED');
     const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'O2', urn: `${org.urn}:o2` }, select: { id: true } });

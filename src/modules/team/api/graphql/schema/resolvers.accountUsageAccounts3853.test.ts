@@ -26,7 +26,7 @@ afterAll(async () => { await server.stop(); await cleanDb(db); });
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
-const ctx = (userId?: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId?: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 let org: { id: string; urn: string };
 let app: { id: string };
@@ -235,7 +235,7 @@ describe('the read gate is the projection\'s (A4, V27, V36, V58)', () => {
   it('the App\'s own key is answered; another App\'s key and a revoked key are refused as an absent App', async () => {
     await snapshot({ label: 'team-a', minutesAgo: 5 });
     const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `h-${generateId()}`, keyPreview: 'abcd' }, select: { id: true } });
-    const keyCtx = (over: Partial<Context> = {}): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [], ...over });
+    const keyCtx = (over: Partial<Context> = {}): Context => ({ db, appId: app.id, appKeyId: key.id, roles: [], ...over, workerCredential: null });
     expect(names(await Q.accountUsageAccounts({}, { appRef: app.id }, keyCtx()))).toEqual(['team-a@h1/claude']);
     const other = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'O2', urn: `${org.urn}:o2` }, select: { id: true } });
     const absent = await refusal(Q.teamAvailability({}, { appRef: other.id }, keyCtx()));

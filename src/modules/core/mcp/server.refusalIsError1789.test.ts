@@ -19,7 +19,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const server = () => createTestableMcpServer({ userId, roles: ['READER'] });
+const server = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'] });
 /** callTool's declared type omits isError; the field is on the wire. */
 const call = async (tool: string, args: Record<string, unknown>) => (await server().callTool(tool, args)) as { isError?: boolean; content: { text: string }[] };
 

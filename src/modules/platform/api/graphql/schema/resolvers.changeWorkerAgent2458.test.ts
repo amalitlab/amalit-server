@@ -17,7 +17,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, oldAgent: any, newAgent: any, admin: any, staff: any, member: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
 const change = (agentRef: string = newAgent.id, c = ctx()) => M.changeWorkerAgent({}, { workerRef: worker.id, agentRef }, c);
 const row = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } }) as Promise<any>;
 const events = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'worker.casting' } });
@@ -128,7 +128,7 @@ describe('#2458 changeWorkerAgent: refusals change nothing', () => {
   it.each(['staff', 'member', 'outsider', 'key', 'impersonation', 'run', 'session'])('refuses %s', async kind => {
     const before = await snapshot();
     const c = kind === 'staff' ? ctx(staff) : kind === 'member' ? ctx(member) : kind === 'outsider' ? ctx(outsider)
-      : kind === 'key' ? { db, appId: app.id, roles: [] } as Context
+      : kind === 'key' ? { workerCredential: null, db, appId: app.id, roles: [] } as Context
       : kind === 'impersonation' ? ctx(admin, { roles: [], impersonation: { sessionId: generateId(), actorUserId: outsider.id, orgId: org.id, expiresAt: new Date(Date.now() + 60000) } })
       : ctx();
     const call = () => change(newAgent.id, c);

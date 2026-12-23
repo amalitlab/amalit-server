@@ -28,7 +28,7 @@ let appId: string;
 let agentId: string;
 let workerId: string;
 
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const asWorker = <T>(fn: () => Promise<T>) => runAsActor({ workerId, agentId }, fn);
 const run = async (query: string) => {
   const res = await server.executeOperation({ query }, { contextValue: ctx() });

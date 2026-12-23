@@ -69,7 +69,7 @@ describe('a callback left for after the commit never fails the deletion', () => 
   it.each(failures)('deleteOrganization: its callback %s; the organization stays deleted and the mutation answers true', async (_, fail) => {
     replace('removeOrganizationChatTools', 'platform', (real) => async (...args) => { const after = await real(...args) as () => void; return () => { after(); return fail() as void; }; });
     const admin = await db.user.create({ data: { handle: 'admin-ac6365', email: 'admin-ac6365@example.test', roles: ['ADMIN'] } });
-    const ctx: Context = { db, userId: admin.id, roles: ['ADMIN'] };
+    const ctx: Context = { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
     await expect(resolvers.Mutation.deleteOrganization({}, { ref: org }, ctx)).resolves.toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect((await db.organization.findUniqueOrThrow({ where: { id: org } })).deletedAt).not.toBeNull();

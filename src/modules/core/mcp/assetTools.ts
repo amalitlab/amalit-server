@@ -43,7 +43,6 @@ export function registerAssetTools(server: McpServer, deps: { db: PrismaClient; 
     transport: 'mcp',
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
-    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
     appId: auth.appId ?? undefined,
     ...mcpContextSessionFields(auth),

@@ -25,7 +25,7 @@ import { canReadMemory, canWriteToMemory } from '../../../../core/mcp/access-con
 import { encryptToken } from '../../../../../shared/lib/tokenCrypto.js';
 
 function ctx(over: Partial<Context> = {}): Context {
-  return { db, ...over };
+  return { db, ...over, workerCredential: null };
 }
 
 let ownerId: string;

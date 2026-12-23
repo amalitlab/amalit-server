@@ -700,7 +700,7 @@ export async function mintAppRun(db: DbClient, args: MintAppRunArgs): Promise<Ap
   // fresh resolution from the URN. Null on legacy rows and unresolvable refs.
   let entryNodeId: string | null = args.entryNodeId ?? null;
   if (args.triggerKind === 'MANUAL') {
-    automationPin = await captureSetupConsent(db, args.appId, args.userId ?? null, entryNodeId ?? args.entryNodeUrn, tenant, args.consentPrincipal ?? { appId: args.appId, userId: args.userId ?? undefined, organizationId: orgIdOf(tenant) ?? undefined }, configSelection(args));
+    automationPin = await captureSetupConsent(db, args.appId, args.userId ?? null, entryNodeId ?? args.entryNodeUrn, tenant, args.consentPrincipal ?? { workerCredential: null, appId: args.appId, userId: args.userId ?? undefined, organizationId: orgIdOf(tenant) ?? undefined }, configSelection(args));
   } else if (args.triggerKind === 'SCHEDULE') {
     const schedule = await db.agentSchedule.findFirst({ where: { id: args.triggerId ?? '', appId: args.appId, deletedAt: null }, select: { automationPin: true, entryNodeId: true } });
     automationPin = schedule?.automationPin;

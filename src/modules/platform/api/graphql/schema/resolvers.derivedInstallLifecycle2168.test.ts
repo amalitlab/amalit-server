@@ -13,7 +13,7 @@ import { ensureChannelWithRoot } from '../../../lib/channels.js';
 const M = resolvers.Mutation as any;
 const T = (n: number) => new Date(Date.UTC(2026, 0, n));
 let user: { id: string }, org: { id: string }, app: { id: string };
-const ctx = (): Context => ({ db, userId: user.id, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
 const agent = (name: string) => M.createAgent({}, { orgRef: org.id, name, personaRole: name.toLowerCase() }, ctx());
 async function grant(agentId: string) {
   await db.agentOrgGrant.upsert({

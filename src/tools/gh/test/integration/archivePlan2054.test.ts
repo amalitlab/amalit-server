@@ -21,7 +21,7 @@ vi.mock('../../../../modules/core/lib/tombstoneArchive.js',async original=>{
   return {...actual,validateArchivePlan:vi.fn(actual.validateArchivePlan)};
 });
 let user:{id:string};let memory:{id:string;urn:string};
-const context=():Context=>({db,userId:user.id,roles:['ADMIN']});
+const context=():Context=>({ workerCredential: null,db,userId:user.id,roles:['ADMIN']});
 const auth=()=>({userId:user.id,roles:['ADMIN'],clientId:`user:${user.id}`}) as never;
 const urn=(loc:string)=>`urn:node:${memory.urn}:${loc}`;
 const node=(loc:string,deleted=false)=>db.node.create({data:{id:generateId(),memoryId:memory.id,loc,name:loc,nodeType:'info',content:`body-${loc}`,deletedAt:deleted?new Date():null}});

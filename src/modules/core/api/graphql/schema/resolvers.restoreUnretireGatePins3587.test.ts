@@ -70,7 +70,7 @@ beforeEach(async () => {
   orgId = org.id;
   const user = await db.user.create({ data: { githubId: 3587101, githubUsername: 'unretire-pins-admin', roles: ['ADMIN'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  ctx = { db, userId: user.id, roles: ['ADMIN'] };
+  ctx = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'] };
   // ORGANIZATION visibility, so an org READER can read the Agent but is not its ADMIN (P8).
   const agent = await M.createAgent({}, { orgRef: org.id, name: 'Unretire pins', visibility: 'ORGANIZATION' }, ctx);
   agentId = agent.id;
@@ -81,7 +81,7 @@ describe('#3587 P8 — concealment for a readable, non-ADMIN caller', () => {
   it('an un-retiring snapshot and a harmless one get the SAME Forbidden, with no code of the rule and no locs', async () => {
     const reader = await db.user.create({ data: { githubId: 3587102, githubUsername: 'unretire-pins-reader', roles: [] } });
     await db.orgMember.create({ data: { organizationId: orgId, userId: reader.id, role: 'READER' } });
-    const rctx: Context = { db, userId: reader.id, roles: [] };
+    const rctx: Context = { workerCredential: null, db, userId: reader.id, roles: [] };
     // Precondition: the reader passes the Agent read gate (it is not refused as absent).
     expect((await (resolvers.Query as any).agent({}, { ref: agentId }, rctx))?.id).toBe(agentId);
 

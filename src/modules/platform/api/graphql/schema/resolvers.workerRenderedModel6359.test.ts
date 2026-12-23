@@ -13,7 +13,7 @@ import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
 const rendered = async (w: any, c: Context) => [await W.renderedSignature(w, {}, c), await W.renderedTrailer(w, {}, c)];
 const live = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } });
 /** Binds the worker; `llmModel` undefined binds without a model, as `session start` with no `--model` does. */

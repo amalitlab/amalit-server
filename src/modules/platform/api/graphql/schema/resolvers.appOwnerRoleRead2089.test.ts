@@ -131,7 +131,7 @@ describe('#2089 parent admission — Query.app', () => {
   });
 
   it('refuses a pure App key (no new arm for credentials)', async () => {
-    await expect(eager({ db, appId: app.id, roles: [] } as Context)).rejects.toMatchObject({
+    await expect(eager({ workerCredential: null, db, appId: app.id, roles: [] } as Context)).rejects.toMatchObject({
       extensions: { code: 'FORBIDDEN' },
     });
   });

@@ -52,7 +52,7 @@ async function mkKey(label: string) {
   const raw = `${APP_KEY_PREFIX}${randomBytes(32).toString('hex')}`;
   return db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4), label }, select: { id: true } });
 }
-const keyCtx = (k: { id: string }): Context => ({ db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
+const keyCtx = (k: { id: string }): Context => ({ workerCredential: null, db, appId: app.id, appKeyId: k.id, organizationId: org.id, roles: [] }) as Context;
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId }, fn);
 
 const START = { worktree: 'hadron-server/kit', family: 'claude' };
@@ -294,7 +294,7 @@ describe('the grant (Holger\'s ruling A, Rook #10734)', () => {
     const { grant } = await collectedStart();
     const s = await redeem(holder.id, grant);
     for (const k of [orca1, plainKey]) {
-      const principal = { appId: app.id, appKeyId: k.id } as AuthContext;
+      const principal = { workerCredential: null, appId: app.id, appKeyId: k.id } as AuthContext;
       expect(await validateSessionBinding(db, principal, s.id)).toBeNull();
       expect(ownsSession(principal, { id: s.id, userId: holder.id, appId: app.id, launchOperationId: s.launchOperationId })).toBe(false);
     }

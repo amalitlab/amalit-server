@@ -28,7 +28,7 @@ let backend: { id: string; urn: string; mem: string; memUrn: string };
 let appId: string;
 const ids: Record<string, string> = {};
 
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 async function agent(slug: string, base?: { id: string }) {
   const memUrn = `${org.urn}:${slug}-system`;

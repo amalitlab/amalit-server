@@ -12,7 +12,7 @@ const lookup = vi.mocked(resolveUserRef);
 const consolidate = vi.mocked(mergeUsers);
 const request = (roles: AuthRequest['roles'], userId?: string) => orgMutations.mergeUsers(
   {}, { input: { source: 'source-ref', target: 'target-ref', consentProof: 'mock-proof' } },
-  { db: {} as AuthRequest['db'], roles, userId },
+  { workerCredential: null, db: {} as AuthRequest['db'], roles, userId },
 );
 
 beforeEach(() => {

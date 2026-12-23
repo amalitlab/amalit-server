@@ -14,7 +14,7 @@ const M = resolvers.Mutation as any;
 let userId: string;
 let mine: { id: string; urn: string };
 let theirs: { id: string; urn: string };
-const ctx = (): Context => ({ db, userId, roles: [] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 const nodeUrn = (memory: { urn: string }, loc: string) => `hrn:node:${memory.urn.replace(/^hrn:mem:/, '')}:${loc}`;
 const refusal = async (p: Promise<unknown>) => {
   const e: any = await p.then(() => { throw new Error('expected a refusal'); }, (err) => err);
@@ -70,7 +70,7 @@ describe('a move to the node\'s own address that loses a hard delete', () => {
   it('amalit_move_node answers [conflict] with isError', async () => {
     const node = await createDbNode(db, { memoryId: mine.id, loc: 'a' });
     const hook = deleteBeforeRefetch(node.id);
-    const server: any = createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` });
+    const server: any = createTestableMcpServer({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
     const result = await server.callTool('amalit_move_node', { urn: nodeUrn(mine, 'a'), targetUrn: nodeUrn(mine, 'a') });
     expect(hook.fired).toBe(true);
     expect(result).toEqual({ isError: true, content: [{ type: 'text', text: '[conflict] The node was moved concurrently; re-read it and retry.' }] });

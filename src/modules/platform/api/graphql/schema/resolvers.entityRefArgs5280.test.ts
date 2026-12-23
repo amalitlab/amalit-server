@@ -34,7 +34,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
 const Q = resolvers.Query as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra });
+const as = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: [], ...extra, workerCredential: null });
 
 const codeOf = async (p: Promise<unknown>): Promise<string> => {
   try { await p; return 'NO_ERROR'; } catch (e) {
@@ -169,7 +169,7 @@ describe('2-4: the questions filters', () => {
   it('3d: an App key filters by its own App (the own-App branch: canReadApp needs a user)', async () => {
     // Local P3-2 at 15d1959b. The App key reads the log once its memory is attached to the App.
     await db.memory.update({ where: { id: memoryId }, data: { appId: app.id, class: 'app', visibility: null } });
-    const key = { db, appId: app.id, appKeyId: generateId(), roles: [] } as Context; // no platform role: canReadApp alone would refuse
+    const key = { workerCredential: null, db, appId: app.id, appKeyId: generateId(), roles: [] } as Context; // no platform role: canReadApp alone would refuse
     const all = ids(await Q.questions(null, { logRef: logId }, key));
     expect(all).toContain(byApp);
     expect(ids(await Q.questions(null, { logRef: logId, askedByAppRef: app.id }, key))).toEqual([byApp]);

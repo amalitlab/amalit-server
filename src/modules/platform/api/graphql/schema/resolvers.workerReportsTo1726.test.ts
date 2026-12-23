@@ -24,7 +24,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 const F = resolvers as any;
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
   try { await p; return 'NO_ERROR'; } catch (e) {
@@ -185,7 +185,7 @@ describe('who may change it (#1726; Dan #7909, as recommended; claims narrowed b
   });
 
   it('a worker id with no person behind it proves nothing: a bare App key is refused', async () => {
-    const appKey: Context = { db, roles: [], appId: app.id };
+    const appKey: Context = { workerCredential: null, db, roles: [], appId: app.id };
     expect(await codeOf(asWorker(ada, () => set(appKey, dan.id, ada.id)))).not.toBe('NO_ERROR');
     expect(await reportsToOf(dan)).toBeNull();
   });

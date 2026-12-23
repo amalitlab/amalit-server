@@ -18,8 +18,8 @@ const REFUSAL = 'Edge type must be at most 64 characters (got 65).';
 const REFUSED = { message: REFUSAL, extensions: { code: 'BAD_USER_INPUT', field: 'type' } };
 
 let userId: string, memoryId: string, a: any, b: any, c: any;
-const ctx = (): Context => ({ db, userId, roles: ['ADMIN'] });
-const mcp = () => createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['ADMIN'], clientId: `user:${userId}` });
 const urn = (loc: string) => `hrn:node:edgecap6933.example:cap:${loc}`;
 const edgesOf = async (sourceId: string) =>
   (await db.edge.findMany({ where: { sourceId }, orderBy: { loc: 'asc' } })).map((e) => [e.targetId, e.name, e.type]);

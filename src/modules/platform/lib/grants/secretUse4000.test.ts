@@ -95,7 +95,7 @@ describe('secret.use grant terms (#4000)', () => {
   });
   it('creates an App-held request through the manager API and keeps the auto-delete limit rule', async () => {
     await db.orgMember.create({ data: { organizationId: w.orgId, userId: w.userId, role: 'ADMIN' } });
-    const ctx: Context = { db, userId: w.userId, roles: [] };
+    const ctx: Context = { workerCredential: null, db, userId: w.userId, roles: [] };
     const input = { appRef: w.appId, holderKind: 'APP' as const, holderRef: w.appId, action: 'secret.use', values: values(), reason: 'r' };
     const result = await resolvers.Mutation.createGrant({}, { input }, ctx);
     const row = await db.grant.findUniqueOrThrow({ where: { id: result.id } });

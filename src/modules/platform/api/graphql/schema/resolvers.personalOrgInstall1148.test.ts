@@ -17,7 +17,7 @@ const mutation=resolvers.Mutation as any;
 /** An explicit guard in place of a `!`: a null makes the test fail with a named reason instead of a later opaque error. */
 function present<T>(value:T|null|undefined,what:string):T{ if(value===null||value===undefined) throw new Error(`expected ${what} to exist`); return value; }
 let ownerId:string, outsiderId:string, orgId:string, agentId:string, appId:string, installMemoryId:string;
-const context=(userId=ownerId):Context=>({db,userId,roles:['READER']});
+const context=(userId=ownerId):Context=>({ workerCredential: null, db,userId,roles:['READER']});
 beforeEach(async()=>{
  await cleanDb(db);
  ownerId=(await db.user.create({data:{id:generateId(),handle:'personal-owner',roles:['READER']}})).id;

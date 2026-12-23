@@ -46,7 +46,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 import { getAccessibleMemoryIds, canReadMemoryRecord } from './resolvers.helpers.js';
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, ...overrides };
+  return { db, ...overrides, workerCredential: null };
 }
 
 type Fixture = {

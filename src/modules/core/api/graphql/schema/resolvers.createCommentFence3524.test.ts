@@ -23,7 +23,7 @@ let orgId: string;
 const dataKey = parseDataKey(Buffer.alloc(32, 7).toString('base64'));
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const ctxOf = (userId: string, wrapped: Context['db'] = db): Context => ({ db: wrapped, userId, roles: [] });
+const ctxOf = (userId: string, wrapped: Context['db'] = db): Context => ({ workerCredential: null, db: wrapped, userId, roles: [] });
 
 /** A db whose comment-creating transaction is observed: `before` runs before it opens, `after` once it has committed. */
 function seamDb(hooks: { before?: () => Promise<void>; after?: () => Promise<void>; wrapTx?: (tx: any) => any }): Context['db'] {

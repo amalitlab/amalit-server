@@ -14,7 +14,7 @@ import { readAgentRevisionList } from '../../../lib/agentRevisionSnapshot.js';
 
 let manager: { id: string };
 let agent: { id: string; urn: string; systemMemoryId: string | null };
-const ctx = (over?: Partial<Context>): Context => ({ db, roles: ['READER'], userId: manager.id, ...over });
+const ctx = (over?: Partial<Context>): Context => ({ db, roles: ['READER'], userId: manager.id, ...over, workerCredential: null });
 const save = () => resolvers.Mutation.createRevision({}, { agentRef: agent.id }, ctx());
 const softDelete = () => db.agent.update({ where: { id: agent.id }, data: { deletedAt: new Date() } });
 

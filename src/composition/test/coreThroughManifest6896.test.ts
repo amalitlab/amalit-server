@@ -96,10 +96,10 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
     const TOOLS = ['amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request'];
     try {
       vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
-      const on = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
+      const on = createTestableMcpServer({ workerCredential: null, userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
       for (const name of TOOLS) expect(on, name).toContain(name);
       vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
-      const off = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
+      const off = createTestableMcpServer({ workerCredential: null, userId: 'u', roles: [], clientId: 'user:u' }).toolNames();
       for (const name of TOOLS) expect(off, name).not.toContain(name);
     } finally {
       vi.unstubAllEnvs();

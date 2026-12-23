@@ -27,7 +27,7 @@ const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3347' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 /** What a door answered: `RESOLVED` with its value (typed `unknown`; the use narrows by asserting its shape), or the refusal's code and text. */
 type Answer = { code: string | undefined; message?: string; value?: unknown };

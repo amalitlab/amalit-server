@@ -192,7 +192,7 @@ async function oldManagerGrade(userId: string, memoryId: string): Promise<{ owne
     const owner = await bootPromptOwnerOfMemory(tx, memoryId);
     if (!owner) return { owner: null, manager: false };
     const [u] = await tx.$queryRaw<Array<{ roles: Role[] }>>`SELECT roles FROM users WHERE id = ${userId}`;
-    const ctx = { db: tx, userId, roles: u?.roles ?? [] };
+    const ctx = { workerCredential: null, db: tx, userId, roles: u?.roles ?? [] };
     const manager = owner.kind === 'APP' ? await managesApp(ctx, owner) : await managesAgent(ctx, owner);
     return { owner: { kind: owner.kind, id: owner.id }, manager };
   });

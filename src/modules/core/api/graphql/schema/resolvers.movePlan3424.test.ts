@@ -12,7 +12,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let memory: { id: string; urn: string };
 let userId: string;
-const context = (): Context => ({ db, userId, roles: ['ADMIN'] });
+const context = (): Context => ({ workerCredential: null, db, userId, roles: ['ADMIN'] });
 beforeEach(async () => {
   await cleanDb(db);
   userId = (await db.user.create({ data: { githubId: 3424, githubUsername: 'plan3424', roles: ['ADMIN'] } })).id;
@@ -130,7 +130,7 @@ describe('planNodeMove #3424', () => {
     const root = await createDbNode(db, { memoryId: memory.id, loc: 'a' });
     await db.memory.update({ where: { id: memory.id }, data: { visibility: 'ORGANIZATION' } });
     const outsider = await db.user.create({ data: { githubId: 3426, githubUsername: 'outsider3424' } });
-    const ctx: Context = { db, userId: outsider.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: outsider.id, roles: ['READER'] };
     const args = { sourceRef: root.id, targetUrn: targetUrn('z') };
     const real = await M.moveNode(null, args, ctx).catch((e: unknown) => e);
     expect(real.extensions.code).toBe('NODE_NOT_FOUND');
@@ -228,7 +228,7 @@ describe('planNodeMove #3424', () => {
     vi.restoreAllMocks();
     const participant = await db.user.create({ data: { name: 'Participant' } });
     await createDbAppMember(db, app.id, participant.id, 'member');
-    const ctx: Context = { db, userId: participant.id, roles: [] };
+    const ctx: Context = { workerCredential: null, db, userId: participant.id, roles: [] };
     const real = await M.moveNode(null, args, ctx).catch((e: unknown) => e);
     expect(real.extensions.code).toBe('FORBIDDEN');
     await expect(M.planNodeMove(null, args, ctx)).rejects.toMatchObject({ message: real.message, extensions: real.extensions });

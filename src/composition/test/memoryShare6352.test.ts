@@ -35,9 +35,9 @@ let appA: string, appB: string;
 let freeW: Mem, freeR: Mem, inA: Mem, inB: Mem, privateShared: Mem, departedShare: Mem;
 
 const signIn = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [], ...extra });
+  ({ userId, clientId: `email:${userId}@example.test`, signInCredential: true, roles: [], ...extra, workerCredential: null });
 const userKey = (userId: string, extra: Partial<AuthContext> = {}): AuthContext =>
-  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra });
+  ({ userId, clientId: `email:${userId}@example.test`, apiKeyId: generateId(), roles: [], ...extra, workerCredential: null });
 
 async function personal(name: string, userId: string, extra: Record<string, unknown> = {}): Promise<Mem> {
   return db.memory.create({
@@ -241,13 +241,13 @@ describe('#6352 negatives: what never takes the share arm', { timeout: CASE_TIME
   });
 
   it('a caller with the grantee\'s id but no recognized credential (no sign-in, user key or portal marker) fails closed', async () => {
-    await refusedEverywhere({ userId: grantee, roles: [] });
-    await refusedEverywhere({ userId: grantee, clientId: 'internal', roles: [] });
+    await refusedEverywhere({ workerCredential: null, userId: grantee, roles: [] });
+    await refusedEverywhere({ workerCredential: null, userId: grantee, clientId: 'internal', roles: [] });
   });
 
   it('an organization App\'s key gets no share arm, bound to a session or not, even carrying the grantee', async () => {
-    await refusedEverywhere({ appId: appA, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
-    await refusedEverywhere({ appId: appA, appKeyId: generateId(), sessionId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
+    await refusedEverywhere({ workerCredential: null, appId: appA, appKeyId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
+    await refusedEverywhere({ workerCredential: null, appId: appA, appKeyId: generateId(), sessionId: generateId(), roles: ['READER'], clientId: `app:${appA}` });
     await refusedEverywhere(userKey(grantee, { appId: appA, appKeyId: generateId() }));
   });
 });

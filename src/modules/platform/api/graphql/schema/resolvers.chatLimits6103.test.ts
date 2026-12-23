@@ -105,7 +105,7 @@ let agent: { id: string; systemMemoryId: string };
 let app: { id: string };
 let config: { id: string };
 
-const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ db, roles: roles as never, userId });
+const ctxFor = (userId: string, roles: string[] = ['READER']): Context => ({ workerCredential: null, db, roles: roles as never, userId });
 
 async function seedScript(systemMemoryId: string) {
   const nodes: Array<{ loc: string; data?: unknown; content?: string }> = [

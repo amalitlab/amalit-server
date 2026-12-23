@@ -21,7 +21,7 @@ let source: { id: string };
 let target: { id: string };
 
 function adminCtx(): Context {
-  return { db, userId: admin.id, roles: ['ADMIN'] };
+  return { workerCredential: null, db, userId: admin.id, roles: ['ADMIN'] };
 }
 
 async function merge(sourceRef: string, targetRef: string, ctx = adminCtx()) {
@@ -113,7 +113,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
 
   it('rejects a caller without platform admin authority and a same-user merge', async () => {
     await expect(
-      merge(source.id, target.id, { db, userId: target.id, roles: ['READER'] }),
+      merge(source.id, target.id, { workerCredential: null, db, userId: target.id, roles: ['READER'] }),
     ).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
 
     await expect(merge(target.id, 'hrn:user:merge-target')).rejects.toMatchObject({
@@ -143,6 +143,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       });
 
       await expect(merge(source.id, target.id, {
+        workerCredential: null,
         db,
         userId: orgAdmin.id,
         roles: ['READER'],
@@ -172,7 +173,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
       ],
     });
 
-    await expect(merge(source.id, target.id, { db, userId: orgAdmin.id, roles: ['READER'] }))
+    await expect(merge(source.id, target.id, { workerCredential: null, db, userId: orgAdmin.id, roles: ['READER'] }))
       .rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
     expect(await db.user.findUniqueOrThrow({ where: { id: target.id } })).toMatchObject({ roles: ['READER'] });
     expect(await db.user.findUniqueOrThrow({ where: { id: source.id } })).toMatchObject({ deletedAt: null, roles: ['ADMIN'] });
@@ -209,7 +210,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
         { organizationId: sharedOrg.id, userId: target.id, role: 'READER' },
       ],
     });
-    const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: caller.id, roles: ['READER'] };
 
     await expect(merge(source.id, target.id, ctx)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
 
@@ -249,7 +250,7 @@ describe('Mutation.mergeUsers — identity and guards', () => {
         { organizationId: org.id, userId: target.id, role: 'READER' },
       ],
     });
-    const ctx: Context = { db, userId: caller.id, roles: ['READER'] };
+    const ctx: Context = { workerCredential: null, db, userId: caller.id, roles: ['READER'] };
 
     await expect(merge(source.id, target.id, ctx)).rejects.toThrow('Forbidden');
 

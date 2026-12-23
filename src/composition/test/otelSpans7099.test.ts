@@ -386,7 +386,7 @@ async function secretUse() {
   const app = await db.app.create({ data: { name: 'ot-use', urn: `ot-use-${generateId().toLowerCase()}.test:app`, organizationId: org.id } });
   const agent = await db.agent.create({ data: { name: 'ot-use', urn: `ot-use-${generateId().toLowerCase()}.test:agent`, organizationId: org.id } });
   const secret = await resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: app.id, name: 'token', kind: 'webfetch-auth',
-    metadata: { type: 'bearer', urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: MARK.credential } }, { db, userId, roles: [] } as Context) as { id: string };
+    metadata: { type: 'bearer', urlPrefix: 'https://api.example.test/v1' }, value: { type: 'bearer', token: MARK.credential } }, { workerCredential: null, db, userId, roles: [] } as Context) as { id: string };
   const grantId = generateId();
   const clientId = generateId();
   await db.$executeRaw`INSERT INTO grants (id, app_id, grantee_app_id, action, action_values, reason, max_uses, created_at, updated_at)

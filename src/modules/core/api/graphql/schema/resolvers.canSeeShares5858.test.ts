@@ -16,7 +16,7 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const M = resolvers.Memory as any;
-const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], ...over });
+const ctx = (over: Partial<Context> = {}): Context => ({ db, roles: ['READER'], ...over, workerCredential: null });
 
 let owner: { id: string };
 let grantee: { id: string };

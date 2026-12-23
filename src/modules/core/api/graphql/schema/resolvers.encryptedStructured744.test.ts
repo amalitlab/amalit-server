@@ -40,7 +40,7 @@ let memoryId: string;
 let userId: string;
 
 function appCtx(overrides: Partial<Context> = {}): Context {
-  return { db, appId: app.id, roles: [], organizationId: org.id, ...overrides };
+  return { db, appId: app.id, roles: [], organizationId: org.id, ...overrides, workerCredential: null };
 }
 /** The session owner holding the cached key. */
 const keyed = (): Context => appCtx({ userId, sessionId });
@@ -64,7 +64,7 @@ const updateNodeProperties = (c: Context, nodeRef: string, properties: unknown) 
 const findNodes = (c: Context, args: Record<string, unknown>) =>
   (resolvers.Query as any).findNodes(null, { filter: { memoryRefs: [memoryId] }, ...args }, c);
 const locsOf = (res: any): string[] => res.hits.map((h: any) => h.node.loc);
-const auth = (): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
+const auth = (): AuthContext => ({ workerCredential: null, userId, roles: [], clientId: `user:${userId}` });
 
 /** End the session: the key is evicted, and `keyless()` is what is left. */
 async function evictKey(): Promise<void> {
@@ -291,7 +291,7 @@ describe('#744 items 5 and 7 — findNodes where/sortProperty without a key', ()
         data: { id: generateId(), memoryId: plainId, loc: 'p.a', name: 'PA', data: { tools: ['web_search'], rank: 1 } } as never,
       });
       await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'ADMIN' } });
-      ownerCtx = { db, roles: [], userId } as Context; // reads the plaintext org memory and its own encrypted one
+      ownerCtx = { workerCredential: null, db, roles: [], userId } as Context; // reads the plaintext org memory and its own encrypted one
       encUrn = (await db.memory.findUniqueOrThrow({ where: { id: memoryId } })).urn;
     });
     const codes = (r: any): string[] => (r.degraded ?? '').split(',').filter(Boolean);

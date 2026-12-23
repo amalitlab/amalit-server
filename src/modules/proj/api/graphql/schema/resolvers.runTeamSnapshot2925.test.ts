@@ -26,7 +26,7 @@ beforeAll(() => server.start());
 afterAll(() => server.stop());
 let orgId: string, appId: string, otherAppId: string, personalAppId: string, workerId: string, agentId: string, taskId: string;
 let manager: string, owner: string, member: string, outsider: string, personalOwner: string, keyId: string;
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 async function wire(query: string, variables: Record<string, unknown>, c: Context) {
   const answer = await server.executeOperation({ query, variables }, { contextValue: c });
   if (answer.body.kind !== 'single') throw new Error('unexpected incremental response');

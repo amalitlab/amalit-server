@@ -25,7 +25,7 @@ useTeamEventHorizonTimeout(); // this file's two-connection pins wait on the hor
 
 const T = Date.UTC(2026, 10, 1);
 let appId: string, userId: string;
-const context = (over: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...over });
+const context = (over: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...over, workerCredential: null });
 const event = (at: number, app = appId) => db.agentTeamEvent.create({ data: { appId: app, type: 'task.created', createdAt: new Date(at) } });
 const settle = () => settleTeamEventHorizon(db);
 

@@ -138,7 +138,7 @@ describe('#5647 GraphQL updateNode: a later write keeps it system', () => {
 
 describe('#5647 MCP amalit_create_node: a source or rule is created as system', () => {
   it('another type becomes system; an ordinary node keeps its type', async () => {
-    const srv = createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+    const srv = createTestableMcpServer({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
     await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:rule`, name: 'R', content: 'x', nodeType: 'info', role: 'prompt.boot.rule' });
     await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:src`, name: 'S', content: 'x', role: 'prompt.boot.source' });
     await srv.callToolText('amalit_create_node', { urn: `hrn:node:${memoryUrn}:m:plain`, name: 'P', content: 'x', nodeType: 'reference', role: 'guide' });

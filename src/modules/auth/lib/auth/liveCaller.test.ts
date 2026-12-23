@@ -28,31 +28,31 @@ beforeEach(async () => {
 describe('liveCaller', () => {
   it('reads the roles from the user row, whatever the credential said', async () => {
     // The credential is older than a demotion: it still says ADMIN.
-    const stale = await liveCaller<Larger>({ db, userId: user.id, roles: ['ADMIN'] });
+    const stale = await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] });
     expect(stale?.roles).toEqual(['READER']);
     // And older than a promotion.
     await db.user.update({ where: { id: user.id }, data: { roles: ['READER', 'ADMIN'] } });
-    const promoted = await liveCaller<Larger>({ db, userId: user.id, roles: ['READER'] });
+    const promoted = await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['READER'] });
     expect(promoted?.roles).toEqual(['READER', 'ADMIN']);
   });
 
   it('gives an impersonated caller no platform roles, even when the row has them', async () => {
     await db.user.update({ where: { id: user.id }, data: { roles: ['ADMIN'] } });
-    const live = await liveCaller<Larger>({ db, userId: user.id, roles: ['ADMIN'], impersonation: IMPERSONATION });
+    const live = await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'], impersonation: IMPERSONATION });
     expect(live?.roles).toEqual([]);
     expect(live?.impersonation).toBe(IMPERSONATION);
   });
 
   it('answers null for a deleted user and for a user with no row', async () => {
     await db.user.update({ where: { id: user.id }, data: { deletedAt: new Date() } });
-    expect(await liveCaller<Larger>({ db, userId: user.id, roles: ['ADMIN'] })).toBeNull();
-    expect(await liveCaller<Larger>({ db, userId: generateId(), roles: ['ADMIN'] })).toBeNull();
+    expect(await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['ADMIN'] })).toBeNull();
+    expect(await liveCaller<Larger>({ workerCredential: null, db, userId: generateId(), roles: ['ADMIN'] })).toBeNull();
   });
 
   it('drops every request memo and keeps the other fields of the context it was given', async () => {
-    const ctx: Larger = { db, userId: user.id, roles: ['ADMIN'], transport: 'mcp', memoryReadCache: new Map([['m', true]]) };
+    const ctx: Larger = { workerCredential: null, db, userId: user.id, roles: ['ADMIN'], transport: 'mcp', memoryReadCache: new Map([['m', true]]) };
     const live = await liveCaller(ctx);
-    expect(Object.keys(live!).sort()).toEqual(['db', 'roles', 'transport', 'userId']);
+    expect(Object.keys(live!).sort()).toEqual(['db', 'roles', 'transport', 'userId', 'workerCredential']);
     expect(live).not.toBe(ctx);
     // The request's own context is untouched.
     expect(ctx.roles).toEqual(['ADMIN']);
@@ -65,8 +65,8 @@ describe('liveCaller', () => {
   it('a caller with no user (an App key) comes back without memos and with its roles as given, and no user is read', async () => {
     const reads: unknown[] = [];
     const counting = { user: { findUnique: async (args: unknown) => { reads.push(args); return null; } } } as unknown as AuthRequest['db'];
-    const live = await liveCaller<Larger>({ db: counting, appId: 'app-1', memoryReadCache: new Map() });
-    expect(live).toEqual({ db: counting, appId: 'app-1' });
+    const live = await liveCaller<Larger>({ workerCredential: null, db: counting, appId: 'app-1', memoryReadCache: new Map() });
+    expect(live).toEqual({ workerCredential: null, db: counting, appId: 'app-1' });
     expect(reads).toEqual([]);
   });
 
@@ -74,10 +74,10 @@ describe('liveCaller', () => {
     await db.$transaction(async (tx) => {
       // Visible only inside this transaction: a read on the pooled client would still see USER.
       await tx.user.update({ where: { id: user.id }, data: { roles: ['ADMIN'] } });
-      const live = await liveCaller<Larger>({ db, userId: user.id, roles: ['READER'] }, tx);
+      const live = await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['READER'] }, tx);
       expect(live?.roles).toEqual(['ADMIN']);
       expect(live?.db).toBe(tx);
-      expect((await liveCaller<Larger>({ db, userId: user.id, roles: ['READER'] }))?.roles).toEqual(['READER']);
+      expect((await liveCaller<Larger>({ workerCredential: null, db, userId: user.id, roles: ['READER'] }))?.roles).toEqual(['READER']);
     });
   });
 });

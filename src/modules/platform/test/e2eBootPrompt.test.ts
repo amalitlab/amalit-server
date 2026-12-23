@@ -21,7 +21,7 @@ import { E2E_BOOT_PROMPT, E2E_CONVERSATION, E2E_STOCK_ROLES, e2eRegisterGaps, se
 const M = resolvers.Mutation as any;
 const code = async (p: Promise<unknown>) => { try { await p; return 'RESOLVED'; } catch (e: any) { return e?.extensions?.code ?? e?.message; } };
 let admin: any, app: any, orgUrn: string, organizationId: string, systemMemoryId: string, appMemoryId: string;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra, workerCredential: null });
 const bind = (w: { id: string }) => M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: w.id, force: true, llmModel: 'm-1' } }, ctx());
 // The seed's deterministic id scheme, salted per test run.
 const salt = generateId();

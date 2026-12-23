@@ -47,7 +47,7 @@ beforeEach(async () => {
   const org = await db.organization.create({ data: { id: generateId(), name: 'Implicit Org', urn: `implicit-${s}.example` } });
   const user = await db.user.create({ data: { handle: `implicit-${s}`, roles: ['READER'] } });
   await db.orgMember.create({ data: { organizationId: org.id, userId: user.id, role: 'ADMIN' } });
-  const ctx: Context = { db, userId: user.id, roles: ['READER'] };
+  const ctx: Context = { workerCredential: null, db, userId: user.id, roles: ['READER'] };
   const app = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Team', urn: `${org.urn}:team` } });
 
   // Coder extends Engineer; the task lives in the BASE's memory, so serving it marks it inherited and the

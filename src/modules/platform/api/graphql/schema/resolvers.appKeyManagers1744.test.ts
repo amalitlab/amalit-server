@@ -18,7 +18,7 @@ let orgId: string;
 let appId: string;
 let personalAppId: string;
 let users: Record<string, string>;
-const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra });
+const ctx = (name: string, extra: Partial<Context> = {}): Context => ({ db, userId: users[name], roles: ['READER'], ...extra, workerCredential: null });
 const snapshot = () => db.appKey.findMany({ where: { appId: { in: [appId, personalAppId] } }, orderBy: { id: 'asc' } });
 async function seedKey(target = appId) {
   return db.appKey.create({ data: { appId: target, keyHash: generateId(), keyPreview: 'test' } });
@@ -93,7 +93,7 @@ describe('#1744 mint/revoke/rotate audience', () => {
     for (const session of [undefined, generateId()]) {
       it(`${op}: own App key ${session ? 'with' : 'without'} session is not a manager`, async () => {
         const before = await snapshot();
-        await forbidden(write(op, { db, appId, roles: [], ...(session ? { sessionId: session } : {}) } as Context));
+        await forbidden(write(op, { db, appId, roles: [], ...(session ? { sessionId: session } : {}), workerCredential: null } as Context));
         expect(await snapshot()).toEqual(before);
       });
     }

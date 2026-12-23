@@ -19,7 +19,7 @@ let app: { id: string; urn: string; organizationId: string | null; ownerUserId: 
 let agent: { id: string }, worker: { id: string; name: string }, registration: { id: string };
 let channel: Ch, caller: Context;
 const person = async (n: number) => db.user.create({ data: { id: generateId(), githubId: 99600 + n, githubUsername: `loader-${n}-${generateId()}`, roles: ['READER'] }, select: { id: true } });
-const userCtx = (id: string): Context => ({ db, userId: id, roles: ['READER'] });
+const userCtx = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
 const register = (hostId: string) => db.hostRegistration.create({ data: { id: generateId(), appId: app.id, hostId, label: hostId, pollIntervalSeconds: 60, refreshedAt: ready } });
 const watch = (w: string, ch: Ch, role: 'BOTH' | 'POST' = 'BOTH') => db.registerEntry.create({ data: { id: generateId(), appId: app.id, channelId: ch.id, attendeeWorkerId: w, role } });
 const newChannel = async (memoryId: string, loc: string): Promise<Ch> => {
@@ -54,7 +54,7 @@ beforeEach(async () => {
   await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
   await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'member' } });
   const key = await db.appKey.create({ data: { id: generateId(), appId: app.id, keyHash: `loader-${generateId()}`, keyPreview: 'test' } });
-  caller = { db, appId: app.id, appKeyId: key.id, roles: [] };
+  caller = { workerCredential: null, db, appId: app.id, appKeyId: key.id, roles: [] };
   const memory = await db.memory.create({ data: { id: generateId(), organizationId: org.id, name: 'Shared', urn: `${org.urn}:shared`, class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id } });
   channel = await newChannel(memory.id, 'chats:team');
   registration = await register('host-a');

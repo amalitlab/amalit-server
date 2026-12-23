@@ -163,8 +163,8 @@ describe('#7243 the read-grant arms refuse a soft-deleted memory the grant still
       user_id: null, grantee_app_id: app.id, issuer_user_id: orgAdminId, action: 'memory.read', action_values: { memory: doomedOrgMemoryId },
       activated_at: raw(DB_NOW), verification_kind: 'PASSKEY', verified_by: orgAdminId,
     } as never);
-    keyAuth = { appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext;
-    runAuth = { appId: app.id, roles: [], clientId: 'run:r7243' } as AuthContext;
+    keyAuth = { workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext;
+    runAuth = { workerCredential: null, appId: app.id, roles: [], clientId: 'run:r7243' } as AuthContext;
   });
 
   for (const [who, caller] of [['a pure App key', () => keyAuth], ['a userless run', () => runAuth]] as const) {

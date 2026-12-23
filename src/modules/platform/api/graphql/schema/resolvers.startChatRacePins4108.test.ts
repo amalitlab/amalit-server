@@ -26,7 +26,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 let userId: string, appId: string, agentId: string, systemId: string, agentOrgId: string;
-const ctx = (): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 /** The unspied transaction, for the test's own external writers. */
 const realTransaction = db.$transaction.bind(db) as (...args: any[]) => Promise<any>;
 

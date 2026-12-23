@@ -196,7 +196,7 @@ describe('#5393 pin 3: class filter (no system, no app — R3)', () => {
 
 describe('#5393 pin 4: refusals mirror attachMemoryToApp', () => {
   it('no user is UNAUTHENTICATED', async () => {
-    expect(await refusal({ db, roles: [] } as Context, { appRef: orgApp.id })).toMatchObject({ code: 'UNAUTHENTICATED' });
+    expect(await refusal({ workerCredential: null, db, roles: [] } as Context, { appRef: orgApp.id })).toMatchObject({ code: 'UNAUTHENTICATED' });
   });
 
   it('an App key, a worker session, a refused binding, an impersonation and a run are one FORBIDDEN', async () => {

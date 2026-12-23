@@ -23,7 +23,7 @@ vi.mock('../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(asyn
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any;
 let org: any, app: any, agentA: any, agentB: any, admin: any, worker: any, memory: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: admin.id, roles: ['READER'], ...extra, workerCredential: null });
 const bind = () => M.startSession({}, { input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: worker.id, force: true } }, ctx());
 const change = () => M.changeWorkerAgent({}, { workerRef: worker.id, agentRef: agentB.id }, ctx());
 const channelsOf = async (sessionId?: string) =>

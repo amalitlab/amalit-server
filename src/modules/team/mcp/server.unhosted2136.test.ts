@@ -30,7 +30,7 @@ async function key(label: string) {
   const row = await db.appKey.create({ data: { appId, label, keyHash: hashAppKey(raw), keyPreview: raw.slice(-4) } });
   return { id: row.id, raw };
 }
-const ctx = (keyId: string): Context => ({ db, appId, appKeyId: keyId, organizationId: orgId, roles: [] });
+const ctx = (keyId: string): Context => ({ workerCredential: null, db, appId, appKeyId: keyId, organizationId: orgId, roles: [] });
 async function hostWorker(workerId: string) {
   await resolvers.Mutation.registerHost({}, { input: { appRef: appId, label: 'Synthetic host', pollIntervalSeconds: 60,
     workers: [{ worker: workerId, family: 'codex', worktrees: [] }] } }, ctx(hostKeyId));

@@ -22,7 +22,7 @@ const ORG = 'org-5390';
 let orgId: string;
 let userId: string;
 const ctx = (): Context => ({ db, userId, roles: ['READER'] } as Context);
-const mcp = () => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcp = () => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 
 const liveLocs = async (memoryId: string) =>
   (await db.node.findMany({ where: { memoryId, deletedAt: null }, select: { loc: true } })).map((n) => n.loc).sort();

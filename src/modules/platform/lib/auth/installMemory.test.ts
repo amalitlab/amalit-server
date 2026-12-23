@@ -116,7 +116,7 @@ describe('#2044 install memory — read / write / delete audience (live App)', (
 
   it('an App key, a bound session, an impersonation and an AppRun principal never reach it', async () => {
     const f = await fixture();
-    const appKey = { appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
+    const appKey = { workerCredential: null, appId: f.app.id, organizationId: orgId, roles: [], clientId: `app:${f.app.id}` } as AuthContext;
     expect(await canReadMemory(db, appKey, f.install.id)).toBe(false);
     expect(await canWriteToMemory(db, appKey, f.install.id)).toBe(false);
     const run = auth(f.admin.id, { appId: f.app.id, clientId: 'run:abc' });

@@ -112,6 +112,7 @@ function ctx(over: Partial<Context> = {}): Context {
     // read cache the check consults rather than mock the whole read-set query.
     memoryReadCache: new Map([['mem-1', Promise.resolve(true)]]),
     ...over,
+    workerCredential: null,
   };
 }
 

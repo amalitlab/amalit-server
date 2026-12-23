@@ -34,7 +34,7 @@ const user: Record<string, string> = {};
 const mem: Record<string, string> = {};
 const node: Record<string, string> = {};
 
-const ctx = (who: string, extra: Partial<Context> = {}): Context => ({ db, userId: user[who], roles: ['READER'], ...extra });
+const ctx = (who: string, extra: Partial<Context> = {}): Context => ({ db, userId: user[who], roles: ['READER'], ...extra, workerCredential: null });
 
 let server: Server;
 let baseUrl: string;

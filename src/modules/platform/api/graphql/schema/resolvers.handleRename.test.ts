@@ -15,7 +15,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 function ctx(over: Partial<Context> = {}): Context {
-  return { db, ...over };
+  return { db, ...over, workerCredential: null };
 }
 
 let userId: string;

@@ -437,7 +437,7 @@ export async function usageEventCountsAsActivity(
   db: {
     session: { findUnique: (args: { where: { id: string }; select: Record<string, true> }) => Promise<unknown> };
   } & LastEventDb,
-  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } },
+  principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } | null },
   sessionId: string | null | undefined,
   now: Date = new Date(),
 ): Promise<boolean> {

@@ -93,7 +93,7 @@ async function revisionState() {
   };
 }
 async function gql<T = unknown>(query: string, variables: Record<string, unknown>, userId = owner): Promise<T> {
-  const out = await server.executeOperation({ query, variables }, { contextValue: { db, userId, roles: ['READER'] } });
+  const out = await server.executeOperation({ query, variables }, { contextValue: { workerCredential: null, db, userId, roles: ['READER'] } });
   if (out.body.kind !== 'single') throw new Error('unexpected incremental response');
   if (out.body.singleResult.errors?.length) throw out.body.singleResult.errors[0]!;
   return out.body.singleResult.data as T;
@@ -108,7 +108,7 @@ async function update(patch: Record<string, unknown>, userId = owner) {
 async function updateExpectingCode(patch: Record<string, unknown>, userId = owner): Promise<string> {
   const out = await server.executeOperation(
     { query: 'mutation($input:UpdateNodeInput!){updateNode(input:$input){id}}', variables: { input: { ref: node.id, ...patch } } },
-    { contextValue: { db, userId, roles: ['READER'] } },
+    { contextValue: { workerCredential: null, db, userId, roles: ['READER'] } },
   );
   if (out.body.kind !== 'single') throw new Error('unexpected incremental response');
   const code = out.body.singleResult.errors?.[0]?.extensions?.code;

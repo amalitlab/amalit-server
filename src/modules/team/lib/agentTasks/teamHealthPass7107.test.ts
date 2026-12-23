@@ -33,7 +33,7 @@ let outsider: { id: string };
 let agent: { id: string };
 let channel: { id: string; memoryId: string; loc: string; chatRootNodeId: string };
 const w: Record<string, { id: string }> = {};
-const ctx = (userId = user.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = user.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const darkEvents = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'team.dark' }, orderBy: { createdAt: 'asc' } });
 const recoveredEvents = () => db.agentTeamEvent.findMany({ where: { appId: app.id, type: 'team.recovered' }, orderBy: { createdAt: 'asc' } });

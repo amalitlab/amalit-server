@@ -26,15 +26,17 @@ let keyX: { id: string };
 let keyY: { id: string };
 let revokedKey: { id: string };
 
-const userCtx = (): Context => ({ db, userId: member.id, roles: ["READER"] });
+const userCtx = (): Context => ({ workerCredential: null, db, userId: member.id, roles: ["READER"] });
 const keyXCtx = (extra: Partial<Context> = {}): Context => ({
   db,
   appId: appX.id,
   appKeyId: keyX.id,
   roles: [],
   ...extra,
+  workerCredential: null,
 });
 const keyYCtx = (): Context => ({
+  workerCredential: null,
   db,
   appId: appY.id,
   appKeyId: keyY.id,
@@ -370,7 +372,7 @@ describe("#3506 no findings through the lazy path for a caller the direct read r
       },
       select: { id: true },
     });
-    const ctx: Context = { db, userId: outsider.id, roles: ["READER"] };
+    const ctx: Context = { workerCredential: null, db, userId: outsider.id, roles: ["READER"] };
     const row = await listRow(t.id);
     expect(
       await agentTaskFields.result(row, {}, ctx),

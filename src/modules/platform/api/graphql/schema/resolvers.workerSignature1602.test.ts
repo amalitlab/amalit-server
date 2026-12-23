@@ -15,7 +15,7 @@ const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.W
 const SIG = '— [{{worker.name}}, {{worker.role}}]({{worker.url}}) · {{session.llmModel}}';
 const TRL = 'Worker: {{worker.name}} ({{worker.role}}) <{{worker.url}}>';
 let org: any, app: any, agent: any, admin: any, staff: any, member: any, outsider: any, worker: any;
-const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra });
+const ctx = (u = admin, extra: Partial<Context> = {}): Context => ({ db, userId: u.id, roles: ['READER'], ...extra, workerCredential: null });
 const update = (args: object, c = ctx()) => M.updateWorker({}, { workerRef: worker.id, ...args }, c);
 const row = () => db.worker.findUniqueOrThrow({ where: { id: worker.id } }) as Promise<any>;
 beforeEach(async () => {
@@ -73,7 +73,7 @@ describe('#1602 signature/trailer', () => {
   it.each(['staff', 'member', 'outsider', 'key', 'impersonation', 'run', 'session'])('refuses %s with no mixed-field writes', async kind => {
     const before = await row();
     const c = kind === 'staff' ? ctx(staff) : kind === 'member' ? ctx(member) : kind === 'outsider' ? ctx(outsider)
-      : kind === 'key' ? { db, appId: app.id, roles: [] } as Context
+      : kind === 'key' ? { workerCredential: null, db, appId: app.id, roles: [] } as Context
       : kind === 'impersonation' ? ctx(admin, { roles: [], impersonation: { sessionId: generateId(), actorUserId: outsider.id, orgId: org.id, expiresAt: new Date(Date.now() + 60000) } })
       : ctx();
     const call = () => update({ signature: 'denied', trailer: 'denied' }, c);

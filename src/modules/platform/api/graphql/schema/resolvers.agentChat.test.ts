@@ -18,10 +18,10 @@ let systemMemory: { id: string };
 let researchApp: { id: string };
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides, workerCredential: null };
 }
 function userCtx(userId: string, overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['READER'], userId, ...overrides };
+  return { db, roles: ['READER'], userId, ...overrides, workerCredential: null };
 }
 
 // Seed: org + user + agent with a non-setup conversation and a stage

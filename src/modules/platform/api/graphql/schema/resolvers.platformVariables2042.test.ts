@@ -14,7 +14,7 @@ import { agentPlatformValues } from '../../../lib/bootPrompt/variables.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 
 const M = resolvers.Mutation as any;
-const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
 const TEMPLATE =
   '{{worker.name}}|{{worker.role}}|{{agent.name}}|{{worker.reportsTo.name}}|[{{worker.signature}}]|[{{worker.trailer}}]|{{worker.url}}|{{session.llmModel}}';

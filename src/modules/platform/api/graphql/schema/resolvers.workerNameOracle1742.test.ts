@@ -27,7 +27,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
 type Envelope = { message: string; extensions: Record<string, unknown> } | 'NO_ERROR';
 
@@ -97,7 +97,7 @@ const SURFACES: Array<[string, (c: Context, ref: string) => Promise<unknown>]> =
 const OUTSIDERS: Array<[string, () => Context]> = [
   ['a signed-in user with no membership', () => ctx(outsider.id)],
   ["another org's CONTRIBUTOR", () => ctx(foreignContributor.id)],
-  ["another App's key", () => ({ db, roles: [], appId: foreignApp.id } as Context)],
+  ["another App's key", () => ({ workerCredential: null, db, roles: [], appId: foreignApp.id } as Context)],
 ];
 
 /**
@@ -106,7 +106,7 @@ const OUTSIDERS: Array<[string, () => Context]> = [
  * the worker is one the profile gate refuses: anonymous, or another App's key.
  * Every other surface keeps the participant gate and the signed-in outsider.
  */
-const anonymous = (): Context => ({ db, roles: [] } as Context);
+const anonymous = (): Context => ({ workerCredential: null, db, roles: [] } as Context);
 const outsiderFor = (surface: string): Context => (surface === 'Query.worker' ? anonymous() : ctx(outsider.id));
 const SIGNED_IN = new Set(['a signed-in user with no membership', "another org's CONTRIBUTOR"]);
 

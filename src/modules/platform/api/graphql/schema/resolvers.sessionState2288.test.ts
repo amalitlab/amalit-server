@@ -19,7 +19,7 @@ let outsider: { id: string };
 let app: { id: string };
 let viewerApp: { id: string };
 let worker: { id: string };
-const ctx = (userId = owner.id): Context => ({ db, userId, roles: ['READER'] });
+const ctx = (userId = owner.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const S = resolvers.Session as unknown as Record<string, (s: unknown, a: unknown, c: Context) => Promise<unknown>>;
 async function session(idle = 3600000, extra: Record<string, unknown> = {}) {
   const at = new Date(NOW.getTime() - idle);

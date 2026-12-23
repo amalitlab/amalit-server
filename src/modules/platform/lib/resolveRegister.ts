@@ -156,14 +156,15 @@ async function attendeeAccessActor(
   columns: NonNullable<Awaited<ReturnType<typeof attendeeColumns>>>,
   share?: RegisterPageShare,
 ): Promise<{ actor: ContextBase; unavailableReason: null } | { actor: null; unavailableReason: RegisterDisclosure }> {
-  if (!columns.workerId) return { actor: { db, appId: columns.appId }, unavailableReason: null };
+  if (!columns.workerId) return { actor: { workerCredential: null, db, appId: columns.appId }, unavailableReason: null };
   if (!columns.heldByUserId) return { actor: null, unavailableReason: 'UNKNOWN_ACTOR' };
   const holder = await db.user.findFirst({
     where: { id: columns.heldByUserId, deletedAt: null },
     select: { id: true, roles: true },
   });
   if (!holder) return { actor: null, unavailableReason: 'UNKNOWN_ACTOR' };
-  const actor: ContextBase = { db, userId: holder.id, roles: holder.roles };
+  // The worker's HOLDER is judged here, another person than the caller: no worker credential (#8140).
+  const actor: ContextBase = { workerCredential: null, db, userId: holder.id, roles: holder.roles };
   // A holder can lose participation while retaining independent access to a
   // Channel. Then they cannot act AS this Worker even if they can read it as
   // themselves (the same current-App gate as Worker cursor ownership, #1353).

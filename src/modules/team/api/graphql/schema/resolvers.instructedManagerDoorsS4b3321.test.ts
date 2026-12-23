@@ -24,7 +24,7 @@ const Q = resolvers.Query as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3321' };
 const badClaim = { kind: 'TASK', ref: 'hrn:agenttask:nowhere:AT404' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const asBoss = () => ctx({ userId: f.boss.id });
 /** The call as the holder's worker, bound by the transport (the X-Hadron-Session shape) and on the session row. */
@@ -210,7 +210,7 @@ beforeEach(async () => {
     { worker: idle.id, family: 'claude', worktrees: ['hadron-server/idle'] },
     { worker: worker.id, family: 'claude', worktrees: [] },
     { worker: isolated.id, family: 'claude', worktrees: [] },
-  ] } }, { db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
+  ] } }, { workerCredential: null, db, appId: app.id, appKeyId: key.id, organizationId: org.id, roles: [] } as Context);
   await declareAllStopLanes(db, app.id);
   const signal = await M.setTeamStopSignal({}, { input: { appRef: app.id, level: 'PAUSE', scope: 'WORKER', worker: target.id } }, asOwner);
   const ticker = await M.createTicker({}, { appRef: app.id, input: { name: 'Boss tick', cadenceSeconds: 900 } }, { db, userId: boss.id, roles: ['READER'] } as Context);
@@ -265,7 +265,7 @@ describe('#3321 the S4b doors admit an instructed worker on its holder\'s App-ma
         if (kind === 'unheld' || kind === 'other-holder') await db.worker.update({ where: { id: f.worker.id }, data: { heldByUserId: kind === 'unheld' ? null : f.other.id } });
         if (kind === 'ended-session') await db.session.update({ where: { id: f.session.id }, data: { endedAt: new Date() } });
         if (kind === 'impersonation') c = bound({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as any);
-        if (kind === 'app-key') c = { db, appId: f.app.id, roles: [] } as Context;
+        if (kind === 'app-key') c = { workerCredential: null, db, appId: f.app.id, roles: [] } as Context;
         const before = await snapshot();
         const got = await answer(() => asWorker(() => door.call(claim, c)));
         expect(got.code).not.toBe('RESOLVED');

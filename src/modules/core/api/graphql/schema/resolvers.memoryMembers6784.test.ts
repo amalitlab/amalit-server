@@ -13,7 +13,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const memoryMembers = (args: Record<string, unknown>, c: Context) => (resolvers.Query as any).memoryMembers(null, args, c);
 const typeMembers = (m: object, c: Context) => (resolvers.Memory as any).members(m, {}, c);
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o, workerCredential: null });
 
 let n = 0;
 async function mkUser(handle: string) {

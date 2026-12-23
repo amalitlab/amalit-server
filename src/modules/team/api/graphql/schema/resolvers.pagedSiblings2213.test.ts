@@ -60,7 +60,7 @@ describe('tickersPage', () => {
   let outsider: { id: string };
   let app: { id: string };
   let otherApp: { id: string };
-  const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
+  const ctx = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 
   async function seedTickers(appId: string, n: number, over: Record<string, unknown> = {}) {
     // One createdAt for every row: the id tiebreak alone must keep pages whole.
@@ -190,7 +190,7 @@ describe('tickersPage', () => {
 describe('dashboardWidgetPresetsPage', () => {
   let user: { id: string };
   let other: { id: string };
-  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+  const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
   async function seedPresets(userId: string, n: number, type: string = 'USAGE_ACTIVITY', prefix = 'P') {
     await db.dashboardWidgetPreset.createMany({
@@ -323,7 +323,7 @@ describe('exchangeConnectionsPage', () => {
   const ctxFor = (who: keyof typeof users): Context =>
     ({ db, ...(who === 'platform' ? { userId: users.platform, roles: ['ADMIN'] } : { userId: users[who], roles: [] }) }) as Context;
   const imp = (target: string): Context =>
-    ({ db, userId: target, roles: [], impersonation: { orgId, sessionId: 'support', actorUserId: users.platform, expiresAt: new Date(Date.now() + 3_600_000) } }) as Context;
+    ({ workerCredential: null, db, userId: target, roles: [], impersonation: { orgId, sessionId: 'support', actorUserId: users.platform, expiresAt: new Date(Date.now() + 3_600_000) } }) as Context;
 
   async function outcome(p: Promise<any>) {
     try { return { ok: await p }; } catch (e) { return { code: (e as GraphQLError).extensions?.code }; }

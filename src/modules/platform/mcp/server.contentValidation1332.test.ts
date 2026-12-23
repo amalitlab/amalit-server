@@ -90,7 +90,7 @@ beforeEach(async () => {
   validationTask = (await db.node.create({ data: { id: generateId(), memoryId, loc: 'validate-task', name: 'Validate', isRunnable: true, content: 'check' } })).id;
   const configId = (await db.memoryConfig.create({ data: { id: generateId(), memoryId } })).id;
   await db.nodeRoleRule.create({ data: { id: generateId(), configId, role: 'guide', validationTaskId: validationTask, validationTaskRequired: true } });
-  nodeId = ((await M.createNode({}, { input: { memoryRef: memoryId, loc: 'doc', name: 'Doc', content: 'body', role: 'guide' } }, { db, roles: [], userId: leo } as Context)) as { id: string }).id;
+  nodeId = ((await M.createNode({}, { input: { memoryRef: memoryId, loc: 'doc', name: 'Doc', content: 'body', role: 'guide' } }, { workerCredential: null, db, roles: [], userId: leo } as Context)) as { id: string }).id;
   await stamp('HUMAN');
   appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'cvm-app', urn: 'cvm-org:cvm-app' } })).id;
   agentId = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'cvm-agent', urn: 'cvm-org:cvm-agent' } })).id;
@@ -114,7 +114,7 @@ describe('#1332 MCP amalit_record_content_validation', () => {
 
     for (const [userId, expected] of [[mia, 'CONTENT_VALIDATION_REPORTER_IS_AUTHOR'], [stranger, 'NODE_NOT_FOUND']] as const) {
       expect(mcpCode(await asUser(userId).callToolText('amalit_record_content_validation', args()))).toBe(expected);
-      expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { db, roles: [], userId } as Context))).toBe(expected);
+      expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { workerCredential: null, db, roles: [], userId } as Context))).toBe(expected);
     }
     // Another reporter reusing the runId: the conflict carries nothing from the stored report.
     const conflict = await asUser(mia, {}).callToolText('amalit_record_content_validation', args({ runId: 'r1', nodeRevision: 1, outcome: 'FAIL' }));
@@ -141,7 +141,7 @@ describe('#1332 MCP amalit_record_content_validation', () => {
     const appMemoryId = (await db.memory.create({
       data: { id: generateId(), organizationId: orgId, urn: 'cvm-org:app-mem', name: 'app-mem', class: 'app', appId },
     })).id;
-    const appNode = ((await M.createNode({}, { input: { memoryRef: appMemoryId, loc: 'doc', name: 'Doc', content: 'body' } }, { db, roles: [], userId: leo } as Context)) as { id: string }).id;
+    const appNode = ((await M.createNode({}, { input: { memoryRef: appMemoryId, loc: 'doc', name: 'Doc', content: 'body' } }, { workerCredential: null, db, roles: [], userId: leo } as Context)) as { id: string }).id;
     const server = createTestableMcpServer(authOf({ appId, clientId: `agent:${agentId}` }), { sessionId: `cv-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
     expect(mcpCode(await server.callToolText('amalit_record_content_validation', args({ nodeRef: appNode })))).toBe('FORBIDDEN');
     expect(await reports()).toHaveLength(0);
@@ -160,7 +160,7 @@ describe('#1332 MCP amalit_record_content_validation', () => {
       const text = await asUser(userId, refusedHeader).callToolText('amalit_record_content_validation', args({ runId: `p-${label}` }));
       expect(mcpCode(text), `${label}: ${text}`).toBe(expected);
       // The GraphQL delegate answers the same for the same request.
-      expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { db, roles: [], userId, sessionBindingRefused: true } as Context)), label).toBe(expected);
+      expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { workerCredential: null, db, roles: [], userId, sessionBindingRefused: true } as Context)), label).toBe(expected);
     }
     expect(await reports()).toHaveLength(0);
     // Control: the writer without the refused header records.

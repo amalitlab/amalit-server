@@ -23,7 +23,7 @@ const Q = resolvers.Query as any;
 const instruction = { kind: 'LIVE_CHAT', ref: 'client-chat:preview3608' };
 const passed = (id: string) => ({ workerId: id, attestationRequired: true });
 let f: any;
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 const preview = (c: Context = ctx(), workerRef: string = f.target.id, claim?: unknown) => Q.deleteWorkerPreview({}, { workerRef, instruction: claim }, c);
 const remove = (workerRef: string = f.target.id, c: Context = ctx(), claim?: unknown) =>
@@ -186,7 +186,7 @@ describe('#3608 items 1 and 2: the prologue matches the real delete', () => {
     const app = await db.app.create({ data: { ownerUserId: owner.id, name: 'Mine', urn: `${owner.handle}.test:mine` } });
     const agent = await db.agent.create({ data: { ownerUserId: owner.id, name: 'Mine', personaRole: 'server-engineer', urn: `${owner.handle}.test:agent` } });
     await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
-    const c: Context = { db, userId: owner.id, roles: ['READER'] };
+    const c: Context = { workerCredential: null, db, userId: owner.id, roles: ['READER'] };
     const target = await M.castWorker({}, { appRef: app.id, agentRef: agent.id, name: 'Miscast' }, c);
     anchorRequests.length = 0;
     expect(await preview(c, target.id)).toEqual(passed(target.id));

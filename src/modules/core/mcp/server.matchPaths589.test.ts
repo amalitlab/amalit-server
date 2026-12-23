@@ -31,7 +31,7 @@ let memUrn: string;
 let readerId: string;
 let outsiderId: string;
 
-const mcpFor = (userId: string) => createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
+const mcpFor = (userId: string) => createTestableMcpServer({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}` });
 const call = (args: Record<string, unknown>, userId = readerId) =>
   mcpFor(userId).callTool('amalit_match_paths', { memoryUrn: memUrn, ...args }) as Promise<{
     content: Array<{ text: string }>;
@@ -190,7 +190,7 @@ describe('#589 matching', () => {
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'acme.com' } });
     const author = await db.user.create({ data: { githubId: 589003, githubUsername: 'mp-author', handle: 'mp-author', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: author.id, role: 'ADMIN' } });
-    const made = await createTestableMcpServer({ userId: author.id, roles: ['ADMIN'], clientId: `user:${author.id}` })
+    const made = await createTestableMcpServer({ workerCredential: null, userId: author.id, roles: ['ADMIN'], clientId: `user:${author.id}` })
       .callToolText('amalit_create_comment', { targetRef: 'hrn:node:acme.com:gates:review:dart', body: 'Is this right?' });
     expect(made).toContain('Commented.');
     const comment = await db.node.findFirstOrThrow({ where: { memoryId: memId, nodeType: 'comment' } });

@@ -23,7 +23,7 @@ let secretApp: { id: string };
 let plaintextApp: { id: string };
 
 function appCtx(appId: string, overrides: Partial<Context> = {}): Context {
-  return { db, appId, roles: [], organizationId: orgA.id, ...overrides };
+  return { db, appId, roles: [], organizationId: orgA.id, ...overrides, workerCredential: null };
 }
 
 // Exercise encrypted writes as the real session owner with an App selection.
@@ -524,7 +524,7 @@ describe('read path decryption', () => {
     // (Owner-only access per spec 034 — a platform admin can't read it.)
     const owned = await db.memory.findUniqueOrThrow({ where: { id: session.memoryId! }, select: { userId: true } });
     const read = await resolvers.Query.node({}, { ref: written.id },
-      { db, userId: owned.userId! },
+      { workerCredential: null, db, userId: owned.userId! },
     );
     expect(read?.content?.startsWith('enc:v1:')).toBe(true);
     expect(read?.content).not.toBe('secret');

@@ -16,7 +16,7 @@ import { encryptWithSecret } from '../../../../platform/test/encryptMemoryWithSe
 let admin: { id: string };
 let org: { id: string; urn: string };
 let draft: { id: string; urn: string };
-const ctx = (): Context => ({ db, roles: ['ADMIN'], userId: admin.id });
+const ctx = (): Context => ({ workerCredential: null, db, roles: ['ADMIN'], userId: admin.id });
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
 
 async function memory(name: string, draftCorpus: boolean) {
@@ -348,7 +348,7 @@ describe('searchReplaceInSpecNodes', () => {
     const outsider = await db.user.create({
       data: { githubId: 1294002, githubUsername: 'spec-replace-outsider', roles: [] },
     });
-    const outsiderCtx: Context = { db, roles: [], userId: outsider.id };
+    const outsiderCtx: Context = { workerCredential: null, db, roles: [], userId: outsider.id };
     await expect(resolvers.Mutation.searchReplaceInSpecNodes(
       null, { input: request([spec.id]) } as never, outsiderCtx,
     )).rejects.toThrow();

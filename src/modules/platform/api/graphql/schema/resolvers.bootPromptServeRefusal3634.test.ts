@@ -29,7 +29,7 @@ async function select() {
     source: `query($worker: ID!, $app: ID!) {
       worker(ref: $worker) { bootPromptServe { refusal served { pointerLevel } } }
       app(ref: $app) { appAgents { bootPromptServe { refusal served { pointerLevel } } } }
-    }`, variableValues: { worker: workerId, app: appId }, contextValue: { db, userId, roles: ['READER'] } satisfies Context,
+    }`, variableValues: { worker: workerId, app: appId }, contextValue: { workerCredential: null, db, userId, roles: ['READER'] } satisfies Context,
     fieldResolver(parent, args, context, info) {
       const fn = (resolvers as any)[info.parentType.name]?.[info.fieldName];
       return typeof fn === 'function' ? fn(parent, args, context, info) : defaultFieldResolver(parent, args, context, info);

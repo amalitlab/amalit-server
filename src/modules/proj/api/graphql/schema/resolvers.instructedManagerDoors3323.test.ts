@@ -22,7 +22,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-3323' };
-const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
 const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
 /** The call as the holder's worker, bound by the transport (the X-Hadron-Session shape) and on the session row. */
 const asWorker = <T>(fn: () => Promise<T>, worker = f.worker) => runAsActor({ workerId: worker.id, agentId: f.agent.id }, fn);
@@ -264,7 +264,7 @@ describe('#3323 the S4a doors admit an instructed worker on its holder\'s App-ma
         if (kind === 'unheld' || kind === 'other-holder') await db.worker.update({ where: { id: f.worker.id }, data: { heldByUserId: kind === 'unheld' ? null : f.other.id } });
         if (kind === 'ended-session') await db.session.update({ where: { id: f.session.id }, data: { endedAt: new Date() } });
         if (kind === 'impersonation') c = bound({ impersonation: { sessionId: generateId(), actorUserId: f.other.id, orgId: f.org.id, expiresAt: new Date('2099-01-01') } } as any);
-        if (kind === 'app-key') c = { db, appId: f.app.id, roles: [] } as Context;
+        if (kind === 'app-key') c = { workerCredential: null, db, appId: f.app.id, roles: [] } as Context;
         const before = await snapshot();
         const got = await answer(() => asWorker(() => door.call(claim, c)));
         expect(got.code).not.toBe('RESOLVED');

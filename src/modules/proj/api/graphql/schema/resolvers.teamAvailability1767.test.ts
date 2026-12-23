@@ -36,8 +36,8 @@ let workerX: { id: string };
 let workerY: { id: string };
 let workerU: { id: string };
 
-const uctx = (id: string): Context => ({ db, userId: id, roles: ['READER'] });
-const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra });
+const uctx = (id: string): Context => ({ workerCredential: null, db, userId: id, roles: ['READER'] });
+const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra, workerCredential: null });
 const mkUser = (n: number) => db.user.create({ data: { id: generateId(), githubId: 98_300 + n, githubUsername: `av-${n}-${generateId()}`, roles: ['READER'] }, select: { id: true } });
 
 beforeEach(async () => {

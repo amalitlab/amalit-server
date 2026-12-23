@@ -78,7 +78,7 @@ beforeEach(async () => {
   caller = await mkUser('c5779');
   const other = await mkUser('o5779');
   const personal = async (ownerId: string, name: string) =>
-    M.createMemory(null, { name, memoryClass: 'personal' }, { db, userId: ownerId, roles: ['READER'] });
+    M.createMemory(null, { name, memoryClass: 'personal' }, { workerCredential: null, db, userId: ownerId, roles: ['READER'] });
   // Unreadable to the caller: another user's personal memories. Readable: the caller's own.
   const u = [];
   for (let i = 0; i < 12; i++) u.push(await personal(other.id, `amb-u${i}`));
@@ -277,7 +277,7 @@ describe('#5779: an App key, with a branch-only claimant', () => {
 
   /** A memory reference in the bare form a node reference is built from. */
   const bare = (r: string) => r.replace(/^hrn:mem:/, '');
-  const keyAuth = (): AuthContext => ({ appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
+  const keyAuth = (): AuthContext => ({ workerCredential: null, appId: app.id, appKeyId: keyId, roles: [], clientId: `app:${app.id}` } as AuthContext);
   async function kgql(query: string, ref: string): Promise<string> {
     const res = await apollo.executeOperation({ query, variables: { r: ref } }, { contextValue: { db, ...keyAuth() } as unknown as Context });
     if (res.body.kind !== 'single') throw new Error('incremental');

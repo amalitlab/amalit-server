@@ -94,8 +94,9 @@ const PLATFORM_ADMIN_NOT_ON_ORG_APP: ReadonlySet<AppManagerAct> = new Set<AppMan
 /**
  * The caller fields this predicate reads — a structural slice of the GraphQL Context. `workerCredential` is a worker
  * session's credential (#1880): with it, the caller manages only Apps of the owner of the credential's own App
- * ({@link credentialAppsReached}). A context built by hand from the caller's keeps it (a spread does); one that leaves
- * it out judges another person (a grant's issuer) and says so where it is built.
+ * ({@link credentialAppsReached}). The field is REQUIRED (#8140): a context built by hand from the caller's keeps it (a spread
+ * does), and one that judges another person (a grant's issuer) sets it to `null` and says so where it is built, so a
+ * context that silently drops the credential no longer compiles.
  */
 export type AppManagerCaller = {
   db: Pick<PrismaClient, 'orgMember' | 'appMember' | 'workerSessionCredential' | 'app'>;
@@ -103,7 +104,7 @@ export type AppManagerCaller = {
   impersonation?: unknown;
   roles?: readonly string[];
   clientId?: string | null;
-  workerCredential?: Readonly<{ id: string }>;
+  workerCredential: Readonly<{ id: string }> | null;
 };
 
 /** The caller fields the identity-only part of the predicate reads. */

@@ -28,7 +28,7 @@ async function fixture() {
  return { holder, target, org, app, agent, worker, session };
 }
 beforeEach(async () => { await cleanDb(db); f = await fixture(); });
-const person = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const person = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra, workerCredential: null });
 const grant = (name: string, c = person(), extra = {}) => M.grantApp({}, { appRef: f.app.id, workerRef: f.worker.id, name, ...extra }, c);
 
 describe('#3308 staged grant-name provisioning', () => {

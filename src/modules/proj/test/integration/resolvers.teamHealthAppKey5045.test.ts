@@ -59,9 +59,9 @@ let keyY: { id: string };
 let agentId: string;
 let anne: { id: string };
 
-const userCtx = (userId = member.id): Context => ({ db, userId, roles: ['READER'] });
-const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra });
-const keyYCtx = (): Context => ({ db, appId: appY.id, appKeyId: keyY.id, roles: [] });
+const userCtx = (userId = member.id): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
+const keyCtx = (extra: Partial<Context> = {}): Context => ({ db, appId: appX.id, appKeyId: keyX.id, roles: [], ...extra, workerCredential: null });
+const keyYCtx = (): Context => ({ workerCredential: null, db, appId: appY.id, appKeyId: keyY.id, roles: [] });
 
 /** The resolver's refusal as thrown: its message and every extension (not the HTTP response after formatting). */
 async function refusal(p: Promise<unknown>): Promise<string> {

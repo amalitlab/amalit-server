@@ -17,7 +17,7 @@ let member: { id: string };
 let memory: { id: string; urn: string };
 
 function ctx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: admin.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: admin.id, ...overrides, workerCredential: null };
 }
 
 async function makeNode(loc: string, data: unknown | null) {

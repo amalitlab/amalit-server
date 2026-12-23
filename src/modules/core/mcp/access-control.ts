@@ -79,7 +79,7 @@ export function gateCaller(auth: AuthContext): AuthContext {
 
 const NORMALIZED_FIELDS = new Set(['sessionId', 'sessionBindingRefused', 'requestSession']);
 function sameOtherFields(auth: AuthContext, copy: AuthContext): boolean {
-  const a = auth as Record<string, unknown>, c = copy as Record<string, unknown>;
+  const a = auth as unknown as Record<string, unknown>, c = copy as unknown as Record<string, unknown>;
   const keys = new Set([...Object.keys(a), ...Object.keys(c)]);
   for (const key of keys) if (!NORMALIZED_FIELDS.has(key) && a[key] !== c[key]) return false;
   return true;

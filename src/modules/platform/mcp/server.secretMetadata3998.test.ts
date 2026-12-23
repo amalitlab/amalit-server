@@ -16,9 +16,9 @@ beforeAll(() => { vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true'); vi.stubEnv('SEC
 afterAll(async () => { await cleanDb(db); vi.unstubAllEnvs(); });
 let userId: string; let appId: string; let orgId: string; let secretId: string; let workerId: string;
 const CANARY = 'S3-PRIVATE-VALUE-NEVER-IN-MCP';
-const auth = (extra: Partial<AuthContext> = {}): AuthContext => ({ userId, appId, organizationId: orgId, roles: [], clientId: `user:${userId}`, ...extra });
+const auth = (extra: Partial<AuthContext> = {}): AuthContext => ({ userId, appId, organizationId: orgId, roles: [], clientId: `user:${userId}`, ...extra, workerCredential: null });
 const server = (extra: Partial<AuthContext> = {}) => createTestableMcpServer(auth(extra), { cachedAppResolution: { kind: 'multi-app' } });
-const context = (): Context => ({ db, userId, roles: [] });
+const context = (): Context => ({ workerCredential: null, db, userId, roles: [] });
 
 /** Walk every result field, including parsed JSON carried in MCP text, for secret bytes and storage columns. */
 function noValue(value: unknown): void {

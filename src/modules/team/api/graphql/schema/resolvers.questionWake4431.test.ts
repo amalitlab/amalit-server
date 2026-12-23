@@ -38,7 +38,7 @@ let foreign: { id: string };
 let memory: { id: string };
 let logId: string;
 
-const as = (userId: string): Context => ({ db, userId, roles: [] }) as Context;
+const as = (userId: string): Context => ({ workerCredential: null, db, userId, roles: [] }) as Context;
 const asWorker = <T>(workerId: string, fn: () => Promise<T>) => runAsActor({ workerId, agentId: agent.id, userId: holder.id }, fn);
 
 const errorOf = async (p: Promise<unknown>): Promise<GraphQLError | null> => {

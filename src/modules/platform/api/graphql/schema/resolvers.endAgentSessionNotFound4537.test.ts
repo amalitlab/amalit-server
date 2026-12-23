@@ -21,7 +21,7 @@ import { generateDataKey } from '../../../../../shared/lib/crypto.js';
 const M = resolvers.Mutation as any;
 let appA: { id: string };
 let appB: { id: string };
-const appCtx = (appId: string): Context => ({ db, appId, roles: [] });
+const appCtx = (appId: string): Context => ({ workerCredential: null, db, appId, roles: [] });
 const openSession = (appId: string, over: Record<string, unknown> = {}) =>
   db.session.create({ data: { id: generateId(), type: 'CHATBOT', appId, createdBy: appId, ...over } });
 

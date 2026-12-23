@@ -9,7 +9,7 @@ import type { Context } from './resolvers.helpers.js';
 import { loadCommentActor } from './resolvers.comments.js';
 
 let n = 0;
-const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ db, userId, roles });
+const ctx = (userId?: string, roles: Context['roles'] = ['READER']): Context => ({ workerCredential: null, db, userId, roles });
 let author: { id: string; handle: string };
 let coMember: { id: string };
 let stranger: { id: string };

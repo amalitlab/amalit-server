@@ -44,7 +44,7 @@ let e2: { id: string; loc: string };
 let e3: { id: string; loc: string };
 
 const admin = (): Context => ({ db, roles: ['ADMIN'], userId: adminId } as Context);
-const adminAuth = (): AuthContext => ({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
+const adminAuth = (): AuthContext => ({ workerCredential: null, userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
 const callAs = (auth: AuthContext, tool: string, args: Record<string, unknown>): Promise<string> =>
   createTestableMcpServer(auth).callToolText(tool, args);
 const call = (tool: string, args: Record<string, unknown>) => callAs(adminAuth(), tool, args);
@@ -143,7 +143,7 @@ describe('addEdges far-end read gate and re-add identity (#860, Juniper)', () =>
     const own = await resolvers.Mutation.createMemory({}, { orgRef: org3.id, name: 'own' }, { db, roles: ['READER'], userId: u3.id } as Context);
     const mine = await db.node.create({ data: { id: generateId(), memoryId: own.id, loc: 'mine', name: 'mine', ownerRepo: 'x/y', tags: [] } });
     const mine2 = await db.node.create({ data: { id: generateId(), memoryId: own.id, loc: 'mine2', name: 'mine2', ownerRepo: 'x/y', tags: [] } });
-    const auth: AuthContext = { userId: u3.id, roles: ['READER'], clientId: `user:${u3.id}` };
+    const auth: AuthContext = { workerCredential: null, userId: u3.id, roles: ['READER'], clientId: `user:${u3.id}` };
     const urn = `${own.urn.replace(':', '::')}::mine`;
     // t1 lives in the admin's memory, which this writer cannot read: the same text as a target that does not exist.
     const hidden = await callAs(auth, 'amalit_update_node', { urn, addEdges: [{ targetUrn: t1.id, name: 'peek' }] });
@@ -419,7 +419,7 @@ describe('the argument rules (#860)', () => {
 
   it('a caller without write access learns nothing from the refusals', async () => {
     const reader = await db.user.create({ data: { githubId: 8603, githubUsername: 'e860-reader', roles: ['READER'] } });
-    const auth: AuthContext = { userId: reader.id, roles: ['READER'], clientId: `user:${reader.id}` };
+    const auth: AuthContext = { workerCredential: null, userId: reader.id, roles: ['READER'], clientId: `user:${reader.id}` };
     const out = await callAs(auth, 'amalit_update_node', { urn: nodeUrnOf(source.loc), removeEdges: [e1.id], addEdges: [{ targetUrn: t4.id }] });
     expect(out).not.toMatch(/Edge not found|Edge target not found|1 added/);
     expect(await namesOf()).toEqual(['applies-when', 'documented-by', 'relates-to']);

@@ -69,7 +69,7 @@ let foreignApp: string;
 let secret: { id: string; urn: string };
 let pub: { id: string; urn: string };
 
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 const urnOf = (a: { urn: string }) => `hrn:agent:${a.urn}`;
 const nobody = () => `hrn:agent:${orgA.urn}:nobody`;
 
@@ -87,7 +87,7 @@ async function orgAgent(slug: string, visibility: 'ORGANIZATION' | 'PUBLIC') {
 const OUTSIDERS: Array<[string, () => Context]> = [
   ['a signed-in user with no membership', () => ctx(outsider)],
   ["another org's ADMIN", () => ctx(foreignAdmin)],
-  ["another org's App key", () => ({ db, roles: [], appId: foreignApp } as Context)],
+  ["another org's App key", () => ({ workerCredential: null, db, roles: [], appId: foreignApp } as Context)],
 ];
 
 beforeEach(async () => {

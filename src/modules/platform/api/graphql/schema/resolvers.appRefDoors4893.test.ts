@@ -36,7 +36,7 @@ import { resolvers, type Context } from '../../../../../composition/api/graphql/
 
 const M = resolvers.Mutation as any;
 const Q = resolvers.Query as any;
-const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctx = (userId?: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 
 const CANARY = 'hdr_user_CANARY0123456789abcdef';
 // #4948: a NUL and a lone UTF-16 surrogate pass the urn grammar but no stored URN can

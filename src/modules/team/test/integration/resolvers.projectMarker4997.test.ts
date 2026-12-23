@@ -30,7 +30,7 @@ async function refusal(p: Promise<unknown>): Promise<GraphQLError> {
 
 let alice: { id: string };
 let app: { id: string };
-const as = (u: { id: string }): Context => ({ db, userId: u.id, roles: ['READER'] });
+const as = (u: { id: string }): Context => ({ workerCredential: null, db, userId: u.id, roles: ['READER'] });
 const create = (input: Record<string, unknown>) => M.createAgentTask({}, { input: { appRef: app.id, assignee: { user: alice.id }, ...input } }, as(alice));
 const marked = async (id: string) => (await db.agentTask.findUniqueOrThrow({ where: { id }, select: { isProject: true } })).isProject;
 

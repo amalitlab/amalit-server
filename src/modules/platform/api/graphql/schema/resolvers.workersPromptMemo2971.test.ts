@@ -22,7 +22,7 @@ vi.mock('../../../../../shared/lib/bus/index.js', () => ({ getBusClient: vi.fn(a
 
 const M = resolvers.Mutation as any, Q = resolvers.Query as any, W = resolvers.Worker as any;
 let org: any, app: any, agent: any, admin: any, outsider: any, memory: any;
-const ctxOf = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra });
+const ctxOf = (userId: string, extra: Partial<Context> = {}): Context => ({ db, userId, roles: ['READER'], ...extra, workerCredential: null });
 const adminCtx = (extra: Partial<Context> = {}) => ctxOf(admin.id, extra);
 
 const cast = async (name: string) => {

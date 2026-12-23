@@ -17,10 +17,10 @@ let systemMemory: { id: string };
 let appId: string;
 
 function adminCtx(overrides: Partial<Context> = {}): Context {
-  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides };
+  return { db, roles: ['ADMIN'], userId: adminUser.id, ...overrides, workerCredential: null };
 }
 function userCtx(userId: string): Context {
-  return { db, roles: ['READER'], userId };
+  return { workerCredential: null, db, roles: ['READER'], userId };
 }
 
 beforeEach(async () => {

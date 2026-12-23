@@ -37,7 +37,7 @@ vi.mock('../../integrations/github/mirrorNodeMove.js', () => ({
 
 const M = resolvers.Mutation as any;
 const server = new ApolloServer<Context>({ typeDefs, resolvers });
-const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o });
+const ctx = (o: Partial<Context> = {}): Context => ({ db, ...o, workerCredential: null });
 
 let org: { id: string };
 let memA: { id: string; urn: string };

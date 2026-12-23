@@ -239,6 +239,7 @@ describe('T054 (a)+(b): Mike\'s personal memories pivot on (app_id, mike.id)', (
 describe('T054 (c): cross-App access to Mike\'s personal memory (SC-003, amended by #1503)', () => {
   function ctxFor(app: 'A' | 'B', user: 'mike' | 'dana'): AuthContext {
     return {
+      workerCredential: null,
       appId: app === 'A' ? f.appA.id : f.appB.id,
       userId: user === 'mike' ? f.mike.id : f.dana.id,
       organizationId: app === 'A' ? f.mentorOrg.id : f.companyXOrg.id,

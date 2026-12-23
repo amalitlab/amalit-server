@@ -239,10 +239,10 @@ describe('ceilings: an App key, a run and an impersonated manager reach nothing'
   it('an App key is GRANT_NOT_FOUND; an impersonated manager FORBIDDEN; nothing written', async () => {
     const g = await held();
     const before = await snapshot();
-    const key = await direct.executeOperation({ query: REQUEST, variables: { g } }, { contextValue: { db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
+    const key = await direct.executeOperation({ query: REQUEST, variables: { g } }, { contextValue: { workerCredential: null, db, appId: w.appId, appKeyId: generateId(), roles: [] } as Context });
     if (key.body.kind !== 'single') throw new Error('incremental');
     expect(key.body.singleResult.errors?.[0]?.extensions?.code).toBe('GRANT_NOT_FOUND');
-    const ctx = { db, userId: mgrId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
+    const ctx = { workerCredential: null, db, userId: mgrId, roles: [], impersonation: { sessionId: generateId(), actorUserId: w.user2Id, orgId: w.orgId, expiresAt: new Date(Date.now() + 60_000) } } as Context;
     const imp = await direct.executeOperation({ query: REQUEST, variables: { g } }, { contextValue: ctx });
     if (imp.body.kind !== 'single') throw new Error('incremental');
     expect(imp.body.singleResult.errors?.[0]?.extensions?.code).toBe('FORBIDDEN');
@@ -253,7 +253,7 @@ describe('ceilings: an App key, a run and an impersonated manager reach nothing'
     const g = await held();
     const id = (await asWorker(REQUEST, { g })).data.requestGrantSignature.id;
     const before = await snapshot();
-    const ctx = { db, userId: mgrId, appId: w.appId, clientId: 'run:r1', roles: [] } as Context;
+    const ctx = { workerCredential: null, db, userId: mgrId, appId: w.appId, clientId: 'run:r1', roles: [] } as Context;
     for (const [query, variables, expected] of [[REQUEST, { g }, 'GRANT_NOT_FOUND'], [WITHDRAW, { id }, 'SIGNING_REQUEST_NOT_FOUND']] as const) {
       const r = await direct.executeOperation({ query, variables }, { contextValue: ctx });
       if (r.body.kind !== 'single') throw new Error('incremental');

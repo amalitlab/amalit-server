@@ -46,7 +46,7 @@ let adminId: string;
 const MEMORY_URN = 'cun-org::cunmem';
 
 function gqlCtx(): Context {
-  return { db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
+  return { workerCredential: null, db, roles: ['ADMIN'], userId: adminId, clientId: `user:${adminId}` };
 }
 
 async function createNode(input: Record<string, unknown>) {

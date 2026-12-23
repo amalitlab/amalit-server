@@ -38,7 +38,7 @@ let adminId: string;
 let contribId: string;
 let readerId: string;
 
-const asUser = (id: string, roles: Context['roles'] = []): Context => ({ db, roles, userId: id, clientId: `user:${id}` });
+const asUser = (id: string, roles: Context['roles'] = []): Context => ({ workerCredential: null, db, roles, userId: id, clientId: `user:${id}` });
 const ctx = (): Context => asUser(adminId, ['ADMIN']);
 const M = resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
 
@@ -75,7 +75,7 @@ async function snapshot() {
 
 const nodeUrn = (loc: string) => `hrn:node:gov-org.test:corpus:${loc}`;
 const mcp = (userId = adminId, roles: string[] = ['ADMIN']) =>
-  createTestableMcpServer({ userId, roles: roles as never, clientId: `user:${userId}` });
+  createTestableMcpServer({ workerCredential: null, userId, roles: roles as never, clientId: `user:${userId}` });
 
 beforeEach(async () => {
   await cleanDb(db);

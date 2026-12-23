@@ -404,7 +404,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const ctx = { db, userId: holder, roles: ['READER'], workerCredential: { id: credential.id, sessionId, workerId: credential.workerId } } as unknown as Context;
     const ids = (apps: Array<{ id: string }>) => apps.map((a) => a.id).sort();
     expect(ids(await managedApps(ctx, [team.appId, away.appId]))).toEqual([team.appId]);
-    expect(ids(await managedApps({ ...ctx, workerCredential: undefined } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
+    expect(ids(await managedApps({ ...ctx, workerCredential: null } as Context, [team.appId, away.appId]))).toEqual([team.appId, away.appId].sort());
   }, 60_000);
 
   it('admitAppManagement asks the bound itself: a credential with no worker session behind it is refused on another owner\'s App', async () => {
@@ -416,7 +416,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     const refuse = () => new Error('refused');
     await expect(admitAppManagement(ctx, await app(away.appId), refuse)).rejects.toThrow('refused');
     expect((await admitAppManagement(ctx, await app(team.appId), refuse)).kind).toBe('person');
-    expect((await admitAppManagement({ ...ctx, workerCredential: undefined } as Context, await app(away.appId), refuse)).kind).toBe('person');
+    expect((await admitAppManagement({ ...ctx, workerCredential: null } as Context, await app(away.appId), refuse)).kind).toBe('person');
   }, 60_000);
 
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
