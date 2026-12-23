@@ -147,6 +147,22 @@ describe('the import scan sees every quoting (#7500)', () => {
   it('a re-export and a multi-line import are read', () => {
     expect(importSpecifiers(["export { z } from '../team/m.js';", 'import {', '  a,', "  b,", "} from '../team/n.js';"].join('\n'))).toEqual(['../team/m.js', '../team/n.js']);
   });
+
+  // #8191: whitespace after `import` and `from` is optional in the language, and a formatter-free file can leave it out.
+  it('an import written without whitespace is read: a bare `import\'x\'` and a `from\'x\'`', () => {
+    expect(importSpecifiers(["import'../team/o.js';", 'import"../team/p.js";'].join('\n'))).toEqual(['../team/o.js', '../team/p.js']);
+    expect(importSpecifiers(["import{a}from'../team/q.js';", 'export*from"../team/r.js";'].join('\n'))).toEqual(['../team/q.js', '../team/r.js']);
+  });
+
+  it('an identifier that only ends in the words, or a call named from, is not an import', () => {
+    const text = ["const important = 'not-a-specifier';", "const xfrom = 'not-either';", "const l = Array.from('abc');", "import ok from '../x/ok.js';"].join('\n');
+    expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
+  });
+
+  // #8191: a template with placeholders is read as written, the whole template with the placeholder in it (the safer reading for a boundary scan).
+  it('a dynamic import of a template with a placeholder is read verbatim', () => {
+    expect(importSpecifiers('const m = await import(`../team/${n}.js`);')).toEqual(['../team/${n}.js']);
+  });
 });
 
 describe("proj's task doors import no file of team (#6890)", () => {
