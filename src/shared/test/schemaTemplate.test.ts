@@ -169,15 +169,14 @@ describe('schema template names and stamps (#1922)', () => {
 
   // #7997: the templates are ~20 MB each and one is built per distinct schema fingerprint, so on a shared host the idle ones are the bulk of
   // the test databases. They are dropped after 2 idle days (a dropped template costs one rebuild, ~5s, on the next run with its fingerprint).
-  it('drops a template idle for 3 days and keeps one idle for 1 day, at the default limit (#7997)', () => {
+  it('keeps a template idle for exactly 2 days and drops one idle 1 ms longer, at the default limit (#7997, #8018)', () => {
     const DAY = 24 * 60 * 60 * 1000;
     const now = 100 * DAY;
     const fp = (c: string) => c.repeat(16);
     const dbs = [
-      { datname: `b_s${fp('b')}`, comment: templateStamp(fp('b'), now - 3 * DAY) },
-      { datname: `b_s${fp('c')}`, comment: templateStamp(fp('c'), now - 1 * DAY) },
+      { datname: `b_s${fp('b')}`, comment: templateStamp(fp('b'), now - 2 * DAY - 1) },
+      { datname: `b_s${fp('c')}`, comment: templateStamp(fp('c'), now - 2 * DAY) },
     ];
-    expect(TEMPLATE_MAX_IDLE_MS).toBe(2 * DAY);
     expect(staleSchemaTemplates(dbs, 'b', fp('a'), now)).toEqual([`b_s${fp('b')}`]);
   });
 });
