@@ -11,7 +11,7 @@
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { managesAgentDefinition } from '../auth/appManagement.js';
-import { requireMemoryManageAccess, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireMemoryManageAccess, type Context, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 
 /** What {@link managesGrantMemory} reads of the memory. */
 export const MANAGED_MEMORY_SELECT = {
@@ -22,7 +22,7 @@ export type ManagedMemory = Prisma.MemoryGetPayload<{ select: typeof MANAGED_MEM
 
 /** True when the caller manages `memory`. A refusal of the shared gate is false; any other error propagates. */
 export async function managesGrantMemory(
-  ctx: Context,
+  ctx: ContextBase,
   memory: ManagedMemory,
   prefetchedAgents?: readonly { organizationId: string | null; ownerUserId: string | null }[],
 ): Promise<boolean> {

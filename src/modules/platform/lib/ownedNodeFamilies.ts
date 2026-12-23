@@ -70,6 +70,8 @@ const QUESTION_REFUSAL_WORDS: Record<KeptRecordOp, string> = {
   'edit-history': "Editing a question's history",
   'delete-revision': "Deleting a question's revision",
   'clear-history': "Clearing a question's history",
+  rename: 'Renaming this node',
+  overwrite: 'Overwriting this node',
 };
 
 /** The question family: a question and a question log are records that stay where they are. */

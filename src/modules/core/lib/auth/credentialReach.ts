@@ -6,7 +6,7 @@
  */
 import type { AccessOperation } from '../../needs.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 
 /** Synchronous: does the rule narrow this caller at all? */
@@ -16,7 +16,7 @@ export function credentialIsNarrowed(caller: AuthContext): boolean {
 
 /** The memories of `memoryIds` the caller keeps after the rule's narrowing, in their order. */
 export async function narrowToCredentialReach(
-  db: PrismaClient,
+  db: DbClient,
   caller: AuthContext,
   memoryIds: readonly string[],
   operation: AccessOperation,
@@ -28,7 +28,7 @@ export async function narrowToCredentialReach(
 }
 
 /** The point form: may the caller keep this one memory? */
-export async function credentialReaches(db: PrismaClient, caller: AuthContext, memoryId: string, operation: AccessOperation): Promise<boolean> {
+export async function credentialReaches(db: DbClient, caller: AuthContext, memoryId: string, operation: AccessOperation): Promise<boolean> {
   if (!credentialIsNarrowed(caller)) return true;
   return (await narrowToCredentialReach(db, caller, [memoryId], operation)).length === 1;
 }

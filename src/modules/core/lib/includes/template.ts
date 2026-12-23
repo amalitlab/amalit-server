@@ -2,7 +2,6 @@ import { spliceIncludes, type SpliceOptions } from './spliceIncludes.js';
 import { LiteralGuardCollision, makeLiteralGuard, restoreLiteralTags } from './literalGuard.js';
 import { ResolutionBudget, isContentResolutionLimitError } from './resolutionBudget.js';
 import { renderBudgeted } from './budgetedWriter.js';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import {
@@ -11,6 +10,7 @@ import {
   isMultiHumanChatHost,
   multiHumanDataView,
 } from '../memoryDataView.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Compile a Mustache template against node data.
@@ -39,7 +39,7 @@ export async function compileTemplate(
   rawContent: string,
   nodeData: Record<string, unknown> | null,
   memoryId: string,
-  db: PrismaClient,
+  db: DbClient,
   accessFilter: Record<string, unknown>,
   personId?: string | null,
   /** `includer` names the node being compiled so a cycle back through it is caught at once (#2041). */

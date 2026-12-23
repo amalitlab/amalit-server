@@ -18,7 +18,7 @@
  */
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { readTeamSchemaNode } from '../../../platform/lib/agentTasks/properties.js';
 
 /** Where the team's outcome set lives in the Team Agent's system memory. */
@@ -35,7 +35,7 @@ const refusal = (code: string, message: string) => new GraphQLError(message, { e
  */
 export async function checkOutcomeInTeamSet(
   tx: Prisma.TransactionClient,
-  txCtx: Context,
+  txCtx: ContextBase,
   appId: string,
   outcome: string,
   isOutcomeWord: (word: string) => boolean,

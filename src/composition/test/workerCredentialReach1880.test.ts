@@ -72,6 +72,7 @@ beforeEach(async () => {
   connections.clear();
   process.env[SWITCH] = 'true';
   await cleanDb(db);
+  (await import('../../modules/platform/lib/workerSessionCredential.js')).resetCredentialSwitchOnMemo();
   s = generateId().slice(-8);
   holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER'] } })).id;
   const org = async (name: string, role: 'ADMIN' | null) => {

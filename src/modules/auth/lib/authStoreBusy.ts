@@ -200,7 +200,7 @@ export function isAuthStoreBusyError(error: unknown): error is AuthStoreBusyErro
 
 /**
  * #4471: the plain-HTTP render of the typed store-busy fault (the `/graphql/schema`, `/reload`,
- * `/sessions/:id/outcome` routes see it via `next(err)`). Like `platform`'s respondSessionSuperseded, a
+ * `/sessions/:id/outcome` routes see it via `next(err)`). Like `platform`'s respondSessionRefused, a
  * typed auth-path fault is not genericized by the #1789 envelope — the caller must see
  * AUTH_STORE_BUSY to back off and resend the same key, not read the generic 500 as "bad key".
  * Unlike the envelope it answers 503 retryable — and (BLIND P2-2) it is no logging blind spot

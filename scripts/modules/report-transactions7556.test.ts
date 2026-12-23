@@ -24,6 +24,7 @@ export async function example() {
     await tx.user.findFirst();
   });
 }`;
+
 function runCli(declarations: string, options: { json?: boolean; extra?: Record<string, string> } = {}) {
   const json = options.json ?? true;
   const root = mkdtempSync(join(tmpdir(), 'tx7556-'));

@@ -27,7 +27,7 @@ import {
 } from '../../modules/core/mcp/access-control.js';
 import {
   canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryManageAccess, requireMemoryWriteAccess,
-  withoutRequestCaches, type Context,
+  withoutRequestCaches, type Context, type ContextBase,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
@@ -75,10 +75,10 @@ let userless: AuthContext;
 const soloKey = () => ({ appId: w.soloApp!, appKeyId: w.soloAppKey!, clientId: `app:${w.soloApp}` }) as AuthContext;
 /** The node a userless run's write names: under its App's write grant's prefix `w`. */
 const DEST = { loc: 'w:x', verb: 'create' } as const;
-const listedAll = async (ctx: Context) =>
+const listedAll = async (ctx: ContextBase) =>
   (await Q.memories!({}, { filter: { memoryClasses: ['knowledge', 'group', 'personal', 'private', 'app', 'system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<{ items: Array<{ id: string }> }>>;
-const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
+const listed = async (ctx: ContextBase) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
 const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };

@@ -91,8 +91,7 @@ import {
   deserializeTags,
   tagsFilter,
 } from '../../../../../shared/integrations/db/provider.js';
-import {
-  type Context,
+import { type Context,
   requireRole,
   isOwnerOrOrgMember,
   canReadMemoryRecord,
@@ -105,8 +104,7 @@ import {
   safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
   nonNegativeTake,
-  nodeBranchScopes,
-} from './resolvers.helpers.js';
+  nodeBranchScopes, type ContextBase } from './resolvers.helpers.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
@@ -222,7 +220,7 @@ export interface FindNodesArgs {
  * which also uses that helper, never sees a branch-only memory.
  */
 async function findNodesBranchScope(
-  ctx: Context,
+  ctx: ContextBase,
   f: { memoryRefs?: string[] | null; memoryClasses?: string[] | null; isRunnable?: boolean | null; childrenOf?: string | null },
   orgScopeId: string | null,
 ): Promise<BranchScopes> {
@@ -259,7 +257,7 @@ async function findNodesBranchScope(
  * each caller applies itself. An empty list is the one answer for an unreadable, missing or empty scope.
  */
 export async function resolveNodeReadScopeIds(
-  ctx: Context,
+  ctx: ContextBase,
   f: { memoryRefs?: string[] | null; memoryClasses?: string[] | null; isRunnable?: boolean | null },
   orgScopeId: string | null,
 ): Promise<string[]> {
@@ -332,7 +330,7 @@ export async function resolveNodeReadScopeIds(
  * empty answer. `canRead` is the per-snapshot memory gate; `accessible` (a materialised list, #3921) is the set
  * it tests, for callers that push it into SQL.
  */
-export async function nodeRevisionsScope(ctx: Context, nodeRef: string) {
+export async function nodeRevisionsScope(ctx: ContextBase, nodeRef: string) {
   requireRole(ctx, 'READER');
   // cor:api:140 / 007-entity-id-or-urn: nodeRef may be an ID or a fully-
   // qualified node URN. A genuine miss collapses to [] (no existence

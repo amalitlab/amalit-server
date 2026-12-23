@@ -24,7 +24,7 @@
 import { ownerLimitCaller } from '../../../auth/lib/ownerLimits/nodes.js';
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../generated/prisma/index.js';
-import { requireOrgRole, requireReadableAgent, getAccessibleMemoryIds, type Context, AGENT_INCLUDE } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireOrgRole, requireReadableAgent, getAccessibleMemoryIds, type Context, AGENT_INCLUDE, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { AgentUrnTakenError } from '../../api/graphql/schema/resolvers.mutation.agent.js';
 import { cloneMemoryGraphInTx, reconcileStampedSourceNodes } from '../../../core/controller/operations/cloneMemory.js';
@@ -266,7 +266,7 @@ function mapUrnTaken(e: unknown): unknown {
 }
 
 /** The gates, re-run on the live transaction context after every wait (R144, R181, R170, R172, R147). */
-async function authorizeClone(txCtx: Context, targetOrgId: string, ref: string, plan: Plan): Promise<void> {
+async function authorizeClone(txCtx: ContextBase, targetOrgId: string, ref: string, plan: Plan): Promise<void> {
   await requireOrgRole(txCtx, targetOrgId, 'ADMIN');
   const source = await txCtx.db.agent.findUnique({ where: { id: plan.sourceId } });
   await requireReadableAgent(txCtx, source, ref);
@@ -287,7 +287,7 @@ async function authorizeClone(txCtx: Context, targetOrgId: string, ref: string, 
  * path, so the clone is refused whole, as `publishAgentImport` refuses B→D. The source itself is not repaired. Runs after
  * the read gates and before any write, under the import-graph keys taken in `afterAnchors`.
  */
-async function refuseDeepImport(txCtx: Context, sourceId: string): Promise<void> {
+async function refuseDeepImport(txCtx: ContextBase, sourceId: string): Promise<void> {
   const imports = await txCtx.db.agentImport.findMany({ where: { parentAgentId: sourceId }, orderBy: { position: 'asc' }, select: { importedAgentId: true } });
   if (!imports.length) return;
   const deep = new Set((await txCtx.db.agentImport.findMany({
@@ -309,7 +309,7 @@ async function refuseDeepImport(txCtx: Context, sourceId: string): Promise<void>
 
 async function writeClone(
   ctx: Context,
-  txCtx: Context,
+  txCtx: ContextBase,
   tx: Prisma.TransactionClient,
   target: { orgId: string; urn: string },
   plan: Plan,
@@ -468,7 +468,7 @@ async function claimUrn(
  * instead of cloning an unlicensed dependency. Inactive grants are refusals, never re-activated.
  */
 async function licenseFor(
-  txCtx: Context,
+  txCtx: ContextBase,
   tx: Prisma.TransactionClient,
   orgId: string,
   agentId: string,

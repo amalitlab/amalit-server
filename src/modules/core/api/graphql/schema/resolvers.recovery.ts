@@ -26,13 +26,13 @@ import { isDeadlockVictim } from '../../../lib/memoryLockConflict.js';
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { liveTxContext } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity } from './resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, nodeNotFoundError, requireMemoryWriteAccess, withoutRequestCaches, requireCallerIdentity, type ContextBase } from './resolvers.helpers.js';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { ownerLimitCaller, requireNodeHeadroom } from '../../../../auth/lib/ownerLimits/nodes.js';
 
 /** Expected authorization failures alone collapse to a concealed recovery miss. */
 /** R131: no recovery capability is inferred from a credential holder or run's on-behalf-of user. */
-function recoveryPrincipal(ctx: Context): boolean {
+function recoveryPrincipal(ctx: ContextBase): boolean {
   return !!ctx.userId && !ctx.impersonation && !isRunPrincipal(ctx) && !ctx.appKeyId;
 }
 
@@ -49,14 +49,14 @@ export type RecoverableMemoryRow = {
 };
 
 /** Same point gates as ordinary content and writes, with explicit owning-scope liveness. */
-export async function canRecoverMemory(ctx: Context, memoryId: string): Promise<boolean> {
+export async function canRecoverMemory(ctx: ContextBase, memoryId: string): Promise<boolean> {
   if (!recoveryPrincipal(ctx)) return false;
   const memory = await ctx.db.memory.findUnique({ where: { id: memoryId }, include: { organization: true, app: true } });
   return memory ? canRecoverMemoryRow(ctx, memory) : false;
 }
 
 /** {@link canRecoverMemory} on a row the caller already fetched — the batched fan-out path. */
-export async function canRecoverMemoryRow(ctx: Context, memory: RecoverableMemoryRow): Promise<boolean> {
+export async function canRecoverMemoryRow(ctx: ContextBase, memory: RecoverableMemoryRow): Promise<boolean> {
   if (!recoveryPrincipal(ctx)) return false;
   if (memory.deletedAt || memory.organization?.deletedAt || memory.app?.deletedAt || memory.app?.uninstalledAt) return false;
   if (!(await isMemoryReadableCached(ctx, memory.id))) return false;
@@ -65,7 +65,7 @@ export async function canRecoverMemoryRow(ctx: Context, memory: RecoverableMemor
 }
 
 /** Recovery-authorized subset of an already scoped memory set; no all-memory/admin fallback. */
-export async function recoveryMemoryIds(ctx: Context, ids: readonly string[]): Promise<string[]> {
+export async function recoveryMemoryIds(ctx: ContextBase, ids: readonly string[]): Promise<string[]> {
   const allowed: string[] = [];
   for (const id of new Set(ids)) if (await canRecoverMemory(ctx, id)) allowed.push(id);
   return allowed;

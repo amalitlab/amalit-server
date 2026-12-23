@@ -27,10 +27,10 @@
  * READ only: every caller folds it as READ_ONLY, and no write gate consults it. It is neither an attachment nor a grant, so
  * #5321's removal of link reads does not touch it (and a read grant never names the App's own memories). An encrypted memory changes nothing: its content still needs a cached session key.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isPureAppKeyShape } from '../../auth/lib/auth/pureAppKeyShape.js';
 import { appTenantRowFilter } from '../../core/lib/auth/appIdTenant.js';
 import { isRunPrincipal } from '../../auth/lib/auth/runPrincipal.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 type OwnMemoryPrincipal = {
   appId?: string | null; userId?: string | null; sessionId?: string | null; impersonation?: unknown;
@@ -55,7 +55,7 @@ export function mayBeOwnAppMemory(
  * and for an App that is deleted, uninstalled or whose organization is deleted.
  */
 export async function ownAppMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   auth: OwnMemoryPrincipal,
   onlyMemoryIds?: readonly string[],
 ): Promise<Set<string>> {

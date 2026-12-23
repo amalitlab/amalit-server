@@ -19,8 +19,7 @@ import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/auth
 import { MemoryNotFoundError } from '../../../../core/lib/asset/gate.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { subscribedAgentMemoryAdmitted } from '../../../../core/lib/auth/memorySubscriptionAccess.js';
-import {
-  type Context,
+import { type Context,
   type AgentMemoryRole,
   AGENT_INCLUDE,
   holdsContentReadIndependently,
@@ -28,8 +27,7 @@ import {
   requireAgentAccess,
   requireCallerIdentity,
   requireMemoryWriteAccess,
-  userPrincipalOnly,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  userPrincipalOnly, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { lockAppInstallation } from '../../../lib/appInstallations.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
@@ -69,7 +67,7 @@ import { assertLinkAllowedForPublicAgent, isExcludedFromCoveredSet } from '../..
  * agent reaches the memory only inside the App that owns it (#1376).
  */
 async function sameAppAttachAdmitted(
-  ctx: Context,
+  ctx: ContextBase,
   agent: { id: string; organizationId: string | null; ownerUserId: string | null },
   memory: { appId: string | null; class: string; organizationId: string | null; ownerUserId: string | null; userMemoryOfAgentId: string | null },
 ): Promise<boolean> {
@@ -189,7 +187,7 @@ async function sameAppAttachAdmitted(
  * gets an actionable `FORBIDDEN`, since existence is not a secret from them.
  */
 export async function requireAgentMemoryGrant(
-  ctx: Context,
+  ctx: ContextBase,
   agent: { id: string; organizationId: string | null; ownerUserId: string | null; visibility: string | null },
   memory: {
     id: string;
