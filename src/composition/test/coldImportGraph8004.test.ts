@@ -1,6 +1,6 @@
 /**
  * The setup's cold imports stay small (hadron-server#8004). Six `beforeAll` hooks of the test setup
- * (`src/composition/test/fillAboveCore.ts`: 3, `src/modules/platform/test/fill.ts`: 2, `src/modules/team/test/fill.ts`: 1)
+ * (`src/composition/test/fillComposition.ts`: 1 + 1, `src/modules/analytics/test/fill.ts`: 1, `src/tools/gh/test/fill.ts`: 1, `src/modules/platform/test/fill.ts`: 2, `src/modules/team/test/fill.ts`: 1)
  * import a module before every test file. On a loaded host that load outlasted vitest's 10 s hook default and failed
  * whole files in setup (#7688),
  * because three of the hooks reached most of the tree for one error class each: the GraphQL admission plugin through the
@@ -27,11 +27,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 const HOOK_ENTRIES: ReadonlyArray<{ hook: string; entry: string; maxFiles: number }> = [
   { hook: 'platform/test/fill.ts ownedNodeFamilies', entry: 'src/modules/platform/lib/ownedNodeFamilies.ts', maxFiles: 40 },
   { hook: 'platform/test/fill.ts chatEncryption', entry: 'src/modules/platform/lib/chatEncryption.ts', maxFiles: 35 },
-  { hook: 'fillAboveCore.ts usageRecorder', entry: 'src/modules/analytics/lib/usageRecorder.ts', maxFiles: 25 },
-  { hook: 'fillAboveCore.ts nodesMovedFiller', entry: 'src/tools/gh/integrations/github/nodesMovedFiller.ts', maxFiles: 15 },
+  { hook: 'analytics/test/fill.ts usageRecorder', entry: 'src/modules/analytics/lib/usageRecorder.ts', maxFiles: 25 },
+  { hook: 'tools/gh/test/fill.ts nodesMovedFiller', entry: 'src/tools/gh/integrations/github/nodesMovedFiller.ts', maxFiles: 15 },
   { hook: 'team/test/fill.ts hostKey', entry: 'src/modules/team/lib/hostOperations/hostKey.ts', maxFiles: 25 },
-  { hook: 'fillAboveCore.ts clientErrorMappings', entry: 'src/composition/api/graphql/clientErrorMappings.ts', maxFiles: 85 },
-  { hook: 'fillAboveCore.ts toolRefusals', entry: 'src/composition/mcp/toolRefusals.ts', maxFiles: 90 },
+  { hook: 'fillComposition.ts clientErrorMappings', entry: 'src/composition/api/graphql/clientErrorMappings.ts', maxFiles: 85 },
+  { hook: 'fillComposition.ts toolRefusals', entry: 'src/composition/mcp/toolRefusals.ts', maxFiles: 90 },
 ];
 
 /** Files that pull most of the tree. Before #8004 each was reached by one of the hooks above. */
