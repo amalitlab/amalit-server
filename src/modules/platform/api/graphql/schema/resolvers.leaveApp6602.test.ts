@@ -83,6 +83,26 @@ describe('#6602 leaveApp worker-admission refusal text', () => {
    expect(await snapshot()).toEqual(before);
   });
  }
+ // Security F1: the locked re-check inside the transaction must answer with the same sentence as the first check.
+ for (const lost of ['revoked', 'signer-demoted'] as const) it(`grant ${lost} after the first check: the re-check gives the same sentence`, async () => {
+  await giveGrant();
+  let done = false;
+  const client = new Proxy(db, { get(target, key) {
+   if (key === '$transaction') return async (callback: any, options: any) => {
+    if (!done) {
+     done = true;
+     if (lost === 'revoked') await db.$executeRaw`UPDATE grants SET revoked_at = clock_timestamp(), revoked_by = ${f.other.id} WHERE app_id = ${f.app.id}`;
+     else await db.orgMember.update({ where: { organizationId_userId: { organizationId: f.org.id, userId: f.other.id } }, data: { role: 'READER' } });
+    }
+    return (target as any).$transaction(callback, options);
+   };
+   const value = (target as any)[key]; return typeof value === 'function' ? value.bind(target) : value;
+  } });
+  const { members, events } = await snapshot(); // grants are left out: the test itself revokes one mid-call
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound({ db: client })))).toEqual(refusedSentence);
+  expect(done).toBe(true);
+  expect(await snapshot()).toMatchObject({ members, events });
+ });
  // Positive controls: the same fixture admits, so the refusals above do not come from a broken fixture.
  it('control: a live role-Agent grant admits the leave', async () => {
   await giveGrant();

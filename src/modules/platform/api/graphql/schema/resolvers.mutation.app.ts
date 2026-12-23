@@ -305,6 +305,7 @@ async function removeAppMemberWithAdmission(
   },
   ctx: Context,
   expectedAdmission?: StaffActAdmission,
+  refusal?: () => Error,
 ): Promise<boolean> {
   // #764 + #816 review: appRef/userRef accept id / URN / (user) handle; an
   // email is refused by shape (hadron-internal#117). #4142 (S6 chunk F) dropped the deprecated appId/userId aliases:
@@ -318,8 +319,10 @@ async function removeAppMemberWithAdmission(
   assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-  const forbidRemove = () =>
-    forbiddenError('Forbidden: only org admins, App owners, or the user themselves can remove members');
+  // #6602: `leaveApp` passes its own fixed refusal, so the locked re-check answers a grant lost after the first check
+  // with the same sentence as the first check; every other door keeps the member-removal text.
+  const forbidRemove = refusal ?? (() =>
+    forbiddenError('Forbidden: only org admins, App owners, or the user themselves can remove members'));
 
   // #2448: a principal that is not the direct user is refused outright, the
   // self-leave arm included, and before the target is resolved.
@@ -1641,7 +1644,7 @@ export const appMutations = {
         await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId });
       } else {
         // Reuse the locked member gate and canonical removal/no-op records for a worker's self-leave.
-        await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission);
+        await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission, () => forbiddenError(LEAVE_APP_REFUSAL));
       }
       return { appId: resolvedAppId, userId: ctx.userId };
     },
