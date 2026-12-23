@@ -258,3 +258,19 @@ describe('#8292 a platform admin keeps the path it had', () => {
     expect(rows.reduce((m, r) => (r.used > m ? r.used : m), 0n)).toBe(1n);
   }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });
+
+// #8292 BLIND F5 (Axel): account merge is a person-only act (cor:dmo:050:12; personAsThemselves.ts), so its begin door is
+// the shared person gate, not a hand-written list. Open to every person now, it must refuse each non-person shape the
+// gate names: a refused session binding (a worker whose session ended must not become its human driver, cor:agt:050:08),
+// a run principal and a worker credential.
+describe('#8292 only a person acting as themselves begins a merge consent', () => {
+  it.each([
+    ['a refused session binding', { sessionBindingRefused: true }],
+    ['a run principal', { clientId: 'run:m8145-run' }],
+    ['a worker credential', { workerCredential: { id: 'cred', sessionId: 'sess', workerId: 'worker' } }],
+  ] as const)('a holder through %s is refused FORBIDDEN and nothing is written', async (_label, extra) => {
+    const p = await people();
+    await expect(begin(person(p.source.id, extra as Partial<AuthRequest>), p.source.id, p.target.id)).rejects.toMatchObject(forbidden);
+    expect(await db.userMergeConsent.count()).toBe(0);
+  });
+});
