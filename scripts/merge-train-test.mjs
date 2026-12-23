@@ -95,6 +95,9 @@ export function testDatabaseUrl(from = process.env) {
   if (url.password || ['password', 'sslpassword', 'passfile', 'sslkey'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a password or a key, which the batch would read' };
   // libpq also takes the host from hostaddr, or from a service entry (service, servicefile), which may carry a password too
   // (#8083 item 2). node-postgres ignores them today; the URL is refused before a client that reads them is ever used.
+  // #8127 item 3 (the train owner's nod on the issue): libpq parameters that name files (sslcert, sslrootcert, sslcrl) or pass
+  // server settings (options) are refused too, for hygiene: none is a secret in the URL, but the batch has no use for them.
+  if (['sslcert', 'sslrootcert', 'sslcrl', 'options'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a parameter that names a file or passes server settings (sslcert, sslrootcert, sslcrl, options)' };
   if (!LOOPBACK.has(url.hostname) || ['host', 'hostaddr', 'service', 'servicefile'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one, or a parameter that can (host, hostaddr, service, servicefile)' };
   return { ok: true, url: raw };
 }
@@ -124,6 +127,14 @@ process.stdout.write(JSON.stringify({
  * reason }`. The reason names files and variables by count or name only, never a value.
  */
 export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
+  // #8127 item 9 (nod on the issue): the run directory is bound over the sandbox's /tmp, so a worktree under /tmp would be hidden
+  // and the sandbox would fail with a reason that blames user namespaces; refuse it with its own reason instead.
+  // Only the real bubblewrap mounts it: a stand-in a test names (any other `bwrap`) mounts nothing over /tmp.
+  let realWorktree;
+  try { realWorktree = realpathSync(worktree); } catch { realWorktree = worktree; }
+  if (bwrap === DEFAULT_BWRAP && [worktree, realWorktree].some((w) => w === '/tmp' || w.startsWith('/tmp/'))) {
+    return { ok: false, reason: 'no execution boundary: the worktree is under /tmp, which the sandbox replaces with the run directory; build it elsewhere (set TMPDIR to a directory outside /tmp)' };
+  }
   if (!existsSync(bwrap)) return { ok: false, reason: `no execution boundary: bubblewrap is not installed at ${bwrap}` };
   // Like every git of the train: no fsmonitor and no untracked cache, as command-line configuration (#8107).
   const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8', env: trainGitEnv(from) });
@@ -144,7 +155,12 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
   // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead; so is
   // a bind of a directory that contains HOME.
-  const shallow = bound.filter((forms) => forms.some((b) => homes.some((h) =>
+  // #8127 item 8 (nod on the issue): a bound path whose real path is the real path of a direct entry of HOME is refused too, so
+  // a HOME entry that is itself a link out, named through another link, cannot be bound unseen (#8115 SECURITY F4).
+  const entryReals = new Set();
+  try { for (const e of readdirSync(realHome)) { try { entryReals.add(realpathSync(join(realHome, e))); } catch { /* a dangling entry has no real path */ } } }
+  catch { /* the listing below reports it */ }
+  const shallow = bound.filter((forms) => forms.some((b) => entryReals.has(b) || homes.some((h) =>
     (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h))));
   if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it, or contain${shallow.length === 1 ? 's' : ''} it` };
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.

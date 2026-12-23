@@ -78,6 +78,13 @@ describe('#8083 item 2: testDatabaseUrl refuses every libpq way to name another 
     expect(r.reason).not.toContain(SENTINEL);
   });
 
+  // #8127 item 3 (the train owner's nod, on the issue): libpq parameters that name a file or pass server settings are refused too.
+  it.each(['sslcert', 'sslrootcert', 'sslcrl', 'options'])('%s is refused (#8127 item 3)', (k) => {
+    const r = testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://t@localhost/x?${k}=${SENTINEL}` });
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/names a file or passes server settings/) });
+    expect(r.reason).not.toContain(SENTINEL);
+  });
+
   it.each(['password', 'sslpassword', 'passfile', 'sslkey'])('%s is refused as a secret', (k) => {
     const r = testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://t@localhost/x?${k}=${SENTINEL}` });
     expect(r).toEqual({ ok: false, reason: expect.stringMatching(/carries a password or a key/) });
@@ -290,7 +297,7 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     mkdirSync(home);
     for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
     const fence = establishBoundary({ worktree, runDir, home });
-    if (!fence.ok && !/probe did not run|bubblewrap is not installed/.test(fence.reason)) throw new Error(fence.reason);
+    if (!fence.ok && !/probe did not run|bubblewrap is not installed|worktree is under \/tmp/.test(fence.reason)) throw new Error(fence.reason);
     if (!fence.ok) {
       // As in the item 9 test below: a host without the sandbox skips visibly; a train host sets AMALIT_REQUIRE_BOUNDARY=1.
       expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
@@ -327,5 +334,29 @@ describe('#8127: the boundary pins the #8115 seats left open', () => {
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
     expect(input?.paths.flat()).not.toContain(join(linkHome, '.cache'));
     expect(input?.paths.flat()).toContain(join(home, 'secret'));
+  });
+
+  it('item 8: a bound path whose real path is the real path of a direct entry of HOME is refused (HOME is a link to a link, #8115 security finding 4)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(home);
+    mkdirSync(join(root, 'elsewhere'));
+    symlinkSync(join(root, 'elsewhere'), join(home, '.cfg'));
+    // The bind is outside HOME and named through another link, so only its real path shows it is what `.cfg` leads to.
+    const middle = join(root, 'middle');
+    symlinkSync(join(root, 'elsewhere'), middle);
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: middle } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
+  it('item 9: a worktree under /tmp is refused with its own reason, not the user-namespace one', () => {
+    const under = mkdtempSync('/tmp/mt8127-');
+    try {
+      const fence = establishBoundary({ worktree: under, runDir: join(under, 'run') });
+      expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/the worktree is under \/tmp/) });
+      expect(fence.reason).not.toMatch(/user namespaces/);
+      // A stand-in sandbox mounts nothing over /tmp, so it is not refused for it.
+      expect(establishBoundary({ worktree: under, runDir: join(under, 'run'), bwrap: join(under, 'none') }).reason).toMatch(/bubblewrap is not installed/);
+    } finally { rmSync(under, { recursive: true, force: true }); }
   });
 });
