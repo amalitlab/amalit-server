@@ -7,7 +7,11 @@
  * The answers are the ones a fresh search gives. A caller that needs a match inside a bound compares the offsets itself.
  */
 
-/** Test seam: a count of the characters the searches of one {@link Lookups} read, handed in by a pin that bounds the work and not the wall clock. */
+/**
+ * Test seam: a count of the characters the searches of one {@link Lookups} read, handed in by a pin that bounds the work and not the wall clock.
+ * Only the escape pass (`escapeUnterminatedHtml`) takes one; the `Lookups` of the fence-close path are built without, so what they read is in the
+ * native count and on the clock, not in this one.
+ */
 export interface LookupMeter { chars: number }
 
 /** What a search from `from` found: where (-1 for none). */

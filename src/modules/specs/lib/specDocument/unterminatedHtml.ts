@@ -359,7 +359,7 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
 function firstLiveRawStart(text: string, first: number, close: number, bareBang: boolean, look: Lookups): { at: number; name: string } {
   const nameAt = (at: number): string => {
     const name = /^<([A-Za-z]+)/.exec(text.slice(at, at + 16))?.[1];
-    if (name === undefined) throw new Error(`no raw-text start at ${at}`);
+    if (name === undefined) throw new TypeError(`no raw-text start at ${at}`);
     return name.toLowerCase();
   };
   const name = nameAt(first);

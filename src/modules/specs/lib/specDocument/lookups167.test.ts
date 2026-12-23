@@ -45,6 +45,12 @@ describe('match and next', () => {
     expect(look.next('<', /</g, 6)).toEqual({ at: -1, end: -1 });
     expect(meter.chars).toBe(6);
   });
+  it('next finds matches of more than one character, with their ends', () => {
+    const look = new Lookups('a</b>c</d>');
+    expect(look.next('end', /<\/\w>/g, 0)).toEqual({ at: 1, end: 5 });
+    expect(look.next('end', /<\/\w>/g, 2)).toEqual({ at: 6, end: 10 });
+    expect(look.next('end', /<\/\w>/g, 7)).toEqual({ at: -1, end: -1 });
+  });
   it('next keeps two patterns under one key apart', () => {
     const look = new Lookups('a<b>');
     expect(look.next('k', /</g, 0).at).toBe(1);

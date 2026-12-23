@@ -186,6 +186,10 @@ describe('what the pass reads grows with the body', () => {
     'hidden starts, a comment that ends before a long text', 'hidden starts, a raw element that never ends', 'hidden starts, a raw element that ends far off',
     'hidden starts, a tag that runs through every line',
   ]);
+  it('names only shapes that exist in the budget list', () => {
+    const labels = new Set([...LOOKUP_SHAPES, ...MORE_SHAPES].map(([label]) => label));
+    expect([...REFERENCE_OVER_BUDGET].filter((label) => !labels.has(label))).toEqual([]);
+  });
   it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('the work stays under the budget: %s', (label, unit, head, tail) => {
     const body = filled(unit, 32_000, head, tail);
     expect(nativeReads(() => pass.neutraliseBodyEnd(body, quiet))).toBeLessThan(BUDGET * body.length);
@@ -264,8 +268,8 @@ describe('the output is the one the pass gave before', () => {
   // Both passes throw on a few bodies (hadron-internal#159): that is an outcome to compare, and it is compared by kind only, so a fix of #159 does
   // not break every body that throws today. The bodies that throw on both sides are counted, though, so one that starts to throw (or stops) is seen:
   // the count is pinned below, and a fix of #159 changes it on purpose.
-  const bothThrow: string[] = [];
-  const expectSame = (body: string): void => {
+  // `expectSame` returns whether the body threw on both sides, so the count is the caller's own and no test depends on the order of the others.
+  const expectSame = (body: string): boolean => {
     const [before, after] = [reference, pass].map((m) => {
       let noCloser = 0;
       try {
@@ -274,8 +278,8 @@ describe('the output is the one the pass gave before', () => {
         return { escaped, scans, whole: m.neutraliseBodyEnd(body, () => { noCloser += 1; }), closeScans: m.scansOfLastCloseForTests(), noCloser };
       } catch (error) { return { threw: error instanceof Error ? error.name : typeof error }; }
     });
-    if ('threw' in before! && 'threw' in after!) bothThrow.push(body);
     if (JSON.stringify(after) !== JSON.stringify(before)) expect({ body, ...after }).toEqual({ body, ...before });
+    return 'threw' in before! && 'threw' in after!;
   };
 
   it.each([...LOOKUP_SHAPES, ...MORE_SHAPES])('for a long body: %s', (_label, unit, head, tail) => {
@@ -296,8 +300,7 @@ describe('the output is the one the pass gave before', () => {
     // The scan must still see the files beside this one: a floor that is a tripwire for a scan gone blind, not a measure. This file's own literals are
     // not scanned (they are inputs of its other tests), so the count does not move with them. Raise the floor by hand when the pinned bodies grow a lot.
     expect(bodies.length).toBeGreaterThan(PINNED_BODIES_FLOOR);
-    bodies.forEach(expectSame);
-    expect(bothThrow).toHaveLength(THROWING_PINNED_BODIES);
+    expect(bodies.filter((body) => expectSame(body))).toHaveLength(THROWING_PINNED_BODIES);
   }, 60_000);
 
   it.each(['<a x=1\fy="a>b', '<a x=1\fy="a>b">', 'a <b x=1\fy=">" '])('for a value that ends at a form feed: %j', (body) => { expectSame(body); });
