@@ -1,5 +1,5 @@
 /**
- * #7902 (follow-ups of #7868 and #8073): three gates of core's MCP tools that no test killed, each moved verbatim from the
+ * #7902 (follow-ups of #7868 and #8073): four gates of core's MCP tools that no test killed, each moved verbatim from the
  * composition. Every pin below was checked against its mutant (named in each test and in the pull request).
  *
  * 1. `amalit_list_memories` folds in the caller's own personal/private memories only through `canReadMemory`
@@ -8,6 +8,10 @@
  *    an inherited node's edge whose far end is in a memory the reader cannot read must not be shown.
  * 3. `amalit_move_node` refuses a source memory the caller may write but not read (`isWriteBeyondRead`, #2206 (B),
  *    `core/mcp/nodeDeleteMoveTools.ts`), before any authority is locked, and moves nothing.
+ * 4. `amalit_list_memories` with no registered context kind (the missing owner kind) is a fault, never a scope line that
+ *    names the App by its id (`core/mcp/memoryListTools.ts`).
+ * 5. (#8164 item 4) `amalit_move_node`'s in-transaction `isWriteBeyondRead`, which pin 3's preflight refusal hides: a read
+ *    a read revoked during the definition-authority wait.
  *
  * Pin 3 needs a caller who writes an Agent's instructions without reading them, which no rule grants today: the
  * access-rules record is swapped in `core`'s register (no module is mocked), as `resolvers.updateNodes6972.test.ts` does.
@@ -124,7 +128,56 @@ describe('#7902 3: amalit_move_node refuses a source memory the caller writes bu
   });
 });
 
-describe('#7902 item 3: amalit_list_memories with no registered context kind is a fault, not a line naming the App by id', () => {
+describe('#8164 item 4: amalit_move_node judges the source again inside the transaction, after the definition-authority wait', () => {
+  let restore: (() => void) | null = null;
+  afterEach(() => { restore?.(); restore = null; });
+
+  it('a caller who reads and writes the source at the preflight and loses the read during the wait is refused, and nothing moves', async () => {
+    // Mutant: drop `if (await isWriteBeyondRead(tx as never, attemptAuth, fromMemory.id)) throw new MoveSourceBeyondReadError();`
+    // in the transaction of nodeDeleteMoveTools.ts: red (the node moves). Dropping only the preflight check (pin 3's mutant) stays
+    // green here, because the preflight passes this caller: the read is lost after it.
+    //
+    // The wait is `writeAuthorityLocks.definition`, the first statement of the transaction. The wrapper below revokes the
+    // caller's read there, before the lock call continues, which is a read revocation landing during the wait. No real arm
+    // lets a non-owner read a user-owned Agent's instructions, so the read is the one non-owner arm of the point gate
+    // (`personOwnedAppIdMembers.isMember`, swapped for a flag the wrapper clears); the write door (`definitionManagers.manages`,
+    // swapped to answer true, as in pin 3) stays open, which is the write-without-read the guard exists for.
+    const n = generateId().slice(-8).toLowerCase();
+    const owner = await db.user.create({ data: { handle: `mvown8164-${n}`, roles: ['READER'] } });
+    const writer = await db.user.create({ data: { handle: `mvwri8164-${n}`, roles: ['READER'] } });
+    const system = await db.memory.create({ data: { class: 'system', ownerUserId: owner.id, name: 'instructions', urn: `${owner.handle}:agent-system` } });
+    await db.agent.create({ data: { id: generateId(), name: 'agent', urn: `${owner.handle}:agent`, ownerUserId: owner.id, systemMemoryId: system.id } });
+    const dest = await db.memory.create({ data: { class: 'personal', userId: writer.id, ownerUserId: writer.id, name: 'mine', urn: `${writer.handle}:mine` } });
+    const moved = await db.node.create({ data: { memoryId: system.id, loc: 'secret', name: 'secret', content: 'instructions8164' } });
+
+    const was = coreNeeds.use('memoryAccessRules');
+    const rules = was();
+    let reads = true;
+    let waits = 0;
+    coreNeeds.provide('memoryAccessRules', 'platform', () => ({
+      ...rules,
+      definitionManagers: { ...rules.definitionManagers, manages: async (ask) => ask.memoryId === system.id || rules.definitionManagers.manages(ask) },
+      personOwnedAppIdMembers: { ...rules.personOwnedAppIdMembers, isMember: async (ask) => (ask.row.id === system.id ? reads : rules.personOwnedAppIdMembers.isMember(ask)) },
+      writeAuthorityLocks: {
+        ...rules.writeAuthorityLocks,
+        definition: (ask) => { waits += 1; reads = false; return rules.writeAuthorityLocks.definition(ask); },
+      },
+    }));
+    restore = () => coreNeeds.provide('memoryAccessRules', 'platform', was);
+    // What the preflight sees: the caller writes and reads the source.
+    expect(await canWriteToMemory(db, userAuth(writer.id), system.id)).toBe(true);
+    expect(await canReadMemory(db, userAuth(writer.id), system.id)).toBe(true);
+
+    const result = await mcp(userAuth(writer.id)).callTool('amalit_move_node', { urn: `hrn:node:${system.urn}:secret`, targetUrn: `hrn:node:${dest.urn}:taken` });
+    expect(waits).toBe(1);
+    expect(reads).toBe(false);
+    expect(result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'Source memory not found.' }] });
+    expect(await db.node.findUnique({ where: { id: moved.id }, select: { memoryId: true, loc: true, deletedAt: true } })).toEqual({ memoryId: system.id, loc: 'secret', deletedAt: null });
+    expect(await db.node.count({ where: { memoryId: dest.id } })).toBe(0);
+  });
+});
+
+describe('#7902 4: amalit_list_memories with no registered context kind is a fault, not a line naming the App by id', () => {
   const ownerKinds = coreNeeds.each('ownerKinds')[0]!;
   afterEach(() => { coreNeeds.provide('ownerKinds', 'platform', ownerKinds); });
 

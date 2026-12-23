@@ -17,7 +17,7 @@ export const scopeNoteLine = (r: SearchScopeResolution): string => {
           : 'your user-owned memories (no organization)';
   const dropped =
     r.droppedCount > 0
-      ? ` — ${r.droppedCount} ${r.droppedCount === 1 ? 'memory' : 'memories'} in this scope are not readable by you and were dropped. [degraded:scope_narrowed]`
+      ? ` — ${r.droppedCount} ${r.droppedCount === 1 ? 'memory in this scope is' : 'memories in this scope are'} not readable by you and ${r.droppedCount === 1 ? 'was' : 'were'} dropped. [degraded:scope_narrowed]`
       : '';
   return `scope: ${what} (via ${r.source}). Pass scope: "global" for your whole organization, or a scope id / name.${dropped}`;
 };

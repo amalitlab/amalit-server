@@ -60,6 +60,7 @@ import { secretsOf } from './testAiServiceConfig.js';
 import { chatHasLiveMessage } from '../../lib/chatRoot.js';
 import { CHAT_RETRIEVAL_LIMITS, retrievalQueryOf, retrieveForTurn, type ChatRetrieval, type ChatRetrievalSummary } from '../../lib/chatRetrieval.js';
 import type { ChatTurn, ChatTurnKind, Prisma } from '../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
 /** Holger's ruling 4 (2026-11-11): platform maximums, fixed in v1 (the "set lower" setting is #6103). */
 export const CHAT_TURN_LIMITS = {
@@ -797,7 +798,7 @@ function verdictOutcome(row: ChatTurn, verdict: Record<string, unknown> | null, 
 async function loadAssistantReply(ctx: Context, chat: LocatedChat, messageId: string): Promise<string> {
   const msg = typeof messageId === 'string' && messageId.length <= 200
     ? await ctx.db.node.findFirst({
-        where: { id: messageId, memoryId: chat.root.memoryId, deletedAt: null, loc: { startsWith: `${chat.root.loc}:messages:` } },
+        where: { id: messageId, memoryId: chat.root.memoryId, deletedAt: null, loc: { startsWith: escapePrismaLikePattern(`${chat.root.loc}:messages:`) } },
         select: { loc: true, content: true, data: true },
       })
     : null;

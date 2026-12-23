@@ -27,8 +27,8 @@ export {
   type TaskApp, type TaskActor, type ManagerInstruction,
 };
 // #7497: the task write transaction lives in platform; the names proj's own callers import from here keep their path.
-import { inTaskWriteTx, type RunCreator, type KeyCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
-export { inTaskWriteTx, type RunCreator, type KeyCreator };
+import { inTaskWriteTx, type RunCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
+export { inTaskWriteTx, type RunCreator };
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
@@ -243,10 +243,10 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
 export const MAX_OWNER_WALK_DEPTH = 32;
 /**
  * #6577: the coded refusal for a parent chain the rejection cannot follow to the end (a loop, too many levels, or a parent that
- * is gone). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
+ * not in the App). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
  */
 const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
-  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. The task's parent links need repair by an App admin; nothing was changed.`, { taskId: taskRef });
+  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. No API changes a task's parent, so the links need repair in the database by the server operator; nothing was changed.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -333,7 +333,7 @@ export async function inRunTeamReadTx<T>(
   /**
    * #6014: run as the first statement of the transaction, before it waits on the App's authority anchors (as
    * `withReadableApp`'s `beforeAnchors`, #5045). The budgeted run reads (`withRosterAppRead`'s run arm,
-   * `hadron_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
+   * `amalit_team_snapshot`) pass `applyTeamReadStatementBudget` here, so the budget also bounds the anchor wait: Prisma's
    * interactive timeout does not cancel an in-flight lock statement. Unset changes nothing.
    */
   beforeAnchors?: (tx: Prisma.TransactionClient) => Promise<void>,
@@ -2923,7 +2923,7 @@ export const agentTaskMutations = {
       let depth = 0;
       while (root.parentTaskId) {
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
-        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that no longer exists in this App');
+        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that is not in this App');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
         if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'loops back to itself');
         depth += 1;

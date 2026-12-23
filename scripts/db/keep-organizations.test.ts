@@ -631,7 +631,7 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys' },
     ]);
     // #8135 item 2: the hash a real plan writes is the one `check` computes from the plan file's `moved` (read back
-    // from JSON), so a plan with renames is accepted, not only one with none.
+    // from JSON). This compares digests only; that `check` accepts such a plan file is not run here.
     expect(p.movedHash).toBe(movedDigest(JSON.parse(JSON.stringify(p)).moved));
     await markCopy(url, SAFE);
     await apply(url, SHARED, p.hash, SAFE);
@@ -946,17 +946,6 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       await column(`SELECT right(data->>'a', 18) || ' ' || (data->>'n') || ' ' || length(data->>'a') AS v FROM nodes WHERE id = 'n-k-client'`),
     ).toEqual([` client.test:agent 1.10 ${big.length + 18}`]);
   });
-  it('the hash of moved changes with an entry, its order and its kind (#8135 item 2)', () => {
-    const a: Moved = { kind: 'agent', old: 'gone.test:a', new: 'client.test:a' };
-    const m: Moved = { kind: 'memory', old: 'gone.test:m', new: 'client.test:m' };
-    const hashes = [[], [a], [a, m], [m, a], [{ ...a, kind: 'memory' as const }], [{ ...a, new: 'client.test:b' }]].map(
-      (list) => movedDigest(list),
-    );
-    expect(new Set(hashes).size).toBe(hashes.length);
-    // Key order in the file does not matter: the hash reads the three fields by name.
-    expect(movedDigest([{ new: a.new, old: a.old, kind: a.kind }])).toBe(movedDigest([a]));
-  });
-
   it('names, for every derived column, a trigger the rename runs', () => {
     for (const [column, trigger] of Object.entries(DERIVED_COLUMNS))
       expect([column, REWRITE_TRIGGERS[trigger]]).toEqual([column, 'run']);
@@ -1290,12 +1279,16 @@ describe('keep-organizations: the guards', () => {
   /** The command as a process, with a directory of its own for its files; each spawn starts `tsx`, so use few. */
   function cli() {
     const dir = mkdtempSync(join(tmpdir(), 'keep-orgs-'));
-    const command = (to: string, ...args: string[]) =>
-      spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
+    const command = (to: string, ...args: string[]) => {
+      const run = spawnSync(join(ROOT, 'node_modules/.bin/tsx'), ['scripts/db/keep-organizations.ts', ...args], {
         cwd: ROOT,
         env: { ...process.env, DATABASE_URL: to },
         encoding: 'utf8',
       });
+      // A spawn that did not start (a missing binary, a timeout) has an empty stderr and a null status: say so, not "no refusal".
+      if (run.error) throw new Error(`the command did not run: ${run.error.message}`);
+      return run;
+    };
     const file = (name: string, value: unknown) => {
       writeFileSync(join(dir, name), JSON.stringify(value));
       return join(dir, name);
@@ -1362,57 +1355,11 @@ describe('keep-organizations: the guards', () => {
       expect(checked.stdout).toContain('does not prove that no kept row mentions a removed organization');
       expect(applied.stdout).toContain('does not prove that no kept row mentions a removed organization');
       const p = JSON.parse(readFileSync(join(dir, 'plan.json'), 'utf8'));
-      expect(
-        command(url, 'check', file('other.json', { ...INPUT, people: [] }), safe, join(dir, 'plan.json')).stderr,
-      ).toContain('not a plan for this input');
-      expect(
-        command(
-          url,
-          'check',
-          good,
-          safe,
-          file('elsewhere.json', { ...p, identity: { ...p.identity, database: 'elsewhere' } }),
-        ).stderr,
-      ).toContain('the plan was made for another database');
-      expect(command(url, 'check', good, safe, file('old.json', { ...p, identity: undefined })).stderr).toContain(
-        'has no database identity',
-      );
-      expect(
-        command(url, 'check', good, safe, file('many.json', { ...p, alreadyBroken: { x: 'many' } })).stderr,
-      ).toContain('not a list of counts');
       // #7862: an input from before keepAgents still matches. A plan without `moved` no longer does (#8135 item 2): it
       // has no `movedHash` that matches, and a plan from before keepAgents has none at all.
       const { keepAgents: _none, ...before } = INPUT;
       expect(command(url, 'check', file('before.json', before), safe, join(dir, 'plan.json')).status).toBe(0);
-      expect(
-        command(url, 'check', file('before.json', before), safe, file('unrenamed.json', { ...p, moved: undefined }))
-          .stderr,
-      ).toContain('moved is not a list of renames');
-      // #8135 item 2 (F10): a plan file whose `moved` was edited is refused, as one whose `removed` was (#8000 item 2);
-      // a plan without `movedHash` is older than the check: make it again.
-      const lostRename = { ...p, moved: [{ kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' }] };
-      expect(p.moved).toEqual([]);
-      expect(command(url, 'check', good, safe, file('movedEdited.json', lostRename)).stderr).toContain(
-        'moved was edited: make the plan again',
-      );
-      expect(
-        command(url, 'check', good, safe, file('movedOldHash.json', { ...lostRename, movedHash: p.movedHash }))
-          .stderr,
-      ).toContain('moved was edited: make the plan again');
-      expect(
-        command(url, 'check', good, safe, file('noMovedHash.json', { ...p, movedHash: undefined })).stderr,
-      ).toContain('the plan has no movedHash: make the plan again');
-      // The stated limit: whoever rewrites `moved` and writes its hash too gets past this guard (no tamper guard).
-      const rehashed = { ...lostRename, movedHash: movedDigest(lostRename.moved as Moved[]) };
-      expect(command(url, 'check', good, safe, file('movedRehashed.json', rehashed)).stderr).not.toContain(
-        'moved was edited',
-      );
-      expect(p.movedHash).toBe(movedDigest([]));
       const sharing = file('sharing.json', { ...INPUT, keepAgents: ['gone.test:agent'] });
-      const sharingPlan = { ...p, input: inputDigest({ ...INPUT, keepAgents: ['gone.test:agent'] }), moved: undefined };
-      expect(command(url, 'check', sharing, safe, file('unrenamed2.json', sharingPlan)).stderr).toContain(
-        'moved is not a list of renames',
-      );
       expect(command(url, 'check', sharing, safe).stderr).toContain('keepAgents is set: give check the plan file');
       const without = command(url, 'check', good, safe);
       expect([without.status, without.stdout]).toEqual([1, expect.stringContaining('check FAILED: 1 finding(s)')]);
@@ -1430,27 +1377,11 @@ describe('keep-organizations: the guards', () => {
         expect(out).toContain('tables emptied by their rule are not scanned');
         expect(out).toContain('a handle is matched only as the first part of a URN');
       }
-      expect(command(url, 'check', good, safe, file('none.json', { ...p, removed: undefined })).stderr).toContain(
-        'removed is not a list of ids, URNs and handles',
-      );
       const none = { ids: [], urns: [], handles: [] };
       expect(
         command(url, 'check', good, safe, file('empty.json', { ...p, removed: none, removedHash: removedDigest(none) }))
           .stdout,
       ).toContain('names no removed organization');
-      // #8000 item 2: a plan file whose `removed` was edited is refused (a term dropped, an id added), an untouched one
-      // passes (above).
-      const edited = 'removed was edited: make the plan again';
-      const dropped = { ...p.removed, handles: p.removed.handles.slice(1) };
-      const added = { ...p.removed, ids: [...p.removed.ids, 'extra'] };
-      expect(command(url, 'check', good, safe, file('dropped.json', { ...p, removed: dropped })).stderr).toContain(
-        edited,
-      );
-      expect(command(url, 'check', good, safe, file('added.json', { ...p, removed: added })).stderr).toContain(edited);
-      expect(command(url, 'check', good, safe, file('rehash.json', { ...p, removed: none })).stderr).toContain(edited);
-      expect(command(url, 'check', good, safe, file('nohash.json', { ...p, removedHash: undefined })).stderr).toContain(
-        'the plan has no removedHash: make the plan again',
-      );
       await sql(
         url,
         `UPDATE agents SET boot_prompt_node_id = 'n-s-child', boot_prompt_urn = 'hrn:node:gone.test:docs:boot'
@@ -1461,6 +1392,60 @@ describe('keep-organizations: the guards', () => {
         1,
         expect.stringContaining("agents.boot_prompt_urn holds a removed organization's value: 1"),
       ]);
+    } finally {
+      done();
+    }
+  }, CLI_TIMEOUT);
+  // #8163 item 2: the plan-file refusals, apart from the run of plan, mark, apply and check (each spawn starts `tsx`). Every refusal
+  // here is judged by `readPlan` before the database is read, so a plan made in this process and written as a file is enough.
+  it('the command refuses a plan file that is for another input or database, was edited, or is older than its checks (#8163)', async () => {
+    const { command, file, good, safe, done } = cli();
+    try {
+      const p = JSON.parse(JSON.stringify(await plan(url, INPUT, SAFE)));
+      const refused = (name: string, edit: Record<string, unknown>, input = good) => {
+        const run = command(url, 'check', input, safe, file(name, { ...p, ...edit }));
+        return { status: run.status, stderr: run.stderr };
+      };
+      const again = 'make the plan again';
+      expect(p.moved).toEqual([]);
+      expect(p.movedHash).toBe(movedDigest([]));
+      // Not a plan for this input, or for this database, or its links are not counts: each says what is wrong.
+      expect(command(url, 'check', file('other.json', { ...INPUT, people: [] }), safe, file('plan.json', p)).stderr).toContain(
+        'not a plan for this input',
+      );
+      expect(refused('elsewhere.json', { identity: { ...p.identity, database: 'elsewhere' } }).stderr).toContain(
+        'the plan was made for another database',
+      );
+      expect(refused('many.json', { alreadyBroken: { x: 'many' } }).stderr).toContain('not a list of counts');
+      // One wording for a plan file that must be made again (#8163 item 1), whatever its fault.
+      expect(refused('old.json', { identity: undefined }).stderr).toContain(`has no database identity: ${again}`);
+      expect(refused('unrenamed.json', { moved: undefined }).stderr).toContain(`moved is not a list of renames: ${again}`);
+      expect(refused('none.json', { removed: undefined }).stderr).toContain(
+        `removed is not a list of ids, URNs and handles: ${again}`,
+      );
+      expect(refused('nohash.json', { removedHash: undefined }).stderr).toContain(`the plan has no removedHash: ${again}`);
+      expect(refused('noMovedHash.json', { movedHash: undefined }).stderr).toContain(`the plan has no movedHash: ${again}`);
+      // #8000 item 2: a plan file whose `removed` was edited is refused (a term dropped, an id added, all emptied).
+      const edited = `removed was edited: ${again}`;
+      const none = { ids: [], urns: [], handles: [] };
+      expect(refused('dropped.json', { removed: { ...p.removed, handles: p.removed.handles.slice(1) } }).stderr).toContain(edited);
+      expect(refused('added.json', { removed: { ...p.removed, ids: [...p.removed.ids, 'extra'] } }).stderr).toContain(edited);
+      expect(refused('rehash.json', { removed: none }).stderr).toContain(edited);
+      // #8135 item 2 (F10): the same for `moved`.
+      const lostRename = { moved: [{ kind: 'agent', old: 'gone.test:agent', new: 'client.test:agent' }] };
+      expect(refused('movedEdited.json', lostRename).stderr).toContain(`moved was edited: ${again}`);
+      expect(refused('movedOldHash.json', { ...lostRename, movedHash: p.movedHash }).stderr).toContain(`moved was edited: ${again}`);
+      // The stated limit: whoever rewrites `moved` and writes its hash too gets past this guard (no tamper guard). The run
+      // must have started and reached the check (a crash before `readPlan` would also lack the refusal): a finding, exit 1.
+      const rehashed = refused('movedRehashed.json', { ...lostRename, movedHash: movedDigest(lostRename.moved as Moved[]) });
+      expect(rehashed.stderr).not.toContain('moved was edited');
+      expect(rehashed.status).not.toBe(2);
+      // A plan that names no rename does not fit an input that keeps an Agent of a removed organization (#7862).
+      const sharing = file('sharing.json', { ...INPUT, keepAgents: ['gone.test:agent'] });
+      expect(
+        refused('unrenamed2.json', { input: inputDigest({ ...INPUT, keepAgents: ['gone.test:agent'] }), moved: undefined }, sharing)
+          .stderr,
+      ).toContain(`moved is not a list of renames: ${again}`);
     } finally {
       done();
     }

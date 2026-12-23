@@ -79,7 +79,7 @@ describe('generateWithTools partialUsage on a rejected call (#862)', () => {
   });
 
   it('a tool terminal after a completed step passes through un-wrapped and still carries the measured steps', async () => {
-    script(callStep('t', '1', { inputTokens: 10, outputTokens: 2 }), callStep('hadron_fail', '2', { inputTokens: 20, outputTokens: 3 }), textStep({ inputTokens: 99, outputTokens: 99 }));
+    script(callStep('t', '1', { inputTokens: 10, outputTokens: 2 }), callStep('amalit_fail', '2', { inputTokens: 20, outputTokens: 3 }), textStep({ inputTokens: 99, outputTokens: 99 }));
     const err = await caught(run(okTool, amalitFail));
     expect(err).toBeInstanceOf(AuthorFailError);
     expect(err.partialUsage).toEqual({ tokensIn: 30, tokensOut: 5, measuredSteps: 2 });

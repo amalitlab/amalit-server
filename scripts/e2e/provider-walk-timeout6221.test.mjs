@@ -5,7 +5,7 @@ import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,12 +49,17 @@ const FORM_TOKEN = 'FORMTOKEN-SECRET-6221';
 const COOKIE = 'COOKIE-SECRET-6221';
 const SECRETS = [SECRET, STATE, CODE, NONCE, FORM_TOKEN, COOKIE];
 
+/** The deadline the stalled cases give every step, the ones meant to succeed included, so it must outlast a slow runner (#7722). */
+const DEADLINE_MS = 1500;
+
 /**
  * A stub that answers every step of the first walk pass (GMAIL, failure pass first) except `stall`, which it handles by `mode`:
  * 'silent' accepts the request and never answers; 'body' sends the headers and never ends the body.
+ * Every request, a healthy one too, is first held for `delayMs`.
  */
-async function stubStalling(stall, mode) {
+async function stubStalling(stall, mode, delayMs = 0) {
   return listen(async (req, res) => {
+    if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
     const url = new URL(req.url, 'http://x');
     const host = `http://${req.headers.host}`;
     const json = (o) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
@@ -91,18 +96,32 @@ for (const mode of ['silent', 'body']) {
     test(`a stub that ${mode === 'silent' ? 'never answers' : 'sends headers and never ends the body'} at "${stall}" fails the walk within the deadline, naming that step and nothing secret`, async () => {
       listed = 0;
       const { base } = await stubStalling(stall, mode);
-      const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: '400' });
+      const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: String(DEADLINE_MS) });
       const text = r.out + r.err;
       assert.notEqual(r.code, 0, 'the walk exits unsuccessfully');
       assert.equal(r.signal, null, 'it exits by itself, not by the test guard');
       assert.ok(r.ms < 8000, `it exits within a short deadline (took ${r.ms} ms)`);
-      assert.match(text, new RegExp(`provider walk step "GMAIL failure ${stall}" timed out after 400 ms`), text);
+      assert.match(text, new RegExp(`provider walk step "GMAIL failure ${stall}" timed out after ${DEADLINE_MS} ms`), text);
       for (const secret of SECRETS) assert.ok(!text.includes(secret), `a secret value is printed: ${secret.slice(0, 6)}`);
       assert.doesNotMatch(text, new RegExp(base.replace(/[.]/g, '\\.')), 'no URL (it can carry state and code) is printed');
       assert.doesNotMatch(text, /127\.0\.0\.1/);
     });
   }
 }
+
+test('a healthy step that is slow to answer does not use up the deadline: the walk still fails at the step that stalls', async () => {
+  listed = 0;
+  const { base } = await stubStalling('consent-page', 'silent', 600);
+  const r = await walk({ PROVIDER_WALK_BASE: base, PROVIDER_WALK_MOCK: base, PROVIDER_WALK_TIMEOUT_MS: String(DEADLINE_MS) });
+  assert.match(r.out + r.err, new RegExp(`provider walk step "GMAIL failure consent-page" timed out after ${DEADLINE_MS} ms`), r.out + r.err);
+});
+
+test('every README command that runs in the app container goes through incus exec (the Incus backend is the default)', () => {
+  const readme = readFileSync(new URL('./README.md', import.meta.url), 'utf8');
+  const commands = readme.match(/(?:incus exec \S+ -- )?docker exec [^`\n]*hadron-e2e-NAME-app-1[^`\n]*provider-walk\.mjs/g) ?? [];
+  assert.ok(commands.length >= 2, `found ${commands.length}`);
+  for (const command of commands) assert.match(command, /^incus exec hadron-e2e-NAME -- /);
+});
 
 test('a malformed location from the consent POST fails with a fixed message that does not echo it', async () => {
   const { base } = await listen(async (req, res) => {

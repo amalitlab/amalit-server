@@ -22,6 +22,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { generateId } from '../../shared/lib/id.js';
+import { isWaitingBehind } from '../../shared/test/lockWait.js';
 import type { PrismaClient } from '../../generated/prisma/index.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 import { canReadMemory, canWriteToMemory } from '../../modules/core/mcp/access-control.js';
@@ -74,8 +75,8 @@ async function raced(
     const bPid = await bAtItsStatement;
     let blockedByA = false;
     for (const end = Date.now() + OPEN_WAIT_MS; !settled && Date.now() < end; await sleep(20)) {
-      const [row] = await db.$queryRaw<Array<{ blockers: number[] }>>`SELECT pg_blocking_pids(${bPid}::int) AS blockers`;
-      if (row!.blockers.includes(aPid)) { blockedByA = true; break; }
+      // #8117: B waits behind A directly or queued behind another waiter (the waits-for closure), not one hop.
+      if (await isWaitingBehind(db, aPid, bPid)) { blockedByA = true; break; }
     }
     // Read while A is still open: after A's commit B is free to finish.
     return { decided: answer, blockedByA, finishedWhileOpen: settled, b };

@@ -39,6 +39,7 @@ import {
 } from '../shared/lib/sentryScrubber.js';
 import { readOtelSettings } from '../shared/lib/telemetry/otelSettings.js';
 import { installPrismaEngineTracing, readPrismaEngineTracing } from '../shared/lib/telemetry/prismaEngine.js';
+import { SERVICE_NAME } from '../shared/lib/serviceName.js';
 
 const dsn = process.env.SENTRY_DSN?.trim();
 const environment =
@@ -90,7 +91,7 @@ if (otel.on) {
 if (dsn) {
   const client = Sentry.init({
     dsn,
-    initialScope: { tags: { service: 'hadron-server' } },
+    initialScope: { tags: { service: SERVICE_NAME } },
     environment,
     release: process.env.SENTRY_RELEASE || undefined,
     // The SDK's type leaves null out, but its own checks are `!= null`; instrument.test.ts pins that through the real init.

@@ -24,6 +24,7 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { chatServedPromptsById } from './resolvers.servedPrompt.js';
 import { safeEntityUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 /**
  * #3223 (#2212 A3): the ONE gate and readable-chat scope behind `myChats` and `myChatsPage`. It is the #876 chat
@@ -209,7 +210,7 @@ async function toChatRows(ctx: Context, tops: ChatRootRow[]) {
       const firstMsg = await ctx.db.node.findFirst({
         where: {
           memoryId: top.memoryId,
-          loc: { startsWith: `${top.loc}:messages:` },
+          loc: { startsWith: escapePrismaLikePattern(`${top.loc}:messages:`) },
           deletedAt: null,
         },
         // #919: `seq` alone is not a total order — chats written before
@@ -361,7 +362,7 @@ export const chatQueries = {
       const rows = await ctx.db.node.findMany({
         where: {
           memoryId: chatNode.memoryId,
-          loc: { startsWith: `${chatId}:messages:` },
+          loc: { startsWith: escapePrismaLikePattern(`${chatId}:messages:`) },
           deletedAt: null,
           // #1116: `beforeSeq` is the backward mirror of `teamChatMessages`'
           // `sinceSeq` — strictly LESS THAN, so a client pages back by passing

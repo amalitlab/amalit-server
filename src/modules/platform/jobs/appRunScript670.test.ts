@@ -3,7 +3,7 @@
  * `data.script.call = { tool, args }` makes one run-tool call with NO model hop. Scenarios S1-S5 of the rule,
  * plus the unknown-tool refusal, output/routing and the one-dispatcher structural pin. Production deps with
  * only the AI-config seam stubbed; the model seams are spies that must stay uncalled. The tool is the real
- * `hadron_create_node` (cost 1, no send), so nothing leaves the process.
+ * `amalit_create_node` (cost 1, no send), so nothing leaves the process.
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -63,7 +63,7 @@ let agentId: string;
 const makeNode = async (loc: string, extra: Record<string, unknown> = {}) =>
   (await db.node.create({ data: { id: generateId(), memoryId, loc, name: loc.split(':').pop()!, tags: [], ...extra } as never })).id;
 
-const script = (args: Record<string, unknown> = { urn: TARGET, name: 'From script', content: 'made', nodeType: 'info' }, tool = 'hadron_create_node') => ({
+const script = (args: Record<string, unknown> = { urn: TARGET, name: 'From script', content: 'made', nodeType: 'info' }, tool = 'amalit_create_node') => ({
   data: { script: { call: { tool, args } } } as never,
 });
 
@@ -120,7 +120,7 @@ describe('script node (#670, cor:agt:010:04)', () => {
     const after = await db.appRun.findUniqueOrThrow({ where: { id: run.id } });
     expect(after.tokensSpent).toBe(0);
     const hops = after.hops as Array<Record<string, unknown>>;
-    expect(hops[0]).toMatchObject({ tokensSpent: 0, toolCalls: [{ name: 'hadron_create_node', ok: true }] });
+    expect(hops[0]).toMatchObject({ tokensSpent: 0, toolCalls: [{ name: 'amalit_create_node', ok: true }] });
     // one action for the call + one for the terminal output write (memory.write), nothing for a model entry
     expect((run.budgetActions ?? 0) - (after.budgetActions ?? 0)).toBe(2);
   });
@@ -170,9 +170,9 @@ describe('script node (#670, cor:agt:010:04)', () => {
   });
 
   it('S5: script together with tools, or with extractionSpec, is refused at load', async () => {
-    for (const extra of [{ tools: ['hadron_log'] }, { extractionSpec: [{ field: 'a' }] }]) {
+    for (const extra of [{ tools: ['amalit_log'] }, { extractionSpec: [{ field: 'a' }] }]) {
       await db.node.deleteMany({ where: { memoryId, loc: 'flow:s' } });
-      await makeNode('flow:s', { data: { script: { call: { tool: 'hadron_log', args: {} } }, ...extra } as never });
+      await makeNode('flow:s', { data: { script: { call: { tool: 'amalit_log', args: {} } }, ...extra } as never });
       const run = await mint();
       expect(await executeAppRun(db, run.id, deps().d)).toBe('failed');
       expect((await failureOf(run.id)).code).toBe('NODE_LOAD_FAILED');
@@ -203,8 +203,8 @@ describe('script node (#670, cor:agt:010:04)', () => {
 
   // Gizelle P2 (#3143): rule 2 and S1 name an OUTBOUND tool: the quota and ticket of the send must be consumed
   // through the script path exactly as for a model's call. The provider client is a stub: nothing is sent.
-  describe('hadron_send_email through a script node: quota, ticket, one action (S1, S4)', () => {
-    const emailScript = (args: Record<string, unknown>) => script(args, 'hadron_send_email');
+  describe('amalit_send_email through a script node: quota, ticket, one action (S1, S4)', () => {
+    const emailScript = (args: Record<string, unknown>) => script(args, 'amalit_send_email');
     beforeEach(async () => {
       await db.resendSender.create({
         data: { id: generateId(), organizationId: orgId, fromAddress: 'Acme <agent@acme.example>', apiKeyEncrypted: encryptResendApiKey('re_test_secret') },
@@ -246,7 +246,7 @@ describe('script node (#670, cor:agt:010:04)', () => {
       expect(await quotaUsed('app')).toBe(0);
       expect(await quotaUsed('org')).toBe(0);
       const hops = (await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).hops as Array<Record<string, unknown>>;
-      expect(hops[0]).toMatchObject({ tokensSpent: 0, toolCalls: [{ name: 'hadron_send_email', ok: true }] });
+      expect(hops[0]).toMatchObject({ tokensSpent: 0, toolCalls: [{ name: 'amalit_send_email', ok: true }] });
     });
 
     it('S4 for the send: {{alertEmail}} with no value sends nothing, consumes no quota and no ticket', async () => {
@@ -309,7 +309,7 @@ describe('script node (#670, cor:agt:010:04)', () => {
   it('script together with an empty tools or extractionSpec array is also refused at load (as the import format does)', async () => {
     for (const extra of [{ tools: [] }, { extractionSpec: [] }]) {
       await db.node.deleteMany({ where: { memoryId, loc: 'flow:s' } });
-      await makeNode('flow:s', { data: { script: { call: { tool: 'hadron_log', args: {} } }, ...extra } as never });
+      await makeNode('flow:s', { data: { script: { call: { tool: 'amalit_log', args: {} } }, ...extra } as never });
       const run = await mint();
       expect(await executeAppRun(db, run.id, deps().d)).toBe('failed');
       const f = await failureOf(run.id);

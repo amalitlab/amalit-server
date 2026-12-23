@@ -7,7 +7,7 @@
  *
  * (a) an unexpected GraphQL fault is still captured and sent, with its request-scoped data intact: two concurrent
  *     requests each set a tag and a breadcrumb on their isolation scope, and each event carries its own only;
- * (b) the collector receives only our spans (scope `hadron-server`, the request lines' names), none of Sentry's or a
+ * (b) the collector receives only our spans (scope `amalit-server`, the request lines' names), none of Sentry's or a
  *     library's; since slice 3c also our metrics (at /v1/metrics, same key), which carry nothing of the library's;
  * (c) Sentry's envelopes hold no span or transaction at all (its tracing is null) and none of our trace ids.
  */
@@ -215,14 +215,14 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     const probed = scoped.filter((e) => e.tags?.probe_request);
     expect(probed.map((e) => e.tags!.probe_request).sort()).toEqual([a.rid, b.rid].sort());
     for (const event of probed) {
-      expect(event.tags!.service).toBe('hadron-server');
+      expect(event.tags!.service).toBe('amalit-server');
       const crumbs = (event.breadcrumbs ?? []).filter((c) => c.category === 'probe').map((c) => c.message);
       expect(crumbs).toEqual([event.tags!.probe_request]);
     }
     const sentEvents = items.filter(([h]) => h.type === 'event').map(([, e]) => e as { tags?: Record<string, string>; request?: unknown; exception?: unknown });
     expect(sentEvents).toHaveLength(2);
     for (const event of sentEvents) {
-      expect(event.tags).toEqual({ service: 'hadron-server' });
+      expect(event.tags).toEqual({ service: 'amalit-server' });
       expect(event.request).toEqual({ method: 'POST' });
       expect(event.exception).toEqual({ values: [{ type: 'Error' }] });
     }
@@ -250,8 +250,8 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     }
     expect(dbSpans.every((s) => s.parent !== '' && roots.some((root) => root.traceId === s.traceId))).toBe(true);
     for (const s of ours) {
-      expect(s.scope).toBe('hadron-server');
-      expect(s.resource['service.name']).toBe('hadron-server');
+      expect(s.scope).toBe('amalit-server');
+      expect(s.resource['service.name']).toBe('amalit-server');
       expect(Object.keys(s.attributes).every((k) => k.startsWith('hadron.'))).toBe(true);
     }
 

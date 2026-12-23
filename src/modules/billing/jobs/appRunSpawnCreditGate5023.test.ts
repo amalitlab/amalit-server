@@ -1,5 +1,5 @@
 /**
- * hadron-server#5023 (Billing A3): `hadron_spawn` mints its children through the real launch gate, so an item refused for want of
+ * hadron-server#5023 (Billing A3): `amalit_spawn` mints its children through the real launch gate, so an item refused for want of
  * credit is recorded among the denials as `CREDITS_EXHAUSTED: ...` (a denial is data, D-SP-5; a fan-out that fans out nothing
  * is a malfunction and throws with the reasons).
  */
@@ -30,7 +30,7 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-describe('#5023 hadron_spawn at a zero balance', () => {
+describe('#5023 amalit_spawn at a zero balance', () => {
   it('every item is refused CREDITS_EXHAUSTED: the fan-out throws, naming the code, and mints no child', async () => {
     // the parent launches while the gate is off, as a run that started with credit would have
     const parent = await mintAppRun(db, { owner: { organizationId: orgId }, appId, agentId, triggerKind: 'MANUAL', entryNodeUrn: 'spawn-cg-org::m::flow:digest', eventData: { topic: 'x' } });

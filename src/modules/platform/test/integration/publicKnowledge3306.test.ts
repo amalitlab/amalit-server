@@ -68,7 +68,7 @@ describe('#3306 PUBLIC knowledge for a principal with no user', () => {
     const node = await Q.node({}, { ref: urn(f.pub) }, f.keyPrincipal);
     expect(node).toMatchObject({ content: 'secret pub' });
   });
-  it('RED: a userless run reads it through hadron_read_node', async () => {
+  it('RED: a userless run reads it through amalit_read_node', async () => {
     expect(await amalitReadNode.execute(f.tool, { urn: urn(f.pub) })).toMatchObject({ content: 'secret pub' });
   });
   it.each(['key', 'run'] as const)('RED: the MCP point gate admits it for the %s principal, read-only', async who => {

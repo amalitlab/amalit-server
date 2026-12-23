@@ -42,6 +42,7 @@ import { nodeContentMaxBytes } from '../modules/core/lib/nodeContentLimit.js';
 import { complexityAdmissionPlugin } from './api/graphql/admissionComplexity.js';
 import { deploymentSchema, moduleEndpoints } from './api/graphql/schema/deploymentSchema.js';
 import { INSTALLED_MODULE_NAMES, moduleManifests, modules } from './modules.js';
+import { startModuleJobs } from './lib/startModuleJobs.js';
 import { recordInstalledModules } from '../modules/auth/lib/installedModules.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
@@ -855,9 +856,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
 
   // #6899: auth's jobs (`modules/auth/jobs/authJobs.ts`), in their order, here, where the last of them stood. Each is
   // off in tests and behind its own switch, as it was here.
-  for (const job of moduleManifests.auth.jobs) {
-    if (job.disabledReason() === null) await job.start();
-  }
+  await startModuleJobs('auth', moduleManifests.auth.jobs);
 
   // Background job (#930, narrowed by #1114): end sessions past `expiresAt`,
   // stamping `autoExpiredAt`. Inactivity no longer ends anything — liveness is

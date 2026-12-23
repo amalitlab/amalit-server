@@ -54,6 +54,7 @@ import { federatedRefResult, federationRefusalResult, refusalResult, urnRefusalR
 import {
   memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveMemoryByUrn, resolveNodeRefForAuth, resolveParentForRead, resolveReadableMemoryByUrn,
 } from './urnResolution.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /**
  * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
@@ -333,9 +334,15 @@ export function registerNodeReadTools(
           // nearest base that passes one down (GraphQL's node(ref:) resolves
           // in the same order). The answer keeps the base's address and says
           // it is inherited.
-          const effective = sourceReadable && memory
+          // #8194 (cor:api:040:01, ruling QLZ A): the literal loc first, then, for a `#data` ref, the parent loc, each under
+          // the same child-memory gate (`sourceReadable`): a fragment changes nothing about who may read the inherited node.
+          let effective = sourceReadable && memory
             ? await inheritedNodeAtLoc(db, memory.id, literalLoc ?? loc)
             : null;
+          if (effective?.inheritedFrom && literalLoc) matchedLiteral = true;
+          else if (!effective?.inheritedFrom && literalLoc && sourceReadable && memory) {
+            effective = await inheritedNodeAtLoc(db, memory.id, loc);
+          }
           if (!effective?.inheritedFrom) return missing();
           node = await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: nodeReadInclude });
           if (!node) return missing();
@@ -427,7 +434,7 @@ export function registerNodeReadTools(
         if (mem && memBranch) {
           // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
           const rows = await db.node.findMany({
-            where: { AND: [{ memoryId: mem.id, loc: { startsWith: locPrefix! }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
+            where: { AND: [{ memoryId: mem.id, loc: { startsWith: escapePrismaLikePattern(locPrefix!) }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
             orderBy: { loc: 'asc' },
             take: BATCH_READ_MAX_NODES + 1,
             include: readProjectionInclude,
@@ -454,7 +461,7 @@ export function registerNodeReadTools(
         const rows = await db.node.findMany({
           where: {
             memoryId: { in: inheritance.memoryIds },
-            loc: { startsWith: locPrefix! },
+            loc: { startsWith: escapePrismaLikePattern(locPrefix!) },
             deletedAt: null,
             ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
           },
@@ -696,7 +703,11 @@ export function registerNodeReadTools(
             childReadable.set(r.memoryUrn, mem && (await canReadMemory(db, auth, mem.id, EXPLICIT_REF)) ? mem.id : null);
           }
           const childId = childReadable.get(r.memoryUrn);
-          const effective = childId ? await inheritedNodeAtLoc(db, childId, r.literalLoc ?? r.loc) : null;
+          // #8194: the literal loc first, then, for a `#data` ref, the parent loc, both under the child's gate (`childId`).
+          let effective = childId ? await inheritedNodeAtLoc(db, childId, r.literalLoc ?? r.loc) : null;
+          // A literal match resolved nothing away, so it carries no notice (as the live lookup above).
+          if (effective?.inheritedFrom && r.literalLoc) fragmentByRef.delete(r.raw);
+          else if (!effective?.inheritedFrom && childId && r.literalLoc) effective = await inheritedNodeAtLoc(db, childId, r.loc);
           const inherited = effective?.inheritedFrom
             ? await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: projectionInclude, omit: { content: true } })
             : null;
@@ -988,7 +999,7 @@ export function registerNodeReadTools(
       const allNodes = await db.node.findMany({
         // #180 Bug 2: skip tombstoned children so `next` doesn't land on
         // a soft-deleted row and either error or expose stale content.
-        where: { memoryId: memory.id, loc: { startsWith: prefix }, deletedAt: null },
+        where: { memoryId: memory.id, loc: { startsWith: escapePrismaLikePattern(prefix) }, deletedAt: null },
         orderBy: { loc: 'asc' },
       });
       // Direct children only (no further colons after prefix)
@@ -1154,7 +1165,7 @@ export function registerNodeReadTools(
       // #1608 (cor:dmo:110:08) — the content tree: comments are feedback beside
       // it, found with amalit_find_nodes nodeKind COMMENTS (GraphQL contentScope).
       const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
-      if (prefix) where.loc = { startsWith: prefix + ':' };
+      if (prefix) where.loc = { startsWith: escapePrismaLikePattern(prefix + ':') };
       if (memoryId) where.memoryId = memoryId;
       // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
       else where.memoryId = { in: memoryIds };

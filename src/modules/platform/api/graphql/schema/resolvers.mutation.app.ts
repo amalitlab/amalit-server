@@ -305,6 +305,7 @@ async function removeAppMemberWithAdmission(
   },
   ctx: Context,
   expectedAdmission?: StaffActAdmission,
+  refusal?: () => Error,
 ): Promise<boolean> {
   // #764 + #816 review: appRef/userRef accept id / URN / (user) handle; an
   // email is refused by shape (hadron-internal#117). #4142 (S6 chunk F) dropped the deprecated appId/userId aliases:
@@ -318,8 +319,10 @@ async function removeAppMemberWithAdmission(
   assertUserRefIsNotEmail(userRef);
   const resolvedAppId = await resolveRequiredAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId } });
-  const forbidRemove = () =>
-    forbiddenError('Forbidden: only org admins, App owners, or the user themselves can remove members');
+  // #6602: `leaveApp` passes its own fixed refusal, so the locked re-check answers a grant lost after the first check
+  // with the same sentence as the first check; every other door keeps the member-removal text.
+  const forbidRemove = refusal ?? (() =>
+    forbiddenError('Forbidden: only org admins, App owners, or the user themselves can remove members'));
 
   // #2448: a principal that is not the direct user is refused outright, the
   // self-leave arm included, and before the target is resolved.
@@ -393,6 +396,13 @@ async function findExistingDependencyApp(db: Context['db'], organizationId: stri
     select: { id: true },
   });
 }
+
+/**
+ * #6602 / cor:dmo:050:12: the one refusal `leaveApp` gives a worker session that is not admitted. It states the
+ * requirement, not what the caller holds, and is identical for every cause (no grant, expired, spent, revoked, a signer
+ * who no longer manages the App, a refused principal): the text must never reveal whether a grant exists.
+ */
+export const LEAVE_APP_REFUSAL = "Forbidden: a worker session needs its holder's instruction, or a live signed app.members grant held by the worker or its role Agent, to leave an App. A host-launched session needs the grant.";
 
 export const appMutations = {
     regenerateAppKey: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
@@ -1627,14 +1637,14 @@ export const appMutations = {
       // Preserve legacy person cleanup: reference resolution already identified the App; no second existence probe.
       // Worker admission is carried into the locked member-removal implementation below.
       const admission = await requireInstructedAct(ctx, resolvedAppId, instruction, async () => true,
-        readActInstruction, () => forbiddenError('Forbidden: self-leave requires an instruction or own app.members grant'),
+        readActInstruction, () => forbiddenError(LEAVE_APP_REFUSAL),
         { name: 'app.members' });
       if (admission.kind === 'person') {
         // Keep legacy person cleanup, including idempotency and the existing App reference resolution.
         await leaveApp(ctx.db, { appId: resolvedAppId, userId: ctx.userId });
       } else {
         // Reuse the locked member gate and canonical removal/no-op records for a worker's self-leave.
-        await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission);
+        await removeAppMemberWithAdmission(_, { appRef: resolvedAppId, userRef: ctx.userId, instruction }, ctx, admission, () => forbiddenError(LEAVE_APP_REFUSAL));
       }
       return { appId: resolvedAppId, userId: ctx.userId };
     },

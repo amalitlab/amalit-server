@@ -2,7 +2,7 @@
  * createAssetReferenceNode — attach an existing Asset to the graph by
  * creating a `reference` node that points at it.
  *
- * This is the user-driven counterpart to what `hadron_store_file`
+ * This is the user-driven counterpart to what `amalit_store_file`
  * already does for headless runs: every stored file gets a reference
  * node so it is discoverable and citable in the graph. The node's
  * `data.asset` shape is deliberately IDENTICAL to the one storeTools

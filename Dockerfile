@@ -56,10 +56,11 @@ EXPOSE 10300
 # handling. Plain Docker Compose or a single container only records the status.
 # The probe reads the port the server actually bound from a file the server writes at listen time (src/shared/lib/portFile.ts),
 # because PORT may be a Doppler secret that the probe's own environment does not carry; PORT, then the server's default
-# 4000, are only the fallback while no file exists. Anything but a 200, including no connection, is not ready. The
+# 4000, are only the fallback while no file exists. Without AMALIT_PORT_FILE the probe reads /tmp/amalit-server.port, then the
+# name before amalit-server#8230, /tmp/hadron-server.port, for the 6-month window. Anything but a 200, including no connection, is not ready. The
 # boot-time generate/migrate/transpile runs before the port opens, hence the generous start period.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=180s --retries=5 \
-  CMD ["node", "-e", "let p;try{p=require('fs').readFileSync([process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim())||'/tmp/hadron-server.port','utf8').trim()}catch{}if(!/^[0-9]+$/.test(p||''))p=undefined;fetch('http://127.0.0.1:'+(p||process.env.PORT||4000)+'/ready').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+  CMD ["node", "-e", "let p;const e=[process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim());for(const f of e?[e]:['/tmp/amalit-server.port','/tmp/hadron-server.port']){try{p=require('fs').readFileSync(f,'utf8').trim();break}catch{}}if(!/^[0-9]+$/.test(p||''))p=undefined;fetch('http://127.0.0.1:'+(p||process.env.PORT||4000)+'/ready').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
 
 # Generate client, apply any pending migrations, then start — all at runtime
 # when DATABASE_URL is available. `migrate deploy` is the production-grade

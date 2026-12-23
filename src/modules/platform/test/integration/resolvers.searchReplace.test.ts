@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ApolloServer } from '@apollo/server';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { ensureChannelWithRoot } from '../../lib/channels.js';
@@ -587,9 +588,9 @@ describe('#1298 — concurrent edits between selection and bulk write', () => {
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
             AND pid=ANY(${paused.contenderPids}::int[]) AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid
             AND objid=${key >>> 0}::bigint::oid AND objsubid=1
-            AND ${paused.bulkPid}=ANY(pg_blocking_pids(pid))
         `;
-        expect(waits.length).toBeGreaterThan(0);
+        const behind = await lockWaitersBehind(db, paused.bulkPid); // #8117: the waits-for closure, not one hop
+        expect(waits.filter((w) => behind.has(w.pid)).length).toBeGreaterThan(0);
       }, { timeout: 8_000, interval: 10 });
     } finally {
       paused.release();

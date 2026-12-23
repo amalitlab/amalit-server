@@ -79,6 +79,28 @@ async function statements(run: (client: PrismaClient) => Promise<unknown>): Prom
   }
 }
 
+describe('#8156 — the engine reports statements in the order they answered (what `statements` waits on)', () => {
+  it('reports slow statements sent together in answer order, not in send order', async () => {
+    // A pool wider than the statements, so all of them are in flight at once and the slowest is sent first.
+    const url = new URL(process.env.DATABASE_URL!);
+    url.searchParams.set('connection_limit', '6');
+    const client = new PrismaClient({ datasourceUrl: url.toString(), log: [{ emit: 'event', level: 'query' }] });
+    const reported: string[] = [];
+    (client as any).$on('query', (e: { query: string }) => {
+      const tag = /order-probe-(\w+)/.exec(e.query)?.[1];
+      if (tag) reported.push(tag);
+    });
+    try {
+      const sent = [['slow', 0.6], ['middle', 0.3], ['fast', 0.05]] as const;
+      await Promise.all(sent.map(([tag, secs]) => client.$queryRawUnsafe(`SELECT pg_sleep(${secs})::text, 'order-probe-${tag}'`)));
+      await client.$queryRawUnsafe(MARKER_SQL);
+      expect(reported).toEqual(['fast', 'middle', 'slow']);
+    } finally {
+      await client.$disconnect();
+    }
+  });
+});
+
 describe('#7092 — statements do not follow the number of workers, nor the Apps nobody works in', () => {
   it('the due wakes of twelve workers take as many statements as those of two', async () => {
     const { app, ids } = await makeApp('team', 2);

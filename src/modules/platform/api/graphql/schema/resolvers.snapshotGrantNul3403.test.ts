@@ -5,6 +5,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { Client as PgClient } from 'pg';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { createMcpServerInstance } from '../../../../../composition/mcp/server.js';
@@ -189,11 +190,9 @@ async function finalSessionWait(endSession: boolean) {
     const deadline = Date.now() + 5000;
     while (!settled && Date.now() < deadline) {
       if (pid > 0 && enteredSessionShare) {
-        const rows = await observer.query(`SELECT pid FROM pg_stat_activity
-          WHERE pid = $1 AND state = 'active' AND wait_event_type = 'Lock'
-            AND $2::int = ANY(pg_blocking_pids(pid))
-            AND query ~ 'SELECT id FROM sessions WHERE id = .* FOR SHARE'`, [pid, blockerPid]);
-        if (rows.rowCount === 1) { sawWait = true; break; }
+        // #8117: behind the blocker directly or queued behind another waiter (the waits-for closure).
+        const waiter = (await lockWaitersBehind(observer, blockerPid)).get(pid);
+        if (waiter && /SELECT id FROM sessions WHERE id = .* FOR SHARE/s.test(waiter.query)) { sawWait = true; break; }
       }
       await new Promise(resolve => setTimeout(resolve, 10));
     }

@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { countTree, tiesOf } from './check-boundaries.mjs';
-import { ALLOWED, FOLDERS, HELPER_DIR_RE, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
+import { ALLOWED, FOLDERS, HELPER_DIR_RE, MOCK_LOOKBACK, OWNER_BASES, READ_METHODS, WRITE_METHODS, buildReport, folderOf, importsOf, isTest, modelsOf, renderMarkdown, resolveImport, tableAccessScanner, walk, withoutCommentLines } from './report-boundaries.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(HERE, '..', '..');
@@ -266,6 +266,54 @@ describe('#6962 the text scanner reads test files and test helpers as the check 
       if (mine !== theirs) differing.push(path);
     }
     expect(differing.sort()).toEqual([...KNOWN].sort());
+  }, 180_000);
+});
+
+// #7899: the README says no file under `src/` puts more than the scanner's lookback between `vi.mock(` and its `import(`. The check's parser
+// finds each such mock; the scanner reads one as a mock only when `vi` starts within MOCK_LOOKBACK characters before `import`.
+function mocksBeyondLookback(text: string, path: string): { seen: number; beyond: number } {
+  let seen = 0, beyond = 0;
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.expression.getText(source) === 'vi' &&
+      (node.expression.name.text === 'mock' || node.expression.name.text === 'doMock')) {
+      seen += 1;
+      const argument = node.arguments[0];
+      if (argument && ts.isCallExpression(argument) && argument.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        if (argument.getStart(source) - node.getStart(source) > MOCK_LOOKBACK) beyond += 1;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { seen, beyond };
+}
+
+describe('#7899 the lookback claim of the README is pinned', () => {
+  it.each(['mock', 'doMock'])('finds a planted comment past the lookback before the import of vi.%s', (call) => {
+    const mocked = (n: number) => `vi.${call}(/*${'x'.repeat(n)}*/ import('./a.js'));`;
+    expect(mocksBeyondLookback(mocked(1900), 'x.test.ts')).toEqual({ seen: 1, beyond: 0 });
+    expect(mocksBeyondLookback(mocked(2000), 'x.test.ts')).toEqual({ seen: 1, beyond: 1 });
+    expect(importsOf(mocked(2000))).toHaveLength(1);
+  });
+
+  it('no file under src/ writes one', () => {
+    const all: string[] = [];
+    walk(REPO_ROOT, 'src', all);
+    const files = all.filter((f) => f.endsWith('.ts'));
+    expect(files.length).toBeGreaterThan(1500);
+    let seen = 0;
+    const offenders: string[] = [];
+    for (const path of files) {
+      const text = readFileSync(join(REPO_ROOT, path), 'utf8');
+      if (!/\bvi\b/.test(text) || !/\b(?:mock|doMock)\b/.test(text)) continue;
+      const found = mocksBeyondLookback(text, path);
+      seen += found.seen;
+      if (found.beyond > 0) offenders.push(path);
+    }
+    expect(offenders).toEqual([]);
+    // Not vacuous: the parser finds the repository's mocks. None wraps an `import()` today, so only a planted one can be too far.
+    expect(seen).toBeGreaterThan(0);
   }, 180_000);
 });
 

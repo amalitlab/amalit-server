@@ -19,6 +19,7 @@ import { requireOwnerHeadroomMany } from '../../../auth/lib/ownerLimits/gate.js'
 import { memoryCountsAgainstOwner } from '../../../auth/lib/ownerLimits/keys.js';
 import { resetEmbeddingObligations } from '../../services/embedding/obligation.js';
 import type { MemoryClass, MemoryVisibility } from '../../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../../shared/integrations/db/likePattern.js';
 
 /**
  * Extract a parent node and its whole loc-subtree into a BRAND-NEW memory,
@@ -136,7 +137,7 @@ export async function extractParentNodeGraph(
         where: {
           memoryId: args.sourceMemoryId,
           deletedAt: null,
-          OR: [{ loc: args.parentLoc }, { loc: { startsWith: `${args.parentLoc}:` } }],
+          OR: [{ loc: args.parentLoc }, { loc: { startsWith: escapePrismaLikePattern(`${args.parentLoc}:`) } }],
         },
       });
       const parent = selectedNodes.find((n) => n.loc === args.parentLoc);

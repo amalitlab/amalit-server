@@ -15,6 +15,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph, writeFrontmatterNode } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 
 const env = vi.hoisted(() => ({ root: '', bare: '' }));
@@ -148,10 +149,8 @@ describe('#7075 item 1: the sync writes no row before its first row-lock scan', 
       try {
         // Probe the wait itself, not the sync's query text: a backend of this database that this transaction blocks.
         await vi.waitFor(async () => {
-          const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
-            SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
-              AND ${pid}::int = ANY(pg_blocking_pids(pid))) AS waiting`;
-          expect(waiting).toBe(true);
+          // #8117: directly or queued behind another waiter (the waits-for closure), not one hop.
+          expect((await lockWaitersBehind(db, pid)).size > 0).toBe(true);
         }, { timeout: 10_000, interval: 25 });
       } catch (err) {
         // The probe timed out: the sync is not waiting on us. Rolling back lets it finish, and a failure of it must not

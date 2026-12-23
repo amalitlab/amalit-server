@@ -10,6 +10,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { vi } from 'vitest';
 import { db } from '../../integrations/db/client.js';
+import { lockWaitersBehind } from '../lockWait.js';
 
 /** The `lock_timeout` every transaction the harness sees runs under. */
 export const RACE_LOCK_TIMEOUT = '5s';
@@ -214,14 +215,13 @@ async function stillTagged(contenders: readonly Contender[]): Promise<Contender[
   return contenders.filter((c) => found.has(c.tag));
 }
 
-/** The contenders whose backend is waiting on a lock the paused backend holds. */
+/**
+ * The contenders whose backend is waiting behind the paused backend: on a lock it holds, or queued behind another waiter
+ * for one (#8117: the waits-for closure, never one hop).
+ */
 async function blockedBy(pausedPid: number, contenders: readonly Contender[]): Promise<Contender[]> {
-  const rows = await db.$queryRaw<{ pid: number }[]>`
-    SELECT c.pid FROM unnest(${contenders.map((c) => c.pid)}::int[]) AS c(pid)
-    WHERE ${pausedPid}::int = ANY(pg_blocking_pids(c.pid))
-  `;
-  const found = new Set(rows.map((r) => r.pid));
-  return contenders.filter((c) => found.has(c.pid));
+  const behind = await lockWaitersBehind(db, pausedPid);
+  return contenders.filter((c) => behind.has(c.pid));
 }
 
 /** The alias rows of one entity, as `old -> replacement`, sorted. */

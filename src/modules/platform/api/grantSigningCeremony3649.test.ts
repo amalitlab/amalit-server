@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph, createDbPersonalMemory } from '../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../auth/test/softPasskey.js';
 import { upsertPlatformActions } from '../lib/grants/actions.js';
@@ -729,9 +730,8 @@ describe('decline', () => {
 async function waitingOn(blockerPid: number): Promise<boolean> {
   for (let i = 0; i < 200; i++) {
     await new Promise((res) => setTimeout(res, 25));
-    const [{ n }] = await db.$queryRawUnsafe<Array<{ n: bigint }>>(`SELECT count(*) AS n FROM pg_stat_activity
-      WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, blockerPid);
-    if (Number(n) > 0) return true;
+    // #8117: behind the blocker directly or queued behind another waiter (the waits-for closure).
+    if ((await lockWaitersBehind(db, blockerPid)).size > 0) return true;
   }
   return false;
 }

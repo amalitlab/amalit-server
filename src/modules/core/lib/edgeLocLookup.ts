@@ -1,5 +1,6 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { deriveEdgeLoc, deriveEdgeLocAlternates, compareMigratedSuffix, migratedLocSuffix } from './edgeLoc.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 
 /**
  * The loc an upsert of a DERIVED edge should address (#4583). Normally {@link deriveEdgeLoc}'s. When the name has a
@@ -112,7 +113,7 @@ async function select(
   const rows = await db.edge.findMany({
     where: {
       memoryId: edge.memoryId,
-      OR: [{ loc: { in: [primary, ...alternates] } }, ...alternates.map((a) => ({ loc: { startsWith: `${a}:` } }))],
+      OR: [{ loc: { in: [primary, ...alternates] } }, ...alternates.map((a) => ({ loc: { startsWith: escapePrismaLikePattern(`${a}:`) } }))],
     },
     select: { id: true, loc: true, name: true, sourceId: true, targetId: true },
   });

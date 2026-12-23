@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PrismaClient } from '../../../../../generated/prisma/index.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { waitForLockWaitersBlockedBy } from '../../../../../shared/test/lockWait.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { dashboardMutations } from './resolvers.dashboard.js';
 import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -120,15 +121,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-/** Resolve once some backend of this database waits on a lock `holderPid` holds. */
+/** Resolve once some backend of this database waits behind `holderPid`, directly or queued behind another waiter (#8117). */
 async function blockedBy(holderPid: number): Promise<void> {
-  for (let i = 0; i < 400; i++) {
-    const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock' AND ${holderPid}::int = ANY(pg_blocking_pids(pid))`;
-    if (n > 0) return;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  throw new Error(`no backend blocked by pid ${holderPid}`);
+  await waitForLockWaitersBlockedBy(db, holderPid, 1, 10_000);
 }
 
 const save = (client: PrismaClient, userId: string, n: number) =>
