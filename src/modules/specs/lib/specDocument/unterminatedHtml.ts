@@ -2105,7 +2105,8 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // innermost open item at or before its indent, or 0 at the top level). Indented further, it starts nothing: under a paragraph (a quote's
     // included) marked takes it as one more paragraph line.
     // The line's shape is tested first and `base` found only for a line that has it, so a long run of plain lines costs nothing per open item.
-    const endsShape = /^(?:#|>|(?:- *){3,}\r?$|(?:_ *){3,}\r?$|(?:\* *){3,}\r?$)/.exec(line.slice(indent));
+    // A thematic break takes tabs between its marks as well as spaces (marked's `hr`: ` *  \t**`, E001's LOCAL delta at fc3f77cd).
+    const endsShape = /^(?:#|>|(?:-[ \t]*){3,}\r?$|(?:_[ \t]*){3,}\r?$|(?:\*[ \t]*){3,}\r?$)/.exec(line.slice(indent));
     const ends = endsShape === null || indent - [0, ...listed].filter((c) => c <= indent).at(-1)! > 3 ? null : endsShape;
     if (ends !== null) {
       for (let k = 0; k < listed.length; k += 1) {
@@ -2132,10 +2133,11 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
     // column it is that item's sibling and opens one.
     const atBlock = item !== null && (listed.length === 0 || item[1].length >= listed.at(-1)!);
-    // Charles's QA delta at d13a3066: a marker followed by one blank and nothing else is no list item where a block starts, only as an open
-    // item's sibling: it is paragraph text, starting one or going on. marked's `list` rule wants a character after the blank (`[ \t][^\n]+?`),
-    // or none at all, so a marker followed by two blanks or more opens an empty item there (#6600 item 10; CR is a line end to marked).
-    const blankAfter = item !== null && /^[ \t]\r?$/.test(line.slice(item[1].length + item[2].length));
+    // Charles's QA delta at d13a3066: a marker followed by blanks and nothing else is no list item where a block starts (marked's `list` rule
+    // wants a character after the blank, or none at all), only as an open item's sibling: it is paragraph text, starting one or going on.
+    // #6600 item 10 (marked opens an empty item after two blanks or more) is not modelled: each way tried traded new losses in marked where a
+    // setext heading's text or underline takes the line (E001's LOCAL and Cedric's QA deltas at fc3f77cd).
+    const blankAfter = item !== null && /^[ \t]+\r?$/.test(line.slice(item[1].length + item[2].length));
     // A marker before an open item's column whose bullet differs from that item's ends that list (marked's list loop matches its own bullet
     // only), so where blanks alone follow it, it starts a block, as above.
     kinds.length = listed.length;
@@ -2628,8 +2630,12 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
     // #6427: a marker line inside an HTML block is no item. Judged only where each line between it and the fence is blank or another marker
     // line (several can sit in one block): a heading or text between them is #6024's, whose pin keeps that variant as it is.
-    const htmlType = item && (cleanBelow[j] || blankEndsRun[j])
+    // Through `blankEndsRun` only a type 7 block counts, whose markers marked still reads as items: marked ends a type 6 block elsewhere
+    // (`</div>` is a lazy line of an item above it) and reads a definition across the blank line, so there the answer stays main's (E001's
+    // LOCAL delta at fc3f77cd, F2).
+    const htmlTypeHere = item && (cleanBelow[j] || blankEndsRun[j])
       ? htmlBlockTypeOfLine(lines, lineStarts(), blockStates(), j, type7Above()) : 0;
+    const htmlType = htmlTypeHere === 7 || cleanBelow[j] ? htmlTypeHere : 0;
     if (htmlType !== 0) {
       if (htmlType === 7) markedItem = true;
       continue;
