@@ -15056,7 +15056,7 @@ const restTypeDefs = `#graphql
   workdir is the name the host knows the worker's working directory by (an Orca worktree name, or a plain directory
   name for a worker without Git); like every argument a host acts on it is a name token, never a path, a command or a
   credential (hrn:node:hadronmemory.com:specs:cor:agt:070:03). #4230: family, model, effort and accountProfile are its
-  typed launcher profile, never a command (decision G1); while the App's hostSetupSource is SERVER a worker.start
+  typed launcher profile, never a command; while the App's hostSetupSource is SERVER a worker.start
   carries the set ones, and the host builds the command from a fixed template for the family.
   """
   type HostWorkerAssignment {
