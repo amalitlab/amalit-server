@@ -777,7 +777,12 @@ async function runMergeTxn(
 
     // #8086 LOCK ORDER: the source's sign-ins and keys are written BEFORE its workers, the order the worker session credential's
     // in-transaction re-check locks in (sign-in, key, worker, session, credential). The reverse order deadlocks (40P01) against a
-    // credential write that holds the sign-in or key and waits for the worker. Keep this block above the workers update.
+    // credential write that holds the sign-in or key and waits for the worker. Keep this block above the workers update; the order is
+    // pinned by platform/test/mergeUsersLockOrder8086.test.ts. It is defence in depth for the one door that reaches the re-check
+    // (withAuthorizedTx, authorizedTx.ts): that door takes the holder's user anchor shared before any row lock, and this merge holds
+    // the source's anchor exclusive, so a credential held by the source cannot interleave with it. The order is what would guard a
+    // door that takes the sign-in or key without that anchor.
+
     // #1897 (Bindi P2-1, #2116): what descends from a sign-in is bound to the
     // sign-in's own user by composite FKs, and a sign-in's owner never changes,
     // so a lineage key or code cannot follow the merge. The source's sign-ins
@@ -789,6 +794,7 @@ async function runMergeTxn(
       WHERE ${openSignInsWhere(sourceUserId)}`;
     await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
       WHERE ${liveApiKeysWhere(sourceUserId)}`;
+
     // #1050 — worker HOLDS move to the surviving account. Unlike most rows
     // here there is no uniqueness to collide on (one user may hold many names),
     // so this is a plain retarget with no pre-delete pass.
