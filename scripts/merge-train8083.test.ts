@@ -191,7 +191,9 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
       input = JSON.parse(opts.input ?? 'null');
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
-    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run, from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack') } });
+    // A passwordless URL of its own: CI's TEST_DATABASE_URL carries a password, which the boundary refuses after the probe.
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run,
+      from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack'), TEST_DATABASE_URL: 'postgresql://t@localhost:5432/x' } });
     expect(fence.ok, fence.reason).toBe(true);
     expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
     expect(input?.paths.flat()).toContain(join(home, 'secret'));
