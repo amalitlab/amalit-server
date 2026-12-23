@@ -252,6 +252,27 @@ describe('#5976 item 4: the execution boundary', () => {
     expect(at('--setenv', 'npm_config_store_dir', join(runDir, 'pnpm-store'))).toBeGreaterThan(-1);
   });
 
+  // #8107 item 10. The fake HOME of the other cases lies under the test's temporary directory, which the sandbox never
+  // mounts, so they cannot show that a real /home is not handed on. This one puts a sentinel under the REAL home, where
+  // the operator's credentials live, and asks from inside the sandbox. Its reach: it pins that nothing under the operator's
+  // real /home is visible to the batch. It does not by itself pin `--tmpfs /home` (the sandbox mounts only an allow-list,
+  // so /home is empty without it too); that argument is pinned by position in the layout case above.
+  it('a sentinel under the real /home is invisible from inside the sandbox, and visible outside it', (ctx) => {
+    if (!REAL_HOME.startsWith('/home/')) ctx.skip();
+    const fence = establishBoundary({ worktree, runDir, home });
+    if (!fence.ok) { expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1'); ctx.skip(); }
+    const sentinel = join(REAL_HOME, `.mt8107-sentinel-${process.pid}`);
+    writeFileSync(sentinel, SENTINELS.store);
+    try {
+      const probe = `if [ -e '${sentinel}' ]; then echo VISIBLE; else echo HIDDEN; fi`;
+      expect(spawnSync('/bin/sh', ['-c', probe], { encoding: 'utf8' }).stdout.trim()).toBe('VISIBLE');
+      const [cmd, args] = fence.isolate('/bin/sh', ['-c', probe], worktree);
+      const inside = spawnSync(cmd, args, { encoding: 'utf8', env: { PATH: process.env.PATH } });
+      expect(inside.status, inside.stderr).toBe(0);
+      expect(inside.stdout.trim()).toBe('HIDDEN');
+    } finally { rmSync(sentinel, { force: true }); }
+  });
+
   it('refuses a bound path that is the operator\'s home directory or a direct entry of it, which would hand on its siblings', () => {
     const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: join(home, '.config') } });
     expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
