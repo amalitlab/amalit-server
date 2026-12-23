@@ -947,7 +947,7 @@ export async function computeEffectiveAccess(
 }
 
 /**
- * hadron-internal#191 (QXB A, cor:dmo:050:12): may a worker session's credential audit this resource at all? Only one of
+ * hadron-internal#191 (cor:dmo:050:12): may a worker session's credential audit this resource at all? Only one of
  * its own App's owner (the organization, or the person): a memory or a node by the memory rule `sessionCredentialAllows`
  * (read), anything else by the owner of the resource (an App's, an Agent's or an AI service configuration's owner, the
  * organization itself). A user is the person, owned by no one, and is left to the gates that follow. It only takes away:
@@ -992,7 +992,7 @@ export async function credentialReachesAuditedResource(
  */
 export async function callerCanAudit(
   db: PrismaClient,
-  caller: { userId?: string; roles?: Subject['roles']; workerCredentialId?: string },
+  caller: { userId?: string; roles?: Subject['roles']; workerCredentialId: string | undefined },
   resolved: ResolvedResource,
 ): Promise<boolean> {
   // hadron-internal#191: a worker session's credential audits only what its own App's owner holds, whatever its holder may.

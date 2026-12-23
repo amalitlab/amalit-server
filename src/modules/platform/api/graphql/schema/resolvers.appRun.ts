@@ -386,8 +386,15 @@ export async function mayReadAppRunWithoutOrgRole(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
-  // hadron-internal#191: asked here as well as in `canReadAppRun`, so this exported arm never admits on its own.
-  if (!(await credentialReachesRunApp(ctx, run))) return false;
+  // hadron-internal#191: the exported arm asks the bound itself, so it never admits on its own.
+  return (await credentialReachesRunApp(ctx, run)) && ownRunArm(ctx, run);
+}
+
+/** The own-run arm of {@link mayReadAppRunWithoutOrgRole}, without the bound: for `canReadAppRun`, which has asked it. */
+async function ownRunArm(
+  ctx: Context,
+  run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
+): Promise<boolean> {
   // #5077 (F3a-2; cor:dmo:050:12): a run of an App a person owns (no organization) is read by the App's own key and by a
   // user for their own run (the arms below), never by a platform admin and never by an impersonated session, a run
   // principal or an ambiguous actor. The person-run branch comes first, so no organization arm sees a null id.
@@ -414,10 +421,10 @@ export async function canReadAppRun(
   ctx: Context,
   run: { appId: string; organizationId: string | null; userId: string | null; createdBy: string | null; triggerKind: string },
 ): Promise<boolean> {
-  // hadron-internal#191 (QXB A, cor:dmo:050:12): before both arms, so neither the own-run arm nor the organization
+  // hadron-internal#191 (cor:dmo:050:12): before both arms, so neither the own-run arm nor the organization
   // READER arm admits a worker session's credential to a run of another owner's App.
   if (!(await credentialReachesRunApp(ctx, run))) return false;
-  if (await mayReadAppRunWithoutOrgRole(ctx, run)) return true;
+  if (await ownRunArm(ctx, run)) return true;
   // #5077 (F3a-2): a run of an App a person owns has no organization READER to fall back to; whoever manages that App (its
   // owner, an owner-role member) reads every run of it. Never `requireOrgRole` with a null id.
   if (run.organizationId === null) return managesPersonalAppOf(ctx, run.appId);
@@ -431,7 +438,7 @@ export async function canReadAppRun(
 }
 
 /**
- * hadron-internal#191 (QXB A, cor:dmo:050:12): a worker session's credential reads the runs of Apps of its own App's owner
+ * hadron-internal#191 (cor:dmo:050:12): a worker session's credential reads the runs of Apps of its own App's owner
  * only, whatever its holder may read; another owner's run is as no run. True for every caller without a credential, so
  * it only takes away. The owner is the run's organization, or for a run with none the App's owning person.
  */

@@ -48,7 +48,7 @@ function mayReadProperties(ctx: Context, a: AppPropertiesRow): Promise<boolean> 
         ? { id: a.id, organizationId: a.organizationId, ownerUserId: a.ownerUserId }
         : await ctx.db.app.findUnique({ where: { id: a.id }, select: { id: true, organizationId: true, ownerUserId: true } });
       if (!app) return false;
-      // hadron-internal#191 (QXB A, cor:dmo:050:12): a worker session's credential reads the properties of Apps of its own
+      // hadron-internal#191 (cor:dmo:050:12): a worker session's credential reads the properties of Apps of its own
       // App's owner only, whatever its holder may read (the manager arm below asks the same bound, #7970).
       if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
       try {

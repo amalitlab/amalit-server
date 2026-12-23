@@ -39,6 +39,7 @@ import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
 import { chatServedPromptsById } from '../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 import { canReadAppRun, mayReadAppRunWithoutOrgRole } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
+import { credentialReachesAuditedResource, type ResolvedResource } from '../../modules/platform/lib/auth/effectiveAccess.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -629,7 +630,7 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
 });
 
 /**
- * hadron-internal#191 (QXB A, cor:dmo:050:12): the reads that rest on the holder's read right are bounded by the
+ * hadron-internal#191 (cor:dmo:050:12): the reads that rest on the holder's read right are bounded by the
  * credential's reach too. Leo is ADMIN of "away"; his worker Ann's credential is for "home". Every read below answers for
  * an App, run or organization of "away" exactly as it answers for one that does not exist (or as a caller with no right
  * to it), while Leo's own key reads it, and the credential still reads its own App's.
@@ -673,7 +674,7 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
       expect(await graphql(cred, RUN, { r: run.id }), `appRun, userId ${userId}`).toBe(await graphql(cred, RUN, { r: none }));
       expect(await mcpGetRun(cred, run.id), `amalit_get_run, userId ${userId}`).toBe(await mcpGetRun(cred, none));
       expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${away.appId}`);
-      expect(await mcpGetRun(key, run.id)).toContain(run.id);
+      expect(await mcpGetRun(key, run.id)).toContain(`run-of-${away.appId}`);
     }
     expect(await graphql(cred, LATEST, { a: away.appId })).toBe(await graphql(cred, LATEST, { a: generateId() }));
     expect(await graphql(key, LATEST, { a: away.appId })).toContain(`run-of-${away.appId}`);
@@ -681,7 +682,7 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
     const own = await orgRun(team, holder);
     expect(await graphql(cred, RUN, { r: own.id })).toContain(`run-of-${team.appId}`);
     expect(await graphql(cred, LATEST, { a: team.appId })).toContain(`run-of-${team.appId}`);
-    expect(await mcpGetRun(cred, own.id)).toContain(own.id);
+    expect(await mcpGetRun(cred, own.id)).toContain(`run-of-${team.appId}`);
   }, 60_000);
 
   it('appRuns of an organization\'s App or of the organization: as for an unknown App; Leo\'s key lists them', async () => {
@@ -697,9 +698,7 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
 
   it('App.properties of an organization\'s App: null for the credential, as for a caller who may not read them; Leo\'s key reads them', async () => {
     for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
-    const credAway = await graphql(cred, PROPERTIES, { a: away.appId });
-    expect(credAway).not.toContain(`props-${away.appId}`);
-    if (credAway.startsWith('OK')) expect(credAway).toContain('"properties":null,"propertiesRevision":null');
+    expect(await graphql(cred, PROPERTIES, { a: away.appId })).toBe(`OK {"app":{"id":"${away.appId}","properties":null,"propertiesRevision":null}}`);
     expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
     expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
   }, 60_000);
@@ -766,5 +765,72 @@ describe('hadron-internal#191: the run, properties and audit reads ask the crede
     expect(await (resolvers.Query as any).appRun({}, { ref: leosRun.id }, personCredential)).toMatchObject({ id: leosRun.id, data: { held: 'leos' } });
     // An organization's run, of either organization Leo is ADMIN of: not this credential's App's owner.
     for (const t of [team, away]) expect(await canReadAppRun(personCredential, await orgRun(t, null)), `run of ${t.appId}`).toBe(false);
+  }, 60_000);
+
+  it('appRuns on a person\'s App answers the credential as it answers Leo\'s key (it lists no person\'s App), and no run', async () => {
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo191r-${s}:app`, ownerUserId: holder } });
+    await db.appRun.create({
+      data: { id: generateId(), ownerUserId: holder, appId: leos.id, agentId: team.agentId, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: 'leos-run' } },
+    });
+    const asCredential = await graphql(cred, RUNS_OF_APP, { a: leos.id });
+    expect(asCredential).toBe(await graphql(key, RUNS_OF_APP, { a: leos.id }));
+    expect(asCredential).not.toContain('leos-run');
+  }, 60_000);
+
+  /** The credential's own row id, as `effectiveAccess` passes it. */
+  const credentialId = async () => (await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId }, select: { id: true } })).id;
+  const knowledgeOf = (t: string) => db.memory.findFirstOrThrow({ where: { urn: `m7970-${s}.test:${t}-k` }, select: { id: true } });
+  const ownerOf = async (t: Target) => db.app.findUniqueOrThrow({ where: { id: t.appId }, select: { id: true, urn: true, organizationId: true, ownerUserId: true } });
+  const agentOf = (t: Target) => db.agent.findUniqueOrThrow({ where: { id: t.agentId }, select: { id: true, urn: true, organizationId: true, ownerUserId: true } });
+  const config = (data: { organizationId?: string; appId?: string; agentId?: string; hadronServerId?: string }) =>
+    db.aiServiceConfig.create({ data: { name: 'c', provider: 'openai', model: 'm', ...data }, select: { id: true, hadronServerId: true, organizationId: true, appId: true, agentId: true } });
+
+  it('credentialReachesAuditedResource: every kind answers for its owner, "home" admitted and "away" refused', async () => {
+    const id = await credentialId();
+    const reaches = (r: unknown) => credentialReachesAuditedResource(db, id, r as ResolvedResource);
+    const home = (await ownerOf(team)).organizationId!, awayOrg = (await ownerOf(away)).organizationId!;
+    for (const [t, expected] of [[team, true], [away, false]] as const) {
+      const memory = await knowledgeOf(t === team ? 'team' : 'away');
+      const label = t === team ? 'home' : 'away';
+      expect(await reaches({ kind: 'app', app: await ownerOf(t) }), `app of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'agent', agent: await agentOf(t) }), `agent of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'memory', memory }), `memory of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'node', node: { id: generateId(), loc: 'n' }, memory }), `node of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'organization', org: { id: t === team ? home : awayOrg, urn: 'x' } }), `organization ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ organizationId: t === team ? home : awayOrg }) }), `organization config of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ appId: t.appId }) }), `App config of ${label}`).toBe(expected);
+      expect(await reaches({ kind: 'aiServiceConfig', config: await config({ agentId: t.agentId }) }), `Agent config of ${label}`).toBe(expected);
+    }
+    // A platform-level configuration belongs to no App's owner; a user is the person, left to the gates that follow.
+    expect(await reaches({ kind: 'aiServiceConfig', config: { id: generateId(), hadronServerId: generateId(), organizationId: null, appId: null, agentId: null } })).toBe(false);
+    expect(await reaches({ kind: 'user', user: { id: zoe, handle: `zoe-${s}` } })).toBe(true);
+  }, 60_000);
+
+  it('effectiveAccess on an Agent, a memory and an AI service configuration of "away": refused for the credential (self and another user), answered for Leo\'s key', async () => {
+    const awayOrg = (await ownerOf(away)).organizationId!, home = (await ownerOf(team)).organizationId!;
+    // One Agent per organization with a URN `effectiveAccess` resolves (`<organization urn>:<slug>`; the fixture's are not).
+    const agentUrn = async (t: Target) => {
+      const org = await db.organization.findUniqueOrThrow({ where: { id: (await ownerOf(t)).organizationId! }, select: { id: true, urn: true } });
+      const urn = `${org.urn}:aud191`;
+      await db.agent.upsert({ where: { urn }, update: {}, create: { id: generateId(), organizationId: org.id, urn, name: 'aud191' } });
+      return `hrn:agent:${urn}`;
+    };
+    const memoryUrn = (t: string) => `hrn:mem:m7970-${s}.test:${t}-k`;
+    const awayConfig = (await config({ organizationId: awayOrg })).id, homeConfig = (await config({ organizationId: home })).id;
+    const absentAgent = `hrn:agent:m7970-${s}:absent`, absentMemory = `hrn:mem:m7970-${s}.test:absent`;
+    for (const u of [holder, zoe]) {
+      // An Agent and a memory are concealed: refused as an absent one, whoever is audited.
+      expect(await graphql(cred, AUDIT, { u, r: await agentUrn(away) }), `agent, user ${u}`).toBe(await graphql(cred, AUDIT, { u, r: absentAgent }));
+      expect(await graphql(cred, AUDIT, { u, r: memoryUrn('away') }), `memory, user ${u}`).toBe(await graphql(cred, AUDIT, { u, r: absentMemory }));
+      expect(await graphql(key, AUDIT, { u, r: await agentUrn(away) })).toMatch(/^OK /);
+      expect(await graphql(key, AUDIT, { u, r: memoryUrn('away') })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: await agentUrn(team) })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: memoryUrn('team') })).toMatch(/^OK /);
+      expect(await graphql(key, AUDIT, { u, r: awayConfig })).toMatch(/^OK /);
+      expect(await graphql(cred, AUDIT, { u, r: homeConfig })).toMatch(/^OK /);
+    }
+    // A configuration: as an absent resource on a self-audit, FORBIDDEN on an audit of another user.
+    expect(await graphql(cred, AUDIT, { u: holder, r: awayConfig })).toBe(await graphql(cred, AUDIT, { u: holder, r: generateId() }));
+    expect(await graphql(cred, AUDIT, { u: zoe, r: awayConfig })).toBe('FORBIDDEN: Forbidden');
   }, 60_000);
 });
