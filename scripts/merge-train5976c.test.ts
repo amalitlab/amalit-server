@@ -99,7 +99,8 @@ describe('#5976 C safeDiagnostic: header and bearer forms', () => {
     const cases: [string, string, string][] = [
       ['https://user:SYNTHPASS@github.com/o/r.git', 'SYNTHPASS', 'https://[REDACTED]@github.com/o/r.git'],
       ['ssh://git:SYNTHKEY@github.com/o/r.git', 'SYNTHKEY', 'ssh://[REDACTED]@github.com/o/r.git'],
-      ['token=SYNTHTOK&x=1', 'SYNTHTOK', 'token=[REDACTED]&x=1'],
+      // #8057: a bare value runs to whitespace, so `&x=1` goes with the secret (a secret kept is worse than a message lost).
+      ['token=SYNTHTOK&x=1', 'SYNTHTOK', 'token=[REDACTED]'],
       ['NPM_TOKEN=SYNTHNPM', 'SYNTHNPM', 'NPM_TOKEN=[REDACTED]'],
       ['export DB_PASSWORD: SYNTHDB', 'SYNTHDB', 'export DB_PASSWORD: [REDACTED]'],
       ['password: SYNTHPW', 'SYNTHPW', 'password: [REDACTED]'],
@@ -595,7 +596,8 @@ describe('#8025 the four pin gaps the reviews of #7998 found', () => {
   it('redacts an X-Amz-Credential value as well as the signature', () => {
     const out = safeDiagnostic('https://s3.example.test/x?X-Amz-Credential=SYNTHCRED1%2F20261222&X-Amz-Date=20261222');
     expect(out).not.toContain('SYNTHCRED1');
-    expect(out).toContain('X-Amz-Date=20261222');
+    // #8057: the value runs to whitespace, so the parameters after it go too (a secret kept is worse than a message lost).
+    expect(out).toBe('https://s3.example.test/x?X-Amz-Credential=[REDACTED]');
   });
 });
 
@@ -754,6 +756,27 @@ describe('#8025 the cost of a long line is linear in its length', () => {
     ['a secret name and colon repeated', 'token: '.repeat(N / 7)],
     ['a pass flag and its value repeated', '--pass x '.repeat(N / 9)],
     ['a private key header with no body repeated', '-----BEGIN A '.repeat(N / 13)],
+    // #8057: the two shapes the #8048 reads measured (a flag followed by a run alternating `_` and `-`: 14 s at 200k; whitespace after a key marker: 4.9 s at 100k).
+    ['a flag then a run alternating underscore and hyphen', `--${'_-'.repeat(N / 2)}`],
+    ['a word, a flag, then a run alternating hyphen and underscore', `x -${'-_'.repeat(N / 2)}`],
+    ['whitespace after -----BEGIN', `-----BEGIN${' '.repeat(N)}`],
+    ['whitespace after -----END inside a key', `-----BEGIN PRIVATE KEY-----\n-----END${' '.repeat(N)}`],
+    // #8057: the shapes of the rules it adds.
+    ['-u repeated', '-u '.repeat(N / 3)],
+    ['mysql with attached -p repeated', `mysql ${'-pX '.repeat(N / 4)}`],
+    ['short flags between semicolons', 'a;-p x;'.repeat(N / 7)],
+    ['short flags between newlines', 'git\n-p x '.repeat(N / 9)],
+    ['user:pw@host words', 'a:b@c '.repeat(N / 6)],
+    ['one word of colons ending in an at sign', `${'a:'.repeat(N / 2)}@h`],
+    ['one word of at signs', 'a@'.repeat(N / 2)],
+    ['Digest repeated', 'Digest a=1 '.repeat(N / 11)],
+    ['response= repeated', 'response='.repeat(N / 9)],
+    ['response= then hex digits', `response=${'a'.repeat(N)}`],
+    ['token prefixes repeated', `${'hf_'.repeat(N / 6)} ${'SK'.repeat(N / 4)} ${'pypi-'.repeat(N / 10)}`],
+    ['fullwidth letters', 'ｐ'.repeat(N)],
+    ['a short secret name repeated', 'my_auth '.repeat(N / 8)],
+    ['secret flags repeated', '--token '.repeat(N / 8)],
+    ['a bare value with delimiters repeated', 'password=a,b&'.repeat(N / 13)],
   ];
   it.each(shapes)('%s', (_name, text) => {
     const started = Date.now();
@@ -869,6 +892,260 @@ describe('#8025 the forms the second reads found', () => {
   });
   it('keeps what a non-secret name says', () => {
     expect(safeDiagnostic('user=bob host=db1 mode=fast')).toBe('user=bob host=db1 mode=fast');
-    expect(safeDiagnostic('x_auth=ok author=ann')).toBe('x_auth=ok author=ann');
+    // #8057: `x_auth=ok` is no longer here: a name ending in `_auth` is redacted (`my_auth=X` was a leak; a secret kept is worse than a message lost).
+    expect(safeDiagnostic('author=ann oauth=on')).toBe('author=ann oauth=on');
+  });
+});
+
+// #8057: the gaps found at #8048's head and the follow-ups of its reads. Every input is synthetic. Where two rules conflict, the secret
+// wins over the message (the header of scripts/merge-train-diagnostic.mjs): what a rule keeps is a short closed list, pinned below.
+const parts = (...pieces: string[]) => pieces.join('');
+
+describe('#8057 a secret that holds a delimiter loses its whole value', () => {
+  // Kills: a bare value that stops at `,` `&` `<` `>` or `}`.
+  it.each([
+    ['password=SYNTH,COMMA1', 'password=[REDACTED]'],
+    ['password=SYNTH&AMP1', 'password=[REDACTED]'],
+    ['password=SYNTH}BRACE1', 'password=[REDACTED]'],
+    ['password=SYNTH<LT1', 'password=[REDACTED]'],
+    ['token: SYNTH>GT1 next', 'token: [REDACTED] next'],
+    ['--password SYNTH,FLAGC1 next', '--password [REDACTED] next'],
+    ['{token:SYNTH}BRACE2}', '{token:[REDACTED]'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  it('still stops at whitespace and at a closing quote', () => {
+    expect(safeDiagnostic('password=a,b user=bob')).toBe('password=[REDACTED] user=bob');
+    expect(safeDiagnostic('{"password":"a,b","user":"bob"}')).toContain('"user":"bob"');
+  });
+  // The trade, pinned: what follows the secret in the same word goes with it.
+  it('takes the rest of the word with it', () => {
+    expect(safeDiagnostic('https://h.test/p?password=SYNTH&AMP2&user=bob ok')).toBe('https://h.test/p?password=[REDACTED] ok');
+  });
+});
+
+describe('#8057 -p attached to its value (the mysql family only)', () => {
+  // Kills: no attached rule; the rule not reading a quoted value; a command list without mysqldump or mariadb.
+  it.each([
+    ['mysql -pSYNTHATT1 db', 'SYNTHATT1'],
+    ["mysql -p'SYNTHATT2 x' db", 'SYNTHATT2'],
+    ['mysqldump --opt -pSYNTHATT3 db', 'SYNTHATT3'],
+    ['mariadb-dump -pSYNTHATT4 db', 'SYNTHATT4'],
+    ['Command failed: mysqladmin -u root -pSYNTHATT5 status', 'SYNTHATT5'],
+    ['mysql -p12345 db', '12345'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: an attached rule that does not look at the command; one that reads past a `;` or `&&`.
+  it('leaves an attached -p of another command alone', () => {
+    for (const text of ['gcc -pthread x.c', 'find . -print', 'cc -pipe -pedantic x.c', 'mysql db; gcc -pthread x.c', 'mysql db && gcc -pthread x.c']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  it('keeps what else the line says', () => {
+    expect(safeDiagnostic('mysql -pSYNTHATT6 db')).toBe('mysql -p[REDACTED] db');
+  });
+});
+
+describe('#8057 the token shapes named in the issue', () => {
+  // Built from parts, so no source line holds a whole token; each carries SYNTH.
+  const shapes: Array<[string, string]> = [
+    ['an AWS STS key id', parts('ASIA', 'SYNTH'.padEnd(16, '0'))],
+    ['a Stripe restricted key', parts('rk_', 'live_', 'SYNTH0123456789')],
+    ['a Stripe webhook secret', parts('whsec_', 'SYNTH0123456789ab')],
+    ['a Slack app-level token', parts('xapp-', '1-SYNTHA01-123-abcdef0123')],
+    ['a HuggingFace token', parts('hf_', 'SYNTH'.padEnd(34, '0'))],
+    ['a PyPI token', parts('pypi-', 'SYNTH'.padEnd(48, '0'))],
+    ['a DigitalOcean token', parts('dop_', 'v1_', 'SYNTH0123456789ab')],
+    ['a Twilio key', parts('SK', 'ab12'.repeat(8))],
+    ['a GitLab service account token', parts('glsa_', 'SYNTH_0123456789')],
+    ['a Linear key', parts('lin_', 'api_', 'SYNTH0123456789ab')],
+  ];
+  // Kills: the shape missing from the token list.
+  it.each(shapes)('redacts %s', (_name, token) => {
+    expect(safeDiagnostic(`failed with ${token} in the header`)).toBe('failed with [REDACTED] in the header');
+  });
+  // Kills: a prefix matched without its length or its boundary.
+  it('leaves words that start like one alone', () => {
+    for (const text of ['hf_hub_download failed', 'pypi-mirror failed', 'SKIP_CI=1', 'ASIA-PACIFIC', 'whsec_ok', 'lin_api_v2', 'glsa_ok', 'dop_v1_x', 'xapp-ok', parts('SK', 'ab12'.repeat(8), 'ff')]) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 names without a listed secret word', () => {
+  // Kills: no `auth`, `cred`, `dsn`, `sessionid` or whole-name `key` rule; one that needs `_auth` to start with an underscore.
+  it.each([
+    ['auth=SYNTHN1', 'SYNTHN1'],
+    ['key=SYNTHN2', 'SYNTHN2'],
+    ['cred=SYNTHN3', 'SYNTHN3'],
+    ['creds: SYNTHN4', 'SYNTHN4'],
+    ['sessionid=SYNTHN5', 'SYNTHN5'],
+    ['session_id: SYNTHN6', 'SYNTHN6'],
+    ['dsn=SYNTHN7', 'SYNTHN7'],
+    ['SENTRY_DSN=SYNTHN8', 'SYNTHN8'],
+    ['X-Auth: SYNTHN9', 'SYNTHN9'],
+    ['my_auth=SYNTHN10', 'SYNTHN10'],
+    ['{"key":"SYNTHN11"}', 'SYNTHN11'],
+    ['--key SYNTHN12', 'SYNTHN12'],
+  ])('redacts the value in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a name test by prefix or by substring.
+  it('leaves names that only contain them alone', () => {
+    for (const text of ['author=ann', 'oauth=on', 'primary_key=id', 'keyboard=us', 'monkey=1', 'creditor=x', 'session=abc', 'dsnet=1']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 a Digest response', () => {
+  // Kills: no Digest rule; one that stops at the first word; no response rule.
+  it.each([
+    ['Digest username="u", realm="r", response="SYNTHDIG1abc"', 'SYNTHDIG1abc'],
+    ['Authorization Digest username="u", nonce="n", response="SYNTHDIG2"', 'SYNTHDIG2'],
+    ['response=0123456789abcdef0123456789abcdef', '0123456789abcdef'],
+    ['response: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"', '0123456789abcdef'],
+  ])('redacts it in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('leaves a response that is not a digest alone', () => {
+    for (const text of ['response=200', 'response: ok', 'Digest mismatch: sha256 differs', 'response=0123abc']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 userinfo without a scheme', () => {
+  // Kills: no rule for a word with a colon before its at sign.
+  it.each([
+    ['user:SYNTHNOSCH1@db.example.test:5432', '[REDACTED]@db.example.test:5432'],
+    ['connect to "user:SYNTHNOSCH2@db.example.test" failed', 'connect to "[REDACTED]@db.example.test" failed'],
+    ['user:SYNTHNOSCH3@db.example.test/path?x=1', '[REDACTED]@db.example.test/path?x=1'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  // Kills: a rule that takes any word with an at sign, or does not look at what follows it.
+  it('leaves an address, an scp path, an image digest and a path alone', () => {
+    for (const text of ['a@b.com', 'git@github.com:org/repo.git', 'nginx:1.25@sha256:abcdef0123456789', 'registry.test:5000/img:1.2@sha256:abc', 'src/a:b@c.d', 'user@host:22']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8057 fullwidth and compatibility letters are read as the letters they stand for', () => {
+  // Kills: no NFKC step.
+  it.each([
+    ['ｐａｓｓｗｏｒｄ＝SYNTHFW1', 'SYNTHFW1'],
+    [parts('ｇｈｐ', '_SYNTHFW2abcdef'), 'SYNTHFW2'],
+    ['Ａｕｔｈｏｒｉｚａｔｉｏｎ: Bearer SYNTHFW3', 'SYNTHFW3'],
+  ])('redacts %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('writes a compatibility form as its letters in what it keeps (the one change to a message)', () => {
+    expect(safeDiagnostic('ﬁle not found')).toBe('file not found');
+  });
+});
+
+describe('#8057 what a short flag or a name keeps, and what it still redacts', () => {
+  // Kills: a -p or -u rule that does not look at the command.
+  it.each([
+    'mkdir -p build/out failed',
+    'docker run -p 8080:80 img',
+    'docker run --rm --name web -p 80:80 img',
+    'docker container create -p 80:80 img',
+    'podman run -u deploy -p 8080:80 img',
+    'nerdctl run -p 8080:80 img',
+    'cp -p a b',
+    'install -p a b',
+    'rsync -p a b',
+    'ls -p dir',
+    'git push -u origin main',
+    'git add -p src',
+    'sort -u names',
+    'uniq -u names',
+    'ls -u dir',
+    '+ mkdir -p x/y',
+    'sudo mkdir -p /opt/x',
+    'Command failed: mkdir -p build/out',
+    'mkdir -v -p build/out failed',
+    '/usr/bin/mkdir -p build/out',
+    '(mkdir -p build/out)',
+  ])('keeps %s', (text) => {
+    expect(safeDiagnostic(text)).toBe(text);
+  });
+  // Kills: a carve-out that reads past `;`, `|`, `&&` or a newline, one for the whole docker family, or one for a name that looks harmless.
+  it.each([
+    ['docker login -u user -p SYNTHKEEP1', 'SYNTHKEEP1'],
+    ['sshpass -p SYNTHKEEP2 ssh h', 'SYNTHKEEP2'],
+    ['docker login -p SYNTHKEEP3 -u u', 'SYNTHKEEP3'],
+    ['git status; docker login -p SYNTHKEEP4', 'SYNTHKEEP4'],
+    ['git log | sshpass -p SYNTHKEEP5 ssh h', 'SYNTHKEEP5'],
+    ['git log\ndocker login -p SYNTHKEEP6', 'SYNTHKEEP6'],
+    ['git log && mongo -u u -p SYNTHKEEP7', 'SYNTHKEEP7'],
+    ['mkdir x; curl -u user:SYNTHKEEP8 https://h.test', 'SYNTHKEEP8'],
+    ['cmd -p SYNTHKEEP9', 'SYNTHKEEP9'],
+  ])('still redacts %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // `pass: 12` (a count of one to three digits) and `pwd: /home/x/work` (a directory under a well-known root), for those exact names only.
+  it.each(['pwd: /home/x/work', 'PWD=/home/runner/work/r', 'pass: 12', 'pass=3 fail=0', 'pass: 123'])('keeps %s', (text) => {
+    expect(safeDiagnostic(text)).toBe(text);
+  });
+  // Kills: the count or the directory kept for any name, or without its bound.
+  it.each([
+    ['pass: 1234', 'pass: [REDACTED]'],
+    ['pass: 123456', 'pass: [REDACTED]'],
+    ['password: 12', 'password: [REDACTED]'],
+    ['db_pass=12', 'db_pass=[REDACTED]'],
+    ['--pass 12', '--pass [REDACTED]'],
+    ['pwd=/AbCdEf', 'pwd=[REDACTED]'],
+    ['pwd: /home/x and more', 'pwd: /home/x and more'],
+    ['mysql_pwd=/home/x', 'mysql_pwd=[REDACTED]'],
+    ['pwd: /home/x/work+SYNTHKEEP10', 'pwd: [REDACTED]'],
+  ])('%s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+});
+
+describe('#8057 a secret flag followed by a flag, and the pins the #8048 reads asked for', () => {
+  // Kills: a flag that takes the next flag as its value, so the secret after it stays.
+  it('reads the next flag on its own', () => {
+    expect(safeDiagnostic('x --token --password SYNTHFF1')).toBe('x --token --password [REDACTED]');
+    expect(safeDiagnostic('x --api-key --db_pass SYNTHFF2 y')).toBe('x --api-key --db_pass [REDACTED] y');
+    expect(safeDiagnostic('x --password -123')).toBe('x --password [REDACTED]');
+    // A single-dash flag next is a flag too.
+    expect(safeDiagnostic('x --api-key -password SYNTHFF3 y')).toBe('x --api-key -password [REDACTED] y');
+  });
+  // Kills: a flag rule that needs two hyphens.
+  it('redacts the value of a single-dash secret flag', () => {
+    expect(safeDiagnostic('-password SYNTHSD1')).toBe('-password [REDACTED]');
+    expect(safeDiagnostic('x -token SYNTHSD2 y')).toBe('x -token [REDACTED] y');
+  });
+  // Kills: a pass that scans a redacted value again and finds a name inside it.
+  it('does not read inside a value it redacted', () => {
+    expect(safeDiagnostic('--password "a --db_pass b" next')).toBe('--password [REDACTED] next');
+    expect(safeDiagnostic('password="x token=y" next')).toBe('password=[REDACTED] next');
+  });
+  // Kills: a name with no value taking the next word, or the text after it.
+  it('leaves a secret name with no value as it is', () => {
+    expect(safeDiagnostic('password=')).toBe('password=');
+    expect(safeDiagnostic('error: token:')).toBe('error: token:');
+    expect(safeDiagnostic('x password= ')).toBe('x password=');
+  });
+  // Kills: the footer, the `[A-Z]` words of the header, and the BLOCK suffix each missing from the key pattern.
+  it.each([
+    ['-----BEGIN ENCRYPTED PRIVATE KEY-----\nSYNTHKP1\n-----END ENCRYPTED PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHKP2\n-----END PGP PRIVATE KEY BLOCK----- after', '[REDACTED] after'],
+    ['-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHKP3\n-----END OPENSSH PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PRIVATE KEY-----\nSYNTHKP4\n-----END\nPRIVATE KEY-----\ntail', '[REDACTED]\ntail'],
+    ['-----BEGIN RSA EC DSA PRIVATE KEY-----\nSYNTHKP5\n-----END RSA EC DSA PRIVATE KEY----- after', '[REDACTED] after'],
+    ['-----BEGIN PRIVATE KEY-----\nSYNTHKP6\n-----END   \n  PRIVATE  \n KEY-----   after', '[REDACTED]   after'],
+  ])('redacts the key in %s', (input, expected) => {
+    expect(safeDiagnostic(input)).toBe(expected);
+  });
+  it('leaves a certificate alone', () => {
+    const text = '-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----';
+    expect(safeDiagnostic(text)).toBe(text);
   });
 });
