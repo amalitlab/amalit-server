@@ -1,0 +1,115 @@
+/**
+ * #8117 (#8085): the shared waits-for helpers in `lockWait.ts`. A waiter queued behind an earlier waiter on a held row waits on
+ * the row's tuple lock, and `pg_blocking_pids` names that earlier waiter, not the holder; so "waits behind the holder" is the
+ * waits-for closure, never one hop. The live pin stages that queue with three raw connections (holder `FOR UPDATE`, first
+ * waiter `FOR KEY SHARE`, second waiter `FOR UPDATE`) and shows the one-hop view missing the second waiter while every helper
+ * sees it; the pure pins fix the closure on rows built by hand.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import { db } from '../integrations/db/client.js';
+import { cleanDb, createDbOrgAndGraph } from './helpers.js';
+import {
+  type LockWaiter,
+  isWaitingBehind,
+  lockWaitersBehind,
+  waitForLockWaitersBlockedBy,
+  waitUntilWaitingBehind,
+  waitersBehindIn,
+} from './lockWait.js';
+
+const w = (pid: number, blockers: number[], waitEvent = 'transactionid'): LockWaiter => ({ pid, query: `q${pid}`, waitEvent, blockers });
+
+describe('#8117 waitersBehindIn (the closure, on rows built by hand)', () => {
+  it('takes every waiter reached through other waiters, in any row order, and nothing else', () => {
+    // 1 holds; 2 waits on 1; 3 waits on 2 (queued on the tuple lock); 4 waits on 3; 6 waits on 5, which is not behind 1.
+    const rows = [w(4, [3], 'tuple'), w(3, [2], 'tuple'), w(6, [5]), w(2, [1])];
+    expect([...waitersBehindIn(rows, 1).keys()].sort()).toEqual([2, 3, 4]);
+    expect([...waitersBehindIn(rows, 5).keys()]).toEqual([6]);
+  });
+
+  it('never lists the holder itself, and a holder nobody waits on has an empty closure', () => {
+    const rows = [w(2, [1]), w(1, [2])]; // a deadlock cycle, before the detector breaks it
+    expect([...waitersBehindIn(rows, 1).keys()]).toEqual([2]);
+    expect(waitersBehindIn([w(2, [3])], 1).size).toBe(0);
+  });
+});
+
+describe('#8117 live: a waiter queued behind an earlier waiter on a held row', () => {
+  let nodeId: string;
+  const clients: pg.Client[] = [];
+
+  async function connect(): Promise<{ c: pg.Client; pid: number }> {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    clients.push(c);
+    const { rows: [{ pid }] } = await c.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
+    return { c, pid };
+  }
+
+  /** Bounded poll until `pid` is waiting on a lock of `event`, read with no helper under test. */
+  async function waitingOn(pid: number, event: string): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const [row] = await db.$queryRaw<Array<{ wait_event: string | null }>>`
+        SELECT wait_event FROM pg_stat_activity WHERE pid = ${pid}::int AND wait_event_type = 'Lock'`;
+      if (row?.wait_event === event) return;
+      if (Date.now() > deadline) throw new Error(`backend ${pid} never waited on a ${event} lock`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  beforeEach(async () => {
+    await cleanDb(db);
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'lock8117', graphName: 'lockmem8117' });
+    nodeId = (await db.node.create({ data: { memoryId: graph.id, loc: 'probe:row', name: 'row', nodeType: 'record', content: 'x' } as never })).id;
+  });
+
+  afterEach(async () => {
+    // Ending the holder's connection first releases the queue; then the waiters end.
+    await Promise.allSettled(clients.splice(0).map((c) => c.end()));
+  });
+
+  it('the one-hop view misses the second waiter; every helper finds it behind the holder', async () => {
+    const holder = await connect();
+    const first = await connect();
+    const second = await connect();
+    const stranger = await connect(); // holds nothing anyone waits on: the control
+
+    await holder.c.query('BEGIN');
+    await holder.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]);
+    await first.c.query('BEGIN');
+    const firstWait = first.c.query('SELECT id FROM nodes WHERE id = $1 FOR KEY SHARE', [nodeId]).catch(() => undefined);
+    await waitingOn(first.pid, 'transactionid');
+    await second.c.query('BEGIN');
+    const secondWait = second.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]).catch(() => undefined);
+    await waitingOn(second.pid, 'tuple');
+
+    // The one-hop view: the holder blocks the first waiter only; the second waiter is blocked by the first.
+    const [{ blockers }] = await db.$queryRaw<Array<{ blockers: number[] }>>`SELECT pg_blocking_pids(${second.pid}::int) AS blockers`;
+    expect(blockers).toEqual([first.pid]);
+    expect(blockers).not.toContain(holder.pid);
+
+    // The closure, read through Prisma and through a raw pg client.
+    const behind = await lockWaitersBehind(db, holder.pid);
+    expect([...behind.keys()].sort((a, b) => a - b)).toEqual([first.pid, second.pid].sort((a, b) => a - b));
+    expect(behind.get(second.pid)).toMatchObject({ waitEvent: 'tuple', blockers: [first.pid] });
+    expect([...(await lockWaitersBehind(stranger.c, holder.pid)).keys()].sort((a, b) => a - b)).toEqual([first.pid, second.pid].sort((a, b) => a - b));
+    expect(await isWaitingBehind(db, holder.pid, second.pid)).toBe(true);
+    expect(await waitUntilWaitingBehind(db, holder.pid, () => second.pid, 1_000)).toBe(true);
+    await expect(waitForLockWaitersBlockedBy(db, holder.pid, 2, 1_000)).resolves.toBeUndefined();
+
+    // Control: nothing waits behind the stranger, so no helper is satisfied by it.
+    expect(await isWaitingBehind(db, stranger.pid, second.pid)).toBe(false);
+    expect(await waitUntilWaitingBehind(db, stranger.pid, second.pid, 100)).toBe(false);
+    await expect(waitForLockWaitersBlockedBy(db, stranger.pid, 1, 100)).rejects.toThrow(/0 of 1 backend\(s\) blocked behind pid/);
+    // And the queue counts no more waiters than it has.
+    await expect(waitForLockWaitersBlockedBy(db, holder.pid, 3, 100)).rejects.toThrow(/2 of 3/);
+
+    await holder.c.query('ROLLBACK');
+    await firstWait;
+    await first.c.query('ROLLBACK');
+    await secondWait;
+    await second.c.query('ROLLBACK');
+  }, 30_000);
+});

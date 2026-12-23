@@ -19,27 +19,120 @@ export async function waitForLockWaiters(db: PrismaClient, n = 1, timeoutMs = 10
   }
 }
 
+/** A backend of THIS database waiting on a lock: what it runs, its lock wait event, and the pids `pg_blocking_pids` names. */
+export interface LockWaiter { pid: number; query: string; waitEvent: string | null; blockers: number[] }
+
 /**
- * #4940: resolve once `n` backends in THIS database are blocked on a lock held by the backend `blockerPid` (it appears in
- * their `pg_blocking_pids`). Use it when a pin must know ITS competitor is waiting on ITS holder: an unrelated waiter, in
- * this database or any other, cannot satisfy it. `blockerPid` is the holder's `SELECT pg_backend_pid()`, read inside its own
- * transaction (a Prisma interactive transaction pins one connection).
+ * What the waits-for helpers read with: the Prisma client (or a transaction client), or a raw `pg` client or pool. A
+ * read inside the holder's own transaction is fine: `pg_stat_activity` is not transactional.
+ */
+export type LockWaitReader = Pick<PrismaClient, '$queryRaw'> | { query(text: string): Promise<{ rows: unknown[] }> };
+
+async function readLockWaiters(db: LockWaitReader): Promise<LockWaiter[]> {
+  type Row = { pid: number; query: string | null; wait_event: string | null; blockers: number[] };
+  const rows = '$queryRaw' in db
+    ? await db.$queryRaw<Row[]>`
+        SELECT pid, query, wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    : (await db.query(`
+        SELECT pid, query, wait_event, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`)).rows as Row[];
+  return rows.map((r) => ({ pid: Number(r.pid), query: r.query ?? '', waitEvent: r.wait_event, blockers: r.blockers.map(Number) }));
+}
+
+/**
+ * #8117 (#8085): the waits-for closure from `holderPid` over one snapshot of lock waiters: every waiter that `holderPid`
+ * blocks, directly or through other waiters. Pure, so a test can pin it on rows it builds.
+ */
+export function waitersBehindIn(waiters: readonly LockWaiter[], holderPid: number): Map<number, LockWaiter> {
+  const behind = new Map<number, LockWaiter>();
+  const reached = new Set([holderPid]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const w of waiters) {
+      if (reached.has(w.pid) || !w.blockers.some((b) => reached.has(b))) continue;
+      reached.add(w.pid);
+      behind.set(w.pid, w);
+      grew = true;
+    }
+  }
+  return behind;
+}
+
+/**
+ * #8117 (#8085): every backend of THIS database that waits behind `holderPid`, directly or queued behind another waiter.
+ *
+ * Never ask only whether the holder is in `pg_blocking_pids(pid)`: that is one hop. Postgres queues a second waiter on a held row behind the
+ * FIRST waiter, not behind the holder. The first takes the row's tuple lock and waits on the holder's transaction id; every
+ * later one waits on that tuple lock (`wait_event = 'tuple'`), and `pg_blocking_pids` then names the first waiter only. Any
+ * statement that gets in line first (a foreign-key check's `FOR KEY SHARE`, another door, an after-commit write) hides every
+ * later waiter from a one-hop check, and a test polling for one then times out under load
+ * (`hrn:node:hadronmemory.com:hadron-server:findings:pg-blocking-pids-one-hop-misses-queued-waiters`). Read once, then
+ * take the closure.
+ */
+export async function lockWaitersBehind(db: LockWaitReader, holderPid: number): Promise<Map<number, LockWaiter>> {
+  return waitersBehindIn(await readLockWaiters(db), Number(holderPid));
+}
+
+/** #8117: whether `waiterPid` waits behind `holderPid`, directly or queued behind other waiters ({@link lockWaitersBehind}). */
+export async function isWaitingBehind(db: LockWaitReader, holderPid: number, waiterPid: number): Promise<boolean> {
+  return (await lockWaitersBehind(db, holderPid)).has(Number(waiterPid));
+}
+
+/** #8117: one backend's `pg_stat_activity` row as text, for a failure message that names why a wait was not seen. */
+export async function describeBackend(db: LockWaitReader, pid: number): Promise<string> {
+  type Row = Record<string, unknown>;
+  const rows = '$queryRaw' in db
+    ? await db.$queryRaw<Row[]>`
+        SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers, left(query, 300) AS query
+        FROM pg_stat_activity WHERE pid = ${Number(pid)}::int`
+    : (await db.query(`
+        SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid) AS blockers, left(query, 300) AS query
+        FROM pg_stat_activity WHERE pid = ${Number(pid) | 0}`)).rows as Row[];
+  return rows[0] ? JSON.stringify(rows[0]) : `backend ${pid}: no such backend`;
+}
+
+/**
+ * #4940: resolve once `n` backends in THIS database wait behind the backend `blockerPid`. Use it when a pin must know ITS
+ * competitor is waiting on ITS holder: an unrelated waiter, in this database or any other, cannot satisfy it. `blockerPid`
+ * is the holder's `SELECT pg_backend_pid()`, read inside its own transaction (a Prisma interactive transaction pins one
+ * connection). #8117: "behind" is the waits-for closure ({@link lockWaitersBehind}), so a waiter queued behind another
+ * waiter on the same row counts.
  */
 export async function waitForLockWaitersBlockedBy(
-  db: PrismaClient,
+  db: LockWaitReader,
   blockerPid: number,
   n = 1,
   timeoutMs = 10_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const [{ waiting }] = await db.$queryRaw<Array<{ waiting: number }>>`
-      SELECT count(*)::int AS waiting FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()
-        AND ${blockerPid}::int = ANY (pg_blocking_pids(pid))`;
-    if (waiting >= n) return;
-    if (Date.now() > deadline) throw new Error(`waitForLockWaitersBlockedBy: no backend blocked behind pid ${blockerPid} within ${timeoutMs}ms`);
+    const behind = await lockWaitersBehind(db, blockerPid);
+    if (behind.size >= n) return;
+    if (Date.now() > deadline) {
+      throw new Error(`waitForLockWaitersBlockedBy: ${behind.size} of ${n} backend(s) blocked behind pid ${blockerPid} within ${timeoutMs}ms; lock waiters: ${JSON.stringify(await readLockWaiters(db))}`);
+    }
     await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+/**
+ * #8117: poll (bounded) until `waiterPid` waits behind `holderPid` ({@link isWaitingBehind}); resolve true when it does,
+ * false at the deadline. `waiterPid` may be read late (a function), for a waiter whose pid is only known once it started.
+ */
+export async function waitUntilWaitingBehind(
+  db: LockWaitReader,
+  holderPid: number,
+  waiterPid: number | (() => number),
+  timeoutMs = 10_000,
+  intervalMs = 10,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const pid = typeof waiterPid === 'function' ? waiterPid() : waiterPid;
+    if (pid && (await isWaitingBehind(db, holderPid, pid))) return true;
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, intervalMs));
   }
 }
 
