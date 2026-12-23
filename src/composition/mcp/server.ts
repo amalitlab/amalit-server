@@ -1480,7 +1480,8 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId, workerCredential: auth.workerCredential,
+        userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1523,7 +1524,8 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId, workerCredential: auth.workerCredential,
+        userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1597,7 +1599,8 @@ export function createMcpServerInstance(
       {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId, workerCredential: auth.workerCredential,
+        userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1768,7 +1771,8 @@ export function createMcpServerInstance(
     SHAPE_HADRON_CREATE_APP_MEMORY,
     async ({ app, name, shortDescription, description, tags }) => {
       const ctx: Context = {
-        db, userId: auth.userId, workerCredential: auth.workerCredential, clientId: auth.clientId,
+        db, userId: auth.userId,
+        workerCredential: auth.workerCredential, clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...mcpRequestSessionContext(auth),
         apiKeyId: auth.apiKeyId, signInId: auth.signInId,
@@ -2577,7 +2581,8 @@ export function createMcpServerInstance(
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
@@ -2663,7 +2668,8 @@ export function createMcpServerInstance(
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
@@ -2692,7 +2698,8 @@ export function createMcpServerInstance(
       const mcpCtx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
@@ -2804,7 +2811,8 @@ export function createMcpServerInstance(
         const mcpCtx: Context = {
           db,
           clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+          userId: auth.userId ?? undefined,
+          workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
           ...mcpContextSessionFields(auth),
@@ -3207,7 +3215,8 @@ export function createMcpServerInstance(
         const ctx = {
           db,
           clientId: auth.clientId ?? undefined,
-          userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+          userId: auth.userId ?? undefined,
+          workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
           ...mcpContextSessionFields(auth),
@@ -3253,7 +3262,8 @@ export function createMcpServerInstance(
   const chatCtx = (): Context => ({
     db,
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+    userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
     ...mcpContextSessionFields(auth),
@@ -3784,7 +3794,8 @@ export function createMcpServerInstance(
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+            userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             ...mcpContextSessionFields(auth),
@@ -4065,7 +4076,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
@@ -4293,7 +4305,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...sessionFields,
@@ -4494,7 +4507,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
-        db, userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
+        db, userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
@@ -4550,7 +4564,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -4623,7 +4638,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -4666,7 +4682,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+        userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpContextSessionFields(auth),
@@ -4723,7 +4740,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+            userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             // #3078: carry impersonation into the resolver, whose record gate refuses it and whose heartbeat (since #3078)
             // would otherwise drive the impersonated user's session. /mcp rejects an impersonation JWT at init, so this
             // is defence in depth, as in the other delegations that pass it.
@@ -4832,7 +4850,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
           {
             db,
             clientId: auth.clientId ?? undefined,
-            userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
+            userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
             ...mcpContextSessionFields(auth),
