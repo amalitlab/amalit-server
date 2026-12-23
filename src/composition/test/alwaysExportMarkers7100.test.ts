@@ -11,6 +11,8 @@
  *   whose use is refused inside a job pass (cor:sec:060:02 use, cor:web:010:02).
  * Each refusal leaves as a root span with status ERROR, and no value reaches a span name, attribute, status description,
  * event, link, resource or scope. The roots carry no database spans (kept only because they failed).
+ *
+ * #8039 (F8): one test per case, each asserting its own refusal code and the code its root span carries.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer as createHttpServer, type IncomingMessage, type Server } from 'node:http';
@@ -128,49 +130,117 @@ async function mcp(name: string, args: Record<string, unknown>) {
   });
   return { status: res.status, text: await res.text() };
 }
-/** A GraphQL answer that carries an error, or an MCP tool result that is an error: the request was refused. */
-const refused = (text: string) => /"errors"\s*:\s*\[|"isError"\s*:\s*true/.test(text);
+/** The GraphQL error code of a refused answer (#8039, F8: each case's own code, not any error). */
+const gqlCode = (text: string): string | undefined => (JSON.parse(text) as { errors?: Array<{ extensions?: { code?: string } }> }).errors?.[0]?.extensions?.code;
+/** The MCP tool result of a sessionless call (one SSE `data:` line): an error result's text. */
+const mcpError = (text: string): string | undefined => {
+  const data = text.split('\n').find((l) => l.startsWith('data: '));
+  const result = data ? (JSON.parse(data.slice(6)) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } }).result : undefined;
+  return result?.isError ? result.content?.[0]?.text : undefined;
+};
 
 const isDb = (s: ReadableSpan) => s.name.startsWith('db ');
 const turnEventLoop = async () => { for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve)); };
 
+/** What every case sets up: the keys, the sidecar, sessionless MCP, the platform actions, and a memory the caller reads. */
+async function setup() {
+  process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
+  process.env.SECRET_ROOT_KEY = '22'.repeat(32);
+  process.env.WEBFETCH_TOOL_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo).port}`;
+  process.env.MCP_SERVING_MODE = 'sessionless';
+  await upsertPlatformActions(db);
+  // A memory the caller reads, so the regex search reaches its pattern guard (with none it returns before it).
+  const orgId = (await db.orgMember.findFirstOrThrow({ where: { userId } })).organizationId;
+  await db.memory.create({ data: { id: generateId(), name: 'ae-kb', urn: `ae-${generateId().toLowerCase()}.test:kb`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' } as never });
+}
+
+/**
+ * Waits for exactly the case's own non-database spans, then holds the always-export invariants on them: each request root
+ * has status ERROR with `code` as its message, no events and no children (kept only because it failed), and no planted
+ * value or identifier reaches any span field.
+ */
+async function expectRefusedRoots(roots: Array<{ name: string; code: string }>, others: string[], secrets: string[]) {
+  const expected = roots.length + others.length;
+  await vi.waitFor(() => expect(exporter.getFinishedSpans().filter((s) => !isDb(s)).length).toBeGreaterThanOrEqual(expected));
+  await turnEventLoop();
+  const spans = exporter.getFinishedSpans();
+  const work = spans.filter((s) => !isDb(s));
+  expect(work.map((s) => s.name).sort()).toEqual([...roots.map((r) => r.name), ...others].sort());
+  const requestRoots = work.filter((s) => !s.parentSpanContext && !s.name.startsWith('ae-'));
+  expect(requestRoots.map((s) => ({ name: s.name, code: s.status.message })).sort((a, b) => a.name.localeCompare(b.name)))
+    .toEqual([...roots].sort((a, b) => a.name.localeCompare(b.name)));
+  for (const root of requestRoots) {
+    expect(root.status.code, root.name).toBe(SpanStatusCode.ERROR);
+    expect(root.events).toEqual([]);
+    // Kept only because it failed: the root alone.
+    expect(spans.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId), root.name).toEqual([]);
+  }
+  const seen = JSON.stringify(spans.map((s) => ({
+    name: s.name, attributes: s.attributes, status: s.status, events: s.events, links: s.links,
+    resource: s.resource.attributes, scope: s.instrumentationScope,
+  })));
+  for (const value of [...Object.values(MARK), URL_OUTSIDE, key, ...secrets]) {
+    expect(seen.toLowerCase(), value).not.toContain(value.toLowerCase());
+  }
+  expect(seen).not.toContain('mk7100');
+}
+
 describe('#7100 planted markers on refused requests reach no always-exported span', () => {
-  it('a regex pattern, a task phrase, a secret value through create and reveal, a credential through create and use', async () => {
-    process.env.AMALIT_ENCRYPTION_KEY = '11'.repeat(32);
-    process.env.SECRET_ROOT_KEY = '22'.repeat(32);
-    process.env.WEBFETCH_TOOL_URL = `http://127.0.0.1:${(sidecar.address() as AddressInfo).port}`;
-    process.env.MCP_SERVING_MODE = 'sessionless';
-    await upsertPlatformActions(db);
+  it('cor:api:090:01: a refused regex pattern over MCP', async () => {
+    await setup();
+    const r = await mcp('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
+    expect(mcpError(r.text), r.text).toBe('A regex pattern may not use a backreference. Remove the back-reference.');
+    // An MCP tool request's outcome is TOOL_ERROR for any failed call; the tool's own reason stays in its result.
+    await expectRefusedRoots([{ name: 'hadron_find_nodes', code: 'TOOL_ERROR' }], [], []);
+  });
+
+  it('cor:api:090:01: a refused regex pattern over GraphQL', async () => {
+    await setup();
+    const r = await graphql({ query: 'query($q: String) { findNodes(query: $q, mode: regex) { __typename } }', variables: { q: MARK.regex } });
+    expect(gqlCode(r.text), r.text).toBe('BAD_USER_INPUT');
+    await expectRefusedRoots([{ name: 'query findNodes', code: 'BAD_USER_INPUT' }], [], []);
+  });
+
+  it('cor:dmo:050:24: a task-finder phrase against an Agent the caller cannot see, over MCP', async () => {
+    await setup();
     const nowhere = generateId();
-    // A memory the caller reads, so the regex search reaches its pattern guard (with none it returns before it).
-    const orgId = (await db.orgMember.findFirstOrThrow({ where: { userId } })).organizationId;
-    await db.memory.create({ data: { id: generateId(), name: 'ae-kb', urn: `ae-${generateId().toLowerCase()}.test:kb`, class: 'knowledge', organizationId: orgId, visibility: 'ORGANIZATION' } as never });
+    const r = await mcp('hadron_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
+    expect(mcpError(r.text), r.text).toBe('[AGENT_NOT_FOUND] AGENT_NOT_FOUND: nothing found for the given ref.');
+    await expectRefusedRoots([{ name: 'hadron_get_instructions', code: 'TOOL_ERROR' }], [], [nowhere]);
+  });
 
-    // cor:api:090:01 — a refused pattern, over MCP and GraphQL.
-    const regexMcp = await mcp('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
-    expect(refused(regexMcp.text), regexMcp.text).toBe(true);
-    const regexGql = await graphql({ query: 'query($q: String) { findNodes(query: $q, mode: regex) { __typename } }', variables: { q: MARK.regex } });
-    expect(refused(regexGql.text), regexGql.text).toBe(true);
+  it('cor:dmo:050:24: a task-finder phrase against an Agent the caller cannot see, over GraphQL', async () => {
+    await setup();
+    const nowhere = generateId();
+    const r = await graphql({ query: 'query($a: ID, $p: String) { agentInstructions(agentRef: $a, phrase: $p) { state } }', variables: { a: nowhere, p: MARK.phrase } });
+    expect(gqlCode(r.text), r.text).toBe('AGENT_NOT_FOUND');
+    await expectRefusedRoots([{ name: 'query agentInstructions', code: 'AGENT_NOT_FOUND' }], [], [nowhere]);
+  });
 
-    // cor:dmo:050:24 — the task finder against an Agent that does not exist for the caller, over MCP and GraphQL.
-    const finderMcp = await mcp('hadron_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
-    expect(refused(finderMcp.text), finderMcp.text).toBe(true);
-    const finderGql = await graphql({ query: 'query($a: ID, $p: String) { agentInstructions(agentRef: $a, phrase: $p) { state } }', variables: { a: nowhere, p: MARK.phrase } });
-    expect(refused(finderGql.text), finderGql.text).toBe(true);
-
-    // cor:sec:060:02 and cor:web:010:02 — the values sent to createSecret for an owner the caller cannot reach.
-    const createRefused = await graphql({
+  it('cor:sec:060:02: a secret value sent to createSecret for an owner the caller cannot reach', async () => {
+    await setup();
+    const nowhere = generateId();
+    const r = await graphql({
       query: 'mutation($o: ID, $v: JSON!) { createSecret(ownerType: "app", ownerRef: $o, name: "tok", kind: "generic", value: $v) { id } }',
       variables: { o: nowhere, v: MARK.secret },
     });
-    expect(refused(createRefused.text), createRefused.text).toBe(true);
-    const credentialRefused = await graphql({
+    expect(gqlCode(r.text), r.text).toBe('FORBIDDEN');
+    await expectRefusedRoots([{ name: 'mutation createSecret', code: 'FORBIDDEN' }], [], [nowhere]);
+  });
+
+  it('cor:sec:060:02, cor:web:010:02: a fetch credential sent to createSecret for an owner the caller cannot reach', async () => {
+    await setup();
+    const nowhere = generateId();
+    const r = await graphql({
       query: 'mutation($o: ID, $v: JSON!, $m: JSON) { createSecret(ownerType: "app", ownerRef: $o, name: "tok", kind: "webfetch-auth", metadata: $m, value: $v) { id } }',
       variables: { o: nowhere, m: { type: 'bearer', urlPrefix: URL_PREFIX }, v: { type: 'bearer', token: MARK.credential } },
     });
-    expect(refused(credentialRefused.text), credentialRefused.text).toBe(true);
+    expect(gqlCode(r.text), r.text).toBe('FORBIDDEN');
+    await expectRefusedRoots([{ name: 'mutation createSecret', code: 'FORBIDDEN' }], [], [nowhere]);
+  });
 
-    // cor:sec:060:02 — a real secret holding the value; its reveal is refused (the read grant was never activated).
+  it('cor:sec:060:02: a real secret whose reveal is refused (the read grant was never activated)', async () => {
+    await setup();
     const revealApp = await db.app.create({ data: { name: 'ae-reveal', ownerUserId: userId, urn: `${generateId().toLowerCase()}:rv` } });
     const roleAgent = await db.agent.create({ data: { ownerUserId: userId, name: 'ae-role', urn: `${generateId().toLowerCase()}:ag` } as never });
     const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: revealApp.id, agentId: roleAgent.id, name: 'w1', slug: 'w1', heldByUserId: userId } });
@@ -178,41 +248,18 @@ describe('#7100 planted markers on refused requests reach no always-exported spa
     const ctx: Context = { db, userId, roles: [] } as unknown as Context;
     const secret = await resolvers.Mutation.createSecret({}, { ownerType: 'app', ownerRef: revealApp.id, name: 'tok', kind: 'generic', value: MARK.secret }, ctx) as { id: string };
     const issued = await resolvers.Mutation.issueSecretReadClient({}, { input: { secretRef: secret.id, holderKind: 'WORKER', holderRef: worker.id, autoDelete: false, maxReads: 2, reason: 'ae' } }, ctx) as { clientId: string };
-    const reveal = await graphql({ query: 'mutation($c: ID!) { revealSecret(clientId: $c) { value } }', variables: { c: issued.clientId } }, { 'x-hadron-session': session.id });
-    expect(refused(reveal.text), reveal.text).toBe(true);
-    expect(reveal.text).not.toContain(MARK.secret);
+    const r = await graphql({ query: 'mutation($c: ID!) { revealSecret(clientId: $c) { value } }', variables: { c: issued.clientId } }, { 'x-hadron-session': session.id });
+    expect(gqlCode(r.text), r.text).toBe('SECRET_READ_CLIENT_PENDING');
+    expect(r.text).not.toContain(MARK.secret);
+    await expectRefusedRoots([{ name: 'mutation revealSecret', code: 'SECRET_READ_CLIENT_PENDING' }], [], [session.id, issued.clientId]);
+  });
 
-    // cor:sec:060:02 use and cor:web:010:02 — a live use client whose fetch is refused (outside the bound prefix).
-    await expect(refusedUse()).rejects.toBeDefined();
+  it('cor:sec:060:02 use, cor:web:010:02: a credential whose use is refused inside a job pass (outside the bound prefix)', async () => {
+    await setup();
+    await expect(refusedUse()).rejects.toThrow('Target URL is outside the secret urlPrefix.');
     expect(sidecarBodies.join('\n')).not.toContain(MARK.credential);
-
-    await vi.waitFor(() => expect(exporter.getFinishedSpans().filter((s) => !isDb(s)).length).toBeGreaterThanOrEqual(9));
-    await turnEventLoop();
-    const spans = exporter.getFinishedSpans();
-    const work = spans.filter((s) => !isDb(s));
-    // Seven refused requests, each its own root, plus the job pass and its step (a pass is always kept).
-    const requestRoots = work.filter((s) => !s.parentSpanContext && !s.name.startsWith('ae-'));
-    expect(requestRoots.map((s) => s.name).sort()).toEqual([
-      'hadron_find_nodes', 'hadron_get_instructions', 'mutation createSecret', 'mutation createSecret', 'mutation revealSecret',
-      'query agentInstructions', 'query findNodes',
-    ]);
-    for (const root of requestRoots) {
-      expect(root.status.code, root.name).toBe(SpanStatusCode.ERROR);
-      if (root.status.message !== undefined) expect(root.status.message).toMatch(/^[A-Za-z][A-Za-z0-9_]*$/);
-      expect(root.events).toEqual([]);
-      // Kept only because it failed: the root alone.
-      expect(spans.filter((s) => s.parentSpanContext?.spanId === root.spanContext().spanId), root.name).toEqual([]);
-    }
-    expect(work.map((s) => s.name)).toEqual(expect.arrayContaining(['ae-secret-use', 'use']));
-
-    const seen = JSON.stringify(spans.map((s) => ({
-      name: s.name, attributes: s.attributes, status: s.status, events: s.events, links: s.links,
-      resource: s.resource.attributes, scope: s.instrumentationScope,
-    })));
-    for (const value of [...Object.values(MARK), URL_OUTSIDE, key, session.id, nowhere, issued.clientId]) {
-      expect(seen.toLowerCase(), value).not.toContain(value.toLowerCase());
-    }
-    expect(seen).not.toContain('mk7100');
+    // No request root: the job pass and its step, always kept.
+    await expectRefusedRoots([], ['ae-secret-use', 'use'], []);
   });
 });
 
@@ -229,6 +276,9 @@ async function refusedUse() {
   await db.$executeRaw`INSERT INTO grants (id, app_id, grantee_app_id, action, action_values, reason, max_uses, created_at, updated_at)
     VALUES (${grantId}, ${app.id}, ${app.id}, 'secret.use', ${JSON.stringify({ secret: secret.id, 'auto-delete': 'keep', 'binding-prefix': URL_PREFIX, 'binding-header': 'Authorization' })}::jsonb, 'ae', 50, now(), now())`;
   await db.secretReadClient.create({ data: { id: clientId, grantId, appId: app.id, secretId: secret.id, secretName: 'token', issuerUserId: userId, selfIssued: false } });
+  // Safe under parallel files (#8039, F8): each vitest fork runs on its own clone of the test database, and the trigger is
+  // switched off and back on inside one transaction, so no other session ever sees grants_guard disabled (ALTER TABLE
+  // holds its lock until the commit).
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe('ALTER TABLE grants DISABLE TRIGGER grants_guard');
     await tx.$executeRawUnsafe(`UPDATE grants SET activated_at = (clock_timestamp() AT TIME ZONE 'UTC') - interval '1 minute', verification_kind = 'passkey', verified_by = $2, issuer_user_id = $2 WHERE id = $1`, grantId, userId);

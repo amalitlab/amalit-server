@@ -13,42 +13,58 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { OWNER_LIMIT_NO_NUMBER_MESSAGE } from '../../../../modules/auth/lib/ownerLimits/errors.js';
 import { GitCommandError } from './execGit.js';
-import { ENCRYPTED_GIT_SYNC_MESSAGE } from './encryptedGitSync.js';
-import * as syncErrorText from './syncErrorText.js';
-import * as loadNode from '../localFs/loadNodeFromFs.js';
+import { ENCRYPTED_GIT_SYNC_MESSAGE, ENCRYPTED_GIT_SYNC_UNAVAILABLE } from './encryptedGitSync.js';
+import { INTERNAL_SYNC_FAILURE, SYNC_REFUSAL_TEXT } from './syncErrorText.js';
+import { INVALID_ROOT_MEMORY_TEXT } from '../localFs/loadNodeFromFs.js';
+import { EncryptedMemoryFenceError } from './mirrorCheckoutLock.js';
+import { GitSyncRecoveryReviewRequired } from './syncGraphFromGithub.js';
 
 const MIGRATION = new URL('../../../../../prisma/migrations/20261215235000_rescrub_git_sync_errors/migration.sql', import.meta.url);
 const REPLACED = 'A previous sync failed. Retry to see the current error.';
 
-const texts = syncErrorText as unknown as { INTERNAL_SYNC_FAILURE: string; SYNC_REFUSAL_TEXT: Record<string, string> };
-
 /** Every text the server writes with no variable part, read from the constants the server writes them from. */
 const kept = (): string[] => [
-  texts.INTERNAL_SYNC_FAILURE,
-  `${texts.INTERNAL_SYNC_FAILURE} (P1001)`,
-  `${texts.INTERNAL_SYNC_FAILURE} (ECONNREFUSED)`,
-  `${texts.INTERNAL_SYNC_FAILURE} (57P01)`,
+  INTERNAL_SYNC_FAILURE,
+  `${INTERNAL_SYNC_FAILURE} (P1001)`,
+  `${INTERNAL_SYNC_FAILURE} (ECONNREFUSED)`,
+  `${INTERNAL_SYNC_FAILURE} (57P01)`,
   OWNER_LIMIT_NO_NUMBER_MESSAGE,
   new GitCommandError().message,
   ENCRYPTED_GIT_SYNC_MESSAGE,
   REPLACED,
-  ...Object.values(texts.SYNC_REFUSAL_TEXT ?? {}),
-  ...Object.values((loadNode as unknown as { INVALID_ROOT_MEMORY_TEXT?: Record<string, string> }).INVALID_ROOT_MEMORY_TEXT ?? {}),
-  'ENCRYPTED_GIT_SYNC_UNAVAILABLE', // EncryptedMemoryFenceError
+  ...Object.values(SYNC_REFUSAL_TEXT),
+  ...Object.values(INVALID_ROOT_MEMORY_TEXT),
+  new EncryptedMemoryFenceError().message,
 ];
+
+/** The texts the SQL keeps by exact match: `kept()` minus the code-suffixed ones, which the SQL keeps by shape (the regex). */
+const exactKept = (): string[] => kept().filter((t) => !t.startsWith(`${INTERNAL_SYNC_FAILURE} (`));
+
+/** The string literals of the migration's `NOT IN ( ... )` list, with its `--` comments dropped and `''` unescaped. */
+const sqlKeepList = (): string[] => {
+  const sql = readFileSync(MIGRATION, 'utf8');
+  const list = /NOT IN \(([\s\S]*?)\n  \)/.exec(sql)?.[1];
+  if (list === undefined) throw new Error('the migration has no NOT IN ( ... ) keep-list');
+  const code = list.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n');
+  return [...code.matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replaceAll("''", "'"));
+};
 
 const replaced = [
   'connect ECONNREFUSED 10.9.8.7:5432',
   'could not open /srv/hadron/secret/key.pem',
   // Typed texts with a variable part are replaced too (the gate): a loc, a file, a source.
   'Git sync cannot import "a/b.md": name must be a non-empty string.',
-  'GIT_SYNC_REVIEW_REQUIRED: 2 repo-owned node(s) are absent from the default read branch (a, b). No changes were applied.',
+  new GitSyncRecoveryReviewRequired(['a', 'b']).message,
   'Invalid memory source "x": expected a GitHub repository URL',
   // Look-alikes of the kept texts: a code that fails the shape, a suffix, a prefix.
   'sync failed (internal) (db-7.internal:5432)',
   'sync failed (internal) at 10.0.0.5',
   `sync failed (internal) (${'A'.repeat(33)})`,
   'host db-7: sync failed (internal) (P1001)',
+  // Text after a valid code suffix (#6832 F1): only the closing `$` anchor rejects these.
+  'sync failed (internal) (P1001) at 10.0.0.5',
+  'sync failed (internal) (P1001)\nhost db-7:5432',
+  'sync failed (internal) (P1001) ',
   ' sync failed (internal)',
   `${OWNER_LIMIT_NO_NUMBER_MESSAGE} (10/10)`,
 ];
@@ -65,11 +81,17 @@ beforeEach(async () => {
 
 describe('#2808 migration: replace stored sync errors that are not fixed texts', () => {
   it('the server writes the refusal texts the keep-list names (five typed at their throw sites)', () => {
-    expect(Object.keys(texts.SYNC_REFUSAL_TEXT ?? {}).sort()).toEqual(
+    expect(Object.keys(SYNC_REFUSAL_TEXT).sort()).toEqual(
       ['defaultBranchUnresolved', 'readBranchChanged', 'readmeRenamed', 'readmeRootIdMissing', 'readmeSlugOccupied'],
     );
-    expect(Object.keys((loadNode as unknown as { INVALID_ROOT_MEMORY_TEXT?: object }).INVALID_ROOT_MEMORY_TEXT ?? {}).sort())
+    expect(Object.keys(INVALID_ROOT_MEMORY_TEXT).sort())
       .toEqual(['moreThanOneRoot', 'singleAtomSlug', 'slugOccupiedByFile']);
+  });
+
+  it('the SQL keep-list is exactly the server constants: no literal missing, none extra, none hard-coded (#6832 F2, F4)', () => {
+    expect(ENCRYPTED_GIT_SYNC_UNAVAILABLE).toBe(new EncryptedMemoryFenceError().message);
+    expect(sqlKeepList().sort()).toEqual([...new Set(exactKept())].sort());
+    expect(sqlKeepList()).toHaveLength(new Set(sqlKeepList()).size); // no duplicate literal either
   });
 
   it('replaces raw and variable texts, keeps fixed texts and NULL, and leaves sync_status alone', async () => {
