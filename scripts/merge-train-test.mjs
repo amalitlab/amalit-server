@@ -93,20 +93,24 @@ export function testDatabaseUrl(from = process.env) {
   let url;
   try { url = new URL(raw); } catch { return { ok: false, reason: 'TEST_DATABASE_URL is not a URL' }; }
   if (url.password || ['password', 'sslpassword', 'passfile', 'sslkey'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a password or a key, which the batch would read' };
-  if (!LOOPBACK.has(url.hostname) || url.searchParams.has('host')) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one' };
+  // libpq also takes the host from hostaddr, or from a service entry (service, servicefile), which may carry a password too
+  // (#8083 item 2). node-postgres ignores them today; the URL is refused before a client that reads them is ever used.
+  if (!LOOPBACK.has(url.hostname) || ['host', 'hostaddr', 'service', 'servicefile'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one, or a parameter that can (host, hostaddr, service, servicefile)' };
   return { ok: true, url: raw };
 }
 
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
 const PROBE = `
 const fs = require('node:fs'), cp = require('node:child_process');
-const [paths, allowed] = [JSON.parse(process.argv[1]), new Set(JSON.parse(process.argv[2]))];
+// The lists come on stdin: a HOME with many entries would not fit in one argument (E2BIG, #8083 item 7).
+const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+const [paths, allowed] = [input.paths, new Set(input.allowed)];
 // Every git setting the batch can read that carries or fetches a credential: a helper, an extra header, a URL with userinfo.
 const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*(extraheader|proxy)$|remote\\\\..*(url|proxy)$|url\\\\.|core\\\\.(sshcommand|askpass)$)'], { encoding: 'utf8' });
 // 1 is "no match"; anything else (a bad config line, dubious ownership, a failed include) means the settings were not read.
 const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
 process.stdout.write(JSON.stringify({
-  visible: paths.filter((p) => { try { fs.lstatSync(p); return true; } catch { return false; } }).length,
+  visible: paths.filter((forms) => forms.some((p) => { try { fs.lstatSync(p); return true; } catch { return false; } })).length,
   env: Object.keys(process.env).filter((k) => !allowed.has(k)).sort(),
   helper: lines.some((l) => /^(credential\\.|http\\..*extraheader |core\\.(sshcommand|askpass) )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
   gitUnread: git.status !== 0 && git.status !== 1,
@@ -126,20 +130,33 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   const gitCommonDir = common.status === 0 ? common.stdout.trim() : '';
   if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
   const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
-  const bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [a] : []));
+  // HOME and every bound path are judged in both spellings, as written and as real paths (#8083 item 8, SECURITY F1-F3):
+  // bubblewrap mounts what a link leads to at the path as written, so either spelling of a bound path may be the one that
+  // lands in, or carries, the operator's HOME.
+  let realHome, bound;
+  try { realHome = realpathSync(home); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot resolve the operator\'s home directory to its real path' }; }
+  // sandboxArgs binds only paths that exist, so each bound source resolves unless it vanished in between.
+  try { bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [[...new Set([a, realpathSync(a)])]] : [])); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot resolve a bound path to its real path' }; }
+  const homes = [...new Set([home, realHome])];
+  const within = (base, p) => { const r = relative(base, p); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r); };
   // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
-  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead.
-  const shallow = bound.filter((b) => { const r = relative(home, b); return !r.startsWith('..') && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
-  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it` };
+  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead; so is
+  // a bind of a directory that contains HOME.
+  const shallow = bound.filter((forms) => forms.some((b) => homes.some((h) =>
+    (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h))));
+  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it, or contain${shallow.length === 1 ? 's' : ''} it` };
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
-  try { entries = readdirSync(home).map((e) => join(home, e)); }
+  try { entries = readdirSync(realHome); }
   catch { return { ok: false, reason: 'no execution boundary: cannot list the operator\'s home directory to probe it' }; }
-  const passedThrough = (p) => bound.some((b) => b === p || b.startsWith(`${p}${sep}`));
-  const hidden = entries.filter((p) => !passedThrough(p));
+  const passedThrough = (forms) => bound.some((bf) => bf.some((b) => forms.some((p) => b === p || b.startsWith(`${p}${sep}`))));
+  // Each entry is probed in both spellings of HOME, and counts as visible when either is (#8083 BLIND F1).
+  const hidden = entries.map((e) => homes.map((h) => join(h, e))).filter((forms) => !passedThrough(forms));
   const allowed = [...new Set([...SUITE_ENV_PASSED, 'PATH', 'HOME', 'TMPDIR', 'PWD', 'COREPACK_HOME', 'pnpm_config_store_dir', 'npm_config_store_dir', 'GIT_CONFIG_NOSYSTEM', ...SLOT_ENV])];
-  const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE, JSON.stringify(hidden), JSON.stringify(allowed)],
-    { encoding: 'utf8', env: suiteEnv({}, from), timeout: 60_000 });
+  const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE],
+    { encoding: 'utf8', input: JSON.stringify({ paths: hidden, allowed }), env: suiteEnv({}, from), timeout: 60_000 });
   if (probe.status !== 0) return { ok: false, reason: `no execution boundary: the bubblewrap probe did not run (exit ${probe.status ?? probe.signal ?? 'unknown'}); user namespaces may be refused on this host` };
   let seen;
   try { seen = JSON.parse(probe.stdout); } catch { /* handled below */ }
@@ -160,28 +177,40 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   return { ok: true, databaseUrl: db.url, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
 }
 
-/** A command owns only its direct child and never signals any other process. */
 /** The most of a batch-written file the operator reads: a whole-suite JSON report is tens of MB. */
 export const BATCH_FILE_MAX_BYTES = 512 * 1024 * 1024;
+const BATCH_FILE_CHUNK_BYTES = 1024 * 1024;
 /**
  * #5976 item 4: read a file the batch wrote, or undefined (which fails closed). The batch can plant a symbolic link to an
  * operator file, a FIFO that would block the read forever, or a file too large to hold, so the read follows no link,
- * never waits, and accepts only a regular file of at most BATCH_FILE_MAX_BYTES.
+ * never waits, and accepts only a regular file of at most `maxBytes` (BATCH_FILE_MAX_BYTES unless a caller says less).
+ * The cap counts the bytes read, in chunks to the end of the file, not the size fstat reported (#8083 items 1 and 6): a
+ * file that grows after the fstat is still held to it, and the read buffer is one chunk, not the file's reported size
+ * (what was read is held until the end, so a file at the cap is held in full, then once more as the string).
+ * O_NOFOLLOW covers the last component only; the directories above it are the run directory, a bind point the batch
+ * cannot replace.
  */
-export function readBatchFile(path) {
+export function readBatchFile(path, maxBytes = BATCH_FILE_MAX_BYTES) {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new TypeError('readBatchFile: maxBytes must be a non-negative integer');
   let fd;
   try {
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > BATCH_FILE_MAX_BYTES) return undefined;
-    const buf = Buffer.alloc(st.size);
-    let at = 0;
-    for (let n; at < st.size && (n = readSync(fd, buf, at, st.size - at, at)) > 0;) at += n;
-    return buf.subarray(0, at).toString('utf8');
+    if (!st.isFile() || st.size > maxBytes) return undefined;
+    const chunk = Buffer.allocUnsafe(Math.min(BATCH_FILE_CHUNK_BYTES, maxBytes + 1));
+    const parts = [];
+    let total = 0;
+    for (let n; (n = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+      total += n;
+      if (total > maxBytes) return undefined;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+    }
+    return Buffer.concat(parts, total).toString('utf8');
   } catch { return undefined; }
   finally { if (fd !== undefined) closeSync(fd); }
 }
 
+/** A command owns only its direct child and never signals any other process. */
 export function execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }) {
   // Do not accept a report or sidecar left by an earlier invocation. A cleanup failure (permissions, a directory at the
   // path) is a structured runner error, not an exception, and nothing runs after it (#6011 blind F1).
@@ -340,6 +369,9 @@ function preparationDiagnostic(r) {
 export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl }) {
   // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
   if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
+  // The batch's DATABASE_URL is only ever the one the boundary checked (testDatabaseUrl), never read here from the
+  // environment (#8083 item 5): a boundary without it runs nothing.
+  if (typeof databaseUrl !== 'string' || !databaseUrl) return { status: 'ERROR', failures: [], reason: 'no execution boundary: no checked test database URL; the batch\'s commands were not run' };
   // Match vitest.config.ts: a fresh worktree has no .env, and Prisma's config requires DATABASE_URL even for generate.
   if (!Number.isInteger(workers) || workers < 1 || workers > 12 || (useTestSlot && workers > 4)) {
     return { status: 'ERROR', failures: [], reason: 'workers must be 1–12, or 1–4 with test-slot' };
@@ -349,7 +381,7 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
   // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl ?? process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
   const opts = { cwd: batch.worktree, env };
   /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
   const inside = (command, args) => isolate(command, args, batch.worktree);

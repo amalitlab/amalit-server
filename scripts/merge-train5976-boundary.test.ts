@@ -106,7 +106,7 @@ describe('#5976 item 4: the execution boundary', () => {
   it('the suite environment is an allow-list: no token, socket or HOME hint of the operator is handed to the runner', async () => {
     const seen: Array<Record<string, string>> = [];
     const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env); return { code: 1, report: '', unhandledReport: '' }; });
-    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a] });
+    await runBuiltSuite(batch(), ['x.test.ts'], { run, tmpdir: runDir, reportPath: join(runDir, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a], databaseUrl: 'postgresql://t@localhost:5432/checked' });
     expect(seen).toHaveLength(1);
     expect(Object.keys(seen[0]).filter((k) => /TOKEN|SSH_AUTH_SOCK/.test(k))).toEqual([]);
     expect(leaked(JSON.stringify(seen[0]))).toEqual([]);
@@ -122,7 +122,7 @@ describe('#5976 item 4: the execution boundary', () => {
       expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1');
       ctx.skip();
     }
-    const result = await suite({ isolate: fence.isolate });
+    const result = await suite({ isolate: fence.isolate, databaseUrl: fence.databaseUrl });
     expect(result.status, JSON.stringify(result)).toBe('PASS');
     expect(ran()).toBe(true);
     expect(leaked(leak())).toEqual([]);
@@ -148,7 +148,7 @@ describe('#5976 item 4: the execution boundary', () => {
     const clean = fakeBwrap('url-bwrap', 'HOME=/home/sandbox exec "$@"');
     const fence = establishBoundary({ worktree, runDir, home: join(root, 'empty-home-5976b'), bwrap: clean, from: { ...process.env, TEST_DATABASE_URL: 'postgresql://t@localhost:5432/checked' } });
     expect(fence.databaseUrl).toBe('postgresql://t@localhost:5432/checked');
-    expect(readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8')).toContain('databaseUrl: fence.databaseUrl');
+    // That test hands it on to every command is pinned by behaviour in merge-train8083.test.ts (item 5).
   });
 
   it('a report the batch replaced with a link to an operator file is not read through the link', () => {
