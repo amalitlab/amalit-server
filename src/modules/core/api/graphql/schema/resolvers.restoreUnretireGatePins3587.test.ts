@@ -37,6 +37,7 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { ancestorLocs } from '../../../lib/nodeSubtreeLock.js';
 
 const M = resolvers.Mutation as any;
@@ -176,8 +177,8 @@ describe('#3587 D5 — a competing `revisions` insert that takes no `revisions` 
     }, { timeout: 20_000 });
     await waitFor(async () => bPid > 0 && (await db.$queryRaw<Array<{ n: bigint }>>`
       SELECT count(*) AS n FROM pg_locks WHERE pid = ${bPid}::int AND locktype = 'transactionid' AND granted`)[0].n > 0n, 'B to hold its insert');
-    const waitsOnB = () => waitFor(async () => (await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_locks WHERE NOT granted AND ${bPid}::int = ANY(pg_blocking_pids(pid))`)[0].n > 0n, 'the parent ensure to wait on B');
+    // #8117: behind B directly or queued behind another waiter.
+    const waitsOnB = () => waitFor(async () => (await lockWaitersBehind(db, bPid)).size > 0, 'the parent ensure to wait on B');
     return { b, release, waitsOnB };
   }
 

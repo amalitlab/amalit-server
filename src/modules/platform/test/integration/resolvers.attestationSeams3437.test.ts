@@ -42,7 +42,7 @@ import { amalitCreateNode } from '../../lib/runner/tools/nodeTools.js';
 import { amalitStoreFile } from '../../../../composition/lib/runner/tools/index.js';
 import { sessionKeyCache } from '../../../core/lib/sessionKeyCache.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
-import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
+import { isWaitingBehind, waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
 import { testRunAgentId } from '../runAgent.js';
 import { encryptWithSecret } from '../encryptMemoryWithSecret.js';
@@ -148,9 +148,9 @@ describe('#3437 item 1: a task edit races a write, with no rulebook lock held', 
         const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
           SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
             AND database=(SELECT oid FROM pg_database WHERE datname=current_database()) AND pid=${waiter}
-            AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid AND objid=${key >>> 0}::bigint::oid AND objsubid=1
-            AND ${holder}=ANY(pg_blocking_pids(${waiter}::int))) AS waiting`;
+            AND classid=${key < 0 ? 4294967295 : 0}::bigint::oid AND objid=${key >>> 0}::bigint::oid AND objsubid=1) AS waiting`;
         expect(waiting).toBe(true);
+        expect(await isWaitingBehind(db, holder, waiter)).toBe(true); // #8117: the waits-for closure, not one hop
       }, { timeout: 8000, interval: 10 });
       // Return from the admission seam to let the create commit and release C; never await its contender here.
     };

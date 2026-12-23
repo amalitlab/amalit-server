@@ -15,6 +15,7 @@ import { PrismaClient, type Prisma } from '../../../../generated/prisma/index.js
 import { lockAppInstallations, lockAppInstallationsFenced } from '../appInstallations.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { upsertPlatformActions } from './actions.js';
 import { endGrantsOfAgentsNoLongerInstalled } from './agentInstallDeparture.js';
@@ -100,19 +101,13 @@ afterEach(async () => {
 
 /**
  * Wait until `atLeast` backends are BLOCKED by `holderPid`, directly or queued behind a backend it blocks (a second row-lock waiter queues
- * behind the first, not behind the holder), observed in pg_stat_activity / pg_blocking_pids, so a "must wait" pin has seen the waiter
+ * behind the first, not behind the holder), observed with the shared closure (`lockWaitersBehind`), so a "must wait" pin has seen the waiter
  * reach the lock instead of sleeping and hoping (#4808: a fixed sleep passes vacuously on a slow runner). Only waiters behind THIS
  * holder count, not every lock wait in the database. Fails loudly if they never arrive.
  */
 async function waitUntilBlockedBy(holderPid: number, atLeast = 1): Promise<number> {
   for (let i = 0; i < 200; i++) {
-    const [row] = await db.$queryRaw<Array<{ n: bigint }>>`
-      WITH RECURSIVE behind(pid) AS (
-        SELECT a.pid FROM pg_stat_activity a WHERE a.datname = current_database() AND ${holderPid}::int = ANY(pg_blocking_pids(a.pid))
-        UNION
-        SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database()
-      ) SELECT count(*) AS n FROM behind WHERE pid <> pg_backend_pid()`;
-    const n = Number(row!.n);
+    const n = (await lockWaitersBehind(db, holderPid)).size; // #8117: the shared waits-for closure
     if (n >= atLeast) return n;
     await new Promise((r) => setTimeout(r, 25));
   }

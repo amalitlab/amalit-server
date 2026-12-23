@@ -15,6 +15,7 @@ import { typeDefs } from './typeDefs.js';
 import { ensureProjectZero } from '../../../../modules/proj/lib/agentTasks/projectZero.js';
 import { MAX_OWNER_WALK_DEPTH } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 
 // The change-feed test waits on the instance-wide event horizon, so no known long transaction may run beside this file.
 useTeamEventHorizonTimeout();
@@ -519,16 +520,8 @@ async function holdTaskRow(taskId: string, after?: (tx: Prisma.TransactionClient
  */
 async function waitForWaitersOn(holderPid: number, n: number) {
   for (let i = 0; i < 200; i += 1) {
-    const [{ waiting }] = await db.$queryRaw<{ waiting: bigint }[]>`
-      WITH RECURSIVE blocked(pid) AS (
-        SELECT a.pid FROM pg_stat_activity a
-        WHERE a.datname = current_database() AND ${holderPid}::int = ANY (pg_blocking_pids(a.pid))
-        UNION
-        SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY (pg_blocking_pids(a.pid))
-        WHERE a.datname = current_database()
-      )
-      SELECT count(*)::bigint AS waiting FROM blocked`;
-    if (Number(waiting) >= n) return;
+    const waiting = (await lockWaitersBehind(db, holderPid)).size; // #8117: the shared waits-for closure
+    if (waiting >= n) return;
     await new Promise(r => setTimeout(r, 25));
   }
   throw new Error(`timed out waiting for ${n} waiters on backend ${holderPid}`);

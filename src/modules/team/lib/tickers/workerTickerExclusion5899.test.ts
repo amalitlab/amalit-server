@@ -7,6 +7,7 @@ import { GraphQLError } from 'graphql';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -297,11 +298,9 @@ describe('pin 6 end-subscribe-wake-race', () => {
     }, { timeout: 60_000, maxWait: 60_000 });
     return { release, ready: readyP, done, holder };
   }
-  /** Backends in this database that are waiting on a lock the given holder transaction holds (not any unrelated waiter). */
-  const waitingOn = async (h: { holder: { pid: number } }) =>
-    Number((await db.$queryRaw<Array<{ n: bigint }>>`
-      SELECT count(*) AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock' AND ${h.holder.pid} = ANY (pg_blocking_pids(pid))`)[0]!.n);
+  /** Backends in this database that are waiting behind the given holder transaction, directly or queued behind another
+   * waiter (#8117; not any unrelated waiter). */
+  const waitingOn = async (h: { holder: { pid: number } }) => (await lockWaitersBehind(db, h.holder.pid)).size;
   async function until(cond: () => Promise<boolean>) {
     for (let i = 0; i < 400; i++) { if (await cond()) return; await new Promise(r => setTimeout(r, 25)); }
     throw new Error('timed out waiting for the interleave');

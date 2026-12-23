@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbOrgAndGraph } from '../../../../shared/test/helpers.js';
+import { isWaitingBehind, lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import type { Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -92,9 +93,9 @@ async function waitForMemoryKey(waiter: number, holder: number, key: number) {
     const [{ waiting }] = await db.$queryRaw<Array<{ waiting: boolean }>>`
       SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
         AND pid = ${waiter} AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-        AND classid = ${key < 0 ? 4294967295 : 0}::bigint::oid AND objid = ${key >>> 0}::bigint::oid AND objsubid = 1
-        AND ${holder} = ANY(pg_blocking_pids(${waiter}::int))) AS waiting`;
-    if (waiting) { await expectHoldsMemoryKey(db, holder, key, `holder ${holder}`); return; }
+        AND classid = ${key < 0 ? 4294967295 : 0}::bigint::oid AND objid = ${key >>> 0}::bigint::oid AND objsubid = 1) AS waiting`;
+    // #8117: the waiter is behind THIS holder through the waits-for closure, not one hop.
+    if (waiting && await isWaitingBehind(db, holder, waiter)) { await expectHoldsMemoryKey(db, holder, key, `holder ${holder}`); return; }
     await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error(`writer ${waiter} never waited for holder ${holder} on memory key ${key}`);
@@ -558,9 +559,9 @@ it('real PG: Agent snapshot restore waits on its memory key before tombstones or
           AND pid IN (${Prisma.join(pids)})
           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
           AND classid = ${owner.key < 0 ? 4294967295 : 0}::bigint::oid
-          AND objid = ${owner.key >>> 0}::bigint::oid AND objsubid = 1
-          AND ${owner.pid} = ANY(pg_blocking_pids(pid))`;
-      expect(waiting, 'the actual restore must wait on C before touching live rows').toHaveLength(1);
+          AND objid = ${owner.key >>> 0}::bigint::oid AND objsubid = 1`;
+      const behind = await lockWaitersBehind(db, owner.pid); // #8117: the waits-for closure, not one hop
+      expect(waiting.filter((w) => behind.has(w.pid)), 'the actual restore must wait on C before touching live rows').toHaveLength(1);
     }, { timeout: 5000, interval: 20 });
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).deletedAt).toBeNull();
     expect(await db.node.findFirst({ where: { memoryId, loc: 'restored:review' } })).toBeNull();

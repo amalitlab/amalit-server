@@ -14,6 +14,7 @@ import { setImmediate } from 'node:timers/promises';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../shared/test/lockWait.js';
 import { generateId } from '../../shared/lib/id.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 
@@ -51,10 +52,9 @@ function holdRows(table: Table, ids: string[]) {
 async function waitingOnHolder(holderPid: number, ms = 8000): Promise<boolean> {
   const deadline = Date.now() + ms;
   while (Date.now() < deadline) {
-    const rows = await db.$queryRaw<Array<{ pid: number }>>`
-      SELECT l.pid FROM pg_locks l WHERE NOT l.granted AND l.locktype IN ('transactionid', 'tuple')
-        AND ${holderPid}::int = ANY(pg_blocking_pids(l.pid))`;
-    if (rows.length) return true;
+    // #8117: behind the holder directly or queued behind another waiter (the waits-for closure), on a row lock.
+    const behind = [...(await lockWaitersBehind(db, holderPid)).values()];
+    if (behind.some((w) => w.waitEvent === 'transactionid' || w.waitEvent === 'tuple')) return true;
     await setImmediate();
   }
   return false;
