@@ -1,0 +1,66 @@
+/** #6602: the leaveApp worker-admission refusal is one fixed sentence for every cause (cor:dmo:050:12). */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../../../../../shared/integrations/db/client.js';
+import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { generateId } from '../../../../../shared/lib/id.js';
+import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
+import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
+import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+const M = resolvers.Mutation as any;
+let f: any;
+const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-18' };
+const SENTENCE = "Forbidden: a worker session needs its holder's instruction, or a live signed app.members grant held by the worker or its role Agent, to leave an App. A host-launched session needs the grant.";
+const ctx = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holder.id, roles: ['READER'], ...extra });
+const bound = (extra: Partial<Context> = {}) => ctx({ sessionId: f.session.id, ...extra });
+const answer = async (p: Promise<unknown>) => {
+ try { await p; return { code: 'RESOLVED', message: '' }; }
+ catch (e: any) { return { code: e.extensions?.code as string, message: e.message as string }; }
+};
+const snapshot = async () => ({
+ members: await db.appMember.findMany({ where: { appId: f.app.id }, orderBy: { userId: 'asc' } }),
+ events: await db.agentTeamEvent.findMany({ where: { appId: f.app.id }, orderBy: { id: 'asc' } }),
+});
+beforeEach(async () => {
+ await cleanDb(db);
+ const holder = await db.user.create({ data: { handle: 'leave-holder', roles: ['READER'] } });
+ const other = await db.user.create({ data: { handle: 'leave-other', roles: ['READER'] } });
+ const org = await db.organization.create({ data: { name: 'Leave', urn: 'leave6602.test' } });
+ await db.orgMember.createMany({ data: [{ organizationId: org.id, userId: holder.id, role: 'CONTRIBUTOR' }, { organizationId: org.id, userId: other.id, role: 'ADMIN' }] });
+ const app = await db.app.create({ data: { organizationId: org.id, name: 'Team', urn: 'leave6602.test:team' } });
+ await db.appMember.create({ data: { appId: app.id, userId: holder.id, role: 'owner' } });
+ f = { holder, other, org, app };
+ const agent = await M.createAgent({}, { orgRef: org.id, name: 'Current', personaRole: 'server-engineer' }, ctx({ userId: other.id }));
+ await db.node.create({ data: { memoryId: agent.systemMemoryId, loc: 'roles', name: 'Roles', nodeType: 'info' } });
+ await db.appAgent.create({ data: { appId: app.id, agentId: agent.id } });
+ await serveAgentBootPrompt(db, agent.id, '{{worker.name}} {{worker.role}}');
+ const worker = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: app.id, agentId: agent.id, name: 'Caller', slug: 'caller', heldByUserId: holder.id } });
+ const session = await db.session.create({ data: { id: generateId(), appId: app.id, agentId: agent.id, workerId: worker.id, userId: holder.id, tool: 'vitest' } });
+ f = { ...f, agent, worker, session };
+});
+
+/** #6602 / cor:dmo:050:12: one fixed refusal sentence for every cause; code stays FORBIDDEN. */
+describe('#6602 leaveApp worker-admission refusal text', () => {
+ it('no grant: the fixed sentence, FORBIDDEN, nothing written', async () => {
+  const before = await snapshot();
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
+  expect(await snapshot()).toEqual(before);
+ });
+ it('expired grant: byte-identical sentence', async () => {
+  const { ensureTestAction, insertGrantUnguarded, raw, DB_NOW } = await import('../../../lib/grants/grantFixtures3668.js');
+  await ensureTestAction('app.members');
+  await insertGrantUnguarded({ appId: f.app.id, userId: f.holder.id } as never, {
+   user_id: null, agent_id: f.agent.id, action: 'app.members', action_values: {}, max_uses: null,
+   activated_at: raw(DB_NOW), expires_at: raw(`${DB_NOW} - interval '1 second'`),
+   verification_kind: 'passkey', verified_by: f.other.id, issuer_user_id: f.other.id,
+  } as never);
+  const before = await snapshot();
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
+  expect(await snapshot()).toEqual(before);
+ });
+ it('host-launched session that sends an instruction: byte-identical sentence', async () => {
+  await db.session.update({ where: { id: f.session.id }, data: { launchOperationId: generateId(), launchHostId: generateId(), launchIssuedBy: 'manager' } });
+  const before = await snapshot();
+  expect(await answer(M.leaveApp({}, { appRef: f.app.id, instruction: live }, bound()))).toEqual({ code: 'FORBIDDEN', message: SENTENCE });
+  expect(await snapshot()).toEqual(before);
+ });
+});
