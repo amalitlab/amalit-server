@@ -188,10 +188,10 @@ async function expectRefusedRoots(roots: Array<{ name: string; code: string }>, 
 describe('#7100 planted markers on refused requests reach no always-exported span', () => {
   it('cor:api:090:01: a refused regex pattern over MCP', async () => {
     await setup();
-    const r = await mcp('hadron_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
+    const r = await mcp('amalit_find_nodes', { query: MARK.regex, mode: 'regex', allMemories: true });
     expect(mcpError(r.text), r.text).toBe('A regex pattern may not use a backreference. Remove the back-reference.');
     // An MCP tool request's outcome is TOOL_ERROR for any failed call; the tool's own reason stays in its result.
-    await expectRefusedRoots([{ name: 'hadron_find_nodes', code: 'TOOL_ERROR' }], [], []);
+    await expectRefusedRoots([{ name: 'amalit_find_nodes', code: 'TOOL_ERROR' }], [], []);
   });
 
   it('cor:api:090:01: a refused regex pattern over GraphQL', async () => {
@@ -204,9 +204,9 @@ describe('#7100 planted markers on refused requests reach no always-exported spa
   it('cor:dmo:050:24: a task-finder phrase against an Agent the caller cannot see, over MCP', async () => {
     await setup();
     const nowhere = generateId();
-    const r = await mcp('hadron_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
+    const r = await mcp('amalit_get_instructions', { agentRef: nowhere, phrase: MARK.phrase });
     expect(mcpError(r.text), r.text).toBe('[AGENT_NOT_FOUND] AGENT_NOT_FOUND: nothing found for the given ref.');
-    await expectRefusedRoots([{ name: 'hadron_get_instructions', code: 'TOOL_ERROR' }], [], [nowhere]);
+    await expectRefusedRoots([{ name: 'amalit_get_instructions', code: 'TOOL_ERROR' }], [], [nowhere]);
   });
 
   it('cor:dmo:050:24: a task-finder phrase against an Agent the caller cannot see, over GraphQL', async () => {

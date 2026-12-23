@@ -54,7 +54,7 @@ const searchBody = {
   id: 2,
   method: 'tools/call',
   params: {
-    name: 'hadron_find_nodes',
+    name: 'amalit_find_nodes',
     arguments: {
       query: 'RoleRefreshSecret',
       allMemories: true,

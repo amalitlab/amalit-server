@@ -121,7 +121,7 @@ describe('#2766 a successful act records one event, with its actor', () => {
     expect(rows[0]!.payload).toEqual({ userId: target.id, role: 'member' });
   });
 
-  it('worker.cast by a worker session writes the event (the MCP hadron_cast_worker half was removed with the tool, #3082)', async () => {
+  it('worker.cast by a worker session writes the event (the MCP amalit_cast_worker half was removed with the tool, #3082)', async () => {
     const viaGraphql = await asWorker(() => cast(ctxOf(admin.id), 'Iris'));
     const rows = await events('worker.cast');
     expect(rows).toHaveLength(1);

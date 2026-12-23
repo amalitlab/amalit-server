@@ -2,7 +2,7 @@
  * #4067 (V86, ruling 0265; hrn:node:hadronmemory.com:specs:cor:acl:140:07): `createGrant` stores a grant only if every node-typed value
  * names a live node the REQUESTER can read. A missing node, a deleted one, one in a memory the requester cannot read and a malformed
  * id are ONE refusal (GRANT_VALUES_INVALID, the same message), so the call is no existence oracle, and nothing is stored. All three
- * arms: the worker session, the managing person over GraphQL, and `hadron_create_grant` over MCP.
+ * arms: the worker session, the managing person over GraphQL, and `amalit_create_grant` over MCP.
  */
 import { randomBytes } from 'node:crypto';
 import { createServer as httpServer, type Server } from 'node:http';
@@ -60,7 +60,7 @@ const asManager = (v: unknown) => post(managerKey, null, CREATE, { i: { ...grant
 const asMcp = async (v: unknown) => {
   const auth = { userId: managerId, roles: ['READER'], clientId: `user:${managerId}`, appId: w.appId, organizationId: w.orgId } as AuthContext;
   const s = createTestableMcpServer(auth, { sessionId: `g-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-  return s.callToolText('hadron_create_grant', { app: w.appId, ...grantInput(v) });
+  return s.callToolText('amalit_create_grant', { app: w.appId, ...grantInput(v) });
 };
 
 beforeEach(async () => {
@@ -127,7 +127,7 @@ describe('requester-read, not world-read', () => {
   });
 });
 
-describe('MCP arm (hadron_create_grant, person only)', () => {
+describe('MCP arm (amalit_create_grant, person only)', () => {
   it('stores a readable node and refuses missing, deleted and unreadable with one answer, storing nothing', async () => {
     const ok = JSON.parse(await asMcp(readable));
     expect(ok.values).toEqual({ entryNode: readable });

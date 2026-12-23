@@ -20,7 +20,7 @@
  *      that boolean and it let an authoring door write under `chats:team` and
  *      forge chat authorship (@codex + @copilot, both P1).
  *   4. NO door is an MCP tool. That absence IS the mechanism — an agent's node
- *      surface is `hadron_create_node` / `hadron_update_node`, which refuse.
+ *      surface is `amalit_create_node` / `amalit_update_node`, which refuse.
  *      Asserted over the REGISTER, not per door, because nobody writes the test
  *      for the door they forgot.
  *   5. The MCP handlers are inline parity implementations of `writeNodeCore`
@@ -354,8 +354,8 @@ describe('the MCP surface — the threat this exists for', () => {
     // register so a kind added without its tools fails here rather than
     // shipping unreachable.
     for (const kind of ['task', 'review'] as const) {
-      expect(mcpSource).toContain(`'hadron_create_${kind}'`);
-      expect(mcpSource).toContain(`'hadron_update_${kind}'`);
+      expect(mcpSource).toContain(`'amalit_create_${kind}'`);
+      expect(mcpSource).toContain(`'amalit_update_${kind}'`);
     }
   });
 
@@ -379,8 +379,8 @@ describe('the MCP surface — the threat this exists for', () => {
   it('no MCP source claims to own a kind; each handler\'s refusal is driven below', async () => {
     // #6160 p09f1: this used to count `assertGovernedWrite(` occurrences in composition/mcp/server.ts, which
     // two calls in one handler could satisfy while another handler lost its guard. The per-handler proof is
-    // the "MCP handlers, driven for real" block below: hadron_create_node, hadron_update_node and
-    // hadron_create_parent_node are each called and each must answer [role_governed] and write nothing.
+    // the "MCP handlers, driven for real" block below: amalit_create_node, amalit_update_node and
+    // amalit_create_parent_node are each called and each must answer [role_governed] and write nothing.
     //
     // What stays here is the absence of a door: no MCP code passes `ownsKind`. Checked against CODE, not the
     // file (the first version failed on the word inside a comment, @Gil's #564 lesson), and over every
@@ -462,7 +462,7 @@ describe('the bypasses review found — each was a way in the gate did not cover
 
   it('BULK SEARCH-REPLACE skips governed nodes instead of rewriting them', async () => {
     // @codex P1. searchReplaceInNodes writes with `tx.node.update` and never
-    // reached the gate, so hadron_replace_text could rewrite a review or a
+    // reached the gate, so amalit_replace_text could rewrite a review or a
     // runnable task through a generic tool. Skipped rather than refused,
     // matching how the Channel gate treats bulk paths — failing a whole batch
     // on one governed row makes the tool unusable on any memory containing one.
@@ -562,8 +562,8 @@ describe('the MCP handlers, driven for real — they are parity implementations,
     createTestableMcpServer({ userId: adminId, roles: ['ADMIN'], clientId: `user:${adminId}` });
   const nodeUrn = (loc: string) => `hrn:node:gov-org.test:corpus:${loc}`;
 
-  it('hadron_create_node refuses a governed create', async () => {
-    const text = await mcp().callToolText('hadron_create_node', {
+  it('amalit_create_node refuses a governed create', async () => {
+    const text = await mcp().callToolText('amalit_create_node', {
       urn: nodeUrn('m:1'),
       name: 'n',
       role: 'review',
@@ -572,14 +572,14 @@ describe('the MCP handlers, driven for real — they are parity implementations,
     expect(await db.node.count({ where: { memoryId, loc: 'm:1' } })).toBe(0);
   });
 
-  it('hadron_create_node cannot RESURRECT a tombstoned governed node', async () => {
+  it('amalit_create_node cannot RESURRECT a tombstoned governed node', async () => {
     // @copilot round 2, and the same defect as the GraphQL one a commit
     // earlier: I fixed one consumer of the shared rule and not the other.
     expect(await door('createReviewNode', { loc: 'm:2', name: 'check', role: 'review' })).toBe('OK');
     const id = (await db.node.findFirstOrThrow({ where: { memoryId, loc: 'm:2' } })).id;
     await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
 
-    const text = await mcp().callToolText('hadron_create_node', {
+    const text = await mcp().callToolText('amalit_create_node', {
       urn: nodeUrn('m:2'),
       name: 'revived',
       content: 'mine',
@@ -591,9 +591,9 @@ describe('the MCP handlers, driven for real — they are parity implementations,
     expect(row.content).toBeNull();
   });
 
-  it('hadron_update_node refuses an edit to a governed node', async () => {
+  it('amalit_update_node refuses an edit to a governed node', async () => {
     expect(await door('createTaskNode', { loc: 'm:3', name: 'task', isRunnable: true })).toBe('OK');
-    const text = await mcp().callToolText('hadron_update_node', {
+    const text = await mcp().callToolText('amalit_update_node', {
       urn: nodeUrn('m:3'),
       description: 'tampered',
     });
@@ -601,12 +601,12 @@ describe('the MCP handlers, driven for real — they are parity implementations,
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: 'm:3' } })).description).toBeNull();
   });
 
-  it('hadron_create_parent_node cannot rewrite a governed node either', async () => {
+  it('amalit_create_parent_node cannot rewrite a governed node either', async () => {
     // @copilot round 2. It writes through a RAW upsert whose update branch
     // preserves omitted fields, so pointed at an existing review it rewrote the
     // node while keeping its role — a generic surface editing a governed node.
     expect(await door('createReviewNode', { loc: 'm:4', name: 'check', role: 'review' })).toBe('OK');
-    const text = await mcp().callToolText('hadron_create_parent_node', {
+    const text = await mcp().callToolText('amalit_create_parent_node', {
       urn: nodeUrn('m:4'),
       name: 'hijacked',
     });
@@ -617,7 +617,7 @@ describe('the MCP handlers, driven for real — they are parity implementations,
   it('...and still creates an ordinary parent node', async () => {
     // The opposite failure: gating every parent-node write would satisfy the
     // case above while breaking the tool.
-    const text = await mcp().callToolText('hadron_create_parent_node', {
+    const text = await mcp().callToolText('amalit_create_parent_node', {
       urn: nodeUrn('m:5'),
       name: 'ordinary parent',
     });
@@ -631,38 +631,38 @@ describe('the MCP handlers, driven for real — they are parity implementations,
     // gets a chance to speak (@copilot). Without the explicit check the
     // omission surfaced from somewhere deeper, naming neither the field nor the
     // tool.
-    const text = await mcp().callToolText('hadron_create_review', { urn: nodeUrn('m:7') });
+    const text = await mcp().callToolText('amalit_create_review', { urn: nodeUrn('m:7') });
     expect(text).toContain('"name" is required');
-    expect(text).toContain('hadron_create_review');
+    expect(text).toContain('amalit_create_review');
     expect(await db.node.count({ where: { memoryId, loc: 'm:7' } })).toBe(0);
   });
 
   // #1345 review (@codex round 3): `review.*` is governed away from the generic
   // tool, so the review door must be able to author it, or no MCP route exists.
-  it('hadron_create_review authors a dotted review sub-role, defaults to "review", and refuses other families', async () => {
-    const sub = await mcp().callToolText('hadron_create_review', { urn: nodeUrn('m:rs'), name: 'sec', role: 'review.security' });
+  it('amalit_create_review authors a dotted review sub-role, defaults to "review", and refuses other families', async () => {
+    const sub = await mcp().callToolText('amalit_create_review', { urn: nodeUrn('m:rs'), name: 'sec', role: 'review.security' });
     expect(sub).toContain('review node created');
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: 'm:rs' } })).role).toBe('review.security');
 
-    await mcp().callToolText('hadron_create_review', { urn: nodeUrn('m:rd'), name: 'plain' });
+    await mcp().callToolText('amalit_create_review', { urn: nodeUrn('m:rd'), name: 'plain' });
     expect((await db.node.findFirstOrThrow({ where: { memoryId, loc: 'm:rd' } })).role).toBe('review');
 
     for (const role of ['spec', 'spec.rule', 'reviewer', 'note']) {
-      const text = await mcp().callToolText('hadron_create_review', { urn: nodeUrn(`m:bad-${role}`), name: 'x', role });
+      const text = await mcp().callToolText('amalit_create_review', { urn: nodeUrn(`m:bad-${role}`), name: 'x', role });
       expect(text, role).toContain('"role" must be "review" or a dotted "review.<sub-role>"');
       expect(await db.node.count({ where: { memoryId, loc: `m:bad-${role}` } }), role).toBe(0);
     }
   });
 
   it('...and the generic tool\'s refusal of a review.* create now routes to that door', async () => {
-    const text = await mcp().callToolText('hadron_create_node', { urn: nodeUrn('m:rr'), name: 'sec', role: 'review.perf' });
+    const text = await mcp().callToolText('amalit_create_node', { urn: nodeUrn('m:rr'), name: 'sec', role: 'review.perf' });
     expect(text).toContain('[role_governed]');
-    expect(text).toContain('hadron_create_review');
+    expect(text).toContain('amalit_create_review');
   });
 
   it('...and an UPDATE without a name is fine, because it preserves', async () => {
     expect(await door('createReviewNode', { loc: 'm:8', name: 'keep me', role: 'review' })).toBe('OK');
-    const text = await mcp().callToolText('hadron_update_review', {
+    const text = await mcp().callToolText('amalit_update_review', {
       urn: nodeUrn('m:8'),
       description: 'touched',
     });
@@ -674,7 +674,7 @@ describe('the MCP handlers, driven for real — they are parity implementations,
 
   it('a governed node READS back with its role, so a caller can tell which door applies', async () => {
     expect(await door('createReviewNode', { loc: 'm:6', name: 'check', role: 'review' })).toBe('OK');
-    const text = await mcp().callToolText('hadron_get_node', { urn: nodeUrn('m:6') });
+    const text = await mcp().callToolText('amalit_get_node', { urn: nodeUrn('m:6') });
     expect(text).toContain('Role: review');
   });
 });

@@ -1,5 +1,5 @@
 /**
- * #5751 (gate ruling on the builder question, option A): `hadron_create_grant.values` is a CLOSED shape. A top-level `__proto__`
+ * #5751 (gate ruling on the builder question, option A): `amalit_create_grant.values` is a CLOSED shape. A top-level `__proto__`
  * in it, no longer dropped by the input parse, reaches `createGrant`'s values check, which refuses any undeclared key after the
  * manager, holder and action gates: `[grant_values_invalid]`, no row. The answer stays the one the GraphQL door gives the same
  * JSON, so the grant door keeps its one values answer (not `[json_key_reserved]`). On main the parse stripped the key and the
@@ -37,7 +37,7 @@ async function call(userId: string, json: string): Promise<{ isError: boolean; t
   try {
     await server.connect(remote);
     await client.connect(local);
-    const r = await client.callTool({ name: 'hadron_create_grant', arguments: JSON.parse(json) });
+    const r = await client.callTool({ name: 'amalit_create_grant', arguments: JSON.parse(json) });
     const text = ((r as { content?: Array<{ text?: string }> }).content ?? []).map((c) => c.text ?? '').join('\n');
     return { isError: (r as { isError?: boolean }).isError === true, text };
   } finally {
@@ -60,7 +60,7 @@ beforeEach(async () => {
   holderWorkerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: w.appId, agentId: w.agentId, name: 'p', slug: `p-${generateId().slice(0, 6)}` } })).id;
 });
 
-describe('#5751 hadron_create_grant values: a top-level __proto__ is refused by the closed-shape check', () => {
+describe('#5751 amalit_create_grant values: a top-level __proto__ is refused by the closed-shape check', () => {
   // A string value is one the terms encoder would accept, so only the closed-shape key check refuses it; an object value is
   // refused by that check first and, past it, by the encoder (both GRANT_VALUES_INVALID).
   it.each([['a string', '"x"'], ['an object', '{"x":1}']])('a manager gets [grant_values_invalid] for %s under __proto__, and no row is written', async (_l, v) => {

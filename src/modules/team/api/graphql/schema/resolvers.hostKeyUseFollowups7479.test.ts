@@ -332,15 +332,21 @@ describe('#7479 item 9: HostKeyUse.actions and operationIds are field resolvers'
 
 describe('#7479 item 14: an MCP call never shares a GraphQL request\'s store', () => {
   it('the store is opened by the /graphql route only, so a tool call collects nothing and writes its own use', async () => {
-    const serverSource = (await import('node:fs')).readFileSync(new URL('../../../../../composition/server.ts', import.meta.url), 'utf8');
-    const opens = [...serverSource.matchAll(/requestHostKeyUseStorage\.run\(/g)];
+    const { readFileSync } = await import('node:fs');
+    // #6899 PR 2 (#7992): the GraphQL route moved, unchanged, from the composition's server.ts to frame/graphqlEndpoint.ts;
+    // server.ts keeps the /mcp routes and opens no store
+    const serverSource = readFileSync(new URL('../../../../../composition/server.ts', import.meta.url), 'utf8');
+    const endpointSource = readFileSync(new URL('../../../../../composition/frame/graphqlEndpoint.ts', import.meta.url), 'utf8');
+    expect([...serverSource.matchAll(/requestHostKeyUseStorage\.run\(/g)]).toHaveLength(0);
+    const opens = [...endpointSource.matchAll(/requestHostKeyUseStorage\.run\(/g)];
     expect(opens).toHaveLength(1);
-    const at = serverSource.indexOf('requestHostKeyUseStorage.run(');
+    const at = endpointSource.indexOf('requestHostKeyUseStorage.run(');
     // the one opening sits in the middleware list of the GraphQL route (`app.use(path, ...)`), after that route starts and
     // before any other route registration, and the /mcp handler never names the store
-    const routeAt = serverSource.lastIndexOf('app.use(\n      path,', at);
+    const routeAt = endpointSource.lastIndexOf('app.use(\n    path,', at);
     expect(routeAt).toBeGreaterThan(0);
-    expect(serverSource.slice(routeAt, at)).not.toContain("'/mcp'");
+    expect(endpointSource.slice(routeAt, at)).not.toContain("'/mcp'");
+    expect(endpointSource).not.toContain("'/mcp'");
     const mcpAt = serverSource.indexOf("app.post('/mcp'");
     expect(mcpAt).toBeGreaterThan(0);
     expect(serverSource.slice(mcpAt, mcpAt + 3000)).not.toContain('requestHostKeyUseStorage');

@@ -1,1530 +1,1530 @@
 {
  "user": [
   [
-   "hadron_search",
-   "698c482c52285c6641abd863c1bf3ee67550d69f89040707ff497554160f5e7d"
+   "amalit_search",
+   "973004d331e44e3af78c796eefd5897d16890d9da6ecbb9682f3c761b637b7f1"
   ],
   [
-   "hadron_list_memories",
-   "2b9b61503c3836a764effed8555025b374f9b3ed2ab9bd2b2aa0aae1aef1583f"
+   "amalit_list_memories",
+   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
   ],
   [
-   "hadron_set_active_memory",
-   "062d85f1b2cb615a4b7bd32ebd1ea89dcf12ee51c3088c98ec12a9764f680887"
+   "amalit_set_active_memory",
+   "75b4957652d08af4b15065a7f3a5e0bd2d829bfeaebc916efffdf80edbe0eb6f"
   ],
   [
-   "hadron_create_memory",
-   "dfcd464e54374498f70c1799efa362b61065ee749fc8fd3feee216c9be2b1492"
+   "amalit_create_memory",
+   "a60be2550affef37342eb6d3754198b2b451a394d407f848d805d72094976ba7"
   ],
   [
-   "hadron_create_app_memory",
-   "c063b21a547eb7317ca7318c4301dd49a8fc389228418c6fab86bf405db956f0"
+   "amalit_create_app_memory",
+   "171d20bd1095bba1b46a9b543dec09e2c319967ac6e12b613b59a1380cb2560a"
   ],
   [
-   "hadron_record_content_validation",
-   "58877008f70509057b3c4188281052e163a13d882565cbc4c6bbfee3a40349a6"
+   "amalit_record_content_validation",
+   "6974289b57b47d5f22636b309b76da69a3573a19f1d4263dddc4b18b16453848"
   ],
   [
-   "hadron_server_info",
-   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
+   "amalit_server_info",
+   "a4145c06482efa126e484f18d60f4a35426b8f48a2d6f2ce1cea4dfe2e1f0bb5"
   ],
   [
-   "hadron_list_apps",
-   "1e998ad200c446975600e0070701641e3d79ec46205c12e22071e92e14459690"
+   "amalit_list_apps",
+   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
   ],
   [
-   "hadron_set_active_app",
-   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
+   "amalit_set_active_app",
+   "75b8f5a148dceeea14a018b1a1fdc24b1d9383bad233045225a0dae65f6cd42b"
   ],
   [
-   "hadron_set_active_org",
-   "9326e6116ecc662d1582cc267d0d88337af37251919017bea4fe3bc4872c16c6"
+   "amalit_set_active_org",
+   "7c27b2f23cffa99feda3f37e4e41bd821c8fa18b1ea05dfbc6dfff4c91d14957"
   ],
   [
-   "hadron_list_comments",
-   "8c5434c7a51a90e14433fb37db85ba4c8e7d79d2c8724eb83f9fbaa70f18dc62"
+   "amalit_list_comments",
+   "969cda95f33af8b4b64fdddd1c53a735a12e71250f88e813942f241db82def4e"
   ],
   [
-   "hadron_get_comment",
-   "53153cac245f336db0f39433bf2632a9b40d1fd5b1f399e68c0725bbbd53af0a"
+   "amalit_get_comment",
+   "72d44950f944622c845be6fc59974a5c8c0f7fff816f100fdd0c133941322a11"
   ],
   [
-   "hadron_create_comment",
-   "ffe6efdf102a3cdeb7487fc81fc4a88a5a0cf1f5692d878309c9e3b2568d3263"
+   "amalit_create_comment",
+   "d83dd761d64dd370083a19e9ac567772cbcebe012120102d4e64ed340dade34d"
   ],
   [
-   "hadron_reply_to_comment",
-   "aa10ba5677b89eca568cb124c6c3c161209c2ef4cff914540eb1bb6188db1887"
+   "amalit_reply_to_comment",
+   "5b4682e06ef461ed40047a5c876a66c15862e857c33ce130325511028ade1134"
   ],
   [
-   "hadron_edit_comment",
-   "a090456f96e266645a895523dc8a80559985a467910f2d5720acc28fcea27db7"
+   "amalit_edit_comment",
+   "4b4668fa03af1e39d384b129ef745c253d5b7f601eb47a90f6263946b969c921"
   ],
   [
-   "hadron_delete_comment",
-   "dbc1d9209b48d278277299bbe4b880011ab78d2eeeba8e8668e3b747306307f6"
+   "amalit_delete_comment",
+   "84a7b7dbf986df7dd7030abc89ec1a9ff880d10a16f2e82cca34807a4cfb64fd"
   ],
   [
-   "hadron_resolve_comment_thread",
-   "37333f763c86d4fb2f05702a8ba2241f27f065703225a0bd3454b76b07597036"
+   "amalit_resolve_comment_thread",
+   "9e34c2c43bd8ace5b3f5b551554ec3466bd45c3e58e5f79e678bd0e0a1347f96"
   ],
   [
-   "hadron_reopen_comment_thread",
-   "4377cfabdd6bad8e7e0403e65b1d0d1728cc779b7fb1cddf6c03e6255ff8b6f0"
+   "amalit_reopen_comment_thread",
+   "2040e13894cbc8521eb3b70d0e5e672651b7a839a92fa621ea55631635e807f1"
   ],
   [
-   "hadron_list_question_logs",
-   "c29185bb7767e40f64574ddeba5a3a6e4dfb6c891c749774c53a448ec82e7939"
+   "amalit_list_question_logs",
+   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
   ],
   [
-   "hadron_ask_question",
-   "1ba49048eebcb1b9e459727b5555a34ec51260b8aef7cbca3a5b541efd2014ae"
+   "amalit_ask_question",
+   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
   ],
   [
-   "hadron_get_question",
-   "18ba673ab916dd8a2f313b1b8911615b131424ee123a1f505ef0d6ac94a2bad4"
+   "amalit_get_question",
+   "92d74b777e0d18367a78a34bdb08738db9a050fab7ac2d2efd4db4cb94337576"
   ],
   [
-   "hadron_list_questions",
-   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
+   "amalit_list_questions",
+   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
   ],
   [
-   "hadron_amend_question",
-   "e68287e492ee4f5264954e6133930c5eb99e4a5c43e54a90afdb57e92a87066d"
+   "amalit_amend_question",
+   "f2f9a04daf9b8a2dbbd20c1b2bdec3e5bff4487474a6690e77700f8b646afcd1"
   ],
   [
-   "hadron_withdraw_question",
-   "1676f6b72e13a92790a7c65474feeb33d34950da357f217f1e2a5f9c23d048d3"
+   "amalit_withdraw_question",
+   "88629d352a0399dbb8a75a24a6f16673deb0f272e13228b506964a0e35b37060"
   ],
   [
-   "hadron_answer_question",
-   "f18515d38863235f11da320f76ae8d6727397124a4433844c168f8b006b1f1c7"
+   "amalit_answer_question",
+   "3c5ab28aaf8036ebd2ed2d6580f6846f4207ce96962beecbeb93ff6ea7e922dd"
   ],
   [
-   "hadron_retract_question_answer",
-   "8143b12f8b74599fda23939fb9d445f74d5b3612fcf66cee0dcfce5238b3d648"
+   "amalit_retract_question_answer",
+   "d44da97e1577413146b7cbd92dbb2efd3f5cc8be0a4f91fb773b97408ecc6927"
   ],
   [
-   "hadron_set_asset_public_link",
-   "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
+   "amalit_set_asset_public_link",
+   "86fc8ff7ce1c15d254149914a34d90604eceff45b1bf361e980cea56d82faa28"
   ],
   [
-   "hadron_set_automation_team_snapshot_grant",
-   "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
+   "amalit_set_automation_team_snapshot_grant",
+   "fc9584a3b942922553e5547c430519c2ec06069469cc56f31596644d49cfe8c6"
   ],
   [
-   "hadron_revoke_automation_team_snapshot_grant",
-   "4eb50bb7ecc781ca6a0afdffa436849f2a532a67809a01cb3cc070f9a339c074"
+   "amalit_revoke_automation_team_snapshot_grant",
+   "a9014829bc2984f98870087023c90cc418a335f9186e07b33142b58f478526fd"
   ],
   [
-   "hadron_get_automation_team_snapshot_grant",
-   "0117eb505fbf67cc2e793a078662e69f3aba11431c3de482702305cf657709d4"
+   "amalit_get_automation_team_snapshot_grant",
+   "e72e9c94a4e725e27fec4c182c89d62f50e60542c050b9a943d8c1f6f80ef640"
   ],
   [
-   "hadron_list_automation_team_snapshot_grants",
-   "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+   "amalit_list_automation_team_snapshot_grants",
+   "956b564ecfb8e4d08a48ed48acf8af0e2861629a27ad5d9eff270807f7aed81f"
   ],
   [
-   "hadron_agent_ticker_subscription_list",
-   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+   "amalit_agent_ticker_subscription_list",
+   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
   ],
   [
-   "hadron_agent_ticker_subscription_add",
-   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+   "amalit_agent_ticker_subscription_add",
+   "e0d24774f7ad2bd95d57c0ad17fd0e97c9ff42217fa2c2938931586afc2879d9"
   ],
   [
-   "hadron_agent_ticker_subscription_remove",
-   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+   "amalit_agent_ticker_subscription_remove",
+   "311f27b5d6b6331106a6a34087d2c553a06d6ed05749fbffb99c8d1945a43412"
   ],
   [
-   "hadron_web_poll_list",
-   "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
+   "amalit_web_poll_list",
+   "392b3b1acea55ddb9b7b9ab7c6e368355dd1cbb38d7364568fe43e446c394a62"
   ],
   [
-   "hadron_web_poll_cancel",
-   "ff31039308719d1a6020c4223e15245fb79e9612f8dbaf71a4a6f2d1b310534e"
+   "amalit_web_poll_cancel",
+   "5f7f6b50d913d23769e241d4722552823449c84a33be441fade26334c45e3e76"
   ],
   [
-   "hadron_list_secrets",
-   "69c12833689ba415dffc29b82f9c2a100706ac75a96a7782c158c330a0064e01"
+   "amalit_list_secrets",
+   "69d25ebf96882f678aaec9f9bbadb9fc6409aebf354067862d4472f2012713ab"
   ],
   [
-   "hadron_get_secret",
-   "dabd11c8d7cef3ae22d85cba9f75fe24abb2bb615e2923dfe2287d2476d3b4b0"
+   "amalit_get_secret",
+   "c26ad26b358cc9528827c28896afed40f990c3dccafc71cb8746e3d7464d3c8d"
   ],
   [
-   "hadron_preview_automation",
-   "0c98ed673e3bc4911fc54084cef26eb50b8b7ba91c9c74e825fae7eef9258ba5"
+   "amalit_preview_automation",
+   "303c44a9342844fbcce23d09292ecb0ff6acc324560763659ef6adaa32be741a"
   ],
   [
-   "hadron_re_adopt_automation",
-   "588c22dd14f62b622aa90852aec37bb9dab9089931eafed42ce9fa07ee8eca1c"
+   "amalit_re_adopt_automation",
+   "25e48233453199469fb7164a0a2616b365e95a07936e505eebe63705b47009d9"
   ],
   [
-   "hadron_agent_tasks",
-   "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+   "amalit_agent_tasks",
+   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
   ],
   [
-   "hadron_agent_task_lint",
-   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+   "amalit_agent_task_lint",
+   "1dba1353f85406e2400319e73df26abae3ba3774ded748a1441ff6ca46cb0a94"
   ],
   [
-   "hadron_get_instructions",
-   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
+   "amalit_get_instructions",
+   "85b913ed50d1ccfa491616ce9b273eaa1c694951a0ad7b1cf6dc032e455d750b"
   ],
   [
-   "hadron_agent_processes",
-   "2bd151f8e4af2065bc8116ebad7128e484180e7fa656bcff56c401e7f5f196aa"
+   "amalit_agent_processes",
+   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
   ],
   [
-   "hadron_agent_boot_prompt",
-   "f77dbf6248a1b3354099bbb1eda94864108241d8568b1aa18f39686f05d7c156"
+   "amalit_agent_boot_prompt",
+   "a54a6298283a105a0fb643ec459fdaccf3f6af10e79cedc148322014ea0e9584"
   ],
   [
-   "hadron_agent_set_base",
-   "f07e1b57ac35c70a0d81581467430a60e9bba4190d968e6165583f226f6b9d32"
+   "amalit_agent_set_base",
+   "f58d351dee395a3a07233a665f763e9b52d6f908ed80ed4d5bcf8357e211def3"
   ],
   [
-   "hadron_agent_set_index_refs",
-   "d563f41970020b964f9b61aaa8de9fae7c73aed209c0318a810f03e41eaaedb9"
+   "amalit_agent_set_index_refs",
+   "efc4f0e2b17450344d2dc65bca74acfa2cd0eb24d31969b254cc97c510757b9e"
   ],
   [
-   "hadron_list_recovery_nodes",
-   "1d485e086d9d96c3e8be796df9f9b3f9fe7943ec27e546681b14aab2de26308b"
+   "amalit_list_recovery_nodes",
+   "14bdce119bc44a4f4febb582c0f5f6707a77e300faffcfc48e11c6da67396ee0"
   ],
   [
-   "hadron_list_recovery_edges",
-   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
+   "amalit_list_recovery_edges",
+   "99e6000f04f5f6607f4bb5c68541d765d359ca731a9d49a4829c41109370c591"
   ],
   [
-   "hadron_get_recovery_node",
-   "01eb35b7caa7fa8bba19fbb1a2f44486a7acd12d64a284887751c54e44d7b3e9"
+   "amalit_get_recovery_node",
+   "b4e939c2adbe49d5937bd034b0ed573641b75abbf6f9e389198a02660042e976"
   ],
   [
-   "hadron_restore_node",
-   "9d314c62deb96d14891065fc61fbe378712f7146b967288e409ab4b2d31c515f"
+   "amalit_restore_node",
+   "bc9577b1c676cf0cb258aeddbe18ec44b20588d7b0fe06ef0169cc346fba9eea"
   ],
   [
-   "hadron_list_scopes",
-   "cc3e3c34050cbd5b611d5c7d90272c754e1475e26404166d3ab11e6c784b7b9e"
+   "amalit_list_scopes",
+   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
   ],
   [
-   "hadron_create_scope",
-   "772284b2091cb24a981de2f08597dc6c90b72af48f3f48b728c34b13566693c5"
+   "amalit_create_scope",
+   "bba936d102e431f5ea2b703e95a99dc6c9796e3c4b8d333b2a7db4a6bd761465"
   ],
   [
-   "hadron_update_scope",
-   "9227aed4d95b3688192f5c8ebee1e6aae64ceec0ab04fce5898b63bce0e0cdaf"
+   "amalit_update_scope",
+   "07e9207e5379fa933ecc12b6c6e715d6daf49a38a1475d9ebbf6e8ab0f2a8d4b"
   ],
   [
-   "hadron_delete_scope",
-   "aabdb599dec1c5cde2e8fd401c6a419e1bc3485b4b3b855b645d112fc15d5925"
+   "amalit_delete_scope",
+   "547778a6b01a5d782926178a6341d2b09fbe8153085816cbd7768fae5b70d236"
   ],
   [
-   "hadron_scope_explain",
-   "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+   "amalit_scope_explain",
+   "9783fc07ce29cc08b34b6e05d84538a5ebebe4a6ce5659e31ce459bb39b597fa"
   ],
   [
-   "hadron_match_paths",
-   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
+   "amalit_match_paths",
+   "3dd45a216f85242c9a083807de7e692b5c6b3dbcbf0a78dbe80e1b142d796633"
   ],
   [
-   "hadron_set_active_scope",
-   "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
+   "amalit_set_active_scope",
+   "4c55ad33ee39cb2e4960bd147e3056839300f876089622ac04b77800a8558114"
   ],
   [
-   "hadron_create_parent_node",
-   "8c53669ba909cfdb6b27a1835991e418210ae021ecff7b0c0961400daab159ba"
+   "amalit_create_parent_node",
+   "62aa5b8607706f631f3686c0fe3022cf81d05580c87787daccfa6c3b29eaf795"
   ],
   [
-   "hadron_find_nodes",
-   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
+   "amalit_find_nodes",
+   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
   ],
   [
-   "hadron_get_node",
-   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
+   "amalit_get_node",
+   "b1234c3b5af25e2a8da06dd926cf5eb0607d7fb5d8efaccab7ed703d8d7aceab"
   ],
   [
-   "hadron_get_nodes",
-   "f18980b9d697f281df64b385bf1a4db6dfbc852ae6e39e43145b9a90da39b5ab"
+   "amalit_get_nodes",
+   "0c7078196fb7db254c24072c5fc89217e3824f2bf43bb362b957abd789624b57"
   ],
   [
-   "hadron_get_next_node",
-   "89037ef714066af04b4a867ca514d2b56f3e471a471f19c4cc5e4e3c8ddbb778"
+   "amalit_get_next_node",
+   "8570d4773ff3b9152f77a9670bc910f71376452286801c559b9761c0b4fede7a"
   ],
   [
-   "hadron_list_nodes",
-   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
+   "amalit_list_nodes",
+   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
   ],
   [
-   "hadron_unlock_memory",
-   "a6c53c25c3cd90be5e712ed21a9a1b7a064e4588c6741b92e9f0746d5e4a73d8"
+   "amalit_unlock_memory",
+   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
   ],
   [
-   "hadron_lock_memory",
-   "594105878bf565f8b900a8511ce39bd2a286361330f6a11c04cbd9862e2a7e46"
+   "amalit_lock_memory",
+   "378cfbdaf35082af0b78af78930ee02c1ab738dbdb59de5399786ed24dba1f65"
   ],
   [
-   "hadron_create_node",
-   "47b24851cb0a8e795232243d1b53be8f64142b88f569b32807b5fceb6923700a"
+   "amalit_create_node",
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
-   "hadron_update_node",
-   "5d70f7e3083b24e63006d48b5725c4723ea6c08d55dc231022d02f365f2402c4"
+   "amalit_update_node",
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
-   "hadron_create_task",
-   "80bb4cc84a9d00fe227d3bf76c36a17270da694d4bed2d99ead8563212cda94c"
+   "amalit_create_task",
+   "8801d8b57b77f5a791133980524c3ec839bf51e7c7658edec865d4b7ed686d2c"
   ],
   [
-   "hadron_update_task",
-   "36d47168db96a7dceba324b39df28f6775288e7b5f43d44141c0e0553eafa58a"
+   "amalit_update_task",
+   "5fab3e609bebec06b05eaf642147db573f3fe091163879d1f7c9cc04278dc56d"
   ],
   [
-   "hadron_create_review",
-   "a47220641c837a121ac5a830c0be1fa014bc7c729618690e6c9459ab54681ecb"
+   "amalit_create_review",
+   "86013769bf9767f60a01a53695823b4cbd669d42718b53a60ff96810ef62c11c"
   ],
   [
-   "hadron_update_review",
-   "b94937e167be163e63755a31ecb72956c5fb832f77c7322ff86b896f71b93848"
+   "amalit_update_review",
+   "006da71c8f0189d6c2099215de24df0637dc81cabbe25d40a0c6c7096662712a"
   ],
   [
-   "hadron_retire_spec",
-   "7702c8766d41f7534536fc7f5c5e43e375adb68035b22487d8aba5f35505e658"
+   "amalit_retire_spec",
+   "b25b5edfd8d8a75ffdd5475d243a4b4f0e67099162b32a6865fd28a64d835d37"
   ],
   [
-   "hadron_update_node_data",
-   "fbd5b84893e35885fcba4a2a62d1d406055622f0253ba18e0b486f3ea186ce57"
+   "amalit_update_node_data",
+   "184fd89c08d185c84fd25ed234f3dec5336a488d0afdf63a33a63c215e08dd1c"
   ],
   [
-   "hadron_create_object",
-   "cecaa6cf05add4b72373f1a7cca8bc6073abc33851450607997e22905dfcda29"
+   "amalit_create_object",
+   "d738eb55b75e055fd5c56ee275c719f61b93689726856586d5230035df4766f9"
   ],
   [
-   "hadron_get_object",
-   "cfbfc13d227b36419c7d2200c6b4bc7dadeda7292f6d6ef37780a104edeefe5a"
+   "amalit_get_object",
+   "ea288a382c809b4f7c75854438a5bd70b332dc81aaa8a7970e61afdd023bcb30"
   ],
   [
-   "hadron_update_object",
-   "f23798cc70c3bed642e09f7f892e93d7cb08be08bf9999f1bde0e42b5ad7b2f0"
+   "amalit_update_object",
+   "51a2133453154b7f7365f6b59f5271bb097800b520fa0e608e4b3189518e914f"
   ],
   [
-   "hadron_delete_object",
-   "2f86100b42a1fb713d71d83221952faed9a3f1f82abadd4d74bf116a6ac8286a"
+   "amalit_delete_object",
+   "a8409291cc1f7ceafd8f91f8184245f0db286c18d2c42180ee8ac28bb198b910"
   ],
   [
-   "hadron_find_objects",
-   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
+   "amalit_find_objects",
+   "fe9200021ec183801a3062a256034a598ff2a68e1052ee19c4800f35b4733e0f"
   ],
   [
-   "hadron_replace_text",
-   "1c666f77848b4d4a219927c251b3338e34d041d8277628b3084451accd677756"
+   "amalit_replace_text",
+   "4c7312b8260213c38df6674edd56ade1f912a3ca557d842d070631c5a117d79d"
   ],
   [
-   "hadron_update_nodes",
-   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
+   "amalit_update_nodes",
+   "f3be57ff83ac859a46366b4692db580f44c3a87cfdf8eca9b853366ffa3fdaec"
   ],
   [
-   "hadron_create_edge",
-   "a4305797eb480cf035e7c6785b49d9e57a62175047256d033c88d3de8f02c681"
+   "amalit_create_edge",
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
-   "hadron_update_edge",
-   "3037bd4e5680e3502c1267c30b062c6e7f32a2e626755d590ddba88fcb475326"
+   "amalit_update_edge",
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
-   "hadron_delete_edge",
-   "0505511dea4c994a58860e6b204dceafbb9c0f514023a27a88266a3aa0417e99"
+   "amalit_delete_edge",
+   "24aa8ae429c34ec5537f9102f1264511aa39d63df5a411257c386e5f7d3a627e"
   ],
   [
-   "hadron_delete_node",
-   "98c2809b52640f59f72a49b86eff1295222e5b1fe238f48b0c7c809a5868de2e"
+   "amalit_delete_node",
+   "578f456af98c0844346ef076ec57cecd0da9b14904b59be0e4123ddbc994860b"
   ],
   [
-   "hadron_move_node",
-   "4f4043ecc2f5b65b4a0d1f594b37e8ea19c9f1ce9c44212152b240f42d439567"
+   "amalit_move_node",
+   "7645c10f897927c36e37f8615e29ebea2caf7ba91eb374dbfa541e6a8f7fa745"
   ],
   [
-   "hadron_run_action",
-   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
+   "amalit_run_action",
+   "e0fdeb808a8a9e8cef8b374e7e0a40e465c4053b64499a4b76c42cdf464087fe"
   ],
   [
-   "hadron_get_run",
-   "24b40a3f9a8c2c790da8cf14d7b92d0384fa118ee1d9035ff14050012170726f"
+   "amalit_get_run",
+   "ae8de289a70eb16868d1584ef0514670541ae92032a98046329e005af32f1f32"
   ],
   [
-   "hadron_run_task",
-   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
+   "amalit_run_task",
+   "d65202242d7c03c883bafca0846fc9b3a27fbcb5647b62427c0989c329ac54b0"
   ],
   [
-   "hadron_start_session",
-   "b50080fe5faec59a308d45e76d50732ec906e4ec8b9dec9bf12f17431c6ef374"
+   "amalit_start_session",
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
-   "hadron_end_session",
-   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
+   "amalit_end_session",
+   "f26e216b1181571f7d3b38a5ebd5dd83de21a930c79f6796d2edfe0655f97b76"
   ],
   [
-   "hadron_whoami",
-   "b880d082e7395eed1bf70b1a478c4aafd5a02adabc5249eba2bc18c5f0469ff5"
+   "amalit_whoami",
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
-   "hadron_validate",
-   "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+   "amalit_validate",
+   "2967898c0779cad52fcaa4880fbb60e1321fd1aa3704d0fa8a487a97230da8ce"
   ],
   [
-   "hadron_check_node_schema",
-   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+   "amalit_check_node_schema",
+   "b6c9a283c71d3d1a3db2b7d9a336533d2a1f6fba4a0be8dd610185ee56c01616"
   ],
   [
-   "hadron_sync_graph",
-   "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
+   "amalit_sync_graph",
+   "392d6e09b53f1b5476269fd676ffecb103ec502c11c15dc9af12015bdeba6c46"
   ]
  ],
  "userWithApp": [
   [
-   "hadron_search",
-   "698c482c52285c6641abd863c1bf3ee67550d69f89040707ff497554160f5e7d"
+   "amalit_search",
+   "973004d331e44e3af78c796eefd5897d16890d9da6ecbb9682f3c761b637b7f1"
   ],
   [
-   "hadron_list_memories",
-   "2b9b61503c3836a764effed8555025b374f9b3ed2ab9bd2b2aa0aae1aef1583f"
+   "amalit_list_memories",
+   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
   ],
   [
-   "hadron_set_active_memory",
-   "062d85f1b2cb615a4b7bd32ebd1ea89dcf12ee51c3088c98ec12a9764f680887"
+   "amalit_set_active_memory",
+   "75b4957652d08af4b15065a7f3a5e0bd2d829bfeaebc916efffdf80edbe0eb6f"
   ],
   [
-   "hadron_create_memory",
-   "dfcd464e54374498f70c1799efa362b61065ee749fc8fd3feee216c9be2b1492"
+   "amalit_create_memory",
+   "a60be2550affef37342eb6d3754198b2b451a394d407f848d805d72094976ba7"
   ],
   [
-   "hadron_create_app_memory",
-   "c063b21a547eb7317ca7318c4301dd49a8fc389228418c6fab86bf405db956f0"
+   "amalit_create_app_memory",
+   "171d20bd1095bba1b46a9b543dec09e2c319967ac6e12b613b59a1380cb2560a"
   ],
   [
-   "hadron_record_content_validation",
-   "58877008f70509057b3c4188281052e163a13d882565cbc4c6bbfee3a40349a6"
+   "amalit_record_content_validation",
+   "6974289b57b47d5f22636b309b76da69a3573a19f1d4263dddc4b18b16453848"
   ],
   [
-   "hadron_server_info",
-   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
+   "amalit_server_info",
+   "a4145c06482efa126e484f18d60f4a35426b8f48a2d6f2ce1cea4dfe2e1f0bb5"
   ],
   [
-   "hadron_list_apps",
-   "1e998ad200c446975600e0070701641e3d79ec46205c12e22071e92e14459690"
+   "amalit_list_apps",
+   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
   ],
   [
-   "hadron_set_active_app",
-   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
+   "amalit_set_active_app",
+   "75b8f5a148dceeea14a018b1a1fdc24b1d9383bad233045225a0dae65f6cd42b"
   ],
   [
-   "hadron_set_active_org",
-   "9326e6116ecc662d1582cc267d0d88337af37251919017bea4fe3bc4872c16c6"
+   "amalit_set_active_org",
+   "7c27b2f23cffa99feda3f37e4e41bd821c8fa18b1ea05dfbc6dfff4c91d14957"
   ],
   [
-   "hadron_list_comments",
-   "8c5434c7a51a90e14433fb37db85ba4c8e7d79d2c8724eb83f9fbaa70f18dc62"
+   "amalit_list_comments",
+   "969cda95f33af8b4b64fdddd1c53a735a12e71250f88e813942f241db82def4e"
   ],
   [
-   "hadron_get_comment",
-   "53153cac245f336db0f39433bf2632a9b40d1fd5b1f399e68c0725bbbd53af0a"
+   "amalit_get_comment",
+   "72d44950f944622c845be6fc59974a5c8c0f7fff816f100fdd0c133941322a11"
   ],
   [
-   "hadron_create_comment",
-   "ffe6efdf102a3cdeb7487fc81fc4a88a5a0cf1f5692d878309c9e3b2568d3263"
+   "amalit_create_comment",
+   "d83dd761d64dd370083a19e9ac567772cbcebe012120102d4e64ed340dade34d"
   ],
   [
-   "hadron_reply_to_comment",
-   "aa10ba5677b89eca568cb124c6c3c161209c2ef4cff914540eb1bb6188db1887"
+   "amalit_reply_to_comment",
+   "5b4682e06ef461ed40047a5c876a66c15862e857c33ce130325511028ade1134"
   ],
   [
-   "hadron_edit_comment",
-   "a090456f96e266645a895523dc8a80559985a467910f2d5720acc28fcea27db7"
+   "amalit_edit_comment",
+   "4b4668fa03af1e39d384b129ef745c253d5b7f601eb47a90f6263946b969c921"
   ],
   [
-   "hadron_delete_comment",
-   "dbc1d9209b48d278277299bbe4b880011ab78d2eeeba8e8668e3b747306307f6"
+   "amalit_delete_comment",
+   "84a7b7dbf986df7dd7030abc89ec1a9ff880d10a16f2e82cca34807a4cfb64fd"
   ],
   [
-   "hadron_resolve_comment_thread",
-   "37333f763c86d4fb2f05702a8ba2241f27f065703225a0bd3454b76b07597036"
+   "amalit_resolve_comment_thread",
+   "9e34c2c43bd8ace5b3f5b551554ec3466bd45c3e58e5f79e678bd0e0a1347f96"
   ],
   [
-   "hadron_reopen_comment_thread",
-   "4377cfabdd6bad8e7e0403e65b1d0d1728cc779b7fb1cddf6c03e6255ff8b6f0"
+   "amalit_reopen_comment_thread",
+   "2040e13894cbc8521eb3b70d0e5e672651b7a839a92fa621ea55631635e807f1"
   ],
   [
-   "hadron_list_question_logs",
-   "c29185bb7767e40f64574ddeba5a3a6e4dfb6c891c749774c53a448ec82e7939"
+   "amalit_list_question_logs",
+   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
   ],
   [
-   "hadron_ask_question",
-   "1ba49048eebcb1b9e459727b5555a34ec51260b8aef7cbca3a5b541efd2014ae"
+   "amalit_ask_question",
+   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
   ],
   [
-   "hadron_get_question",
-   "18ba673ab916dd8a2f313b1b8911615b131424ee123a1f505ef0d6ac94a2bad4"
+   "amalit_get_question",
+   "92d74b777e0d18367a78a34bdb08738db9a050fab7ac2d2efd4db4cb94337576"
   ],
   [
-   "hadron_list_questions",
-   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
+   "amalit_list_questions",
+   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
   ],
   [
-   "hadron_amend_question",
-   "e68287e492ee4f5264954e6133930c5eb99e4a5c43e54a90afdb57e92a87066d"
+   "amalit_amend_question",
+   "f2f9a04daf9b8a2dbbd20c1b2bdec3e5bff4487474a6690e77700f8b646afcd1"
   ],
   [
-   "hadron_withdraw_question",
-   "1676f6b72e13a92790a7c65474feeb33d34950da357f217f1e2a5f9c23d048d3"
+   "amalit_withdraw_question",
+   "88629d352a0399dbb8a75a24a6f16673deb0f272e13228b506964a0e35b37060"
   ],
   [
-   "hadron_answer_question",
-   "f18515d38863235f11da320f76ae8d6727397124a4433844c168f8b006b1f1c7"
+   "amalit_answer_question",
+   "3c5ab28aaf8036ebd2ed2d6580f6846f4207ce96962beecbeb93ff6ea7e922dd"
   ],
   [
-   "hadron_retract_question_answer",
-   "8143b12f8b74599fda23939fb9d445f74d5b3612fcf66cee0dcfce5238b3d648"
+   "amalit_retract_question_answer",
+   "d44da97e1577413146b7cbd92dbb2efd3f5cc8be0a4f91fb773b97408ecc6927"
   ],
   [
-   "hadron_set_asset_public_link",
-   "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
+   "amalit_set_asset_public_link",
+   "86fc8ff7ce1c15d254149914a34d90604eceff45b1bf361e980cea56d82faa28"
   ],
   [
-   "hadron_set_automation_team_snapshot_grant",
-   "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
+   "amalit_set_automation_team_snapshot_grant",
+   "fc9584a3b942922553e5547c430519c2ec06069469cc56f31596644d49cfe8c6"
   ],
   [
-   "hadron_revoke_automation_team_snapshot_grant",
-   "4eb50bb7ecc781ca6a0afdffa436849f2a532a67809a01cb3cc070f9a339c074"
+   "amalit_revoke_automation_team_snapshot_grant",
+   "a9014829bc2984f98870087023c90cc418a335f9186e07b33142b58f478526fd"
   ],
   [
-   "hadron_get_automation_team_snapshot_grant",
-   "0117eb505fbf67cc2e793a078662e69f3aba11431c3de482702305cf657709d4"
+   "amalit_get_automation_team_snapshot_grant",
+   "e72e9c94a4e725e27fec4c182c89d62f50e60542c050b9a943d8c1f6f80ef640"
   ],
   [
-   "hadron_list_automation_team_snapshot_grants",
-   "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+   "amalit_list_automation_team_snapshot_grants",
+   "956b564ecfb8e4d08a48ed48acf8af0e2861629a27ad5d9eff270807f7aed81f"
   ],
   [
-   "hadron_agent_ticker_subscription_list",
-   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+   "amalit_agent_ticker_subscription_list",
+   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
   ],
   [
-   "hadron_agent_ticker_subscription_add",
-   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+   "amalit_agent_ticker_subscription_add",
+   "e0d24774f7ad2bd95d57c0ad17fd0e97c9ff42217fa2c2938931586afc2879d9"
   ],
   [
-   "hadron_agent_ticker_subscription_remove",
-   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+   "amalit_agent_ticker_subscription_remove",
+   "311f27b5d6b6331106a6a34087d2c553a06d6ed05749fbffb99c8d1945a43412"
   ],
   [
-   "hadron_web_poll_list",
-   "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
+   "amalit_web_poll_list",
+   "392b3b1acea55ddb9b7b9ab7c6e368355dd1cbb38d7364568fe43e446c394a62"
   ],
   [
-   "hadron_web_poll_cancel",
-   "ff31039308719d1a6020c4223e15245fb79e9612f8dbaf71a4a6f2d1b310534e"
+   "amalit_web_poll_cancel",
+   "5f7f6b50d913d23769e241d4722552823449c84a33be441fade26334c45e3e76"
   ],
   [
-   "hadron_list_secrets",
-   "69c12833689ba415dffc29b82f9c2a100706ac75a96a7782c158c330a0064e01"
+   "amalit_list_secrets",
+   "69d25ebf96882f678aaec9f9bbadb9fc6409aebf354067862d4472f2012713ab"
   ],
   [
-   "hadron_get_secret",
-   "dabd11c8d7cef3ae22d85cba9f75fe24abb2bb615e2923dfe2287d2476d3b4b0"
+   "amalit_get_secret",
+   "c26ad26b358cc9528827c28896afed40f990c3dccafc71cb8746e3d7464d3c8d"
   ],
   [
-   "hadron_preview_automation",
-   "0c98ed673e3bc4911fc54084cef26eb50b8b7ba91c9c74e825fae7eef9258ba5"
+   "amalit_preview_automation",
+   "303c44a9342844fbcce23d09292ecb0ff6acc324560763659ef6adaa32be741a"
   ],
   [
-   "hadron_re_adopt_automation",
-   "588c22dd14f62b622aa90852aec37bb9dab9089931eafed42ce9fa07ee8eca1c"
+   "amalit_re_adopt_automation",
+   "25e48233453199469fb7164a0a2616b365e95a07936e505eebe63705b47009d9"
   ],
   [
-   "hadron_agent_tasks",
-   "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+   "amalit_agent_tasks",
+   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
   ],
   [
-   "hadron_agent_task_lint",
-   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+   "amalit_agent_task_lint",
+   "1dba1353f85406e2400319e73df26abae3ba3774ded748a1441ff6ca46cb0a94"
   ],
   [
-   "hadron_get_instructions",
-   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
+   "amalit_get_instructions",
+   "85b913ed50d1ccfa491616ce9b273eaa1c694951a0ad7b1cf6dc032e455d750b"
   ],
   [
-   "hadron_agent_processes",
-   "2bd151f8e4af2065bc8116ebad7128e484180e7fa656bcff56c401e7f5f196aa"
+   "amalit_agent_processes",
+   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
   ],
   [
-   "hadron_agent_boot_prompt",
-   "f77dbf6248a1b3354099bbb1eda94864108241d8568b1aa18f39686f05d7c156"
+   "amalit_agent_boot_prompt",
+   "a54a6298283a105a0fb643ec459fdaccf3f6af10e79cedc148322014ea0e9584"
   ],
   [
-   "hadron_agent_set_base",
-   "f07e1b57ac35c70a0d81581467430a60e9bba4190d968e6165583f226f6b9d32"
+   "amalit_agent_set_base",
+   "f58d351dee395a3a07233a665f763e9b52d6f908ed80ed4d5bcf8357e211def3"
   ],
   [
-   "hadron_agent_set_index_refs",
-   "d563f41970020b964f9b61aaa8de9fae7c73aed209c0318a810f03e41eaaedb9"
+   "amalit_agent_set_index_refs",
+   "efc4f0e2b17450344d2dc65bca74acfa2cd0eb24d31969b254cc97c510757b9e"
   ],
   [
-   "hadron_list_recovery_nodes",
-   "1d485e086d9d96c3e8be796df9f9b3f9fe7943ec27e546681b14aab2de26308b"
+   "amalit_list_recovery_nodes",
+   "14bdce119bc44a4f4febb582c0f5f6707a77e300faffcfc48e11c6da67396ee0"
   ],
   [
-   "hadron_list_recovery_edges",
-   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
+   "amalit_list_recovery_edges",
+   "99e6000f04f5f6607f4bb5c68541d765d359ca731a9d49a4829c41109370c591"
   ],
   [
-   "hadron_get_recovery_node",
-   "01eb35b7caa7fa8bba19fbb1a2f44486a7acd12d64a284887751c54e44d7b3e9"
+   "amalit_get_recovery_node",
+   "b4e939c2adbe49d5937bd034b0ed573641b75abbf6f9e389198a02660042e976"
   ],
   [
-   "hadron_restore_node",
-   "9d314c62deb96d14891065fc61fbe378712f7146b967288e409ab4b2d31c515f"
+   "amalit_restore_node",
+   "bc9577b1c676cf0cb258aeddbe18ec44b20588d7b0fe06ef0169cc346fba9eea"
   ],
   [
-   "hadron_list_scopes",
-   "cc3e3c34050cbd5b611d5c7d90272c754e1475e26404166d3ab11e6c784b7b9e"
+   "amalit_list_scopes",
+   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
   ],
   [
-   "hadron_create_scope",
-   "772284b2091cb24a981de2f08597dc6c90b72af48f3f48b728c34b13566693c5"
+   "amalit_create_scope",
+   "bba936d102e431f5ea2b703e95a99dc6c9796e3c4b8d333b2a7db4a6bd761465"
   ],
   [
-   "hadron_update_scope",
-   "9227aed4d95b3688192f5c8ebee1e6aae64ceec0ab04fce5898b63bce0e0cdaf"
+   "amalit_update_scope",
+   "07e9207e5379fa933ecc12b6c6e715d6daf49a38a1475d9ebbf6e8ab0f2a8d4b"
   ],
   [
-   "hadron_delete_scope",
-   "aabdb599dec1c5cde2e8fd401c6a419e1bc3485b4b3b855b645d112fc15d5925"
+   "amalit_delete_scope",
+   "547778a6b01a5d782926178a6341d2b09fbe8153085816cbd7768fae5b70d236"
   ],
   [
-   "hadron_scope_explain",
-   "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+   "amalit_scope_explain",
+   "9783fc07ce29cc08b34b6e05d84538a5ebebe4a6ce5659e31ce459bb39b597fa"
   ],
   [
-   "hadron_match_paths",
-   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
+   "amalit_match_paths",
+   "3dd45a216f85242c9a083807de7e692b5c6b3dbcbf0a78dbe80e1b142d796633"
   ],
   [
-   "hadron_set_active_scope",
-   "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
+   "amalit_set_active_scope",
+   "4c55ad33ee39cb2e4960bd147e3056839300f876089622ac04b77800a8558114"
   ],
   [
-   "hadron_create_parent_node",
-   "8c53669ba909cfdb6b27a1835991e418210ae021ecff7b0c0961400daab159ba"
+   "amalit_create_parent_node",
+   "62aa5b8607706f631f3686c0fe3022cf81d05580c87787daccfa6c3b29eaf795"
   ],
   [
-   "hadron_find_nodes",
-   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
+   "amalit_find_nodes",
+   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
   ],
   [
-   "hadron_get_node",
-   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
+   "amalit_get_node",
+   "b1234c3b5af25e2a8da06dd926cf5eb0607d7fb5d8efaccab7ed703d8d7aceab"
   ],
   [
-   "hadron_get_nodes",
-   "f18980b9d697f281df64b385bf1a4db6dfbc852ae6e39e43145b9a90da39b5ab"
+   "amalit_get_nodes",
+   "0c7078196fb7db254c24072c5fc89217e3824f2bf43bb362b957abd789624b57"
   ],
   [
-   "hadron_get_next_node",
-   "89037ef714066af04b4a867ca514d2b56f3e471a471f19c4cc5e4e3c8ddbb778"
+   "amalit_get_next_node",
+   "8570d4773ff3b9152f77a9670bc910f71376452286801c559b9761c0b4fede7a"
   ],
   [
-   "hadron_list_nodes",
-   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
+   "amalit_list_nodes",
+   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
   ],
   [
-   "hadron_unlock_memory",
-   "a6c53c25c3cd90be5e712ed21a9a1b7a064e4588c6741b92e9f0746d5e4a73d8"
+   "amalit_unlock_memory",
+   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
   ],
   [
-   "hadron_lock_memory",
-   "594105878bf565f8b900a8511ce39bd2a286361330f6a11c04cbd9862e2a7e46"
+   "amalit_lock_memory",
+   "378cfbdaf35082af0b78af78930ee02c1ab738dbdb59de5399786ed24dba1f65"
   ],
   [
-   "hadron_create_node",
-   "47b24851cb0a8e795232243d1b53be8f64142b88f569b32807b5fceb6923700a"
+   "amalit_create_node",
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
-   "hadron_update_node",
-   "5d70f7e3083b24e63006d48b5725c4723ea6c08d55dc231022d02f365f2402c4"
+   "amalit_update_node",
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
-   "hadron_create_task",
-   "80bb4cc84a9d00fe227d3bf76c36a17270da694d4bed2d99ead8563212cda94c"
+   "amalit_create_task",
+   "8801d8b57b77f5a791133980524c3ec839bf51e7c7658edec865d4b7ed686d2c"
   ],
   [
-   "hadron_update_task",
-   "36d47168db96a7dceba324b39df28f6775288e7b5f43d44141c0e0553eafa58a"
+   "amalit_update_task",
+   "5fab3e609bebec06b05eaf642147db573f3fe091163879d1f7c9cc04278dc56d"
   ],
   [
-   "hadron_create_review",
-   "a47220641c837a121ac5a830c0be1fa014bc7c729618690e6c9459ab54681ecb"
+   "amalit_create_review",
+   "86013769bf9767f60a01a53695823b4cbd669d42718b53a60ff96810ef62c11c"
   ],
   [
-   "hadron_update_review",
-   "b94937e167be163e63755a31ecb72956c5fb832f77c7322ff86b896f71b93848"
+   "amalit_update_review",
+   "006da71c8f0189d6c2099215de24df0637dc81cabbe25d40a0c6c7096662712a"
   ],
   [
-   "hadron_retire_spec",
-   "7702c8766d41f7534536fc7f5c5e43e375adb68035b22487d8aba5f35505e658"
+   "amalit_retire_spec",
+   "b25b5edfd8d8a75ffdd5475d243a4b4f0e67099162b32a6865fd28a64d835d37"
   ],
   [
-   "hadron_update_node_data",
-   "fbd5b84893e35885fcba4a2a62d1d406055622f0253ba18e0b486f3ea186ce57"
+   "amalit_update_node_data",
+   "184fd89c08d185c84fd25ed234f3dec5336a488d0afdf63a33a63c215e08dd1c"
   ],
   [
-   "hadron_create_object",
-   "cecaa6cf05add4b72373f1a7cca8bc6073abc33851450607997e22905dfcda29"
+   "amalit_create_object",
+   "d738eb55b75e055fd5c56ee275c719f61b93689726856586d5230035df4766f9"
   ],
   [
-   "hadron_get_object",
-   "cfbfc13d227b36419c7d2200c6b4bc7dadeda7292f6d6ef37780a104edeefe5a"
+   "amalit_get_object",
+   "ea288a382c809b4f7c75854438a5bd70b332dc81aaa8a7970e61afdd023bcb30"
   ],
   [
-   "hadron_update_object",
-   "f23798cc70c3bed642e09f7f892e93d7cb08be08bf9999f1bde0e42b5ad7b2f0"
+   "amalit_update_object",
+   "51a2133453154b7f7365f6b59f5271bb097800b520fa0e608e4b3189518e914f"
   ],
   [
-   "hadron_delete_object",
-   "2f86100b42a1fb713d71d83221952faed9a3f1f82abadd4d74bf116a6ac8286a"
+   "amalit_delete_object",
+   "a8409291cc1f7ceafd8f91f8184245f0db286c18d2c42180ee8ac28bb198b910"
   ],
   [
-   "hadron_find_objects",
-   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
+   "amalit_find_objects",
+   "fe9200021ec183801a3062a256034a598ff2a68e1052ee19c4800f35b4733e0f"
   ],
   [
-   "hadron_replace_text",
-   "1c666f77848b4d4a219927c251b3338e34d041d8277628b3084451accd677756"
+   "amalit_replace_text",
+   "4c7312b8260213c38df6674edd56ade1f912a3ca557d842d070631c5a117d79d"
   ],
   [
-   "hadron_update_nodes",
-   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
+   "amalit_update_nodes",
+   "f3be57ff83ac859a46366b4692db580f44c3a87cfdf8eca9b853366ffa3fdaec"
   ],
   [
-   "hadron_create_edge",
-   "a4305797eb480cf035e7c6785b49d9e57a62175047256d033c88d3de8f02c681"
+   "amalit_create_edge",
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
-   "hadron_update_edge",
-   "3037bd4e5680e3502c1267c30b062c6e7f32a2e626755d590ddba88fcb475326"
+   "amalit_update_edge",
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
-   "hadron_delete_edge",
-   "0505511dea4c994a58860e6b204dceafbb9c0f514023a27a88266a3aa0417e99"
+   "amalit_delete_edge",
+   "24aa8ae429c34ec5537f9102f1264511aa39d63df5a411257c386e5f7d3a627e"
   ],
   [
-   "hadron_delete_node",
-   "98c2809b52640f59f72a49b86eff1295222e5b1fe238f48b0c7c809a5868de2e"
+   "amalit_delete_node",
+   "578f456af98c0844346ef076ec57cecd0da9b14904b59be0e4123ddbc994860b"
   ],
   [
-   "hadron_move_node",
-   "4f4043ecc2f5b65b4a0d1f594b37e8ea19c9f1ce9c44212152b240f42d439567"
+   "amalit_move_node",
+   "7645c10f897927c36e37f8615e29ebea2caf7ba91eb374dbfa541e6a8f7fa745"
   ],
   [
-   "hadron_run_action",
-   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
+   "amalit_run_action",
+   "e0fdeb808a8a9e8cef8b374e7e0a40e465c4053b64499a4b76c42cdf464087fe"
   ],
   [
-   "hadron_get_run",
-   "24b40a3f9a8c2c790da8cf14d7b92d0384fa118ee1d9035ff14050012170726f"
+   "amalit_get_run",
+   "ae8de289a70eb16868d1584ef0514670541ae92032a98046329e005af32f1f32"
   ],
   [
-   "hadron_run_task",
-   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
+   "amalit_run_task",
+   "d65202242d7c03c883bafca0846fc9b3a27fbcb5647b62427c0989c329ac54b0"
   ],
   [
-   "hadron_start_session",
-   "b50080fe5faec59a308d45e76d50732ec906e4ec8b9dec9bf12f17431c6ef374"
+   "amalit_start_session",
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
-   "hadron_end_session",
-   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
+   "amalit_end_session",
+   "f26e216b1181571f7d3b38a5ebd5dd83de21a930c79f6796d2edfe0655f97b76"
   ],
   [
-   "hadron_whoami",
-   "b880d082e7395eed1bf70b1a478c4aafd5a02adabc5249eba2bc18c5f0469ff5"
+   "amalit_whoami",
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
-   "hadron_validate",
-   "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+   "amalit_validate",
+   "2967898c0779cad52fcaa4880fbb60e1321fd1aa3704d0fa8a487a97230da8ce"
   ],
   [
-   "hadron_check_node_schema",
-   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+   "amalit_check_node_schema",
+   "b6c9a283c71d3d1a3db2b7d9a336533d2a1f6fba4a0be8dd610185ee56c01616"
   ],
   [
-   "hadron_sync_graph",
-   "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
+   "amalit_sync_graph",
+   "392d6e09b53f1b5476269fd676ffecb103ec502c11c15dc9af12015bdeba6c46"
   ]
  ],
  "appKeyOnly": [
   [
-   "hadron_search",
-   "698c482c52285c6641abd863c1bf3ee67550d69f89040707ff497554160f5e7d"
+   "amalit_search",
+   "973004d331e44e3af78c796eefd5897d16890d9da6ecbb9682f3c761b637b7f1"
   ],
   [
-   "hadron_list_memories",
-   "2b9b61503c3836a764effed8555025b374f9b3ed2ab9bd2b2aa0aae1aef1583f"
+   "amalit_list_memories",
+   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
   ],
   [
-   "hadron_set_active_memory",
-   "062d85f1b2cb615a4b7bd32ebd1ea89dcf12ee51c3088c98ec12a9764f680887"
+   "amalit_set_active_memory",
+   "75b4957652d08af4b15065a7f3a5e0bd2d829bfeaebc916efffdf80edbe0eb6f"
   ],
   [
-   "hadron_create_memory",
-   "dfcd464e54374498f70c1799efa362b61065ee749fc8fd3feee216c9be2b1492"
+   "amalit_create_memory",
+   "a60be2550affef37342eb6d3754198b2b451a394d407f848d805d72094976ba7"
   ],
   [
-   "hadron_create_app_memory",
-   "c063b21a547eb7317ca7318c4301dd49a8fc389228418c6fab86bf405db956f0"
+   "amalit_create_app_memory",
+   "171d20bd1095bba1b46a9b543dec09e2c319967ac6e12b613b59a1380cb2560a"
   ],
   [
-   "hadron_record_content_validation",
-   "58877008f70509057b3c4188281052e163a13d882565cbc4c6bbfee3a40349a6"
+   "amalit_record_content_validation",
+   "6974289b57b47d5f22636b309b76da69a3573a19f1d4263dddc4b18b16453848"
   ],
   [
-   "hadron_server_info",
-   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
+   "amalit_server_info",
+   "a4145c06482efa126e484f18d60f4a35426b8f48a2d6f2ce1cea4dfe2e1f0bb5"
   ],
   [
-   "hadron_list_apps",
-   "1e998ad200c446975600e0070701641e3d79ec46205c12e22071e92e14459690"
+   "amalit_list_apps",
+   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
   ],
   [
-   "hadron_set_active_app",
-   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
+   "amalit_set_active_app",
+   "75b8f5a148dceeea14a018b1a1fdc24b1d9383bad233045225a0dae65f6cd42b"
   ],
   [
-   "hadron_set_active_org",
-   "9326e6116ecc662d1582cc267d0d88337af37251919017bea4fe3bc4872c16c6"
+   "amalit_set_active_org",
+   "7c27b2f23cffa99feda3f37e4e41bd821c8fa18b1ea05dfbc6dfff4c91d14957"
   ],
   [
-   "hadron_list_comments",
-   "8c5434c7a51a90e14433fb37db85ba4c8e7d79d2c8724eb83f9fbaa70f18dc62"
+   "amalit_list_comments",
+   "969cda95f33af8b4b64fdddd1c53a735a12e71250f88e813942f241db82def4e"
   ],
   [
-   "hadron_get_comment",
-   "53153cac245f336db0f39433bf2632a9b40d1fd5b1f399e68c0725bbbd53af0a"
+   "amalit_get_comment",
+   "72d44950f944622c845be6fc59974a5c8c0f7fff816f100fdd0c133941322a11"
   ],
   [
-   "hadron_create_comment",
-   "ffe6efdf102a3cdeb7487fc81fc4a88a5a0cf1f5692d878309c9e3b2568d3263"
+   "amalit_create_comment",
+   "d83dd761d64dd370083a19e9ac567772cbcebe012120102d4e64ed340dade34d"
   ],
   [
-   "hadron_reply_to_comment",
-   "aa10ba5677b89eca568cb124c6c3c161209c2ef4cff914540eb1bb6188db1887"
+   "amalit_reply_to_comment",
+   "5b4682e06ef461ed40047a5c876a66c15862e857c33ce130325511028ade1134"
   ],
   [
-   "hadron_edit_comment",
-   "a090456f96e266645a895523dc8a80559985a467910f2d5720acc28fcea27db7"
+   "amalit_edit_comment",
+   "4b4668fa03af1e39d384b129ef745c253d5b7f601eb47a90f6263946b969c921"
   ],
   [
-   "hadron_delete_comment",
-   "dbc1d9209b48d278277299bbe4b880011ab78d2eeeba8e8668e3b747306307f6"
+   "amalit_delete_comment",
+   "84a7b7dbf986df7dd7030abc89ec1a9ff880d10a16f2e82cca34807a4cfb64fd"
   ],
   [
-   "hadron_resolve_comment_thread",
-   "37333f763c86d4fb2f05702a8ba2241f27f065703225a0bd3454b76b07597036"
+   "amalit_resolve_comment_thread",
+   "9e34c2c43bd8ace5b3f5b551554ec3466bd45c3e58e5f79e678bd0e0a1347f96"
   ],
   [
-   "hadron_reopen_comment_thread",
-   "4377cfabdd6bad8e7e0403e65b1d0d1728cc779b7fb1cddf6c03e6255ff8b6f0"
+   "amalit_reopen_comment_thread",
+   "2040e13894cbc8521eb3b70d0e5e672651b7a839a92fa621ea55631635e807f1"
   ],
   [
-   "hadron_list_question_logs",
-   "c29185bb7767e40f64574ddeba5a3a6e4dfb6c891c749774c53a448ec82e7939"
+   "amalit_list_question_logs",
+   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
   ],
   [
-   "hadron_ask_question",
-   "1ba49048eebcb1b9e459727b5555a34ec51260b8aef7cbca3a5b541efd2014ae"
+   "amalit_ask_question",
+   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
   ],
   [
-   "hadron_get_question",
-   "18ba673ab916dd8a2f313b1b8911615b131424ee123a1f505ef0d6ac94a2bad4"
+   "amalit_get_question",
+   "92d74b777e0d18367a78a34bdb08738db9a050fab7ac2d2efd4db4cb94337576"
   ],
   [
-   "hadron_list_questions",
-   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
+   "amalit_list_questions",
+   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
   ],
   [
-   "hadron_amend_question",
-   "e68287e492ee4f5264954e6133930c5eb99e4a5c43e54a90afdb57e92a87066d"
+   "amalit_amend_question",
+   "f2f9a04daf9b8a2dbbd20c1b2bdec3e5bff4487474a6690e77700f8b646afcd1"
   ],
   [
-   "hadron_withdraw_question",
-   "1676f6b72e13a92790a7c65474feeb33d34950da357f217f1e2a5f9c23d048d3"
+   "amalit_withdraw_question",
+   "88629d352a0399dbb8a75a24a6f16673deb0f272e13228b506964a0e35b37060"
   ],
   [
-   "hadron_answer_question",
-   "f18515d38863235f11da320f76ae8d6727397124a4433844c168f8b006b1f1c7"
+   "amalit_answer_question",
+   "3c5ab28aaf8036ebd2ed2d6580f6846f4207ce96962beecbeb93ff6ea7e922dd"
   ],
   [
-   "hadron_retract_question_answer",
-   "8143b12f8b74599fda23939fb9d445f74d5b3612fcf66cee0dcfce5238b3d648"
+   "amalit_retract_question_answer",
+   "d44da97e1577413146b7cbd92dbb2efd3f5cc8be0a4f91fb773b97408ecc6927"
   ],
   [
-   "hadron_set_asset_public_link",
-   "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
+   "amalit_set_asset_public_link",
+   "86fc8ff7ce1c15d254149914a34d90604eceff45b1bf361e980cea56d82faa28"
   ],
   [
-   "hadron_set_automation_team_snapshot_grant",
-   "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
+   "amalit_set_automation_team_snapshot_grant",
+   "fc9584a3b942922553e5547c430519c2ec06069469cc56f31596644d49cfe8c6"
   ],
   [
-   "hadron_revoke_automation_team_snapshot_grant",
-   "4eb50bb7ecc781ca6a0afdffa436849f2a532a67809a01cb3cc070f9a339c074"
+   "amalit_revoke_automation_team_snapshot_grant",
+   "a9014829bc2984f98870087023c90cc418a335f9186e07b33142b58f478526fd"
   ],
   [
-   "hadron_get_automation_team_snapshot_grant",
-   "0117eb505fbf67cc2e793a078662e69f3aba11431c3de482702305cf657709d4"
+   "amalit_get_automation_team_snapshot_grant",
+   "e72e9c94a4e725e27fec4c182c89d62f50e60542c050b9a943d8c1f6f80ef640"
   ],
   [
-   "hadron_list_automation_team_snapshot_grants",
-   "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+   "amalit_list_automation_team_snapshot_grants",
+   "956b564ecfb8e4d08a48ed48acf8af0e2861629a27ad5d9eff270807f7aed81f"
   ],
   [
-   "hadron_agent_ticker_subscription_list",
-   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+   "amalit_agent_ticker_subscription_list",
+   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
   ],
   [
-   "hadron_agent_ticker_subscription_add",
-   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+   "amalit_agent_ticker_subscription_add",
+   "e0d24774f7ad2bd95d57c0ad17fd0e97c9ff42217fa2c2938931586afc2879d9"
   ],
   [
-   "hadron_agent_ticker_subscription_remove",
-   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+   "amalit_agent_ticker_subscription_remove",
+   "311f27b5d6b6331106a6a34087d2c553a06d6ed05749fbffb99c8d1945a43412"
   ],
   [
-   "hadron_web_poll_list",
-   "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
+   "amalit_web_poll_list",
+   "392b3b1acea55ddb9b7b9ab7c6e368355dd1cbb38d7364568fe43e446c394a62"
   ],
   [
-   "hadron_web_poll_cancel",
-   "ff31039308719d1a6020c4223e15245fb79e9612f8dbaf71a4a6f2d1b310534e"
+   "amalit_web_poll_cancel",
+   "5f7f6b50d913d23769e241d4722552823449c84a33be441fade26334c45e3e76"
   ],
   [
-   "hadron_list_secrets",
-   "69c12833689ba415dffc29b82f9c2a100706ac75a96a7782c158c330a0064e01"
+   "amalit_list_secrets",
+   "69d25ebf96882f678aaec9f9bbadb9fc6409aebf354067862d4472f2012713ab"
   ],
   [
-   "hadron_get_secret",
-   "dabd11c8d7cef3ae22d85cba9f75fe24abb2bb615e2923dfe2287d2476d3b4b0"
+   "amalit_get_secret",
+   "c26ad26b358cc9528827c28896afed40f990c3dccafc71cb8746e3d7464d3c8d"
   ],
   [
-   "hadron_preview_automation",
-   "0c98ed673e3bc4911fc54084cef26eb50b8b7ba91c9c74e825fae7eef9258ba5"
+   "amalit_preview_automation",
+   "303c44a9342844fbcce23d09292ecb0ff6acc324560763659ef6adaa32be741a"
   ],
   [
-   "hadron_re_adopt_automation",
-   "588c22dd14f62b622aa90852aec37bb9dab9089931eafed42ce9fa07ee8eca1c"
+   "amalit_re_adopt_automation",
+   "25e48233453199469fb7164a0a2616b365e95a07936e505eebe63705b47009d9"
   ],
   [
-   "hadron_agent_tasks",
-   "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+   "amalit_agent_tasks",
+   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
   ],
   [
-   "hadron_agent_task_lint",
-   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+   "amalit_agent_task_lint",
+   "1dba1353f85406e2400319e73df26abae3ba3774ded748a1441ff6ca46cb0a94"
   ],
   [
-   "hadron_get_instructions",
-   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
+   "amalit_get_instructions",
+   "85b913ed50d1ccfa491616ce9b273eaa1c694951a0ad7b1cf6dc032e455d750b"
   ],
   [
-   "hadron_agent_processes",
-   "2bd151f8e4af2065bc8116ebad7128e484180e7fa656bcff56c401e7f5f196aa"
+   "amalit_agent_processes",
+   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
   ],
   [
-   "hadron_agent_boot_prompt",
-   "f77dbf6248a1b3354099bbb1eda94864108241d8568b1aa18f39686f05d7c156"
+   "amalit_agent_boot_prompt",
+   "a54a6298283a105a0fb643ec459fdaccf3f6af10e79cedc148322014ea0e9584"
   ],
   [
-   "hadron_agent_set_base",
-   "f07e1b57ac35c70a0d81581467430a60e9bba4190d968e6165583f226f6b9d32"
+   "amalit_agent_set_base",
+   "f58d351dee395a3a07233a665f763e9b52d6f908ed80ed4d5bcf8357e211def3"
   ],
   [
-   "hadron_agent_set_index_refs",
-   "d563f41970020b964f9b61aaa8de9fae7c73aed209c0318a810f03e41eaaedb9"
+   "amalit_agent_set_index_refs",
+   "efc4f0e2b17450344d2dc65bca74acfa2cd0eb24d31969b254cc97c510757b9e"
   ],
   [
-   "hadron_list_recovery_nodes",
-   "1d485e086d9d96c3e8be796df9f9b3f9fe7943ec27e546681b14aab2de26308b"
+   "amalit_list_recovery_nodes",
+   "14bdce119bc44a4f4febb582c0f5f6707a77e300faffcfc48e11c6da67396ee0"
   ],
   [
-   "hadron_list_recovery_edges",
-   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
+   "amalit_list_recovery_edges",
+   "99e6000f04f5f6607f4bb5c68541d765d359ca731a9d49a4829c41109370c591"
   ],
   [
-   "hadron_get_recovery_node",
-   "01eb35b7caa7fa8bba19fbb1a2f44486a7acd12d64a284887751c54e44d7b3e9"
+   "amalit_get_recovery_node",
+   "b4e939c2adbe49d5937bd034b0ed573641b75abbf6f9e389198a02660042e976"
   ],
   [
-   "hadron_restore_node",
-   "9d314c62deb96d14891065fc61fbe378712f7146b967288e409ab4b2d31c515f"
+   "amalit_restore_node",
+   "bc9577b1c676cf0cb258aeddbe18ec44b20588d7b0fe06ef0169cc346fba9eea"
   ],
   [
-   "hadron_list_scopes",
-   "cc3e3c34050cbd5b611d5c7d90272c754e1475e26404166d3ab11e6c784b7b9e"
+   "amalit_list_scopes",
+   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
   ],
   [
-   "hadron_create_scope",
-   "772284b2091cb24a981de2f08597dc6c90b72af48f3f48b728c34b13566693c5"
+   "amalit_create_scope",
+   "bba936d102e431f5ea2b703e95a99dc6c9796e3c4b8d333b2a7db4a6bd761465"
   ],
   [
-   "hadron_update_scope",
-   "9227aed4d95b3688192f5c8ebee1e6aae64ceec0ab04fce5898b63bce0e0cdaf"
+   "amalit_update_scope",
+   "07e9207e5379fa933ecc12b6c6e715d6daf49a38a1475d9ebbf6e8ab0f2a8d4b"
   ],
   [
-   "hadron_delete_scope",
-   "aabdb599dec1c5cde2e8fd401c6a419e1bc3485b4b3b855b645d112fc15d5925"
+   "amalit_delete_scope",
+   "547778a6b01a5d782926178a6341d2b09fbe8153085816cbd7768fae5b70d236"
   ],
   [
-   "hadron_scope_explain",
-   "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+   "amalit_scope_explain",
+   "9783fc07ce29cc08b34b6e05d84538a5ebebe4a6ce5659e31ce459bb39b597fa"
   ],
   [
-   "hadron_match_paths",
-   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
+   "amalit_match_paths",
+   "3dd45a216f85242c9a083807de7e692b5c6b3dbcbf0a78dbe80e1b142d796633"
   ],
   [
-   "hadron_set_active_scope",
-   "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
+   "amalit_set_active_scope",
+   "4c55ad33ee39cb2e4960bd147e3056839300f876089622ac04b77800a8558114"
   ],
   [
-   "hadron_create_parent_node",
-   "8c53669ba909cfdb6b27a1835991e418210ae021ecff7b0c0961400daab159ba"
+   "amalit_create_parent_node",
+   "62aa5b8607706f631f3686c0fe3022cf81d05580c87787daccfa6c3b29eaf795"
   ],
   [
-   "hadron_find_nodes",
-   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
+   "amalit_find_nodes",
+   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
   ],
   [
-   "hadron_get_node",
-   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
+   "amalit_get_node",
+   "b1234c3b5af25e2a8da06dd926cf5eb0607d7fb5d8efaccab7ed703d8d7aceab"
   ],
   [
-   "hadron_get_nodes",
-   "f18980b9d697f281df64b385bf1a4db6dfbc852ae6e39e43145b9a90da39b5ab"
+   "amalit_get_nodes",
+   "0c7078196fb7db254c24072c5fc89217e3824f2bf43bb362b957abd789624b57"
   ],
   [
-   "hadron_get_next_node",
-   "89037ef714066af04b4a867ca514d2b56f3e471a471f19c4cc5e4e3c8ddbb778"
+   "amalit_get_next_node",
+   "8570d4773ff3b9152f77a9670bc910f71376452286801c559b9761c0b4fede7a"
   ],
   [
-   "hadron_list_nodes",
-   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
+   "amalit_list_nodes",
+   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
   ],
   [
-   "hadron_unlock_memory",
-   "a6c53c25c3cd90be5e712ed21a9a1b7a064e4588c6741b92e9f0746d5e4a73d8"
+   "amalit_unlock_memory",
+   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
   ],
   [
-   "hadron_lock_memory",
-   "594105878bf565f8b900a8511ce39bd2a286361330f6a11c04cbd9862e2a7e46"
+   "amalit_lock_memory",
+   "378cfbdaf35082af0b78af78930ee02c1ab738dbdb59de5399786ed24dba1f65"
   ],
   [
-   "hadron_create_node",
-   "47b24851cb0a8e795232243d1b53be8f64142b88f569b32807b5fceb6923700a"
+   "amalit_create_node",
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
-   "hadron_update_node",
-   "5d70f7e3083b24e63006d48b5725c4723ea6c08d55dc231022d02f365f2402c4"
+   "amalit_update_node",
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
-   "hadron_create_task",
-   "80bb4cc84a9d00fe227d3bf76c36a17270da694d4bed2d99ead8563212cda94c"
+   "amalit_create_task",
+   "8801d8b57b77f5a791133980524c3ec839bf51e7c7658edec865d4b7ed686d2c"
   ],
   [
-   "hadron_update_task",
-   "36d47168db96a7dceba324b39df28f6775288e7b5f43d44141c0e0553eafa58a"
+   "amalit_update_task",
+   "5fab3e609bebec06b05eaf642147db573f3fe091163879d1f7c9cc04278dc56d"
   ],
   [
-   "hadron_create_review",
-   "a47220641c837a121ac5a830c0be1fa014bc7c729618690e6c9459ab54681ecb"
+   "amalit_create_review",
+   "86013769bf9767f60a01a53695823b4cbd669d42718b53a60ff96810ef62c11c"
   ],
   [
-   "hadron_update_review",
-   "b94937e167be163e63755a31ecb72956c5fb832f77c7322ff86b896f71b93848"
+   "amalit_update_review",
+   "006da71c8f0189d6c2099215de24df0637dc81cabbe25d40a0c6c7096662712a"
   ],
   [
-   "hadron_retire_spec",
-   "7702c8766d41f7534536fc7f5c5e43e375adb68035b22487d8aba5f35505e658"
+   "amalit_retire_spec",
+   "b25b5edfd8d8a75ffdd5475d243a4b4f0e67099162b32a6865fd28a64d835d37"
   ],
   [
-   "hadron_update_node_data",
-   "fbd5b84893e35885fcba4a2a62d1d406055622f0253ba18e0b486f3ea186ce57"
+   "amalit_update_node_data",
+   "184fd89c08d185c84fd25ed234f3dec5336a488d0afdf63a33a63c215e08dd1c"
   ],
   [
-   "hadron_create_object",
-   "cecaa6cf05add4b72373f1a7cca8bc6073abc33851450607997e22905dfcda29"
+   "amalit_create_object",
+   "d738eb55b75e055fd5c56ee275c719f61b93689726856586d5230035df4766f9"
   ],
   [
-   "hadron_get_object",
-   "cfbfc13d227b36419c7d2200c6b4bc7dadeda7292f6d6ef37780a104edeefe5a"
+   "amalit_get_object",
+   "ea288a382c809b4f7c75854438a5bd70b332dc81aaa8a7970e61afdd023bcb30"
   ],
   [
-   "hadron_update_object",
-   "f23798cc70c3bed642e09f7f892e93d7cb08be08bf9999f1bde0e42b5ad7b2f0"
+   "amalit_update_object",
+   "51a2133453154b7f7365f6b59f5271bb097800b520fa0e608e4b3189518e914f"
   ],
   [
-   "hadron_delete_object",
-   "2f86100b42a1fb713d71d83221952faed9a3f1f82abadd4d74bf116a6ac8286a"
+   "amalit_delete_object",
+   "a8409291cc1f7ceafd8f91f8184245f0db286c18d2c42180ee8ac28bb198b910"
   ],
   [
-   "hadron_find_objects",
-   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
+   "amalit_find_objects",
+   "fe9200021ec183801a3062a256034a598ff2a68e1052ee19c4800f35b4733e0f"
   ],
   [
-   "hadron_replace_text",
-   "1c666f77848b4d4a219927c251b3338e34d041d8277628b3084451accd677756"
+   "amalit_replace_text",
+   "4c7312b8260213c38df6674edd56ade1f912a3ca557d842d070631c5a117d79d"
   ],
   [
-   "hadron_update_nodes",
-   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
+   "amalit_update_nodes",
+   "f3be57ff83ac859a46366b4692db580f44c3a87cfdf8eca9b853366ffa3fdaec"
   ],
   [
-   "hadron_create_edge",
-   "a4305797eb480cf035e7c6785b49d9e57a62175047256d033c88d3de8f02c681"
+   "amalit_create_edge",
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
-   "hadron_update_edge",
-   "3037bd4e5680e3502c1267c30b062c6e7f32a2e626755d590ddba88fcb475326"
+   "amalit_update_edge",
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
-   "hadron_delete_edge",
-   "0505511dea4c994a58860e6b204dceafbb9c0f514023a27a88266a3aa0417e99"
+   "amalit_delete_edge",
+   "24aa8ae429c34ec5537f9102f1264511aa39d63df5a411257c386e5f7d3a627e"
   ],
   [
-   "hadron_delete_node",
-   "98c2809b52640f59f72a49b86eff1295222e5b1fe238f48b0c7c809a5868de2e"
+   "amalit_delete_node",
+   "578f456af98c0844346ef076ec57cecd0da9b14904b59be0e4123ddbc994860b"
   ],
   [
-   "hadron_move_node",
-   "4f4043ecc2f5b65b4a0d1f594b37e8ea19c9f1ce9c44212152b240f42d439567"
+   "amalit_move_node",
+   "7645c10f897927c36e37f8615e29ebea2caf7ba91eb374dbfa541e6a8f7fa745"
   ],
   [
-   "hadron_run_action",
-   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
+   "amalit_run_action",
+   "e0fdeb808a8a9e8cef8b374e7e0a40e465c4053b64499a4b76c42cdf464087fe"
   ],
   [
-   "hadron_get_run",
-   "24b40a3f9a8c2c790da8cf14d7b92d0384fa118ee1d9035ff14050012170726f"
+   "amalit_get_run",
+   "ae8de289a70eb16868d1584ef0514670541ae92032a98046329e005af32f1f32"
   ],
   [
-   "hadron_run_task",
-   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
+   "amalit_run_task",
+   "d65202242d7c03c883bafca0846fc9b3a27fbcb5647b62427c0989c329ac54b0"
   ],
   [
-   "hadron_start_session",
-   "b50080fe5faec59a308d45e76d50732ec906e4ec8b9dec9bf12f17431c6ef374"
+   "amalit_start_session",
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
-   "hadron_end_session",
-   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
+   "amalit_end_session",
+   "f26e216b1181571f7d3b38a5ebd5dd83de21a930c79f6796d2edfe0655f97b76"
   ],
   [
-   "hadron_whoami",
-   "b880d082e7395eed1bf70b1a478c4aafd5a02adabc5249eba2bc18c5f0469ff5"
+   "amalit_whoami",
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
-   "hadron_validate",
-   "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+   "amalit_validate",
+   "2967898c0779cad52fcaa4880fbb60e1321fd1aa3704d0fa8a487a97230da8ce"
   ],
   [
-   "hadron_check_node_schema",
-   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+   "amalit_check_node_schema",
+   "b6c9a283c71d3d1a3db2b7d9a336533d2a1f6fba4a0be8dd610185ee56c01616"
   ],
   [
-   "hadron_sync_graph",
-   "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
+   "amalit_sync_graph",
+   "392d6e09b53f1b5476269fd676ffecb103ec502c11c15dc9af12015bdeba6c46"
   ]
  ],
  "impersonation": [
   [
-   "hadron_search",
-   "698c482c52285c6641abd863c1bf3ee67550d69f89040707ff497554160f5e7d"
+   "amalit_search",
+   "973004d331e44e3af78c796eefd5897d16890d9da6ecbb9682f3c761b637b7f1"
   ],
   [
-   "hadron_list_memories",
-   "2b9b61503c3836a764effed8555025b374f9b3ed2ab9bd2b2aa0aae1aef1583f"
+   "amalit_list_memories",
+   "9f6ac0ce919a4a26698b407e1003fb4f68369ca1a5892fafa37e80db403d14af"
   ],
   [
-   "hadron_set_active_memory",
-   "062d85f1b2cb615a4b7bd32ebd1ea89dcf12ee51c3088c98ec12a9764f680887"
+   "amalit_set_active_memory",
+   "75b4957652d08af4b15065a7f3a5e0bd2d829bfeaebc916efffdf80edbe0eb6f"
   ],
   [
-   "hadron_create_memory",
-   "dfcd464e54374498f70c1799efa362b61065ee749fc8fd3feee216c9be2b1492"
+   "amalit_create_memory",
+   "a60be2550affef37342eb6d3754198b2b451a394d407f848d805d72094976ba7"
   ],
   [
-   "hadron_create_app_memory",
-   "c063b21a547eb7317ca7318c4301dd49a8fc389228418c6fab86bf405db956f0"
+   "amalit_create_app_memory",
+   "171d20bd1095bba1b46a9b543dec09e2c319967ac6e12b613b59a1380cb2560a"
   ],
   [
-   "hadron_record_content_validation",
-   "58877008f70509057b3c4188281052e163a13d882565cbc4c6bbfee3a40349a6"
+   "amalit_record_content_validation",
+   "6974289b57b47d5f22636b309b76da69a3573a19f1d4263dddc4b18b16453848"
   ],
   [
-   "hadron_server_info",
-   "c7cd8d742b5d986e736543887d8d0c71d4d039965b6cdaa0bd3b0f9ac11dccca"
+   "amalit_server_info",
+   "a4145c06482efa126e484f18d60f4a35426b8f48a2d6f2ce1cea4dfe2e1f0bb5"
   ],
   [
-   "hadron_list_apps",
-   "1e998ad200c446975600e0070701641e3d79ec46205c12e22071e92e14459690"
+   "amalit_list_apps",
+   "d95862a74d621147843ab42f06c19ff5f2c80a2713bd97d12165293d5f396c7f"
   ],
   [
-   "hadron_set_active_app",
-   "9f5cd47387f08952b6d45240b2810cd108a1c91eefbab0746ee5819fa622f342"
+   "amalit_set_active_app",
+   "75b8f5a148dceeea14a018b1a1fdc24b1d9383bad233045225a0dae65f6cd42b"
   ],
   [
-   "hadron_set_active_org",
-   "9326e6116ecc662d1582cc267d0d88337af37251919017bea4fe3bc4872c16c6"
+   "amalit_set_active_org",
+   "7c27b2f23cffa99feda3f37e4e41bd821c8fa18b1ea05dfbc6dfff4c91d14957"
   ],
   [
-   "hadron_list_comments",
-   "8c5434c7a51a90e14433fb37db85ba4c8e7d79d2c8724eb83f9fbaa70f18dc62"
+   "amalit_list_comments",
+   "969cda95f33af8b4b64fdddd1c53a735a12e71250f88e813942f241db82def4e"
   ],
   [
-   "hadron_get_comment",
-   "53153cac245f336db0f39433bf2632a9b40d1fd5b1f399e68c0725bbbd53af0a"
+   "amalit_get_comment",
+   "72d44950f944622c845be6fc59974a5c8c0f7fff816f100fdd0c133941322a11"
   ],
   [
-   "hadron_create_comment",
-   "ffe6efdf102a3cdeb7487fc81fc4a88a5a0cf1f5692d878309c9e3b2568d3263"
+   "amalit_create_comment",
+   "d83dd761d64dd370083a19e9ac567772cbcebe012120102d4e64ed340dade34d"
   ],
   [
-   "hadron_reply_to_comment",
-   "aa10ba5677b89eca568cb124c6c3c161209c2ef4cff914540eb1bb6188db1887"
+   "amalit_reply_to_comment",
+   "5b4682e06ef461ed40047a5c876a66c15862e857c33ce130325511028ade1134"
   ],
   [
-   "hadron_edit_comment",
-   "a090456f96e266645a895523dc8a80559985a467910f2d5720acc28fcea27db7"
+   "amalit_edit_comment",
+   "4b4668fa03af1e39d384b129ef745c253d5b7f601eb47a90f6263946b969c921"
   ],
   [
-   "hadron_delete_comment",
-   "dbc1d9209b48d278277299bbe4b880011ab78d2eeeba8e8668e3b747306307f6"
+   "amalit_delete_comment",
+   "84a7b7dbf986df7dd7030abc89ec1a9ff880d10a16f2e82cca34807a4cfb64fd"
   ],
   [
-   "hadron_resolve_comment_thread",
-   "37333f763c86d4fb2f05702a8ba2241f27f065703225a0bd3454b76b07597036"
+   "amalit_resolve_comment_thread",
+   "9e34c2c43bd8ace5b3f5b551554ec3466bd45c3e58e5f79e678bd0e0a1347f96"
   ],
   [
-   "hadron_reopen_comment_thread",
-   "4377cfabdd6bad8e7e0403e65b1d0d1728cc779b7fb1cddf6c03e6255ff8b6f0"
+   "amalit_reopen_comment_thread",
+   "2040e13894cbc8521eb3b70d0e5e672651b7a839a92fa621ea55631635e807f1"
   ],
   [
-   "hadron_list_question_logs",
-   "c29185bb7767e40f64574ddeba5a3a6e4dfb6c891c749774c53a448ec82e7939"
+   "amalit_list_question_logs",
+   "2f57acdfed25afa2b07c0490c43ba879f9595235ba2ef92c6454b375f4760745"
   ],
   [
-   "hadron_ask_question",
-   "1ba49048eebcb1b9e459727b5555a34ec51260b8aef7cbca3a5b541efd2014ae"
+   "amalit_ask_question",
+   "c6d33f4c39ab22ba0abd256ea686acc1c211abc819934c0ff122666d59c6ffad"
   ],
   [
-   "hadron_get_question",
-   "18ba673ab916dd8a2f313b1b8911615b131424ee123a1f505ef0d6ac94a2bad4"
+   "amalit_get_question",
+   "92d74b777e0d18367a78a34bdb08738db9a050fab7ac2d2efd4db4cb94337576"
   ],
   [
-   "hadron_list_questions",
-   "34950e0a3a9d1da66dd73355d096957ae952cca94b5d5c56f710c10e2abdebd7"
+   "amalit_list_questions",
+   "5c64cecb356a303cd4eb85959a2a874756e132851bd2c9dab07160e23483965d"
   ],
   [
-   "hadron_amend_question",
-   "e68287e492ee4f5264954e6133930c5eb99e4a5c43e54a90afdb57e92a87066d"
+   "amalit_amend_question",
+   "f2f9a04daf9b8a2dbbd20c1b2bdec3e5bff4487474a6690e77700f8b646afcd1"
   ],
   [
-   "hadron_withdraw_question",
-   "1676f6b72e13a92790a7c65474feeb33d34950da357f217f1e2a5f9c23d048d3"
+   "amalit_withdraw_question",
+   "88629d352a0399dbb8a75a24a6f16673deb0f272e13228b506964a0e35b37060"
   ],
   [
-   "hadron_answer_question",
-   "f18515d38863235f11da320f76ae8d6727397124a4433844c168f8b006b1f1c7"
+   "amalit_answer_question",
+   "3c5ab28aaf8036ebd2ed2d6580f6846f4207ce96962beecbeb93ff6ea7e922dd"
   ],
   [
-   "hadron_retract_question_answer",
-   "8143b12f8b74599fda23939fb9d445f74d5b3612fcf66cee0dcfce5238b3d648"
+   "amalit_retract_question_answer",
+   "d44da97e1577413146b7cbd92dbb2efd3f5cc8be0a4f91fb773b97408ecc6927"
   ],
   [
-   "hadron_set_asset_public_link",
-   "9ea3f3b840cbc88d16235c9c800062cc71a422ddf26db0e4f0922245d72dfbcc"
+   "amalit_set_asset_public_link",
+   "86fc8ff7ce1c15d254149914a34d90604eceff45b1bf361e980cea56d82faa28"
   ],
   [
-   "hadron_set_automation_team_snapshot_grant",
-   "ae22bb7386d95e3f7534c8a957f9f86419bbdfe9483468766388b09e3e238678"
+   "amalit_set_automation_team_snapshot_grant",
+   "fc9584a3b942922553e5547c430519c2ec06069469cc56f31596644d49cfe8c6"
   ],
   [
-   "hadron_revoke_automation_team_snapshot_grant",
-   "4eb50bb7ecc781ca6a0afdffa436849f2a532a67809a01cb3cc070f9a339c074"
+   "amalit_revoke_automation_team_snapshot_grant",
+   "a9014829bc2984f98870087023c90cc418a335f9186e07b33142b58f478526fd"
   ],
   [
-   "hadron_get_automation_team_snapshot_grant",
-   "0117eb505fbf67cc2e793a078662e69f3aba11431c3de482702305cf657709d4"
+   "amalit_get_automation_team_snapshot_grant",
+   "e72e9c94a4e725e27fec4c182c89d62f50e60542c050b9a943d8c1f6f80ef640"
   ],
   [
-   "hadron_list_automation_team_snapshot_grants",
-   "853a24bb1c1b33311235a81404c5934ce80334e3bc4da9e81be2ece5609bbea6"
+   "amalit_list_automation_team_snapshot_grants",
+   "956b564ecfb8e4d08a48ed48acf8af0e2861629a27ad5d9eff270807f7aed81f"
   ],
   [
-   "hadron_agent_ticker_subscription_list",
-   "f4b71891e32b7bf7d4b47267a142409a6881837fbe696c09e4f1c1f90ffd3e54"
+   "amalit_agent_ticker_subscription_list",
+   "b38e5b2f3aedd5a07d41f5024e53c1c051c5e1a932c29f015e68149d36fb1d9a"
   ],
   [
-   "hadron_agent_ticker_subscription_add",
-   "a0d1a4bbb121beff9db65242bf8d0c26bbeb894b68891439e470accb57feb35a"
+   "amalit_agent_ticker_subscription_add",
+   "e0d24774f7ad2bd95d57c0ad17fd0e97c9ff42217fa2c2938931586afc2879d9"
   ],
   [
-   "hadron_agent_ticker_subscription_remove",
-   "57877a7a5e9ca08f343da924e356ade172adbe6d290f27c8ef73215da135fe4e"
+   "amalit_agent_ticker_subscription_remove",
+   "311f27b5d6b6331106a6a34087d2c553a06d6ed05749fbffb99c8d1945a43412"
   ],
   [
-   "hadron_web_poll_list",
-   "f592321e2b4618ea6863d9d6709a3e0c3844b3b957657a252dee36dadebbd971"
+   "amalit_web_poll_list",
+   "392b3b1acea55ddb9b7b9ab7c6e368355dd1cbb38d7364568fe43e446c394a62"
   ],
   [
-   "hadron_web_poll_cancel",
-   "ff31039308719d1a6020c4223e15245fb79e9612f8dbaf71a4a6f2d1b310534e"
+   "amalit_web_poll_cancel",
+   "5f7f6b50d913d23769e241d4722552823449c84a33be441fade26334c45e3e76"
   ],
   [
-   "hadron_list_secrets",
-   "69c12833689ba415dffc29b82f9c2a100706ac75a96a7782c158c330a0064e01"
+   "amalit_list_secrets",
+   "69d25ebf96882f678aaec9f9bbadb9fc6409aebf354067862d4472f2012713ab"
   ],
   [
-   "hadron_get_secret",
-   "dabd11c8d7cef3ae22d85cba9f75fe24abb2bb615e2923dfe2287d2476d3b4b0"
+   "amalit_get_secret",
+   "c26ad26b358cc9528827c28896afed40f990c3dccafc71cb8746e3d7464d3c8d"
   ],
   [
-   "hadron_preview_automation",
-   "0c98ed673e3bc4911fc54084cef26eb50b8b7ba91c9c74e825fae7eef9258ba5"
+   "amalit_preview_automation",
+   "303c44a9342844fbcce23d09292ecb0ff6acc324560763659ef6adaa32be741a"
   ],
   [
-   "hadron_re_adopt_automation",
-   "588c22dd14f62b622aa90852aec37bb9dab9089931eafed42ce9fa07ee8eca1c"
+   "amalit_re_adopt_automation",
+   "25e48233453199469fb7164a0a2616b365e95a07936e505eebe63705b47009d9"
   ],
   [
-   "hadron_agent_tasks",
-   "a96d87348787f099050de24aba55d351101c7a3eae50be6283430740cc1552df"
+   "amalit_agent_tasks",
+   "6f7eb4b72db3a23bd9aa933d0704683856385b34b3b89ca93372a4efdce89140"
   ],
   [
-   "hadron_agent_task_lint",
-   "f109ea0787ba7a1056b40ac6481d7fb0edd9537d295d90f7ec98945825ebb456"
+   "amalit_agent_task_lint",
+   "1dba1353f85406e2400319e73df26abae3ba3774ded748a1441ff6ca46cb0a94"
   ],
   [
-   "hadron_get_instructions",
-   "1271d7af73fc75f5ac0aaa3506e514ddff37c27e04fe46ffc19449896940a572"
+   "amalit_get_instructions",
+   "85b913ed50d1ccfa491616ce9b273eaa1c694951a0ad7b1cf6dc032e455d750b"
   ],
   [
-   "hadron_agent_processes",
-   "2bd151f8e4af2065bc8116ebad7128e484180e7fa656bcff56c401e7f5f196aa"
+   "amalit_agent_processes",
+   "43f8b3ec61a8d0c9be9ef306abf2598aa8e9a019befa7f3a5b4212b3f83c0856"
   ],
   [
-   "hadron_agent_boot_prompt",
-   "f77dbf6248a1b3354099bbb1eda94864108241d8568b1aa18f39686f05d7c156"
+   "amalit_agent_boot_prompt",
+   "a54a6298283a105a0fb643ec459fdaccf3f6af10e79cedc148322014ea0e9584"
   ],
   [
-   "hadron_agent_set_base",
-   "f07e1b57ac35c70a0d81581467430a60e9bba4190d968e6165583f226f6b9d32"
+   "amalit_agent_set_base",
+   "f58d351dee395a3a07233a665f763e9b52d6f908ed80ed4d5bcf8357e211def3"
   ],
   [
-   "hadron_agent_set_index_refs",
-   "d563f41970020b964f9b61aaa8de9fae7c73aed209c0318a810f03e41eaaedb9"
+   "amalit_agent_set_index_refs",
+   "efc4f0e2b17450344d2dc65bca74acfa2cd0eb24d31969b254cc97c510757b9e"
   ],
   [
-   "hadron_list_recovery_nodes",
-   "1d485e086d9d96c3e8be796df9f9b3f9fe7943ec27e546681b14aab2de26308b"
+   "amalit_list_recovery_nodes",
+   "14bdce119bc44a4f4febb582c0f5f6707a77e300faffcfc48e11c6da67396ee0"
   ],
   [
-   "hadron_list_recovery_edges",
-   "a4ebfdc186aa5fbcfb82450998fbebba19364caa4df2947ddbcc87cd7a46fbfa"
+   "amalit_list_recovery_edges",
+   "99e6000f04f5f6607f4bb5c68541d765d359ca731a9d49a4829c41109370c591"
   ],
   [
-   "hadron_get_recovery_node",
-   "01eb35b7caa7fa8bba19fbb1a2f44486a7acd12d64a284887751c54e44d7b3e9"
+   "amalit_get_recovery_node",
+   "b4e939c2adbe49d5937bd034b0ed573641b75abbf6f9e389198a02660042e976"
   ],
   [
-   "hadron_restore_node",
-   "9d314c62deb96d14891065fc61fbe378712f7146b967288e409ab4b2d31c515f"
+   "amalit_restore_node",
+   "bc9577b1c676cf0cb258aeddbe18ec44b20588d7b0fe06ef0169cc346fba9eea"
   ],
   [
-   "hadron_list_scopes",
-   "cc3e3c34050cbd5b611d5c7d90272c754e1475e26404166d3ab11e6c784b7b9e"
+   "amalit_list_scopes",
+   "0a101d99839dfcd5fce4ff05928d70b41802ce0c3e806e1ddc02db30af0fbe44"
   ],
   [
-   "hadron_create_scope",
-   "772284b2091cb24a981de2f08597dc6c90b72af48f3f48b728c34b13566693c5"
+   "amalit_create_scope",
+   "bba936d102e431f5ea2b703e95a99dc6c9796e3c4b8d333b2a7db4a6bd761465"
   ],
   [
-   "hadron_update_scope",
-   "9227aed4d95b3688192f5c8ebee1e6aae64ceec0ab04fce5898b63bce0e0cdaf"
+   "amalit_update_scope",
+   "07e9207e5379fa933ecc12b6c6e715d6daf49a38a1475d9ebbf6e8ab0f2a8d4b"
   ],
   [
-   "hadron_delete_scope",
-   "aabdb599dec1c5cde2e8fd401c6a419e1bc3485b4b3b855b645d112fc15d5925"
+   "amalit_delete_scope",
+   "547778a6b01a5d782926178a6341d2b09fbe8153085816cbd7768fae5b70d236"
   ],
   [
-   "hadron_scope_explain",
-   "23f48552756531803b731518be164132b9d298203510bf975f55e0f3536d0226"
+   "amalit_scope_explain",
+   "9783fc07ce29cc08b34b6e05d84538a5ebebe4a6ce5659e31ce459bb39b597fa"
   ],
   [
-   "hadron_match_paths",
-   "e348a003d305de60d84d693339c086fc7191c50c2887e8fcc5ff9289a0d256e8"
+   "amalit_match_paths",
+   "3dd45a216f85242c9a083807de7e692b5c6b3dbcbf0a78dbe80e1b142d796633"
   ],
   [
-   "hadron_set_active_scope",
-   "a9d30a72a99e802acf215298401626a284cc492287be8ca991ff54423911b88d"
+   "amalit_set_active_scope",
+   "4c55ad33ee39cb2e4960bd147e3056839300f876089622ac04b77800a8558114"
   ],
   [
-   "hadron_create_parent_node",
-   "8c53669ba909cfdb6b27a1835991e418210ae021ecff7b0c0961400daab159ba"
+   "amalit_create_parent_node",
+   "62aa5b8607706f631f3686c0fe3022cf81d05580c87787daccfa6c3b29eaf795"
   ],
   [
-   "hadron_find_nodes",
-   "b5c3d7c3e52d1ed9ce43925932984f22e2bc2b62ca1cb2c227a498758355f6e4"
+   "amalit_find_nodes",
+   "23ed8347c0deb698187f26bee244af7a9bd569ea66ad4b5125c70831870a3568"
   ],
   [
-   "hadron_get_node",
-   "b3d01660a4b7910fd79bf4a69e807677b9a8200d2fcda9ef1d7d03a64f3a14ed"
+   "amalit_get_node",
+   "b1234c3b5af25e2a8da06dd926cf5eb0607d7fb5d8efaccab7ed703d8d7aceab"
   ],
   [
-   "hadron_get_nodes",
-   "f18980b9d697f281df64b385bf1a4db6dfbc852ae6e39e43145b9a90da39b5ab"
+   "amalit_get_nodes",
+   "0c7078196fb7db254c24072c5fc89217e3824f2bf43bb362b957abd789624b57"
   ],
   [
-   "hadron_get_next_node",
-   "89037ef714066af04b4a867ca514d2b56f3e471a471f19c4cc5e4e3c8ddbb778"
+   "amalit_get_next_node",
+   "8570d4773ff3b9152f77a9670bc910f71376452286801c559b9761c0b4fede7a"
   ],
   [
-   "hadron_list_nodes",
-   "3dcd70fe30f6b0a6016039fb9d4665ed450a48aa354a229773aa0eb4072df21a"
+   "amalit_list_nodes",
+   "3d99e3076e65d25cacf43087a67ce83251aca4708d5d94c04ff8228b57048135"
   ],
   [
-   "hadron_unlock_memory",
-   "a6c53c25c3cd90be5e712ed21a9a1b7a064e4588c6741b92e9f0746d5e4a73d8"
+   "amalit_unlock_memory",
+   "22314939003d340deaa556e0a6127a5787af15ad57858e86a38ef94de8e993fd"
   ],
   [
-   "hadron_lock_memory",
-   "594105878bf565f8b900a8511ce39bd2a286361330f6a11c04cbd9862e2a7e46"
+   "amalit_lock_memory",
+   "378cfbdaf35082af0b78af78930ee02c1ab738dbdb59de5399786ed24dba1f65"
   ],
   [
-   "hadron_create_node",
-   "47b24851cb0a8e795232243d1b53be8f64142b88f569b32807b5fceb6923700a"
+   "amalit_create_node",
+   "206b873fa3e508885e704fd3cadc2b9de1b375ad118c0be5eb84c87b018142fc"
   ],
   [
-   "hadron_update_node",
-   "5d70f7e3083b24e63006d48b5725c4723ea6c08d55dc231022d02f365f2402c4"
+   "amalit_update_node",
+   "cf6fe563f76e6c78ec07ac49421aa34dd818212eb014ff3e9b74f1aac175fa02"
   ],
   [
-   "hadron_create_task",
-   "80bb4cc84a9d00fe227d3bf76c36a17270da694d4bed2d99ead8563212cda94c"
+   "amalit_create_task",
+   "8801d8b57b77f5a791133980524c3ec839bf51e7c7658edec865d4b7ed686d2c"
   ],
   [
-   "hadron_update_task",
-   "36d47168db96a7dceba324b39df28f6775288e7b5f43d44141c0e0553eafa58a"
+   "amalit_update_task",
+   "5fab3e609bebec06b05eaf642147db573f3fe091163879d1f7c9cc04278dc56d"
   ],
   [
-   "hadron_create_review",
-   "a47220641c837a121ac5a830c0be1fa014bc7c729618690e6c9459ab54681ecb"
+   "amalit_create_review",
+   "86013769bf9767f60a01a53695823b4cbd669d42718b53a60ff96810ef62c11c"
   ],
   [
-   "hadron_update_review",
-   "b94937e167be163e63755a31ecb72956c5fb832f77c7322ff86b896f71b93848"
+   "amalit_update_review",
+   "006da71c8f0189d6c2099215de24df0637dc81cabbe25d40a0c6c7096662712a"
   ],
   [
-   "hadron_retire_spec",
-   "7702c8766d41f7534536fc7f5c5e43e375adb68035b22487d8aba5f35505e658"
+   "amalit_retire_spec",
+   "b25b5edfd8d8a75ffdd5475d243a4b4f0e67099162b32a6865fd28a64d835d37"
   ],
   [
-   "hadron_update_node_data",
-   "fbd5b84893e35885fcba4a2a62d1d406055622f0253ba18e0b486f3ea186ce57"
+   "amalit_update_node_data",
+   "184fd89c08d185c84fd25ed234f3dec5336a488d0afdf63a33a63c215e08dd1c"
   ],
   [
-   "hadron_create_object",
-   "cecaa6cf05add4b72373f1a7cca8bc6073abc33851450607997e22905dfcda29"
+   "amalit_create_object",
+   "d738eb55b75e055fd5c56ee275c719f61b93689726856586d5230035df4766f9"
   ],
   [
-   "hadron_get_object",
-   "cfbfc13d227b36419c7d2200c6b4bc7dadeda7292f6d6ef37780a104edeefe5a"
+   "amalit_get_object",
+   "ea288a382c809b4f7c75854438a5bd70b332dc81aaa8a7970e61afdd023bcb30"
   ],
   [
-   "hadron_update_object",
-   "f23798cc70c3bed642e09f7f892e93d7cb08be08bf9999f1bde0e42b5ad7b2f0"
+   "amalit_update_object",
+   "51a2133453154b7f7365f6b59f5271bb097800b520fa0e608e4b3189518e914f"
   ],
   [
-   "hadron_delete_object",
-   "2f86100b42a1fb713d71d83221952faed9a3f1f82abadd4d74bf116a6ac8286a"
+   "amalit_delete_object",
+   "a8409291cc1f7ceafd8f91f8184245f0db286c18d2c42180ee8ac28bb198b910"
   ],
   [
-   "hadron_find_objects",
-   "05ee5f8c4e3cd88213526150c457347bc1d2df66a0c77457364768959505cfc1"
+   "amalit_find_objects",
+   "fe9200021ec183801a3062a256034a598ff2a68e1052ee19c4800f35b4733e0f"
   ],
   [
-   "hadron_replace_text",
-   "1c666f77848b4d4a219927c251b3338e34d041d8277628b3084451accd677756"
+   "amalit_replace_text",
+   "4c7312b8260213c38df6674edd56ade1f912a3ca557d842d070631c5a117d79d"
   ],
   [
-   "hadron_update_nodes",
-   "be7c06e9cc795eb0719a9999e8ec3180c222990b0f18f43b42365bd2fbf787bd"
+   "amalit_update_nodes",
+   "f3be57ff83ac859a46366b4692db580f44c3a87cfdf8eca9b853366ffa3fdaec"
   ],
   [
-   "hadron_create_edge",
-   "a4305797eb480cf035e7c6785b49d9e57a62175047256d033c88d3de8f02c681"
+   "amalit_create_edge",
+   "41a4e9a313cc5e2ad2fc843da94667e49d1d178d8bd4b2081f3c6a72de6f33e5"
   ],
   [
-   "hadron_update_edge",
-   "3037bd4e5680e3502c1267c30b062c6e7f32a2e626755d590ddba88fcb475326"
+   "amalit_update_edge",
+   "7806049bf92df0bc9a139d4cb142b43d673953ac872da372e7a190ee5b2f88d8"
   ],
   [
-   "hadron_delete_edge",
-   "0505511dea4c994a58860e6b204dceafbb9c0f514023a27a88266a3aa0417e99"
+   "amalit_delete_edge",
+   "24aa8ae429c34ec5537f9102f1264511aa39d63df5a411257c386e5f7d3a627e"
   ],
   [
-   "hadron_delete_node",
-   "98c2809b52640f59f72a49b86eff1295222e5b1fe238f48b0c7c809a5868de2e"
+   "amalit_delete_node",
+   "578f456af98c0844346ef076ec57cecd0da9b14904b59be0e4123ddbc994860b"
   ],
   [
-   "hadron_move_node",
-   "4f4043ecc2f5b65b4a0d1f594b37e8ea19c9f1ce9c44212152b240f42d439567"
+   "amalit_move_node",
+   "7645c10f897927c36e37f8615e29ebea2caf7ba91eb374dbfa541e6a8f7fa745"
   ],
   [
-   "hadron_run_action",
-   "65de7cd30599b5101c5e1c159ec661f2270a98c69465d435865764ec11d51945"
+   "amalit_run_action",
+   "e0fdeb808a8a9e8cef8b374e7e0a40e465c4053b64499a4b76c42cdf464087fe"
   ],
   [
-   "hadron_get_run",
-   "24b40a3f9a8c2c790da8cf14d7b92d0384fa118ee1d9035ff14050012170726f"
+   "amalit_get_run",
+   "ae8de289a70eb16868d1584ef0514670541ae92032a98046329e005af32f1f32"
   ],
   [
-   "hadron_run_task",
-   "2240becda72f259364c7d1e89b5f4d5405212d9832257d3b63131e46f4fd882b"
+   "amalit_run_task",
+   "d65202242d7c03c883bafca0846fc9b3a27fbcb5647b62427c0989c329ac54b0"
   ],
   [
-   "hadron_start_session",
-   "b50080fe5faec59a308d45e76d50732ec906e4ec8b9dec9bf12f17431c6ef374"
+   "amalit_start_session",
+   "a80637349dc1c7d27b1051f8338aa0e9770aeec2d4264aaaf2ccd7f65ee25939"
   ],
   [
-   "hadron_end_session",
-   "612fbfb95e8547431bcb4d8aff2e031dbd768ed5143d4fa2622fe24b1cb7f7fe"
+   "amalit_end_session",
+   "f26e216b1181571f7d3b38a5ebd5dd83de21a930c79f6796d2edfe0655f97b76"
   ],
   [
-   "hadron_whoami",
-   "b880d082e7395eed1bf70b1a478c4aafd5a02adabc5249eba2bc18c5f0469ff5"
+   "amalit_whoami",
+   "41167ed9d59126b130f9fa7e4e69a7752a4e50eadc0107a98efb5fd37d13d212"
   ],
   [
-   "hadron_validate",
-   "b803dbc53a7f54e6a654c9e0ff4737e0f4791e3be5b015c8c4804f96d184d09f"
+   "amalit_validate",
+   "2967898c0779cad52fcaa4880fbb60e1321fd1aa3704d0fa8a487a97230da8ce"
   ],
   [
-   "hadron_check_node_schema",
-   "f14334b1a531a591efb38f1f09471c10d6469a6a265b1b9f68f9dec1308dd59f"
+   "amalit_check_node_schema",
+   "b6c9a283c71d3d1a3db2b7d9a336533d2a1f6fba4a0be8dd610185ee56c01616"
   ],
   [
-   "hadron_sync_graph",
-   "fe7167c39b2c6eca42a85e77f48b7c79edd9b6f988495d1e3791e5a9d8eaf1b3"
+   "amalit_sync_graph",
+   "392d6e09b53f1b5476269fd676ffecb103ec502c11c15dc9af12015bdeba6c46"
   ]
  ]
 }

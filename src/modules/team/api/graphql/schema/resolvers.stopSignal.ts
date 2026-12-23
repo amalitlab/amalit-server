@@ -96,7 +96,7 @@ const hostScopeRequired = (): GraphQLError =>
 const scopeForbidden = (): GraphQLError =>
   taskError('STOP_SIGNAL_SCOPE_FORBIDDEN', 'A host key sets or lifts only a HALT, on its own host: no other level, and no WORKER, TEAM or APP scope.', { right: 'host-halt-only' });
 const workerSession = (): GraphQLError =>
-  taskError('APP_MANAGER_REQUIRED', "A worker's session acts with the worker's own rights, which don't include stop signals. Retry with a plain session (hadron_start_session with no worker) as a person who manages the App.", { right: 'manage-app' });
+  taskError('APP_MANAGER_REQUIRED', "A worker's session acts with the worker's own rights, which don't include stop signals. Retry with a plain session (amalit_start_session with no worker) as a person who manages the App.", { right: 'manage-app' });
 
 export type SetTeamStopSignalInput = {
   appRef: string;

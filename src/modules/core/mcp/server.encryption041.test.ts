@@ -2,10 +2,10 @@
  * Spec 041 PR-2 — MCP unlock + encrypted read/write parity (closes #206
  * for unlocked sessions).
  *
- * Pins: hadron_unlock_memory (owner-only, wrong-passphrase message, session
+ * Pins: amalit_unlock_memory (owner-only, wrong-passphrase message, session
  * scoping), the locked read posture (Locked marker, NEVER raw enc:v1
  * ciphertext), plaintext reads after unlock, write REJECTION while locked,
- * ciphertext-at-rest for writes while unlocked, and hadron_lock_memory
+ * ciphertext-at-rest for writes while unlocked, and amalit_lock_memory
  * re-locking the session.
  */
 
@@ -95,10 +95,10 @@ beforeEach(async () => {
 
 afterEach(() => sessionKeyCache.clear());
 
-describe('hadron_unlock_memory', () => {
+describe('amalit_unlock_memory', () => {
   it('owner unlocks with the passphrase; wrong passphrase and non-owner are refused', async () => {
     const server = mcp(ownerAuth());
-    const wrong = await server.callToolText('hadron_unlock_memory', {
+    const wrong = await server.callToolText('amalit_unlock_memory', {
       memoryUrn,
       passphrase: 'nope',
     });
@@ -107,9 +107,9 @@ describe('hadron_unlock_memory', () => {
       userId: stranger.id,
       roles: ['ADMIN'],
       clientId: `user:${stranger.id}`,
-    }).callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
+    }).callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
     expect(foreign).toContain('not found'); // uniform non-owner posture
-    const ok = await server.callToolText('hadron_unlock_memory', {
+    const ok = await server.callToolText('amalit_unlock_memory', {
       memoryUrn,
       passphrase: PASS,
     });
@@ -119,7 +119,7 @@ describe('hadron_unlock_memory', () => {
 
   it('refuses a verifier-less encrypted memory without caching its old key', async () => {
     await db.memory.update({ where: { id: memoryId }, data: { keyVerifier: null } });
-    const out = await mcp(ownerAuth()).callToolText('hadron_unlock_memory', {
+    const out = await mcp(ownerAuth()).callToolText('amalit_unlock_memory', {
       memoryUrn,
       passphrase: PASS,
     });
@@ -128,10 +128,10 @@ describe('hadron_unlock_memory', () => {
   });
 });
 
-describe('locked vs unlocked reads (hadron_get_node)', () => {
+describe('locked vs unlocked reads (amalit_get_node)', () => {
   it('locked: Locked marker, blanked fields, and NEVER raw enc:v1 ciphertext', async () => {
     const server = mcp(ownerAuth());
-    const out = await server.callToolText('hadron_get_node', {
+    const out = await server.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
       contentScope: 'all',
     });
@@ -142,8 +142,8 @@ describe('locked vs unlocked reads (hadron_get_node)', () => {
 
   it('unlocked: plaintext content + abstract, and the staleness machinery works', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    const out = await server.callToolText('hadron_get_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    const out = await server.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
       contentScope: 'all',
     });
@@ -154,12 +154,12 @@ describe('locked vs unlocked reads (hadron_get_node)', () => {
   });
 
   it('unlock is session-scoped: a different MCP session stays locked', async () => {
-    await mcp(ownerAuth(), 'sess-a').callToolText('hadron_unlock_memory', {
+    await mcp(ownerAuth(), 'sess-a').callToolText('amalit_unlock_memory', {
       memoryUrn,
       passphrase: PASS,
     });
     const other = mcp(ownerAuth(), 'sess-b');
-    const out = await other.callToolText('hadron_get_node', {
+    const out = await other.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
     });
     // NOTE: keys are cached per MEMORY process-wide once any session holds
@@ -168,7 +168,7 @@ describe('locked vs unlocked reads (hadron_get_node)', () => {
     // sess-a drops the key for everyone unless sess-b unlocked too.
     expect(out).toContain('the plaintext secret');
     sessionKeyCache.evict('mcp:sess-a');
-    const afterEvict = await other.callToolText('hadron_get_node', {
+    const afterEvict = await other.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
     });
     expect(afterEvict).toContain('Locked: encrypted memory');
@@ -176,9 +176,9 @@ describe('locked vs unlocked reads (hadron_get_node)', () => {
 });
 
 describe('locked vs unlocked writes', () => {
-  it('hadron_create_node while locked is REJECTED (never plaintext into an encrypted memory)', async () => {
+  it('amalit_create_node while locked is REJECTED (never plaintext into an encrypted memory)', async () => {
     const server = mcp(ownerAuth());
-    const out = await server.callToolText('hadron_create_node', {
+    const out = await server.callToolText('amalit_create_node', {
       urn: `mcp41-org::vault::new-entry`,
       name: 'New entry',
       content: 'should not land',
@@ -187,10 +187,10 @@ describe('locked vs unlocked writes', () => {
     expect(await db.node.findFirst({ where: { memoryId, loc: 'new-entry' } })).toBeNull();
   });
 
-  it('hadron_create_node while unlocked stores ciphertext at rest', async () => {
+  it('amalit_create_node while unlocked stores ciphertext at rest', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    const out = await server.callToolText('hadron_create_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    const out = await server.callToolText('amalit_create_node', {
       urn: `mcp41-org::vault::new-entry`,
       name: 'New entry',
       content: 'fresh secret',
@@ -202,42 +202,42 @@ describe('locked vs unlocked writes', () => {
     expect(isCiphertext(row.abstract)).toBe(true);
     expect(row.name).toBe('New entry'); // plaintext boundary
     // And the same session reads it back as plaintext.
-    const read = await server.callToolText('hadron_get_node', {
+    const read = await server.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::new-entry`,
     });
     expect(read).toContain('fresh secret');
   });
 
-  it('hadron_create_parent_node requires an unlock and stores section content as ciphertext', async () => {
+  it('amalit_create_parent_node requires an unlock and stores section content as ciphertext', async () => {
     const server = mcp(ownerAuth());
     const urn = `mcp41-org::vault::section`;
-    const locked = await server.callToolText('hadron_create_parent_node', {
+    const locked = await server.callToolText('amalit_create_parent_node', {
       urn, name: 'Section', description: 'section secret',
     });
     expect(locked).toContain('encrypted and locked');
     expect(await db.node.findFirst({ where: { memoryId, loc: 'section' } })).toBeNull();
 
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    expect(await server.callToolText('hadron_create_parent_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    expect(await server.callToolText('amalit_create_parent_node', {
       urn, name: 'Section', description: 'section secret',
     })).toContain('Node saved');
     const section = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'section' } });
     expect(isCiphertext(section.content)).toBe(true);
     const versions = await db.nodeRevision.count({ where: { nodeId: section.id } });
-    expect(await server.callToolText('hadron_create_parent_node', {
+    expect(await server.callToolText('amalit_create_parent_node', {
       urn, name: 'Section', description: 'section secret',
     })).toContain('Node saved');
     expect(await db.node.findUniqueOrThrow({ where: { id: section.id } })).toMatchObject(section);
     expect(await db.nodeRevision.count({ where: { nodeId: section.id } })).toBe(versions);
 
-    await server.callToolText('hadron_create_parent_node', {
+    await server.callToolText('amalit_create_parent_node', {
       urn, name: 'Section', description: 'a changed section secret',
     });
     expect(await db.nodeRevision.count({ where: { nodeId: section.id } })).toBe(versions + 1);
     expect(isCiphertext((await db.node.findUniqueOrThrow({ where: { id: section.id } })).content)).toBe(true);
   });
 
-  it.each(['hadron_update_node', 'hadron_create_node'])(
+  it.each(['amalit_update_node', 'amalit_create_node'])(
     '%s refuses a plaintext payload prepared before encryption flipped', async (tool) => {
       const plainMemory = await db.memory.create({
         data: {
@@ -268,8 +268,8 @@ describe('locked vs unlocked writes', () => {
       }) as unknown as typeof db.memory.findUnique);
       try {
         const writer = mcp(ownerAuth()).callToolText(tool, {
-          urn: `mcp41-org::plain::${tool === 'hadron_update_node' ? 'entry' : 'new-entry'}`,
-          ...(tool === 'hadron_create_node' ? { name: 'New entry' } : {}),
+          urn: `mcp41-org::plain::${tool === 'amalit_update_node' ? 'entry' : 'new-entry'}`,
+          ...(tool === 'amalit_create_node' ? { name: 'New entry' } : {}),
           content: 'late plaintext write',
         });
         await atOldFlag;
@@ -291,7 +291,7 @@ describe('locked vs unlocked writes', () => {
     },
   );
 
-  it('hadron_create_parent_node refuses a section prepared before encryption flipped', async () => {
+  it('amalit_create_parent_node refuses a section prepared before encryption flipped', async () => {
     const plainMemory = await db.memory.create({
       data: {
         id: generateId(), organizationId: org.id, name: 'plain-section',
@@ -314,7 +314,7 @@ describe('locked vs unlocked writes', () => {
       return row;
     }) as unknown as typeof db.memory.findUniqueOrThrow);
     try {
-      const writer = mcp(ownerAuth()).callToolText('hadron_create_parent_node', {
+      const writer = mcp(ownerAuth()).callToolText('amalit_create_parent_node', {
         urn: 'mcp41-org::plain-section::section', name: 'Section', description: 'late plaintext',
       });
       await atOldFlag;
@@ -331,10 +331,10 @@ describe('locked vs unlocked writes', () => {
     expect(await db.node.findFirst({ where: { memoryId: plainMemory.id, loc: 'section' } })).toBeNull();
   });
 
-  it('hadron_update_node while unlocked re-encrypts the provided fields', async () => {
+  it('amalit_update_node while unlocked re-encrypts the provided fields', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    const out = await server.callToolText('hadron_update_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    const out = await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`,
       content: 'updated secret',
     });
@@ -346,7 +346,7 @@ describe('locked vs unlocked writes', () => {
 
   it('keeps a verified stamp and creates no history for identical encrypted GraphQL and MCP saves', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
     const context = { db, roles: ['ADMIN'], userId: owner.id } as Context;
     await writeNodeCore(
       { memoryId, loc: 'secret-note', data: { evidence: 'same' } },
@@ -372,7 +372,7 @@ describe('locked vs unlocked writes', () => {
     expect(await db.node.findUniqueOrThrow({ where: { id: initial.id } })).toMatchObject(stamped);
     expect(await db.nodeRevision.count({ where: { nodeId: initial.id } })).toBe(revisions);
 
-    const result = await server.callToolText('hadron_update_node', {
+    const result = await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`,
       content: 'the plaintext secret', abstract: 'A secret summary.', data: { evidence: 'same' },
     });
@@ -386,7 +386,7 @@ describe('locked vs unlocked writes', () => {
     // row, which diffs separately from the `update` path above. Its revision is
     // unconditional by contract; the stamp must still survive unchanged plaintext.
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
     const context = { db, roles: ['ADMIN'], userId: owner.id } as Context;
     const initial = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'secret-note' } });
     const taskId = generateId();
@@ -422,7 +422,7 @@ describe('locked vs unlocked writes', () => {
     // hash must be in the diff too, or the reset is skipped as a no-op
     // (Codex on #1397 dbf7cdce). MCP's twin is the test below.
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
     const context = { db, roles: ['ADMIN'], userId: owner.id } as Context;
     await writeNodeCore(
       { memoryId, loc: 'secret-note', content: 'the plaintext secret', abstract: 'A secret summary.' },
@@ -450,7 +450,7 @@ describe('locked vs unlocked writes', () => {
 
   it('keeps authorship when an identical abstract only refreshes its derived hash', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
     const initial = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'secret-note' } });
     await db.node.update({
       where: { id: initial.id },
@@ -464,7 +464,7 @@ describe('locked vs unlocked writes', () => {
     expect(before.abstractOriginHash).toBeNull();
     const revisions = await db.nodeRevision.count({ where: { nodeId: initial.id } });
 
-    await server.callToolText('hadron_update_node', {
+    await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`, abstract: 'A secret summary.',
     });
     const after = await db.node.findUniqueOrThrow({ where: { id: initial.id } });
@@ -475,11 +475,11 @@ describe('locked vs unlocked writes', () => {
     expect(await db.nodeRevision.count({ where: { nodeId: initial.id } })).toBe(revisions + 1);
   });
 
-  it('hadron_update_node while locked is REJECTED with NO side effects — not even a version row (PR-517 Codex P2)', async () => {
+  it('amalit_update_node while locked is REJECTED with NO side effects — not even a version row (PR-517 Codex P2)', async () => {
     const server = mcp(ownerAuth());
     const before = await db.node.findFirstOrThrow({ where: { memoryId, loc: 'secret-note' } });
     const versionsBefore = await db.nodeRevision.count({ where: { nodeId: before.id } });
-    const out = await server.callToolText('hadron_update_node', {
+    const out = await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`,
       content: 'plaintext overwrite attempt',
     });
@@ -491,8 +491,8 @@ describe('locked vs unlocked writes', () => {
 
   it('an abstract-only update hashes the DECRYPTED content — no false-stale (PR-517 Codex P2)', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    const out = await server.callToolText('hadron_update_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    const out = await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`,
       abstract: 'A brand new summary.',
     });
@@ -500,7 +500,7 @@ describe('locked vs unlocked writes', () => {
     // The fresh abstract must NOT be marked stale: its origin hash was
     // computed against the plaintext content, so the unlocked read's
     // staleness compare (also on plaintext) agrees.
-    const read = await server.callToolText('hadron_get_node', {
+    const read = await server.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
       contentScope: 'all',
     });
@@ -510,8 +510,8 @@ describe('locked vs unlocked writes', () => {
 
   it('version rows for encrypted memories store CIPHERTEXT (at-rest form)', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    await server.callToolText('hadron_update_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_update_node', {
       urn: `mcp41-org::vault::secret-note`,
       content: 'v2 secret',
     });
@@ -525,15 +525,15 @@ describe('locked vs unlocked writes', () => {
   });
 });
 
-describe('hadron_lock_memory', () => {
+describe('amalit_lock_memory', () => {
   it('is no existence oracle: unowned refs get the same not-found as missing ones (PR-517 Codex P2)', async () => {
     const strangerServer = mcp({
       userId: stranger.id,
       roles: ['ADMIN'],
       clientId: `user:${stranger.id}`,
     });
-    const existing = await strangerServer.callToolText('hadron_lock_memory', { memoryUrn });
-    const missing = await strangerServer.callToolText('hadron_lock_memory', {
+    const existing = await strangerServer.callToolText('amalit_lock_memory', { memoryUrn });
+    const missing = await strangerServer.callToolText('amalit_lock_memory', {
       memoryUrn: 'mcp41-org:no-such-memory',
     });
     expect(existing).toContain('not found');
@@ -542,9 +542,9 @@ describe('hadron_lock_memory', () => {
 
   it('drops this session\'s key: reads return to Locked', async () => {
     const server = mcp(ownerAuth());
-    await server.callToolText('hadron_unlock_memory', { memoryUrn, passphrase: PASS });
-    await server.callToolText('hadron_lock_memory', { memoryUrn });
-    const out = await server.callToolText('hadron_get_node', {
+    await server.callToolText('amalit_unlock_memory', { memoryUrn, passphrase: PASS });
+    await server.callToolText('amalit_lock_memory', { memoryUrn });
+    const out = await server.callToolText('amalit_get_node', {
       urn: `mcp41-org::vault::secret-note`,
     });
     expect(out).toContain('Locked: encrypted memory');

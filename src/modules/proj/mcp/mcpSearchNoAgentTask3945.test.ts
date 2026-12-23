@@ -1,5 +1,5 @@
 /**
- * #3945 (cor:api:050 recorded exception) pinned on the REGISTERED MCP tool, #3971: `hadron_search` neither lists nor
+ * #3945 (cor:api:050 recorded exception) pinned on the REGISTERED MCP tool, #3971: `amalit_search` neither lists nor
  * returns tasks. Both halves are asserted where they are served, not by reading `server.ts` as text.
  *  - "neither lists": the registered `entityTypes` schema accepts exactly the seven non-task values and rejects `agentTask`.
  *  - "nor returns": the handler, called with no `entityTypes`, returns no task for an exact-handle query, from a caller who
@@ -17,7 +17,7 @@ const Q = resolvers.Query as any;
 
 const SEVEN = ['organization', 'memory', 'node', 'agent', 'app', 'aiServiceConfig', 'user'];
 
-describe('MCP hadron_search excludes agentTask on the registered tool (#3945, #3971)', () => {
+describe('MCP amalit_search excludes agentTask on the registered tool (#3945, #3971)', () => {
   let user: { id: string };
   let handle: string;
   let taskId: string;
@@ -39,7 +39,7 @@ describe('MCP hadron_search excludes agentTask on the registered tool (#3945, #3
   });
 
   it('neither lists: the registered entityTypes schema accepts the seven non-task values and rejects agentTask', () => {
-    const schema = createTestableMcpServer({ userId: user.id, roles: ['READER'] }).toolParamSchema('hadron_search', 'entityTypes');
+    const schema = createTestableMcpServer({ userId: user.id, roles: ['READER'] }).toolParamSchema('amalit_search', 'entityTypes');
     expect(schema.parse(SEVEN)).toEqual(SEVEN);
     for (const t of SEVEN) expect(schema.parse([t])).toEqual([t]);
     expect(() => schema.parse(['agentTask'])).toThrow();
@@ -52,7 +52,7 @@ describe('MCP hadron_search excludes agentTask on the registered tool (#3945, #3
   });
 
   it('nor returns: the handler, with no entityTypes, returns no task for that exact handle', async () => {
-    const text = await createTestableMcpServer({ userId: user.id, roles: ['READER'] }).callToolText('hadron_search', { query: handle });
+    const text = await createTestableMcpServer({ userId: user.id, roles: ['READER'] }).callToolText('amalit_search', { query: handle });
     // The tool echoes the query back in its empty answer, so assert on hit lines and the title, not on the handle text.
     expect(text).not.toContain('[agentTask]');
     expect(text).not.toContain('mcp invisible');

@@ -24,9 +24,9 @@ beforeEach(async () => {
 });
 
 const sync = async () => (await createTestableMcpServer({ userId, roles: ['READER'] })
-  .callTool('hadron_sync_graph', { memoryUrn: 'hrn:mem:sync1789.example:mem' })) as { isError?: boolean; content: { text: string }[] };
+  .callTool('amalit_sync_graph', { memoryUrn: 'hrn:mem:sync1789.example:mem' })) as { isError?: boolean; content: { text: string }[] };
 
-describe('hadron_sync_graph failure classification (#1789)', () => {
+describe('amalit_sync_graph failure classification (#1789)', () => {
   it('an unexpected exception is the generic envelope, not its text', async () => {
     vi.mocked(syncGraphFromGithub).mockResolvedValue({ error: secret, fault: true });
     const r = await sync();

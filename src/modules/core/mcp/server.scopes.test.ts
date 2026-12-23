@@ -53,7 +53,7 @@ function server(userId: string) {
 describe('scope tools', () => {
   it('create under the active App → list → explain, with the hidden count for another member', async () => {
     const asAdmin = server(admin.id);
-    const created = await asAdmin.callToolText('hadron_create_scope', {
+    const created = await asAdmin.callToolText('amalit_create_scope', {
       name: 'research',
       memoryUrns: [`hrn:mem:${personal.urn}`, `hrn:mem:${mem1.urn}`, mem2.id],
       description: 'what I read first',
@@ -63,18 +63,18 @@ describe('scope tools', () => {
     expect(created).toContain(`1. hrn:mem:${personal.urn}`);
     expect(created).toContain(`3. hrn:mem:${mem2.urn}`);
 
-    const listed = await asAdmin.callToolText('hadron_list_scopes', {});
+    const listed = await asAdmin.callToolText('amalit_list_scopes', {});
     expect(listed).toContain("1 scope(s) in this App's context");
     expect(listed).toContain('what I read first');
 
     // The reader-role member cannot read the admin's personal memory: it is
     // dropped and COUNTED, never named.
     const asMember = server(member.id);
-    const memberList = await asMember.callToolText('hadron_list_scopes', {});
+    const memberList = await asMember.callToolText('amalit_list_scopes', {});
     expect(memberList).toContain('(+1 memory you cannot read)');
     expect(memberList).not.toContain(personal.urn);
     expect(memberList).toContain(`hrn:mem:${mem1.urn}`);
-    const explained = await asMember.callToolText('hadron_scope_explain', { name: 'research' });
+    const explained = await asMember.callToolText('amalit_scope_explain', { name: 'research' });
     expect(explained).toContain('resolved via app owner');
     expect(explained).toContain(`1. hrn:mem:${mem1.urn}`);
     expect(explained).toContain('(1 memory dropped — not readable by you)');
@@ -86,11 +86,11 @@ describe('scope tools', () => {
     const asAdmin = server(admin.id);
     const agent = await db.agent.findFirstOrThrow({ where: { organizationId: org.id } });
     for (const [name, owner] of [['by-app', {}], ['by-app-2', {}], ['by-agent', { agentRef: agent.id }], ['by-org', { organizationRef: org.id }]] as const) {
-      const created = await asAdmin.callToolText('hadron_create_scope', { name, memoryUrns: [mem1.id], ...owner });
+      const created = await asAdmin.callToolText('amalit_create_scope', { name, memoryUrns: [mem1.id], ...owner });
       const label = name === 'by-agent' ? `agent-owned by hrn:agent:${agent.urn}` : name === 'by-org' ? `organization-owned by hrn:org:${org.urn}` : `app-owned by hrn:app:${app.urn}`;
       expect(created).toContain(`**${name}** — ${label} · id `);
     }
-    const page = await asAdmin.callToolText('hadron_list_scopes', {});
+    const page = await asAdmin.callToolText('amalit_list_scopes', {});
     expect(page.match(/app-owned by hrn:app:\S+/g)).toEqual([`app-owned by hrn:app:${app.urn}`, `app-owned by hrn:app:${app.urn}`]);
     expect(page).toContain(`**by-org** — organization-owned by hrn:org:${org.urn} · id `);
   });
@@ -107,7 +107,7 @@ describe('scope tools', () => {
     const rows = await db.scope.findMany({ orderBy: { name: 'desc' } });
     const list = vi.spyOn(scopeQueries, 'scopes').mockResolvedValue({ items: rows, total: rows.length } as never);
     try {
-      const page = await asAdmin.callToolText('hadron_list_scopes', {});
+      const page = await asAdmin.callToolText('amalit_list_scopes', {});
       expect(page).toContain(`**of-app** — app-owned by hrn:app:${gone.urn} · id `);
       expect(page).toContain(`**of-agent** — agent-owned by hrn:agent:${agent.urn} · id `);
     } finally { list.mockRestore(); }
@@ -118,17 +118,17 @@ describe('scope tools', () => {
     const second = await db.app.create({ data: { id: generateId(), organizationId: org.id, name: 'Second', urn: `${org.urn}:second` } });
     await db.appMember.create({ data: { appId: second.id, userId: admin.id, role: 'owner' } });
     const conn = server(admin.id);
-    expect(await conn.callToolText('hadron_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${app.urn} `);
-    await conn.callToolText('hadron_set_active_app', { app: `hrn:app:${second.urn}` });
-    expect(await conn.callToolText('hadron_list_scopes', {})).toContain("No scopes in this App's context");
-    expect(await conn.callToolText('hadron_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${second.urn} `);
+    expect(await conn.callToolText('amalit_create_scope', { name: 'first', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${app.urn} `);
+    await conn.callToolText('amalit_set_active_app', { app: `hrn:app:${second.urn}` });
+    expect(await conn.callToolText('amalit_list_scopes', {})).toContain("No scopes in this App's context");
+    expect(await conn.callToolText('amalit_create_scope', { name: 'second', memoryUrns: [mem1.id] })).toContain(`app-owned by hrn:app:${second.urn} `);
   });
 
   it('returns success with only scope identity if rendering a committed create fails', async () => {
     const asAdmin = server(admin.id);
     const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
     try {
-      const out = await asAdmin.callTool('hadron_create_scope', { name: 'render-failure', memoryUrns: [mem1.id] });
+      const out = await asAdmin.callTool('amalit_create_scope', { name: 'render-failure', memoryUrns: [mem1.id] });
       const saved = await db.scope.findFirstOrThrow({ where: { name: 'render-failure' } });
       expect(out).not.toHaveProperty('isError', true);
       expect(out.content[0]?.text).toBe(`Created. Scope id ${saved.id}.`);
@@ -139,11 +139,11 @@ describe('scope tools', () => {
 
   it('returns success with only scope identity if rendering a committed update fails', async () => {
     const asAdmin = server(admin.id);
-    await asAdmin.callTool('hadron_create_scope', { name: 'before', memoryUrns: [mem1.id] });
+    await asAdmin.callTool('amalit_create_scope', { name: 'before', memoryUrns: [mem1.id] });
     const saved = await db.scope.findFirstOrThrow({ where: { name: 'before' } });
     const renderFailure = vi.spyOn(db.scopeMemory, 'findMany').mockRejectedValueOnce(new Error('synthetic render failure'));
     try {
-      const out = await asAdmin.callTool('hadron_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
+      const out = await asAdmin.callTool('amalit_update_scope', { scope: saved.id, name: 'after', memoryUrns: [mem2.id] });
       expect((await db.scope.findUniqueOrThrow({ where: { id: saved.id } })).name).toBe('after');
       expect(out).not.toHaveProperty('isError', true);
       expect(out.content[0]?.text).toBe(`Updated. Scope id ${saved.id}.`);
@@ -154,25 +154,25 @@ describe('scope tools', () => {
 
   it('a refusal is a [code] text envelope, not a thrown error', async () => {
     const asMember = server(member.id);
-    const out = await asMember.callTool('hadron_create_scope', { name: 'nope', memoryUrns: [mem1.id] });
+    const out = await asMember.callTool('amalit_create_scope', { name: 'nope', memoryUrns: [mem1.id] });
     // #1493: the gate's denial is a typed FORBIDDEN, so it takes the typed-error
     // envelope. The [code] clients classify on is unchanged; the prose has no
     // trailing period there.
     expect(out.content[0]?.text).toBe('[forbidden] Forbidden');
-    const reserved = await server(admin.id).callTool('hadron_create_scope', { name: 'global', memoryUrns: [mem1.id] });
+    const reserved = await server(admin.id).callTool('amalit_create_scope', { name: 'global', memoryUrns: [mem1.id] });
     expect(reserved.content[0]?.text.startsWith('[bad_user_input]')).toBe(true);
-    const none = await asMember.callToolText('hadron_scope_explain', { name: 'missing' });
+    const none = await asMember.callToolText('amalit_scope_explain', { name: 'missing' });
     expect(none).toContain('No readable scope matches "missing"');
   });
 
   it('update replaces the order and delete frees the name', async () => {
     const asAdmin = server(admin.id);
-    await asAdmin.callToolText('hadron_create_scope', { name: 'r', memoryUrns: [mem1.id, mem2.id] });
+    await asAdmin.callToolText('amalit_create_scope', { name: 'r', memoryUrns: [mem1.id, mem2.id] });
     const id = (await db.scope.findFirstOrThrow({ where: { name: 'r' } })).id;
-    const updated = await asAdmin.callToolText('hadron_update_scope', { scope: id, memoryUrns: [mem2.id, mem1.id] });
+    const updated = await asAdmin.callToolText('amalit_update_scope', { scope: id, memoryUrns: [mem2.id, mem1.id] });
     expect(updated).toContain(`1. hrn:mem:${mem2.urn}`);
-    expect(await asAdmin.callToolText('hadron_delete_scope', { scope: id })).toContain('deleted');
-    expect(await asAdmin.callToolText('hadron_create_scope', { name: 'r', memoryUrns: [mem1.id] })).toContain('Created.');
+    expect(await asAdmin.callToolText('amalit_delete_scope', { scope: id })).toContain('deleted');
+    expect(await asAdmin.callToolText('amalit_create_scope', { name: 'r', memoryUrns: [mem1.id] })).toContain('Created.');
   });
 });
 
@@ -182,7 +182,7 @@ it('routes context construction failures through the scope error boundary on eve
   const failure = new Error('context failed');
   const scopeErrorResult = vi.fn(() => ({ isError: true as const, content: [{ type: 'text' as const, text: 'handled' }] }));
   registerScopeTools(fake as never, { db, auth: { userId: 'user', appId: 'app' } as AuthContext, scopeCtx: () => { throw failure; }, scopeErrorResult });
-  for (const name of ['hadron_list_scopes', 'hadron_create_scope', 'hadron_update_scope', 'hadron_delete_scope', 'hadron_scope_explain']) {
+  for (const name of ['amalit_list_scopes', 'amalit_create_scope', 'amalit_update_scope', 'amalit_delete_scope', 'amalit_scope_explain']) {
     expect(await handlers.get(name)!({})).toEqual({ isError: true, content: [{ type: 'text', text: 'handled' }] });
   }
   expect(scopeErrorResult).toHaveBeenCalledTimes(5);

@@ -116,7 +116,7 @@ export async function createChatbotContainers(db: Db, memoryId: string, locs: re
     const description = parts.length === 1 ? root.description : `Parent of the prompt templates of the stages of conversation ${parts[1]}.`;
     rows.push({ id: generateId(), memoryId, loc, name, description, nodeType: DEFINITION_PARENT_NODE_TYPE, createdBy });
   }
-  // A writer that holds no key on the container's loc (hadron_create_parent_node at a root, or a plain create of the loc
+  // A writer that holds no key on the container's loc (amalit_create_parent_node at a root, or a plain create of the loc
   // itself) can be inserting it right now. ON CONFLICT DO NOTHING waits for that insert and then keeps its row, instead
   // of failing this write on the unique (loc, memory) key (LOCAL P3 at e7219623). The count taken before is then one
   // high, which can only refuse early, never admit past the limit.

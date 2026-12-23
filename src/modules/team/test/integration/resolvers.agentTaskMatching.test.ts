@@ -259,10 +259,10 @@ describe('teamRoster — order, audience, shape', () => {
   });
 });
 
-// #3082: hadron_team_roster is disabled over MCP. Its roster rendering is covered by the GraphQL `teamRoster`
+// #3082: amalit_team_roster is disabled over MCP. Its roster rendering is covered by the GraphQL `teamRoster`
 // tests above (states and facts per worker, 'AVAILABLE' with a free family; an outsider is APP_NOT_FOUND).
 describe('startSession takes a family', () => {
-  it('startSession records the family (moved from the hadron_start_session MCP wrapper, #3082)', async () => {
+  it('startSession records the family (moved from the amalit_start_session MCP wrapper, #3082)', async () => {
     const out = await M.startSession({}, {
       input: { id: generateId(), tool: 'vitest', appRef: app.id, workerRef: w.Kit.id, description: 'stint', family: 'glm', llmModel: 'claude-opus-5-5' },
     }, ctx(mia.id));

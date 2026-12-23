@@ -124,7 +124,7 @@ for (const required of [false, true]) {
       const result = await wire('castWorkerPreview', {});
       if (required) expect(result.errors?.[0].extensions?.code).toBe('WORKER_TEAM_CHOICE_REQUIRED');
       else expect(result.data?.castWorkerPreview).toMatchObject({ teamPlacement: 'UNSET' });
-      // #3082: the hadron_cast_worker MCP leg is gone; the castWorker mutation carries the same omission.
+      // #3082: the amalit_cast_worker MCP leg is gone; the castWorker mutation carries the same omission.
       const cast = await wire('castWorker', {});
       if (required) expect(cast.errors?.[0].extensions?.code).toBe('WORKER_TEAM_CHOICE_REQUIRED');
       else expect(cast.data?.castWorker).toMatchObject({ teamPlacement: 'UNSET' });
@@ -613,7 +613,7 @@ it('an omitted or null reporting choice at bind preserves legacy UNSET without a
 });
 
 it('the worker read distinguishes stored NO_TEAM from legacy UNSET', async () => {
-  // #3082: moved from the hadron_list_workers MCP text to the Worker.teamPlacement field it rendered.
+  // #3082: moved from the amalit_list_workers MCP text to the Worker.teamPlacement field it rendered.
   const explicit = await M.castWorker({}, args({ name: 'Explicit', noTeam: true }), ctx());
   const legacy = await M.castWorker({}, args({ name: 'Legacy' }), ctx());
   const row = (id: string) => db.worker.findUniqueOrThrow({ where: { id } });

@@ -178,8 +178,8 @@ describe('GraphQL — every #1891 surface carries the child', () => {
 });
 
 describe('MCP — the same edges', () => {
-  it('hadron_get_node through the child: Related and Referenced by resolve through it', async () => {
-    const out = await mcp('hadron_get_node', { urn: childUrn('processes:release') });
+  it('amalit_get_node through the child: Related and Referenced by resolve through it', async () => {
+    const out = await mcp('amalit_get_node', { urn: childUrn('processes:release') });
     expect(out).toContain('Related:');
     expect(out).toContain(childUrn('tasks:open-pr'));
     expect(out).toContain(baseUrn('tasks:ship'));
@@ -191,11 +191,11 @@ describe('MCP — the same edges', () => {
     expect(out).toContain(childUrn('notes:own'));
   });
 
-  it('hadron_get_nodes (explicit and prefix) and hadron_find_nodes brief, the same', async () => {
+  it('amalit_get_nodes (explicit and prefix) and amalit_find_nodes brief, the same', async () => {
     for (const out of [
-      await mcp('hadron_get_nodes', { refs: [childUrn('processes:release')] }),
-      await mcp('hadron_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
-      await mcp('hadron_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, brief: true }),
+      await mcp('amalit_get_nodes', { refs: [childUrn('processes:release')] }),
+      await mcp('amalit_get_nodes', { memoryUrn: `hrn:mem:${backend.memUrn}`, locPrefix: 'processes:' }),
+      await mcp('amalit_find_nodes', { query: '*', memoryUrn: `hrn:mem:${backend.memUrn}`, brief: true }),
     ]) {
       expect(out).toContain(childUrn('tasks:open-pr'));
       expect(out).toContain(baseUrn('tasks:ship'));

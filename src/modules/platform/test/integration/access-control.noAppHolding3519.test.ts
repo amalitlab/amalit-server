@@ -140,8 +140,8 @@ describe('#3519 the no-App holding is read by its user over MCP', () => {
       expect(await canReadMemory(db, auth, h.id)).toBe(true);
       expect([...(await filterReadableMemoryIds(db, auth, [h.id, f.hIn.id, f.hOut.id, f.otherUsersMemory.id]))]).toEqual([h.id]);
       const mcp = createTestableMcpServer(auth);
-      expect(await mcp.callToolText('hadron_get_node', { urn: urn(h) })).toContain(`secret ${h.id}`);
-      expect(await mcp.callToolText('hadron_find_nodes', { query: 'needle3519', mode: 'keyword', memoryUrn: `hrn:mem:${h.urn}` })).toContain(`needle3519 ${h.id}`);
+      expect(await mcp.callToolText('amalit_get_node', { urn: urn(h) })).toContain(`secret ${h.id}`);
+      expect(await mcp.callToolText('amalit_find_nodes', { query: 'needle3519', mode: 'keyword', memoryUrn: `hrn:mem:${h.urn}` })).toContain(`needle3519 ${h.id}`);
     }, 30_000);
     it('GraphQL already serves cells 1 and 2 (parity, green on the base)', async () => {
       expect(await Q.node({}, { ref: urn(f.hOut) }, { db, ...f.ctx(f.creatorOut) })).toMatchObject({ content: `secret ${f.hOut.id}` });
@@ -154,8 +154,8 @@ describe('#3519 the no-App holding is read by its user over MCP', () => {
       expect(await canReadMemory(db, auth, m.id)).toBe(false);
       expect([...(await filterReadableMemoryIds(db, auth, [m.id]))]).toEqual([]);
       const mcp = createTestableMcpServer(auth);
-      const hidden = await mcp.callToolText('hadron_get_node', { urn: urn(m) });
-      const missing = await mcp.callToolText('hadron_get_node', { urn: unknownUrn() });
+      const hidden = await mcp.callToolText('amalit_get_node', { urn: urn(m) });
+      const missing = await mcp.callToolText('amalit_get_node', { urn: unknownUrn() });
       expect(hidden).not.toContain('secret');
       expect(hidden.replaceAll(m.urn, 'X')).toBe(missing.replaceAll(`${f.orgO.urn}:nosuchmemory`, 'X'));
     };
@@ -230,15 +230,15 @@ describe('#3519 the no-App holding is read by its user over MCP', () => {
   });
 
   describe('explicit-id and scoped retrieval keep only admitted memories (cell 17)', () => {
-    it('hadron_get_nodes and hadron_find_nodes over a mixed set return H only, and a refused member refuses the set', async () => {
+    it('amalit_get_nodes and amalit_find_nodes over a mixed set return H only, and a refused member refuses the set', async () => {
       const mcp = createTestableMcpServer(f.ctx(f.creatorOut));
-      const mixed = await mcp.callToolText('hadron_find_nodes', {
+      const mixed = await mcp.callToolText('amalit_find_nodes', {
         query: 'needle3519', mode: 'keyword', memoryUrns: [`hrn:mem:${f.hOut.urn}`, `hrn:mem:${f.hIn.urn}`],
       });
       expect(mixed).toContain('Memory not found');
       expect(mixed).not.toContain(`needle3519 ${f.hOut.id}`);
       expect(mixed).not.toContain(`needle3519 ${f.hIn.id}`);
-      const gotNodes = await mcp.callToolText('hadron_get_nodes', { refs: [urn(f.hOut), urn(f.hIn)] });
+      const gotNodes = await mcp.callToolText('amalit_get_nodes', { refs: [urn(f.hOut), urn(f.hIn)] });
       expect(gotNodes).toContain(`secret ${f.hOut.id}`);
       expect(gotNodes).not.toContain(`secret ${f.hIn.id}`);
     }, 30_000);
@@ -250,14 +250,14 @@ describe('#3519 the no-App holding is read by its user over MCP', () => {
       expect(await canWriteToMemory(db, auth, f.hOut.id)).toBe(false);
       expect((await getMemoryAccess(db, auth)).has(f.hOut.id)).toBe(false);
       const mcp = createTestableMcpServer(auth);
-      const before = await mcp.callToolText('hadron_update_node', { urn: urn(f.hOut), content: 'changed' });
+      const before = await mcp.callToolText('amalit_update_node', { urn: urn(f.hOut), content: 'changed' });
       expect(await db.node.findFirst({ where: { memoryId: f.hOut.id, loc: LOC } })).toMatchObject({ content: `secret ${f.hOut.id}` });
       expect(before).not.toContain('Updated');
     }, 30_000);
     it('a refused read leaves no memory, node or edge behind', async () => {
       const counts = async () => ({ m: await db.memory.count(), n: await db.node.count(), e: await db.edge.count() });
       const before = await counts();
-      await createTestableMcpServer(f.ctx(f.outsider)).callToolText('hadron_get_node', { urn: urn(f.hOut) });
+      await createTestableMcpServer(f.ctx(f.outsider)).callToolText('amalit_get_node', { urn: urn(f.hOut) });
       expect(await counts()).toEqual(before);
     }, 30_000);
   });

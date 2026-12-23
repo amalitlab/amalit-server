@@ -198,7 +198,7 @@ it('answers another person naming a superseded session on the Apollo envelope as
 it('keeps MCP end id as an explicit historical target, without presenting it as an execution binding', async () => {
   const { a, b } = await displaced();
   const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
-  const text = await mcp.callToolText('hadron_end_session', { id: a.id, summary: 'late MCP attribution' });
+  const text = await mcp.callToolText('amalit_end_session', { id: a.id, summary: 'late MCP attribution' });
   expect(text).toContain('ALREADY ended');
   expect(await db.session.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ endReason: 'superseded', supersededBySessionId: b.id, summary: 'late MCP attribution' });
 });
@@ -206,7 +206,7 @@ it('keeps MCP end id as an explicit historical target, without presenting it as 
 it('keeps SESSION_SUPERSEDED structured on an MCP core acting-session refusal', async () => {
   const { a, b } = await displaced();
   const mcp = createTestableMcpServer({ userId: owner.id, roles: ['READER'] });
-  const result = await mcp.callTool('hadron_update_node_data', { node: generateId(), data: {}, session: a.id }) as any;
+  const result = await mcp.callTool('amalit_update_node_data', { node: generateId(), data: {}, session: a.id }) as any;
   expect(result.isError).toBe(true);
   expect(result.structuredContent.error).toMatchObject({ code: 'SESSION_SUPERSEDED', sessionId: b.id, startedAt: b.startedAt.toISOString() });
 });
@@ -277,7 +277,7 @@ it('refuses a superseded retained MCP execution binding without silently rebindi
   expect(opened.status).toBe(200); await opened.text();
   const id = opened.headers.get('mcp-session-id')!;
   try {
-    const started = await wire('/mcp', token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'hadron_start_session', arguments: { description: '3818 retained synthetic' } } }, { 'mcp-session-id': id });
+    const started = await wire('/mcp', token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'amalit_start_session', arguments: { description: '3818 retained synthetic' } } }, { 'mcp-session-id': id });
     expect(started.status).toBe(200); await started.text();
     const a = await db.session.findFirstOrThrow({ where: { userId: owner.id } });
     const b = await bind();

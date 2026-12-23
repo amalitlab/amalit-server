@@ -211,7 +211,7 @@ async function lockSessionAppActive(tx: Prisma.TransactionClient, appId: string)
  * Write a worker session's closing handoff (#1029).
  *
  * The agent supplies prose; this owns the ADDRESS — which is the whole reason
- * it is server-side rather than a `hadron_create_node` call the client
+ * it is server-side rather than an `amalit_create_node` call the client
  * composes. Three things would otherwise be re-derived by every client (MCP,
  * CLI, portal): which memory, the `handoffs` parent, and the lexically-ordered
  * loc. That is #1028's finding — domain logic accreting on clients because the
@@ -302,7 +302,7 @@ export function startSessionAppRefRefusal(
 
 /**
  * #6070 — the ONE judge of an App reference on a session start, shared by `startSession(appRef)` and the MCP
- * `hadron_start_session(app)` argument so the two doors cannot drift (cor:acl:020:01 step 0: a reference in the call
+ * `amalit_start_session(app)` argument so the two doors cannot drift (cor:acl:020:01 step 0: a reference in the call
  * outranks connection state, re-authorized through the participation gate as the caller stands now). Resolves the ref,
  * judges standing, then state (#4836), and returns the App's id; every refusal is thrown before anything is written.
  * A ref the caller cannot reach (missing, deleted, unreachable, malformed, another App than an App key's own) is the
@@ -1263,7 +1263,7 @@ export const sessionMutations = {
         // An id or a `hrn:worker:…` URN NAMES ITS OWN App — that is the whole
         // reason the URN form exists, and both the tool description and
         // `tasks:start-worker-session-desktop` promise it needs no
-        // `hadron_set_active_app` first. But `appId` may already hold the MCP
+        // `amalit_set_active_app` first. But `appId` may already hold the MCP
         // active-App SELECTION, which any earlier bind in another App silently
         // re-points — so a worker following the documented path, from a
         // connection that has ever touched a second App, was refused on account
@@ -3744,7 +3744,7 @@ export const sessionMutations = {
       // fully-qualified node URN), resolved by the shared `resolveNodeRef`
       // (spec 007) exactly like every other `<object>Ref` arg. The loose
       // `task`/`memory` hint-matching + candidate-listing UX lives in the MCP
-      // `hadron_run_task` tool (spec cor:api:060), which resolves to a concrete
+      // `amalit_run_task` tool (spec cor:api:060), which resolves to a concrete
       // node before delegating here — the GraphQL surface takes a definite ref.
       const ref = typeof nodeRef === 'string' ? nodeRef.trim() : '';
       // Normalize inputs defensively.
@@ -3908,8 +3908,8 @@ export const sessionMutations = {
       // path, so the two modes stay in lockstep. Without `appRef`, behavior is
       // unchanged — the rendered prompt is returned for an LLM agent to run.
       // #317 — required task-argument validation (spec cor:dmo:060:11, v1). The one
-      // enforcement point for GraphQL, the CLI and MCP `hadron_run_task` in EXECUTE mode
-      // (appRef, which delegates here). MCP render mode and `hadron_run_action` build their
+      // enforcement point for GraphQL, the CLI and MCP `amalit_run_task` in EXECUTE mode
+      // (appRef, which delegates here). MCP render mode and `amalit_run_action` build their
       // own bundle and are out of scope by the #317 gate. Judged AFTER
       // the caller's read access: a task the caller cannot read (or that does not
       // exist) is skipped here and answers exactly what it answered before, so the

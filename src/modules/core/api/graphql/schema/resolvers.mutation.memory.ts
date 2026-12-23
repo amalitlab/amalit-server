@@ -2769,7 +2769,7 @@ export const memoryMutations = {
       });
     },
 
-    // Spec cor:api:060 — run a task by loose name (mirrors hadron_run_task MCP tool).
+    // Spec cor:api:060 — run a task by loose name (mirrors amalit_run_task MCP tool).
     // Accepts task/memory hints (case-insensitive substring match) or a fully-qualified
     // URN. Reuses the action runner: {{arg}} substitution, inlined dependencies, usage event.
     createMemoryShare: async (

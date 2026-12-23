@@ -89,8 +89,8 @@ async function shared() {
   const ctx = { db, userId, appId, roles: ['READER'] };
   const iris = await startWorkerSessionGql({ workerRef: workers.iris, force: true, userId, appId, ctx: ctx as never });
   const dara = await startWorkerSessionGql({ workerRef: workers.dara, userId, appId, ctx: ctx as never });
-  await call('hadron_whoami', {}, iris);
-  await call('hadron_whoami', {}, dara);
+  await call('amalit_whoami', {}, iris);
+  await call('amalit_whoami', {}, dara);
   return { call, iris, dara };
 }
 
@@ -98,8 +98,8 @@ const urn = (loc: string) => `hrn:node:${MEMORY_URN}:${loc}`;
 const nodes = (loc: string) => db.node.findMany({ where: { memoryId, loc } });
 
 describe.each([
-  ['hadron_create_review', 'review'],
-  ['hadron_create_task', 'task'],
+  ['amalit_create_review', 'review'],
+  ['amalit_create_task', 'task'],
 ])('#1769 shared connection: %s', (tool, kind) => {
   // #3082: the S1 case (an unnamed write on a connection that carries two workers is SESSION_AMBIGUOUS) is dropped: that
   // connection state was only ever produced by MCP worker binds, which are refused now, so it cannot be reached.
@@ -115,8 +115,8 @@ describe.each([
 });
 
 describe.each([
-  ['hadron_update_review', 'hadron_create_review', 'review'],
-  ['hadron_update_task', 'hadron_create_task', 'task'],
+  ['amalit_update_review', 'amalit_create_review', 'review'],
+  ['amalit_update_task', 'amalit_create_task', 'task'],
 ])('#1769 shared connection: %s', (update, create, kind) => {
   it('S2: a named edit lands attributed to the named worker', async () => {
     const { call, iris, dara } = await shared();

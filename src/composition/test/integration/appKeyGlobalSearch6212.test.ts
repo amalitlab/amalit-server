@@ -163,15 +163,15 @@ describe('#6212 control: the same queries find each concealed fixture for a call
   });
 });
 
-describe('#6212 MCP hadron_search, scope global, as the key', () => {
+describe('#6212 MCP amalit_search, scope global, as the key', () => {
   it('finds the nodes of P-A and P-FREE and none of the concealed', async () => {
-    const out = await keyClient(appA.id).callToolText('hadron_search', { query: 'probe6212', entityTypes: ['node'], scope: 'global' });
+    const out = await keyClient(appA.id).callToolText('amalit_search', { query: 'probe6212', entityTypes: ['node'], scope: 'global' });
     for (const m of [pA, pFree]) expect(out).toContain(nodeUrn(m));
     for (const m of [pB, priv, shareB, unrel, orgKnowledge]) expect(out).not.toContain(m.urn);
   });
 
   it('finds the memories P-A and P-FREE and none of the concealed', async () => {
-    const out = await keyClient(appA.id).callToolText('hadron_search', { query: '6212', entityTypes: ['memory'], scope: 'global' });
+    const out = await keyClient(appA.id).callToolText('amalit_search', { query: '6212', entityTypes: ['memory'], scope: 'global' });
     for (const m of [pA, pFree]) expect(out).toContain(m.urn);
     for (const m of [pB, priv, shareB, unrel, orgKnowledge]) expect(out).not.toContain(m.urn);
   });
@@ -179,14 +179,14 @@ describe('#6212 MCP hadron_search, scope global, as the key', () => {
   it.each(['app', undefined] as const)('the concealed four stay hidden under scope %s', async (scope) => {
     const mcp = keyClient(appA.id);
     for (const entityTypes of [['node'], ['memory']]) {
-      const out = await mcp.callToolText('hadron_search', { query: entityTypes[0] === 'node' ? 'probe6212' : '6212', entityTypes, ...(scope ? { scope } : {}) });
+      const out = await mcp.callToolText('amalit_search', { query: entityTypes[0] === 'node' ? 'probe6212' : '6212', entityTypes, ...(scope ? { scope } : {}) });
       for (const m of [pB, priv, shareB, unrel]) expect(out).not.toContain(m.urn);
     }
   });
 
   it('named reads are unchanged: P-A and P-FREE read, the concealed four do not', async () => {
     const mcp = keyClient(appA.id);
-    for (const m of [pA, pFree]) expect(await mcp.callToolText('hadron_get_node', { urn: nodeUrn(m) })).toContain('sentinel6212');
-    for (const m of [pB, priv, shareB, unrel]) expect(await mcp.callToolText('hadron_get_node', { urn: nodeUrn(m) })).not.toContain('sentinel6212');
+    for (const m of [pA, pFree]) expect(await mcp.callToolText('amalit_get_node', { urn: nodeUrn(m) })).toContain('sentinel6212');
+    for (const m of [pB, priv, shareB, unrel]) expect(await mcp.callToolText('amalit_get_node', { urn: nodeUrn(m) })).not.toContain('sentinel6212');
   });
 });

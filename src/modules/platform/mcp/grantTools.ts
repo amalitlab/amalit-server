@@ -1,9 +1,9 @@
 /**
- * #3711 (Grants S2b; ruling 0255 item 21, cor:acl:140:05 Create): `hadron_create_grant`, a PERSON who manages an App asking for a
+ * #3711 (Grants S2b; ruling 0255 item 21, cor:acl:140:05 Create): `amalit_create_grant`, a PERSON who manages an App asking for a
  * grant over MCP. A thin call into the SAME manager arm `createGrant` serves on GraphQL (resolvers.grantCreate.ts), so the gate,
  * the holder rules and the refusal codes are one.
  *
- * WHO ACTS. Always the connection's PERSON. The tool never acts as a worker, even on a connection bound to one (`hadron_start_session`):
+ * WHO ACTS. Always the connection's PERSON. The tool never acts as a worker, even on a connection bound to one (`amalit_start_session`):
  * it publishes a cleared actor and names no session, so the row records the person as requester and no worker or session. It
  * therefore gains none of the worker producer's authority either: a worker session over MCP has no way to create a grant. An App
  * key (no user), a run, an impersonated session and a refused session binding get the one GRANT_NOT_MANAGER answer, as on GraphQL.
@@ -50,8 +50,8 @@ export function registerGrantTools(server: McpServer, { db, auth }: { db: Prisma
     // No sessionId: a worker-bound connection's session is deliberately not carried.
   });
   server.tool(
-    'hadron_create_grant',
-    'Ask for a grant in an App you manage, as yourself (never as a worker, even on a worker-bound connection): the row is born PENDING and allows nothing until a person signs it. Holder: a worker of the App or an agent installed in it, or the App itself (holderKind APP, holderRef the App\'s id) for exactly memory.read, memory.write and secret.use; memory.read and memory.write take no other holder. A memory.read grant has two forms: (a) memory is the App\'s organization id, signed by an ADMIN or OWNER of the App\'s organization; (b) memory is one or more memory ids, signed by the manager of every named memory (never memory "*"). Refusals, each before any write: grant_not_manager (not a person who manages the App, and an unknown App: the same answer), grant_holder_not_allowed, grant_action_unknown, grant_values_invalid, grant_terms_invalid. Listing, revoking and withdrawing are not available over MCP. A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; hadron_get_node, hadron_get_nodes, hadron_list_nodes and hadron_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.',
+    'amalit_create_grant',
+    'Ask for a grant in an App you manage, as yourself (never as a worker, even on a worker-bound connection): the row is born PENDING and allows nothing until a person signs it. Holder: a worker of the App or an agent installed in it, or the App itself (holderKind APP, holderRef the App\'s id) for exactly memory.read, memory.write and secret.use; memory.read and memory.write take no other holder. A memory.read grant has two forms: (a) memory is the App\'s organization id, signed by an ADMIN or OWNER of the App\'s organization; (b) memory is one or more memory ids, signed by the manager of every named memory (never memory "*"). Refusals, each before any write: grant_not_manager (not a person who manages the App, and an unknown App: the same answer), grant_holder_not_allowed, grant_action_unknown, grant_values_invalid, grant_terms_invalid. Listing, revoking and withdrawing are not available over MCP. A memory.read grant with a branch (hadron-server#5412) is narrower than its words in one way: a memory its holder reaches only through branch grants is readable only by point read, listing and search (node(ref) and findNodes; amalit_get_node, amalit_get_nodes, amalit_list_nodes and amalit_find_nodes), and only inside the branch; every other surface (edges, comments, revisions, exports, assets, the memory record, graph view, sync) treats it as unreadable, and memory lists do not show it, so its holder finds it only by reference.',
     SHAPE_CREATE_GRANT,
     async ({ app, action, values, holderKind, holderRef, startsAt, expiresAt, maxUses, reason }) => {
       try {

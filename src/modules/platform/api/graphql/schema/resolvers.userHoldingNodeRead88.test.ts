@@ -102,9 +102,9 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     expect(await readsByIdGql('creator')).toBe(true);
     expect(await nodeByLocGql('creator', holdingId)).toEqual({ node: true });
     expect(await findGql('creator', true)).toBeGreaterThan(0);
-    expect(await mcp('creator').callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 })).toContain(nodeLoc.split(':').pop()!);
-    expect(await mcp('creator').callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType })).toContain(NEEDLE);
-    expect(await mcp('creator').callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` })).toContain(`${NEEDLE} secret content`);
+    expect(await mcp('creator').callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 })).toContain(nodeLoc.split(':').pop()!);
+    expect(await mcp('creator').callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType })).toContain(NEEDLE);
+    expect(await mcp('creator').callToolText('amalit_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` })).toContain(`${NEEDLE} secret content`);
   });
 
   for (const who of ['platformadmin', 'platformowner', 'orgadminplat'] as const) {
@@ -121,11 +121,11 @@ describe('a per-user chat holding is read on the node side by its creator alone 
         expect(await getAccessibleMemoryIds(gql(who))).not.toContain(holdingId);
         expect(await getAccessibleMemoryIds(gql(who), holdingId)).toEqual([]);
       });
-      it('MCP: hadron_list_nodes, hadron_find_nodes (scoped and unscoped) and hadron_get_node show nothing', async () => {
-        const list = await mcp(who).callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 });
-        const find = await mcp(who).callToolText('hadron_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType });
-        const findAll = await mcp(who).callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true });
-        const get = await mcp(who).callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` });
+      it('MCP: amalit_list_nodes, amalit_find_nodes (scoped and unscoped) and amalit_get_node show nothing', async () => {
+        const list = await mcp(who).callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 });
+        const find = await mcp(who).callToolText('amalit_find_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, query: NEEDLE, mode: 'keyword', nodeType: chatType });
+        const findAll = await mcp(who).callToolText('amalit_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true });
+        const get = await mcp(who).callToolText('amalit_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` });
         for (const text of [list, find, findAll, get]) {
           expect(text).not.toContain(`${NEEDLE} private chat`);
           expect(text).not.toContain(`${NEEDLE} secret content`);
@@ -139,10 +139,10 @@ describe('a per-user chat holding is read on the node side by its creator alone 
       it('one answer: a non-creator is answered as for a memory that does not exist (GraphQL loc, MCP list and get)', async () => {
         expect(await nodeByLocGql(who, holdingUrn)).toEqual(await nodeByLocGql(who, missingUrn));
         const m = mcp(who);
-        expect(norm(await m.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 }), holdingUrn))
-          .toBe(norm(await m.callToolText('hadron_list_nodes', { memoryUrn: `hrn:mem:${missingUrn}`, depth: 2 }), missingUrn));
-        expect(norm(await m.callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` }), holdingUrn, nodeLoc))
-          .toBe(norm(await m.callToolText('hadron_get_node', { urn: `hrn:node:${missingUrn}:${nodeLoc}` }), missingUrn, nodeLoc));
+        expect(norm(await m.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${holdingUrn}`, depth: 2 }), holdingUrn))
+          .toBe(norm(await m.callToolText('amalit_list_nodes', { memoryUrn: `hrn:mem:${missingUrn}`, depth: 2 }), missingUrn));
+        expect(norm(await m.callToolText('amalit_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` }), holdingUrn, nodeLoc))
+          .toBe(norm(await m.callToolText('amalit_get_node', { urn: `hrn:node:${missingUrn}:${nodeLoc}` }), missingUrn, nodeLoc));
       });
     });
   }
@@ -152,7 +152,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
       expect(await readsByIdGql(who), who).toBe(false);
       expect(await findGql(who, true), who).toBe(0);
       expect(await canReadMemory(db, mcpAuth(who) as never, holdingId), who).toBe(false);
-      expect(await mcp(who).callToolText('hadron_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` }), who).not.toContain(`${NEEDLE} secret content`);
+      expect(await mcp(who).callToolText('amalit_get_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}` }), who).not.toContain(`${NEEDLE} secret content`);
     }
   });
 
@@ -209,7 +209,7 @@ describe('a per-user chat holding is read on the node side by its creator alone 
     for (const who of ['member', 'orgadmin', 'platformadmin', 'platformowner'] as const) {
       expect(await getAccessibleMemoryIds(gql(who), plainId), who).toEqual([plainId]);
       expect(await canReadMemory(db, mcpAuth(who) as never, plainId), who).toBe(true);
-      expect(await mcp(who).callToolText('hadron_get_node', { urn: `hrn:node:${plainUrn}:docs:entry` }), who).toContain(`${NEEDLE} plain content`);
+      expect(await mcp(who).callToolText('amalit_get_node', { urn: `hrn:node:${plainUrn}:docs:entry` }), who).toContain(`${NEEDLE} plain content`);
     }
   });
 
@@ -231,13 +231,13 @@ describe('a per-user chat holding is read on the node side by its creator alone 
         expect(JSON.stringify(dryOut)).not.toContain(nodeId);
         expect(await db.node.findUniqueOrThrow({ where: { id: nodeId }, select: { name: true, content: true, description: true } })).toEqual(before);
       });
-      it(`${who}: MCP hadron_update_node and a dry-run hadron_replace_text show nothing and write nothing`, async () => {
+      it(`${who}: MCP amalit_update_node and a dry-run amalit_replace_text show nothing and write nothing`, async () => {
         const before = await db.node.findUniqueOrThrow({ where: { id: nodeId }, select: { name: true, content: true, description: true } });
         const m = mcp(who);
-        const upd = await m.callToolText('hadron_update_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}`, description: 'x88' });
-        const updMissing = await m.callToolText('hadron_update_node', { urn: `hrn:node:${missingUrn}:${nodeLoc}`, description: 'x88' });
+        const upd = await m.callToolText('amalit_update_node', { urn: `hrn:node:${holdingUrn}:${nodeLoc}`, description: 'x88' });
+        const updMissing = await m.callToolText('amalit_update_node', { urn: `hrn:node:${missingUrn}:${nodeLoc}`, description: 'x88' });
         expect(norm(upd, holdingUrn, nodeLoc)).toBe(norm(updMissing, missingUrn, nodeLoc));
-        const rep = await m.callToolText('hadron_replace_text', { oldText: NEEDLE, newText: 'x', memoryUrns: [`hrn:mem:${holdingUrn}`], fields: ['content', 'name'], dryRun: true });
+        const rep = await m.callToolText('amalit_replace_text', { oldText: NEEDLE, newText: 'x', memoryUrns: [`hrn:mem:${holdingUrn}`], fields: ['content', 'name'], dryRun: true });
         expect(rep).not.toContain(nodeLoc);
         expect(rep).not.toContain(`${NEEDLE} private chat`);
         expect(await db.node.findUniqueOrThrow({ where: { id: nodeId }, select: { name: true, content: true, description: true } })).toEqual(before);
@@ -412,12 +412,12 @@ describe('a per-user chat holding is read on the node side by its creator alone 
   describe('creator controls for every surface, the other write refusals and the record gate on marker-carrying rows (BLIND delta, F3 and F4)', () => {
     it('the creator reaches the holding through the surfaces the platform-role pins close', async () => {
       expect(await findGql('creator', false)).toBeGreaterThan(0);
-      expect(await mcp('creator').callToolText('hadron_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true })).toContain(NEEDLE);
+      expect(await mcp('creator').callToolText('amalit_find_nodes', { query: NEEDLE, mode: 'keyword', nodeType: chatType, allMemories: true })).toContain(NEEDLE);
       expect(await code88(M.updateNode({}, { input: { ref: nodeId, description: 'creator88' } }, gql('creator')))).toBe('ok');
       expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).description).toBe('creator88');
       const dry = await M.searchReplaceInNodes({}, { input: { oldText: NEEDLE, newText: 'x', memoryRefs: [holdingId], fields: ['content', 'name'], dryRun: true } }, gql('creator'));
       expect(JSON.stringify(dry)).toContain(nodeLoc);
-      const mcpDry = await mcp('creator').callToolText('hadron_replace_text', { oldText: NEEDLE, newText: 'x', memoryUrns: [`hrn:mem:${holdingUrn}`], fields: ['content', 'name'], dryRun: true });
+      const mcpDry = await mcp('creator').callToolText('amalit_replace_text', { oldText: NEEDLE, newText: 'x', memoryUrns: [`hrn:mem:${holdingUrn}`], fields: ['content', 'name'], dryRun: true });
       expect(mcpDry).toContain(nodeLoc);
     });
     it('a co-member, an org admin and an org owner are refused the write gate on a holding with the forbidden code', async () => {

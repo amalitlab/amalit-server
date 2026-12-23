@@ -1,5 +1,5 @@
 /**
- * `hadron_retire_spec` (#3429): the MCP twin of GraphQL `retireSpec`. It DELEGATES to the one door (cor:api:240:01), so
+ * `amalit_retire_spec` (#3429): the MCP twin of GraphQL `retireSpec`. It DELEGATES to the one door (cor:api:240:01), so
  * the successor test, the refusal ladder, the locks and the composed text are never a second copy. The generic node tools
  * refuse a spec node, and this is the single route an agent has to retire one.
  *
@@ -35,8 +35,8 @@ const retireSpecArgs = {
 
 export function registerSpecsTools({ server, doorCtx }: SpecsMcpHost): void {
   server.tool(
-    'hadron_retire_spec',
-    'Retire a spec in ONE transaction: form "rescind" (no successor; pass reason and summary, and withdrawn for a draft that never took effect) or "supersede" (pass successorRef, an EXISTING node in the same memory; reason is optional and summary defaults to the stored abstract). The server composes the superseded tag, the banner under the title and the retirement abstract, and for a supersede inserts the one superseded-by edge. expectedRevision (the spec\'s Revision from hadron_get_node) is REQUIRED: a stale read refuses with [node_write_conflict]. It also refuses, writing nothing, a spec that is already retired or already has a superseded-by* link, and an unusable successor. Adds no authority beyond writing the spec.',
+    'amalit_retire_spec',
+    'Retire a spec in ONE transaction: form "rescind" (no successor; pass reason and summary, and withdrawn for a draft that never took effect) or "supersede" (pass successorRef, an EXISTING node in the same memory; reason is optional and summary defaults to the stored abstract). The server composes the superseded tag, the banner under the title and the retirement abstract, and for a supersede inserts the one superseded-by edge. expectedRevision (the spec\'s Revision from amalit_get_node) is REQUIRED: a stale read refuses with [node_write_conflict]. It also refuses, writing nothing, a spec that is already retired or already has a superseded-by* link, and an unusable successor. Adds no authority beyond writing the spec.',
     retireSpecArgs,
     async ({ ref, form, expectedRevision, successorRef, withdrawn, reason, summary, authoredWith }) => {
       try {
@@ -55,12 +55,12 @@ export function registerSpecsTools({ server, doorCtx }: SpecsMcpHost): void {
             (edge ? `\nsuperseded-by edge: ${edge.loc} (id: ${edge.id})` : ''),
         );
       } catch (e) {
-        // The typed over-cap refusal reads as the same prose hadron_update_node gives (no code prefix, no server fault).
+        // The typed over-cap refusal reads as the same prose amalit_update_node gives (no code prefix, no server fault).
         if ((e as { extensions?: { code?: string } }).extensions?.code === 'NodeAbstractTooLongError') return refusalResult((e as Error).message);
         return toolErrorResult(e, () => {
           const code = (e as { extensions?: { code?: string } }).extensions?.code;
           return code ? `[${String(code).toLowerCase()}] ${(e as Error).message}` : `Error: ${(e as Error).message}`;
-        }, 'hadron_retire_spec:resolver');
+        }, 'amalit_retire_spec:resolver');
       }
     },
   );

@@ -4,7 +4,7 @@
  *
  * This module is the ONE predicate for that arm. Its callers are the three places the App's reach is assembled, the same
  * three that take #5321's `grantReadReachFor` (which replaced #5185's link reach):
- *  - `getPrincipalAppMemoryAccess` (src/mcp/access-control.ts): the MCP access map (`hadron_list_memories`), and through
+ *  - `getPrincipalAppMemoryAccess` (src/mcp/access-control.ts): the MCP access map (`amalit_list_memories`), and through
  *    `appDerivedMemoryIds` the GraphQL accessible set behind `memory(ref:)`, `node(ref:)`, `findNodes`/search and
  *    `resolveUrn`;
  *  - `canReadMemoryRow` (the same file): the MCP point gate and its batch (`filterReadableMemoryIds`);

@@ -1,5 +1,5 @@
 /**
- * #5556 (pin 8) — `hadron_find_nodes` takes `locs` and hands it to the same resolver; its refusals use the shared
+ * #5556 (pin 8) — `amalit_find_nodes` takes `locs` and hands it to the same resolver; its refusals use the shared
  * validator (`checkLocsFilter`) and run before any scope resolution or early return. (createTestableMcpServer
  * bypasses zod, so the malformed-element case is the validator's; the registered schema is pinned separately.)
  */
@@ -24,9 +24,9 @@ beforeEach(async () => {
   mcp = createTestableMcpServer({ userId: user.id, roles: ['ADMIN'], clientId: `user:${user.id}` });
 });
 
-const find = (args: Record<string, unknown>) => mcp.callToolText('hadron_find_nodes', { memoryUrn: memUrn, ...args });
+const find = (args: Record<string, unknown>) => mcp.callToolText('amalit_find_nodes', { memoryUrn: memUrn, ...args });
 
-describe('hadron_find_nodes locs (#5556)', () => {
+describe('amalit_find_nodes locs (#5556)', () => {
   it('narrows to exactly the listed locs in survey and keyword mode', async () => {
     const survey = await find({ query: '*', locs: ['m:one', 'm:two'] });
     expect(survey).toContain('m:one');
@@ -60,7 +60,7 @@ describe('hadron_find_nodes locs (#5556)', () => {
   });
 
   it('the REGISTERED schema accepts null as omitted and still rejects a non-array', () => {
-    const schema = mcp.toolParamSchema('hadron_find_nodes', 'locs');
+    const schema = mcp.toolParamSchema('amalit_find_nodes', 'locs');
     expect(() => schema.parse(null)).not.toThrow();
     expect(() => schema.parse(undefined)).not.toThrow();
     expect(() => schema.parse(['m:one'])).not.toThrow();

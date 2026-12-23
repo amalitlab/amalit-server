@@ -38,7 +38,7 @@ beforeEach(async () => {
   otherKeyId = (await db.appKey.create({ data: { appId: otherAppId, keyHash: `h-${generateId()}`, keyPreview: 'other' } })).id;
 });
 
-// #3082: the hadron_task_list MCP leg is gone with the tool; the resolver and GraphQL legs remain.
+// #3082: the amalit_task_list MCP leg is gone with the tool; the resolver and GraphQL legs remain.
 async function surfaces(_auth: AuthContext, run: (api: ApolloServer<Context>) => Promise<void>) {
   const api = new ApolloServer<Context>({ typeDefs, resolvers });
   await api.start();

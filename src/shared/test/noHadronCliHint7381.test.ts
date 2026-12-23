@@ -5,7 +5,7 @@
  * file except the binary ones (`trackedTextFiles`, shared with the host-scripts guard, #7844) and the generated ones in
  * SKIP, so a new kind of text file is read from the start.
  *
- * What does not match, by construction: `[hadron chat]` (the chat line prefix, cor:agt:080:26), the `hadron_*` MCP tool
+ * What does not match, by construction: `[hadron chat]` (the chat line prefix, cor:agt:080:26), the `amalit_*` MCP tool
  * names (cor:api:020:01), `hrn:` and `hadronmemory.com` (cor:urn:010:01), `x-hadron-memory-keys` and a slash command such
  * as Slack's `/hadron find`: the lookbehind skips a name that continues a path, a word, a bracket, a dot or a dash.
  * Flag-first forms (the old binary, then `--server <url>`, then the command) match too.

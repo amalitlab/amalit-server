@@ -262,9 +262,9 @@ describe('a hashless record authorizes nothing, on any surface (#1838)', () => {
 
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const mem = await db.memory.findUniqueOrThrow({ where: { id: memory.id } });
-    const text = await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:h:1` });
+    const text = await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:h:1` });
     expect(text).toContain('Approval: not approved');
-    expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${mem.urn}:h:2` })).toContain('Approval: approved');
+    expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${mem.urn}:h:2` })).toContain('Approval: approved');
 
     expect((await revisionApprovalOf(db, ended.id, 1)).state).toBe('NOT_APPROVED');
   });

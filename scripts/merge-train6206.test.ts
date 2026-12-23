@@ -135,7 +135,7 @@ describe('#6206 a push attempted without a verified receipt', () => {
           if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(f.gitDir);
           if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
           if (a[0] === 'rev-parse') return ok(main);
-          if (a[0] === 'status') return ok('');
+          if (a[0] === 'status' || a[0] === 'ls-tree') return ok('');
           if (a[0] === 'fetch') return ok();
           if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
           if (a[0] === 'merge-base') return a[2] === head && a[3] === base ? { code: 1, stdout: '', stderr: '' } : ok();
@@ -194,7 +194,7 @@ describe('#6206 the attempt marker is written at the push boundary and only ther
           if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(f.gitDir);
           if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
           if (a[0] === 'rev-parse') return ok(base);
-          if (a[0] === 'status') return ok('');
+          if (a[0] === 'status' || a[0] === 'ls-tree') return ok('');
           if (a[0] === 'fetch') return ok();
           if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
           if (a[0] === 'merge-base') return a[2] === head && a[3] === base ? { code: 1, stdout: '', stderr: '' } : ok();
@@ -221,7 +221,7 @@ describe('#6206 the attempt marker is written at the push boundary and only ther
           if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(f.gitDir);
           if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
           if (a[0] === 'rev-parse') return ok(base);
-          if (a[0] === 'status') return ok('');
+          if (a[0] === 'status' || a[0] === 'ls-tree') return ok('');
           if (a[0] === 'fetch') return ok();
           if (a[0] === 'remote' && a[1] === 'get-url') return ok('https://github.com/amalitlab/hadron-server.git\n'); // #6208
           if (a[0] === 'push') return { code: 1, stdout: '', stderr: 'rejected' };

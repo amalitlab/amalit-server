@@ -1,7 +1,7 @@
 /**
- * #6070 — `hadron_start_session` takes an optional `app` (cor:acl:020:01 step 0, "a reference in the call outranks
+ * #6070 — `amalit_start_session` takes an optional `app` (cor:acl:020:01 step 0, "a reference in the call outranks
  * connection state"), so a user key that reaches several Apps can open a session over sessionless `/mcp`, where a
- * `hadron_set_active_app` with no session lasts only for its own request.
+ * `amalit_set_active_app` with no session lasts only for its own request.
  *
  * Over the real HTTP boundary, sessionless unless a describe says otherwise. One describe per gate item:
  *   (a) the named App is admitted only through the participation gate, as the caller stands NOW; a non-member gets
@@ -53,7 +53,7 @@ const mintKey = async (userId = user.id) =>
   (await mintUserApiKey(db, { userId, label: 'test', createdBy: userId, issuedVia: 'portal' })).rawKey;
 const call = (name: string, args: Record<string, unknown> = {}, id = 7) =>
   ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } });
-const start = (args: Record<string, unknown> = {}) => call('hadron_start_session', { description: 'x', type: 'DEVELOPER', ...args });
+const start = (args: Record<string, unknown> = {}) => call('amalit_start_session', { description: 'x', type: 'DEVELOPER', ...args });
 
 async function post(body: unknown, opts: { key?: string; headers?: Record<string, string>; path?: string } = {}) {
   const res = await fetch(`${baseUrl}${opts.path ?? '/mcp'}`, {
@@ -117,7 +117,7 @@ beforeEach(async () => {
 });
 
 describe('#6070 contract: the MCP door takes `app`', () => {
-  it('SHAPE_HADRON_START_SESSION has an optional `app` field (the same name hadron_set_active_app and hadron_whoami take)', () => {
+  it('SHAPE_HADRON_START_SESSION has an optional `app` field (the same name amalit_set_active_app and amalit_whoami take)', () => {
     expect(Object.keys(SHAPE_HADRON_START_SESSION)).toContain('app');
     expect(SHAPE_HADRON_START_SESSION.app.isOptional()).toBe(true);
   });
@@ -143,7 +143,7 @@ describe('#6070 (a): the named App is admitted only through the participation ga
     sessionless();
     const key = await mintKey();
     const client = { 'x-hadron-client-id': 'chat-host-a' };
-    expect(isToolError(await post(call('hadron_set_active_app', { app: appA.urn }), { key, headers: client }))).toBe(false);
+    expect(isToolError(await post(call('amalit_set_active_app', { app: appA.urn }), { key, headers: client }))).toBe(false);
     await db.appMember.delete({ where: { appId_userId: { appId: appA.id, userId: user.id } } });
     const r = await post(start({ app: appA.urn }), { key, headers: client });
     expect(isToolError(r)).toBe(true);
@@ -171,7 +171,7 @@ describe('#6070 (b): the argument outranks a selection naming another App, with 
     sessionless();
     const key = await mintKey();
     const client = { 'x-hadron-client-id': 'chat-host-b' };
-    await post(call('hadron_set_active_app', { app: appB.urn }), { key, headers: client });
+    await post(call('amalit_set_active_app', { app: appB.urn }), { key, headers: client });
     const r = await post(start({ app: appA.urn }), { key, headers: client });
     expect(isToolError(r)).toBe(false);
     const id = startedId(toolText(r));
@@ -181,7 +181,7 @@ describe('#6070 (b): the argument outranks a selection naming another App, with 
   it('a request-local selection naming App B in the same batch: the session is started in App A', async () => {
     sessionless();
     const key = await mintKey();
-    const r = await post([call('hadron_set_active_app', { app: appB.urn }, 1), start({ app: appA.id })], { key });
+    const r = await post([call('amalit_set_active_app', { app: appB.urn }, 1), start({ app: appA.id })], { key });
     const started = messagesOf(r.text).find((m) => m?.id === 7);
     expect(started?.result?.isError).not.toBe(true);
     const id = startedId(resultText(started?.result));
@@ -191,7 +191,7 @@ describe('#6070 (b): the argument outranks a selection naming another App, with 
   it('sessionful: the connection\'s selection naming App B yields to the argument', async () => {
     const key = await mintKey();
     const send = await openSessionful(key);
-    await send(call('hadron_set_active_app', { app: appB.urn }));
+    await send(call('amalit_set_active_app', { app: appB.urn }));
     const r = await send(start({ app: appA.urn }));
     expect(isToolError(r)).toBe(false);
     const id = startedId(toolText(r));
@@ -282,13 +282,13 @@ describe('#6070 end to end: QA\'s three steps on a two-App user key, with the ar
     sessionless();
     const key = await mintKey();
     // Step 1: the selection holds only for its own request (the request-only note).
-    const set = await post(call('hadron_set_active_app', { app: appA.urn }), { key });
+    const set = await post(call('amalit_set_active_app', { app: appA.urn }), { key });
     expect(toolText(set)).toContain('this request');
     // Step 2 without the argument: the typed ambiguity refusal, which now says the argument exists.
     const ambiguous = await post(start(), { key });
     expect(isToolError(ambiguous)).toBe(true);
     expect(toolText(ambiguous)).toMatch(/^\[(multiple_apps_resolved|no_active_app)\]/);
-    expect(toolText(ambiguous)).toContain('hadron_start_session also takes `app`');
+    expect(toolText(ambiguous)).toContain('amalit_start_session also takes `app`');
     expect(await sessionCount()).toBe(0);
     // Step 2 with the argument: a session in App A, with a handle.
     const started = await post(start({ app: appA.urn }), { key });
@@ -299,7 +299,7 @@ describe('#6070 end to end: QA\'s three steps on a two-App user key, with the ar
     expect(row.handle).toBeTruthy();
     expect(toolText(started)).toContain(`Handle: ${row.handle}`);
     // Step 3: a later request naming the session (by handle) runs in App A.
-    const listed = toolText(await post(call('hadron_list_memories', { session: row.handle }), { key }));
+    const listed = toolText(await post(call('amalit_list_memories', { session: row.handle }), { key }));
     expect(listed).not.toContain('no active App');
     expect(listed).toContain(appA.urn);
   });

@@ -447,7 +447,7 @@ async function nodeReadMemoryAllowed(
 export const nodeQueries = {
     /**
      * #817 — the next sibling under a parent, by `seq`. The GraphQL twin of
-     * `hadron_get_next_node`, which was MCP-only, locking the CLI and portal
+     * `amalit_get_next_node`, which was MCP-only, locking the CLI and portal
      * out of ordered traversal.
      *
      * A client cannot compose this today: `NodeFilter` has no parent
@@ -849,7 +849,7 @@ export const nodeQueries = {
       const value = parsed.value;
       // #1885 (cor:dmo:050:14) — a node URN in an Agent's system memory whose
       // loc has no node of its own (and none moved from it) reads through to
-      // the nearest base that passes one down, as MCP hadron_get_node does.
+      // the nearest base that passes one down, as MCP amalit_get_node does.
       // Gated on the URN's own memory; the node keeps the base's address.
       const inheritedUrnRead = async () => {
         let parts: { memoryUrn: string; loc: string };
@@ -885,7 +885,7 @@ export const nodeQueries = {
       // masking as not-found).
       if (parsed.type === 'node') {
         // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
-        // below applies), so an ambiguous memory address answers as MCP hadron_get_node does and not as a quiet null.
+        // below applies), so an ambiguous memory address answers as MCP amalit_get_node does and not as a quiet null.
         let addressUrn: string | null = null;
         try {
           addressUrn = splitNodeUrn(ref).memoryUrn;
@@ -2339,7 +2339,7 @@ export const nodeQueries = {
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
         // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
-        // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
+        // #6509: and it is the single read's predicate (node(ref:) and MCP amalit_get_node): the memory read whole, PUBLIC
         // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
         // The branch map is asked only when an address is actually judged (an id-only batch stays at its one query).
         const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, await gate.everything(), id);
@@ -2445,7 +2445,7 @@ export const nodeQueries = {
         // Count cap: take MAX+1 to detect overflow, then fail loud rather than
         // silently returning a truncated subtree.
         // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
-        // reads as its effective memory, as MCP hadron_get_nodes does.
+        // reads as its effective memory, as MCP amalit_get_nodes does.
         readViaMemoryId = memId;
         // #7037: a branch-only memory never reads through to a base (as on the single read), and only the branch's rows are selected, inside
         // the statement and before the cap, so neither the rows nor the cap's count say anything of a node outside the branch.

@@ -2775,7 +2775,7 @@ export function workerServeTarget(worker: { id: string; appId: string; agentId: 
 }
 
 /**
- * #2047 — what a worker would be served now, as the text `hadron_get_worker` prints: the pointer level that decides, the
+ * #2047 — what a worker would be served now, as the text `amalit_get_worker` prints: the pointer level that decides, the
  * revision served and the lint state of its root source, or the refusal a bind would get. Also the revision recorded for
  * the worker's latest open session (a session finishes under the revision it was bound with). Behind the worker
  * read gate; ids only, never a loc or text beyond what `Worker.servedPrompt` already shows.

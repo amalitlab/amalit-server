@@ -25,9 +25,9 @@ beforeEach(async () => {
 
 const person = (): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}` });
 const add = (auth: AuthContext) =>
-  createTestableMcpServer(auth).callToolText('hadron_agent_ticker_subscription_add', { agentRef: agentId, name: 'fresh' });
+  createTestableMcpServer(auth).callToolText('amalit_agent_ticker_subscription_add', { agentRef: agentId, name: 'fresh' });
 
-describe('#6053 MCP hadron_agent_ticker_subscription_add', () => {
+describe('#6053 MCP amalit_agent_ticker_subscription_add', () => {
   it.each<[string, Partial<AuthContext>]>([
     ['the transport\'s session binding was refused', { sessionBindingRefused: true }],
     ['this request named a session that was refused', { requestSession: { sessionId: 'ended-session', refused: true } }],

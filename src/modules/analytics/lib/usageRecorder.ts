@@ -3,8 +3,8 @@
  *
  * Counterpart to {@link ./usageActivity.ts}, which aggregates what this module
  * records. Before #1061 there were exactly four emitters, all inline in
- * `src/composition/mcp/server.ts` (`hadron_get_node`, `hadron_get_nodes`,
- * `hadron_create_node`, `hadron_update_node`), so the Usage Activity chart
+ * `src/composition/mcp/server.ts` (`amalit_get_node`, `amalit_get_nodes`,
+ * `amalit_create_node`, `amalit_update_node`), so the Usage Activity chart
  * under-reported by roughly an order of magnitude: every search, list, portal
  * read, CLI read, chat post, worklog record, delete, move and edge write was
  * invisible. Routing all of them through one helper is what keeps a new
@@ -34,10 +34,10 @@
  *
  * The corollary is the line the following surfaces sit on the far side of, by
  * decision rather than by omission:
- *   - `hadron_search` / `globalSearch` — one locator line per hit
+ *   - `amalit_search` / `globalSearch` — one locator line per hit
  *     (`[kind] urn — name`), across seven entity kinds most of which are not
  *     nodes. It can MATCH on body text, but it never returns it.
- *   - `hadron_list_nodes` — a tree outline of `urn — name (N children)`.
+ *   - `amalit_list_nodes` — a tree outline of `urn — name (N children)`.
  *   - `Query.resolveUrn` — resolves a URN to `{kind, id, memoryId}`.
  * Locating a node is not reading it. If one of these ever starts returning
  * content (an abstract in the outline, a snippet in the hit line), it crosses

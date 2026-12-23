@@ -102,22 +102,22 @@ beforeEach(async () => {
   workerId = (await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, id: generateId(), appId, agentId, name: 'Iris', slug: 'iris' } })).id;
 });
 
-describe('#1332 MCP hadron_record_content_validation', () => {
+describe('#1332 MCP amalit_record_content_validation', () => {
   it('records as the person and refuses with the resolver\'s codes, in parity with GraphQL', async () => {
-    const ok = await asUser(leo).callToolText('hadron_record_content_validation', args({ runId: 'r1' }));
+    const ok = await asUser(leo).callToolText('amalit_record_content_validation', args({ runId: 'r1' }));
     expect(ok).toMatch(/^Recorded: PASS for revision 1 of node /);
     expect(ok).toContain('author check CHECKED');
     expect(ok).toContain('Current revision state: PASS');
     expect(await reports()).toMatchObject([{ reporterKind: 'PERSON', reporterUserId: leo, runId: 'r1' }]);
     // The same call again replays and writes nothing.
-    expect(await asUser(leo).callToolText('hadron_record_content_validation', args({ runId: 'r1' }))).toMatch(/^Replayed \(nothing written\)/);
+    expect(await asUser(leo).callToolText('amalit_record_content_validation', args({ runId: 'r1' }))).toMatch(/^Replayed \(nothing written\)/);
 
     for (const [userId, expected] of [[mia, 'CONTENT_VALIDATION_REPORTER_IS_AUTHOR'], [stranger, 'NODE_NOT_FOUND']] as const) {
-      expect(mcpCode(await asUser(userId).callToolText('hadron_record_content_validation', args()))).toBe(expected);
+      expect(mcpCode(await asUser(userId).callToolText('amalit_record_content_validation', args()))).toBe(expected);
       expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { db, roles: [], userId } as Context))).toBe(expected);
     }
     // Another reporter reusing the runId: the conflict carries nothing from the stored report.
-    const conflict = await asUser(mia, {}).callToolText('hadron_record_content_validation', args({ runId: 'r1', nodeRevision: 1, outcome: 'FAIL' }));
+    const conflict = await asUser(mia, {}).callToolText('amalit_record_content_validation', args({ runId: 'r1', nodeRevision: 1, outcome: 'FAIL' }));
     expect(mcpCode(conflict)).not.toBe('NO_ERROR');
     expect(await reports()).toHaveLength(1);
   });
@@ -126,7 +126,7 @@ describe('#1332 MCP hadron_record_content_validation', () => {
     const sessionId = await startWorkerSessionGql({ workerRef: workerId, userId: mia, appId });
     // In process the worker session is named on the call (the recorder's own `session` argument); over HTTP the
     // X-Hadron-Session header settles the same actor before the tool runs.
-    const text = await asUser(mia, { appId }).callToolText('hadron_record_content_validation', { ...args(), session: sessionId });
+    const text = await asUser(mia, { appId }).callToolText('amalit_record_content_validation', { ...args(), session: sessionId });
     expect(text, text).toMatch(/^Recorded: PASS/);
     expect(text).toContain('author check CHECKED');
     expect(await reports()).toMatchObject([{ reporterKind: 'WORKER', reporterWorkerId: workerId, reporterAgentId: agentId, reporterUserId: null }]);
@@ -135,7 +135,7 @@ describe('#1332 MCP hadron_record_content_validation', () => {
   it('an unknown reporter writes nothing: a session the caller does not hold, or an App principal with no write', async () => {
     // A worker session named on the call that is not one of the caller's own: the writer leo gets SESSION_NOT_BOUND.
     const sessionId = await startWorkerSessionGql({ workerRef: workerId, userId: mia, appId });
-    const forged = await asUser(leo, { appId }).callToolText('hadron_record_content_validation', { ...args(), session: sessionId });
+    const forged = await asUser(leo, { appId }).callToolText('amalit_record_content_validation', { ...args(), session: sessionId });
     expect(mcpCode(forged), forged).toBe('SESSION_NOT_BOUND');
     // An App principal (no user, no App key, no worker) reaches no write, so it is refused before any reporter is derived.
     const appMemoryId = (await db.memory.create({
@@ -143,7 +143,7 @@ describe('#1332 MCP hadron_record_content_validation', () => {
     })).id;
     const appNode = ((await M.createNode({}, { input: { memoryRef: appMemoryId, loc: 'doc', name: 'Doc', content: 'body' } }, { db, roles: [], userId: leo } as Context)) as { id: string }).id;
     const server = createTestableMcpServer(authOf({ appId, clientId: `agent:${agentId}` }), { sessionId: `cv-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
-    expect(mcpCode(await server.callToolText('hadron_record_content_validation', args({ nodeRef: appNode })))).toBe('FORBIDDEN');
+    expect(mcpCode(await server.callToolText('amalit_record_content_validation', args({ nodeRef: appNode })))).toBe('FORBIDDEN');
     expect(await reports()).toHaveLength(0);
   });
 
@@ -157,14 +157,14 @@ describe('#1332 MCP hadron_record_content_validation', () => {
       ['authorized writer', leo, 'SESSION_NOT_BOUND'],
     ];
     for (const [label, userId, expected] of matrix) {
-      const text = await asUser(userId, refusedHeader).callToolText('hadron_record_content_validation', args({ runId: `p-${label}` }));
+      const text = await asUser(userId, refusedHeader).callToolText('amalit_record_content_validation', args({ runId: `p-${label}` }));
       expect(mcpCode(text), `${label}: ${text}`).toBe(expected);
       // The GraphQL delegate answers the same for the same request.
       expect(await gqlCode(M.recordNodeContentValidationReport({}, args(), { db, roles: [], userId, sessionBindingRefused: true } as Context)), label).toBe(expected);
     }
     expect(await reports()).toHaveLength(0);
     // Control: the writer without the refused header records.
-    expect(await asUser(leo).callToolText('hadron_record_content_validation', args())).toMatch(/^Recorded: PASS/);
+    expect(await asUser(leo).callToolText('amalit_record_content_validation', args())).toMatch(/^Recorded: PASS/);
   });
 
   it('refusal precedence with a refused `session` ARGUMENT (Xanthos FIT 6670593797, Xavier #81384): not-found, then FORBIDDEN, then SESSION_NOT_BOUND, nothing written', async () => {
@@ -179,20 +179,20 @@ describe('#1332 MCP hadron_record_content_validation', () => {
         ['authorized writer', leo, 'SESSION_NOT_BOUND'],
       ];
       for (const [label, userId, expected] of matrix) {
-        const text = await asUser(userId, { appId }).callToolText('hadron_record_content_validation', { ...args({ runId: `arg-${label}` }), session });
+        const text = await asUser(userId, { appId }).callToolText('amalit_record_content_validation', { ...args({ runId: `arg-${label}` }), session });
         expect(mcpCode(text), `${label}: ${text}`).toBe(expected);
       }
     }
     // Never recorded as the caller's own principal instead.
     expect(await reports()).toHaveLength(0);
     // Positive control: the holder's own valid session still records as the worker.
-    const ok = await asUser(mia, { appId }).callToolText('hadron_record_content_validation', { ...args(), session: miasSession });
+    const ok = await asUser(mia, { appId }).callToolText('amalit_record_content_validation', { ...args(), session: miasSession });
     expect(ok, ok).toMatch(/^Recorded: PASS/);
     expect(await reports()).toMatchObject([{ reporterKind: 'WORKER', reporterWorkerId: workerId, reporterUserId: null }]);
   });
 
   it('a malformed argument is refused by the schema before the resolver runs', async () => {
-    const text = await asUser(leo).callToolText('hadron_record_content_validation', args({ outcome: 'MAYBE' }));
+    const text = await asUser(leo).callToolText('amalit_record_content_validation', args({ outcome: 'MAYBE' }));
     expect(text).not.toMatch(/^Recorded/);
     expect(await reports()).toHaveLength(0);
   });

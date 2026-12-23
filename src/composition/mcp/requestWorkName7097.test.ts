@@ -38,7 +38,7 @@ describe('#7097 MCP request names and outcomes', () => {
 });
 
 const refusal = (id: unknown, code = -32602) => ({ jsonrpc: '2.0', id, error: { code, message: 'mk7162 text' } });
-const call = (id: number, name = 'hadron_whoami') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } });
+const call = (id: number, name = 'amalit_whoami') => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name } });
 const post = (body: unknown) => ({ method: 'POST', body }) as Request;
 
 /** Run `fn` in a fresh MCP request scope and return the scope. */
@@ -76,20 +76,20 @@ describe('#7162 finishMcpRequestWork', () => {
     const scope = await inRequest(async () => {
       noteJsonRpcSent(refusal(1));
       noteJsonRpcSent(refusal(2));
-      await runInChildWorkScope(async () => { noteToolCallReached(2); nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('TOOL_ERROR'); });
+      await runInChildWorkScope(async () => { noteToolCallReached(2); nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('TOOL_ERROR'); });
     });
     finishMcpRequestWork(post([call(1), call(2)]), scope);
     expect(scope.name).toBe('batch');
-    expect(scope.children.map((c) => c.name).sort()).toEqual(['hadron_whoami', 'tools/call (refused)']);
+    expect(scope.children.map((c) => c.name).sort()).toEqual(['amalit_whoami', 'tools/call (refused)']);
   });
 
   it('writes no line of its own for a refused method that rides in a batch beside a tool call', async () => {
     const scope = await inRequest(async () => {
       noteJsonRpcSent(refusal(2, -32601));
-      await runInChildWorkScope(async () => { noteToolCallReached(1); nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); });
+      await runInChildWorkScope(async () => { noteToolCallReached(1); nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('ok'); });
     });
     finishMcpRequestWork(post([call(1), { jsonrpc: '2.0', id: 2, method: 'mk7162/made-up' }]), scope);
-    expect(scope.children.map((c) => c.name)).toEqual(['hadron_whoami']);
+    expect(scope.children.map((c) => c.name)).toEqual(['amalit_whoami']);
   });
 
   it('a request with no tool call takes the first error it was answered with, unless it already failed', async () => {

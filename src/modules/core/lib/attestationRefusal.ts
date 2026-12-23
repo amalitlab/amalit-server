@@ -67,7 +67,7 @@ function loadSentence(recovery: AttestationRecovery, surface: AttestationSurface
   if (surface === 'graphql') {
     return task ? ` Load it with \`${load!.cli}\`, or the GraphQL ${load!.graphql} query.` : ` Load it with the GraphQL ${load!.graphql} query.`;
   }
-  const tool = surface === 'mcp' ? 'hadron_get_node' : 'hadron_read_node';
+  const tool = surface === 'mcp' ? 'amalit_get_node' : 'hadron_read_node';
   if (!task) return ` ${tool} needs a URN and this task has none; read it by id over GraphQL (${taskId}).`;
   return surface === 'mcp' ? ` Load it with ${load!.mcp}.` : ` Load it with ${tool}.`;
 }

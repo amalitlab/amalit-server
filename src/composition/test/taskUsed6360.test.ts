@@ -512,22 +512,22 @@ describe('#6360 MCP node writes', () => {
   };
 
   const TOOLS: Tool[] = [
-    { name: 'hadron_create_node', setup: async () => ({ args: { urn: urn('d'), name: 'd', content: 'body' }, target: () => stored('d') }) },
-    { name: 'hadron_update_node', setup: async () => { await seeded('d'); return { args: { urn: urn('d'), content: 'dog' }, target: () => stored('d') }; } },
-    { name: 'hadron_create_parent_node', setup: async () => ({ args: { urn: urn('section'), name: 'Section' }, target: () => stored('section') }) },
-    { name: 'hadron_update_node_data', setup: async () => { await seeded('d'); return { args: { nodeUrn: urn('d'), data: { k: 1 } }, target: () => stored('d') }; } },
-    { name: 'hadron_replace_text', setup: async () => { await seeded('d'); return { args: { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog' }, target: () => stored('d') }; } },
-    { name: 'hadron_create_task', setup: async () => ({ args: { urn: urn('typed'), name: 't', content: 'body' }, target: () => stored('typed') }) },
-    { name: 'hadron_update_task', setup: async () => {
-      await made('hadron_create_task', { urn: urn('typed'), name: 't', content: 'body' });
+    { name: 'amalit_create_node', setup: async () => ({ args: { urn: urn('d'), name: 'd', content: 'body' }, target: () => stored('d') }) },
+    { name: 'amalit_update_node', setup: async () => { await seeded('d'); return { args: { urn: urn('d'), content: 'dog' }, target: () => stored('d') }; } },
+    { name: 'amalit_create_parent_node', setup: async () => ({ args: { urn: urn('section'), name: 'Section' }, target: () => stored('section') }) },
+    { name: 'amalit_update_node_data', setup: async () => { await seeded('d'); return { args: { nodeUrn: urn('d'), data: { k: 1 } }, target: () => stored('d') }; } },
+    { name: 'amalit_replace_text', setup: async () => { await seeded('d'); return { args: { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog' }, target: () => stored('d') }; } },
+    { name: 'amalit_create_task', setup: async () => ({ args: { urn: urn('typed'), name: 't', content: 'body' }, target: () => stored('typed') }) },
+    { name: 'amalit_update_task', setup: async () => {
+      await made('amalit_create_task', { urn: urn('typed'), name: 't', content: 'body' });
       return { args: { urn: urn('typed'), content: 'edited' }, target: () => stored('typed') };
     } },
-    { name: 'hadron_create_review', setup: async () => ({ args: { urn: urn('typed'), name: 'r', content: 'body' }, target: () => stored('typed') }) },
-    { name: 'hadron_update_review', setup: async () => {
-      await made('hadron_create_review', { urn: urn('typed'), name: 'r', content: 'body' });
+    { name: 'amalit_create_review', setup: async () => ({ args: { urn: urn('typed'), name: 'r', content: 'body' }, target: () => stored('typed') }) },
+    { name: 'amalit_update_review', setup: async () => {
+      await made('amalit_create_review', { urn: urn('typed'), name: 'r', content: 'body' });
       return { args: { urn: urn('typed'), content: 'edited' }, target: () => stored('typed') };
     } },
-    { name: 'hadron_retire_spec', setup: async () => {
+    { name: 'amalit_retire_spec', setup: async () => {
       const { specId } = await draftSpec();
       const expectedRevision = (await byId(specId)).revSeq;
       return { args: { ref: specId, form: 'rescind', expectedRevision, reason: 'no longer', summary: 'Old.' }, target: () => byId(specId) };
@@ -557,16 +557,16 @@ describe('#6360 MCP node writes', () => {
 
   it.each<[string, string]>([['outside the list', '[task_used_not_in_list]'], ['none with no reason', '[task_used_none_needs_reason]']])(
     'a claim %s is refused in the fixed words', async (kind, code) => {
-      const r = await tool('hadron_create_node', { urn: urn('d'), name: 'd', authoredWith: kind === 'outside the list' ? claim(unlistedId) : { task: 'none' } });
+      const r = await tool('amalit_create_node', { urn: urn('d'), name: 'd', authoredWith: kind === 'outside the list' ? claim(unlistedId) : { task: 'none' } });
       expect(r.isError).toBe(true);
       expect(r.text).toContain(code);
       expect(r.text).not.toContain(unlistedId);
       expect(await stored('d')).toBeNull();
     });
 
-  it.each(['hadron_update_node', 'hadron_create_parent_node'])('%s records the claim of a save that changes nothing', async (name) => {
-    const args = name === 'hadron_update_node' ? { urn: urn('d'), content: 'cat' } : { urn: urn('d'), name: 'd' };
-    await made(name === 'hadron_update_node' ? 'hadron_create_node' : name, name === 'hadron_update_node' ? { urn: urn('d'), name: 'd', content: 'cat' } : args);
+  it.each(['amalit_update_node', 'amalit_create_parent_node'])('%s records the claim of a save that changes nothing', async (name) => {
+    const args = name === 'amalit_update_node' ? { urn: urn('d'), content: 'cat' } : { urn: urn('d'), name: 'd' };
+    await made(name === 'amalit_update_node' ? 'amalit_create_node' : name, name === 'amalit_update_node' ? { urn: urn('d'), name: 'd', content: 'cat' } : args);
     const before = (await stored('d'))!;
     expect(await tool(name, { ...args, authoredWith: none('looked again') })).toMatchObject({ isError: false });
     const after = (await stored('d'))!;
@@ -577,14 +577,14 @@ describe('#6360 MCP node writes', () => {
   it('an identical save that names nothing warns nothing', async () => {
     await seeded('d', 'cat');
     enforce('warn');
-    const r = await tool('hadron_update_node', { urn: urn('d'), content: 'cat' });
+    const r = await tool('amalit_update_node', { urn: urn('d'), content: 'cat' });
     expect(r).toMatchObject({ isError: false });
     expect(r.text).not.toContain(MISSING);
   });
 
   it('a dry run records and warns nothing', async () => {
     await seeded('d');
-    const r = await tool('hadron_replace_text', { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog', dryRun: true });
+    const r = await tool('amalit_replace_text', { nodeUrns: [urn('d')], fields: ['content'], oldText: 'cat', newText: 'dog', dryRun: true });
     expect(r).toMatchObject({ isError: false });
     expect(r.text).not.toContain(MISSING);
     expect((await stored('d'))!.updatedUsing).toBeNull();
@@ -597,7 +597,7 @@ describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
     const mcp = createTestableMcpServer({ userId, roles: ['READER'], clientId: `user:${userId}` });
     const g = await gql(who, UPDATE, { input: { memoryRef: notesId, loc, content: 'by graphql', authoredWith: claim(task) } });
     if (g.errors) expect(codeOf(g)).toBe('TASK_USED_NOT_IN_LIST');
-    const m = await mcp.callTool('hadron_update_node', {
+    const m = await mcp.callTool('amalit_update_node', {
       urn: `hrn:node:${ORG}:notes:${loc}`, content: 'by mcp', authoredWith: claim(task),
     }) as { isError?: boolean; content: Array<{ text: string }> };
     if (m.isError) expect(m.content.map((c) => c.text).join()).toContain('[task_used_not_in_list]');
@@ -636,7 +636,7 @@ describe('#6652 GraphQL and MCP answer a person\'s claim alike', () => {
 describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)', () => {
   const mcp = () => createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
 
-  it('the overwrite snapshot of a tombstone (takeOverwriteSnapshot in createNode, and hadron_create_node) carries the claim', async () => {
+  it('the overwrite snapshot of a tombstone (takeOverwriteSnapshot in createNode, and amalit_create_node) carries the claim', async () => {
     const gone = async (loc: string) => {
       const id = await seeded(loc, 'old');
       await db.node.update({ where: { id }, data: { deletedAt: new Date() } });
@@ -649,16 +649,16 @@ describe('#6360 the history row of an overwrite carries the claim (Bianca P2-1)'
     expect(await db.nodeRevision.findMany({ where: { nodeId: idA, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
 
     const idB = await gone('gb');
-    const t = await mcp().callTool('hadron_create_node', { urn: `hrn:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
+    const t = await mcp().callTool('amalit_create_node', { urn: `hrn:node:${ORG}:notes:gb`, name: 'gb', content: 'new', authoredWith: claim(listedId), session: sessionId }) as { isError?: boolean };
     expect(t.isError).not.toBe(true);
     expect(await db.nodeRevision.findMany({ where: { nodeId: idB, content: 'old' } })).toMatchObject([{ updatedUsing: listedId }]);
   });
 });
 
-describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
+describe('#6360 amalit_move_node is outside the slice (Jamir P2)', () => {
   const move = async (from: string, to: string, extra: Record<string, unknown>) => {
     const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
-    const r = await mcp.callTool('hadron_move_node', {
+    const r = await mcp.callTool('amalit_move_node', {
       urn: `hrn:node:${ORG}:notes:${from}`, targetUrn: `hrn:node:${ORG}:notes:${to}`, session: sessionId, ...extra,
     }) as { isError?: boolean; content: Array<{ text: string }> };
     return { isError: r.isError === true, text: r.content.map((c) => c.text).join() };
@@ -686,7 +686,7 @@ describe('#6360 hadron_move_node is outside the slice (Jamir P2)', () => {
   it('takes the compare-only claim and stores no updatedUsing', async () => {
     await seeded('mv');
     const mcp = createTestableMcpServer({ userId: holderId, roles: ['READER'], clientId: `user:${holderId}` });
-    const r = await mcp.callTool('hadron_move_node', {
+    const r = await mcp.callTool('amalit_move_node', {
       urn: `hrn:node:${ORG}:notes:mv`, targetUrn: `hrn:node:${ORG}:notes:mv2`, authoredWith: { task: listedId, revision: 1 }, session: sessionId,
     }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(r.isError, r.content.map((c) => c.text).join()).not.toBe(true);
