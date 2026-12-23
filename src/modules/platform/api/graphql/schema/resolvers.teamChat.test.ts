@@ -1108,7 +1108,10 @@ describe('#1029 — worker handoff', () => {
     const continuity = await resolvers.Worker.continuity(fresh as any, {}, ctx(appReader.id));
     expect(continuity!.status).toBe('CURRENT');
     expect(continuity!.handoff!.content).toContain('PR #1042 is open');
-    expect(continuity!.previousSession!.id).toBe(first.id);
+    // hadron-internal#195: the previous session's object goes only to a caller who may read that session (cor:acl:090:02); this
+    // second driver is an App member who is neither in the organization nor that session's user, so it is null, and the status above
+    // is judged on the unmasked row.
+    expect(continuity!.previousSession).toBeNull();
     // The chain is walkable, which it was not before: prevSessionId has been in
     // the schema since the beginning with nothing writing it.
     expect(second.prevSessionId).toBe(first.id);

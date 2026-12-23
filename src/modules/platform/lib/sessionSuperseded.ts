@@ -106,3 +106,8 @@ export function respondSessionRefused(res: import('express').Response, error: un
   res.status(409).json({ error: message, ...details });
   return true;
 }
+
+/** Whether `ctx` may read the session `id`: the session read's own predicate (`Query.session`: denied and missing alike read as no). */
+export async function canReadSession(ctx: ContextBase, id: string): Promise<boolean> {
+  return (await readableSession(ctx, id)) !== null;
+}

@@ -294,6 +294,7 @@ describe('#5636 call-site inventory of requireAppRead / canReadApp / loadReadabl
       '1 src/modules/platform/api/graphql/schema/resolvers.appProperties.ts requireAppRead(', // properties: R2, a member reads them
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts requireAppRead(', // the definition
       '1 src/modules/core/api/graphql/schema/resolvers.helpers.ts canReadApp(', // the definition
+      '1 src/modules/core/api/graphql/schema/actorRefGate.ts canReadApp(', // an App named as an actor (a comment's or a node's author): null unless the caller reads the App, or is that App's own key
       '1 src/modules/platform/api/graphql/schema/resolvers.query.app.ts requireAppRead(', // app(ref:)
       '1 src/modules/platform/api/graphql/schema/resolvers.urnKinds.ts canReadApp(', // resolveUrn's app kind
       '1 src/modules/platform/api/graphql/schema/resolvers.memoryAppLinks.ts canReadApp(', // #5276 MemoryAppLink.app: names the App only to a viewer the read gate admits (null otherwise); its own fields are then projected per field

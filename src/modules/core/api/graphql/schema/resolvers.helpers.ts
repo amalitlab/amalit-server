@@ -1241,12 +1241,25 @@ export async function requireReadableAgent(
   ref: string,
 ): Promise<void> {
   if (!agent || agent.deletedAt) throw new AgentNotFoundError(ref);
-  if (agent.visibility === 'PUBLIC') return;
+  if (!(await agentRowReadable(ctx, agent))) throw new AgentNotFoundError(ref);
+}
+
+/**
+ * The visibility half of {@link requireReadableAgent}, as a boolean and with the row's `deletedAt` left to the caller: PUBLIC, or a READER
+ * of the Agent (`requireAgentAccess`). The ONE predicate of "may this caller read this Agent's row", shared by the read gate and by the
+ * projections that name an Agent (a node's author, a comment's author), which keep a retired Agent's name for its own readers.
+ */
+export async function agentRowReadable(
+  ctx: ContextBase,
+  agent: Pick<Agent, 'visibility' | 'organizationId' | 'ownerUserId'>,
+): Promise<boolean> {
+  if (agent.visibility === 'PUBLIC') return true;
   try {
     await requireAgentAccess(ctx, agent, 'READER');
+    return true;
   } catch (e) {
     if (!(e instanceof GraphQLError && e.extensions?.code === 'FORBIDDEN')) throw e;
-    throw new AgentNotFoundError(ref);
+    return false;
   }
 }
 
