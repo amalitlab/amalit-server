@@ -180,10 +180,10 @@ async function viaGraphql(token: string, m: Mem) {
 }
 
 async function viaMcp(token: string, m: Mem) {
-  const get = await tool(token, 'hadron_get_node', { urn: `hrn:node:${m.urn}:${m.loc}` });
-  const list = await tool(token, 'hadron_list_memories', {});
-  const find = await tool(token, 'hadron_find_nodes', { query: `needle${m.urn.split(':').pop()}`, allMemories: true });
-  const write = await tool(token, 'hadron_create_node', { urn: `hrn:node:${m.urn}:w-${generateId().slice(-6)}`, name: 'w' });
+  const get = await tool(token, 'amalit_get_node', { urn: `hrn:node:${m.urn}:${m.loc}` });
+  const list = await tool(token, 'amalit_list_memories', {});
+  const find = await tool(token, 'amalit_find_nodes', { query: `needle${m.urn.split(':').pop()}`, allMemories: true });
+  const write = await tool(token, 'amalit_create_node', { urn: `hrn:node:${m.urn}:w-${generateId().slice(-6)}`, name: 'w' });
   return { read: !get.isError && get.text.includes(m.loc), recordOnly: false, listed: list.text.includes(m.urn), found: find.text.includes(m.loc), wrote: !write.isError };
 }
 
@@ -211,7 +211,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
         const other = await probe(cred, benMemory);
         expect({ read: own.read, wrote: own.wrote }).toEqual({ read: true, wrote: true });
         expect({ read: other.read, wrote: other.wrote }).toEqual({ read: true, wrote: false });
-      });
+      }, 30_000);
 
       it('loses through its holder\'s own gates what its holder no longer reaches (the rule only narrows)', async () => {
         // Leo leaves "home" but keeps the App, so the credential stays live (S2b, cor:agt:020:09); "home"'s memory goes.
@@ -253,7 +253,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     for (const m of [away, publicAway, personal, benMemory]) {
       const g = await gql(cred, 'mutation($n: ID!) { deleteNode(nodeRef: $n) }', { n: m.nodeId });
       expect(g.json?.data?.deleteNode ?? null, `GraphQL ${m.urn}`).toBeNull();
-      const t = await tool(cred, 'hadron_delete_node', { urn: `hrn:node:${m.urn}:${m.loc}` });
+      const t = await tool(cred, 'amalit_delete_node', { urn: `hrn:node:${m.urn}:${m.loc}` });
       expect(t.isError, `MCP ${m.urn}`).toBe(true);
       expect(await alive(m), m.urn).toBe(true);
     }
@@ -278,8 +278,8 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
       await gql(cred, create, { i: { install: { appRef: awayAppId, agentRef: awayAgentId }, loc: 'prompts:other', name: 'x' } }),
     ];
     for (const [i, r] of refused.entries()) expect(r.json?.data ?? null, `GraphQL write ${i}`).toBeNull();
-    expect((await tool(cred, 'hadron_create_node', { urn: `hrn:node:${installUrn}:prompts:mcp`, name: 'x' })).isError).toBe(true);
-    expect((await tool(cred, 'hadron_update_node', { urn: `hrn:node:${installUrn}:prompts:lane`, content: 'ours' })).isError).toBe(true);
+    expect((await tool(cred, 'amalit_create_node', { urn: `hrn:node:${installUrn}:prompts:mcp`, name: 'x' })).isError).toBe(true);
+    expect((await tool(cred, 'amalit_update_node', { urn: `hrn:node:${installUrn}:prompts:lane`, content: 'ours' })).isError).toBe(true);
     expect(await nodes()).toBe(before);
     expect((await db.node.findUniqueOrThrow({ where: { id: nodeId } })).content).toBe('theirs');
   }, 30_000);
@@ -313,7 +313,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
     delete process.env.MCP_SERVING_MODE;
     const sessionId = await open(cred);
     const get = async () => {
-      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'hadron_get_node', arguments: { urn: `hrn:node:${home.urn}:${home.loc}` } } }, { 'mcp-session-id': sessionId });
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'amalit_get_node', arguments: { urn: `hrn:node:${home.urn}:${home.loc}` } } }, { 'mcp-session-id': sessionId });
       const result = r.json?.result;
       return result?.isError !== true && !!result && (result.content ?? []).some((c: { text: string }) => c.text.includes(home.loc));
     };

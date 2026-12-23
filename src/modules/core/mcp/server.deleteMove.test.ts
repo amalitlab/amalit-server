@@ -1,16 +1,16 @@
 /**
  * Behavioral coverage for PR-B (#180 Bug 1 + #185 F1/F2):
  *
- *   - hadron_delete_node — soft default; `hard: true` opt-in; refuses without
+ *   - amalit_delete_node — soft default; `hard: true` opt-in; refuses without
  *     `recursive: true` when descendants exist; permission gated by
  *     canWriteToMemory; idempotent on already-tombstoned input under
  *     the soft path.
  *
- *   - hadron_move_node ergonomics — returns the moved node's record
+ *   - amalit_move_node ergonomics — returns the moved node's record
  *     (name, type, tags, edge counts, child count) so post-move
- *     verification doesn't need a follow-up hadron_get_node.
+ *     verification doesn't need a follow-up amalit_get_node.
  *
- *   - hadron_move_node collision policy — refuses with URN_ALREADY_EXISTS by
+ *   - amalit_move_node collision policy — refuses with URN_ALREADY_EXISTS by
  *     default; `overwrite: true` soft-deletes the existing live target
  *     and moves into the freed slot; a soft-deleted target at the same
  *     URN is re-stamped out of the way (it would otherwise block the
@@ -137,13 +137,13 @@ beforeEach(async () => {
 });
 
 // ---------------------------------------------------------------------------
-// #180 Bug 1 — hadron_delete_node
+// #180 Bug 1 — amalit_delete_node
 // ---------------------------------------------------------------------------
 
-describe('hadron_delete_node — soft delete (default)', () => {
+describe('amalit_delete_node — soft delete (default)', () => {
   it('tombstones a leaf node and returns a soft-deleted confirmation', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
     });
 
@@ -162,7 +162,7 @@ describe('hadron_delete_node — soft delete (default)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
     });
 
@@ -172,7 +172,7 @@ describe('hadron_delete_node — soft delete (default)', () => {
 
   it('refuses when the node has live descendants and `recursive: true` is omitted', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.parent.loc}`,
     });
 
@@ -186,7 +186,7 @@ describe('hadron_delete_node — soft delete (default)', () => {
 
   it('cascades soft-delete to every live descendant when `recursive: true`', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.parent.loc}`,
       recursive: true,
     });
@@ -215,7 +215,7 @@ describe('hadron_delete_node — soft delete (default)', () => {
       data: { id: generateId(), memoryId: fx.memory.id, loc: 'underXscore:child', name: 'sibling' },
     });
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_delete_node', {
+    await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${root.loc}`,
       recursive: true,
     });
@@ -226,10 +226,10 @@ describe('hadron_delete_node — soft delete (default)', () => {
   });
 });
 
-describe('hadron_delete_node — hard delete', () => {
+describe('amalit_delete_node — hard delete', () => {
   it('removes the row entirely when `hard: true` and cascades to edges', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.edgeSource.loc}`,
       hard: true,
     });
@@ -257,7 +257,7 @@ describe('hadron_delete_node — hard delete', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
       hard: true,
     });
@@ -268,7 +268,7 @@ describe('hadron_delete_node — hard delete', () => {
 
   it('cascades hard-delete recursively (full subtree gone)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.parent.loc}`,
       hard: true,
       recursive: true,
@@ -284,10 +284,10 @@ describe('hadron_delete_node — hard delete', () => {
   });
 });
 
-describe('hadron_delete_node — access control', () => {
+describe('amalit_delete_node — access control', () => {
   it('returns "not found" for a non-admin caller without write access (no existence leak)', async () => {
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
     });
 
@@ -299,7 +299,7 @@ describe('hadron_delete_node — access control', () => {
 
   it('returns "not found" for a missing URN under an accessible memory (no probing)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:nope`,
     });
 
@@ -308,10 +308,10 @@ describe('hadron_delete_node — access control', () => {
 });
 
 // ---------------------------------------------------------------------------
-// #185 F1 + F2 — hadron_move_node ergonomics + collision policy
+// #185 F1 + F2 — amalit_move_node ergonomics + collision policy
 // ---------------------------------------------------------------------------
 
-describe('hadron_move_node — return record (#185 F1)', () => {
+describe('amalit_move_node — return record (#185 F1)', () => {
   it('returns the moved node\'s record on success (name, type, tags) and omits empty sections', async () => {
     // Give the source a tag so the record surfaces a non-empty Tags line.
     await db.node.update({
@@ -320,7 +320,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -329,7 +329,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
     expect(text).toMatch(/Type: info/);
     expect(text).toMatch(/Tags: demo, p2/);
     // Empty sections (zero edges, zero children) are omitted — matches
-    // hadron_get_node's pattern (PR-189 review).
+    // amalit_get_node's pattern (PR-189 review).
     expect(text).not.toMatch(/Edges:/);
     expect(text).not.toMatch(/Children:/);
   });
@@ -361,7 +361,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -395,7 +395,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -428,7 +428,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -439,7 +439,7 @@ describe('hadron_move_node — return record (#185 F1)', () => {
 
   it('writes a NodeRevision snapshot of the pre-move state', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -457,14 +457,14 @@ describe('hadron_move_node — return record (#185 F1)', () => {
 // ---------------------------------------------------------------------------
 // #1017 — a move changes the ADDRESS, not the display title.
 //
-// hadron_move_node used to pass `renameSourceLeaf: true` unconditionally, so it
+// amalit_move_node used to pass `renameSourceLeaf: true` unconditionally, so it
 // silently overwrote `name` with the target loc's terminal atom while the
 // GraphQL `moveNode` resolver — the same operation, the same shared helper —
 // left it alone. These tests pin both halves: the default preserves, the
 // opt-in still renames, and the two surfaces now agree.
 // ---------------------------------------------------------------------------
 
-describe('hadron_move_node — name preservation (#1017)', () => {
+describe('amalit_move_node — name preservation (#1017)', () => {
   it('preserves the human-authored name by default', async () => {
     const authoredAt = new Date('2026-09-26T12:00:00Z');
     await db.node.update({ where: { id: fx.nodes.moveSource.id }, data: {
@@ -472,7 +472,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
       authoredByRevision: 3, authoredAt, revisionContentHash: revisionStateHashRefreshMarker(),
     } });
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:relocated`,
     });
@@ -491,7 +491,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
       authoredByRevision: 3, authoredAt, revisionContentHash: revisionStateHashRefreshMarker(),
     } });
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:section:renamed-leaf`,
       renameToLeaf: true,
@@ -517,7 +517,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
     const viaGraphql = await db.node.findUniqueOrThrow({ where: { id: fx.nodes.leaf.id } });
 
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:moved-via-mcp`,
     });
@@ -529,7 +529,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
 
   it('descendants keep their names, and only the loc prefix is rebased', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.parent.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:archive:section`,
       renameToLeaf: true,
@@ -544,7 +544,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
   it('a same-slot move with no rename is a no-op and writes no revision', async () => {
     const srv = createTestableMcpServer(adminAuth());
     const sameUrn = `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`;
-    await srv.callToolText('hadron_move_node', { urn: sameUrn, targetUrn: sameUrn });
+    await srv.callToolText('amalit_move_node', { urn: sameUrn, targetUrn: sameUrn });
 
     const moved = await db.node.findUniqueOrThrow({ where: { id: fx.nodes.moveSource.id } });
     expect(moved.name).toBe('Relocate source');
@@ -563,7 +563,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
     } });
     const srv = createTestableMcpServer(adminAuth());
     const sameUrn = `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`;
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: sameUrn,
       targetUrn: sameUrn,
       renameToLeaf: true,
@@ -589,7 +589,7 @@ describe('hadron_move_node — name preservation (#1017)', () => {
 
     const srv = createTestableMcpServer(adminAuth());
     const sameUrn = `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`;
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: sameUrn,
       targetUrn: sameUrn,
       renameToLeaf: true,
@@ -601,10 +601,10 @@ describe('hadron_move_node — name preservation (#1017)', () => {
   });
 });
 
-describe('hadron_move_node — collision policy (#185 F2)', () => {
+describe('amalit_move_node — collision policy (#185 F2)', () => {
   it('refuses with URN_ALREADY_EXISTS when a live node occupies the target', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${fx.nodes.moveTarget.loc}`,
     });
@@ -623,7 +623,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
 
   it('with `overwrite: true`, soft-deletes the existing live target and moves into its slot', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${fx.nodes.moveTarget.loc}`,
       overwrite: true,
@@ -675,7 +675,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
       },
     });
     const srv = createTestableMcpServer(adminAuth());
-    const moved = await srv.callToolText('hadron_move_node', {
+    const moved = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${moveTarget.loc}`,
       overwrite: true,
@@ -692,7 +692,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
     expect((await db.edge.findUniqueOrThrow({ where: { id: foreignEdge.id } })).loc)
       .toBe(foreignEdge.loc);
 
-    const saved = await srv.callToolText('hadron_create_edge', {
+    const saved = await srv.callToolText('amalit_create_edge', {
       sourceUrn: moveSource.id, targetUrn: edgeTarget.id, name: 'cites',
     });
     expect(saved).toMatch(/Edge saved/);
@@ -713,12 +713,12 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
       },
     });
     const srv = createTestableMcpServer(adminAuth());
-    expect(await srv.callToolText('hadron_move_node', {
+    expect(await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${moveTombstone.loc}`,
     })).toMatch(/Moved/);
 
-    expect(await srv.callToolText('hadron_update_node', {
+    expect(await srv.callToolText('amalit_update_node', {
       urn: `urn:node:${fx.memory.urn}:${moveTombstone.loc}`,
       edges: [{ targetUrn: edgeTarget.id, name: 'cites' }],
     })).toMatch(/Node updated/);
@@ -763,7 +763,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
 
     const srv = createTestableMcpServer(adminAuth());
     let moveSettled = false;
-    const move = srv.callToolText('hadron_move_node', {
+    const move = srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${moveTarget.loc}`,
       overwrite: true,
@@ -798,7 +798,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
     const archived = await db.node.findUniqueOrThrow({ where: { id: moveTarget.id } });
     expect((await db.edge.findUniqueOrThrow({ where: { id: oldEdgeId } })).loc)
       .toBe(deriveEdgeLoc(archived.loc, 'cites', edgeTarget.loc));
-    expect(await srv.callToolText('hadron_create_edge', {
+    expect(await srv.callToolText('amalit_create_edge', {
       sourceUrn: moveSource.id, targetUrn: edgeTarget.id, name: 'cites',
     })).toMatch(/Edge saved/);
     const newEdge = await db.edge.findUniqueOrThrow({
@@ -867,7 +867,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
     expect(ghostA.id.slice(0, 8)).toBe(liveB.id.slice(0, 8));
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${mover.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:twin-target`,
       overwrite: true,
@@ -896,7 +896,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
   it('moves over a tombstoned ghost by re-stamping its loc out of the way', async () => {
     // moveTombstone sits at `relocate:ghost` with deletedAt set.
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:${fx.nodes.moveTombstone.loc}`,
     });
@@ -923,7 +923,7 @@ describe('hadron_move_node — collision policy (#185 F2)', () => {
   });
 });
 
-describe('hadron_move_node — cross-memory move + permission denial', () => {
+describe('amalit_move_node — cross-memory move + permission denial', () => {
   it('moves a node across memories (admin caller; write access on both)', async () => {
     // Create a second memory in the same org so the admin has write
     // access to both.
@@ -934,7 +934,7 @@ describe('hadron_move_node — cross-memory move + permission denial', () => {
     );
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${otherMemory.urn}:imported`,
     });
@@ -968,7 +968,7 @@ describe('hadron_move_node — cross-memory move + permission denial', () => {
       id: generateId(), memoryId: fx.memory.id, loc: 'stay', name: 'Stay', nodeType: 'info', tags: [],
     } });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_move_node', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${otherMemory.urn}:imported`,
     });
@@ -989,7 +989,7 @@ describe('hadron_move_node — cross-memory move + permission denial', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${otherMemory.urn}:imported`,
     });
@@ -1014,7 +1014,7 @@ describe('hadron_move_node — cross-memory move + permission denial', () => {
     // the missing-memory answer does not. (A caller who CAN read it still gets
     // the write denial — pinned in mcp-existence-oracle-1316.test.ts.)
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_move_node', {
+    const text = await srv.callToolText('amalit_move_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.moveSource.loc}`,
       targetUrn: `urn:node:${fx.memory.urn}:somewhere-else`,
     });
@@ -1055,7 +1055,7 @@ describe('hadron_move_node — cross-memory move + permission denial', () => {
   });
 });
 
-describe('hadron_delete_node — PendingEdge target-side cleanup (#1)', () => {
+describe('amalit_delete_node — PendingEdge target-side cleanup (#1)', () => {
   it('explicitly deletes PendingEdge rows where targetId matches a hard-deleted node', async () => {
     // PendingEdge.targetId is NOT a FK (schema.prisma:836), so the
     // Node-FK cascade misses it. Without the explicit deleteMany this
@@ -1086,7 +1086,7 @@ describe('hadron_delete_node — PendingEdge target-side cleanup (#1)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_delete_node', {
+    await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
       hard: true,
     });
@@ -1103,7 +1103,7 @@ describe('hadron_delete_node — PendingEdge target-side cleanup (#1)', () => {
   });
 });
 
-describe('hadron_delete_node — cross-memory edge gate (#4)', () => {
+describe('amalit_delete_node — cross-memory edge gate (#4)', () => {
   it('refuses hard-delete when an edge bridges this memory to another, without cascadeCrossMemoryEdges: true', async () => {
     // Create a second memory + a node there + an edge into the
     // to-be-deleted node from that other memory. Hard-delete should
@@ -1135,7 +1135,7 @@ describe('hadron_delete_node — cross-memory edge gate (#4)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
       hard: true,
     });
@@ -1177,7 +1177,7 @@ describe('hadron_delete_node — cross-memory edge gate (#4)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
       hard: true,
       cascadeCrossMemoryEdges: true,
@@ -1229,7 +1229,7 @@ describe('hadron_delete_node — cross-memory edge gate (#4)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_delete_node', {
+    const text = await srv.callToolText('amalit_delete_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.leaf.loc}`,
     });
 

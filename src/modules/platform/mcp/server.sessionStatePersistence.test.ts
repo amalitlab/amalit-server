@@ -108,10 +108,10 @@ describe('#1012 — clientKey normalization', () => {
 });
 
 describe('#1012 — the selection survives a reconnect', () => {
-  it('hadron_set_active_app persists, and a NEW connection restores it', async () => {
+  it('amalit_set_active_app persists, and a NEW connection restores it', async () => {
     const key = 'claude-desktop-1';
     const first = server(key);
-    const set = await first.callToolText('hadron_set_active_app', { app: app.urn });
+    const set = await first.callToolText('amalit_set_active_app', { app: app.urn });
     expect(set).toContain('Active App set to');
 
     const row = await db.mcpSessionState.findUniqueOrThrow({
@@ -126,11 +126,11 @@ describe('#1012 — the selection survives a reconnect', () => {
     expect(restored.organizationId).toBe(org.id);
   });
 
-  it('hadron_set_active_memory persists by PK, so a RENAME cannot strand it', async () => {
+  it('amalit_set_active_memory persists by PK, so a RENAME cannot strand it', async () => {
     // The surface with no other remedy: active-memory has no Amalit session to
     // recover from, so before this a reconnect meant re-selecting forever.
     const key = 'cli-1';
-    await server(key).callToolText('hadron_set_active_memory', { memoryUrn: memory.urn });
+    await server(key).callToolText('amalit_set_active_memory', { memoryUrn: memory.urn });
 
     const row = await db.mcpSessionState.findUniqueOrThrow({
       where: { userId_clientKey: { userId: user.id, clientKey: key } },
@@ -154,7 +154,7 @@ describe('#1012 — the selection survives a reconnect', () => {
       restoredMemoryUrn: memory.urn,
       ...MULTI_APP,
     });
-    const out = await srv.callToolText('hadron_run_task', { task: 'no-such-task-anywhere' });
+    const out = await srv.callToolText('amalit_run_task', { task: 'no-such-task-anywhere' });
     // It resolved a memory rather than asking for a hint — the selection held.
     expect(out).not.toContain('Pass a `memory` hint');
   });
@@ -164,8 +164,8 @@ describe('#1012 — per CLIENT, not per user', () => {
   it("one client's selection does not move another client's", async () => {
     // The failure this keying exists to prevent: a per-user row would make
     // switching App in Cursor silently switch it in Claude Desktop.
-    await server('claude-desktop-1').callToolText('hadron_set_active_app', { app: app.urn });
-    await server('cursor-1').callToolText('hadron_set_active_app', { app: otherApp.urn });
+    await server('claude-desktop-1').callToolText('amalit_set_active_app', { app: app.urn });
+    await server('cursor-1').callToolText('amalit_set_active_app', { app: otherApp.urn });
 
     expect((await loadMcpSessionState(db, auth(), 'claude-desktop-1')).appId).toBe(app.id);
     expect((await loadMcpSessionState(db, auth(), 'cursor-1')).appId).toBe(otherApp.id);
@@ -173,8 +173,8 @@ describe('#1012 — per CLIENT, not per user', () => {
   });
 
   it('re-selecting on the same client updates its row rather than adding one', async () => {
-    await server('cli-1').callToolText('hadron_set_active_app', { app: app.urn });
-    await server('cli-1').callToolText('hadron_set_active_app', { app: otherApp.urn });
+    await server('cli-1').callToolText('amalit_set_active_app', { app: app.urn });
+    await server('cli-1').callToolText('amalit_set_active_app', { app: otherApp.urn });
 
     expect(await db.mcpSessionState.count({ where: { userId: user.id } })).toBe(1);
     expect((await loadMcpSessionState(db, auth(), 'cli-1')).appId).toBe(otherApp.id);
@@ -183,7 +183,7 @@ describe('#1012 — per CLIENT, not per user', () => {
 
 describe('#1012 — opting out costs nothing', () => {
   it('a client sending no id is never persisted, and still selects normally', async () => {
-    const out = await server(null).callToolText('hadron_set_active_app', { app: app.urn });
+    const out = await server(null).callToolText('amalit_set_active_app', { app: app.urn });
     expect(out).toContain('Active App set to');
     expect(await db.mcpSessionState.count()).toBe(0);
   });
@@ -223,7 +223,7 @@ describe('#1012 — storage is not authorization', () => {
   });
 
   it('drops a memory the caller can no longer read', async () => {
-    await server('cli-1').callToolText('hadron_set_active_memory', { memoryUrn: memory.urn });
+    await server('cli-1').callToolText('amalit_set_active_memory', { memoryUrn: memory.urn });
     expect((await loadMcpSessionState(db, auth(), 'cli-1')).memoryUrn).toBe(memory.urn);
 
     // Losing org membership removes the org-read that admitted this memory.
@@ -250,8 +250,8 @@ describe('#1012 — storage is not authorization', () => {
 describe('#1012 — deleted targets degrade, never dangle', () => {
   it('a deleted App nulls the pointer and leaves the memory selection intact', async () => {
     const key = 'cli-1';
-    await server(key).callToolText('hadron_set_active_app', { app: app.urn });
-    await server(key).callToolText('hadron_set_active_memory', { memoryUrn: memory.urn });
+    await server(key).callToolText('amalit_set_active_app', { app: app.urn });
+    await server(key).callToolText('amalit_set_active_memory', { memoryUrn: memory.urn });
 
     await db.app.delete({ where: { id: app.id } });
 

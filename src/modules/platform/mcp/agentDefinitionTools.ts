@@ -1,6 +1,6 @@
 /**
  * #1892 — an Agent's task list and process list on the MCP surface
- * (cor:dmo:050:15, :16): `hadron_agent_tasks` and `hadron_agent_processes`.
+ * (cor:dmo:050:15, :16): `amalit_agent_tasks` and `amalit_agent_processes`.
  *
  * Both are thin renders of the same lists GraphQL's `agentTaskList` /
  * `agentProcessList` serve (src/lib/agentDefinitionLists.ts): the gate, the
@@ -8,8 +8,8 @@
  * surfaces return the same list (050:15 S3, 050:16 S4). Nothing here
  * re-checks or re-derives any of them.
  *
- * #1936 — and the two writes: `hadron_agent_set_base` and
- * `hadron_agent_set_index_refs`, which call GraphQL's `setAgentBase` /
+ * #1936 — and the two writes: `amalit_agent_set_base` and
+ * `amalit_agent_set_index_refs`, which call GraphQL's `setAgentBase` /
  * `setAgentIndexRefs` as they are. The gate (whoever manages the child), the
  * refusals and their order, the concealment and the in-transaction
  * re-authorization all stay the resolver's; a refusal comes back with the
@@ -147,7 +147,7 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   const { db, auth } = deps;
 
   server.tool(
-    'hadron_agent_tasks',
+    'amalit_agent_tasks',
     "List an Agent's tasks (cor:dmo:050:15): every runnable node in its effective system memory, across its base chain, and every task the tasks index (Agent.tasksIndexRef) of an Agent in the chain lists, each once. A task an index lists carries that edge's name as its Trigger; a task no index lists has none. A base's task keeps its own URN and says which Agent it is inherited from. Readable by whoever may read the Agent's system memory. Returns the same list as GraphQL agentTaskList. To act on a task, follow the Trigger that matches your situation and read the task by its URN; for an inherited one, read it at its 'Read through' address (the same loc in this Agent's own system memory), since you may be able to read the Agent and not its base.",
     SHAPE_HADRON_AGENT_TASKS,
     async ({ agentRef: ref, phrase, limit }) => {
@@ -172,8 +172,8 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
-    'hadron_agent_task_lint',
-    "Lint an Agent's role tasks as a set (#5170): the same tasks hadron_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
+    'amalit_agent_task_lint',
+    "Lint an Agent's role tasks as a set (#5170): the same tasks amalit_agent_tasks returns, read through the same gate. Reports, never fixes: same or similar triggers, near-duplicate tasks (abstract overlap), dead links in task bodies (a link into an unreadable memory looks exactly like a link to a missing node), orphans with no tasks-index edge, index edges to non-runnable nodes, enabled skill-export name collisions, stale abstracts and the template's structure. No model is called; two runs over one state give the same answer. Each finding has a severity (error, warning, info), a stable rule id, the task URN(s), the quoted text and one line saying what to do. Refusals: AGENT_NOT_FOUND (alike for unknown and unreadable), ROLE_TASK_LINT_TOO_LARGE (more than 1500 tasks; judged before any task is read). Returns the same answer as GraphQL agentTaskLint.",
     SHAPE_HADRON_AGENT_TASK_LINT,
     async ({ agentRef: ref }) => {
       try {
@@ -191,8 +191,8 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
-    'hadron_get_instructions',
-    "Get the role task to follow (Proposed cor:dmo:050:24): give a phrase describing your situation, an eventCode, or both, and get the best-fit task with its full body, or a clear 'No task matches this phrase.'. With an eventCode (it needs appRef), the App's event code register answers first. Otherwise the phrase is matched against the abstracts of the Agent's tasks (hadron_agent_tasks), and only tasks scoring at or above the no-match floor (0.45 by default) count: the best is returned with its body, runners-up by name only. With no match you get no body; the nearest tasks are named for diagnosis only, and in an App the task the register maps instructions.no-match to is named as the fallback. A register entry that maps but whose task is not in the Agent's list (a stale mapping) never matches by REGISTER: with no phrase the answer is NO_MATCH with the register still MAPPED, and with a phrase the search arm decides as usual — the mapping is still reported, the task never invented. agentRef may be omitted to use your own Agent (a bound worker's); a caller with no Agent of its own must name one. Without appRef the Agent is read as hadron_agent_tasks reads it; with appRef you must take part in the App and the Agent must be installed or cast there. Refusals: BAD_USER_INPUT, APP_NOT_FOUND, AGENT_NOT_FOUND (alike for unknown and unreadable). Nothing is recorded. The same answer as GraphQL agentInstructions.",
+    'amalit_get_instructions',
+    "Get the role task to follow (Proposed cor:dmo:050:24): give a phrase describing your situation, an eventCode, or both, and get the best-fit task with its full body, or a clear 'No task matches this phrase.'. With an eventCode (it needs appRef), the App's event code register answers first. Otherwise the phrase is matched against the abstracts of the Agent's tasks (amalit_agent_tasks), and only tasks scoring at or above the no-match floor (0.45 by default) count: the best is returned with its body, runners-up by name only. With no match you get no body; the nearest tasks are named for diagnosis only, and in an App the task the register maps instructions.no-match to is named as the fallback. A register entry that maps but whose task is not in the Agent's list (a stale mapping) never matches by REGISTER: with no phrase the answer is NO_MATCH with the register still MAPPED, and with a phrase the search arm decides as usual — the mapping is still reported, the task never invented. agentRef may be omitted to use your own Agent (a bound worker's); a caller with no Agent of its own must name one. Without appRef the Agent is read as amalit_agent_tasks reads it; with appRef you must take part in the App and the Agent must be installed or cast there. Refusals: BAD_USER_INPUT, APP_NOT_FOUND, AGENT_NOT_FOUND (alike for unknown and unreadable). Nothing is recorded. The same answer as GraphQL agentInstructions.",
     SHAPE_HADRON_GET_INSTRUCTIONS,
     async ({ agentRef: ref, appRef, phrase, eventCode }) => {
       try {
@@ -232,8 +232,8 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
-    'hadron_agent_processes',
-    "List an Agent's processes (cor:dmo:050:16): the ones it starts or owns, listed in its processes index (Agent.processesIndexRef) with each edge's Trigger, then the ones it's involved in, derived from stage edges (named 'stage …') to one of its tasks, which carry no trigger. Each is listed once, with its Kind. Same gate as hadron_agent_tasks; returns the same list as GraphQL agentProcessList. A base's process the Agent inherits says 'Inherited from' and gives a 'Read through' address in this Agent's own system memory.",
+    'amalit_agent_processes',
+    "List an Agent's processes (cor:dmo:050:16): the ones it starts or owns, listed in its processes index (Agent.processesIndexRef) with each edge's Trigger, then the ones it's involved in, derived from stage edges (named 'stage …') to one of its tasks, which carry no trigger. Each is listed once, with its Kind. Same gate as amalit_agent_tasks; returns the same list as GraphQL agentProcessList. A base's process the Agent inherits says 'Inherited from' and gives a 'Read through' address in this Agent's own system memory.",
     SHAPE_HADRON_AGENT_PROCESSES,
     async ({ agentRef: ref }) => {
       try {
@@ -264,7 +264,7 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   };
 
   server.tool(
-    'hadron_agent_boot_prompt',
+    'amalit_agent_boot_prompt',
     "Read the compiled boot prompt an Agent would be served now, rendered, without binding a worker (cor:agt:040:05, :10): for an MCP-only agent reading its own prompt. Without appRef, the Agent's own prompt (for whoever may read the Agent's system memory); with appRef, what a chat in that App would be given (the install's prompt, then the Agent's), for a participant of that App where the Agent is installed and you may chat with it (an App key only for its own App). Platform variables are filled as a chat fills them: worker.name is the Agent's name, worker.role its persona role, reports-to, signature and trailer are empty, and session.llmModel is the llmModel you pass (empty if you omit it). No derived blocks are appended. A pure read: nothing is bound, no session is started or ended, nothing is recorded, and the answer is the current serve, not what your session was given. Refusals: AGENT_NOT_FOUND for an Agent that doesn't exist or that you can't see, and for an App you don't participate in, one the Agent isn't installed in, or whose licence lapsed; then the serve's own BOOT_PROMPT_NOT_SET, BOOT_PROMPT_TARGET_DELETED, BOOT_PROMPT_NOT_APPROVED or BOOT_PROMPT_NOT_SIGNED. The output is three header lines, a blank line, then the text exactly as GraphQL agentServedBootPrompt returns it.",
     SHAPE_HADRON_AGENT_BOOT_PROMPT,
     async ({ agentRef: ref, appRef, llmModel }) => {
@@ -284,8 +284,8 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
-    'hadron_agent_set_base',
-    "Set, change or clear an Agent's base (cor:dmo:050:14): the one Agent it extends and inherits from (Agent.extendsAgentId). Pass the base's ID or URN to set or change it, or null to clear it. Only whoever manages the Agent may change its base; managing the base is not enough. Refusals, in this order: for the Agent you're changing, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you can't read (an Agent you can't read is never confirmed to exist), and FORBIDDEN when you can read it but don't manage it; for the base, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you hold no licence to; then AGENT_ORG_GRANT_REQUIRED, AGENT_ORG_GRANT_INACTIVE or AGENT_SUBSCRIPTION_REQUIRED (extending another organisation's Agent needs the grant a cross-organisation include needs); then AGENT_BASE_CYCLE (an Agent can't extend itself or an Agent that extends it) and AGENT_BASE_CHAIN_TOO_LONG (at most 10 Agents in a chain, counting every Agent that already extends this one). The same mutation as GraphQL setAgentBase. Read what it now inherits with hadron_agent_tasks / hadron_agent_processes.",
+    'amalit_agent_set_base',
+    "Set, change or clear an Agent's base (cor:dmo:050:14): the one Agent it extends and inherits from (Agent.extendsAgentId). Pass the base's ID or URN to set or change it, or null to clear it. Only whoever manages the Agent may change its base; managing the base is not enough. Refusals, in this order: for the Agent you're changing, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you can't read (an Agent you can't read is never confirmed to exist), and FORBIDDEN when you can read it but don't manage it; for the base, AGENT_NOT_FOUND when it doesn't exist, is retired, or is one you hold no licence to; then AGENT_ORG_GRANT_REQUIRED, AGENT_ORG_GRANT_INACTIVE or AGENT_SUBSCRIPTION_REQUIRED (extending another organisation's Agent needs the grant a cross-organisation include needs); then AGENT_BASE_CYCLE (an Agent can't extend itself or an Agent that extends it) and AGENT_BASE_CHAIN_TOO_LONG (at most 10 Agents in a chain, counting every Agent that already extends this one). The same mutation as GraphQL setAgentBase. Read what it now inherits with amalit_agent_tasks / amalit_agent_processes.",
     SHAPE_HADRON_AGENT_SET_BASE,
     async ({ agentRef: ref, baseRef }) => {
       try {
@@ -304,8 +304,8 @@ export function registerAgentDefinitionTools(server: McpServer, deps: { db: Pris
   );
 
   server.tool(
-    'hadron_agent_set_index_refs',
-    "Set or clear an Agent's tasks-index and processes-index pointers (cor:dmo:050:15, :16; Agent.tasksIndexRef and Agent.processesIndexRef). The index node's incoming edges, named for their trigger, are what hadron_agent_tasks and hadron_agent_processes list as Triggers. Each pointer has three states: omit it to leave it as it is, pass null to clear it, or pass a node's ID or URN to set it. Only whoever manages the Agent may change them. Refusals: AGENT_NOT_FOUND when the Agent doesn't exist, is retired, or is one you can't read, FORBIDDEN when you can read it but don't manage it, and NODE_NOT_FOUND for an index node that doesn't exist or that you can't read. The same mutation as GraphQL setAgentIndexRefs.",
+    'amalit_agent_set_index_refs',
+    "Set or clear an Agent's tasks-index and processes-index pointers (cor:dmo:050:15, :16; Agent.tasksIndexRef and Agent.processesIndexRef). The index node's incoming edges, named for their trigger, are what amalit_agent_tasks and amalit_agent_processes list as Triggers. Each pointer has three states: omit it to leave it as it is, pass null to clear it, or pass a node's ID or URN to set it. Only whoever manages the Agent may change them. Refusals: AGENT_NOT_FOUND when the Agent doesn't exist, is retired, or is one you can't read, FORBIDDEN when you can read it but don't manage it, and NODE_NOT_FOUND for an index node that doesn't exist or that you can't read. The same mutation as GraphQL setAgentIndexRefs.",
     SHAPE_HADRON_AGENT_SET_INDEX_REFS,
     async ({ agentRef: ref, tasksIndexRef, processesIndexRef }) => {
       try {

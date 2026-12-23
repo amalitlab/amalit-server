@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 /**
- * 033-rag-vector-retrieval US3 — mode:hybrid (RRF fusion) on hadron_find_nodes.
+ * 033-rag-vector-retrieval US3 — mode:hybrid (RRF fusion) on amalit_find_nodes.
  *
  * What US3 pins (SC-007):
  *   - No `mode` → byte-identical to today's keyword search (no [degraded],
@@ -136,7 +136,7 @@ async function findNodes(args: {
     memoryUrn: memUrn,
   };
   if (args.mode) params.mode = args.mode;
-  return srv.callToolText('hadron_find_nodes', params);
+  return srv.callToolText('amalit_find_nodes', params);
 }
 
 describe('US3 — `mode:hybrid` runs RRF over keyword + vector halves', () => {

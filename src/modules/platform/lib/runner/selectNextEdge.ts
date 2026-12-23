@@ -26,6 +26,7 @@ import {
   evaluateEdgeCondition,
   type MemoryLayerHandle,
 } from '../../../core/lib/edge-conditions/index.js';
+import { isRoutingEdgeName } from '../../../core/lib/edgeType.js';
 import { buildPrismaMemoryLayer } from '../../../core/lib/edge-conditions/prisma-memory-layer.js';
 import { emitNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 
@@ -59,7 +60,7 @@ export class EdgeConditionEvalError extends Error {
 
 /** D-MN-4 grammar: `next` or `next.<anything>` routes; nothing else does. */
 export function isRoutingName(name: string): boolean {
-  return name === 'next' || name.startsWith('next.');
+  return isRoutingEdgeName(name); // #721: one definition, in core beside the write-time shim
 }
 
 /** Routing name of an edge: explicit name, else the loc's derived segment. */

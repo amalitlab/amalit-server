@@ -413,7 +413,7 @@ describe('#2024 repair carve-out stays narrow', () => {
   });
 });
 
-// #3082: the 'MCP parity' describe (hadron_agent_ticker_template_create/list/update/delete) is removed with the disabled
+// #3082: the 'MCP parity' describe (amalit_agent_ticker_template_create/list/update/delete) is removed with the disabled
 // tools. The same rules stay pinned above through the resolvers: create/list/update (revision mismatch)/delete
 // (this file, lines ~48-86) and the unauthorized caller refusals (FORBIDDEN / TICKER_TEMPLATE_NOT_FOUND, ~140-153).
 

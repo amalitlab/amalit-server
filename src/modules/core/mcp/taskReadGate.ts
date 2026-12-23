@@ -1,6 +1,6 @@
 /**
  * #1329 — task readability on the MCP write surface. A refusal's READABLE promises
- * that `hadron_get_node` loads the task, so MCP asks the gate that tool applies,
+ * that `amalit_get_node` loads the task, so MCP asks the gate that tool applies,
  * on the write's own transaction. GraphQL's gate is not this one: for user-backed
  * principals (holdings, shared personal memories, App-scoped own memories) the two
  * disagree (hadron-server#3519), and that memory is then concealed here, as a task

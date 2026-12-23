@@ -634,7 +634,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     return new GraphQLError(
       `Session "${sessionRef}" is DORMANT — nothing has driven it for longer than its App's dormancy threshold, ` +
         'so no agent act resumes it. Its holder must start a new session for this worker ' +
-        '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`), which ends this one as superseded.',
+        '(CLI: `amalit team session start --as <worker>`; MCP: `amalit_start_session`), which ends this one as superseded.',
       { extensions: { code: 'SESSION_NOT_LIVE', reason: 'DORMANT' } },
     );
   }
@@ -642,7 +642,7 @@ function sessionNotLiveError(sessionRef: string, reason?: ResumeRefusalReason): 
     `Session "${sessionRef}" is not live — nothing has driven it inside its idle window, and it cannot be resumed here. ` +
       'Only the person holding the worker\'s name can resume their own lapsed session, by posting, reading or marking read ' +
       'through it, and only while no other session on that worker is live. Otherwise start a new session for this worker ' +
-      '(CLI: `amalit team session start --as <worker>`; MCP: `hadron_start_session`). While a session is live, ' +
+      '(CLI: `amalit team session start --as <worker>`; MCP: `amalit_start_session`). While a session is live, ' +
       'posting, reading and marking read through it keep it live.',
     // #5000: the failed condition as a code, never another worker or session (cor:agt:020:09).
     { extensions: { code: 'SESSION_NOT_LIVE', ...(reason ? { reason } : {}) } },
@@ -1269,7 +1269,7 @@ async function postToChannelRoot(
 
   // #1061 — a chat message IS a node, so posting one is a write on the team's
   // shared chat memory. This was one of the largest blind spots in the old
-  // instrumentation: `hadron_team_chat_post` created more nodes on a busy day
+  // instrumentation: `amalit_team_chat_post` created more nodes on a busy day
   // than every instrumented write tool combined, and counted for none of it.
   if (!opts.system) {
     nodesUsed(

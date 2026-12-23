@@ -42,7 +42,7 @@ export function registerSecretTools(server: McpServer, { db, auth }: { db: Prism
     try { return { content: [{ type: 'text' as const, text: JSON.stringify(await run()) }] }; }
     catch (error) { return toolErrorResult(error, () => 'Secret metadata is unavailable.', 'secret_metadata'); }
   };
-  server.tool('hadron_list_secrets',
+  server.tool('amalit_list_secrets',
     'List App-secret metadata as a person entitled to inspect the App. Returns a page (items, total, hasMore), never a secret value, ciphertext or read-client id. App keys, runs and impersonated sessions see an empty page. No store, use or reveal is available over MCP.',
     SHAPE_LIST_SECRETS, ({ app, limit, offset }) => result(async () => {
       const ctx = context();
@@ -50,8 +50,8 @@ export function registerSecretTools(server: McpServer, { db, auth }: { db: Prism
       const items = await Promise.all(page.items.map(row => metadata(row, ctx)));
       return { items, total: page.total, hasMore: (offset ?? 0) + items.length < page.total };
     }));
-  server.tool('hadron_get_secret',
-    'Get App-secret metadata by id or URN as a person entitled to inspect it. Missing, unreadable and non-App secrets return null. Never returns a value, ciphertext or read-client id. Request a pending read grant with hadron_create_grant in an App you manage; a person must sign it. MCP cannot store, use or reveal a secret.',
+  server.tool('amalit_get_secret',
+    'Get App-secret metadata by id or URN as a person entitled to inspect it. Missing, unreadable and non-App secrets return null. Never returns a value, ciphertext or read-client id. Request a pending read grant with amalit_create_grant in an App you manage; a person must sign it. MCP cannot store, use or reveal a secret.',
     SHAPE_GET_SECRET, ({ ref }) => result(async () => {
       const ctx = context();
       const row = await secretQueries.secret({}, { ref }, ctx);

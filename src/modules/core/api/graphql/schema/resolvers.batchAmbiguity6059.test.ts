@@ -2,7 +2,7 @@
  * #6059 (cor:api:040:03 r8; cor:urn:030:02): an explicit-ref batch read that names a node under a legacy memory
  * address held by several live memories.
  *
- * Two doors, one rule: MCP `hadron_get_nodes` (refs) and GraphQL `nodeBatch(refs:)`.
+ * Two doors, one rule: MCP `amalit_get_nodes` (refs) and GraphQL `nodeBatch(refs:)`.
  *  - The caller reads at least one claimant: the WHOLE batch is refused with the ambiguous-address error, naming no
  *    memory and no count, even when other refs of the batch are readable.
  *  - The caller reads none: partial success. The entry is listed unavailable exactly like a never-existing address and
@@ -153,14 +153,14 @@ function mcp(): ReturnType<typeof createTestableMcpServer> {
 }
 const mcpBatch = async (refs: string[]): Promise<string> => {
   try {
-    return JSON.stringify(await mcp().callTool('hadron_get_nodes', { refs }));
+    return JSON.stringify(await mcp().callTool('amalit_get_nodes', { refs }));
   } catch (e) {
     return `thrown ${(e as Error).name}: ${(e as Error).message}`;
   }
 };
 
 const doors: Record<string, (refs: string[]) => Promise<string>> = {
-  'MCP hadron_get_nodes refs': mcpBatch,
+  'MCP amalit_get_nodes refs': mcpBatch,
   'GraphQL nodeBatch(refs:)': gqlBatch,
 };
 const AMBIGUOUS = /AMBIGUOUS_LEGACY_URN|AmbiguousLegacyUrn/;

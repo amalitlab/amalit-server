@@ -1,5 +1,5 @@
 /**
- * hadron-server#7217 (cor:api:120:04, cor:api:090:04): `hadron_find_nodes` passes `FindNodesResult.hasMore` on and
+ * hadron-server#7217 (cor:api:120:04, cor:api:090:04): `amalit_find_nodes` passes `FindNodesResult.hasMore` on and
  * takes an `offset`, so an agent can tell a full last page from a page with more behind it and fetch the next one.
  *
  * - `hasMore: true` prints `[has_more]` with the offset to send next; `false` prints no paging note; `null` (vector,
@@ -27,7 +27,7 @@ let memId: string;
 const nodeIds: string[] = [];
 
 const call = (args: Record<string, unknown>): Promise<string> =>
-  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('hadron_find_nodes', {
+  createTestableMcpServer({ userId, roles: [], clientId: `user:${userId}` }).callToolText('amalit_find_nodes', {
     memoryUrn: MEM,
     brief: true,
     ...args,
@@ -315,7 +315,7 @@ describe('#7217 the tool description names offset and both notes', () => {
     const { SHAPE_HADRON_FIND_NODES } = await import('../../modules/core/mcp/coreToolShapes.js');
     expect(Object.keys(SHAPE_HADRON_FIND_NODES)).toContain('offset');
     const src = (await import('node:fs')).readFileSync(new URL('../../modules/core/mcp/nodeFindTools.ts', import.meta.url), 'utf8'); // #7499: the tool's own file
-    const desc = /server\.tool\(\s*'hadron_find_nodes',\s*'([^]*?)',\s*SHAPE_HADRON_FIND_NODES/.exec(src)?.[1] ?? '';
+    const desc = /server\.tool\(\s*'amalit_find_nodes',\s*'([^]*?)',\s*SHAPE_HADRON_FIND_NODES/.exec(src)?.[1] ?? '';
     expect(desc).toContain('`offset`');
     expect(desc).toContain('[has_more]');
     expect(desc).toContain('[has_more_unknown]');

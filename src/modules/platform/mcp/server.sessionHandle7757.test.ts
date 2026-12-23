@@ -1,12 +1,12 @@
 /**
  * #7757 — a session handle names the session wherever a session is accepted (QVB: the `session` argument, the session
- * header on /mcp and /graphql, and `hadron_end_session`'s `id`), and a write that names a session that cannot be
+ * header on /mcp and /graphql, and `amalit_end_session`'s `id`), and a write that names a session that cannot be
  * resolved is refused with a typed error and writes nothing (QVC). Over the real HTTP boundary.
  *
  * Red before the fix, by defect:
  *   D1 the `session` argument by handle was refused `[session_not_bound]`        -> "the session argument by handle"
  *   D2 the header by handle bound nothing and the write ran unattributed          -> "the header by handle", "GraphQL header by handle"
- *   D3 `hadron_end_session` with a handle said `Session not found.`               -> "hadron_end_session by handle"
+ *   D3 `amalit_end_session` with a handle said `Session not found.`               -> "amalit_end_session by handle"
  *   D4 a write with an unresolvable header succeeded unattributed                 -> "a write under an unresolvable header is refused"
  * The reverse: a handle never resolves to another user's session; a stale header locks nobody out.
  */
@@ -103,8 +103,8 @@ const nobody = { createdByWorkerId: null, createdByAgentId: null };
 describe('#7757 a handle names the session wherever a session is named', () => {
   it('the session argument by handle credits the write, as the id does', async () => {
     const call = await mcpConnection();
-    expect(isError(await call('hadron_create_node', { urn: uri('arg:id'), name: 'a', session: sessionId }))).toBe(false);
-    const text = await call('hadron_create_node', { urn: uri('arg:handle'), name: 'b', session: HANDLE });
+    expect(isError(await call('amalit_create_node', { urn: uri('arg:id'), name: 'a', session: sessionId }))).toBe(false);
+    const text = await call('amalit_create_node', { urn: uri('arg:handle'), name: 'b', session: HANDLE });
     expect(isError(text), text).toBe(false);
     expect(await attributionAt('arg:handle')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
     expect(await attributionAt('arg:id')).toEqual(await attributionAt('arg:handle'));
@@ -112,7 +112,7 @@ describe('#7757 a handle names the session wherever a session is named', () => {
 
   it('the header by handle credits the write on /mcp', async () => {
     const call = await mcpConnection();
-    const text = await call('hadron_create_node', { urn: uri('hdr:handle'), name: 'h' }, HANDLE);
+    const text = await call('amalit_create_node', { urn: uri('hdr:handle'), name: 'h' }, HANDLE);
     expect(isError(text), text).toBe(false);
     expect(await attributionAt('hdr:handle')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
   });
@@ -123,27 +123,27 @@ describe('#7757 a handle names the session wherever a session is named', () => {
     expect(await gqlNode('gql:handle')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
   });
 
-  it('hadron_end_session by handle ends the session', async () => {
+  it('amalit_end_session by handle ends the session', async () => {
     const call = await mcpConnection();
-    const text = await call('hadron_end_session', { id: HANDLE });
+    const text = await call('amalit_end_session', { id: HANDLE });
     expect(isError(text), text).toBe(false);
     expect((await db.session.findUniqueOrThrow({ where: { id: sessionId } })).endedAt).not.toBeNull();
   });
 
   it('a handle never resolves to another person\'s session', async () => {
     const call = await mcpConnection();
-    const byArg = await call('hadron_create_node', { urn: uri('foreign:arg'), name: 'f', session: FOREIGN_HANDLE });
+    const byArg = await call('amalit_create_node', { urn: uri('foreign:arg'), name: 'f', session: FOREIGN_HANDLE });
     expect(isError(byArg), byArg).toBe(true);
-    const byHeader = await call('hadron_create_node', { urn: uri('foreign:hdr'), name: 'f' }, FOREIGN_HANDLE);
+    const byHeader = await call('amalit_create_node', { urn: uri('foreign:hdr'), name: 'f' }, FOREIGN_HANDLE);
     expect(isError(byHeader), byHeader).toBe(true);
-    const ended = await call('hadron_end_session', { id: FOREIGN_HANDLE });
+    const ended = await call('amalit_end_session', { id: FOREIGN_HANDLE });
     expect(ended).toContain('Session not found');
     expect(await db.session.count({ where: { endedAt: { not: null } } })).toBe(0);
     expect(await attributionAt('foreign:arg')).toBeNull();
     expect(await attributionAt('foreign:hdr')).toBeNull();
     // and the other person's own key does resolve its own handle (the resolver is per person, not a global table)
     const theirs = await mcpConnectionAs(otherToken);
-    expect(isError(await theirs('hadron_whoami', { session: FOREIGN_HANDLE }))).toBe(false);
+    expect(isError(await theirs('amalit_whoami', { session: FOREIGN_HANDLE }))).toBe(false);
   });
 });
 
@@ -166,9 +166,9 @@ describe('#7757 the same holds under the X-Amalit-Session spelling of the header
 
   it('a handle credits the write, and an unresolvable name is refused, on /mcp and /graphql', async () => {
     const call = await mcpConnection();
-    expect(isError(await call('hadron_create_node', { urn: uri('alias:handle'), name: 'a' }, HANDLE))).toBe(false);
+    expect(isError(await call('amalit_create_node', { urn: uri('alias:handle'), name: 'a' }, HANDLE))).toBe(false);
     expect(await attributionAt('alias:handle')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
-    expect(isError(await call('hadron_create_node', { urn: uri('alias:stale'), name: 's' }, 'no-such-handle'))).toBe(true);
+    expect(isError(await call('amalit_create_node', { urn: uri('alias:stale'), name: 's' }, 'no-such-handle'))).toBe(true);
     expect(await attributionAt('alias:stale')).toBeNull();
     const ok = await graphql(CREATE, createInput('alias:gql'), HANDLE);
     expect(ok.body.errors).toBeUndefined();
@@ -189,7 +189,7 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
   it.each(unresolvable)('MCP: a write under a %s header is refused and writes nothing', async (which) => {
     const header = await stale(which);
     const call = await mcpConnection();
-    const text = await call('hadron_create_node', { urn: uri(`stale:${which}`), name: 's' }, header);
+    const text = await call('amalit_create_node', { urn: uri(`stale:${which}`), name: 's' }, header);
     expect(isError(text), text).toBe(true);
     expect(text).toContain('session_not_bound');
     expect(await attributionAt(`stale:${which}`)).toBeNull();
@@ -216,15 +216,15 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
     const read = await graphql('query { __typename }', {}, sessionId);
     expect(read.body.errors).toBeUndefined();
     const call = await mcpConnection();
-    expect(isError(await call('hadron_whoami', {}, sessionId))).toBe(false);
-    // the late-metrics path of hadron_end_session for an ended session is kept
-    const end = await call('hadron_end_session', { id: sessionId, inputTokens: 1 }, sessionId);
+    expect(isError(await call('amalit_whoami', {}, sessionId))).toBe(false);
+    // the late-metrics path of amalit_end_session for an ended session is kept
+    const end = await call('amalit_end_session', { id: sessionId, inputTokens: 1 }, sessionId);
     expect(end).not.toContain('session_not_bound');
   });
 
   it('a stale header does not refuse a call whose own `session` argument resolves: the argument answers for the call', async () => {
     const call = await mcpConnection();
-    const text = await call('hadron_create_node', { urn: uri('arg:over'), name: 'o', session: HANDLE }, 'no-such-handle');
+    const text = await call('amalit_create_node', { urn: uri('arg:over'), name: 'o', session: HANDLE }, 'no-such-handle');
     expect(isError(text), text).toBe(false);
     expect(await attributionAt('arg:over')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
   });
@@ -269,7 +269,7 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
     // session ids are caller-chosen: the other person opens (and ends) sessions whose ids are my handle
     await db.session.create({ data: { id: HANDLE, appId: mine.appId, userId: other.id, type: 'DEVELOPER', startedAt: new Date() } });
     const call = await mcpConnection();
-    expect(isError(await call('hadron_create_node', { urn: uri('shadow:mcp'), name: 'm' }, HANDLE))).toBe(false);
+    expect(isError(await call('amalit_create_node', { urn: uri('shadow:mcp'), name: 'm' }, HANDLE))).toBe(false);
     expect(await attributionAt('shadow:mcp')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
     expect((await graphql(CREATE, createInput('shadow:gql'), HANDLE)).body.errors).toBeUndefined();
     expect(await gqlNode('shadow:gql')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
@@ -288,7 +288,7 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
       const sid = init.headers.get('mcp-session-id')!;
       const write = await fetch(`${baseUrl}/mcp`, {
         method: 'POST', headers: { ...authHeaders(header), 'mcp-session-id': sid },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'hadron_create_node', arguments: { urn: uri(`init:${header}`), name: 'i' } } }),
+        body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'amalit_create_node', arguments: { urn: uri(`init:${header}`), name: 'i' } } }),
       });
       expect(isError(await write.text()), header).toBe(true);
       expect(await attributionAt(`init:${header}`)).toBeNull();
@@ -306,9 +306,9 @@ describe('#7757 a write under an unresolvable session is refused, and nothing is
 
   it('control: a write with no header, and one naming an open session, is not refused', async () => {
     const call = await mcpConnection();
-    expect(isError(await call('hadron_create_node', { urn: uri('ctl:none'), name: 'n' }))).toBe(false);
+    expect(isError(await call('amalit_create_node', { urn: uri('ctl:none'), name: 'n' }))).toBe(false);
     expect(await attributionAt('ctl:none')).toEqual(nobody);
-    expect(isError(await call('hadron_create_node', { urn: uri('ctl:id'), name: 'i' }, sessionId))).toBe(false);
+    expect(isError(await call('amalit_create_node', { urn: uri('ctl:id'), name: 'i' }, sessionId))).toBe(false);
     expect(await attributionAt('ctl:id')).toEqual({ createdByWorkerId: worker.id, createdByAgentId: agent.id });
   });
 });

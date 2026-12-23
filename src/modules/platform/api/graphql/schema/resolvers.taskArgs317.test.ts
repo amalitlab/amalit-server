@@ -2,7 +2,7 @@
  * #317 — required task-argument validation (spec cor:dmo:060:11, v1).
  *
  * `Mutation.runTask` is the one enforcement point (GraphQL, the CLI and MCP
- * `hadron_run_task` all reach it). A task node whose `data.args` is an object
+ * `amalit_run_task` all reach it). A task node whose `data.args` is an object
  * declares arguments; every one with `required: true` and no `default` must be
  * present (key present, not null) in the caller's `args`, or the call is refused
  * `BAD_USER_INPUT` naming ALL the missing ones — before any rendering, run,

@@ -29,7 +29,7 @@ export function ownsSession(
 /**
  * May a PURE App principal WRITE this session of its own App: update it, end it, or record work against it?
  * The App branch of the session write gate, shared by GraphQL `requireSessionWriteAccess` and MCP
- * `hadron_end_session` so the two surfaces cannot drift (#931 and #1934 both found them apart).
+ * `amalit_end_session` so the two surfaces cannot drift (#931 and #1934 both found them apart).
  *
  * cor:agt:070:04, a host key never drives the session it starts, where "drives" is ANY session write (Ada's ruling,
  * team chat #11486). So, beyond the same-App requirement (#932):
@@ -65,7 +65,7 @@ export async function appPrincipalMayWriteSession(
 /**
  * #1969 (cor:agt:070:07: every call the platform refuses a host key is recorded) — the session write gate's App branch
  * WITH its use record, the one call both surfaces make: GraphQL `requireSessionWriteAccess` (updateSession, endSession,
- * and the gate's other callers) and MCP `hadron_end_session`. So a refusal is recorded once, at one site, whichever
+ * and the gate's other callers) and MCP `amalit_end_session`. So a refusal is recorded once, at one site, whichever
  * surface refused it.
  *
  * The DECISION is `appPrincipalMayWriteSession`'s alone and is taken first; the record is written afterwards, apart

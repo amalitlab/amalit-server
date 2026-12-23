@@ -1,5 +1,5 @@
 /**
- * #4345 — hadron_run_task's `memory` hint accepts the memory URN forms its tool
+ * #4345 — amalit_run_task's `memory` hint accepts the memory URN forms its tool
  * description and cor:api:020:01 promise ("loose name or URN"). The match goes
  * through the shared URN parser against the readable candidate set only, so an
  * unreadable URN and a non-existent URN get the same answer (cor:api:140:03).
@@ -66,10 +66,10 @@ beforeEach(async () => {
 });
 
 async function run(auth: AuthContext, memory: string): Promise<string> {
-  return createTestableMcpServer(auth).callToolText('hadron_run_task', { task: 'Go', memory });
+  return createTestableMcpServer(auth).callToolText('amalit_run_task', { task: 'Go', memory });
 }
 
-describe('hadron_run_task memory hint — URN forms (#4345)', () => {
+describe('amalit_run_task memory hint — URN forms (#4345)', () => {
   it('accepts the canonical hrn:mem: URN', async () => {
     const text = await run(asAdmin(), `hrn:mem:${alpha.urn.replace('::', ':')}`);
     expect(text).toContain('Body of Alpha');

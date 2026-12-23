@@ -5,7 +5,7 @@
  * 7507463135): any authenticated caller, a person OR a key, reads the value; an anonymous caller reads null. Only 40
  * lowercase hex is ever returned; anything else (unset, empty, short, upper-case, padded) answers null and never echoes
  * the raw text. The field is always in the schema (not switch-owned), so GET /capabilities needs no token. GraphQL and
- * MCP `hadron_server_info` stay in parity. The image build records the SHA as the `AMALIT_COMMIT_SHA` build argument.
+ * MCP `amalit_server_info` stay in parity. The image build records the SHA as the `AMALIT_COMMIT_SHA` build argument.
  */
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -83,14 +83,14 @@ describe('#5961 GraphQL serverInfo.commit', () => {
   });
 });
 
-describe('#5961 MCP hadron_server_info parity', () => {
+describe('#5961 MCP amalit_server_info parity', () => {
   const asUser = (): AuthContext => ({ userId, roles: [], clientId: `user:${userId}` });
   const asKey = (): AuthContext => ({ appId, roles: [] });
 
   it('reports the same commit as GraphQL, for a user and for a key', async () => {
     vi.stubEnv('AMALIT_COMMIT_SHA', SHA);
     for (const auth of [asUser(), asKey()]) {
-      const text = await createTestableMcpServer(auth).callToolText('hadron_server_info', {});
+      const text = await createTestableMcpServer(auth).callToolText('amalit_server_info', {});
       expect(text).toMatch(new RegExp(`^commit: ${SHA}$`, 'm'));
     }
   });
@@ -98,7 +98,7 @@ describe('#5961 MCP hadron_server_info parity', () => {
   it('reports none, never the raw text, when the value is malformed or unset', async () => {
     for (const value of ['abc123', undefined]) {
       vi.stubEnv('AMALIT_COMMIT_SHA', value);
-      const text = await createTestableMcpServer(asUser()).callToolText('hadron_server_info', {});
+      const text = await createTestableMcpServer(asUser()).callToolText('amalit_server_info', {});
       expect(text).toMatch(/^commit: none$/m);
       expect(text).not.toContain('abc123');
     }
@@ -106,7 +106,7 @@ describe('#5961 MCP hadron_server_info parity', () => {
 
   it('a principal-less context (no user, no key) gets none, as GraphQL answers anonymous null', async () => {
     vi.stubEnv('AMALIT_COMMIT_SHA', SHA);
-    const text = await createTestableMcpServer({ roles: [] } as AuthContext).callToolText('hadron_server_info', {});
+    const text = await createTestableMcpServer({ roles: [] } as AuthContext).callToolText('amalit_server_info', {});
     expect(text).toMatch(/^commit: none$/m);
     expect(text).not.toContain(SHA);
   });

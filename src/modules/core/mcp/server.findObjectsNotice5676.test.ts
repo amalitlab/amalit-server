@@ -1,5 +1,5 @@
 /**
- * #5676 item 1 (cor:sec:040:05, cor:api:170:03, cor:api:020:01): `hadron_find_objects` gates the encrypted-data notice through
+ * #5676 item 1 (cor:sec:040:05, cor:api:170:03, cor:api:020:01): `amalit_find_objects` gates the encrypted-data notice through
  * `encryptedNoticeOf`, the one reading the GraphQL `findObjects` resolver already uses, not a hand-rolled
  * `result.encryptedLeftOut || result.degraded`. The real resolver has already narrowed its answer through the helper, so a result the
  * two gates read differently cannot come from a real call (spec FIT, issuecomment-7292532579): these pins stub
@@ -16,14 +16,14 @@ const MEM = 'hrn:mem:fo5676.example:enc';
 
 async function callWith(result: Record<string, unknown>): Promise<string> {
   vi.spyOn(objectQueries as any, 'findObjects').mockResolvedValue(result);
-  return createTestableMcpServer(auth).callToolText('hadron_find_objects', { memoryUrn: MEM, type: 'rec' });
+  return createTestableMcpServer(auth).callToolText('amalit_find_objects', { memoryUrn: MEM, type: 'rec' });
 }
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('#5676 hadron_find_objects reads the notice through encryptedNoticeOf', () => {
+describe('#5676 amalit_find_objects reads the notice through encryptedNoticeOf', () => {
   it('a non-string encryptedLeftOut entry is narrowed out, as the helper does', async () => {
     const out = JSON.parse(await callWith({ objects: [], total: 0, degraded: 'encrypted_data_left_out', encryptedLeftOut: [MEM, 42] }));
     expect(out.encryptedLeftOut).toEqual([MEM]);

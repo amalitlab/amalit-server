@@ -633,7 +633,7 @@ async function globalView(
     throw new GraphQLError(
       namedNotMember
         ? 'The named organization is not one you are a member of.'
-        // #1173: `orgId` is a GraphQL argument and `hadron_set_active_org` an
+        // #1173: `orgId` is a GraphQL argument and `amalit_set_active_org` an
         // MCP tool — a CLI user can type neither, and a portal user can click
         // neither. State the condition all three surfaces share.
         : `You belong to ${activeOrg.memberOrgIds.length} organizations and none is active.`,

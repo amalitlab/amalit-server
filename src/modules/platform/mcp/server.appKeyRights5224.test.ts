@@ -385,30 +385,30 @@ const READ_DOORS: Door[] = [
   g('memories filter memoryClasses', '{ memories(filter: { memoryClasses: [personal, private] }, limit: 200) { total items { id name } } }', () => ({}), false),
   g('globalSearch', 'query($q: String!) { globalSearch(query: $q) { total hits { id name } } }', (t) => ({ q: `${t.mark}N` }), false),
   // MCP
-  m('get_node(URN)', 'hadron_get_node', (t) => ({ urn: node(t) })),
-  m('get_nodes', 'hadron_get_nodes', (t) => ({ refs: [node(t), t.childId] })),
-  m('get_next_node', 'hadron_get_next_node', (t) => ({ parent: node(t) })),
-  m('list_nodes', 'hadron_list_nodes', (t) => ({ memoryUrn: mem(t) })),
-  m('validate', 'hadron_validate', (t) => ({ memoryUrn: mem(t) }), { reach: (out) => / in \d+ nodes/.test(out) }),
-  m('check_node_schema', 'hadron_check_node_schema', (t) => ({ nodeUrn: node(t) }), { reach: (out) => /Schema check|^\[schema\]/.test(out) }),
-  m('list_comments', 'hadron_list_comments', (t) => ({ targetRef: node(t) })),
-  m('get_comment', 'hadron_get_comment', (t) => ({ commentRef: t.commentId })),
-  m('get_object(id)', 'hadron_get_object', (t) => ({ ref: t.objectId })),
-  m('get_object(URN)', 'hadron_get_object', (t) => ({ ref: node(t, 'goal:one') })),
-  m('find_objects', 'hadron_find_objects', (t) => ({ memoryUrn: mem(t), type: 'goal' })),
-  m('find_objects match', 'hadron_find_objects', (t) => ({ memoryUrn: t.id, type: 'goal', match: { title: `${t.mark}O` } })),
-  m('get_recovery_node', 'hadron_get_recovery_node', (t) => ({ nodeRef: t.goneId })),
-  m('list_recovery_nodes', 'hadron_list_recovery_nodes', (t) => ({ memoryRef: t.id })),
-  m('list_recovery_edges', 'hadron_list_recovery_edges', (t) => ({ memoryRef: mem(t) })),
-  m('run_task by URN', 'hadron_run_task', (t) => ({ urn: node(t) })),
-  m('run_action', 'hadron_run_action', (t) => ({ urn: node(t) })),
-  m('find_nodes in the memory', 'hadron_find_nodes', (t) => ({ query: 'diary', memoryUrn: mem(t) })),
-  m('match_paths', 'hadron_match_paths', (t) => ({ memoryUrn: mem(t), paths: ['a.dart'] })),
-  m('list_memories', 'hadron_list_memories', () => ({}), false),
-  m('find_nodes keyword', 'hadron_find_nodes', (t) => ({ query: `${t.mark}C`, mode: 'keyword', memoryUrns: [mem(t)] })),
-  m('find_nodes regex', 'hadron_find_nodes', (t) => ({ query: `^${t.mark}C$`, mode: 'regex', memoryUrns: [mem(t)] })),
-  m('search', 'hadron_search', (t) => ({ query: `${t.mark}N`, scope: 'global' }), { byRef: false, echo: (t) => `No results for \\"${t.mark}N\\".` }),
-  m('include from PUBLIC knowledge', 'hadron_get_node', (t, w) => ({ urn: `hrn:node:${w.space.urn}:inc:${t.id}` }), false),
+  m('get_node(URN)', 'amalit_get_node', (t) => ({ urn: node(t) })),
+  m('get_nodes', 'amalit_get_nodes', (t) => ({ refs: [node(t), t.childId] })),
+  m('get_next_node', 'amalit_get_next_node', (t) => ({ parent: node(t) })),
+  m('list_nodes', 'amalit_list_nodes', (t) => ({ memoryUrn: mem(t) })),
+  m('validate', 'amalit_validate', (t) => ({ memoryUrn: mem(t) }), { reach: (out) => / in \d+ nodes/.test(out) }),
+  m('check_node_schema', 'amalit_check_node_schema', (t) => ({ nodeUrn: node(t) }), { reach: (out) => /Schema check|^\[schema\]/.test(out) }),
+  m('list_comments', 'amalit_list_comments', (t) => ({ targetRef: node(t) })),
+  m('get_comment', 'amalit_get_comment', (t) => ({ commentRef: t.commentId })),
+  m('get_object(id)', 'amalit_get_object', (t) => ({ ref: t.objectId })),
+  m('get_object(URN)', 'amalit_get_object', (t) => ({ ref: node(t, 'goal:one') })),
+  m('find_objects', 'amalit_find_objects', (t) => ({ memoryUrn: mem(t), type: 'goal' })),
+  m('find_objects match', 'amalit_find_objects', (t) => ({ memoryUrn: t.id, type: 'goal', match: { title: `${t.mark}O` } })),
+  m('get_recovery_node', 'amalit_get_recovery_node', (t) => ({ nodeRef: t.goneId })),
+  m('list_recovery_nodes', 'amalit_list_recovery_nodes', (t) => ({ memoryRef: t.id })),
+  m('list_recovery_edges', 'amalit_list_recovery_edges', (t) => ({ memoryRef: mem(t) })),
+  m('run_task by URN', 'amalit_run_task', (t) => ({ urn: node(t) })),
+  m('run_action', 'amalit_run_action', (t) => ({ urn: node(t) })),
+  m('find_nodes in the memory', 'amalit_find_nodes', (t) => ({ query: 'diary', memoryUrn: mem(t) })),
+  m('match_paths', 'amalit_match_paths', (t) => ({ memoryUrn: mem(t), paths: ['a.dart'] })),
+  m('list_memories', 'amalit_list_memories', () => ({}), false),
+  m('find_nodes keyword', 'amalit_find_nodes', (t) => ({ query: `${t.mark}C`, mode: 'keyword', memoryUrns: [mem(t)] })),
+  m('find_nodes regex', 'amalit_find_nodes', (t) => ({ query: `^${t.mark}C$`, mode: 'regex', memoryUrns: [mem(t)] })),
+  m('search', 'amalit_search', (t) => ({ query: `${t.mark}N`, scope: 'global' }), { byRef: false, echo: (t) => `No results for \\"${t.mark}N\\".` }),
+  m('include from PUBLIC knowledge', 'amalit_get_node', (t, w) => ({ urn: `hrn:node:${w.space.urn}:inc:${t.id}` }), false),
 ];
 
 /**
@@ -460,7 +460,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 1: outside a sessio
   it('reads PUBLIC knowledge on both surfaces (the key works)', async () => {
     const urn = `hrn:node:${w.space.urn}:diary`;
     expect(await gql(w.key, 'query($r: ID!) { node(ref: $r) { content } }', { r: urn })).toContain(`${w.space.mark}C`);
-    expect(await mcp(w.key, 'hadron_get_node', { urn })).toContain(`${w.space.mark}C`);
+    expect(await mcp(w.key, 'amalit_get_node', { urn })).toContain(`${w.space.mark}C`);
   });
 
   const checkRow = async (d: Door, o: { knownRed?: boolean } = {}) => {
@@ -609,9 +609,9 @@ const WIDEN_DOORS: Array<[string, Refusal, (c: Caller, t: Target, w: World) => P
   ['GraphQL transferMemoryOwnership', 'MEMORY_NOT_FOUND', (c, t, w) => gql(c, 'mutation($m: ID!, $u: ID!) { transferMemoryOwnership(memoryRef: $m, userRef: $u) { __typename } }', { m: t.id, u: w.leo })],
   ['GraphQL cloneMemory', 'MEMORY_NOT_FOUND', (c, t, w) => gql(c, 'mutation($m: ID!, $u: String!) { cloneMemory(ref: $m, targetUrn: $u) { id } }', { m: t.id, u: `hrn:mem:${w.root}:stolen` })],
   ['GraphQL cloneNode', { outside: 'NODE_NOT_FOUND', inside: 'FORBIDDEN' }, (c, t, w) => gql(c, 'mutation($m: ID!, $u: String) { cloneNode(sourceRef: $m, targetUrn: $u) { id } }', { m: t.nodeId, u: `hrn:node:${w.space.urn}:stolen` })],
-  // #5446: setAppMemoryWriteGrant, setAutomationReadGrant, automationReadGrants and hadron_set_automation_read_grant are removed.
+  // #5446: setAppMemoryWriteGrant, setAutomationReadGrant, automationReadGrants and amalit_set_automation_read_grant are removed.
   ['GraphQL setAssetPublicLink', 'UNAUTHENTICATED', (c, t) => gql(c, 'mutation($a: ID!) { setAssetPublicLink(assetRef: $a, enabled: true) { id } }', { a: t.assetId })],
-  ['MCP hadron_set_asset_public_link', 'UNAUTHENTICATED', (c, t) => mcp(c, 'hadron_set_asset_public_link', { asset: t.assetId, enabled: true })],
+  ['MCP amalit_set_asset_public_link', 'UNAUTHENTICATED', (c, t) => mcp(c, 'amalit_set_asset_public_link', { asset: t.assetId, enabled: true })],
 ];
 
 /** Everything that decides who reaches the memories. */
@@ -698,21 +698,21 @@ describe.each(['organization', 'user'] as const)('#5224 item 2: an App key of a 
 
   it('an App key is never offered a member or share tool on MCP', async () => {
     const w = await makeWorld(kind);
-    await mcp(w.key, 'hadron_whoami', {});
+    await mcp(w.key, 'amalit_whoami', {});
     const { body } = await mcpPost(w.key, 'tools/list', {});
     const names = (body.result.tools as Array<{ name: string }>).map((x) => x.name);
-    expect(names).toContain('hadron_set_asset_public_link');
+    expect(names).toContain('amalit_set_asset_public_link');
     // A new share or member tool must be added to the doors above before it passes here: matched by whole words of the
     // name, and by the MCP names the GraphQL doors would have.
     const words = (n: string) => n.split('_');
     expect(names.filter((n) => words(n).some((x) => /^(share|shares|shared|member|members|collaborator|collaborators|invite|invites)$/.test(x)))).toEqual([]);
-    const MUTATION_NAMES = [...SHARE_DOORS, ...MEMBER_DOORS].map(([n]) => `hadron_${n.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`);
+    const MUTATION_NAMES = [...SHARE_DOORS, ...MEMBER_DOORS].map(([n]) => `amalit_${n.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)}`);
     expect(names.filter((n) => MUTATION_NAMES.includes(n))).toEqual([]);
     // A tool that sets a grant or a public link is a widening door, and must be in the matrix or say why it is not.
     const NOT_MEMORY_GRANTS: Record<string, string> = {
-      hadron_set_automation_team_snapshot_grant: 'grants a read of the App\'s roster and tasks; it names no memory',
+      amalit_set_automation_team_snapshot_grant: 'grants a read of the App\'s roster and tasks; it names no memory',
     };
-    const widening = names.filter((n) => /^hadron_(set|create)_/.test(n) && words(n).some((x) => /^(grant|public)$/.test(x)));
+    const widening = names.filter((n) => /^amalit_(set|create)_/.test(n) && words(n).some((x) => /^(grant|public)$/.test(x)));
     expect(widening.filter((n) => !WIDEN_DOORS.some(([d]) => d === `MCP ${n}`) && !(n in NOT_MEMORY_GRANTS))).toEqual([]);
   });
 });
@@ -900,7 +900,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
         const session = (over: Record<string, unknown> = {}) => db.session.create({ data: { id: generateId(), appId: w.appId, userId: w.mia, agentId: w.agentId, memoryId: t.id, ...over } });
         const read = async (c: Caller) => (surface === 'GraphQL'
           ? gql(c, 'query($r: ID!) { node(ref: $r) { content } }', { r: node(t) })
-          : mcp(c, 'hadron_get_node', { urn: node(t) }));
+          : mcp(c, 'amalit_get_node', { urn: node(t) }));
         return { w, t, session, read };
       };
 
@@ -940,7 +940,7 @@ describe.each(['organization', 'user'] as const)('#5224 item 3: in a session, th
           const other = await seed(w, cls, shape);
           const out = surface === 'GraphQL'
             ? await gql(c, 'query($r: ID!) { node(ref: $r) { content } }', { r: node(other) })
-            : await mcp(c, 'hadron_get_node', { urn: node(other) });
+            : await mcp(c, 'amalit_get_node', { urn: node(other) });
           for (const f of LIVE_MARKS) expect(out, shape).not.toContain(`${other.mark}${f}`);
         }
       }, ITEM_3_TEST_MS);

@@ -319,10 +319,10 @@ async function mountedMcp(supplied: string) {
     const listed = await decode(await post({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }));
     expect(listed.error).toBeUndefined();
     const names: string[] = listed.result.tools.map((tool: { name: string }) => tool.name);
-    expect(names).toContain('hadron_find_nodes'); // mounted protocol really executed
+    expect(names).toContain('amalit_find_nodes'); // mounted protocol really executed
     // Negative tool-name inventory only: no MCP consumer is executed or invented here.
-    expect(names).not.toContain('hadron_start_agent_session');
-    expect(names).not.toContain('hadron_link_memory_to_user');
+    expect(names).not.toContain('amalit_start_agent_session');
+    expect(names).not.toContain('amalit_link_memory_to_user');
   } finally {
     if (session) {
       const closed = await fetch(endpoint, { method: 'DELETE', headers: headers() });

@@ -459,44 +459,44 @@ describe('#2044 install memory — a first write never outlives the authority it
   });
 });
 
-// ── MCP: `install: { app, agent }` on hadron_create_node / hadron_update_node ──────────────────
+// ── MCP: `install: { app, agent }` on amalit_create_node / amalit_update_node ──────────────────
 import { createTestableMcpServer } from '../../../../../composition/mcp/server.js';
 import type { AuthContext } from '../../../../auth/middleware/auth.js';
 
 describe('#2044 install memory — MCP target', () => {
   const mcpAuth = (userId: string) => ({ userId, organizationId: orgId, roles: [], clientId: `user:${userId}` }) as AuthContext;
 
-  it('hadron_create_node / hadron_update_node write the install memory; a non-manager is refused and nothing is created', async () => {
+  it('amalit_create_node / amalit_update_node write the install memory; a non-manager is refused and nothing is created', async () => {
     const f = await fixture();
     const install = { app: f.app.id, agent: f.agent.id };
     const denied = await createTestableMcpServer(mcpAuth(f.member.id))
-      .callToolText('hadron_create_node', { urn: 'prompts:lane', name: 'Lane', content: 'x', install });
+      .callToolText('amalit_create_node', { urn: 'prompts:lane', name: 'Lane', content: 'x', install });
     expect(denied).toMatch(/Forbidden|forbidden|denied/i);
     expect(await f.installRows()).toHaveLength(0);
 
     const created = await createTestableMcpServer(mcpAuth(f.admin.id))
-      .callToolText('hadron_create_node', { urn: 'prompts:lane', name: 'Lane', content: 'first', install });
+      .callToolText('amalit_create_node', { urn: 'prompts:lane', name: 'Lane', content: 'first', install });
     expect(created).toContain("install memory");
     const [row] = await f.installRows();
     expect(row).toBeTruthy();
     expect((await db.node.findFirstOrThrow({ where: { memoryId: row!.id, loc: 'prompts:lane' } })).content).toBe('first');
 
     const updated = await createTestableMcpServer(mcpAuth(f.admin.id))
-      .callToolText('hadron_update_node', { urn: 'prompts:lane', content: 'second', install });
+      .callToolText('amalit_update_node', { urn: 'prompts:lane', content: 'second', install });
     expect(updated).toContain('updated');
     expect((await db.node.findFirstOrThrow({ where: { memoryId: row!.id, loc: 'prompts:lane' } })).content).toBe('second');
     // A participant reads it by URN over MCP; a stranger does not.
     const read = await createTestableMcpServer(mcpAuth(f.member.id))
-      .callToolText('hadron_get_node', { urn: `hrn:node:${row!.urn}:prompts:lane` });
+      .callToolText('amalit_get_node', { urn: `hrn:node:${row!.urn}:prompts:lane` });
     expect(read).toContain('second');
     const hidden = await createTestableMcpServer(mcpAuth(f.stranger.id))
-      .callToolText('hadron_get_node', { urn: `hrn:node:${row!.urn}:prompts:lane` });
+      .callToolText('amalit_get_node', { urn: `hrn:node:${row!.urn}:prompts:lane` });
     expect(hidden).not.toContain('second');
   });
 
   it('edges and isRunnable are refused with install', async () => {
     const f = await fixture();
-    const out = await createTestableMcpServer(mcpAuth(f.admin.id)).callToolText('hadron_create_node', {
+    const out = await createTestableMcpServer(mcpAuth(f.admin.id)).callToolText('amalit_create_node', {
       urn: 'x', name: 'x', isRunnable: true, install: { app: f.app.id, agent: f.agent.id },
     });
     expect(out).toMatch(/does not support/);

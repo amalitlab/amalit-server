@@ -33,6 +33,7 @@
     "check:loc-scope": "node scripts/check-loc-scope.mjs",
     "check:workflow-triggers": "node scripts/check-workflow-triggers.mjs",
     "admin:mint-token": "tsx scripts/admin-mint-token.ts",
+    "admin:first-admin": "tsx scripts/admin-first-admin.ts",
     "admin:backfill-urn-v2": "tsx scripts/backfill-urn-v2.ts",
     "admin:backfill-shared-memory-agent": "tsx scripts/backfill-shared-memory-agent.ts",
     "admin:backfill-system-embeddings": "tsx scripts/jobs/backfillSystemMemoryEmbeddings.ts",

@@ -5,7 +5,7 @@
  * `memory.read` grant (a key only while it holds the `grant:read` scope), which the reach describes below pin beside each link.
  *
  * The reach is judged by ONE module (`src/modules/platform/lib/appMemoryLinks.ts`) for both surfaces, so each reach case runs through the MCP
- * gate (`canReadMemory`, `hadron_get_node`) AND the GraphQL gate (`getAccessibleMemoryIds`).
+ * gate (`canReadMemory`, `amalit_get_node`) AND the GraphQL gate (`getAccessibleMemoryIds`).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -374,16 +374,16 @@ describe('the reach of a link, on both surfaces', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: node.id } })).content).toBe('body');
   });
 
-  it('hadron_get_node through the key reads a node of the linked memory only once a grant names it', async () => {
+  it('amalit_get_node through the key reads a node of the linked memory only once a grant names it', async () => {
     const m = await memory({});
     await db.node.create({ data: { id: generateId(), memoryId: m.id, loc: 'note', name: 'N', content: 'linked-body-5185' } });
     const urn = `hrn:node:${m.urn.replace(/^hrn:mem:/, '')}:note`;
     const key = await scopedKey(orgApp.id);
-    expect(await createTestableMcpServer(key).callToolText('hadron_get_node', { urn })).not.toContain('linked-body-5185');
+    expect(await createTestableMcpServer(key).callToolText('amalit_get_node', { urn })).not.toContain('linked-body-5185');
     await attach(asUser(alice), m.id, orgApp.id);
-    expect(await createTestableMcpServer(key).callToolText('hadron_get_node', { urn })).not.toContain('linked-body-5185'); // #5321
+    expect(await createTestableMcpServer(key).callToolText('amalit_get_node', { urn })).not.toContain('linked-body-5185'); // #5321
     await grantRead(orgApp.id, m.id, alice);
-    expect(await createTestableMcpServer(key).callToolText('hadron_get_node', { urn })).toContain('linked-body-5185');
+    expect(await createTestableMcpServer(key).callToolText('amalit_get_node', { urn })).toContain('linked-body-5185');
   });
 
   it('personal and private: links grant nothing; owner personal reach is independent and runs and private stay denied', async () => {

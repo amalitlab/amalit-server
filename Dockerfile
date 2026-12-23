@@ -32,7 +32,7 @@ COPY scripts ./scripts/
 
 ENV NODE_ENV=production
 
-# #5961 (cor:api:020:01): the commit this image is built from, answered by `serverInfo.commit` and `hadron_server_info`
+# #5961 (cor:api:020:01): the commit this image is built from, answered by `serverInfo.commit` and `amalit_server_info`
 # to signed-in callers only. The builder sets it to the FULL 40-character lowercase hex SHA
 # (`--build-arg AMALIT_COMMIT_SHA=$(git rev-parse HEAD)`; on alpha, the Komodo Build resource's build args). Anything
 # else, a short SHA included, makes the server answer null. Left unset, the image builds and answers null. Declared

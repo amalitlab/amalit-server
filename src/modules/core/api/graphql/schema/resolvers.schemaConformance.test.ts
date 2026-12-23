@@ -1,5 +1,5 @@
 /**
- * #725 PR C2 — the conformance audit (hadron_validate) + the enforcement seam
+ * #725 PR C2 — the conformance audit (amalit_validate) + the enforcement seam
  * folded into the remaining direct-write paths (#737: restoreNodeRevision,
  * mergeMemories).
  */
@@ -36,7 +36,7 @@ beforeEach(async () => {
   await updateMemory({ ref: memId, schema: competitorSchema });
 });
 
-describe('hadron_validate — property-schema conformance audit (#725)', () => {
+describe('amalit_validate — property-schema conformance audit (#725)', () => {
   it('reports a non-conforming node (missing required field), passes a conforming one', async () => {
     // Conforming (via the enforced write path).
     await createNode({ memoryRef: memId, loc: 'ok', name: 'OK', objectType: 'competitor', properties: { name: 'Letta' } });
@@ -46,7 +46,7 @@ describe('hadron_validate — property-schema conformance audit (#725)', () => {
     // Undeclared collection, also direct.
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'ghost', name: 'Ghost', objectType: 'gadget', properties: {} } as any });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_validate', { memoryUrn: memUrn });
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_validate', { memoryUrn: memUrn });
     expect(text).toContain('[schema]');
     expect(text).toContain('bad');
     expect(text).toContain('ghost');
@@ -61,7 +61,7 @@ describe('hadron_validate — property-schema conformance audit (#725)', () => {
     // node), matching write-seam normalizeObjectType — NOT an undeclared collection.
     await db.node.create({ data: { id: generateId(), memoryId: memId, loc: 'blank', name: 'Blank', objectType: '   ', properties: {} } as any });
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_validate', { memoryUrn: memUrn });
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_validate', { memoryUrn: memUrn });
     expect(text).not.toMatch(/\[schema\][^\n]*tomb\b/);
     expect(text).not.toMatch(/\[schema\][^\n]*blank\b/);
   });

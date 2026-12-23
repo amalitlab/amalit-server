@@ -1,5 +1,5 @@
 /**
- * #7755 (F1 of the blind review of #7741): how `hadron_list_scopes` reads the URNs of the Apps and Agents that own the
+ * #7755 (F1 of the blind review of #7741): how `amalit_list_scopes` reads the URNs of the Apps and Agents that own the
  * scopes of a page, and what it does when no module registered the owner's kind.
  *
  * - THE COST. `ownerUrns` asks the owner kind once per distinct owner and does not batch: the measured cost is still small,

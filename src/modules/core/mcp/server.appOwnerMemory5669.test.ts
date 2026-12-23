@@ -59,33 +59,33 @@ describe.each(['personal', 'private'] as const)('#5669 App-created %s memory', (
       const other = memories[who === 'owner' ? 'member' : 'owner'];
       const mcp = client(user.id);
       const ownUrn = `hrn:mem:${own.urn}`;
-      expect(await mcp.callToolText('hadron_list_memories', {})).toContain(own.urn);
-      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: ownUrn })).toContain(`Active memory set to: ${ownUrn}`);
+      expect(await mcp.callToolText('amalit_list_memories', {})).toContain(own.urn);
+      expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: ownUrn })).toContain(`Active memory set to: ${ownUrn}`);
       const node = `hrn:node:${own.urn}:probe`;
-      expect(await mcp.callToolText('hadron_create_node', { urn: node, name: 'probe', content: 'sentinel' })).toContain('Node saved:');
-      expect(await mcp.callToolText('hadron_get_node', { urn: node })).toContain('sentinel');
+      expect(await mcp.callToolText('amalit_create_node', { urn: node, name: 'probe', content: 'sentinel' })).toContain('Node saved:');
+      expect(await mcp.callToolText('amalit_get_node', { urn: node })).toContain('sentinel');
       const missingUrn = `${other.urn}-missing`;
-      expect(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${other.urn}:secret` }))
-        .toBe(await mcp.callToolText('hadron_get_node', { urn: `hrn:node:${missingUrn}:secret` }));
-      expect(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${other.urn}:intrusion`, name: 'intrusion' }))
-        .toBe(await mcp.callToolText('hadron_create_node', { urn: `hrn:node:${missingUrn}:intrusion`, name: 'intrusion' }));
-      expect(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` }))
-        .toBe(await mcp.callToolText('hadron_set_active_memory', { memoryUrn: `hrn:mem:${missingUrn}` }));
-      expect(await mcp.callToolText('hadron_list_memories', {})).not.toContain(other.urn);
+      expect(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${other.urn}:secret` }))
+        .toBe(await mcp.callToolText('amalit_get_node', { urn: `hrn:node:${missingUrn}:secret` }));
+      expect(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${other.urn}:intrusion`, name: 'intrusion' }))
+        .toBe(await mcp.callToolText('amalit_create_node', { urn: `hrn:node:${missingUrn}:intrusion`, name: 'intrusion' }));
+      expect(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `hrn:mem:${other.urn}` }))
+        .toBe(await mcp.callToolText('amalit_set_active_memory', { memoryUrn: `hrn:mem:${missingUrn}` }));
+      expect(await mcp.callToolText('amalit_list_memories', {})).not.toContain(other.urn);
     });
 
     it('the outsider lists neither', async () => {
-      const outsiderList = await client(outsider.id).callToolText('hadron_list_memories', {});
+      const outsiderList = await client(outsider.id).callToolText('amalit_list_memories', {});
       expect(outsiderList).not.toContain(memories.owner.urn);
       expect(outsiderList).not.toContain(memories.member.urn);
     });
   });
 });
 
-// #5885 row 9: `hadron_update_node_data` delegates to GraphQL `updateNodeData` with `...mcpDelegatedPrincipal(auth)`, which
+// #5885 row 9: `amalit_update_node_data` delegates to GraphQL `updateNodeData` with `...mcpDelegatedPrincipal(auth)`, which
 // carries the CURRENT request binding. Removing that spread must reopen the direct-owner arm for a revoked, request-bound
 // caller. Same node, App, user and credential in every case; only the request binding and the subscription change.
-describe('#5885 hadron_update_node_data carries the request binding', () => {
+describe('#5885 amalit_update_node_data carries the request binding', () => {
   const setup = async () => {
     const mem = await (resolvers.Mutation.createMemoryInApp as any)(null, { appRef: app.id, agentRef: agent.id, memoryClass: 'personal' }, ctx(owner.id));
     const node = await db.node.create({ data: { id: generateId(), memoryId: mem.id, loc: 'bound', name: 'bound', content: 'c', data: { k: 'before' } } });
@@ -100,7 +100,7 @@ describe('#5885 hadron_update_node_data carries the request binding', () => {
     data: (await db.node.findUniqueOrThrow({ where: { id: nodeId } })).data,
     revisions: await db.nodeRevision.count({ where: { nodeId } }),
   });
-  const update = (mcp: ReturnType<typeof ownerClient>, urn: string, v: string) => mcp.callToolText('hadron_update_node_data', { nodeUrn: urn, data: { k: v } });
+  const update = (mcp: ReturnType<typeof ownerClient>, urn: string, v: string) => mcp.callToolText('amalit_update_node_data', { nodeUrn: urn, data: { k: v } });
 
   it('direct-owner control (no binding), subscription revoked: the update is allowed', async () => {
     const { node, urn } = await setup();

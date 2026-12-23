@@ -4,7 +4,7 @@
  * may, naming it by `appRef`, for any worker of it or an agent installed in it, recorded as that person; the row is born pending. The caller gate is
  * the one grant read gate (`resolveGrantReader`: a worker session driven by a person, not an App key, a run or an impersonated
  * session), re-run inside the transaction under the App, person and (for an agent holder) agent anchors. MCP: the person-manager arm
- * only (`hadron_create_grant`, ruling 0255 item 21); a worker never creates over MCP. Behind PASSKEY_SIGNING_ENABLED with the rest of signing: no grant can be
+ * only (`amalit_create_grant`, ruling 0255 item 21); a worker never creates over MCP. Behind PASSKEY_SIGNING_ENABLED with the rest of signing: no grant can be
  * created where it could not be signed (deploymentSchema's removal set).
  */
 import { GraphQLError } from 'graphql';

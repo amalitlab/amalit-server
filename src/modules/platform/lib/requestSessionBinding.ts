@@ -229,7 +229,7 @@ export async function resolveSessionName(db: PrismaClient, ctx: AuthContext, nam
 
 /**
  * The ONE ownership check behind every session binding (#934): the header
- * above, and the MCP connection binding `hadron_start_session` sets (DAC,
+ * above, and the MCP connection binding `amalit_start_session` sets (DAC,
  * #1610 follow-on), which re-validates it on every request. An active session
  * (not ended, not past a hard expiry, not DORMANT) of the caller's own: an App
  * key's own App's session, or a user's own session, never under

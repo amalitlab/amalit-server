@@ -1,5 +1,5 @@
 /**
- * `hadron_list_memories` (#7499, PR 2 of 4: moved from the composition's MCP server). A personal App key's reach comes
+ * `amalit_list_memories` (#7499, PR 2 of 4: moved from the composition's MCP server). A personal App key's reach comes
  * from the access rules' `personalKeyReach`, as it does in `access-control.ts`, and the active App's URN from its owner
  * kind (`urnOf`, a removed App's included); each filler runs the very read the tool ran before.
  */
@@ -19,14 +19,14 @@ import { safeEmitEntityUrnV2 } from './urnResolution.js';
 export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { auth: AuthContext }): void {
   const scopeCtx = (): Context => mcpScopeCtx(auth);
 
-  // ── hadron_list_memories ──────────────────────────────────────────────────────
+  // ── amalit_list_memories ──────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_list_memories',
+    'amalit_list_memories',
     'List all memories this caller has access to, with URN and access level (read-only or read-write).',
     {},
     async () => {
-      // Spec 026 / D-2026-05-21-003: hadron_list_memories is advisory — it
+      // Spec 026 / D-2026-05-21-003: amalit_list_memories is advisory — it
       // works without an active App. When auth.appId is unset but
       // auth.userId is set (multi-App OAuth caller without selection),
       // getMemoryAccess unions memory access across the user's
@@ -46,7 +46,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // Fold them in here for a user. The personal-key read-only fold above is separate.
       // canReadMemory / canWriteToMemory
       // are the canonical gates, so the listing can never disagree with what
-      // hadron_get_node allows — including per-App isolation for app-scoped personal
+      // amalit_get_node allows — including per-App isolation for app-scoped personal
       // rows and the spec-034 free-standing owner-only case.
       if (auth.userId) {
         const owned = await db.memory.findMany({
@@ -89,7 +89,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
           : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
       } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
+        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with amalit_set_active_app to narrow the view.`;
       } else {
         scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
       }
@@ -104,19 +104,17 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         select: { id: true, urn: true, name: true, data: true, schema: true, class: true },
       });
 
-      // #339, #6936: the displayed level MUST equal what mutating ops enforce (cor:dmo:050:13: managing an Agent covers
+      // #339, #6936, #7952: the displayed level MUST equal what mutating ops enforce (cor:dmo:050:13: managing an Agent covers
       // editing its system memory, for an organization's ADMINs as for its OWNERs). getMemoryAccess, which `levels` is
       // built from, tops out at READ_ONLY for an org-readable row and never encodes the write gate's own grants (a
       // platform ADMIN/OWNER's bypass, an Agent's manager), nor its refusals (an Agent's definition, #6715, an install
-      // memory). So every non-personal row below READ_WRITE is asked of the write gate itself, for every caller on the
-      // caller's own auth context, and so is every `system` row whatever its level, which is where the gate refuses what
-      // the map grants: that label is set from the answer in both directions. A knowledge or App row the map already
-      // grants READ_WRITE is not asked (the gate costs queries per such row). One batch: filterWritableMemoryIds loads
-      // the rows and the Agent definitions once and reuses this access map.
+      // memory). So every non-personal row is asked of the write gate itself, for every caller on the caller's own auth
+      // context, whatever level the map gave it: that label is set from the answer in both directions. One batch:
+      // filterWritableMemoryIds loads the rows, the Agent definitions and the caller's App reach once and reuses this access
+      // map, so the statement count does not grow with the rows.
       // Personal/private rows keep the strict-ownership level the owned fold above already computed via canWriteToMemory.
       const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER'); // the vector-index lines below
-      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private'
-        && (m.class === 'system' || levels.get(m.id) !== 'READ_WRITE'));
+      const asked = memories.filter((m) => m.class !== 'personal' && m.class !== 'private');
       if (asked.length > 0) {
         const writable = await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap });
         for (const m of asked) levels.set(m.id, writable.has(m.id) ? 'READ_WRITE' : 'READ_ONLY');
@@ -134,7 +132,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       try {
         vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
       } catch (err) {
-        console.warn('[hadron_list_memories] vector index lines skipped:', err);
+        console.warn('[amalit_list_memories] vector index lines skipped:', err);
       }
 
       const lines = memories.map((m) => {
@@ -148,7 +146,7 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
         const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
         // Free-form metadata bag (no server-side semantics). Surfaced
         // read-only on its own indented line, only when non-null so the
-        // listing stays scannable — mirrors hadron_get_node's `Data: <json>`
+        // listing stays scannable — mirrors amalit_get_node's `Data: <json>`
         // idiom. Writing `data` is a GraphQL-only path: the MCP surface has
         // no memory-mutation tool (memories are created/edited via
         // createMemory / updateMemory). MCP also bypasses encryption (#206),

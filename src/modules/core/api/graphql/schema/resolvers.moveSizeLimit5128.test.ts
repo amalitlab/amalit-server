@@ -170,11 +170,11 @@ describe.each([
   });
 });
 
-describe('MCP hadron_move_node', () => {
+describe('MCP amalit_move_node', () => {
   it('refuses an over-limit subtree with the same limit and count, and moves one at the limit', async () => {
     const big = await subtree(src.id, 'mbig', 5);
     const before = await snapshot();
-    const text = await createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+    const text = await createTestableMcpServer(auth()).callToolText('amalit_move_node', {
       urn: nodeUrn(src, 'mbig'), targetUrn: nodeUrn(dest, 'moved'),
     });
     expect(text).toMatch(/move_too_large/);
@@ -183,7 +183,7 @@ describe('MCP hadron_move_node', () => {
     expect(await snapshot()).toEqual(before);
     // The occupant is not evicted by a refused move either.
     await createDbNode(db, { memoryId: dest.id, loc: 'occupied' });
-    const withOverwrite = await createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+    const withOverwrite = await createTestableMcpServer(auth()).callToolText('amalit_move_node', {
       urn: nodeUrn(src, 'mbig'), targetUrn: nodeUrn(dest, 'occupied'), overwrite: true,
     });
     expect(withOverwrite).toMatch(/move_too_large/);
@@ -191,7 +191,7 @@ describe('MCP hadron_move_node', () => {
     expect((await db.node.findUniqueOrThrow({ where: { id: big.id } })).memoryId).toBe(src.id);
 
     const ok = await subtree(src.id, 'mok', 4);
-    await createTestableMcpServer(auth()).callToolText('hadron_move_node', { urn: nodeUrn(src, 'mok'), targetUrn: nodeUrn(dest, 'mok') });
+    await createTestableMcpServer(auth()).callToolText('amalit_move_node', { urn: nodeUrn(src, 'mok'), targetUrn: nodeUrn(dest, 'mok') });
     expect((await db.node.findUniqueOrThrow({ where: { id: ok.id } })).memoryId).toBe(dest.id);
   });
 });

@@ -169,15 +169,15 @@ describe('findNodes leaves chat-message nodes out of unqualified search (cor:api
   });
 });
 
-describe('hadron_find_nodes', () => {
+describe('amalit_find_nodes', () => {
   it('leaves chat messages out unqualified and returns them for nodeType chat-message', async () => {
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = memory.urn.startsWith('hrn:') ? memory.urn : `hrn:mem:${memory.urn}`;
     for (const mode of ['keyword', 'regex', 'vector', 'hybrid']) {
-      const plain = await mcp.callToolText('hadron_find_nodes', { query: 'harbor', mode, memoryUrn: urn, limit: 50 });
+      const plain = await mcp.callToolText('amalit_find_nodes', { query: 'harbor', mode, memoryUrn: urn, limit: 50 });
       for (const loc of MSG_LOCS) expect(plain).not.toContain(loc);
       expect(plain).not.toContain(BOT_MSG); // record is hidden by the info-only default (#5452)
-      const typed = await mcp.callToolText('hadron_find_nodes', { query: 'harbor', mode, memoryUrn: urn, nodeType: 'chat-message', limit: 50 });
+      const typed = await mcp.callToolText('amalit_find_nodes', { query: 'harbor', mode, memoryUrn: urn, nodeType: 'chat-message', limit: 50 });
       for (const loc of MSG_LOCS) expect(typed).toContain(loc);
     }
   });
