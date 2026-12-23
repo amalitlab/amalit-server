@@ -1265,16 +1265,16 @@ export interface MemoryAccessRules {
    */
   writeAuthorityLocks: {
     /** One memory: the first statements of the transaction, before any memory, node or loc row. */
-    first(ask: { tx: Prisma.TransactionClient; ctx: ContextBase; memoryId: string }): Promise<void>;
+    first: (ask: { tx: Prisma.TransactionClient; ctx: ContextBase; memoryId: string }) => Promise<void>;
     /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
-    allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    allFirst: (ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }) => Promise<void>;
     /**
      * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
      * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
      * anchors and locks, which those writes never took. Nothing for any other memory. #7499 PR 4: a move names both its
      * ends, and their authorities are taken in one acquisition, in the one global order (never one call per end).
      */
-    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }): Promise<void>;
+    definition: (ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }) => Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
     anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };
