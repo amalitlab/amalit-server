@@ -113,3 +113,74 @@ describe('#8117 live: a waiter queued behind an earlier waiter on a held row', (
     await second.c.query('ROLLBACK');
   }, 30_000);
 });
+
+/**
+ * #8213 BLIND P2-1: Postgres collects `pg_stat_activity`'s backend list (and each row's `query`, `state`)
+ * once per transaction, at its first read, and shows it until the transaction ends or `pg_stat_clear_snapshot()` runs; only the
+ * wait event is read live. So a backend that connects after the first read is missing from every later read in that transaction. A helper polling through the holder's own transaction (a Prisma transaction
+ * client, or a raw client after BEGIN) must still see a waiter that started after its first poll.
+ */
+describe('#8213 a poll inside a transaction sees a waiter that started after its first read', () => {
+  let nodeId: string;
+  const clients: pg.Client[] = [];
+
+  async function connect(): Promise<{ c: pg.Client; pid: number }> {
+    const c = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await c.connect();
+    clients.push(c);
+    const { rows: [{ pid }] } = await c.query<{ pid: number }>('SELECT pg_backend_pid()::int AS pid');
+    return { c, pid };
+  }
+
+  /** Bounded poll, outside any transaction and with no helper under test, until `pid` waits on a lock. */
+  async function waiting(pid: number): Promise<void> {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const [row] = await db.$queryRaw<Array<{ p: number }>>`
+        SELECT pid AS p FROM pg_stat_activity WHERE pid = ${pid}::int AND wait_event_type = 'Lock'`;
+      if (row) return;
+      if (Date.now() > deadline) throw new Error(`backend ${pid} never waited on a lock`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+  }
+
+  beforeEach(async () => {
+    await cleanDb(db);
+    const { graph } = await createDbOrgAndGraph(db, { orgName: 'lock8213', graphName: 'lockmem8213' });
+    nodeId = (await db.node.create({ data: { memoryId: graph.id, loc: 'probe:row', name: 'row', nodeType: 'record', content: 'x' } as never })).id;
+  });
+
+  afterEach(async () => {
+    await Promise.allSettled(clients.splice(0).map((c) => c.end()));
+  });
+
+  it('through a Prisma transaction client (the holder polls in its own transaction)', async () => {
+    await db.$transaction(async (tx) => {
+      const [{ pid: holderPid }] = await tx.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid()::int AS pid`;
+      await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${nodeId} FOR UPDATE`;
+      // The first read, before anyone waits: the transaction's snapshot is taken here.
+      expect((await lockWaitersBehind(tx, holderPid)).size).toBe(0);
+      // The waiter's backend starts only now, after that snapshot (its wait event is read live, its row is not).
+      const waiter = await connect();
+      const blocked = waiter.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]).catch(() => undefined);
+      await waiting(waiter.pid);
+      expect([...(await lockWaitersBehind(tx, holderPid)).keys()]).toEqual([waiter.pid]);
+      expect(await isWaitingBehind(tx, holderPid, waiter.pid)).toBe(true);
+      await expect(waitForLockWaitersBlockedBy(tx, holderPid, 1, 1_000)).resolves.toBeUndefined();
+      void blocked;
+    }, { timeout: 20_000 });
+  }, 30_000);
+
+  it('through a raw pg client inside BEGIN', async () => {
+    const holder = await connect();
+    await holder.c.query('BEGIN');
+    await holder.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]);
+    expect((await lockWaitersBehind(holder.c, holder.pid)).size).toBe(0);
+    const waiter = await connect();
+    const blocked = waiter.c.query('SELECT id FROM nodes WHERE id = $1 FOR UPDATE', [nodeId]).catch(() => undefined);
+    await waiting(waiter.pid);
+    expect(await waitUntilWaitingBehind(holder.c, holder.pid, waiter.pid, 1_000)).toBe(true);
+    await holder.c.query('ROLLBACK');
+    await blocked;
+  }, 30_000);
+});
