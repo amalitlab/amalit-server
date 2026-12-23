@@ -5977,7 +5977,7 @@ const restTypeDefs = `#graphql
     detail: String
     "#6518: when whoever manages the App blanked the note; null when it never was."
     detailBlankedAt: DateTime
-    "#6518: who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It names the account that blanked, even after that account is merged into another (event history is sealed); it reads null only once that account is erased."
+    "#6518: who blanked the note, as a user id. Only the App's manager reads it; every other reader answers null. It keeps naming the account that blanked even if that account was merged into another, and reads null only once the account is erased."
     detailBlankedByUserId: ID
   }
 
