@@ -21,9 +21,28 @@ interface SpawnResult {
   signal: NodeJS.Signals | null;
   stdout: string;
   stderr: string;
+  /** The child was killed by the budget below, not by this test's own stop or its own exit. */
+  timedOut: boolean;
 }
 
-async function spawnServer(env: Record<string, string>, timeoutMs = 15_000): Promise<SpawnResult> {
+/**
+ * The child's cost is the bounded tsx cold start (compile and imports): about 9-11 s to the guard line on a host at load 61
+ * (#8197). The child budget is sized to about five times that, and sits inside the test budget, so a slow train host cannot kill
+ * the child before the guard line or the test before the child.
+ */
+const CHILD_BUDGET_MS = 60_000;
+const TEST_BUDGET_MS = 90_000;
+
+/** A killed-by-budget child fails here with its timeout named, not as an empty-stderr mismatch further down. */
+function expectWithinBudget(result: SpawnResult, timeoutMs: number): void {
+  if (result.timedOut) {
+    throw new Error(
+      `the boot child did not reach the line this test waits for within its ${timeoutMs} ms timeout (killed by SIGKILL); stderr so far: ${JSON.stringify(result.stderr.slice(0, 500))}`,
+    );
+  }
+}
+
+async function spawnServer(env: Record<string, string>, timeoutMs = CHILD_BUDGET_MS): Promise<SpawnResult> {
   const tsxBin = join(REPO_ROOT, 'node_modules', '.bin', 'tsx');
   return new Promise((resolve) => {
     const child = spawn(tsxBin, ['src/composition/index.ts'], {
@@ -48,13 +67,17 @@ async function spawnServer(env: Record<string, string>, timeoutMs = 15_000): Pro
     child.stderr.on('data', (b) => (stderr += b.toString()));
     // The accepting case boots on into the listener; stop it once the guard
     // is behind it.
-    const killTimer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
+    let timedOut = false;
+    const killTimer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, timeoutMs);
     child.stderr.on('data', () => {
       if (/Boot fetch failed; using cached list/.test(stderr)) child.kill('SIGKILL');
     });
     child.on('exit', (code, signal) => {
       clearTimeout(killTimer);
-      resolve({ code, signal, stdout, stderr });
+      resolve({ code, signal, stdout, stderr, timedOut });
     });
   });
 }
@@ -68,6 +91,7 @@ describe('#421: production JWT_SECRET boot guard', () => {
       const secret = 'Fx31-' + 'q'.repeat(26);
       expect(Buffer.byteLength(secret)).toBe(31);
       const result = await spawnServer({ JWT_SECRET: secret });
+      expectWithinBudget(result, CHILD_BUDGET_MS);
 
       expect(result.code === null ? result.signal : result.code).not.toBe(0);
       expect(result.stderr).toMatch(REFUSAL);
@@ -77,7 +101,7 @@ describe('#421: production JWT_SECRET boot guard', () => {
       expect(result.stdout + result.stderr).not.toContain(secret);
       expect(result.stdout + result.stderr).not.toContain('qqqq');
     },
-    30_000,
+    TEST_BUDGET_MS,
   );
 
   it(
@@ -97,6 +121,7 @@ describe('#421: production JWT_SECRET boot guard', () => {
         const secret = 'Fx32-' + 'q'.repeat(27);
         expect(Buffer.byteLength(secret)).toBe(32);
         const result = await spawnServer({ JWT_SECRET: secret, CLOUDFLARE_IPS_CACHE_PATH: cachePath });
+        expectWithinBudget(result, CHILD_BUDGET_MS);
 
         expect(result.stderr).not.toMatch(REFUSAL);
         // Positive signal: boot reached the trust-proxy init behind the guard.
@@ -106,6 +131,6 @@ describe('#421: production JWT_SECRET boot guard', () => {
         rmSync(cacheDir, { recursive: true, force: true });
       }
     },
-    30_000,
+    TEST_BUDGET_MS,
   );
 });
