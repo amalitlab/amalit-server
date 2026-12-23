@@ -22,7 +22,7 @@ export const SHAPE_LIST_TEAM_SNAPSHOT_GRANTS = {
 };
 export function registerAutomationTeamSnapshotGrantTools(server: McpServer, { db, auth }: { db: PrismaClient; auth: AuthContext }) {
   const ctx = (): Context => ({ db, transport: 'mcp', userId: auth.userId ?? undefined,
-  workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
+    workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
     appKeyId: auth.appKeyId ?? undefined, clientId: auth.clientId ?? undefined, ...mcpContextSessionFields(auth),
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined, impersonation: auth.impersonation,

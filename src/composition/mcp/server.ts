@@ -1785,7 +1785,8 @@ export function createMcpServerInstance(
     async ({ app, name, shortDescription, description, tags }) => {
       const ctx: Context = {
         db, userId: auth.userId,
-        workerCredential: auth.workerCredential, clientId: auth.clientId,
+        workerCredential: auth.workerCredential,
+        clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...mcpRequestSessionContext(auth),
         apiKeyId: auth.apiKeyId, signInId: auth.signInId,
@@ -4521,7 +4522,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
         db, userId: auth.userId ?? undefined,
-        workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
+        workerCredential: auth.workerCredential,
+        appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
