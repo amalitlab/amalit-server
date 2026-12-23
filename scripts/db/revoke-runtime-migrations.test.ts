@@ -4,6 +4,13 @@ import { createServer, type Socket } from 'node:net';
 import { Client, escapeIdentifier } from 'pg';
 import { beforeAll, beforeEach, afterAll, it, expect, vi } from 'vitest';
 import { CONNECT_TIMEOUT_MS, main, revokeRuntimeMigrations } from './revoke-runtime-migrations.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 // Observe actual fixture SQL, including teardown, so database cloning cannot return.
 const fixtureSql: string[] = [];
@@ -42,6 +49,7 @@ async function using<T>(connectionString: string, work: (c: Client) => Promise<T
   try { return await work(c); } finally { await c.end(); }
 }
 beforeAll(async () => {
+  if (!caps.createRole) return;
   await using(workerUrl, async c => {
     // db-push worker clones have no Prisma migration history. Never adopt or
     // delete a pre-existing table belonging to another fixture.
@@ -63,6 +71,7 @@ beforeEach(async () => {
   });
 });
 afterAll(async () => {
+  if (!caps.createRole) return;
   // Only fixture-owned objects/grants in THIS worker DB, then its unique roles.
   // Any cleanup error is awaited and still fails the hook; no database DDL,
   // swallowed errors, or raised hook/test deadlines.

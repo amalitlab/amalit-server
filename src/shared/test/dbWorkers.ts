@@ -212,6 +212,19 @@ export function workerDbName(
 }
 
 /**
+ * #8028: the name of a scratch database a test creates for itself (a migration replay, a decoy, a probe):
+ * `<base>_x<tag>_<8 hex>`, under the base test database (short enough that a schema template built on it as a base,
+ * `<name>_s<16 hex>_build`, still fits 63 bytes). The merge train's role is admitted by pg_hba only to its base
+ * and the databases named under it (scripts/merge-train.md, "The test database role"), so a scratch database named
+ * otherwise is refused there. The worker-clone and schema-template parsers do not match the `_x` form, so the orphan
+ * sweep never takes one. A test that builds one from empty uses `emptyTemplate()` (schemaTemplate.ts), not `template0`.
+ */
+export function scratchDbName(tag: string, base = baseDbName()): string {
+  if (!/^[a-z0-9]{1,12}$/.test(tag)) throw new Error(`scratchDbName: the tag must be 1-12 lower-case letters or digits, got: ${tag}`);
+  return assertFitsIdentifier(`${base}_x${tag}_${randomBytes(4).toString('hex')}`, base);
+}
+
+/**
  * Advisory-lock key serializing TEMPLATE provisioning across concurrent runs
  * (#1091).
  *

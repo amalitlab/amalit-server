@@ -8,7 +8,8 @@ import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { isLocalDbHost, quoteDbIdent } from '../../../../shared/test/dbWorkers.js';
+import { isLocalDbHost, quoteDbIdent, scratchDbName } from '../../../../shared/test/dbWorkers.js';
+import { emptyTemplate } from '../../../../shared/test/schemaTemplate.js';
 import { deriveEdgeLoc } from '../../lib/edgeLoc.js';
 
 const prisma = fileURLToPath(new URL('../../../../../prisma/', import.meta.url));
@@ -56,8 +57,9 @@ async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): 
   if (!source || !process.env.AMALIT_TEST_RUN_ID || !isLocalDbHost(source)) {
     throw new Error('A local test-run database is required for the private db-push test');
   }
-  const name = `edge4590_${generateId().replaceAll('-', '')}`;
-  if (!/^edge4590_[a-z0-9]+$/.test(name) || name.length > 63) throw new Error('Invalid private database name');
+  // Under the base test database, built from its empty template (#8028: the merge train's role reaches only databases
+  // named under its base, and cannot create pgvector itself). scratchDbName checks the shape and the length.
+  const name = scratchDbName('edge4590');
   const maintenance = new URL(source);
   maintenance.pathname = '/postgres';
   maintenance.search = '';
@@ -71,7 +73,7 @@ async function privatePushDb(fn: (c: pg.Client, url: string) => Promise<void>): 
   let failed = false;
   try {
     await admin.connect();
-    await admin.query(`CREATE DATABASE ${quoteDbIdent(name)}`);
+    await admin.query(`CREATE DATABASE ${quoteDbIdent(name)} TEMPLATE ${quoteDbIdent(emptyTemplate())}`);
     created = true;
     await dbPush(url.toString());
     c = new pg.Client({ connectionString: url.toString() });

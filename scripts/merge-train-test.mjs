@@ -465,7 +465,10 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   const unhandledPath = `${reportPath}.unhandled`;
   // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
   // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
-  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
+  // #8028: vitest.config.ts and the harness (dbWorkers.ts baseTestDbUrl) take the suite's database from TEST_DATABASE_URL,
+  // falling back to a developer's default, and DATABASE_URL only serves prisma generate. Both carry the checked URL, or
+  // the suite would run as whatever role that default names.
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl, TEST_DATABASE_URL: databaseUrl, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1',
     // #8028: the train's role cannot create pgvector, so its schema templates are built from the empty template the host made.
     ...(emptyTemplate ? { AMALIT_TEST_EMPTY_TEMPLATE: emptyTemplate } : {}) });
   const opts = { cwd: batch.worktree, env };

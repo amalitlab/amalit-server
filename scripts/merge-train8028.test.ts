@@ -154,12 +154,14 @@ describe('#8028 item 3: the URL may not carry a parameter that changes the role 
 });
 
 describe('#8028 item 1: the batch builds its templates from the host\'s empty template', () => {
-  it('the runner hands the batch AMALIT_TEST_EMPTY_TEMPLATE from the boundary', async () => {
+  it('the runner hands the batch AMALIT_TEST_EMPTY_TEMPLATE from the boundary, and the checked URL as TEST_DATABASE_URL', async () => {
     const seen: Array<Record<string, string>> = [];
     const run = vi.fn(async (_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env); return { code: 1, report: '', unhandledReport: '' }; });
     await boundary.runBuiltSuite({ worktree: process.cwd(), merged: [], historical: true, diagnostic: false }, ['x.test.ts'],
       { run, tmpdir: process.cwd(), reportPath: join(process.cwd(), 'none.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a], databaseUrl: URL_OK, emptyTemplate: 'hadron_train_empty' });
     expect(seen.map((e) => e.AMALIT_TEST_EMPTY_TEMPLATE)).toEqual(['hadron_train_empty']);
+    // The suite reads its database from TEST_DATABASE_URL (vitest.config.ts, dbWorkers.ts): it must be the checked URL too.
+    expect(seen.map((e) => [e.DATABASE_URL, e.TEST_DATABASE_URL])).toEqual([[URL_OK, URL_OK]]);
   });
 
   it('TEST_EMPTY_TEMPLATE defaults to hadron_train_empty and must be a plain name', () => {

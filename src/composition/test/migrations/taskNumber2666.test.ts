@@ -8,7 +8,7 @@ import { Client } from 'pg';
 import { describe, it, expect } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
-import { maintenanceUrl, withDbName } from '../../../shared/test/dbWorkers.js';
+import { maintenanceUrl, withDbName, scratchDbName } from '../../../shared/test/dbWorkers.js';
 import { generateId } from '../../../shared/lib/id.js';
 
 const run = promisify(execFile);
@@ -87,7 +87,7 @@ describe('#2666 task-number SQL', () => {
   }, 120_000);
 
   it.each([false, true])('new migration preflight through Prisma: legacy invalid AT0=%s', async invalid => {
-    const name = `task2666_${generateId().toLowerCase()}`;
+    const name = scratchDbName('task2666');
     const admin = new Client({ connectionString: maintenanceUrl() });
     const url = withDbName(maintenanceUrl(), name);
     const dir = mkdtempSync(join(tmpdir(), 'task2666-check-'));
@@ -126,7 +126,7 @@ describe('#2666 task-number SQL', () => {
   }, 120_000);
 
   it('real prisma migrate deploy rolls the entire original over-length migration back without an outer BEGIN', async () => {
-    const name = `task2666_${generateId().toLowerCase()}`;
+    const name = scratchDbName('task2666');
     const admin = new Client({ connectionString: maintenanceUrl() });
     const url = withDbName(maintenanceUrl(), name);
     const dir = mkdtempSync(join(tmpdir(), 'task2666-'));

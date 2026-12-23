@@ -9,16 +9,23 @@ import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { maintenanceUrl } from '../../src/shared/test/dbWorkers.js';
+import { afterAll, beforeAll, describe, expect, it, beforeEach } from 'vitest';
+import { maintenanceUrl, scratchDbName } from '../../src/shared/test/dbWorkers.js';
 import { buildChecks, EXIT, main, newFixture } from './serve-role-smoke.js';
 import { cleanupOwnedSmokeFixture } from './smokeTeardown.js';
+import { suiteRoleCapabilities } from '../../src/shared/test/roleCapabilities.js';
+
+// #8028: every test here creates roles, which needs CREATEROLE or a superuser. Under a role without it (the merge
+// train's) the file skips, visibly; it runs locally and in hosted CI, whose role is a superuser. Its hooks that create or
+// drop roles do nothing then.
+const caps = await suiteRoleCapabilities();
+beforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });
 
 const GRANTS_SQL = fileURLToPath(new URL('../../prisma/runtime-role.sql', import.meta.url));
 const suffix = randomBytes(4).toString('hex');
 const OWNER = `smk_owner_${suffix}`;
 const SERVE = `smk_serve_${suffix}`;
-const DB = `smk_db_${suffix}`;
+const DB = scratchDbName('smkdb');
 const PASSWORD = randomBytes(12).toString('hex');
 
 // The grants file refuses a serve role that is the role running it, is a superuser, or is a member of the owner
@@ -59,6 +66,8 @@ async function smoke() {
 }
 
 beforeAll(async () => {
+
+  if (!caps.createRole) return;
   await admin(async (c) => {
     for (const r of [OWNER, SERVE]) await c.query(`CREATE ROLE ${r} LOGIN NOSUPERUSER PASSWORD '${PASSWORD}'`);
     await c.query(`CREATE DATABASE ${DB} OWNER ${OWNER}`);
@@ -77,6 +86,7 @@ beforeAll(async () => {
 // timing; a recurrence at 30s needs cause investigation, not another increase.
 // Only this invocation's generated DB and two roles are named or removed.
 afterAll(async () => {
+  if (!caps.createRole) return;
   // #4377: the cluster's checkpoint counters and dirty-buffer origin either side of the owned DROP, to say what the
   // drop's immediate checkpoint writes. Each reading is capped and swallowed, so it can't fail or stall the hook.
   const before = await checkpointReading();
