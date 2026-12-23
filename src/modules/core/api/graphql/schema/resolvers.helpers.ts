@@ -6,8 +6,8 @@ import { appKeyCaller } from '../../../../auth/lib/auth/appKeyCaller.js';
 import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
-import { type AuthRequest, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { type AuthRequest, type AuthRequestBase, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole, carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -50,7 +50,6 @@ import {
   validateNodeDataExtractionSpecs,
   type EvaluationError,
 } from '../../../lib/edge-conditions/index.js';
-import { entryConditionOf, validateEntryCondition } from '../../../lib/edge-conditions/entryCondition.js';
 import { resolveUserRef, resolveUserRefOrEmail } from '../../../../auth/lib/entityRef/userRef.js';
 import { resolveMemoryRef } from '../../../lib/entityRef/memoryRef.js';
 import {
@@ -85,6 +84,7 @@ import { isInstallMemoryRow } from '../../../lib/auth/installMemoryRow.js';
 import { findLiveMemoryShare, keepLiveShared } from '../../../lib/memoryShareEnd.js';
 import { isAgentDefinitionRow } from '../../../lib/auth/agentDefinitionRow.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
+import { isClient, type DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * Marks a Node row whose `content` field answers with the STORED text unless a
@@ -116,7 +116,7 @@ export const recordedKeyRead = <P, A, R>(door: (p: P, a: A, ctx: Context) => Pro
  * `AuthContext`); this type adds what `core` and the modules above it carry on a request. So a function of `auth`
  * takes the small type, and any holder of this one can pass it.
  */
-export interface Context extends AuthRequest {
+export interface ContextBase extends AuthRequestBase {
   /**
    * #6352 (Rook's SECURITY P3-B on #6774): set only by {@link userPrincipalOnly}, when the wider context it narrows was
    * refused the share arm ({@link refusedShareArm}: a bound or refused session, an App key, a run, an impersonation). The
@@ -222,6 +222,29 @@ export interface Context extends AuthRequest {
   revisionEditorCache?: Map<string, Promise<{ handle: string; urn: string | null } | null>>;
 }
 
+/**
+ * #7659: the request context of a resolver: {@link ContextBase} with a full client, so a resolver may open its own
+ * transaction. A transaction context ({@link TxContext} of this type) is a {@link ContextBase}, never a `Context`: a
+ * gate that is also called inside a transaction takes {@link ContextBase}.
+ */
+export interface Context extends ContextBase {
+  db: PrismaClient;
+}
+
+/**
+ * True for a request's own context, whose `db` is the full client; false for a transaction context (#7659). The guard
+ * lets a function that takes {@link ContextBase} and must open a transaction narrow the type without a cast.
+ */
+export function isRequestContext(ctx: ContextBase): ctx is Context {
+  return isClient(ctx.db);
+}
+
+/** The request context, or a loud error: for a function that opens its own transaction and was handed a transaction context. */
+export function requireRequestContext(ctx: ContextBase): Context {
+  if (!isRequestContext(ctx)) throw new Error('A request context is required here; a transaction context cannot open a transaction.');
+  return ctx;
+}
+
 /** entityRef resolvers each throw a distinct `*NotFoundError` on a genuine miss. */
 function isEntityNotFound(e: unknown): boolean {
   return (
@@ -319,7 +342,7 @@ export function loadEdgeEndpointNode(ctx: Context, id: string, identityOnly = fa
  * complete node-read gate is the tracked follow-up (#781). Memoized per distinct
  * memory since a graph response's edges share a few endpoint memories.
  */
-export function isMemoryReadableCached(ctx: Context, memoryId: string): Promise<boolean> {
+export function isMemoryReadableCached(ctx: ContextBase, memoryId: string): Promise<boolean> {
   const cache = (ctx.memoryReadCache ??= new Map<string, Promise<boolean>>());
   let pending = cache.get(memoryId);
   if (!pending) {
@@ -339,7 +362,7 @@ export function isMemoryReadableCached(ctx: Context, memoryId: string): Promise<
  * the per-memory reach set, so every per-memory gate refuses them; only the node surfaces (point read, listing, search) consult
  * this map. A node whose memory is a key here is a branch-only node: its derived fields are filtered or empty.
  */
-export function nodeBranchScopes(ctx: Context): Promise<BranchScopes> {
+export function nodeBranchScopes(ctx: ContextBase): Promise<BranchScopes> {
   if (ctx.branchScopeCache) return ctx.branchScopeCache;
   const pending = (async (): Promise<BranchScopes> => {
     const detail = await memoryAccessRules().readGrantReach.reachDetail({ db: ctx.db, caller: ctx });
@@ -377,7 +400,7 @@ export { withoutRequestCaches };
  * re-staling this path. Inside a transaction, pass its client as `tx` (see
  * {@link withoutRequestCaches}).
  */
-export function isMemoryReadableFresh(ctx: Context, memoryId: string, tx?: Prisma.TransactionClient): Promise<boolean> {
+export function isMemoryReadableFresh(ctx: ContextBase, memoryId: string, tx?: Prisma.TransactionClient): Promise<boolean> {
   const uncached = withoutRequestCaches(ctx, tx);
   const cache = (ctx.memoryReadCache ??= new Map<string, Promise<boolean>>());
   const pending = getAccessibleMemoryIds(uncached, memoryId).then((ids) => ids.includes(memoryId));
@@ -477,7 +500,7 @@ export async function resolveNodeReadableMemoryRef(
  * before classification and its side effects would not be concealed.
  */
 export async function concealUnreadableDenial(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   ref: string,
   authorize: () => Promise<void>,
@@ -535,7 +558,7 @@ export function parseAgentMemoryRole(role?: string | null): AgentMemoryRole {
  * GraphQL door that asks `granteeShareAccess`, the shared-with-me list (`Query.memories`) and the share fold ask this one
  * predicate, so no door can ask only half of it (cor:acl:010:01 "Stays out", cor:acl:100:03).
  */
-export function shareArmRefusedTo(ctx: Context): boolean {
+export function shareArmRefusedTo(ctx: ContextBase): boolean {
   return ctx.shareArmRefused === true || refusedShareArm(ctx);
 }
 
@@ -546,7 +569,7 @@ export function shareArmRefusedTo(ctx: Context): boolean {
  * `granteeShareAccess` (MCP's gate does, behind `actsAsThemselves`); `shareArmGuard150.test.ts` fails on a new caller.
  */
 export async function granteeShareAccessFor(
-  ctx: Context,
+  ctx: ContextBase,
   memory: Parameters<typeof granteeShareAccess>[2],
   opts?: Parameters<typeof granteeShareAccess>[3],
 ): Promise<boolean> {
@@ -567,7 +590,7 @@ export async function granteeShareAccessFor(
  * principal) asks the narrower question the grant needs: what may this *user*
  * reach?
  */
-export function userPrincipalOnly(ctx: Context): Context {
+export function userPrincipalOnly(ctx: ContextBase): ContextBase {
   return {
     db: ctx.db,
     userId: ctx.userId,
@@ -596,7 +619,7 @@ export function userPrincipalOnly(ctx: Context): Context {
  * audience, which is precisely what this gate exists to stop. Stripping the
  * active App made the reach broader, not narrower.
  */
-export function holdsContentReadIndependently(ctx: Context, memoryId: string): Promise<boolean> {
+export function holdsContentReadIndependently(ctx: ContextBase, memoryId: string): Promise<boolean> {
   return memoryIdsHeldIndependently(ctx, memoryId).then((ids) => ids.includes(memoryId));
 }
 
@@ -606,7 +629,7 @@ export function holdsContentReadIndependently(ctx: Context, memoryId: string): P
  * picker (`attachableMemories`) and `attachMemoryToApp` read the same judgment and cannot drift
  * (hrn:node:hadronmemory.com:specs:cor:dmo:060:22). `onlyMemoryId` narrows the lookup to that one row.
  */
-export function memoryIdsHeldIndependently(ctx: Context, onlyMemoryId?: string): Promise<string[]> {
+export function memoryIdsHeldIndependently(ctx: ContextBase, onlyMemoryId?: string): Promise<string[]> {
   return getAccessibleMemoryIds(userPrincipalOnly(ctx), onlyMemoryId, { excludeAppDerived: true });
 }
 
@@ -615,7 +638,7 @@ export function memoryIdsHeldIndependently(ctx: Context, onlyMemoryId?: string):
  * soft-deleted or absent memory is never openable. Reads EVERY field
  * `canReadMemoryRecord` requires — omitting one can fail it open (#1104).
  */
-export async function canOpenMemoryRecordById(ctx: Context, memoryId: string): Promise<boolean> {
+export async function canOpenMemoryRecordById(ctx: ContextBase, memoryId: string): Promise<boolean> {
   const record = await ctx.db.memory.findUnique({
     where: { id: memoryId },
     select: {
@@ -699,7 +722,7 @@ export async function isMemoryHiddenForWrite(
  * `authorize` must perform authorization ONLY — no writes.
  */
 export async function concealUnreadableNodeDenial(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   missing: () => Error,
   authorize: () => Promise<void>,
@@ -749,7 +772,7 @@ export type MemoryRecordReadBatch = {
 
 /** Gate a record list without repeating membership and access-set queries per row. */
 export async function filterReadableMemoryRecords<T extends Parameters<typeof canReadMemoryRecord>[1]>(
-  ctx: Context,
+  ctx: ContextBase,
   rows: T[],
 ): Promise<T[]> {
   const batch: MemoryRecordReadBatch = {};
@@ -814,7 +837,7 @@ function refusedPureKeyBinding(ctx: Pick<Context, 'appId' | 'userId' | 'imperson
 }
 
 export async function canReadMemoryRecord(
-  ctx: Context,
+  ctx: ContextBase,
   // EVERY field is required, and none of it is style (#1104, PR #1105 review —
   // @copilot). This gate reads all of them, and an `undefined` from a narrowly
   // `select`ed row does not fail loudly in any of the six cases — it changes the
@@ -992,7 +1015,7 @@ export async function canReadMemoryRecord(
  *
  * A lookup that rejects (a database error) stays in the batch for the rest of the request, as the memories list keeps it.
  */
-function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
+function nestedRecordBatch(ctx: ContextBase): MemoryRecordReadBatch | undefined {
   const held = ctx.memoryRecordBatchCache;
   return held && held.owner === ctx && ctx.userId ? held.batch : undefined;
 }
@@ -1011,7 +1034,7 @@ function nestedRecordBatch(ctx: Context): MemoryRecordReadBatch | undefined {
  * the memo like the others. #7093: in a query the gate's lookups are shared by the
  * request's memories as well ({@link nestedRecordBatch}).
  */
-export function loadReadableMemoryRecord(ctx: Context, memoryId: string): Promise<unknown | null> {
+export function loadReadableMemoryRecord(ctx: ContextBase, memoryId: string): Promise<unknown | null> {
   const cache = (ctx.memoryRecordCache ??= new Map<string, Promise<unknown | null>>());
   let pending = cache.get(memoryId);
   if (!pending) {
@@ -1052,29 +1075,9 @@ export function throwOnInvalidCondition(condition: unknown): void {
   });
 }
 
-/**
- * #4039 (cor:cht:020:02, plan D7/D9): refuse a conversation node whose `data.entryCondition` is invalid or reads a
- * variable that has no value at chat start. Judged from the loc and the data alone (any memory, depth-2
- * `conversations:<name>`), so every writer that calls it answers the same. The detail carries only the variable path or
- * operator the validator names: no edge id, no memory URN, no value. No `messageId`, like `INVALID_EDGE_CONDITION`.
- */
-export function throwOnInvalidEntryCondition(loc: string, data: unknown): void {
-  const condition = entryConditionOf(loc, data);
-  if (condition === undefined) return;
-  const result = validateEntryCondition(condition);
-  if (result.ok) return;
-  const { code, message, detail } = result.error;
-  throw new GraphQLError(message, {
-    extensions: {
-      code: 'INVALID_ENTRY_CONDITION',
-      reason: code,
-      detail: {
-        ...(detail.field !== undefined ? { field: detail.field } : {}),
-        ...(detail.operator !== undefined ? { operator: detail.operator } : {}),
-      },
-    },
-  });
-}
+// Lives in `core/lib/edge-conditions/throwOnInvalidEntryCondition.ts`, so the MCP error boundary can use it without this
+// file's graph (#8004).
+export { throwOnInvalidEntryCondition } from '../../../lib/edge-conditions/throwOnInvalidEntryCondition.js';
 
 /**
  * Validate any extraction-spec arrays carried inside a node-data payload.
@@ -1117,7 +1120,7 @@ export { requireOrgRole };
  * defensively. Throws `Forbidden` on denial (mirrors `requireOrgRole`).
  */
 export async function requireOwnerOrOrgRole(
-  ctx: Context,
+  ctx: ContextBase,
   entity: { organizationId: string | null; ownerUserId: string | null },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER',
 ): Promise<void> {
@@ -1190,7 +1193,7 @@ export async function requirePersonRecordRead(ctx: Context, userRef: string): Pr
  * key no). Set/clear of the config IS management and uses this gate.
  */
 export async function requireAgentAccess(
-  ctx: Context,
+  ctx: ContextBase,
   agent: { organizationId: string | null; ownerUserId: string | null },
   required: 'OWNER' | 'ADMIN' | 'CONTRIBUTOR' | 'READER',
 ): Promise<void> {
@@ -1208,7 +1211,7 @@ export async function requireAgentAccess(
  * reads would otherwise serve a row nobody authorized).
  */
 export async function requireReadableAgent(
-  ctx: Context,
+  ctx: ContextBase,
   agent: Pick<Agent, 'visibility' | 'deletedAt' | 'organizationId' | 'ownerUserId'> | null,
   ref: string,
 ): Promise<void> {
@@ -1228,7 +1231,7 @@ export async function requireReadableAgent(
  * the tenant owner in `ownerUserId`; every other class uses the tenant gate.
  */
 export async function requireMemoryManageAccess(
-  ctx: Context,
+  ctx: ContextBase,
   memory: {
     id: string;
     class: string;
@@ -1282,7 +1285,7 @@ export async function requireMemoryManageAccess(
  * form), so the owner check precedes the admin path.
  */
 export async function isOwnerOrOrgMember(
-  ctx: Context,
+  ctx: ContextBase,
   entity: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   // Impersonation: user-owned entities are identity-scoped and invisible.
@@ -1432,7 +1435,7 @@ export async function canReadApp(
  * `findFirst` + `deletedAt: null` so a revoked membership no longer authorizes
  * (matches `requireOrgRole`).
  */
-export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<boolean> {
+export async function isOrgMemberOrAdmin(ctx: ContextBase, orgId: string): Promise<boolean> {
   // Impersonation: only the session's shared org can admit (see requireOrgRole).
   if (ctx.impersonation && orgId !== ctx.impersonation.orgId) return false;
   if (isPlatformAdmin(ctx)) return true;
@@ -1441,7 +1444,7 @@ export async function isOrgMemberOrAdmin(ctx: Context, orgId: string): Promise<b
 }
 
 /** A current membership of `orgId`; a query operation reads the caller's memberships once (#6293). */
-async function isLiveMember(ctx: Context, userId: string, orgId: string): Promise<boolean> {
+async function isLiveMember(ctx: ContextBase, userId: string, orgId: string): Promise<boolean> {
   if (ctx.membershipReadsCache) {
     const rows = await liveMembershipsOf(ctx.db, userId, ctx.impersonation?.orgId, ctx.membershipReadsCache);
     return rows.some((m) => m.organizationId === orgId);
@@ -1518,7 +1521,7 @@ export { resolveOrgScope } from '../../../../auth/lib/auth/orgScope.js';
  * a map carrying rows the canonical point gate hard-denies is wrong for every
  * direct consumer, not just this one.
  */
-async function appDerivedMemoryIds(ctx: Context, isAsked: (id: string) => boolean): Promise<string[]> {
+async function appDerivedMemoryIds(ctx: ContextBase, isAsked: (id: string) => boolean): Promise<string[]> {
   const memo = (ctx.appDerivedMemoryIdCache ??= (async () => {
     const folded = [...(await memoryAccessRules().appIdReach.reach({ db: ctx.db, caller: ctx })).keys()];
     if (ctx.userId) folded.push(...await memoryAccessRules().workingMemoryReach.reach({ db: ctx.db, caller: ctx }));
@@ -1550,7 +1553,7 @@ async function appDerivedMemoryIds(ctx: Context, isAsked: (id: string) => boolea
  * run, or a bound or refused session (a worker's call through its holder's key) gets no share, without a query. The
  * credential half stays MCP's: here a context the server builds for a person ({ db, userId, roles }) means that person.
  */
-async function liveSharesWithCaller(ctx: Context, scope: { id?: ReturnType<typeof memoryIdFilter> }): Promise<Array<{ id: string }>> {
+async function liveSharesWithCaller(ctx: ContextBase, scope: { id?: ReturnType<typeof memoryIdFilter> }): Promise<Array<{ id: string }>> {
   if (!ctx.userId || shareArmRefusedTo(ctx)) return [];
   const userId = ctx.userId!;
   const memberOrgIds = await getMemberOrgIds(ctx.db, userId, undefined, ctx.membershipReadsCache);
@@ -1588,7 +1591,7 @@ async function liveSharesWithCaller(ctx: Context, scope: { id?: ReturnType<typeo
  * - Unauthenticated: public memories only
  */
 export async function getAccessibleMemoryIds(
-  ctx: Context,
+  ctx: ContextBase,
   // Single-memory authorization (e.g. Query.memory(id:)) passes the target id
   // so every branch scopes its lookup to that one row — the result is `[id]`
   // or `[]`, with no enumeration of the whole accessible set (e.g. every PUBLIC
@@ -1633,7 +1636,7 @@ export async function accessibleMemoryIdsAmong(ctx: Context, memoryIds: Iterable
  * admitted (0114 B).
  */
 async function accessibleMemoryIdsWithin(
-  ctx: Context,
+  ctx: ContextBase,
   only: OnlyMemoryIds | undefined,
   namedPublic: readonly string[],
   excludeAppDerived?: boolean,
@@ -1885,7 +1888,7 @@ async function accessibleMemoryIdsWithin(
 }
 
 /** Prisma `where` clause that restricts nodes to accessible memories. */
-export async function memoryAccessFilter(ctx: Context): Promise<Record<string, unknown>> {
+export async function memoryAccessFilter(ctx: ContextBase): Promise<Record<string, unknown>> {
   const ids = await getAccessibleMemoryIds(ctx);
   return { memoryId: { in: ids } };
 }
@@ -1959,7 +1962,7 @@ function isForeignTenantAppRow(memory: { class: string; organizationId: string |
  * The GraphQL form of {@link isShareTakeOut}: every door that moves or merges content from one memory into another asks
  * it for the source, after the source's write check, and again inside its transaction where the write check is repeated.
  */
-export async function refuseShareTakeOut(ctx: Pick<Context, 'db' | 'userId'>, sourceMemoryId: string): Promise<void> {
+export async function refuseShareTakeOut(ctx: Pick<ContextBase, 'db' | 'userId'>, sourceMemoryId: string): Promise<void> {
   if (await isShareTakeOut(ctx.db, ctx.userId, sourceMemoryId)) throw forbiddenError(SHARE_TAKE_OUT_REFUSAL);
 }
 
@@ -1987,7 +1990,7 @@ export async function refuseShareTakeOut(ctx: Pick<Context, 'db' | 'userId'>, so
  * `destination` (#2484) is the node a create/update is about to write; it is what an App's write grant for its
  * userless runs is judged against, and no other caller passes it.
  */
-export async function requireMemoryWriteAccess(ctx: Context, memoryId: string, destination?: WriteDestination): Promise<void> {
+export async function requireMemoryWriteAccess(ctx: ContextBase, memoryId: string, destination?: WriteDestination): Promise<void> {
   // #1880 (S4): a worker session's credential writes only within its reach, whichever arm below would admit the holder
   // (the install memory's own audience returns early, before the row write gate is asked).
   if (!(await credentialKeeps(ctx.db, ctx, memoryId, 'write'))) throw memoryWriteForbidden();
@@ -2363,7 +2366,7 @@ export function memoryMemberForbidden(): GraphQLError {
  * "owner". Lets the owner-OR-self surface decide how to fail BEFORE it resolves
  * the target user (so a non-owner can't turn user resolution into an oracle).
  */
-export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promise<boolean> {
+export async function isMemoryMemberOwner(ctx: ContextBase, memoryId: string): Promise<boolean> {
   if (!ctx.userId) return false;
   const memory = await ctx.db.memory.findUnique({
     where: { id: memoryId },
@@ -2396,7 +2399,7 @@ export async function isMemoryMemberOwner(ctx: Context, memoryId: string): Promi
  *    organization OWNER here, and an organization ADMIN is not enough (R2 of cor:acl:010:01: admin adds no read).
  * An organization-less group memory never matches (P-U2: no path makes one; no spec covers it).
  */
-async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string): Promise<boolean> {
+async function isOrgOwnerOfOwnerlessGroupMemory(ctx: ContextBase, memoryId: string): Promise<boolean> {
   if (!ctx.userId || ctx.appKeyId || ctx.appId || ctx.sessionId) return false;
   const notAPerson = new Error('not a person acting as themself');
   try {
@@ -2422,12 +2425,12 @@ async function isOrgOwnerOfOwnerlessGroupMemory(ctx: Context, memoryId: string):
  * Boolean form of {@link requireMemoryMemberManager}: may the caller add, re-role or remove the members of this group
  * memory? An owner member always; an organization OWNER only through {@link isOrgOwnerOfOwnerlessGroupMemory}.
  */
-export async function isMemoryMemberManager(ctx: Context, memoryId: string): Promise<boolean> {
+export async function isMemoryMemberManager(ctx: ContextBase, memoryId: string): Promise<boolean> {
   return (await isMemoryMemberOwner(ctx, memoryId)) || (await isOrgOwnerOfOwnerlessGroupMemory(ctx, memoryId));
 }
 
 /** The member-management gate of addMemoryMember, updateMemoryMemberRole and removeMemoryMember (#801). */
-export async function requireMemoryMemberManager(ctx: Context, memoryId: string): Promise<void> {
+export async function requireMemoryMemberManager(ctx: ContextBase, memoryId: string): Promise<void> {
   if (!ctx.userId) {
     throw new GraphQLError('Authenticated user required', {
       extensions: { code: 'UNAUTHENTICATED' },
@@ -2531,7 +2534,7 @@ export async function resolveSelfUserRefForMemberGate(
 }
 
 export async function requireMemoryMemberOwnerOrSelf(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   targetUserId: string,
 ): Promise<void> {
@@ -2551,7 +2554,7 @@ export async function requireMemoryMemberOwnerOrSelf(
  * A soft-deleted or missing memory is never "principal".
  */
 export async function isMemorySharePrincipal(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
 ): Promise<boolean> {
   if (!ctx.userId) return false;
@@ -2573,7 +2576,7 @@ export function memoryShareForbidden(): GraphQLError {
 }
 
 export async function requireMemorySharePrincipal(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
 ): Promise<void> {
   if (!ctx.userId) {
@@ -2596,16 +2599,21 @@ export async function requireMemorySharePrincipal(
 // ── Asset upload helpers (spec 004-asset-upload) ──────────────────────────
 
 /**
- * Pluggable admin check used by `setAgentAssetUploadEnabled`. Returns
+ * Pluggable admin check used by `setAgentAssetUploadEnabled`, `softDeleteAsset` and `restoreAsset`. Returns
  * true for platform-level ADMIN/OWNER roles or for org-level ADMIN/OWNER
  * via OrgMember.
+ *
+ * #7701 item 8 (#1880 QMD): the platform role is read from the user row, so it is skipped for a caller that carries
+ * none (`carriesNoPlatformRole`: an impersonated session, a worker session's credential). `caller` is required for that
+ * reason: a call site binds it (`isOrgAdminForCaller(ctx)`), so none can drop it.
  */
 export async function isOrgAdminFor(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   organizationId: string,
+  caller: { impersonation?: unknown; workerCredential?: unknown },
 ): Promise<boolean> {
-  const user = await db.user.findUnique({
+  const user = carriesNoPlatformRole(caller) ? null : await db.user.findUnique({
     where: { id: userId },
     select: { roles: true },
   });
@@ -2618,6 +2626,11 @@ export async function isOrgAdminFor(
     where: { organizationId, userId, ...LIVE_ORG_MEMBERSHIP },
   });
   return !!member && (member.role === 'ADMIN' || member.role === 'OWNER');
+}
+
+/** {@link isOrgAdminFor} bound to the request's caller, in the shape the asset operations take. */
+export function isOrgAdminForCaller(caller: { impersonation?: unknown; workerCredential?: unknown }) {
+  return (db: DbClient, userId: string, organizationId: string): Promise<boolean> => isOrgAdminFor(db, userId, organizationId, caller);
 }
 
 export function assetUrn(memoryUrn: string, assetId: string): string {

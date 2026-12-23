@@ -19,14 +19,19 @@
 //   started, the hand-back is missing  readiness is read again: false hands back and comments, true leaves it started
 //   started, nobody knows by whom      forgotten and reported: only a start this script CONFIRMED is ever handed back,
 //                                      because you may have started the task on purpose since
-//   handed back, the comment missing   comments, unless the PR already has "Merge task <handle> rejected"
+//   handed back, the comment missing   comments, unless a PR comment already starts "Merge task <handle> rejected",
+//                                      carries this script's signature line and was posted by the login `gh` runs as
+//                                      (one that quotes it, or comes from another account, does not count); a comment
+//                                      posted after the PR moved on says the head it names is no longer the PR's
 //   handed back by hand                forgotten: that is not this script's reject
 //   ended, or given to someone else    forgotten
 //   unreadable                         kept for the next run
 // An entry whose PR is on the active train (train.json lists it and is not `done`) is left, kept and reported, whatever
 // its readiness, and a PENDING task whose PR is on it is left too: a task is never handed back from under a running
-// train. Tasks left STARTED by runs before #7672 have no entry and are yours. The file is per host. One run at a time: a
-// lock file beside it refuses a second.
+// train. Tasks left STARTED by runs before #7672 have no entry and are yours. The file is per host, written durably
+// (flushed to disk) before each remote write; $TRAIN_HOME/state is made when missing. One run at a time: a lock file
+// beside it refuses a second. A lock left by a killed run is not taken over: the refusal says whether its process
+// still runs, and you remove it (#7750).
 // Exit: 0 done; 2 usage; 3 another run holds the lock; 5 the state file or its lock cannot be read or written (nothing
 // remote was written for the task at hand); 6 a reject is unfinished: each is named, with what happens to it next.
 //
@@ -35,7 +40,8 @@
 // an injected runner (`run(cmd, args)` returns stdout and throws on a non-zero exit, as execFileSync does), so
 // scripts/merge-train-operator-reject-invalid-tasks6052.test.ts drives it with fake output.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { DEFAULT_REPO, dedupeTasksById, isReadiness, isTask, isTaskList, jsonIn, mergeTaskTitle, pullRequestUrls, SAFE_NAME, trainHome } from './merge-train-repo.mjs';
@@ -66,7 +72,10 @@ export class Stop extends Error {
 }
 const reason = (e) => String(e?.message ?? e).split('\n')[0];
 
-/** The file system the journal uses. `create` fails with EEXIST when the file is there (the lock). */
+/**
+ * The file system the journal uses. `create` fails with EEXIST when the file is there (the lock). `sync` flushes a file
+ * or a directory to disk; `mkdir` makes a directory and its parents, and is quiet when it is there.
+ */
 export const realFs = {
   exists: existsSync,
   read: (p) => readFileSync(p, 'utf8'),
@@ -74,7 +83,21 @@ export const realFs = {
   rename: (a, b) => renameSync(a, b),
   create: (p, s) => writeFileSync(p, s, { flag: 'wx' }),
   remove: (p) => unlinkSync(p),
+  sync: (p) => { const fd = openSync(p, 'r'); try { fsyncSync(fd); } finally { closeSync(fd); } },
+  mkdir: (p) => { mkdirSync(p, { recursive: true }); },
 };
+
+/**
+ * Whether a process with `pid` runs on this host: true when it does (EPERM: as someone else), false only when none does
+ * (ESRCH), null when the host cannot say (an out-of-range pid, any other error). `kill` is `process.kill` unless a test
+ * passes another (#8070).
+ */
+export const pidRuns = (pid, kill = (p, sig) => process.kill(p, sig)) => {
+  try { kill(pid, 0); return true; } catch (e) { return e?.code === 'EPERM' ? true : e?.code === 'ESRCH' ? false : null; }
+};
+
+/** A task id or handle as the journal must hold it: it goes to `amalit` as an argument (#7750 F7). */
+const isArgName = (x) => typeof x === 'string' && SAFE_NAME.test(x);
 
 /** The journal of unfinished rejects: entries by task id. Written to a temporary file and renamed, so never half a file. */
 export function openJournal(fs, path) {
@@ -82,12 +105,21 @@ export function openJournal(fs, path) {
   if (fs.exists(path)) {
     try { entries = JSON.parse(fs.read(path)).entries; } catch { entries = null; }
     const ok = entries && typeof entries === 'object' && !Array.isArray(entries)
-      && Object.values(entries).every((e) => e && typeof e.handle === 'string' && Number.isSafeInteger(e.n) && typeof e.body === 'string' && typeof e.started === 'boolean' && 'handBackBefore' in e);
+      && Object.entries(entries).every(([id, e]) => isArgName(id) && e && isArgName(e.handle) && Number.isSafeInteger(e.n) && typeof e.body === 'string' && typeof e.started === 'boolean' && 'handBackBefore' in e);
     if (!ok) throw new Stop(5, `refusing: ${path} is damaged, so it is not known which rejects are unfinished. Read it, settle its tasks by hand and remove it`);
   }
+  // On disk before the remote write it records (#7750 F7): the temporary file is flushed before the rename, and the
+  // directory after it, so a crash cannot leave an empty file or the old one. A failed write leaves no temporary file.
   const save = () => {
     const tmp = `${path}.${process.pid}.tmp`;
-    try { fs.write(tmp, JSON.stringify({ entries }, null, 1)); fs.rename(tmp, path); } catch (e) { throw new Stop(5, `refusing: ${path} cannot be written (${reason(e)})`); }
+    try { fs.write(tmp, JSON.stringify({ entries }, null, 1)); fs.sync(tmp); fs.rename(tmp, path); } catch (e) {
+      try { if (fs.exists(tmp)) fs.remove(tmp); } catch { /* the refusal below names the write that failed */ }
+      throw new Stop(5, `refusing: ${path} cannot be written (${reason(e)})`);
+    }
+    // Linux and macOS only, as the train is: a directory cannot be opened for a flush on Windows.
+    try { fs.sync(dirname(path)); } catch (e) {
+      throw new Stop(5, `refusing: ${path} was replaced, but ${dirname(path)} could not be flushed (${reason(e)}), so a crash could still lose it`);
+    }
   };
   return {
     list: () => Object.entries(entries).map(([id, e]) => ({ id, ...e })),
@@ -97,12 +129,21 @@ export function openJournal(fs, path) {
   };
 }
 
-/** Run `fn` holding the lock file; a second run is refused, never waited for. */
-function withLock(fs, path, log, fn) {
+/**
+ * Run `fn` holding the lock file; a second run is refused, never waited for. A lock left by a killed run is NOT taken
+ * over (#7750 F7): two runs that both found it stale could each remove it, and the second would remove the first's
+ * fresh lock and run beside it. So the refusal stays, and says whether the recorded process still runs on this host.
+ */
+function withLock(fs, path, log, fn, runs = pidRuns) {
   try { fs.create(path, `${process.pid}\n`); } catch (e) {
     if (e?.code !== 'EEXIST') throw new Stop(5, `refusing: the lock ${path} cannot be made (${reason(e)})`);
     let pid = 'unknown'; try { pid = fs.read(path).trim(); } catch { /* it may have just gone */ }
-    throw new Stop(3, `refusing: another run holds ${path} (pid ${pid}). If no such process runs, remove the file and run again`);
+    const n = /^\d+$/.test(pid) ? Number(pid) : NaN;
+    const alive = Number.isSafeInteger(n) && n > 0 ? runs(n) : null;
+    const now = alive === true ? `a process ${n} runs on this host; if it is not this script, remove the file and run again`
+      : alive === false ? `no process ${n} runs on this host, so a killed run left it: remove the file and run again`
+        : 'If no such process runs, remove the file and run again';
+    throw new Stop(3, `refusing: another run holds ${path} (pid ${pid}). ${now}`);
   }
   try { return fn(); } finally { try { fs.remove(path); } catch (e) { log(`WARNING: the lock ${path} could not be removed (${reason(e)}); remove it by hand`); } }
 }
@@ -117,7 +158,10 @@ export function rejectInvalidTasks(run, opts) {
   const { operator, apply = false, home = trainHome(process.env), fs = realFs, log = console.log } = opts;
   const path = `${home}/state/reject-${operator.toLowerCase()}.json`;
   const go = () => rejectWith(run, { ...opts, apply, home, fs, log, journal: openJournal(fs, path) });
-  return apply ? withLock(fs, `${path}.lock`, log, go) : go();
+  if (!apply) return go();
+  // The state directory is made when it is missing (#7750 F7): before, the lock could not be made and the run exited 5.
+  try { fs.mkdir(`${home}/state`); } catch (e) { throw new Stop(5, `refusing: ${home}/state cannot be made (${reason(e)})`); }
+  return withLock(fs, `${path}.lock`, log, go, opts.pidRuns);
 }
 
 function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, journal }) {
@@ -131,8 +175,17 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
   const taskNow = (e) => tryJson('amalit', ['team', 'task', 'get', e.id, '--json'], isTask); // by id: a handed-back task is no longer in `task mine`
 
   const record = ({ id, handle, n, handBackBefore, started, body }) => journal.put(id, { handle, n, handBackBefore, started, body });
-  /** How this script's hand-back text starts: a hand-back that reads otherwise was made by someone else. */
+  /**
+   * How this script's hand-back text starts: a hand-back that reads otherwise was made by someone else. `judge` builds
+   * every hand-back text from it, so the two cannot drift.
+   */
   const handBackStart = (n) => `#${n} not READY at `;
+  /**
+   * The signature line of every PR comment this script posts (a later run's note may follow it). Matched without case:
+   * the journal is named by the lower-cased operator, so runs as Maren and maren share it (#8062 BLIND P2).
+   */
+  const signature = `— ${operator}, merge-train-operator`;
+  const signs = (body) => body.split('\n').some((l) => l.trim().toLowerCase() === signature.toLowerCase());
   /** What the PR and its build task say now: `{ reject, body, text }`, or `{ leave, ready?, closed? }`. */
   const judge = (n, handle) => {
     const p = tryJson('gh', ['api', `repos/${repo}/pulls/${n}`, '--jq', '{state,head:.head.sha}'], isPr);
@@ -150,8 +203,9 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     const seats = (r.slots ?? []).map((s) => `${s.slot}=${s.verdict ?? s.state}@${(s.head ?? 'none').slice(0, 8)}${s.counts ? '' : ' (does not count)'}`).join(', ') || 'none';
     return {
       reject: `build ${build} head ${p.head.slice(0, 8)}: readiness false; seats: ${seats}`,
-      // `Merge task <handle> rejected` is also the marker a later run looks for before it comments again.
-      body: `Merge task ${handle} rejected: \`pr readiness\` ${build} does not read READY at head ${p.head}. Seats: ${seats}. A PR with readiness false does not go on a train. Restore a READY reading at the head and a ready call; the work comes back as a new completion task.\n\n— ${operator}, merge-train-operator`,
+      // A comment that starts `Merge task <handle> rejected` and ends with the signature is what a later run looks for
+      // before it comments again (prTold).
+      body: `Merge task ${handle} rejected: \`pr readiness\` ${build} does not read READY at head ${p.head}. Seats: ${seats}. A PR with readiness false does not go on a train. Restore a READY reading at the head and a ready call; the work comes back as a new completion task.\n\n${signature}`,
       text: `${handBackStart(n)}${p.head.slice(0, 8)} (readiness ${build} false; seats: ${seats}).`.slice(0, 1900),
     };
   };
@@ -194,25 +248,48 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     else keep(e, `the start failed (${reason(x)}) and the task is unreadable`);
     return false;
   };
-  const settle = (e) => {
-    const forget = (why) => { log(`${apply ? 'FORGET ' : 'would forget'} #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
-    const held = trainHolds(e.n);
-    if (held) { keep(e, held); return; }
-    const t = taskNow(e);
-    if (!t) { keep(e, 'the task is unreadable'); return; }
-    // Compared with its own earlier value, never with this host's clock.
-    if ((t.handBack?.handedBackAt ?? null) !== e.handBackBefore) {
-      if (!String(t.handBack?.text ?? '').startsWith(handBackStart(e.n))) { forget('handed back, not by this script'); return; }
-      const pr = tryJson('gh', ['api', `repos/${repo}/pulls/${e.n}`, '--jq', '{state,head:.head.sha}'], isPr);
-      if (!pr) { keep(e, 'handed back; the PR is unreadable'); return; }
-      if (pr.state !== 'open') { forget(`handed back; the PR is ${pr.state}`); return; }
-      const told = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[].body']);
-      if (told === null) { keep(e, 'handed back; the PR\'s comments are unreadable, so it is not known whether it was told'); return; }
-      if (told.includes(`Merge task ${e.handle} rejected`)) { forget('handed back and the PR already told'); return; }
-      log(`${apply ? 'TELL   ' : 'would tell'} #${e.n} ${e.handle}: handed back by an earlier run, the PR not told`);
-      if (apply) tell(e);
-      return;
-    }
+  const forgetter = (e) => (why) => { log(`${apply ? 'FORGET ' : 'would forget'} #${e.n} ${e.handle}: ${why}`); if (apply) journal.drop(e.id); };
+  /** The GitHub login `gh` runs as, read once: the author of every comment this script posts; null when unreadable. */
+  let ownLogin;
+  const me = () => {
+    if (ownLogin === undefined) { const out = tryRun('gh', ['api', 'user', '--jq', '.login']); ownLogin = out?.trim() || null; }
+    return ownLogin;
+  };
+  /**
+   * True when one of the PR's comments IS this reject's (#7750 F8): it starts with the marker, has this script's
+   * signature as a line of its own, in any case, and was posted by the login this run's `gh` posts as (#8070). A
+   * comment that quotes the marker (a reply, a review), or carries both from another account, does not count; null when
+   * the comments or the login are unreadable.
+   */
+  const prTold = (e) => {
+    const login = me();
+    if (login === null) return null;
+    const out = tryRun('gh', ['api', `repos/${repo}/issues/${e.n}/comments`, '--paginate', '--jq', '.[] | {login: .user.login, body} | @json']);
+    if (out === null) return null;
+    const rows = [];
+    for (const line of out.split('\n').filter((l) => l.trim())) { try { rows.push(JSON.parse(line)); } catch { return null; } }
+    return rows.some((c) => c?.login === login && typeof c.body === 'string' && c.body.startsWith(`Merge task ${e.handle} rejected`) && signs(c.body));
+  };
+  /** Settle an entry whose task was handed back since the entry was written: tell the PR if this script's hand-back has not. */
+  const settleHandedBack = (e, t) => {
+    const forget = forgetter(e);
+    if (!String(t.handBack?.text ?? '').startsWith(handBackStart(e.n))) { forget('handed back, not by this script'); return; }
+    const pr = tryJson('gh', ['api', `repos/${repo}/pulls/${e.n}`, '--jq', '{state,head:.head.sha}'], isPr);
+    if (!pr) { keep(e, 'handed back; the PR is unreadable'); return; }
+    if (pr.state !== 'open') { forget(`handed back; the PR is ${pr.state}`); return; }
+    const told = prTold(e);
+    if (told === null) { keep(e, 'handed back; the PR\'s comments are unreadable, so it is not known whether it was told'); return; }
+    if (told) { forget('handed back and the PR already told'); return; }
+    log(`${apply ? 'TELL   ' : 'would tell'} #${e.n} ${e.handle}: handed back by an earlier run, the PR not told`);
+    // The body names the head the reject judged; a later run says so when the PR has moved on since (#7750 F8).
+    const late = typeof pr.head === 'string' && !e.body.includes(`at head ${pr.head}`)
+      ? `${e.body}\n\nPosted by a later run: the reject above was judged at the head it names; the PR head is now ${pr.head}.`
+      : e.body;
+    if (apply) tell({ ...e, body: late });
+  };
+  /** Settle an entry whose task was not handed back: hand back a start this script made, while readiness still reads false. */
+  const settleStarted = (e, t) => {
+    const forget = forgetter(e);
     if (t.status !== 'PENDING' && t.status !== 'STARTED') { forget(`the task is ${t.status}`); return; }
     if ((t.assignee?.name ?? '').toLowerCase() !== operator.toLowerCase()) { forget('the task is no longer yours'); return; }
     if (t.status === 'PENDING') { forget('the start never applied; judged afresh'); return; }
@@ -228,6 +305,15 @@ function rejectWith(run, { operator, apply, repo = DEFAULT_REPO, home, fs, log, 
     const now = { ...e, body: v.body };
     record(now);
     if (handBack(now, v.text)) tell(now);
+  };
+  const settle = (e) => {
+    const held = trainHolds(e.n);
+    if (held) { keep(e, held); return; }
+    const t = taskNow(e);
+    if (!t) { keep(e, 'the task is unreadable'); return; }
+    // Compared with its own earlier value, never with this host's clock.
+    if ((t.handBack?.handedBackAt ?? null) !== e.handBackBefore) settleHandedBack(e, t);
+    else settleStarted(e, t);
   };
 
   const mine = json(run('amalit', ['team', 'task', 'mine', '--json']), isTaskList); // a failed read here stops the run before any write

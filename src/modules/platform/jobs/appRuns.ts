@@ -63,6 +63,8 @@ import type { NextEdgeSelection } from '../lib/runner/selectNextEdge.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, ownerColumns, personalAppRunsEnabled, requireOwnerRefOf } from '../../auth/lib/owner.js';
 import { assertRunAiConfigStillOpen, requestedAiConfigName, resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
 import { EdgeConditionEvalError } from '../lib/runner/selectNextEdge.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
+import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const RUN_REQUESTED_SUBJECT = 'run.requested.v1';
 export const RUN_QUEUE_GROUP = 'run-worker';
@@ -141,7 +143,7 @@ const QUOTA_WINDOW = 'day';
  * only the seed (PR-493 review, Gemini).
  */
 async function ensureQuotaRow(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -205,7 +207,7 @@ export function quotaScopeOf(owner: OwnerRef): { scopeKind: 'org' | 'user'; scop
  * unit given back when the owner refuses), then the token look-ahead for both. Throws `QUOTA_EXCEEDED`.
  */
 export async function consumeRunLaunchQuota(
-  db: PrismaClient,
+  db: DbClient,
   args: { appId: string; owner: OwnerRef },
 ): Promise<void> {
   const { scopeKind, scopeId } = quotaScopeOf(args.owner);
@@ -289,7 +291,7 @@ export async function setQuotaLimit(
  * Prisma's where cannot express.
  */
 export async function consumeQuota(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -379,7 +381,7 @@ export async function settleReservation(
 
 /** Stored-limit headroom check WITHOUT consuming (the launch gate's token look-ahead). */
 export async function hasQuotaHeadroom(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -510,7 +512,7 @@ export interface MintAppRunArgs extends TriggerRunBudgets {
   scopeSnapshot?: unknown;
 }
 
-export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promise<AppRun> {
+export async function mintAppRun(db: DbClient, args: MintAppRunArgs): Promise<AppRun> {
   // 1. LAUNCH GATE (cor:acl:050:01). App live?
   const app = await db.app.findFirst({
     where: { id: args.appId, deletedAt: null },
@@ -655,7 +657,7 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   let runKeyOwnerType: string | null = null;
   {
     try {
-      const resolvedConfig = await resolveRunAiConfig(db as PrismaClient, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
+      const resolvedConfig = await resolveRunAiConfig(db, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
       runModel = resolvedConfig.config.model ?? '';
       runKeyOwnerType = resolvedConfig.ownerType;
     } catch (err) {
@@ -792,7 +794,7 @@ async function logDerivedBlocks(db: PrismaClient, runId: string, hop: number, bl
 }
 
 /** Publish + stamp publishedAt on success; NULL keeps the sweep republishing. */
-export async function publishRunRequested(db: PrismaClient, runId: string): Promise<void> {
+export async function publishRunRequested(db: DbClient, runId: string): Promise<void> {
   try {
     const bus = await getBusClient();
     if (!bus) return; // sweep-only mode (D-2026-06-17-004)
@@ -1664,6 +1666,9 @@ export async function startAppRunBusListener(
   return unsubscribe;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const APP_RUN_SWEEP_JOB = 'app-run-sweep';
+
 /**
  * Sweep (60s): republish unpublished PENDING runs (or execute them directly
  * in no-bus mode), and reap RUNNING runs past their timeout → TIMED_OUT.
@@ -1676,43 +1681,50 @@ export function startAppRunSweepLoop(
   const intervalMs = opts.intervalMs ?? 60_000;
   const tick = async () => {
     try {
-      const bus = await getBusClient();
-      const stale = await db.appRun.findMany({
-        where: { status: 'PENDING' },
-        orderBy: { createdAt: 'asc' },
-        take: 25,
-        select: { id: true, publishedAt: true },
-      });
-      for (const r of stale) {
-        if (bus) {
-          if (!r.publishedAt) await publishRunRequested(db, r.id);
-        } else {
-          await executeAppRun(db, r.id, deps); // standalone mode drains directly
-        }
-      }
-      // Timeout reaper (D24): RUNNING past its deadline → TIMED_OUT. Uses
-      // startedAt + timeoutMs; rows with no timeout use the platform default.
-      const running = await db.appRun.findMany({
-        where: { status: 'RUNNING' },
-        select: { id: true, startedAt: true, timeoutMs: true },
-      });
-      const now = Date.now();
-      for (const r of running) {
-        const limit = (r.startedAt?.getTime() ?? now) + (r.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
-        if (now > limit + 5_000) {
-          const reaped = await db.appRun.updateMany({
-            where: { id: r.id, status: 'RUNNING' },
-            data: { status: 'TIMED_OUT', finishedAt: new Date(), failure: { code: 'TIMEOUT' } },
+      // #7100: one pass of the sweep, a step for each of its two halves.
+      await runJobPass(APP_RUN_SWEEP_JOB, async () => {
+        await jobStep('pending-runs', async () => {
+          const bus = await getBusClient();
+          const stale = await db.appRun.findMany({
+            where: { status: 'PENDING' },
+            orderBy: { createdAt: 'asc' },
+            take: 25,
+            select: { id: true, publishedAt: true },
           });
-          // A reaped child still counts toward its parent's fan-out; the
-          // count===1 guard keeps item-callbacks once-per-child (plan-spawn).
-          if (reaped.count === 1) {
-            await handleSpawnCompletion(db, r.id).catch((err) =>
-              console.error(`[spawn] completion handling failed for reaped ${r.id}:`, err),
-            );
+          for (const r of stale) {
+            if (bus) {
+              if (!r.publishedAt) await publishRunRequested(db, r.id);
+            } else {
+              await executeAppRun(db, r.id, deps); // standalone mode drains directly
+            }
           }
-        }
-      }
+        });
+        await jobStep('run-timeouts', async () => {
+          // Timeout reaper (D24): RUNNING past its deadline → TIMED_OUT. Uses
+          // startedAt + timeoutMs; rows with no timeout use the platform default.
+          const running = await db.appRun.findMany({
+            where: { status: 'RUNNING' },
+            select: { id: true, startedAt: true, timeoutMs: true },
+          });
+          const now = Date.now();
+          for (const r of running) {
+            const limit = (r.startedAt?.getTime() ?? now) + (r.timeoutMs ?? DEFAULT_RUN_TIMEOUT_MS);
+            if (now > limit + 5_000) {
+              const reaped = await db.appRun.updateMany({
+                where: { id: r.id, status: 'RUNNING' },
+                data: { status: 'TIMED_OUT', finishedAt: new Date(), failure: { code: 'TIMEOUT' } },
+              });
+              // A reaped child still counts toward its parent's fan-out; the
+              // count===1 guard keeps item-callbacks once-per-child (plan-spawn).
+              if (reaped.count === 1) {
+                await handleSpawnCompletion(db, r.id).catch((err) =>
+                  console.error(`[spawn] completion handling failed for reaped ${r.id}:`, err),
+                );
+              }
+            }
+          }
+        });
+      });
     } catch (err) {
       console.error('[run-worker] sweep error:', err);
     }

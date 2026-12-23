@@ -1,4 +1,5 @@
 import { moduleManifests } from '../../../modules.js';
+import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
 import { composedFieldsOf } from './composedResolvers.js';
 import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
 import { guardNodeFieldsFromAbove } from '../../../../modules/core/api/graphql/schema/nodeFieldGuards.js';
@@ -56,7 +57,7 @@ import {
 import { Prisma, type AgentVisibility } from '../../../../generated/prisma/index.js';
 import { deserializeJson } from '../../../../shared/integrations/db/provider.js';
 import {
-  type Context,
+  type Context, type ContextBase,
   isMemoryReadableCached,
   canReadMemoryRecord,
   requireOrgRole,
@@ -762,7 +763,7 @@ const orgAgentsOf = tickBatch<string, OrgAgentRow[]>(async (ctx, organizationIds
 }, []);
 type OrgAgentRow = Prisma.AgentGetPayload<{ include: typeof AGENT_INCLUDE }>;
 
-const aiConfigOwnerRefs = new WeakMap<Context, Map<string, AiConfigOwnerRef>>();
+const aiConfigOwnerRefs = new WeakMap<ContextBase, Map<string, AiConfigOwnerRef>>();
 
 const aiConfigOwnerBatch = tickBatch<string, AiConfigOwnerInfo | null>(async (ctx, keys) => {
   const known = aiConfigOwnerRefs.get(ctx);
@@ -1623,59 +1624,61 @@ export const typeResolvers = {
     },
   },
   Organization: {
-    // auth's own fields of Organization come from its manifest, core's two from core; the fields that point to the modules
-    // above stay here.
+    // auth's own fields of Organization come from its manifest, core's two from core (closed by default there); the fields that
+    // point to the modules above stay here, closed by default for an organization closed to the caller (cor:acl:110:02 S3).
     ...authTypes.Organization,
     ...coreTypeResolvers.Organization,
-    /**
-     * The direct query's audience and rows (`listOrgExchangeConnections`). Its
-     * FORBIDDEN becomes `[]` here, indistinguishable from an org with none, so an
-     * admitted parent keeps its other fields; any other error propagates. Ignores
-     * any eager row (hadron-internal#18).
-     */
-    exchangeConnections: async (org: { id: string }, _: unknown, ctx: Context) => {
-      try {
-        return await listOrgExchangeConnections(ctx, org.id);
-      } catch (error) {
-        if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') return [];
-        throw error;
-      }
-    },
-    apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
-      // An Organization may be nested under a readable Memory even when its
-      // Apps are not. Scope each returned App to its own read audience.
-      const apps = org.apps ?? await orgAppsOf(ctx, org.id);
-      return filterReadableAppRows(ctx, apps as Array<{
-        id: string;
-        organizationId: string | null;
-        ownerUserId: string | null;
-        deletedAt: Date | null;
-      }>);
-    },
-    // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
-    agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
-    // 008-agent-installation: list grants for this Org. Resolvable only to
-    // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
-    // than erroring — same shape as User.appMemberships).
-    agentOrgGrants: async (org: { id: string }, _: unknown, ctx: Context) => {
-      // A headless run acts for its App, never as the admin it runs on behalf of (Xan's disposition on #2188), even with a platform role.
-      if (isRunPrincipal(ctx)) return [];
-      // An org-scoped client (app key / OAuth client) stays pinned to its own
-      // org; a user token carries no organizationId, so the role gate decides.
-      if (ctx.organizationId && ctx.organizationId !== org.id && !isPlatformAdmin(ctx)) return [];
-      // A worker-bound session acts for its Worker, never as the org admin whose token it rides (as stopSignal's personEntry).
-      if (currentActor().workerId || currentActorAmbiguity()) return [];
-      try {
-        await requireOrgRole(ctx, org.id, 'ADMIN');
-      } catch (e) {
-        if (e instanceof Error && e.message === 'Forbidden') return [];
-        throw e;
-      }
-      return ctx.db.agentOrgGrant.findMany({
-        where: { orgId: org.id },
-        orderBy: { createdAt: 'asc' },
-      });
-    },
+    ...closedByDefault({
+      /**
+       * The direct query's audience and rows (`listOrgExchangeConnections`). Its
+       * FORBIDDEN becomes `[]` here, indistinguishable from an org with none, so an
+       * admitted parent keeps its other fields; any other error propagates. Ignores
+       * any eager row (hadron-internal#18).
+       */
+      exchangeConnections: async (org: { id: string }, _: unknown, ctx: Context) => {
+        try {
+          return await listOrgExchangeConnections(ctx, org.id);
+        } catch (error) {
+          if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') return [];
+          throw error;
+        }
+      },
+      apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
+        // An Organization may be nested under a readable Memory even when its
+        // Apps are not. Scope each returned App to its own read audience.
+        const apps = org.apps ?? await orgAppsOf(ctx, org.id);
+        return filterReadableAppRows(ctx, apps as Array<{
+          id: string;
+          organizationId: string | null;
+          ownerUserId: string | null;
+          deletedAt: Date | null;
+        }>);
+      },
+      // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
+      agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
+      // 008-agent-installation: list grants for this Org. Resolvable only to
+      // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
+      // than erroring — same shape as User.appMemberships).
+      agentOrgGrants: async (org: { id: string }, _: unknown, ctx: Context) => {
+        // A headless run acts for its App, never as the admin it runs on behalf of (Xan's disposition on #2188), even with a platform role.
+        if (isRunPrincipal(ctx)) return [];
+        // An org-scoped client (app key / OAuth client) stays pinned to its own
+        // org; a user token carries no organizationId, so the role gate decides.
+        if (ctx.organizationId && ctx.organizationId !== org.id && !isPlatformAdmin(ctx)) return [];
+        // A worker-bound session acts for its Worker, never as the org admin whose token it rides (as stopSignal's personEntry).
+        if (currentActor().workerId || currentActorAmbiguity()) return [];
+        try {
+          await requireOrgRole(ctx, org.id, 'ADMIN');
+        } catch (e) {
+          if (e instanceof Error && e.message === 'Forbidden') return [];
+          throw e;
+        }
+        return ctx.db.agentOrgGrant.findMany({
+          where: { orgId: org.id },
+          orderBy: { createdAt: 'asc' },
+        });
+      },
+    }),
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).

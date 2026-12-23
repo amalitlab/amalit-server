@@ -330,8 +330,8 @@
  *   takes the authority locks of the row `FOR SHARE` before it decides; on the pooled client it takes none, and its
  *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
- *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
- *   transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
+ *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first`, `allFirst` and `definition` lock
+ *   on the transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
  *   and `readGrantReach.reachesAnyone` only read, and `systemRecordAudience.batch` reads nothing.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
@@ -687,7 +687,7 @@ import type { AppKeyCaller } from '../auth/lib/auth/appKeyCaller.js';
 import type { AuthContext } from '../auth/middleware/auth.js';
 import type { MembershipReads } from '../auth/lib/auth/liveMemberships.js';
 import type { AuthorityAnchor } from '../auth/lib/auth/authorityAnchors.js';
-import type { Context } from './api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from './api/graphql/schema/resolvers.helpers.js';
 import type { DataHostMemory } from './lib/memoryDataView.js';
 import type { EffectiveScope, InheritedFrom } from './lib/inheritedFrom.js';
 import type { OnlyMemoryIds } from './lib/auth/memoryIdScope.js';
@@ -695,6 +695,7 @@ import type { WriteDestination } from './lib/auth/writeDestination.js';
 import type { ActAdmission, ActInstruction } from './lib/auth/actInstruction.js';
 import type { ClientErrorMapping } from './lib/clientErrorMapping.js';
 import type { ToolRefusalResult } from './mcp/toolError.js';
+import type { DbClient } from '../../shared/integrations/db/dbClient.js';
 
 /** The memory about to go, and the words for the operation that removes it (they end up in the refusal's text). */
 export interface MemoryRemoval {
@@ -716,11 +717,12 @@ export type OwnerWrittenOp = 'create' | 'update' | 'delete' | 'move' | 'merge' |
 
 /**
  * What a generic door is about to do to a kept record, or at an address a record reserves. `core` names the
- * operation; the family words its refusal.
+ * operation; the family words its refusal. #7499 PR 4: `rename` (a same-address move that re-derives a record's name)
+ * and `overwrite` (a move that evicts a record from the address it takes), for the MCP move.
  */
 export type KeptRecordOp =
   | 'create' | 'move' | 'delete' | 'merge' | 'extract' | 'extract-and-move'
-  | 'edit-history' | 'delete-revision' | 'clear-history';
+  | 'edit-history' | 'delete-revision' | 'clear-history' | 'rename' | 'overwrite';
 
 /** The nodes of a family that only the owner's own operation writes. */
 export interface OwnerWrittenNodes {
@@ -932,7 +934,7 @@ export interface UrnKind {
 
 /** One question to a rule. `db` is the client the gate holds: the request's, or the transaction the gate runs in. */
 export interface AccessAsk {
-  db: PrismaClient;
+  db: DbClient;
 }
 
 /** The caller as the gate holds it (`auth`'s context, or the GraphQL request's); a rule reads only these fields. */
@@ -1130,7 +1132,7 @@ export interface MemoryAccessRules {
      * Write and delete: the audience under the writer's fence, with the GraphQL request context (`ctx.db` is the client;
      * see "Client" above for the locks, `installWritePreflight` and `installWritePreview`).
      */
-    fencedAudience(ask: { ctx: Context; row: InstalledRow }): Promise<InstalledRowAudience>;
+    fencedAudience(ask: { ctx: ContextBase; row: InstalledRow }): Promise<InstalledRowAudience>;
     /** Read set: the installed rows this caller reads the content of (those in `onlyIds`, when given). */
     readable(ask: AccessAsk & { caller: InstalledRowCaller; onlyIds?: readonly string[] }): Promise<readonly string[]>;
     /** List set: the installed rows whose record a listing shows this caller. */
@@ -1263,9 +1265,16 @@ export interface MemoryAccessRules {
    */
   writeAuthorityLocks: {
     /** One memory: the first statements of the transaction, before any memory, node or loc row. */
-    first(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryId: string }): Promise<void>;
+    first(ask: { tx: Prisma.TransactionClient; ctx: ContextBase; memoryId: string }): Promise<void>;
     /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
     allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    /**
+     * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
+     * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
+     * anchors and locks, which those writes never took. Nothing for any other memory. #7499 PR 4: a move names both its
+     * ends, and their authorities are taken in one acquisition, in the one global order (never one call per end).
+     */
+    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string | readonly string[] }): Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
     anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };
@@ -1304,7 +1313,7 @@ export interface OwnerKindScopes {
   /** updateScope, deleteScope: may the caller manage this owner? A removed owner is no. */
   manages(ask: { ctx: Context; id: string }): Promise<boolean>;
   /** May the caller read a scope this owner owns? A removed owner is no. */
-  reads(ask: { ctx: Context; id: string }): Promise<boolean>;
+  reads(ask: { ctx: ContextBase; id: string }): Promise<boolean>;
   /**
    * The scopes of the kind's owners this caller (a user) may read, as a filter over scopes; null: none. With
    * `platformAdmin`: every scope of the kind that a platform administrator lists.
@@ -1317,7 +1326,7 @@ export interface OwnerKindScopes {
 /** What a kind answers about templates its owners own. */
 export interface OwnerKindTemplates {
   /** May the caller manage this owner? Reads with `ask.ctx.db`: a transaction client in the write's recheck. */
-  manages(ask: { ctx: Context; id: string }): Promise<boolean>;
+  manages(ask: { ctx: ContextBase; id: string }): Promise<boolean>;
   /**
    * Inside the create's transaction: share-lock the owner's row (and what its liveness rests on) and say whether it is
    * live. The ONE member that takes locks (`FOR SHARE`, on `ask.tx`); it writes nothing. Asked after the organization's
@@ -1334,11 +1343,11 @@ export interface OwnerKindContext {
    * What it brings for this caller: for a user, when the caller may read it; with no user, when it is the caller's own
    * `appId`. Null when not, and when it is removed: the same null. Reads with `ask.ctx.db`.
    */
-  of(ask: { ctx: Context; id: string }): Promise<OwnerContext | null>;
+  of(ask: { ctx: ContextBase; id: string }): Promise<OwnerContext | null>;
   /** The memories it lists for the built-in `app` view, in order; none when it is removed. Not intersected with access. */
-  listedMemories(ask: { db: PrismaClient; id: string }): Promise<string[]>;
+  listedMemories(ask: { db: DbClient; id: string }): Promise<string[]>;
   /** Its organization, a removed row's included; null for a person's and for a missing row. */
-  organizationOf(ask: { db: PrismaClient; id: string }): Promise<string | null>;
+  organizationOf(ask: { db: DbClient; id: string }): Promise<string | null>;
 }
 
 /** A kind of owner of a scope or a template that a module above `core` registers. */
@@ -1354,9 +1363,9 @@ export interface OwnerKind {
    * A reference to an owner of the kind, with no gate. A reference that names nothing throws only what
    * `refNamesNothing(e, { ambiguousNamesNothing: true })` recognises; anything else is a fault.
    */
-  resolve(ask: { db: PrismaClient; ref: string }): Promise<{ id: string }>;
+  resolve(ask: { db: DbClient; ref: string }): Promise<{ id: string }>;
   /** The owner's URN, or null when there is none; a removed owner's only with `includeRemoved`. */
-  urnOf(ask: { db: PrismaClient; id: string; includeRemoved: boolean }): Promise<string | null>;
+  urnOf(ask: { db: DbClient; id: string; includeRemoved: boolean }): Promise<string | null>;
   /** Present when the kind may own a scope. */
   readonly scope?: OwnerKindScopes;
   /** Present when the kind may own a template. */
@@ -1445,14 +1454,14 @@ export interface AppRowActs {
    * is the check's answer). And once by the read side (`Asset.canManagePublicLink`, the request's `ctx`, no
    * `instruction`: a worker is then never admitted). Reads with `ctx.db`; takes no lock; writes nothing.
    */
-  admit(ask: { ctx: Context; app: ActingApp; instruction?: ActInstruction | null; expected?: ActAdmission }): Promise<ActAdmission | null>;
+  admit(ask: { ctx: ContextBase; app: ActingApp; instruction?: ActInstruction | null; expected?: ActAdmission }): Promise<ActAdmission | null>;
   /**
    * In the transaction's check, under the anchors (the App, the memory, their owners, the caller) and after `core`
    * locked the caller's user row, organization member row and group member row `FOR SHARE` and read the App row: lock
    * the rows `admit` decides on for `ctx`'s user `FOR SHARE` on `tx`, to the commit, so a demotion that committed first
    * is seen and one arriving later waits. Takes those locks only; writes nothing; answers nothing.
    */
-  lockDecidingRows(ask: { tx: Prisma.TransactionClient; ctx: Context; app: ActingApp }): Promise<void>;
+  lockDecidingRows(ask: { tx: Prisma.TransactionClient; ctx: ContextBase; app: ActingApp }): Promise<void>;
   /**
    * When the first admission is an instructed worker: right after the anchors and the memory's `FOR SHARE` recheck,
    * before any other row lock of the door, take the worker's assignment lock on `tx` (a transaction-scoped advisory
@@ -1565,7 +1574,7 @@ export type TaskSkillExportInput = { name: string; description: string };
 /** What the task door's create asks the Agent side for: see "What a task create adds for the Agent side" above. */
 export interface TaskCreateExtras {
   /** The inline edge that lists a task created in `memoryId` in the Agent's task list: its target node and its name. */
-  indexEdge(ctx: Context, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
+  indexEdge(ctx: ContextBase, memoryId: string, index: TaskIndexInput): Promise<{ targetId: string; name: string }>;
   /** The properties to store once the skill export is switched on: the caller's bag with an enabled block merged in. */
   withSkillExport(properties: unknown, skill: TaskSkillExportInput, node: { loc: string; content: string }): Promise<Record<string, unknown>>;
 }
@@ -1595,7 +1604,7 @@ export interface InstallTargetWrites {
   withInstallMemory<T>(
     ctx: Context,
     target: InstallTarget,
-    work: (tx: Prisma.TransactionClient, txCtx: Context, memory: { id: string }) => Promise<T>,
+    work: (tx: Prisma.TransactionClient, txCtx: ContextBase, memory: { id: string }) => Promise<T>,
     options: { create: boolean },
   ): Promise<T>;
 }
@@ -1616,7 +1625,7 @@ export interface CoreNeeds {
 
   // Effects: see "What follows `core`'s own work" above.
   /** Nodes a caller read or wrote, on the outer client, after the work; not awaited, returns at once, never throws. */
-  nodesUsed: Several<(db: PrismaClient, use: NodeUse, nodes: readonly NodeRef[], user: NodeUser) => void>;
+  nodesUsed: Several<(db: DbClient, use: NodeUse, nodes: readonly NodeRef[], user: NodeUser) => void>;
   /** A committed move, on the outer client, after the commit; its promise is not awaited and must never reject. */
   nodesMoved: Several<(db: PrismaClient, move: NodesMoved) => Promise<void>>;
   /** One node's embedding spend, after its marker cleared; awaited, and must resolve (its answer is not read). */
@@ -1634,7 +1643,7 @@ export interface CoreNeeds {
 
   // An answer: see "Which data fields everyone in a memory shares" above.
   /** The flat `data` fields the definition behind `memory` declares shared by everyone; awaited. Default: none. */
-  sharedDataFields: (db: PrismaClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
+  sharedDataFields: (db: DbClient, memory: DataHostMemory) => Promise<ReadonlySet<string>>;
 
   // An answer the gate asks: see "Who may read or write a memory" above.
   /** The access rules a module above answers for `core`'s memory gate. Answers at once; read wherever the gate asks a rule. */

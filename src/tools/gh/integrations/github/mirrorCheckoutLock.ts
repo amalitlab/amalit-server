@@ -10,6 +10,7 @@
 
 import { createHash } from 'crypto';
 import { Client } from 'pg';
+import { countRawStatement } from '../../../../shared/lib/telemetry/rawStatement.js';
 import { GRAPHS_PATH } from '../../../../shared/config.js';
 import { withConfiguredCheckoutAnchor } from '../localFs/confinedCheckoutPath.js';
 
@@ -72,7 +73,8 @@ async function withPostgresMirrorCheckoutLock<T>(
   const key = mirrorCheckoutLockKey(memoryId);
   let locked = false;
   try {
-    await client.query('SELECT pg_advisory_lock($1::bigint)', [key]);
+    // #7100: each statement counted in the enclosing pass or request by a fixed label, never by its SQL, key or memory id.
+    await countRawStatement('mirrorCheckoutLock', 'lock', () => client.query('SELECT pg_advisory_lock($1::bigint)', [key]));
     locked = true;
     if (!fenceEncryption) return await work();
     // R206: hold a KEY SHARE row lock on the Memory for the WHOLE operation.
@@ -81,21 +83,21 @@ async function withPostgresMirrorCheckoutLock<T>(
     // commits before this check (typed refusal) or waits until the operation —
     // snapshot, render, commit and push — has finished. KEY SHARE conflicts with
     // nothing else, so ordinary updates to the row are not delayed.
-    await client.query('BEGIN');
+    await countRawStatement('mirrorCheckoutLock', 'begin', () => client.query('BEGIN'));
     try {
-      const fence = await client.query<{ is_encrypted: boolean }>(
-        'SELECT is_encrypted FROM memories WHERE id = $1 FOR KEY SHARE', [memoryId]);
+      const fence = await countRawStatement('mirrorCheckoutLock', 'fence', () => client.query<{ is_encrypted: boolean }>(
+        'SELECT is_encrypted FROM memories WHERE id = $1 FOR KEY SHARE', [memoryId]));
       if (fence.rows[0]?.is_encrypted) throw new EncryptedMemoryFenceError();
       const result = await work();
-      await client.query('COMMIT');
+      await countRawStatement('mirrorCheckoutLock', 'commit', () => client.query('COMMIT'));
       return result;
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
+      await countRawStatement('mirrorCheckoutLock', 'rollback', () => client.query('ROLLBACK')).catch(() => {});
       throw error;
     }
   } finally {
     try {
-      if (locked) await client.query('SELECT pg_advisory_unlock($1::bigint)', [key]);
+      if (locked) await countRawStatement('mirrorCheckoutLock', 'unlock', () => client.query('SELECT pg_advisory_unlock($1::bigint)', [key]));
     } finally {
       await client.end();
     }

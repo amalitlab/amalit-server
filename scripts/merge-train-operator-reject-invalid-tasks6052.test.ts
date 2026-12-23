@@ -20,6 +20,8 @@ import * as reject from './merge-train-operator-reject-invalid-tasks.mjs';
 const REPO = 'amalitlab/amalit-server';
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const COMMENT_URL = `https://github.com/${REPO}/pull/5999#issuecomment-1`;
+/** The GitHub login `gh` runs as in the fake (#8070): the author of every comment the script posts. */
+const OWN_LOGIN = 'maren-gh';
 
 type Task = { handle: string; title: string; status: string; assignee?: string | null; handBack?: { handedBackAt: string; text?: string } | null };
 interface World {
@@ -61,6 +63,9 @@ function disk(files: Record<string, string> = {}) {
     rename: (a: string, b: string) => { log.push(`rename ${b}`); store[b] = get(a); delete store[a]; },
     create: (p: string, s: string) => { if (p in store) throw Object.assign(new Error('EEXIST'), { code: 'EEXIST' }); log.push(`create ${p}`); store[p] = s; },
     remove: (p: string) => { get(p); log.push(`remove ${p}`); delete store[p]; },
+    // #7750: a flush to disk, and a directory made; the in-memory disk has no directories, so both only log.
+    sync: (p: string) => { log.push(`sync ${p}`); },
+    mkdir: (p: string) => { log.push(`mkdir ${p}`); },
   };
   return { fs, home: HOME, store, log };
 }
@@ -73,15 +78,26 @@ function fake(w: World) {
   const tasks = new Map(w.mine.map((t) => [`id-${t.handle}`, { ...t, id: `id-${t.handle}`, assignee: t.assignee === undefined ? 'Maren' : t.assignee, handBack: t.handBack ?? null }]));
   const shown = (t: { assignee: string | null }) => ({ ...t, assignee: t.assignee ? { name: t.assignee } : null });
   const byHandle = (h: string) => [...tasks.values()].find((t) => t.handle === h)!;
-  /** the PR comments posted so far */
-  const comments: Record<number, string[]> = {};
+  /**
+   * The PR comments posted so far: a bare string is a comment by the run's own GitHub login (OWN_LOGIN), as `gh pr
+   * comment` posts it; `{ body, login }` is one by another account (#8070).
+   */
+  const comments: Record<number, (string | { body: string; login: string })[]> = {};
   let handBacks = 0;
   const run = (cmd: string, args: string[]): string => {
     calls.push([cmd, ...args]);
     const a = args.join(' ');
     if (cmd === 'amalit' && a === 'team task mine --json') return JSON.stringify([...tasks.values()].filter((t) => t.assignee === 'Maren').map(shown));
     if (cmd === 'amalit' && a.startsWith('team task get ')) { const t = tasks.get(args[3]); if (!t) throw new Error('not found'); return JSON.stringify(shown(t)); }
-    if (cmd === 'gh' && args[0] === 'api' && args[1].endsWith('/comments')) return (comments[Number(/issues\/(\d+)/.exec(args[1])?.[1])] ?? []).join('\n');
+    if (cmd === 'gh' && args[0] === 'api' && args[1].endsWith('/comments')) {
+      const all = (comments[Number(/issues\/(\d+)/.exec(args[1])?.[1])] ?? []).map((c) => (typeof c === 'string' ? { body: c, login: OWN_LOGIN } : c));
+      const jq = args[args.indexOf('--jq') + 1];
+      // as gh's --jq answers: `.[].body` prints each body raw, `.[].body | @json` one JSON string per line (#7750), and
+      // `.[] | {login: .user.login, body} | @json` one object per line (#8070)
+      if (jq.includes('.user.login')) return all.map((c) => JSON.stringify({ login: c.login, body: c.body })).join('\n');
+      return (jq.endsWith('@json') ? all.map((c) => JSON.stringify(c.body)) : all.map((c) => c.body)).join('\n');
+    }
+    if (cmd === 'gh' && a === 'api user --jq .login') return `${OWN_LOGIN}\n`;
     if (cmd === 'gh' && args[0] === 'api') {
       const n = Number(/pulls\/(\d+)$/.exec(args[1])?.[1]);
       const p = w.prs[n];
@@ -532,6 +548,15 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     expect(o.entries()).toEqual(['id-AT0.7.3.1']);
   });
 
+  it('#8070: the run\'s own GitHub login unreadable: nothing is posted, the entry is kept', () => {
+    const o = operator(world());
+    o.runOnce({ fail: on(TELL, 'before') });
+    const second = o.runOnce({ fail: on('gh api user --jq .login', 'before') });
+    expect(second.writes).toEqual([]);
+    expect(second.thrown?.exitCode).toBe(6);
+    expect(o.entries()).toEqual(['id-AT0.7.3.1']);
+  });
+
   it('handed back, but the PR closed before it was told: nothing is posted, the entry is forgotten', () => {
     const w = world(); const o = operator(w);
     o.runOnce({ fail: on(TELL, 'before') });
@@ -737,5 +762,213 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
       expect(f.comments[5999]).toHaveLength(1);
       expect(JSON.parse(readFileSync(join(home, 'state/reject-maren.json'), 'utf8'))).toEqual({ entries: {} });
     } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+});
+
+/**
+ * amalit-server#7750: the deferred P3s of #7723 (F2, F4, F7, F8, F9's CRLF pin). Each behaviour change is red on the
+ * code before it; the CRLF pin holds behaviour that was already right and had no pin.
+ */
+describe('#7750 reject-invalid-tasks: reading JSON', () => {
+  it('F2: many lines that open a bracket and never close it are a named refusal, not a quadratic scan', () => {
+    const text = `${'[ an unbalanced note\n'.repeat(20000)}{"a":1}\n`;
+    const t0 = Date.now();
+    expect(() => reject.json(text)).toThrow(/no JSON in the answer within the scan budget/);
+    // Wide on purpose (8062 BLIND P3): main's quadratic scan took about 15 s here; a loaded runner must not flake.
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  it('F2: a few unbalanced note lines before a large payload still parse', () => {
+    const payload = JSON.stringify(Array.from({ length: 5000 }, (_, i) => ({ handle: `AT0.${i}`, status: 'PENDING', title: 'x'.repeat(40) })));
+    expect(reject.json(`[ note one\n{ note two\n${payload}\n`)).toHaveLength(5000);
+  });
+
+  it('F9: a CRLF payload, one line or pretty-printed, is read', () => {
+    expect(reject.json('app: x\r\n{"a":1}\r\n')).toEqual({ a: 1 });
+    expect(reject.json('[1] a note\r\n{\r\n  "a": [1, 2]\r\n}\r\n{"level":"info"}\r\n')).toEqual({ a: [1, 2] });
+  });
+
+  it('F4: a one-line list of non-tasks before the task list is not taken for it', () => {
+    const f = fake(world()); const lines: string[] = [];
+    const run = (cmd: string, args: string[]) => (args.join(' ') === 'team task mine --json' ? `[1]\n${f.run(cmd, args)}` : f.run(cmd, args));
+    const r = reject.rejectInvalidTasks(run, { ...disk(), operator: 'Maren', apply: false, log: (s: string) => lines.push(s) });
+    expect(r).toEqual({ checked: 1, rejected: 0, wouldReject: 1 });
+  });
+});
+
+describe('#7750 reject-invalid-tasks: F7, the state file and its lock', () => {
+  const opsBeforeStart = (o: ReturnType<typeof disk>, f: ReturnType<typeof fake>) => {
+    let at: string[] = [];
+    const run = (cmd: string, args: string[]) => { if (args.slice(0, 3).join(' ') === 'team task start' && !at.length) at = [...o.log]; return f.run(cmd, args); };
+    reject.rejectInvalidTasks(run, { fs: o.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} });
+    return at;
+  };
+
+  it('the entry is flushed to disk before the first remote write: the temporary file before the rename, the directory after', () => {
+    const d = disk(); const f = fake(world());
+    const at = opsBeforeStart(d, f);
+    const tmp = at.find((l) => l.startsWith(`write ${JOURNAL}.`) && l.endsWith('.tmp'))?.slice(6);
+    expect(tmp).toBeDefined();
+    const i = (l: string) => at.indexOf(l);
+    expect(i(`sync ${tmp}`)).toBeGreaterThan(i(`write ${tmp}`));
+    expect(i(`rename ${JOURNAL}`)).toBeGreaterThan(i(`sync ${tmp}`));
+    expect(i(`sync ${HOME}/state`)).toBeGreaterThan(i(`rename ${JOURNAL}`));
+  });
+
+  it('a failed rename leaves no temporary file, and refuses with exit 5 before the start', () => {
+    const d = disk(); const f = fake(world());
+    d.fs.rename = () => { throw new Error('EXDEV'); };
+    let thrown: { exitCode?: number } | undefined;
+    try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} }); } catch (e) { thrown = e as { exitCode?: number }; }
+    expect(thrown?.exitCode).toBe(5);
+    expect(Object.keys(d.store).filter((k) => k.endsWith('.tmp'))).toEqual([]);
+    expect(f.writes()).toEqual([]);
+  });
+
+  it('a lock is never taken over; the refusal says whether its process still runs', () => {
+    for (const [runs, says] of [[false, 'no process 4242 runs on this host, so a killed run left it: remove the file'], [true, 'a process 4242 runs on this host; if it is not this script, remove the file']] as const) {
+      const d = disk({ [LOCK]: '4242\n' }); const f = fake(world()); const asked: number[] = [];
+      let thrown: { exitCode?: number; message: string } | undefined;
+      try {
+        reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {}, pidRuns: (pid: number) => { asked.push(pid); return runs; } });
+      } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+      expect(thrown?.exitCode, String(runs)).toBe(3);
+      expect(thrown?.message).toContain(says);
+      expect(asked).toEqual([4242]);
+      expect(f.calls).toEqual([]);
+      expect(d.store[LOCK]).toBe('4242\n');
+    }
+  });
+
+  it('a pid this host cannot ask about gets the neutral refusal, never "no process runs" (8062 BLIND P3)', () => {
+    const d = disk({ [LOCK]: '4242\n' }); const f = fake(world());
+    let thrown: { exitCode?: number; message: string } | undefined;
+    try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {}, pidRuns: () => null }); } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+    expect(thrown?.exitCode).toBe(3);
+    expect(thrown?.message).toContain('If no such process runs, remove the file and run again');
+    expect(thrown?.message).not.toMatch(/no process 4242 runs|a process 4242 runs/);
+    expect(d.store[LOCK]).toBe('4242\n');
+  });
+
+  it('pidRuns: true for a running process, false only when none runs (ESRCH), null when the host cannot say', () => {
+    expect(reject.pidRuns(process.pid)).toBe(true);
+    expect(reject.pidRuns(2147483647)).toBe(false); // ESRCH on Linux
+    expect(reject.pidRuns(2 ** 31)).toBe(null); // out of range: process.kill refuses the argument, not ESRCH
+  });
+
+  it('#8070 (8062 LOCAL delta F2): pidRuns reads EPERM as a process that runs, as someone else', () => {
+    const throwing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    expect(reject.pidRuns(4242, throwing('EPERM'))).toBe(true);
+    expect(reject.pidRuns(4242, throwing('ESRCH'))).toBe(false);
+    expect(reject.pidRuns(4242, throwing('EINVAL'))).toBe(null);
+    const asked: unknown[][] = [];
+    expect(reject.pidRuns(4242, (...a: unknown[]) => { asked.push(a); return true; })).toBe(true);
+    expect(asked).toEqual([[4242, 0]]);
+  });
+
+  it('a directory flush that fails after the rename says the file was replaced, and still refuses before the start (8062 BLIND P3)', () => {
+    const d = disk(); const f = fake(world());
+    const sync = d.fs.sync;
+    d.fs.sync = (p: string) => { if (p === `${HOME}/state`) throw new Error('EIO'); sync(p); };
+    let thrown: { exitCode?: number; message: string } | undefined;
+    try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} }); } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+    expect(thrown?.exitCode).toBe(5);
+    expect(thrown?.message).toContain(`${JOURNAL} was replaced, but ${HOME}/state could not be flushed (EIO)`);
+    expect(thrown?.message).not.toContain('cannot be written');
+    expect(f.writes()).toEqual([]);
+  });
+
+  it('$TRAIN_HOME/state is made when it is missing', () => {
+    const home = mkdtempSync(join(tmpdir(), 'mt-reject-7750-'));
+    try {
+      const f = fake(world({ mine: [] }));
+      expect(reject.rejectInvalidTasks(f.run, { operator: 'Maren', apply: true, home, log: () => {} })).toEqual({ checked: 0, rejected: 0, wouldReject: 0 });
+      expect(readdirSync(join(home, 'state'))).toEqual([]);
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
+
+  for (const [what, id, handle] of [['a handle that reads as an option', 'id-AT0.7.3.1', '--help'], ['an id that reads as an option', '-x', 'AT0.7.3.1'], ['a handle with a space', 'id-AT0.7.3.1', 'AT0.7 --json']]) {
+    it(`an entry with ${what} is damaged: refused before any call`, () => {
+      const text = JSON.stringify({ entries: { [id]: { handle, n: 5999, handBackBefore: null, started: true, body: 'Merge task x rejected' } } });
+      const d = disk({ [JOURNAL]: text }); const f = fake(world());
+      let thrown: { exitCode?: number; message: string } | undefined;
+      try { reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} }); } catch (e) { thrown = e as { exitCode?: number; message: string }; }
+      expect(thrown?.exitCode).toBe(5);
+      expect(thrown?.message).toContain('is damaged');
+      expect(f.calls).toEqual([]);
+    });
+  }
+});
+
+describe('#7750 reject-invalid-tasks: F8, telling the PR after a broken-off reject', () => {
+  const TELL = 'gh pr comment 5999';
+  /** A first run whose PR comment fails after the hand-back, then a second run on the same disk; the second's calls. */
+  const twoRuns = (between: (f: ReturnType<typeof fake>) => void, secondOperator = 'Maren') => {
+    const f = fake(world()); const d = disk();
+    const failing = (cmd: string, args: string[]) => { if (cmd === 'gh' && args[0] === 'pr') { f.calls.push([cmd, ...args]); throw new Error('503'); } return f.run(cmd, args); };
+    expect(() => reject.rejectInvalidTasks(failing, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} })).toThrow(/unfinished/);
+    between(f);
+    const from = f.calls.length;
+    reject.rejectInvalidTasks(f.run, { fs: d.fs, home: HOME, operator: secondOperator, apply: true, log: () => {} });
+    return { f, d, second: f.calls.slice(from) };
+  };
+
+  it('a comment that quotes the marker is not taken for the reject\'s own comment', () => {
+    const { f, second } = twoRuns((w) => { w.comments[5999] = ['> Merge task AT0.7.3.1 rejected: `pr readiness` …\n\nWhy was this rejected?']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+    expect(f.comments[5999].at(-1)).toMatch(/^Merge task AT0\.7\.3\.1 rejected: /);
+  });
+
+  it('a signed comment that quotes the marker below its first line is not the reject\'s own (starts with, not contains)', () => {
+    const { second } = twoRuns((w) => { w.comments[5999] = ['Re the reject:\n> Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+  });
+
+  it('a comment that opens with the marker but lacks the script\'s signature is not the reject\'s own', () => {
+    const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: why? It reads READY now.\n\n— Byron']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+  });
+
+  it('#8070: a comment with the marker and the signature from another login is not the reject\'s own', () => {
+    const { f, second } = twoRuns((w) => { w.comments[5999] = [{ body: 'Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator', login: 'byron-gh' }]; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+    expect(f.comments[5999].at(-1)).toMatch(/^Merge task AT0\.7\.3\.1 rejected: /);
+  });
+
+  it('#8070 (8062 LOCAL delta F1): a comment that starts with the marker and quotes the signature mid-line is not the reject\'s own', () => {
+    const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: as "— Maren, merge-train-operator" wrote, but why?']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+  });
+
+  it('the reject\'s own comment, signed, is still found: it is not posted twice', () => {
+    const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toEqual([]);
+  });
+
+  // 8062 BLIND P2: the journal is named by the lower-cased operator, so runs as Maren and maren share it; the
+  // signature must be matched without case or the second run tells the PR twice.
+  for (const second of ['maren', 'MAREN']) {
+    it(`the reject's own comment signed "— Maren" is found by a run as ${second}: it is not posted twice`, () => {
+      const { second: calls } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator']; }, second);
+      expect(calls.filter((c) => c.slice(0, 4).join(' ') === TELL)).toEqual([]);
+    });
+  }
+
+  it('a later run posting after the PR moved on says the head it names is no longer the PR\'s', () => {
+    const NEW = 'f'.repeat(40);
+    // A first run whose PR comment fails after the hand-back; the PR's head moves before the second run.
+    const w = world(); const g = fake(w); const d = disk();
+    const failing = (cmd: string, args: string[]) => { if (cmd === 'gh' && args[0] === 'pr') throw new Error('503'); return g.run(cmd, args); };
+    expect(() => reject.rejectInvalidTasks(failing, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} })).toThrow(/unfinished/);
+    w.prs[5999] = { state: 'open', head: NEW };
+    reject.rejectInvalidTasks(g.run, { fs: d.fs, home: HOME, operator: 'Maren', apply: true, log: () => {} });
+    const body = g.comments[5999].at(-1)!;
+    expect(body).toMatch(new RegExp(`^Merge task AT0\\.7\\.3\\.1 rejected: .* at head ${HEAD}\\.`));
+    expect(body).toContain(`Posted by a later run: the reject above was judged at the head it names; the PR head is now ${NEW}.`);
+  });
+
+  it('a later run posting at the same head adds no note', () => {
+    const { f } = twoRuns(() => {});
+    expect(f.comments[5999].at(-1)).not.toContain('Posted by a later run');
   });
 });

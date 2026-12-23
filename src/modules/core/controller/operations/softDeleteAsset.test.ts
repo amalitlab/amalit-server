@@ -4,8 +4,9 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { softDeleteAsset } from './softDeleteAsset.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
+const isAdminFor = isOrgAdminForCaller({});
 
 let org: { id: string; urn: string };
 let user: { id: string };

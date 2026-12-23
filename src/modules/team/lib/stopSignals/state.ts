@@ -20,10 +20,10 @@
  * ordered. Never upgraded from shared to exclusive in one transaction.
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** cor:agt:090:01 — the three levels, weakest first. Each stops everything the one before it stops (R68). */
 export const STOP_LEVELS = ['pause-dispatch', 'pause', 'halt'] as const;

@@ -28,7 +28,7 @@ export const MAX_ACCOUNT_LOGINS_PER_APP = 200;
 export const WARN_24_MS = 24 * 3600 * 1000;
 export const WARN_6_MS = 6 * 3600 * 1000;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #6688: the per-App lock every write to an App's logins takes first, in its own transaction: a report, an owner change

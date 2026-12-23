@@ -22,6 +22,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { OAUTH_CLIENT_GC_GRACE_MS } from '../lib/oauthClientLifetime.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export { OAUTH_CLIENT_GC_GRACE_MS };
 
@@ -79,6 +80,9 @@ export async function gcOauthClients(
   return { dryRun: false, collectable: collected, collected };
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const OAUTH_CLIENT_GC_JOB = 'oauth-client-gc';
+
 /** Start the recurring run (daily, first run after 5 minutes). Returns the initial timer. */
 export function startOauthClientGcLoop(
   db: PrismaClient,
@@ -88,7 +92,7 @@ export function startOauthClientGcLoop(
   const initialDelayMs = options.initialDelayMs ?? 5 * 60 * 1000;
   const run = async () => {
     try {
-      const out = await gcOauthClients(db);
+      const out = await runJobPass(OAUTH_CLIENT_GC_JOB, () => gcOauthClients(db));
       if (out.dryRun) {
         console.log(
           `[oauth-client-gc] would collect ${out.collectable} unused OAuth clients` +

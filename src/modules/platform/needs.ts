@@ -158,11 +158,11 @@
  */
 import { defineNeeds } from '../../shared/lib/needs.js';
 import type { RunToolDef } from './lib/runner/tools/types.js';
-import type { Context } from '../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../core/api/graphql/schema/resolvers.helpers.js';
 import type { Prisma, PrismaClient } from '../../generated/prisma/index.js';
 
 type Tx = Prisma.TransactionClient;
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../shared/integrations/db/dbClient.js';
 
 /** What the server answers about a list of run-tool names. */
 export interface ResolvedRunTools {
@@ -288,7 +288,7 @@ export interface HostKeyUseReadsNeed {
 export type StampApp = { id: string; organizationId: string | null; ownerUserId: string | null };
 
 /** Who may stamp a post, as decided under locks: the App as it stands and the caller's live context. */
-export type StampAuthority = { app: StampApp; live: Context };
+export type StampAuthority = { app: StampApp; live: ContextBase };
 
 /** The stamps of a team-chat post. Both members run in the post's transaction, for the caller of `ctx`. */
 export interface PostStampsNeed {
@@ -381,7 +381,7 @@ export interface TaskRefsNeed {
    * `ref` to the canonical task id, or null when it names nothing (an id passes through; a handle is looked up by App
    * and number). `inApp` fixes the App when the surface already names one. It decides nothing about access.
    */
-  resolveTaskRef: (ctx: Context, ref: unknown, inApp?: string) => Promise<string | null>;
+  resolveTaskRef: (ctx: ContextBase, ref: unknown, inApp?: string) => Promise<string | null>;
 }
 
 /** Model groups. See "Three slots of `proj`" at the head of this file. */

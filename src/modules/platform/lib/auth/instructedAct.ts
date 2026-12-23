@@ -1,6 +1,6 @@
 import { currentActor } from '../../../../shared/lib/requestActor.js';
 import { isRefusedPrincipal } from '../../../auth/lib/auth/requestPrincipal.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { coverableAction, findCoveringGrants, spendGrant } from '../grants/cover.js';
 import { managesApp, lockAppManagerMemberships } from './appManagement.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
@@ -12,7 +12,7 @@ export type StaffActAdmission = ActAdmission | {
   kind: 'granted-worker'; userId: string; workerId: string; agentId: string | null; grantId: string;
 };
 export const INSTRUCTION_REF_MAX = 512;
-type ReadInstruction = (ctx: Context, appId: string, instruction: ActInstruction) => Promise<boolean>;
+type ReadInstruction = (ctx: ContextBase, appId: string, instruction: ActInstruction) => Promise<boolean>;
 
 /**
  * #3307 / cor:dmo:050:12: an instruction is a recorded claim, not a grant. The request user must hold the
@@ -23,16 +23,16 @@ type ReadInstruction = (ctx: Context, appId: string, instruction: ActInstruction
  * still exist, belong to that person and not be ended. An invalid binding never becomes a person here.
  */
 export function requireInstructedAct(
-  ctx: Context, appId: string, claim: ActInstruction | null | undefined,
+  ctx: ContextBase, appId: string, claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>, readReference: ReadInstruction, refuse: () => Error,
 ): Promise<ActAdmission>;
 export function requireInstructedAct(
-  ctx: Context, appId: string, claim: ActInstruction | null | undefined,
+  ctx: ContextBase, appId: string, claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>, readReference: ReadInstruction, refuse: () => Error,
   grant: HeadlessActGrant,
 ): Promise<StaffActAdmission>;
 export async function requireInstructedAct(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>,

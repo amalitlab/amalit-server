@@ -82,9 +82,13 @@ export function outcomeClass(outcome: unknown, status?: unknown): OutcomeClass {
   return 'refused';
 }
 
-/** The class of a job pass's or step's outcome: `ok`, else `server_error`. Nobody asks a job, so nothing it ends with is a refusal. */
-export function jobOutcomeClass(outcome: unknown): 'ok' | 'server_error' {
-  return outcome === 'ok' ? 'ok' : 'server_error';
+/**
+ * The class of a job pass's or step's outcome: `ok`; `lock_held` (#7100) for a pass another instance ran, which is
+ * neither done here nor failed; else `server_error`. Nobody asks a job, so nothing it ends with is a refusal.
+ */
+export function jobOutcomeClass(outcome: unknown): 'ok' | 'lock_held' | 'server_error' {
+  if (outcome === 'ok') return 'ok';
+  return outcome === 'lock_held' ? 'lock_held' : 'server_error';
 }
 
 /** A field as a label value: a non-empty string, else `unresolved`. */

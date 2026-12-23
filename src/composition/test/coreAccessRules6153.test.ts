@@ -27,7 +27,7 @@ import {
 } from '../../modules/core/mcp/access-control.js';
 import {
   canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryManageAccess, requireMemoryWriteAccess,
-  withoutRequestCaches, type Context,
+  withoutRequestCaches, type Context, type ContextBase,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
 import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
@@ -75,10 +75,10 @@ let userless: AuthContext;
 const soloKey = () => ({ appId: w.soloApp!, appKeyId: w.soloAppKey!, clientId: `app:${w.soloApp}` }) as AuthContext;
 /** The node a userless run's write names: under its App's write grant's prefix `w`. */
 const DEST = { loc: 'w:x', verb: 'create' } as const;
-const listedAll = async (ctx: Context) =>
+const listedAll = async (ctx: ContextBase) =>
   (await Q.memories!({}, { filter: { memoryClasses: ['knowledge', 'group', 'personal', 'private', 'app', 'system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const Q = resolvers.Query as unknown as Record<string, (...args: unknown[]) => Promise<{ items: Array<{ id: string }> }>>;
-const listed = async (ctx: Context) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
+const listed = async (ctx: ContextBase) => (await Q.memories!({}, { filter: { memoryClasses: ['system'] }, limit: 100 }, ctx)).items.map((m) => m.id);
 const installRow = () => db.memory.findUniqueOrThrow({ where: { id: w.install! } });
 const written = () => ({ id: generateId(), memoryId: w.install!, loc: 'x', name: 'title', content: 'secret' });
 const allowed = async (p: Promise<unknown>) => { try { await p; return true; } catch { return false; } };
@@ -302,7 +302,7 @@ const MEMBERS = {
   ownAppIdMemory: ['mayBe', 'reach'],
   personalKeyReach: ['reach'],
   systemRecordAudience: ['opens', 'batch'],
-  writeAuthorityLocks: ['first', 'allFirst', 'anchors'],
+  writeAuthorityLocks: ['first', 'allFirst', 'definition', 'anchors'],
 };
 /** The keys of the record's rules; the one fence (`writeAuthorityLocks`) is no rule and states none. */
 const keysOf = (rules: MemoryAccessRules) => Object.fromEntries(Object.entries(rules).filter(([, rule]) => 'kind' in rule).map(([name, rule]) => {
@@ -440,6 +440,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       writeAuthorityLocks: {
         first: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.first(ask); },
         allFirst: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.allFirst(ask); },
+        definition: (ask) => { clients.push(ask.tx); return p.writeAuthorityLocks.definition(ask); },
         anchors: (ask) => { clients.push(ask.db); return p.writeAuthorityLocks.anchors(ask); },
       },
     };
@@ -825,7 +826,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },
       personalKeyReach: { ...platformMemoryAccessRules.personalKeyReach, reach: fail },
       systemRecordAudience: { ...platformMemoryAccessRules.systemRecordAudience, opens: fail, batch: () => { throw fault; } },
-      writeAuthorityLocks: { first: fail, allFirst: fail, anchors: fail },
+      writeAuthorityLocks: { first: fail, allFirst: fail, definition: fail, anchors: fail },
     });
     for (const [, call] of GATE_CALLS) await expect(call()).rejects.toBe(fault);
   });

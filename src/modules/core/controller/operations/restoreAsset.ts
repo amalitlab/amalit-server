@@ -130,7 +130,7 @@ export async function restoreAsset(
       throw new AssetUploadError('ASSET_BYTES_GONE', `retention window of ${ASSET_RETENTION_WINDOW_MS / 1000}s expired`);
     }
     const isCurrentUploader = current.uploadedBy === caller.userId;
-    const isCurrentAdmin = isCurrentUploader ? false : await isAdminFor(tx as PrismaClient, caller.userId, memory.organizationId);
+    const isCurrentAdmin = isCurrentUploader ? false : await isAdminFor(tx, caller.userId, memory.organizationId);
     if (!isCurrentUploader && !isCurrentAdmin) {
       throw new AssetUploadError('PERMISSION_DENIED', 'caller is not the uploader or an org admin');
     }

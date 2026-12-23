@@ -33,7 +33,7 @@ import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { assertNoReservedJsonKey } from '../../../../../shared/lib/jsonKeyReserved.js';
 import { publishRunRequested } from '../../../jobs/appRuns.js';
 import { lockInstallAuthorityFirst } from './installMemory.js';
-import { type Context, requireMemoryWriteAccess, concealUnreadableDenial, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, concealUnreadableDenial, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { OwnerRef } from '../../../../auth/lib/owner.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -253,7 +253,7 @@ export const importNodeMutations = {
     // eagerly, so an upsert without the required `name` column would reject
     // even though only the update branch could run (the same constraint
     // that shaped updateNode in Phase 0).
-    const store = (writeCtx: Context, transaction?: NonNullable<Parameters<typeof writeNodeCore>[3]>['transaction']) => writeNodeCore(
+    const store = (writeCtx: ContextBase, transaction?: NonNullable<Parameters<typeof writeNodeCore>[3]>['transaction']) => writeNodeCore(
       {
         memoryId,
         loc,

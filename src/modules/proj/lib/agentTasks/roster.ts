@@ -33,7 +33,7 @@
  *   NOT_LAUNCHABLE        current emitted spelling for the UNBOUND fallback
  */
 
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { teamPlacement } from '../../../platform/lib/workerTeamChoice.js';
 import { tierOf, type ModelTier } from '../../../platform/lib/family.js';
 import type { AvailabilityRecord, WorkerAvailabilityView } from './availability.js';
@@ -49,7 +49,7 @@ export const ROSTER_STATES = [
 ] as const;
 export type RosterState = (typeof ROSTER_STATES)[number];
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 const OPEN_STATUSES = ['pending', 'started'];
 
 export type RosterEntry = {

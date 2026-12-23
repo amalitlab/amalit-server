@@ -8,7 +8,7 @@
  * never gets that exemption. Redaction: a subject is named only when `audience.ctx` may read it;
  * otherwise only its position and the count are given.
  */
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { canReadMemoryRecord, requireAgentAccess, requireReadableAgent } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { classifyOrgAgentLicense } from '../auth/orgAgentInstallLicense.js';
@@ -31,7 +31,7 @@ export type CloneBlockerCode = (typeof CLONE_BLOCKER_CODES)[keyof typeof CLONE_B
 export const CLONE_SOURCE_CHANGED = { graphqlCode: 'CONFLICT', reason: 'AGENT_CLONE_SOURCE_CHANGED', retryable: true } as const;
 
 export type CloneAudience =
-  | { kind: 'org'; orgId: string; ctx: Context }
+  | { kind: 'org'; orgId: string; ctx: ContextBase }
   /**
    * `reader` is the principal whose reads decide the blockers (an organisation with no relation to the
    * source); `ctx` is who reads the answer and is the only principal a subject is named to. They are two
@@ -62,7 +62,7 @@ async function usable(db: Db, audience: CloneAudience, agentId: string): Promise
 }
 
 /** The Agent read gate as a boolean, for naming a subject only to a caller who may read it. */
-export async function mayReadAgent(ctx: Context, agentId: string): Promise<{ name: string } | null> {
+export async function mayReadAgent(ctx: ContextBase, agentId: string): Promise<{ name: string } | null> {
   const agent = await ctx.db.agent.findUnique({ where: { id: agentId } });
   try {
     await requireReadableAgent(ctx, agent, agentId);
@@ -129,7 +129,7 @@ export async function cloneBlockers(db: Db, sourceAgentId: string, audience: Clo
 type AgentOwnerRow = { organizationId: string | null; ownerUserId: string | null };
 
 /** A gate that throws FORBIDDEN, read as a boolean: any other error still propagates. */
-async function gateAllows(gate: (ctx: Context, agent: AgentOwnerRow) => Promise<unknown>, ctx: Context, agent: AgentOwnerRow): Promise<boolean> {
+async function gateAllows(gate: (ctx: ContextBase, agent: AgentOwnerRow) => Promise<unknown>, ctx: ContextBase, agent: AgentOwnerRow): Promise<boolean> {
   try {
     await gate(ctx, agent);
     return true;
@@ -144,7 +144,7 @@ async function gateAllows(gate: (ctx: Context, agent: AgentOwnerRow) => Promise<
  * instructions into a new Agent, so a non-PUBLIC source is exempt only for one of the Agent's definition managers; the
  * platform role alone is not one. A caller who is not a platform admin is judged exactly as by {@link manages}.
  */
-const managesDefinition = (ctx: Context, agent: AgentOwnerRow): Promise<boolean> => gateAllows(requireAgentDefinitionAccess, ctx, agent);
+const managesDefinition = (ctx: ContextBase, agent: AgentOwnerRow): Promise<boolean> => gateAllows(requireAgentDefinitionAccess, ctx, agent);
 
 /** The cor:dmo:050:13 manage gate as a boolean. */
 export const manages = (ctx: Context, agent: AgentOwnerRow): Promise<boolean> => gateAllows((c, a) => requireAgentAccess(c, a, 'ADMIN'), ctx, agent);

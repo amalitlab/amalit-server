@@ -23,11 +23,12 @@ import { runAsActor } from '../../../shared/lib/requestActor.js';
 import { signingSurfacePolicy } from '../../auth/lib/signing/surface.js';
 import { mcpRequestSessionContext } from '../../auth/mcp/requestSession.js';
 import { jsonObjectInput } from '../../../shared/lib/jsonObjectInput.js';
+import { ACT_TEXT_REFUSED_WORDS } from '../lib/grants/actText.js';
 
 export const SHAPE_CREATE_GRANT = {
   app: z.string().min(1).describe('The App the grant is for: its id or fully-qualified URN. You must manage it.'),
   action: z.string().min(1).describe('A registered action\'s dotted name, such as schedule.create.'),
-  values: jsonObjectInput().describe('Exactly the action\'s declared parameters, each a string or a list of distinct strings (an id, never a URN). For act.described: {"act": the words of the act}, one string of 1 to 2,000 characters, not blank and not only *, with no control character but a line feed (so no tab) and no invisible or direction-changing character; refused, never repaired. The grant must then state expiresAt or maxUses. Never put a secret here.'),
+  values: jsonObjectInput().describe(`Exactly the action's declared parameters, each a string or a list of distinct strings (an id, never a URN). For act.described: {"act": the words of the act}, one string of 1 to 2,000 Unicode code points, not blank and not only *, with ${ACT_TEXT_REFUSED_WORDS}; refused, never repaired. The grant must then state expiresAt or maxUses. Never put a secret here.`),
   holderKind: z.enum(['WORKER', 'AGENT', 'APP']).describe('WORKER (a worker of the App), AGENT (an agent installed in it) or APP (the App itself, for memory.read, memory.write and secret.use only).'),
   holderRef: z.string().min(1).describe('The holder\'s id (not a URN); for an APP holder, the App\'s own id.'),
   startsAt: z.string().optional().describe('ISO time before which the signed grant is not usable.'),
@@ -42,7 +43,8 @@ const text = (t: string, isError = false) => ({ ...(isError ? { isError: true as
 export function registerGrantTools(server: McpServer, { db, auth }: { db: PrismaClient; auth: AuthContext }): void {
   if (!signingSurfacePolicy().signing) return;
   const ctxOf = (): Context => ({
-    db, transport: 'mcp', clientId: auth.clientId ?? undefined, userId: auth.userId ?? undefined, workerCredential: auth.workerCredential, apiKeyId: auth.apiKeyId ?? undefined,
+    db, transport: 'mcp', clientId: auth.clientId ?? undefined, userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential, apiKeyId: auth.apiKeyId ?? undefined,
     signInId: auth.signInId, appId: auth.appId ?? undefined, appKeyId: auth.appKeyId ?? undefined, roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined, impersonation: auth.impersonation, sessionBindingRefused: mcpRequestSessionContext(auth).sessionBindingRefused,
     // No sessionId: a worker-bound connection's session is deliberately not carried.

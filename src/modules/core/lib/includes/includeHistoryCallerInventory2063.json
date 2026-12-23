@@ -32,6 +32,10 @@
   "src/modules/core/lib/nodeSubtreeMove.ts :: ensureCurrentNodeRevisionInTransaction": 1,
   "src/modules/core/lib/signing/requests.ts :: ensureCurrentNodeRevisionInTransaction": 1,
   "src/modules/core/mcp/readProjection.ts :: withReconciledNodeRead": 1,
-  "src/composition/mcp/server.ts :: createNodeRevision": 4,
-  "src/composition/mcp/server.ts :: ensureCurrentNodeRevisionInTransaction": 4
+  "src/modules/core/mcp/nodeDeleteMoveTools.ts :: createNodeRevision": 1,
+  "src/modules/core/mcp/nodeDeleteMoveTools.ts :: ensureCurrentNodeRevisionInTransaction": 1,
+  "src/modules/core/mcp/nodeWriteTools.ts :: createNodeRevision": 2,
+  "src/modules/core/mcp/nodeWriteTools.ts :: ensureCurrentNodeRevisionInTransaction": 2,
+  "src/modules/core/mcp/parentNodeTools.ts :: createNodeRevision": 1,
+  "src/modules/core/mcp/parentNodeTools.ts :: ensureCurrentNodeRevisionInTransaction": 1
 }

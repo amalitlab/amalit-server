@@ -40,7 +40,7 @@ import { assertAppRunRefShape } from '../../../lib/entityRef/appRunRefShape.js';
 import { refNamesNothing } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
-import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireOrgRole, requireOwnerOrOrgRole, isPlatformAdmin, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { admitWorkerTrigger, workerBoundActor, workerTriggerGrantEnforced, workerTriggerWouldBeAdmitted } from '../../../lib/grants/triggerGrant.js';
 import { requirePersonOnlyAct } from '../../../../auth/lib/auth/personAsThemselves.js';
@@ -50,6 +50,7 @@ import { assertNoReservedRunKey } from '../../../lib/runInputKeys.js';
 import { refHasUnstorableChars } from '../../../../../shared/lib/entityRef/refNamesNothing.js';
 import { isRefusedPrincipal } from '../../../../auth/lib/auth/requestPrincipal.js';
 import { managesApp } from '../../../lib/auth/appManagement.js';
+import { sessionCredentialReachesApp } from '../../../lib/auth/sessionCredentialReach.js';
 import { isStrictOwner } from '../../../../auth/lib/auth/strictOwner.js';
 import { type OwnerRef, isOwnedBy, personalAppRunsEnabled } from '../../../../auth/lib/owner.js';
 
@@ -252,7 +253,7 @@ async function resolveQuotaScopes(
 }
 
 /** Resolve the App ref (PK or URN), require it live, and require org-ADMIN on its org. */
-export async function requireScheduleAdmin(ctx: Context, appRef: string) {
+export async function requireScheduleAdmin(ctx: ContextBase, appRef: string) {
   const { id } = await resolveAppRef(ctx.db, appRef);
   const app = await ctx.db.app.findFirst({
     where: { id, deletedAt: null },
@@ -321,7 +322,7 @@ function validatedRunAt(runAt: string): Date {
 }
 
 /** runAsSelf REQUIRES an authenticated user — never silently degrade to a no-user run (PR-493). */
-function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): string | null {
+function resolveRunAsSelf(ctx: ContextBase, runAsSelf: boolean | null | undefined): string | null {
   if (!runAsSelf) return null;
   if (!ctx.userId) {
     throw new GraphQLError('runAsSelf requires an authenticated user.', {
@@ -342,7 +343,7 @@ function resolveRunAsSelf(ctx: Context, runAsSelf: boolean | null | undefined): 
  * administrators (cor:agt:010:01; #1643). Run this on the locked current row;
  * neither clearing nor replacing its identity permits another actor to edit it.
  */
-function requireStoredRunOwner(ctx: Context, userId: string | null): void {
+function requireStoredRunOwner(ctx: ContextBase, userId: string | null): void {
   if (ctx.impersonation || (userId !== null && !isStrictOwner(ctx, userId))) {
     throw new GraphQLError('Only the stored run-as user may change this trigger.', {
       extensions: { code: 'FORBIDDEN' },
@@ -351,7 +352,7 @@ function requireStoredRunOwner(ctx: Context, userId: string | null): void {
 }
 
 /** Require a current App relationship for an identity retained or newly selected by an edit. */
-async function requireRunIdentityRelationship(ctx: Context, appId: string, userId: string | null): Promise<void> {
+async function requireRunIdentityRelationship(ctx: ContextBase, appId: string, userId: string | null): Promise<void> {
   if (userId && !(await hasAppRelationship(ctx.db, appId, userId))) {
     throw new GraphQLError('The on-behalf-of user has no live relationship with this App.', {
       extensions: { code: 'RELATIONSHIP_MISSING' },
@@ -427,12 +428,15 @@ export async function canReadAppRun(
  * #5077 (F3a-2; cor:dmo:050:12): does this caller manage the App a person owns, as themself? The owner and an owner-role
  * member (`managesApp`), never an App key, an impersonated session, a run principal or an ambiguous actor
  * (`isRefusedPrincipal`), and never a platform admin (`managesApp` stops at a person's App). False for an organization's
- * App and for an App that is gone, so it can only widen a person's-run gate.
+ * App and for an App that is gone, so it can only widen a person's-run gate. A worker session's credential manages only
+ * Apps of its own App's owner, whatever its holder manages (#7970, QWK A): another owner's App is as no App, so its runs
+ * read as unknown (`appRun`, `latestAppRun`, MCP `get_run`, `cancelAppRun`).
  */
 export async function managesPersonalAppOf(ctx: Context, appId: string): Promise<boolean> {
   if (isRefusedPrincipal(ctx)) return false;
   const app = await ctx.db.app.findFirst({ where: { id: appId, deletedAt: null }, select: { id: true, organizationId: true, ownerUserId: true } });
   if (!app || app.organizationId !== null || app.ownerUserId === null) return false;
+  if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
   return managesApp(ctx, app, 'run-read');
 }
 
@@ -504,6 +508,11 @@ async function requireManualRunAccess(ctx: Context, appRef: string) {
   if (!app) {
     throw new GraphQLError('App not found.', { extensions: { code: 'NOT_FOUND' } });
   }
+  // #7701 item 15 (#1880 S3, QMG A): a worker session's credential starts a run only on an App of the organization (or
+  // person) that owns its own App, whatever else its holder may launch. Refused with the answer an App the caller cannot
+  // launch gets (FORBIDDEN). It does not hide that the App exists: a missing App answers NOT_FOUND above, as for any
+  // caller. Every manual-run door (`runTask(appRef:)`, `importNode(taskRef:, appRef:)`, `triggerAppRun`) comes through here.
+  if (ctx.workerCredential && !(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) throw authorizationDenied();
   // #5077 (F3a-2; cor:dmo:050:12): an App a person owns, with the switch on, launches for its own key (no user) or for
   // whoever manages it as themself (the owner, an owner-role member). Nobody else: not an ordinary member or subscriber,
   // not a platform admin, not an impersonated session, a run principal or a user who only selected the App. With the
@@ -599,7 +608,7 @@ export async function assertManualRunAllowed(
  * App with no installed Agent yields null and keeps today's refusal at mint.
  */
 async function resolveManualRunAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {
@@ -620,7 +629,7 @@ async function resolveManualRunAgent(
  * run of it gets at mint) instead of storing a trigger that names none. Every refusal lands before any write.
  */
 async function resolveTriggerAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string> {
@@ -643,7 +652,7 @@ async function resolveTriggerAgent(
  * (Copilot #566).
  */
 export async function mintManualRun(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; owner: OwnerRef; agentId?: string | null },
   input: {
     entryNodeUrn: string;
@@ -716,7 +725,7 @@ export async function triggerManualRun(
  * Returns the resolved agent id (null when no ref given).
  */
 async function resolveInstalledAgent(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   agentRef: string | null | undefined,
 ): Promise<string | null> {

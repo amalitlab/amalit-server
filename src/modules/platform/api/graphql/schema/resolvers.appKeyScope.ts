@@ -14,7 +14,7 @@
 
 import { GraphQLError } from 'graphql';
 import type { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { actorManagesApp, loadApp, requireWritable, resolveTaskActor, taskError } from './appAccessGate.js';
 import { inTaskWriteTx } from './taskWriteTx.js';
 import { managesApp, platformAdminManagesPersonalApp } from '../../../lib/auth/appManagement.js';
@@ -26,7 +26,7 @@ import { HOST_ID_PATTERN } from '../../../lib/hostId.js';
 // `team`'s host reads, asked through `platform`'s slots (`platform/needs.ts`).
 import { appKeyHostUses, appKeyHostUsesPage, isLiveTeamHost } from '../../../lib/needsCalls.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
-import { admitAppManagement, requireInstructedActKeepingRuns, readActInstruction, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
+import { admitAppManagement, callerIsWorkerSession, lockCallerSession } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { tickBatch } from '../../../../core/api/graphql/schema/tickBatch.js';
 import { composeAppKeyUrn } from '../../../lib/entityRef/appKeyRef.js';
@@ -69,7 +69,7 @@ async function revokeScopeAsPlatformAdmin(
   instruction?: ActInstruction | null,
 ) {
   const refuse = () => keyNotFound(key.id);
-  const admit = async (txCtx: Context) => {
+  const admit = async (txCtx: ContextBase) => {
     const fresh = await loadApp(txCtx, app.id);
     if (!fresh || fresh.deletedAt) throw refuse();
     // The live role is judged first: a token that still carries the platform role learns nothing else.
@@ -139,7 +139,8 @@ async function changeScope(
       // #3311: a person as themselves, or their held worker on a validated instruction; judged on the holder.
       // The session row is fenced before the judgement, so a session end cannot commit between it and the write.
       await lockCallerSession(tx, txCtx.sessionId);
-      admission = await requireInstructedActKeepingRuns(txCtx, fresh.id, revoke.instruction, () => managesApp(txCtx, fresh, 'manage'), readActInstruction, scopeForbidden);
+      // #7970: through `admitAppManagement`, so its credential bound is asked again under the locks.
+      admission = await admitAppManagement(txCtx, fresh, scopeForbidden, revoke.instruction, undefined, true);
     } else
     // Whoever manages the App, as a person: not a worker's session, not a key, not an impersonation.
     if (!(await actorManagesApp(txCtx, fresh, actor, 'grant-give')) || actor.kind !== 'user') throw scopeForbidden();

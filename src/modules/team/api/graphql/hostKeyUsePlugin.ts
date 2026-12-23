@@ -1,5 +1,4 @@
 import type { ApolloServerPlugin } from '@apollo/server';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { signingFieldUsePlugin } from '../../../core/api/graphql/signingFieldUsePlugin.js';
 import { markHostKeyUsesHeld, rootFieldsFinished } from '../../../../shared/lib/requestHostKeyUse.js';
@@ -43,7 +42,7 @@ export function makeHostKeyUsePlugin(rootWaitMs: number): ApolloServerPlugin<Con
             await signing?.willSendResponse?.(ctx);
           } finally {
             // A failure above must not drop the uses the request holds: the row is written whatever the signing step did.
-            await settleRequestHostKeyUses(ctx.contextValue.db as PrismaClient, answeredRoots(ctx));
+            await settleRequestHostKeyUses(ctx.contextValue.db, answeredRoots(ctx));
           }
         },
       };
@@ -58,7 +57,8 @@ export const hostKeyUsePlugin = makeHostKeyUsePlugin(ROOT_FIELDS_WAIT_MS);
  * #7866 (QVZ): the request's root fields the response REFUSED, for the central recorder; every other root that started is answered.
  * A root is refused when the response holds an error AT the root itself (`path` is just its response key, alias included): a door's
  * refusal is thrown from the root resolver. An error deeper in an answered root (`path` longer than one) is a partial answer, not a
- * refusal: the root was answered, and a nested field is not a use of its own (#5989). A response that is not a single result
+ * refusal: the root was answered, and a nested field is not a use of its own (#5989). That holds when a nested non-null field's error
+ * nulls a nullable root: the error keeps its deep path, so the root is recorded as answered (it is not in the set this returns). A response that is not a single result
  * (incremental delivery) has no errors to read, so nothing is recorded centrally. It never throws, and a failure leaves
  * `undefined`: it runs in the `finally` that writes the request's row, which must be written whatever happens here.
  */

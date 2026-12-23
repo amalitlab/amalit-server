@@ -49,7 +49,7 @@ export const HOST_POLL_SECONDS_MAX = 86_400;
 /** At most this many workers per registration. */
 export const HOST_WORKERS_MAX = 500;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** A registration refused by its shape or its workers; nothing was written. */
 export class HostRegistrationError extends Error {

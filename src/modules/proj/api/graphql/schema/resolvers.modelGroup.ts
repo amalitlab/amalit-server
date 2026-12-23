@@ -21,7 +21,7 @@ import {
 } from '../../../lib/agentTasks/modelGroups.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { type Context, requireAgentAccess } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireAgentAccess, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRef } from '../../../../platform/lib/auth/readableAgentRef.js';
 import { actorManagesApp, inTaskWriteTx, recordInstructedManagerAct, resolveParticipatedApp, taskError, withInstruction } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
@@ -74,7 +74,7 @@ async function writeAsAgentManager<T>(
   ctx: Context,
   agent: AgentGate,
   op: AgentManagementOp,
-  write: (tx: Prisma.TransactionClient, txCtx: Context) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase) => Promise<T>,
 ): Promise<T> {
   return withAuthorizedTx(
     ctx,

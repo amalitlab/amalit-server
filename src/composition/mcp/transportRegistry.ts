@@ -11,7 +11,7 @@
  */
 import { isBillingOnlyPrincipal } from '../../modules/auth/lib/auth/billingRole.js';
 import { noteMcpCaller } from './requestWorkName.js';
-import { respondSessionSuperseded } from '../../modules/platform/lib/sessionSuperseded.js';
+import { respondSessionRefused } from '../../modules/platform/lib/sessionSuperseded.js';
 import { randomUUID } from 'crypto';
 import { sessionlessFaultFields, sessionlessFaultKind } from './sessionlessFault.js';
 import { INTERNAL_ERROR_CODE } from '../../shared/lib/internalFault.js';
@@ -34,6 +34,7 @@ import { sessionKeyCache } from '../../modules/core/lib/sessionKeyCache.js';
 import { selectionClientKey, loadMcpSessionState, type RestoredMcpSelection } from '../../modules/platform/lib/mcpSessionState.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 import { readRenamedHeader } from '../../shared/lib/renamedRequestNames.js';
+import { runJobPass } from '../../shared/lib/telemetry/jobLine.js';
 
 /** The options `createMcpServerInstance` takes, named so the factory handed to this module can be typed without `server.ts`. */
 export type McpServerInstanceOptions = {
@@ -292,15 +293,17 @@ export function reserveMcpSession(principalKey: string, res: Response): McpSessi
 
 let mcpTransportSweepTimer: NodeJS.Timeout | null = null;
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const MCP_TRANSPORT_SWEEP_JOB = 'mcp-transport-sweep';
+
 /** Starts the idle-transport sweep on its OWN timer (not the session reaper's, so one flag cannot disable both). */
 export function startMcpTransportSweepLoop(): void {
   if (mcpTransportSweepTimer) return;
   mcpTransportSweepTimer = setInterval(() => {
-    try {
-      sweepIdleMcpTransports();
-    } catch (err) {
+    // #7100: the sweep is synchronous; runJobPass calls it at once and hands a throw back as the rejection below.
+    void runJobPass(MCP_TRANSPORT_SWEEP_JOB, () => sweepIdleMcpTransports(), { didWork: (closed) => closed > 0 }).catch((err) => {
       mcpLog('error', 'mcp_transport_sweep_failed', { message: err instanceof Error ? err.message : String(err) });
-    }
+    });
   }, SWEEP_INTERVAL_MS);
   mcpTransportSweepTimer.unref?.();
 }
@@ -638,7 +641,7 @@ export async function authenticateBoundMcpSession(
   try {
     await bindPresentedSession(req, db, presented);
   } catch (error) {
-    if (!respondSessionSuperseded(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
+    if (!respondSessionRefused(res, error)) res.status(503).json({ error: 'Authentication temporarily unavailable' });
     return null;
   }
   return presented;
@@ -670,7 +673,7 @@ function unregisterMcpTransport(
  */
 export async function handleMcpRequest(req: Request, res: Response): Promise<void> {
   try { await dispatchMcpRequest(req, res); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
 }
 
 async function dispatchMcpRequest(req: Request, res: Response): Promise<void> {
@@ -1217,7 +1220,7 @@ export async function handleMcpSessionlessRequest(req: Request, res: Response): 
     }
   }
   try { await dispatchMcpSessionlessRequest(req, res, slot); }
-  catch (error) { if (!respondSessionSuperseded(res, error)) throw error; }
+  catch (error) { if (!respondSessionRefused(res, error)) throw error; }
   finally { slot?.releaseIfEnded(); }
 }
 
@@ -1336,7 +1339,7 @@ async function dispatchMcpSessionlessRequest(req: Request, res: Response, slot: 
     principal = { auth, cachedAppResolution, clientKey, restored, namedSessionId, namedSessionRefused, inFlight: slot ?? undefined };
   } catch (error) {
     // A superseded session keeps its own refusal; anything else here is the database (see above).
-    if (respondSessionSuperseded(res, error)) return;
+    if (respondSessionRefused(res, error)) return;
     const kind = sessionlessFaultKind(error);
     mcpLog('error', 'mcp_sessionless_prepare_failed', sessionlessFaultFields(error, { kind }));
     // An outage keeps the 503 body. A bug is an unexpected error (cor:api:260:01): same status, plus the generic code
