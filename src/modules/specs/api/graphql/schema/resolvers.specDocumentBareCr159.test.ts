@@ -23,42 +23,43 @@ const BODIES: Record<string, string> = {
 };
 
 describe('a bare CR after a fence run (hadron-internal#159)', () => {
-  it.each(Object.entries(BODIES))('neutraliseBodyEnd returns a string: %s', (_name, body) => {
-    expect(typeof neutraliseBodyEnd(body)).toBe('string');
+  // The readers end a line at a bare CR (cor:spc:030:02, #5291), so the pass must answer for a body as for its twin whose CRs are LFs.
+  it.each(Object.entries(BODIES))('answers as for the LF twin: %s', (_name, body) => {
+    const out = neutraliseBodyEnd(body);
+    expect(typeof out).toBe('string');
+    expect(out.replace(/\r/g, '\n')).toBe(neutraliseBodyEnd(body.replace(/\r/g, '\n')));
   });
 
-  it('the CR-free control returns a string', () => {
-    expect(typeof neutraliseBodyEnd('- ~~~\nx\n- a\n  ~~~')).toBe('string');
+  it('the CR-free control returns the body as written', () => {
+    expect(neutraliseBodyEnd('- ~~~\nx\n- a\n  ~~~')).toBe('- ~~~\nx\n- a\n  ~~~');
   });
 });
 
 describe('Query.specDocument with such a body, written through the write path', () => {
   let admin: { id: string };
   let draft: { id: string };
-  const as = (): Context => ({ db, userId: admin.id, roles: [] });
+  const asAdmin = (): Context => ({ db, userId: admin.id, roles: [] });
   const M = resolvers.Mutation as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<{ id: string }>>;
   const read = (loc: string) =>
     (resolvers.Query as unknown as Record<string, (p: null, a: Record<string, unknown>, c: Context) => Promise<{ markdown: string; entries: { loc: string; content: string | null }[] }>>)
-      .specDocument(null, { memoryRef: draft.id, loc }, as());
+      .specDocument(null, { memoryRef: draft.id, loc }, asAdmin());
 
   beforeEach(async () => {
     await cleanDb(db);
     const org = await db.organization.create({ data: { id: generateId(), name: 'Cr Org', urn: 'cr159.example' } });
     admin = await db.user.create({ data: { githubId: 15901, githubUsername: 'cr-admin', roles: [] } });
     await db.orgMember.create({ data: { organizationId: org.id, userId: admin.id, role: 'ADMIN' } });
-    draft = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs', draftCorpus: true }, as());
+    draft = await resolvers.Mutation.createMemory(null, { orgRef: org.id, name: 'specs', draftCorpus: true }, asAdmin());
   });
 
   it.each(Object.entries(BODIES))('renders the document: %s', async (_name, body) => {
     const input = (loc: string, name: string, content: string) => ({ memoryRef: draft.id, loc, name, content, role: 'spec', abstract: `About ${loc}.`, tags: ['spec'] });
-    await M.createSpecNode(null, { input: input('fx:159', 'Feature: Host', '# Feature: Host\n\nText.') }, as());
-    await M.createSpecNode(null, { input: input('fx:159:01', 'Rule: Part', body) }, as());
+    await M.createSpecNode(null, { input: input('fx:159', 'Feature: Host', '# Feature: Host\n\nText.') }, asAdmin());
+    await M.createSpecNode(null, { input: input('fx:159:01', 'Rule: Part', body) }, asAdmin());
     const stored = await db.node.findFirstOrThrow({ where: { memoryId: draft.id, loc: 'fx:159:01' } });
-    // Whether the write path keeps the CR is not ruled (cor:spc:030:02); the fix must not rely on it, so say which it was.
-    const kept = (stored.content ?? '').includes('\r');
+    // Whether the write path keeps a bare CR is not ruled (cor:spc:030:02), and nothing here depends on it: the part's body is read as stored.
     const doc = await read('fx:159');
-    expect(typeof doc.markdown).toBe('string');
     expect(doc.entries.map((e) => e.loc)).toContain('fx:159:01');
-    expect(kept, 'the write path kept the bare CR').toBe(true);
+    expect(doc.markdown).toContain(neutraliseBodyEnd(stored.content ?? ''));
   });
 });
