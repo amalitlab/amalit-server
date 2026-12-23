@@ -59,7 +59,7 @@ import { SHAPE_HADRON_DELETE_NODE, SHAPE_HADRON_MOVE_NODE } from './coreToolShap
 import { MemoryWriteAccessChangedDuringWriteError, MoveSourceBeyondReadError, assertLockedMemoryWriteAccess } from './edgeWriters.js';
 import { emptyNodeLocRefusal, refusalResult, toolErrorResult } from './toolError.js';
 import { nodeUrn, resolveMemoryByUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
-import { GraphQLError, GraphQLError as ScopeGraphQLError } from 'graphql';
+import { GraphQLError } from 'graphql';
 
 export function registerNodeDeleteMoveTools(
   server: AmalitMcpServer,
@@ -773,7 +773,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return refusalResult(`[move_timed_out] ${e.message}`);
         }
 
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
+        if (e instanceof GraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {

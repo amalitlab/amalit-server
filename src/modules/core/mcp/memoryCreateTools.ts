@@ -8,13 +8,13 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { unstorableTextText } from '../../../shared/lib/unstorableTextInput.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
+import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
 import { type AuthContext } from '../../auth/middleware/auth.js';
 import { type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { memoryMutations } from '../api/graphql/schema/resolvers.mutation.memory.js';
 import { SHAPE_HADRON_CREATE_MEMORY } from './coreToolShapes.js';
 import { createMemoryRefusalText, toolErrorResult } from './toolError.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
-import { mcpContextSessionFields } from '../../auth/mcp/requestSession.js';
 
 export function registerMemoryCreateTools(
   server: AmalitMcpServer,
