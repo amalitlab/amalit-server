@@ -23,11 +23,10 @@ import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorized
 import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockTaskGraph, lockWakeBudget } from '../../../lib/agentTasks/appLocks.js';
-import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 import { lockAppReportsTo } from '../../../lib/workerReportsTo.js';
 import { lockStopFence } from '../../../lib/workerWriteNeeds.js';
 import {
-  APP_SELECT, keyMayReadApp, requireWritable, resolveTaskActor, taskError, type TaskActor, type TaskApp,
+  APP_SELECT, requireWritable, resolveTaskActor, taskError, type TaskActor, type TaskApp,
 } from './appAccessGate.js';
 
 /**
@@ -36,14 +35,6 @@ import {
  * is allowed, and `inTaskWriteTx` re-gates it under the App's anchors like any other creator.
  */
 export type RunCreator = { kind: 'run'; runId: string };
-
-/**
- * #3132 (cor:agt:050:23, :120:03): the App's own key claiming an outside item, its ONE task write. Like `RunCreator`
- * it is not a `TaskActor`, so no read, transition or assignment path ever sees it; only the claim constructs it.
- * `inTaskWriteTx` re-runs the key read gate (`keyMayReadApp`) under the App's shared anchors, so a revocation or an
- * App or org deletion either committed first (refused, nothing written) or waits for the claim.
- */
-export type KeyCreator = { kind: 'appKey'; appKeyId: string };
 
 /** The run is this App's, and still running, judged under the write's locks (a finished run creates nothing). */
 async function requireRunLive(txCtx: ContextBase, app: TaskApp, runId: string): Promise<void> {
@@ -74,7 +65,7 @@ class TaskGateRefused extends Error {}
 export async function inTaskWriteTx<T>(
   ctx: Context,
   app: TaskApp,
-  actor: TaskActor | RunCreator | KeyCreator,
+  actor: TaskActor | RunCreator,
   refused: () => GraphQLError,
   write: (tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp) => Promise<T>,
   /**
@@ -122,9 +113,6 @@ export async function inTaskWriteTx<T>(
         if (!fresh) throw new TaskGateRefused();
         if (actor.kind === 'run') {
           await requireRunLive(txCtx, fresh, actor.runId);
-        } else if (actor.kind === 'appKey') {
-          // The same key, still live, of this App and a live org, sending no session: the read gate, re-run locked.
-          if (appKeyCaller(txCtx)?.appKeyId !== actor.appKeyId || !(await keyMayReadApp(txCtx, fresh))) throw new TaskGateRefused();
         } else {
           const again = await resolveTaskActor(txCtx, fresh);
           if (!again || !sameActor(again, actor)) throw new TaskGateRefused();

@@ -101,19 +101,19 @@ describe('generateWithTools', () => {
     expect((err as ToolExecutionError).tool).toBe('hadron_broken');
   });
 
-  it('AuthorFailError from hadron_fail passes through un-wrapped (intent, not malfunction)', async () => {
-    sdkRunsTools({ name: 'hadron_fail', args: { reason: 'stop here' } });
+  it('AuthorFailError from amalit_fail passes through un-wrapped (intent, not malfunction)', async () => {
+    sdkRunsTools({ name: 'amalit_fail', args: { reason: 'stop here' } });
     await expect(
       generateWithTools(resolved, req, [amalitFail], { toolCtx: stubCtx() }),
     ).rejects.toBeInstanceOf(AuthorFailError);
   });
 
-  it('hadron_log writes through the tool context to the trail sink', async () => {
-    sdkRunsTools({ name: 'hadron_log', args: { message: 'took the urgent branch' } });
+  it('amalit_log writes through the tool context to the trail sink', async () => {
+    sdkRunsTools({ name: 'amalit_log', args: { message: 'took the urgent branch' } });
     const log = vi.fn();
     const out = await generateWithTools(resolved, req, [amalitLog], { toolCtx: stubCtx(log) });
     expect(log).toHaveBeenCalledWith('took the urgent branch');
-    expect(out.toolCalls[0]).toMatchObject({ name: 'hadron_log', ok: true });
+    expect(out.toolCalls[0]).toMatchObject({ name: 'amalit_log', ok: true });
   });
 
   it('a provider error is transient ONLY while no SIDE-EFFECTING tool has executed (D-TL-6)', async () => {
@@ -139,7 +139,7 @@ describe('generateWithTools', () => {
     mockedGenerate.mockImplementationOnce(async (opts: {
       tools: Record<string, { execute: (a: Record<string, unknown>) => Promise<unknown> }>;
     }) => {
-      await opts.tools.hadron_log.execute({ message: 'about to act' });
+      await opts.tools.amalit_log.execute({ message: 'about to act' });
       throw Object.assign(new Error('overloaded'), { statusCode: 529 });
     });
     const err = await generateWithTools(resolved, req, [amalitLog], { toolCtx: stubCtx() }).catch((e) => e);

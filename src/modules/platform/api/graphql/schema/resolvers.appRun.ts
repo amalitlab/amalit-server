@@ -24,7 +24,8 @@ import { mintWebhookPlatformToken, generateWebhookSecret } from '../../webhooks.
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { resolveUserRef } from '../../../../auth/lib/entityRef/userRef.js';
 import { nextCronOccurrence } from '../../../jobs/scheduler.js';
-import { parsePolicyLink, explainPolicyChain, type PolicyAction } from '@hadron-memory/access-control';
+import { parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
+import { explainRunToolPolicy } from '../../../lib/runner/runToolNames.js';
 import {
   assertFullyQualifiedUrn,
   splitNodeUrn,
@@ -1652,6 +1653,7 @@ export const appRunQueries = {
       layers.push({ layer: 'user', link: parsePolicyLink(user.policy) });
     }
     layers.push({ layer: 'app', link: parsePolicyLink(appRow.policy) });
-    return explainPolicyChain(action as PolicyAction, layers);
+    // #4534: a renamed run tool is judged under both its names, as the run's own gate judges it.
+    return explainRunToolPolicy(action as PolicyAction, layers);
   },
 };

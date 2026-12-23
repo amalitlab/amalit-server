@@ -137,13 +137,17 @@ export type AppInstallUnusableReason =
   | 'LICENSE_EXPIRED'
   | 'LICENSE_NOT_YET_ACTIVE';
 
-/** A grant or subscription row, read as `isLifecycleActive` reads it: null exactly when the row is active. */
-function lifecycleReason(row: LifecycleLike | null | undefined, now: Date): AppInstallUnusableReason | null {
+/**
+ * A grant or subscription row, read as `isLifecycleActive` reads it: null exactly when the row is active. The answer to "active"
+ * is `isLifecycleActive`'s own, so the two cannot drift (#7728 F7); only the reason a row is not active is spelled here, in the
+ * order revoked, expired, not yet active. A row that expires at `now` is expired, as there.
+ */
+export function lifecycleReason(row: LifecycleLike | null | undefined, now: Date): AppInstallUnusableReason | null {
   if (!row) return 'LICENSE_MISSING';
+  if (isLifecycleActive(row, now)) return null;
   if (row.revokedAt !== null) return 'LICENSE_REVOKED';
   if (row.expiresAt !== null && row.expiresAt <= now) return 'LICENSE_EXPIRED';
-  if (row.activatedAt === null) return 'LICENSE_NOT_YET_ACTIVE';
-  return null;
+  return 'LICENSE_NOT_YET_ACTIVE';
 }
 
 /**

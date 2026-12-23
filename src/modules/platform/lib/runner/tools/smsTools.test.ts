@@ -1,5 +1,5 @@
 /**
- * hadron_send_sms — DB-backed handler tests over a MOCKED smsClient seam
+ * amalit_send_sms — DB-backed handler tests over a MOCKED smsClient seam
  * (the storeTools posture: the capability-tool HTTP client is the seam,
  * every governance layer is real).
  *
@@ -107,30 +107,30 @@ beforeEach(async () => {
   appId = app.id;
 });
 
-describe('hadron_send_sms registry + policy vocabulary', () => {
+describe('amalit_send_sms registry + policy vocabulary', () => {
   it('is resolvable from the run-tool registry at cost 1 (the kernel gate debits the action budget)', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_send_sms']);
+    const { tools, unknown } = resolveRunTools(['amalit_send_sms']);
     expect(unknown).toEqual([]);
-    const def = tools.find((t) => t.name === 'hadron_send_sms');
+    const def = tools.find((t) => t.name === 'amalit_send_sms');
     expect(def?.cost).toBe(1);
   });
 
-  it('tool.hadron_send_sms is deniable and allowable through the policy chain', () => {
+  it('tool.amalit_send_sms is deniable and allowable through the policy chain', () => {
     // The kernel derives the action generically (appRuns onToolCall). A
     // present link is default-deny over its allow-list: a chain that does
     // not name this tool denies it; exact and prefix entries allow it.
     const restrictive = parsePolicyLink({ allow: ['run.execute', 'llm.invoke'] });
-    expect(evaluatePolicyChain('tool.hadron_send_sms', [restrictive])).toBe(false);
-    expect(evaluatePolicyChain('tool.hadron_send_sms', [parsePolicyLink({ allow: ['tool.hadron_send_sms'] })])).toBe(true);
-    expect(evaluatePolicyChain('tool.hadron_send_sms', [parsePolicyLink({ allow: ['tool.*'] })])).toBe(true);
+    expect(evaluatePolicyChain('tool.amalit_send_sms', [restrictive])).toBe(false);
+    expect(evaluatePolicyChain('tool.amalit_send_sms', [parsePolicyLink({ allow: ['tool.amalit_send_sms'] })])).toBe(true);
+    expect(evaluatePolicyChain('tool.amalit_send_sms', [parsePolicyLink({ allow: ['tool.*'] })])).toBe(true);
     // Strict conjunction: ONE restrictive layer anywhere in the chain wins.
     expect(
-      evaluatePolicyChain('tool.hadron_send_sms', [parsePolicyLink({ allow: ['*'] }), restrictive]),
+      evaluatePolicyChain('tool.amalit_send_sms', [parsePolicyLink({ allow: ['*'] }), restrictive]),
     ).toBe(false);
   });
 });
 
-describe('hadron_send_sms input guards (before ANY governance touch)', () => {
+describe('amalit_send_sms input guards (before ANY governance touch)', () => {
   it.each([
     ['15551234567', 'hi'],
     ['+05551234567', 'hi'],
@@ -155,7 +155,7 @@ describe('hadron_send_sms input guards (before ANY governance touch)', () => {
   });
 });
 
-describe('hadron_send_sms happy path', () => {
+describe('amalit_send_sms happy path', () => {
   it('sends, returns sid/status with a MASKED destination, consumes both counters and one ticket', async () => {
     const ticketId = await mintTicket();
     const run = await mintRun();
@@ -190,7 +190,7 @@ describe('hadron_send_sms happy path', () => {
   });
 });
 
-describe('hadron_send_sms quota exhaustion (tier 1)', () => {
+describe('amalit_send_sms quota exhaustion (tier 1)', () => {
   it('app quota exhausted → LLM-visible error, no send, no ticket burned', async () => {
     await mintTicket();
     await setSmsLimit('app', 0);
@@ -231,7 +231,7 @@ describe('hadron_send_sms quota exhaustion (tier 1)', () => {
   });
 });
 
-describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
+describe('amalit_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
   it('no comm.outbound ticket → the send is SKIPPED and both counters are refunded', async () => {
     const run = await mintRun();
     const ctx = toolCtx(run);
@@ -290,7 +290,7 @@ describe('hadron_send_sms ticket ledger (tier 2, cor:acl:050:04)', () => {
   });
 });
 
-describe('hadron_send_sms provider/transport failure posture', () => {
+describe('amalit_send_sms provider/transport failure posture', () => {
   it('a tool-level rejection returns an LLM-visible error carrying smsErrorCode (never retried)', async () => {
     await mintTicket();
     vi.mocked(sendSms).mockRejectedValue(
@@ -328,7 +328,7 @@ describe('hadron_send_sms provider/transport failure posture', () => {
   });
 });
 
-describe('hadron_send_sms PII posture', () => {
+describe('amalit_send_sms PII posture', () => {
   it('masks short-but-valid E.164 numbers to the prefix only (no tail leak)', () => {
     expect(maskPhoneNumber('+15551234567')).toBe('+1•••4567');
     expect(maskPhoneNumber('+12345')).toBe('+1•••'); // tail slice would leak 4 of 5 digits

@@ -194,7 +194,7 @@ describe('#5506 the doors refuse the user at the user\'s limit, and never the or
     expect(await used({ organizationId: orgId })).toBe(0n);
   });
 
-  it('the early check (begin and hadron_store_file) judges the user', async () => {
+  it('the early check (begin and amalit_store_file) judges the user', async () => {
     await cap({ organizationId: orgId });
     await expect(checkAssetBytesHeadroom(db, pm, 10 * KB, { userId: u })).resolves.toBeUndefined();
     await cap({ userId: u });

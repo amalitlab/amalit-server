@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createServer } from '../../../composition/server.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode, createDbOrgAndGraph } from '../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../shared/test/lockWait.js';
 import { randomBytes } from 'node:crypto';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../auth/middleware/auth.js';
 import { generateId } from '../../../shared/lib/id.js';
@@ -301,10 +302,8 @@ describe('#4546 anonymous refused-proof observation', () => {
       pending = prove(req.id, member).finally(() => { settled = true; });
       let blocked = false;
       for (let n = 0; n < 100 && !settled; n++) {
-        const [r] = await db.$queryRaw<Array<{ blocked: boolean }>>`SELECT EXISTS (
-          SELECT 1 FROM pg_stat_activity WHERE ${self.pid} = ANY(pg_blocking_pids(pid))
-        ) AS blocked`;
-        if (r.blocked) { blocked = true; break; }
+        // #8117: any backend behind the gate, directly or queued behind another waiter.
+        if ((await lockWaitersBehind(db, self.pid)).size > 0) { blocked = true; break; }
         await new Promise((resolve) => setTimeout(resolve, 2));
       }
       expect(blocked, 'observation must take grant before request').toBe(true);

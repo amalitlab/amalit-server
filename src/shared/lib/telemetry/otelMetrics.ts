@@ -35,9 +35,10 @@ import {
 import type { Resource } from '@opentelemetry/resources';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-proto';
 import { ExportFailureWarning } from './otelExportFailure.js';
+import { SERVICE_NAME } from '../serviceName.js';
 
 /** The instrumentation scope of every metric made here (the tracer's name too). */
-export const METER_NAME = 'hadron-server';
+export const METER_NAME = SERVICE_NAME;
 
 /** How often the metrics are collected and exported (the issue's "every 60 s"). */
 export const METRIC_EXPORT_INTERVAL_MS = 60_000;
@@ -103,7 +104,7 @@ export class FailureReportingMetricExporter implements PushMetricExporter {
 
   /** `now` is monotonic by default (#7857). */
   constructor(private readonly inner: PushMetricExporter, now?: () => number) {
-    this.warning = new ExportFailureWarning('a metric export failed; those metrics are lost', 'metrics', now);
+    this.warning = new ExportFailureWarning('metric exports failed since the last report; those metrics are lost', 'metrics', now);
     if (inner.selectAggregation) this.selectAggregation = inner.selectAggregation.bind(inner);
   }
 

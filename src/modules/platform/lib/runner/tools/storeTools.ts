@@ -1,5 +1,5 @@
 /**
- * Store tools (#631, phase P2 first slice): hadron_store_file — persist
+ * Store tools (#631, phase P2 first slice): amalit_store_file — persist
  * model-authored TEXT content as an Asset in object storage AND create a
  * `reference` node pointing at it (decision 2026-07-11: every stored file
  * gets a reference node, so the file is discoverable/citable in the graph).
@@ -18,7 +18,7 @@
  *    in the object store;
  *  - the reference node is written through writeNodeCore under the run
  *    principal — class gates apply unchanged;
- *  - gating is the run-policy activation (`tool.hadron_store_file`) only;
+ *  - gating is the run-policy activation (`tool.amalit_store_file`) only;
  *    the chat-surface `asset:upload` agentTools gate does not apply to runs
  *    (#631 "gate reconciliation" decision).
  *
@@ -75,7 +75,7 @@ function resolveMimeType(filename: string, explicit: unknown): string {
     const mime = String(explicit);
     if (!ALLOWED_TEXT_MIMES.has(mime)) {
       throw new Error(
-        `hadron_store_file: mimeType "${mime}" is not storable in v1 — ` +
+        `amalit_store_file: mimeType "${mime}" is not storable in v1 — ` +
           `text content only (${[...ALLOWED_TEXT_MIMES].join(', ')}).`,
       );
     }
@@ -85,7 +85,7 @@ function resolveMimeType(filename: string, explicit: unknown): string {
   const inferred = TEXT_MIME_BY_EXTENSION[ext];
   if (!inferred) {
     throw new Error(
-      `hadron_store_file: cannot infer a MIME type from "${filename}" — ` +
+      `amalit_store_file: cannot infer a MIME type from "${filename}" — ` +
         `use one of the extensions ${Object.keys(TEXT_MIME_BY_EXTENSION).join(', ')} ` +
         'or pass mimeType explicitly.',
     );
@@ -94,7 +94,7 @@ function resolveMimeType(filename: string, explicit: unknown): string {
 }
 
 export const amalitStoreFile: RunToolDef = {
-  name: 'hadron_store_file',
+  name: 'amalit_store_file',
   description:
     'Store text content as a file in platform object storage and create a reference ' +
     'node at the given URN pointing to it. The file becomes an Asset in the URN\'s ' +
@@ -138,9 +138,9 @@ export const amalitStoreFile: RunToolDef = {
   execute: async (ctx, args) => {
     const urn = String(args.urn ?? '');
     const filename = String(args.filename ?? '').trim();
-    if (!filename) throw new Error('hadron_store_file: "filename" is required.');
+    if (!filename) throw new Error('amalit_store_file: "filename" is required.');
     if (typeof args.content !== 'string' || args.content.length === 0) {
-      throw new Error('hadron_store_file: "content" must be a non-empty string.');
+      throw new Error('amalit_store_file: "content" must be a non-empty string.');
     }
     const mimeType = resolveMimeType(filename, args.mimeType);
     const body = Buffer.from(args.content, 'utf8');
@@ -149,7 +149,7 @@ export const amalitStoreFile: RunToolDef = {
     const limits = getEffectiveLimits();
     if (body.byteLength > limits.maxBytes) {
       throw new Error(
-        `hadron_store_file: content is ${body.byteLength} bytes — over the ` +
+        `amalit_store_file: content is ${body.byteLength} bytes — over the ` +
           `${limits.maxBytes}-byte asset limit.`,
       );
     }
@@ -240,7 +240,7 @@ export const amalitStoreFile: RunToolDef = {
             asset: { id: assetId, urn: assetUrn, filename, mimeType, sizeBytes: body.byteLength },
             runId: ctx.run.id,
           },
-          reason: `run tool hadron_store_file (run ${ctx.run.id})`,
+          reason: `run tool amalit_store_file (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
         'create',
@@ -271,7 +271,7 @@ export const amalitStoreFile: RunToolDef = {
       userId: ctx.principal.userId ?? null,
       appId: ctx.run.appId,
       bytes: body.byteLength,
-      reason: `run tool hadron_store_file (run ${ctx.run.id})`,
+      reason: `run tool amalit_store_file (run ${ctx.run.id})`,
     });
     ctx.log(`stored ${filename} (${body.byteLength} bytes) as ${assetUrn}; reference node ${urn}`);
 

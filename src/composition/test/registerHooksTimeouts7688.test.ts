@@ -1,14 +1,20 @@
 /**
  * #7688: every `beforeAll` of the shared test setup cold-imports a module graph, which on a loaded host takes longer than
  * vitest's 10 s default and fails the whole test file in setup. Each one carries the shared limit. The setup's hooks sit in
- * `fillAboveCore.ts` and in `platform/test/fill.ts`; both are read from the syntax tree, so layout and line endings do not matter.
+ * `fillComposition.ts` and in the modules' own `test/fill.ts` files; each is read from the syntax tree, so layout and line endings do not matter.
  */
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { COLD_IMPORT_HOOK_TIMEOUT_MS } from '../../shared/test/coldImportHookTimeout.js';
 
-const SETUP_FILES = ['./fillAboveCore.ts', '../../modules/platform/test/fill.ts', '../../modules/team/test/fill.ts'];
+const SETUP_FILES = [
+  './fillComposition.ts',
+  '../../modules/platform/test/fill.ts',
+  '../../modules/team/test/fill.ts',
+  '../../modules/analytics/test/fill.ts',
+  '../../tools/gh/test/fill.ts',
+];
 
 function hooksOf(path: string): ts.CallExpression[] {
   const file = ts.createSourceFile(path, readFileSync(new URL(path, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true);

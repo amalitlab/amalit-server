@@ -5,8 +5,14 @@
  * hadron-internal#159 (the fence run is read on the line's first segment, with `[^]`) is brought in the same way, at the two places the pass reads a fence run.
  * #8029 (two variants of #7716: a settled item fence, and a `<` line no HTML block holds open) is brought in the same way: this file is a MIRROR of the pass's current output, not an
  * independent oracle for `lastFenceInContainer`; what pins that function's answers is `fenceAfterSpacedRule7716.test.ts` and `fenceAfterSpacedRule8029.test.ts`.
- * #6600 (a four-column gap after a marker takes no lazy line, one blank alone after a marker, a tab-led line in an item, a blank line ending the
+ * #6600 (a four-column gap after a marker takes no lazy line, a tab-led line in an item, a blank line ending the
  * HTML block that holds a marker, a lazy line in an item's open fence, a setext underline above a fence, and E001's LOCAL and Cedric's QA fixes at 4e1078ff, narrowed after E001's LOCAL delta at fc3f77cd) is brought in the same way.
+ *
+ * REMOVAL CONDITION (hadron-internal#167): until then every change to the pass that alters what it writes is made here as well, unchanged. This file and the
+ * comparison in `bodyEndLookups153.test.ts` ("the output is the one the pass gave before", and the reference halves of its work tests) go together,
+ * on the first of: a change to what the pass writes that this file cannot carry unchanged (one that needs the old output kept, not mirrored); or
+ * the day the pins of the neighbouring `unterminatedHtml*.test.ts` files and the generated corpus run against the pass alone (a golden table of
+ * its answers in place of the second implementation). Whoever makes that change deletes this file in the same pull request.
  */
 /**
  * #5033 (cor:spc:030:02, ruling 0206; option (b), Decided by Holger 2026-11-25): authored text that ends in an UNTERMINATED raw-HTML construct

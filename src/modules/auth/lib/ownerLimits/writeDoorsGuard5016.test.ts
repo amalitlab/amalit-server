@@ -159,7 +159,7 @@ const WRITE_NODE_CORE: Record<string, { limits: string[]; size?: string[]; becau
   [`src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts#importNode.store`]: { limits: ['refuse'], because: 'importNode (update or upsert)' },
   'src/modules/core/controller/operations/createAssetReferenceNode.ts#createAssetReferenceNode': { limits: ['refuse'], because: 'an asset\'s reference node' },
   'src/modules/platform/lib/runner/tools/nodeTools.ts#amalitCreateNode.execute': { limits: ['refuse'], because: 'run tool create; the refusal is returned to the model (createRefusalToolError)' },
-  'src/modules/platform/lib/runner/tools/storeTools.ts#amalitStoreFile.execute': { limits: ['refuse'], because: 'hadron_store_file\'s reference node; returned to the model, asset row and object removed' },
+  'src/modules/platform/lib/runner/tools/storeTools.ts#amalitStoreFile.execute': { limits: ['refuse'], because: 'amalit_store_file\'s reference node; returned to the model, asset row and object removed' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#specCorpusMutations.reserveSpecCitation`]: { limits: ['refuse'], size: ['skip'], because: 'a reserved spec citation' },
   [`src/modules/specs/api/graphql/schema/resolvers.specCorpus.ts#specCorpusMutations.allocateSpecNode`]: { limits: ['refuse'], size: ['skip'], because: 'an allocated spec node' },
   [`src/modules/platform/api/graphql/schema/resolvers.questions.ts#questionMutations.createQuestionLog`]: { limits: ['count-only'], size: ['skip'], because: 'a question log; asking a question is never refused' },

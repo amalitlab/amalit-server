@@ -209,6 +209,14 @@ describe('defineModule and route-like names (#6363)', () => {
       expect(roots(`${p}app.get(NEW_PATH as Fn<() => void>, h);`)).toEqual(['newroot']);
     });
 
+    it('does not read the two limits the scanner documents: a cast nested deeper than four levels, and one with an unclosed `<` (#7795)', () => {
+      const p = "const NEW_PATH = '/newroot/:id'; ";
+      // Control: four levels is read, so the two cases below are the limit and not a broken input.
+      expect(roots(`${p}app.get(NEW_PATH as A<B<C<D<E, F>>>>, h);`)).toEqual(['newroot']);
+      expect(roots(`${p}app.get(NEW_PATH as A<B<C<D<E<F, G>>>>>, h);`)).toEqual([]);
+      expect(roots(`${p}app.get(NEW_PATH as A<B, h);`)).toEqual([]);
+    });
+
     it('a cast with no comma after it is not a route: the read stops at the closing parenthesis and does not run on into the next line (#7623)', () => {
       expect(roots(`const NEW_PATH = '/newroot/:id';\nconst v = cache.get(NEW_PATH as string)\nfoo(a, b);`)).toEqual([]);
     });

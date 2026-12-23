@@ -60,7 +60,7 @@
  * built-in searches read over many shapes, and times each shape. That is a measurement, not a proof.
  */
 import { stepFence, type OpenFence } from './fences.js';
-import { Lookups } from './lookups.js';
+import { Lookups, type LookupMeter } from './lookups.js';
 
 /** Elements whose content is text up to their own end tag. */
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
@@ -357,7 +357,11 @@ function bogusHiddenTag(text: string, at: number, close: number, look: Lookups, 
  * a body with no later start gives the first, as on main.
  */
 function firstLiveRawStart(text: string, first: number, close: number, bareBang: boolean, look: Lookups): { at: number; name: string } {
-  const nameAt = (at: number): string => (/^<([A-Za-z]+)/.exec(text.slice(at, at + 16)) as RegExpExecArray)[1]!.toLowerCase();
+  const nameAt = (at: number): string => {
+    const name = /^<([A-Za-z]+)/.exec(text.slice(at, at + 16))?.[1];
+    if (name === undefined) throw new TypeError(`no raw-text start at ${at}`);
+    return name.toLowerCase();
+  };
   const name = nameAt(first);
   if (!bareBang) return { at: first, name };
   const tag = text.slice(first, close + 1);
@@ -848,8 +852,9 @@ const TYPE1_NAMES: ReadonlySet<string> = new Set(['script', 'style', 'textarea',
 /** The literal end tags, any of which ends a type 1 block in CommonMark. */
 const TYPE1_LITERAL_END = /<\/(?:pre|script|style|textarea)>/gi;
 /** Per type 1 raw-text name: its literal end tag, and any end tag of it a browser takes. */
-const TYPE1_END_TAGS: Readonly<Record<string, { literal: RegExp; any: RegExp }>> = Object.fromEntries(['script', 'style', 'textarea'].map((name) =>
-  [name, { literal: new RegExp(`</${name}>`, 'gi'), any: new RegExp(`</${name}(?=[\\s/>])`, 'gi') }]));
+const type1EndTags = (name: string): { literal: RegExp; any: RegExp } =>
+  ({ literal: new RegExp(`</${name}>`, 'gi'), any: new RegExp(`</${name}(?=[\\s/>])`, 'gi') });
+const TYPE1_END_TAGS = { script: type1EndTags('script'), style: type1EndTags('style'), textarea: type1EndTags('textarea') } as const;
 /** What opens a block at the head of a line, after up to three spaces. */
 const LINE_OPENERS = [
   '#{1,6}(?:[ \\t\\r]|$)', '`{3,}', '~{3,}', '>', '[-+*][ \\t]+\\S', '1[.)][ \\t]+\\S', '(?:[-*_][ \\t]*){3,}\\r?(?:\\n|$)',
@@ -870,11 +875,13 @@ const LIST_CLOSING_LINE = new RegExp(
   `^ {0,3}(?:#{1,6}(?:[ \\t]|$)|>|\`{3,}|~{3,}|(?:-[ \\t]*){3,}$|(?:\\*[ \\t]*){3,}$|(?:_[ \\t]*){3,}$|<(?:script|pre|style|textarea)(?:[\\s>]|$)|<!--|<\\?|<![A-Za-z]|<!\\[CDATA\\[|<\\/?(?:${BLOCK6})(?:[\\s/>]|$))`,
   'i',
 );
+/** The smaller of two offsets, where -1 means none: -1 only when both are. */
+const minFound = (a: number, b: number): number => (a === -1 ? b : b === -1 ? a : Math.min(a, b));
+const BACKTICK_RUN = /`+/g;
 /**
  * #5401 item 4 — whether the text between `from` and `to` holds a backtick run of a length that occurs an odd number of times (one such run
  * pairs with none). A run that starts before `to` counts whole. `from` follows a `[`, so it is never inside a run.
  */
-const BACKTICK_RUN = /`+/g;
 function hasUnpairedRun(look: Lookups, from: number, to: number): boolean {
   const counts = new Map<number, number>();
   for (let run = look.next('backtick-run', BACKTICK_RUN, from); run.at !== -1 && run.at < to; run = look.next('backtick-run', BACKTICK_RUN, run.end)) {
@@ -1043,9 +1050,12 @@ const BLANK_REST = /[ \t]*\r?(?=\n|$)/y;
 let itemContinuationFences = false;
 /** #7593 — set while the closer found with {@link itemContinuationFences} is checked to be a fixed point of a second pass. */
 let verifyingStable = false;
+// #7779: both flags are module state read inside the walk, and are safe because each is set and reset (try/finally) around calls that are
+// synchronous. Keep every function between a set and its reset synchronous (no `await`), or another call would read this one's flag; or pass
+// the flag to the walk as a parameter instead.
 
 /** The index of the `<` that opens the first unterminated construct at or after `from`, or -1, as `model` reads the text. */
-function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark'): number {
+function firstUnterminated(text: string, from: number, model: ReaderModel = 'commonmark', meter?: LookupMeter): number {
   scansRun += 1;
   // #5265 — a bare CR ends a line for the readers but not for this walk, which then misreads the code line it sits in once the item-2 rule
   // has closed the list: a text holding one keeps main's list close.
@@ -1060,7 +1070,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
     return lastHiddenStart > at;
   };
   let blocks: HiddenContext | undefined;
-  const look = new Lookups(text);
+  const look = new Lookups(text, meter);
   const hiddenCtx = (): HiddenContext => (blocks ??= hiddenContext(text, look));
   const n = text.length;
   let fence: OpenFence | null = null;
@@ -1470,6 +1480,10 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // #7593 (only while {@link itemContinuationFences} is set): a fence on an item's continuation line (no marker of its own, indented to the item's content, no quote anywhere) is the item's,
         // as a fence after its marker is: it ends with the item, so a bare run after the item opens a fence of its own. Without this the walk
         // read it as a top-level fence and paired the runs differently from the readers.
+        // #7779: of these conditions the flag and the column are pinned (drop either and tests fail: bodyEndLookups153, unterminatedHtml6416 and 6580 for the flag; fenceListState6202's #7593
+        // cases and bodyEndLookups153 for the column). Dropping any one of `here.list.length === 0`, `listCol > 0`, `listDepth === 0` or the quote test changed no output of
+        // `neutraliseBodyEnd` in 20,000 generated bodies (and `listDepth === 0` changes one only with the flag forced on, in bodies the flagged pass never reaches), so no test can pin
+        // them from outside; they say which lines cannot be the item's (a line with a container of its own, no item open, an item inside a quote, a quote marker).
         const inItem = itemContinuationFences && here.list.length === 0 && listCol > 0 && listDepth === 0 && !/>/.test(line.slice(0, here.at + 1)) &&
           columnAfter((/^[ \t]*/.exec(line) as RegExpExecArray)[0]) >= listCol;
         fenceContainers = inItem ? [{ quote: false, width: listCol }] : here.list;
@@ -1577,7 +1591,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // Such a line start before the closing run is over by that run: the pattern takes no backtick but a line's leading run.
         const opens = look.match('block-after-cr', BLOCK_START_AFTER_CR, i).at;
         const blank = look.blankLineAfterBareCr(i);
-        const cut = opens === -1 ? blank : blank === -1 ? opens : Math.min(opens, blank);
+        const cut = minFound(opens, blank);
         if (cut !== -1 && cut < closed) { i += len; continue; }
       }
       if (closed === -1) noCloser.set(len, paraEnd);
@@ -1814,7 +1828,7 @@ function firstUnterminated(text: string, from: number, model: ReaderModel = 'com
         // Markdown ends the block only at a line that holds `</name>` itself, so that literal end tag must exist. A browser ends the element
         // at the first `</name` followed by a blank, `/` or `>` (and that tag's own `>`), and reads as markup what comes after it, inside the
         // block: the scan resumes there.
-        const patterns = TYPE1_END_TAGS[name]!;
+        const patterns = TYPE1_END_TAGS[name];
         const literal = look.match(`literal:${name}`, patterns.literal, tagEnd);
         // The block is cut where its containers end, so an end tag beyond them is none of its own.
         if (literal.at === -1 || literal.end > containerEnd(i, false, literal.end)) return i;
@@ -1881,10 +1895,10 @@ function hasCloser(line: string, close: string): boolean {
  * Each escape rescans the whole escaped text from the start: a construct that was open may have hidden another, and a `<template>`
  * opened before the construct just escaped is still open after it, so no scan state is carried over. The result is a fixed point.
  */
-export function escapeUnterminatedHtml(text: string): string {
+export function escapeUnterminatedHtml(text: string, meter?: LookupMeter): string {
   scansRun = 0;
   if (!text.includes('<')) return text;
-  return escapeLoop(text);
+  return escapeLoop(text, meter);
 }
 
 /**
@@ -2305,10 +2319,10 @@ function loneEqualsAbove(text: string, at: number): boolean {
 /** The one-character escape for `c`: `<` as `&lt;`; a fence character (#5320) as its numeric reference. */
 const ESCAPES: Readonly<Record<string, string>> = { '<': '&lt;', '`': '&#96;', '~': '&#126;' };
 
-function escapeLoop(text: string): string {
+function escapeLoop(text: string, meter?: LookupMeter): string {
   let cur = text;
   for (let k = 0; ; k += 1) {
-    const ats = [firstUnterminated(cur, 0, 'commonmark'), firstUnterminated(cur, 0, 'marked')].filter((x) => x !== -1);
+    const ats = [firstUnterminated(cur, 0, 'commonmark', meter), firstUnterminated(cur, 0, 'marked', meter)].filter((x) => x !== -1);
     const at = ats.length === 0 ? -1 : Math.min(...ats);
     if (at === -1) return cur;
     // A text that keeps hiding another construct behind the one just escaped: close the question for every `<` it holds.
@@ -3083,7 +3097,7 @@ function closeBareTextareaAtEnd(text: string): string {
  * fence a closer cannot serve, so it goes before the closer), then {@link closeFenceAtEnd}. The closing lines hold no `<`
  * and only end a fence, so what the first pass judged stays judged (nothing inside a fence is read, and the lines come after the whole body).
  */
-export function neutraliseBodyEnd(text: string, onNoCloser?: () => void): string {
+export function neutraliseBodyEnd(text: string, onNoCloser?: () => void, meter?: LookupMeter): string {
   // #6473 comes last: a start the first pass escaped no longer matches it.
-  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text)), onNoCloser));
+  return closeBareTextareaAtEnd(closeFenceAtEnd(escapeHashInterruptedListFence(escapeUnterminatedHtml(text, meter)), onNoCloser));
 }

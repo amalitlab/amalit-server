@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { runAsActor } from '../../../../shared/lib/requestActor.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
@@ -107,15 +108,13 @@ it.each(['owner', 'assignee', 'distinct-match'] as const)('wake audit and create
     reading = Q.dueWakes({}, { appRef: appId }, context({ appId, appKeyId: keyId, organizationId: orgId }))
       .then((value: any) => ({ value, error: null }), (error: unknown) => ({ value: null, error }));
     // Observer connection is not a participant: prove the real wake transaction
-    // waits on this create (worker row, or the distinct batch's graph fence).
+    // waits on this create (worker row, or the distinct batch's graph fence), directly or queued behind another
+    // waiter (#8117).
     let blocked = false;
     for (let n = 0; n < 200; n++) {
-      const [row] = await db.$queryRaw<{ blocked: boolean }[]>`
-        SELECT EXISTS(SELECT 1 FROM pg_stat_activity a
-          WHERE ${createPid} = ANY(pg_blocking_pids(a.pid))
-            AND (a.query LIKE '%FROM workers%FOR%UPDATE%'
-              OR (${party === 'distinct-match'} AND a.query LIKE '%pg_advisory_xact_lock_shared%'))) AS blocked`;
-      if (row.blocked) { blocked = true; break; }
+      const behind = [...(await lockWaitersBehind(db, createPid)).values()];
+      if (behind.some((w) => /FROM workers.*FOR.*UPDATE/s.test(w.query)
+        || (party === 'distinct-match' && w.query.includes('pg_advisory_xact_lock_shared')))) { blocked = true; break; }
       await new Promise(r => setTimeout(r, 10));
     }
     expect(blocked, 'wake must wait on the create caller or its batch graph fence').toBe(true);

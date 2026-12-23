@@ -21,6 +21,7 @@
  */
 import { pino, type DestinationStream, type Level, type Logger } from 'pino';
 import { currentRequestId } from '../requestContext.js';
+import { SERVICE_NAME } from '../serviceName.js';
 
 const LEVELS: ReadonlySet<string> = new Set<Level | 'silent'>(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']);
 
@@ -76,7 +77,7 @@ const destination: DestinationStream = { write: (line: string) => { (redirected 
 export const log: Logger = pino(
   {
     level: configuredLevel.level,
-    base: { service: 'hadron-server', release: process.env.SENTRY_RELEASE || 'unknown' },
+    base: { service: SERVICE_NAME, release: process.env.SENTRY_RELEASE || 'unknown' },
     timestamp: pino.stdTimeFunctions.isoTime,
     formatters: { level: (label) => ({ level: label }) },
     redact: { paths: redactPaths(), censor: '[redacted]' },

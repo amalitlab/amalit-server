@@ -936,7 +936,7 @@ export const coreTypeDefs = `#graphql
     incomingEdges: [Edge!]!
     """
     The asset this node references, for a reference node created by
-    createAssetReferenceNode or hadron_store_file (its data.asset
+    createAssetReferenceNode or amalit_store_file (its data.asset
     points at one). Null for every ordinary node.
 
     Also null when the pointer is DANGLING — the asset was deleted, or
@@ -3140,7 +3140,7 @@ export const coreTypeDefs = `#graphql
     scanSignature: String
     description: String
     uploadedAt:  DateTime!
-    """Uploader (User id). Null when the asset was created server-side by an app run (hadron_store_file)."""
+    """Uploader (User id). Null when the asset was created server-side by an app run (amalit_store_file)."""
     uploadedBy:  ID
     deletedAt:   DateTime
     """
@@ -3259,7 +3259,7 @@ export const coreTypeDefs = `#graphql
 
   The node is a nodeType: reference node whose data.asset carries the
   asset's id, urn, filename, mimeType and sizeBytes — the same shape
-  hadron_store_file writes for run-created files, so a reader handles
+  amalit_store_file writes for run-created files, so a reader handles
   both origins identically. There is no schema-level Asset-to-Node
   link (cor:dmo:060:10 reserves it); the pointer is a soft reference,
   and Node.asset resolves to null once the asset is gone.
@@ -3473,6 +3473,14 @@ export const coreTypeDefs = `#graphql
     memory by memoryRef or a full node URN, a loc with no local node may read
     through to an eligible inherited node under its own address; overrides and
     boot prompts are excluded. An unscoped bare loc does not search inheritance.
+
+    A node URN ending in '#data' (the node's data address) reads the node itself
+    (#6641; hrn:node:hadronmemory.com:specs:cor:api:040:01,
+    hrn:node:hadronmemory.com:specs:cor:urn:010:04): the ref is read as given
+    first, since a stored loc can literally end in '#data', and only when that
+    finds nothing readable is the address without '#data' read, under the same
+    gate, so an unreadable node still returns null. Any other fragment names
+    nothing. Writes, moves and deletes through a '#data' address stay refused.
     """
     node(ref: ID!, memoryRef: ID, raw: Boolean): Node
 
@@ -3679,6 +3687,10 @@ export const coreTypeDefs = `#graphql
     Requested edge fields share a 2000-row budget for this batch result; exceeding
     it returns BAD_USER_INPUT. Read large edge sets through the paged edges query.
     Unselected edges and endpoint bodies are not prefetched by the batch read.
+    A ref ending in '#data' reads its node exactly as node(ref:) does (#6641):
+    the ref as given first, then the address without '#data'. 'unavailable' and
+    'omitted' echo the caller's own string, '#data' included, and a node named
+    both plainly and by '#data' is returned once, at its first position.
     """
     nodeBatch(refs: [ID!], memory: ID, locPrefix: String): NodeBatchResult!
 

@@ -46,6 +46,7 @@ import {
   type BusPublishOpts,
   type BusQueueHandler,
 } from './types.js';
+import { SERVICE_NAME } from '../serviceName.js';
 
 /** `webimport.requested.v1` → `WEBIMPORT` (stream per top-level token). */
 export function streamNameForSubject(subject: string): string {
@@ -96,7 +97,7 @@ export class NatsBusClient implements BusClient {
     const nc = await connect({
       servers: url,
       token,
-      name: 'hadron-server',
+      name: SERVICE_NAME,
       // Keep retrying forever — the sweep-loop fallback covers the gap, and
       // a broker restart must not permanently sever the app (mirrors the
       // reconnect posture the embedding worker takes toward its endpoint).

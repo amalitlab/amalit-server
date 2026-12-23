@@ -1605,7 +1605,7 @@ const restTypeDefs = `#graphql
     message: String!
     "The offending sentence, for LIMIT_WITHOUT_REASON; null for a structural finding."
     sentence: String
-    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct (when the body holds that line once; an open code fence has none); null when there is none."
+    "1-based line of the sentence's paragraph, of the Why heading, or of the unterminated construct; null when there is none. For the unterminated construct it is the line in the stored text, not in the assembled document, counted as the other findings count (a CRLF and a bare CR each end a line); an open code fence has none, and neither does a construct whose stored line cannot be mapped back."
     line: Int
   }
 
@@ -2297,12 +2297,11 @@ const restTypeDefs = `#graphql
     #3464: whether this Agent is usable in this App and, when it is not, why. Agent.apps and
     apps(filter: {agentRef}) list every install, usable or not; this answers per install. Null when the caller is outside
     the audience of those lists, when the Agent is unknown, unreadable or not installed in this App, and for a deleted
-    organization's App: all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
+    organization's App (which a platform admin's list may still show): all the same null, so the field is no existence oracle. Where an Agent read was lost, null as well:
     the Agent read gate is not loosened to serve a reason. usable is reason == null. The fine reasons are told only to
     an organization ADMIN (a platform ADMIN or OWNER included) or, for a user-owned App, its owner or a current owner-role
-    member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an App key, an impersonated session and a
-    worker-bound session included). It carries no date, grantor or id. A deleted organization's App, which a platform
-    admin's list may still show, also reads null.
+    member; every other caller reads LICENSE_UNAVAILABLE for a licence cause (an impersonated session, a headless run and a
+    worker-bound session included); an App key is not in the audience of the install lists and reads null. It carries no date, grantor or id.
     """
     agentInstallation(agentRef: ID!): AgentInstallationStatus
     "Key inventory, only for whoever manages the App as themselves, never through a worker session, instructed or not: a nested field carries no instruction, so an instructed worker lists through appKeys / appKeysPage (hrn:node:hadronmemory.com:specs:cor:dmo:050:05; hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6)."
@@ -2495,15 +2494,6 @@ const restTypeDefs = `#graphql
     IOT
   }
 
-  enum AppMembershipRole {
-    OWNER
-    ADMIN
-    CONTRIBUTOR
-    READER
-  }
-
-  # 008-agent-installation: User↔App membership join carrying a per-App role
-  # validated against the parent Agent's installation_policy.memberRoles.
   """
   #1073 — what a releaseWorker call actually DID, rather than what the caller
   predicted it would do.
@@ -5454,7 +5444,7 @@ const restTypeDefs = `#graphql
     data: JSON
     "Per-hop trail (#538): one element per completed hop — [{node, edgeOut, startedAt, finishedAt, tokensSpent}]. edgeOut is the routing edge taken FROM the hop (null on the last). A hop that failed mid-execution has no element; curNodeUrn + failure identify it."
     hops: JSON
-    "Fan-out state (plan-spawn, #548): set on runs that called hadron_spawn — {processItem, itemKey, callback?, itemCallback?, total, callbackFiredAt?, callbackError?}. callbackError records a callback mint that was denied (quota/policy) — the digest that never came."
+    "Fan-out state (plan-spawn, #548): set on runs that called amalit_spawn — {processItem, itemKey, callback?, itemCallback?, total, callbackFiredAt?, callbackError?}. callbackError records a callback mint that was denied (quota/policy) — the digest that never came."
     spawn: JSON
     policy: JSON
     "Remaining LLM-token budget — live-decremented; zero halts the run."
@@ -5471,7 +5461,7 @@ const restTypeDefs = `#graphql
     for a hop that did not complete.
 
     A tool-loop call that is REJECTED (a provider or transport error, a tool
-    denied by policy, a handler that threw, hadron_fail) counts the steps the
+    denied by policy, a handler that threw, amalit_fail) counts the steps the
     SDK had already completed, once: the provider billed them. Usage the SDK
     did not report is not counted: the step that failed, and any completed step
     without token counts. Such a run can still under-report. A rejection before
@@ -10103,9 +10093,9 @@ const restTypeDefs = `#graphql
     2,000 characters; it stays on the task. The event carries only the code. Worker owner, creator and root owner
     recipients are woken once except the rejecting worker; people read the event and task. Unknown tasks, other assignees and ended tasks are
     refused with TASK_NOT_FOUND, TASK_NOT_ASSIGNEE and TASK_ENDED respectively. A task whose chain of parent tasks
-    loops back to itself, is more than 32 levels deep, or names a parent that no longer exists is refused with
-    TASK_ANCESTRY_INVALID; nothing changes on that refusal. The parent links then need repair by an App admin before the
-    task can be rejected.
+    loops back to itself, is more than 32 levels deep, or names a parent that is not in the App is refused with
+    TASK_ANCESTRY_INVALID; nothing changes on that refusal. No API changes a task's parent, so the links need repair in
+    the database by the server operator before the task can be rejected.
     """
     rejectAgentTask(taskRef: ID!, reason: AgentTaskHandBackInput!): AgentTask!
 
@@ -10379,7 +10369,7 @@ const restTypeDefs = `#graphql
     """
     revokeGrant(ref: ID!, instruction: ActInstructionInput): Grant!
     """
-    #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — withdraw a grant the caller asked for, while it is still pending. The recorded requester: a person, the worker session that asked, or (#4767) a worker session bound to the agent when a RUN of that agent asked (hrn:node:hadronmemory.com:specs:cor:acl:140:03 item 5; the run tool hadron_withdraw_grant is the run's own door onto it). A session's withdrawal is the grant's one end (revoked_at, with the driving person as revoker) and one WITHDRAW event; no new state is named. A withdrawal that loses the race to the signature is refused. Refusals: GRANT_NOT_FOUND (unknown and unreadable alike), GRANT_NOT_REQUESTER, GRANT_NOT_PENDING (activated). A grant already ended is returned as it is.
+    #3711 (hrn:node:hadronmemory.com:specs:cor:acl:140:05) — withdraw a grant the caller asked for, while it is still pending. The recorded requester: a person, the worker session that asked, or (#4767) a worker session bound to the agent when a RUN of that agent asked (hrn:node:hadronmemory.com:specs:cor:acl:140:03 item 5; the run tool amalit_withdraw_grant is the run's own door onto it). A session's withdrawal is the grant's one end (revoked_at, with the driving person as revoker) and one WITHDRAW event; no new state is named. A withdrawal that loses the race to the signature is refused. Refusals: GRANT_NOT_FOUND (unknown and unreadable alike), GRANT_NOT_REQUESTER, GRANT_NOT_PENDING (activated). A grant already ended is returned as it is.
     """
     withdrawGrant(ref: ID!): Grant!
     """

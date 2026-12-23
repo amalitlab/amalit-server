@@ -12,6 +12,7 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { createServer } from '../../../../../composition/server.js';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
@@ -90,9 +91,8 @@ async function whileBlocking<T>(block: (tx: Prisma.TransactionClient) => Promise
     let waited = false;
     for (let i = 0; i < 400 && !waited; i++) {
       await new Promise((r) => setTimeout(r, 25));
-      const [{ n }] = await db.$queryRawUnsafe<Array<{ n: bigint }>>(
-        `SELECT count(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, pid);
-      waited = Number(n) > 0;
+      // #8117: behind the blocker directly or queued behind another waiter.
+      waited = (await lockWaitersBehind(db, pid)).size > 0;
     }
     expect(waited, 'the operation under test waited on the blocker').toBe(true);
     release();

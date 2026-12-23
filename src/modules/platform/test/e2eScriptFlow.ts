@@ -4,7 +4,7 @@ import { activeMemoryWriteGrant } from './appGrants5404.js';
 /**
  * #4624 — the E2E stack's script-node fixture flows (cor:agt:010:04). A script node makes one run-tool call with NO
  * model hop (src/modules/platform/jobs/appRuns.ts), so a run of it executes on a stack that holds no AI config, LLM key or tool URL.
- * The tool is `hadron_create_node`: an in-process write, nothing leaves the stack.
+ * The tool is `amalit_create_node`: an in-process write, nothing leaves the stack.
  *
  * One synthetic knowledge memory per org carries two entry flows. Authority is NOT stubbed: the run resolves its principal
  * and its write authority through the product (consent principal, a signed `memory.write` grant (#5404), policy chain), so the fixture only
@@ -53,7 +53,7 @@ export async function seedE2eScriptFlow(db: PrismaClient, o: {
   // #5404: the App's write authority is a signed `memory.write` grant on the one prefix (ruling 0083's unsigned row is retired),
   // written ACTIVE around the signing ceremony. `grantedBy` signs it, so it must manage the flows memory for the write to count.
   await activeMemoryWriteGrant(o.appId, memoryId, { issuerUserId: o.grantedBy, prefix: E2E_SCRIPT_GRANT_PREFIX, db });
-  const call = (loc: string) => ({ script: { call: { tool: 'hadron_create_node', args: {
+  const call = (loc: string) => ({ script: { call: { tool: 'amalit_create_node', args: {
     urn: e2eFlowNodeUrn(o.org, loc), name: 'Script result', content: 'Written by the script-node fixture run.', nodeType: 'info' } } } });
   await node(E2E_SCRIPT_WRITE_ENTRY, { data: call(E2E_SCRIPT_WRITE_RESULT) as never });
   await node(E2E_SCRIPT_REFUSED_ENTRY, { data: call(E2E_SCRIPT_REFUSED_RESULT) as never });

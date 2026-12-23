@@ -189,6 +189,7 @@ describe('#7548 the README surface_diff recipe, run against stubs', () => {
     // `git status --porcelain` prints STUB_DIRTY; a switch is logged; the rest succeeds
     git: `#!/bin/bash
 echo "git $*" >> "$STUB_LOG"
+if [ "$1 $2" = "switch $STUB_FAIL_SWITCH" ]; then exit 1; fi
 case "$1" in
   status) printf '%s' "$STUB_DIRTY" ;;
   merge-base) echo base0000 ;;
@@ -214,10 +215,13 @@ exit "$STUB_DIFF_EXIT"
 `,
   };
 
-  const run = (env: Record<string, string> = {}): { status: number | null; out: string; calls: string[] } => {
-    const dir = mkdtempSync(join(tmpdir(), 'surface-diff-stub-'));
+  // `left` is what the run leaves in its own TMPDIR, where `mktemp -d` makes the recipe's directory (#7899)
+  const run = (env: Record<string, string> = {}): { status: number | null; out: string; calls: string[]; left: string[] } => {
+    const dir = mkdtempSync(join(tmpdir(), 'recipe-stub-'));
     try {
       mkdirSync(join(dir, 'bin'));
+      const tmp = join(dir, 'tmp');
+      mkdirSync(tmp);
       for (const [name, body] of Object.entries(STUBS)) writeFileSync(join(dir, 'bin', name), body, { mode: 0o755 });
       writeFileSync(join(dir, 'recipe.sh'), recipe);
       const log = join(dir, 'calls.log');
@@ -226,9 +230,9 @@ exit "$STUB_DIFF_EXIT"
         encoding: 'utf8',
         timeout: 30_000,
         killSignal: 'SIGKILL',
-        env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RECIPE: join(dir, 'recipe.sh'), STUB_LOG: log, STUB_DIRTY: '', STUB_DIFF_EXIT: '0', STUB_FAIL_INSTALL: '', STUB_FAIL_EXPORT: '', ...env },
+        env: { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, RECIPE: join(dir, 'recipe.sh'), STUB_LOG: log, TMPDIR: tmp, STUB_FAIL_SWITCH: '', STUB_DIRTY: '', STUB_DIFF_EXIT: '0', STUB_FAIL_INSTALL: '', STUB_FAIL_EXPORT: '', ...env },
       });
-      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(log, 'utf8').split('\n').filter(Boolean) };
+      return { status: r.status, out: `${r.stdout}${r.stderr}`, calls: readFileSync(log, 'utf8').split('\n').filter(Boolean), left: readdirSync(tmp).map((n) => join(tmp, n)) };
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -296,6 +300,31 @@ exit "$STUB_DIFF_EXIT"
     expect(r.out).toContain('the install on the BRANCH side failed');
     expect(r.calls.filter((c) => c.startsWith('pnpm -s modules:surface'))).toHaveLength(1);
     expect(r.calls.some((c) => c.startsWith('diff'))).toBe(false);
+  });
+
+  it('removes its temporary directory when the surface is unchanged (#7899)', () => {
+    const r = run();
+    expect(r.status).toBe(0);
+    expect(r.left).toEqual([]);
+  });
+
+  it.each([
+    ['a changed surface', { STUB_DIFF_EXIT: '1' }],
+    ['a diff that failed', { STUB_DIFF_EXIT: '2' }],
+    ['a base-side install that failed', { STUB_FAIL_INSTALL: '1' }],
+    ['a branch-side install that failed', { STUB_FAIL_INSTALL: '2' }],
+    ['a branch-side export that failed', { STUB_FAIL_EXPORT: '2' }],
+    ['a switch back that failed', { STUB_FAIL_SWITCH: '-' }],
+  ])('keeps the directory after %s and says how to delete it (#7899)', (_name, env) => {
+    const r = run(env);
+    expect(r.left).toHaveLength(1);
+    expect(r.out).toContain(`rm -rf '${r.left[0]}'`);
+  });
+
+  it('leaves no directory behind when it cannot leave the branch (#7899)', () => {
+    const r = run({ STUB_FAIL_SWITCH: '--detach' });
+    expect(r.status).not.toBe(0);
+    expect(r.left).toEqual([]);
   });
 
   it('refuses uncommitted changes before touching anything', () => {
