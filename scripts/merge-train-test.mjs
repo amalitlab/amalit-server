@@ -128,27 +128,30 @@ export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, hom
   const gitCommonDir = common.status === 0 ? common.stdout.trim() : '';
   if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
   const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
-  // HOME and every bound path are compared as real paths (#8083 item 8): bubblewrap binds what a link leads to, so a
-  // HOME, or a bound path, named through a symbolic link must not slip past the checks below.
+  // HOME and every bound path are judged in both spellings, as written and as real paths (#8083 item 8, SECURITY F1-F3):
+  // bubblewrap mounts what a link leads to at the path as written, so either spelling of a bound path may be the one that
+  // lands in, or carries, the operator's HOME.
   let realHome, bound;
   try { realHome = realpathSync(home); }
   catch { return { ok: false, reason: 'no execution boundary: cannot resolve the operator\'s home directory to its real path' }; }
   // sandboxArgs binds only paths that exist, so each bound source resolves unless it vanished in between.
-  try { bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [realpathSync(a)] : [])); }
+  try { bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [[...new Set([a, realpathSync(a)])]] : [])); }
   catch { return { ok: false, reason: 'no execution boundary: cannot resolve a bound path to its real path' }; }
+  const homes = [...new Set([home, realHome])];
+  const within = (base, p) => { const r = relative(base, p); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r); };
   // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
-  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead.
-  const shallow = bound.filter((b) => { const r = relative(realHome, b); return r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
-  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it` };
+  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead; so is
+  // a bind of a directory that contains HOME.
+  const shallow = bound.filter((forms) => forms.some((b) => homes.some((h) =>
+    (within(h, b) && relative(h, b).split(sep).filter(Boolean).length < 2) || within(b, h))));
+  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it, or contain${shallow.length === 1 ? 's' : ''} it` };
   // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
   let entries;
   try { entries = readdirSync(realHome); }
   catch { return { ok: false, reason: 'no execution boundary: cannot list the operator\'s home directory to probe it' }; }
-  const passedThrough = (p) => bound.some((b) => b === p || b.startsWith(`${p}${sep}`));
-  // Each hidden entry is probed under the real HOME and, when HOME was named through a link, under that name too: an entry
-  // counts as visible when either form is (#8083 BLIND F1).
-  const hidden = entries.filter((e) => !passedThrough(join(realHome, e)))
-    .map((e) => [...new Set([join(realHome, e), join(home, e)])]);
+  const passedThrough = (forms) => bound.some((bf) => bf.some((b) => forms.some((p) => b === p || b.startsWith(`${p}${sep}`))));
+  // Each entry is probed in both spellings of HOME, and counts as visible when either is (#8083 BLIND F1).
+  const hidden = entries.map((e) => homes.map((h) => join(h, e))).filter((forms) => !passedThrough(forms));
   const allowed = [...new Set([...SUITE_ENV_PASSED, 'PATH', 'HOME', 'TMPDIR', 'PWD', 'COREPACK_HOME', 'pnpm_config_store_dir', 'npm_config_store_dir', 'GIT_CONFIG_NOSYSTEM', ...SLOT_ENV])];
   const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE],
     { encoding: 'utf8', input: JSON.stringify({ paths: hidden, allowed }), env: suiteEnv({}, from), timeout: 60_000 });

@@ -152,7 +152,49 @@ describe('#8083 item 8: HOME and the bound paths are compared as real paths', ()
       return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
     });
     establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', run });
-    expect(input?.paths).toContainEqual([join(home, 'secret'), join(linkHome, 'secret')]);
+    expect(input?.paths.map((forms) => [...forms].sort())).toContainEqual([join(home, 'secret'), join(linkHome, 'secret')].sort());
+  });
+
+  it('a HOME named through a link whose direct entry is itself a link: a bind of that entry is refused (SECURITY F1)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(home);
+    mkdirSync(join(root, 'elsewhere'));
+    symlinkSync(join(root, 'elsewhere'), join(home, '.cfg'));
+    const linkHome = join(root, 'home-link');
+    symlinkSync(home, linkHome);
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: join(linkHome, '.cfg') } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
+  it('a bound path that contains HOME is refused (SECURITY F2)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'outer', 'operator-home');
+    mkdirSync(home, { recursive: true });
+    // The setup the seat ran: the bound path is a link to HOME's parent, so only its real path shows that it contains HOME.
+    const link = join(root, 'outer-link');
+    symlinkSync(join(root, 'outer'), link);
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: link } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it, or contains it/) });
+  });
+
+  it('a HOME entry a bind passes through by its written path is not probed as hidden, even when it is a link (SECURITY F3)', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(home);
+    mkdirSync(join(root, 'cache-real', 'node', 'corepack'), { recursive: true });
+    symlinkSync(join(root, 'cache-real'), join(home, '.cache'));
+    writeFileSync(join(home, 'secret'), SENTINEL);
+    let input: { paths: string[][] } | undefined;
+    const run = vi.fn((command: string, _args: string[], opts: { input?: string }) => {
+      if (command === 'git') return { status: 0, stdout: `${join(root, 'repo', '.git')}\n` };
+      input = JSON.parse(opts.input ?? 'null');
+      return { status: 0, stdout: JSON.stringify({ visible: 0, env: [], helper: false, gitUnread: false, home: '/home/sandbox' }) };
+    });
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', run, from: { ...process.env, COREPACK_HOME: join(home, '.cache', 'node', 'corepack') } });
+    expect(fence.ok, fence.reason).toBe(true);
+    expect(input?.paths.flat()).not.toContain(join(home, '.cache'));
+    expect(input?.paths.flat()).toContain(join(home, 'secret'));
   });
 
   it('a path beside HOME whose name starts with two dots is not taken for a path outside it', () => {
