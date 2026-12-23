@@ -155,8 +155,9 @@ describe('the import scan sees every quoting (#7500)', () => {
     expect(importSpecifiers(["import{a}from'../team/q.js';", 'export*from"../team/r.js";'].join('\n'))).toEqual(['../team/q.js', '../team/r.js']);
   });
 
-  it('an identifier that only ends in the words, or a call named from, is not an import', () => {
-    const text = ["const important = 'not-a-specifier';", "const xfrom = 'not-either';", "const l = Array.from('abc');", "import ok from '../x/ok.js';"].join('\n');
+  it('a word that only ends in `from` or `import`, directly before a string, is not an import', () => {
+    // Not valid code: the scan is textual, and `\\b` and the line-start anchor are what keep a longer word from counting.
+    const text = ["const a = [xfrom'not-a-specifier'];", "reimport'not-either';", "const l = Array.from('abc');", "import ok from '../x/ok.js';"].join('\n');
     expect(importSpecifiers(text)).toEqual(['../x/ok.js']);
   });
 
