@@ -857,6 +857,18 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
     });
 
+    it('check looks for a mapped Agent at its mapped URN, not at the one its child holds (LOCAL F1)', async () => {
+      await seed(`${TOP}; ${CHILD}`);
+      const p = await cutDown(MAPPED);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toEqual([]);
+      // The moved Agent off its mapped URN: the kept child still holds client.test:top, where the unmapped formula
+      // looked, so check must find the named Agent missing.
+      await sql(url, `UPDATE agents SET urn = 'client.test:elsewhere' WHERE id = 'gone-top'`);
+      expect(await checked(url, MAPPED, SAFE, p.alreadyBroken, undefined, null, RENAMED)).toContain(
+        'named Agents that are not owned by the server organization: 1',
+      );
+    });
+
     it('refuses a plan made with another map', async () => {
       await seed(`${TOP}; ${CHILD}`);
       const p = await plan(url, MAPPED, SAFE);
