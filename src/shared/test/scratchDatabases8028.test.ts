@@ -26,12 +26,100 @@ const OWN_NAMES: Record<string, string> = {
   'scripts/ops/restore-with-rebase.ts': 'an operations tool; its test runs it on private clusters it starts itself',
   'scripts/ops/restoreFixture.ts': 'the private-cluster fixture of restore-with-rebase.test.ts',
   'scripts/ops/restore-with-rebase.test.ts': 'runs on private clusters it starts itself (scripts/ops/privateCluster.ts), never the test cluster',
+  'scripts/restore-db-from-remote.sh': 'a hand-run script that restores a dump into a local database of its own',
+  'scripts/dev-from-prod-snapshot.sh': 'a hand-run script that builds a dev database from a snapshot',
+  'scripts/db/serve-role-lane.sh': 'the serve-role-smoke CI lane, on the CI cluster with its own admin URL, not run by the suite',
 };
 
+/** Every source file the suite or the repository's scripts can run (BLIND F3 on #8218: .cjs/.cts/.js and shell too). */
 const sources = (dir: string): string[] =>
   readdirSync(join(ROOT, dir), { recursive: true, encoding: 'utf8' })
-    .filter((f) => /\.(ts|mjs)$/.test(f) && !f.includes('node_modules') && !f.startsWith('generated/'))
+    .filter((f) => /\.(ts|mts|cts|js|mjs|cjs|sh)$/.test(f) && !f.includes('node_modules') && !f.startsWith('generated/'))
     .map((f) => join(dir, f));
+
+const SELF = 'src/shared/test/scratchDatabases8028.test.ts';
+
+/**
+ * Each `CREATE DATABASE` in code (any case, split over lines) whose name is not one `scratchDbName` gave: the name must be
+ * `${V}`, `"${V}"` or `${quoteDbIdent(V)}`, with V declared before it as `scratchDbName(...)`, or as a template literal
+ * that starts with `${W}` or `${schemaTemplateDbName(_, W)}`, or as `schemaTemplateDbName(_, W)`, W such a name in turn.
+ * Lines that are comments are not code. Returns the offending sites as `line: text`.
+ */
+function unnamedCreates(text: string): string[] {
+  const lines = text.split('\n');
+  const lineOf = (index: number) => text.slice(0, index).split('\n').length;
+  const isComment = (n: number) => /^\s*(\/\/|\*|\/\*|#)/.test(lines[n - 1]);
+  const declared = (name: string, before: number, seen = new Set<string>()): boolean => {
+    if (seen.has(name)) return false;
+    seen.add(name);
+    let rhs: string | undefined;
+    for (const m of text.matchAll(new RegExp(`\\b(?:const|let|var)\\s+${name}\\s*=\\s*([^;\\n]+)`, 'g'))) {
+      if (lineOf(m.index!) < before) rhs = m[1].trim();
+    }
+    if (rhs === undefined) return false;
+    if (/^scratchDbName\(/.test(rhs)) return true;
+    const from = rhs.match(/^`\$\{(?:schemaTemplateDbName\([^,()]+,\s*)?(\w+)\)?\}/) ?? rhs.match(/^schemaTemplateDbName\([^,()]+,\s*(\w+)\)/);
+    return !!from && declared(from[1], before, seen);
+  };
+  const out: string[] = [];
+  for (const m of text.matchAll(/create\s+database\s+(\S*)/gi)) {
+    const at = lineOf(m.index!);
+    if (isComment(at)) continue;
+    const name = m[1].match(/^(?:"?\$\{(\w+)\}"?|\$\{quoteDbIdent\((\w+)\)\})/);
+    const v = name && (name[1] ?? name[2]);
+    if (!v || !declared(v, at)) out.push(`${at}: ${lines[at - 1].trim()}`);
+  }
+  return out;
+}
+
+/**
+ * The skip sites on the role's capabilities in one file (BLIND F4 on #8218): `<it|test|describe|suite>[.x].skipIf(!caps.X)`
+ * or `.runIf(caps.X)`, and `... caps.X) ctx.skip()`. Every other use of `caps` must be a hook's `if (!caps.X) return;`
+ * (the whole-file skips): anything else, an alias or a destructuring among them, is returned as `other`.
+ */
+function skipSites(text: string): { sites: string[]; other: string[] } {
+  const sites: string[] = [], other: string[] = [];
+  const code = text.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
+  for (const m of code.matchAll(/(\b(?:it|test|describe|suite)(?:\.\w+)*\.(?:skipIf\(\s*!\s*|runIf\(\s*)caps\.(\w+)\s*\))|(!\s*caps\.(\w+)\s*\)\s*ctx\.skip\(\))|(if\s*\(\s*!\s*caps\.\w+\s*\)\s*return\s*;)|(\bconst\s+caps\s*=\s*await\s+suiteRoleCapabilities\(\))|(\bcaps\b)/g)) {
+    if (m[1]) sites.push(`caps.${m[2]}`);
+    else if (m[3]) sites.push(`caps.${m[4]}`);
+    else if (m[5] || m[6]) continue;
+    else other.push(code.slice(Math.max(0, m.index! - 30), m.index! + 30).replace(/\s+/g, ' '));
+  }
+  return { sites, other };
+}
+
+describe('#8028: the inventory checks catch what BLIND F3 and F4 named (AT0.17444.1.2)', () => {
+  const ok = "const n = scratchDbName('a');\nawait c.query(`CREATE DATABASE ${quoteDbIdent(n)}`);\n";
+  it.each([
+    ['lower case', "const n = scratchDbName('a');\nawait c.query(`create database ${quoteDbIdent(n)}`);\nawait c.query(`create database hand_named`);"],
+    ['split over lines', "await c.query(`CREATE\n  DATABASE hand_named`);"],
+    ['a second, hand-named site', ok + "await c.query(`CREATE DATABASE \"hand_named\"`);"],
+    ['a name that is not from the helper', "const n = 'hand_named';\nawait c.query(`CREATE DATABASE \"${n}\"`);"],
+    ['a name derived from a hand name', "const n = 'x';\nconst m = `${n}_y`;\nawait c.query(`CREATE DATABASE \"${m}\"`);"],
+    ['a name declared after the site', "await c.query(`CREATE DATABASE \"${n}\"`);\nconst n = scratchDbName('a');"],
+  ])('refuses %s', (_what, text) => {
+    expect(unnamedCreates(text)).not.toEqual([]);
+  });
+
+  it('admits a helper name, a name under one, a schema template under one, and comments', () => {
+    expect(unnamedCreates(ok + "const b = `${n}_bad`;\nawait c.query(`CREATE DATABASE ${b}`);\nconst t = `${schemaTemplateDbName(fp, n)}_build`;\nawait c.query(`CREATE DATABASE ${quoteDbIdent(t)}`);\n// CREATE DATABASE anything\n * CREATE DATABASE anything")).toEqual([]);
+  });
+
+  it.each([
+    ['describe.skipIf', "it.skipIf(!caps.createRole)('a', f);\ndescribe.skipIf(!caps.createRole)('b', f);", 2],
+    ['an alias', "const cr = caps.createRole;\nit.skipIf(!cr)('a', f);", 0],
+    ['runIf and ctx.skip together', "it.runIf(caps.superuser)('a', f);\nbeforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });", 2],
+  ])('counts every skip site and refuses other uses of caps: %s', (_what, text, n) => {
+    const { sites, other } = skipSites(text);
+    expect(sites).toHaveLength(n);
+    if (n === 0) expect(other).not.toEqual([]);
+  });
+
+  it('a whole-file skip is one site with guarded hooks', () => {
+    expect(skipSites("const caps = await suiteRoleCapabilities();\nbeforeEach((ctx) => { if (!caps.createRole) ctx.skip(); });\nbeforeAll(async () => { if (!caps.createRole) return; });")).toEqual({ sites: ['caps.createRole'], other: [] });
+  });
+});
 
 describe('#8028: databases a test creates are named under the base', () => {
   it('names a scratch database under the base, outside the worker-clone and template shapes, within 63 bytes', () => {
@@ -43,21 +131,21 @@ describe('#8028: databases a test creates are named under the base', () => {
     for (const bad of ['', 'Upper', 'a_b', 'x'.repeat(13)]) expect(() => scratchDbName(bad), bad).toThrow(/tag/);
   });
 
-  it('every file that runs CREATE DATABASE names it with scratchDbName, or is a listed harness or tool file', () => {
-    const creating = [...sources('src'), ...sources('scripts')]
-      .filter((f) => f !== 'src/shared/test/scratchDatabases8028.test.ts')
-      .filter((f) => /CREATE DATABASE/.test(readFileSync(join(ROOT, f), 'utf8')));
+  it('every CREATE DATABASE outside the listed harness and tool files names a database scratchDbName gave', () => {
+    const files = [...sources('src'), ...sources('scripts')].filter((f) => f !== SELF);
+    const creating = files.filter((f) => /create\s+database/i.test(readFileSync(join(ROOT, f), 'utf8')));
     expect(creating.length).toBeGreaterThan(15);
-    const unnamed = creating.filter((f) => !(f in OWN_NAMES) && !readFileSync(join(ROOT, f), 'utf8').includes('scratchDbName('));
+    const unnamed = creating.filter((f) => !(f in OWN_NAMES))
+      .flatMap((f) => unnamedCreates(readFileSync(join(ROOT, f), 'utf8')).map((site) => `${f}:${site}`));
     expect(unnamed).toEqual([]);
     // The exemptions stay true: each still exists and still creates (or drops) databases.
-    expect(Object.keys(OWN_NAMES).filter((f) => !/(CREATE|DROP) DATABASE/.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
+    expect(Object.keys(OWN_NAMES).filter((f) => !/(create|drop)\s+database/i.test(readFileSync(join(ROOT, f), 'utf8')))).toEqual([]);
   });
 });
 
 describe('#8028: every skip on the role\'s capabilities is listed, one skip site per file', () => {
   const callers = [...sources('src'), ...sources('scripts')]
-    .filter((f) => !['src/shared/test/roleCapabilities.ts', 'src/shared/test/scratchDatabases8028.test.ts'].includes(f))
+    .filter((f) => !['src/shared/test/roleCapabilities.ts', SELF].includes(f))
     .filter((f) => readFileSync(join(ROOT, f), 'utf8').includes('suiteRoleCapabilities('));
 
   // Gate condition 3: in hosted CI none of the listed skips fires, because its role may do everything they need. A CI
@@ -65,7 +153,7 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
   it('in hosted CI the suite role is a superuser, so every listed test runs there', async () => {
     const caps = await suiteRoleCapabilities();
     if (process.env.GITHUB_ACTIONS === 'true') expect(caps).toEqual({ superuser: true, createRole: true });
-    expect(ROLE_SKIPS).toHaveLength(10);
+    expect(ROLE_SKIPS).toHaveLength(11);
   });
 
   it('the files that ask are exactly the listed ones', () => {
@@ -74,9 +162,9 @@ describe('#8028: every skip on the role\'s capabilities is listed, one skip site
 
   it.each(ROLE_SKIPS.map((s) => [s.file, s.needs] as const))('%s has one skip site, on %s', (file, needs) => {
     const text = readFileSync(join(ROOT, file), 'utf8');
-    const sites = text.match(/it\.skipIf\(!caps\.\w+\)|!caps\.\w+\) ctx\.skip\(\)/g) ?? [];
-    expect(sites).toHaveLength(1);
-    expect(sites[0]).toContain(`caps.${needs}`);
+    const { sites, other } = skipSites(text);
+    expect(other).toEqual([]);
+    expect(sites).toEqual([`caps.${needs}`]);
     expect(text).toMatch(/#8028/);
   });
 });

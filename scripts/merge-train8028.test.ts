@@ -1,26 +1,31 @@
 /**
  * hadron-server#8028: the merge train's test database role reaches no further than the test databases. The batch shares
- * the host's network (#5976 item 4), so its DATABASE_URL role is its whole reach into the cluster: `test` refuses a role
- * that is a superuser, has CREATEROLE or REPLICATION, or is a member of a role that reaches the server's files, programs
- * or every table; the URL may carry no parameter that could change the role between the check and the batch; and the
+ * the host's network (#5976 item 4), so it reaches the cluster as its DATABASE_URL role, and as any role pg_hba admits
+ * from loopback without a password (that residual is the host's: scripts/merge-train.md). `test` refuses a role that is a
+ * superuser, has CREATEROLE, REPLICATION or BYPASSRLS, is a member of any role, or holds a parameter grant beyond the host
+ * step's; the URL names plain names and carries no parameter that could change the role between the check and the batch; and the
  * batch builds its schema templates from the empty template the host made with pgvector in it.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from 'pg';
 // @ts-expect-error plain .mjs module
 import * as boundary from './merge-train-test.mjs';
+import { suiteRoleCapabilities } from '../src/shared/test/roleCapabilities.js';
+
+const caps = await suiteRoleCapabilities();
 
 const SECRET = 'SENTINEL-8028';
-type Answer = { superuser?: boolean; createrole?: boolean; replication?: boolean; reaching?: string[] };
+type Answer = { superuser?: boolean; createrole?: boolean; replication?: boolean; bypassrls?: boolean; memberships?: string[]; parameters?: string[] };
 const psqlSays = (answer: Answer | string, status = 0) => {
   const calls: Array<{ command: string; args: string[]; env: Record<string, string> }> = [];
   const run = vi.fn((command: string, args: string[], opts: { env: Record<string, string> }) => {
     calls.push({ command, args, env: opts.env });
-    const body = typeof answer === 'string' ? answer : JSON.stringify({ superuser: false, createrole: false, replication: false, reaching: [], ...answer });
+    const body = typeof answer === 'string' ? answer : JSON.stringify({ superuser: false, createrole: false, replication: false, bypassrls: false, memberships: [], parameters: [], ...answer });
     return { status, stdout: `${body}\n`, stderr: '' };
   });
   return { run, calls };
@@ -51,8 +56,13 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
   it.each([
     [{ createrole: true }, /CREATEROLE/],
     [{ replication: true }, /REPLICATION/],
-    ...['pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files', 'pg_read_all_data', 'pg_write_all_data']
-      .map((r) => [{ reaching: [r] }, new RegExp(`membership of ${r}`)] as const),
+    // BLIND F2 (AT0.17444.1.2): BYPASSRLS, and membership of any role at all, not a list of the ones known to reach.
+    [{ bypassrls: true }, /BYPASSRLS/],
+    ...['pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files', 'pg_read_all_data', 'pg_write_all_data',
+      'pg_signal_backend', 'pg_checkpoint', 'pg_maintain', 'pg_monitor', 'pg_create_subscription', 'some_team_role']
+      .map((r) => [{ memberships: [r] }, new RegExp(`membership of ${r}`)] as const),
+    // SECURITY F2 (AT0.17444.1.3): any parameter grant but the host step's SET session_replication_role.
+    [{ parameters: ['archive_command'] }, /a grant on parameter archive_command/],
   ] as const)('a role with %j is refused', (answer, why) => {
     const { run } = psqlSays(answer);
     expect(boundary.testRoleReach(URL_OK, { run, from: {} })).toEqual({ ok: false, reason: expect.stringMatching(why) });
@@ -64,8 +74,11 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
   });
 
   it('fails closed when the role cannot be checked: psql fails, or its answer is not the expected shape', () => {
-    for (const [answer, status] of [[{}, 2], ['', 0], ['null', 0], ['[]', 0], ['{"superuser":"no","createrole":false,"replication":false,"reaching":[]}', 0],
-      ['{"superuser":false,"createrole":false,"replication":false}', 0], ['{"superuser":false,"createrole":false,"replication":false,"reaching":["pg_monitor"]}', 0]] as const) {
+    for (const [answer, status] of [[{}, 2], ['', 0], ['null', 0], ['[]', 0], ['{"superuser":"no","createrole":false,"replication":false,"bypassrls":false,"memberships":[],"parameters":[]}', 0],
+      ['{"superuser":false,"createrole":false,"replication":false,"bypassrls":false,"memberships":[]}', 0],
+      ['{"superuser":false,"createrole":false,"replication":false,"bypassrls":false,"memberships":[],"parameters":[2]}', 0],
+      ['{"superuser":false,"createrole":false,"replication":false,"memberships":[]}', 0], ['{"superuser":false,"createrole":false,"replication":false,"bypassrls":false}', 0],
+      ['{"superuser":false,"createrole":false,"replication":false,"bypassrls":false,"memberships":[1],"parameters":[]}', 0]] as const) {
       const { run } = psqlSays(answer, status);
       expect(boundary.testRoleReach(URL_OK, { run, from: {} }), JSON.stringify([answer, status])).toEqual({ ok: false, reason: expect.stringMatching(/cannot check the test database role/) });
     }
@@ -79,9 +92,9 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
     expect(command).toBe('psql');
     expect(args).toContain('-X');
     expect(args).toContain('-w');
-    const after = (flag: string) => args[args.indexOf(flag) + 1];
-    expect([after('-U'), after('-d'), after('-h'), after('-p')]).toEqual(['hadron_train', 'hadron_train_test', '127.0.0.1', '55487']);
-    expect(Object.keys(env).filter((k) => k.startsWith('PG'))).toEqual([]);
+    // BLIND F1: the fields go in the environment, which libpq never expands as a conninfo (psql -d does, given an "=").
+    expect(env).toEqual({ PATH: '/x/bin', PGUSER: 'hadron_train', PGDATABASE: 'hadron_train_test', PGHOST: '127.0.0.1', PGPORT: '55487' });
+    expect(args.filter((a) => ['-U', '-d', '-h', '-p'].includes(a))).toEqual([]);
     // libpq refuses connection_limit in a URI; the fields go as separate arguments and the URL itself is not passed.
     expect(args.some((a) => a.includes('connection_limit'))).toBe(false);
   });
@@ -92,11 +105,37 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
     const sql = calls[0].args[calls[0].args.indexOf('-c') + 1];
     expect(sql).toMatch(/pg_has_role\(session_user, oid, 'MEMBER'\)/);
     expect(sql).toMatch(/bool_or\(rolsuper\)/);
+    expect(sql).toMatch(/bool_or\(rolbypassrls\)/);
+    // Every membership but the role itself and pg_database_owner (which only the owner of the current database is in).
+    expect(sql).toMatch(/rolname <> session_user AND rolname <> 'pg_database_owner'/);
+  });
+
+  // SECURITY F3 (AT0.17444.1.3): the membership walk on a real catalog, through a role in between. Creates roles, so it
+  // needs CREATEROLE: skips, visibly, under the merge train's role (ROLE_SKIPS) and runs locally and in hosted CI.
+  it.skipIf(!caps.createRole)('the check\'s SQL finds a membership through a role in between, as the role itself would', async () => {
+    const tag = randomBytes(4).toString('hex');
+    const [mid, low, via, plain] = [`r8028_mid_${tag}`, `r8028_low_${tag}`, `r8028_via_${tag}`, `r8028_plain_${tag}`];
+    const client = new Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    const asRole = (role: string) => boundary.ROLE_REACH_SQL.replaceAll('session_user', `'${role}'::name`);
+    try {
+      await client.query(`CREATE ROLE ${mid} NOLOGIN SUPERUSER; CREATE ROLE ${low} NOLOGIN; GRANT ${mid} TO ${low};
+        CREATE ROLE ${via} NOLOGIN; GRANT pg_read_server_files TO ${via}; CREATE ROLE ${plain} NOLOGIN; GRANT ${via} TO ${plain}`);
+      const reach = async (role: string) => (await client.query(asRole(role))).rows[0].json_build_object;
+      expect(await reach(low)).toMatchObject({ superuser: true, memberships: [mid] });
+      expect(await reach(plain)).toMatchObject({ superuser: false, memberships: ['pg_read_server_files', via] });
+      await client.query(`REVOKE ${via} FROM ${plain}`);
+      expect(await reach(plain)).toEqual({ superuser: false, createrole: false, replication: false, bypassrls: false, memberships: [], parameters: [] });
+    } finally {
+      await client.query(`DROP ROLE IF EXISTS ${low}; DROP ROLE IF EXISTS ${mid}; DROP ROLE IF EXISTS ${plain}; DROP ROLE IF EXISTS ${via}`);
+      await client.end();
+    }
   });
 
   it('establishBoundary refuses on the role check, after the URL check and with the URL it checked, naming no part of it', () => {
     const { worktree, runDir, home, bwrap } = fixture();
-    const url = `postgresql://${SECRET}@localhost:5432/${SECRET}`;
+    // Plain names (testDatabaseUrl refuses any other), but still a value the reason must not repeat.
+    const url = 'postgresql://sentinel_8028@localhost:5432/sentinel_8028';
     const roleReach = vi.fn(() => ({ ok: false, reason: 'the test database role reaches beyond the test databases: SUPERUSER' }));
     const fence = boundary.establishBoundary({ worktree, runDir, home, bwrap, from: { ...process.env, TEST_DATABASE_URL: url }, roleReach });
     expect(fence).toEqual({ ok: false, reason: 'no execution boundary: the test database role reaches beyond the test databases: SUPERUSER' });
@@ -122,8 +161,8 @@ describe('#8028 item 3: the boundary refuses a test database role that reaches b
     await client.connect();
     let reaches: boolean;
     try {
-      const { rows } = await client.query<{ reaches: boolean }>(`SELECT coalesce(bool_or(rolsuper OR rolcreaterole OR rolreplication OR rolname IN
-        ('pg_execute_server_program','pg_read_server_files','pg_write_server_files','pg_read_all_data','pg_write_all_data')), false) AS reaches
+      const { rows } = await client.query<{ reaches: boolean }>(`SELECT coalesce(bool_or(rolsuper OR rolcreaterole OR rolreplication OR rolbypassrls
+        OR (rolname <> session_user AND rolname <> 'pg_database_owner')), false) AS reaches
         FROM pg_roles WHERE pg_has_role(session_user, oid, 'MEMBER')`);
       reaches = rows[0].reaches;
     } finally { await client.end(); }
@@ -140,6 +179,19 @@ describe('#8028 item 3: the URL may not carry a parameter that changes the role 
     const r = boundary.testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://hadron_train@localhost/hadron_train_test?${k}=${SECRET}` });
     expect(r).toEqual({ ok: false, reason: expect.stringMatching(/query parameter/) });
     expect(JSON.stringify(r)).not.toContain(SECRET);
+  });
+
+  // BLIND F1 (AT0.17444.1.2): psql -d expands a database name with "=" as a conninfo, so the check could judge another
+  // role than the batch connects as (sup@.../user=train dbname=postgres).
+  it.each([
+    `postgresql://holger@localhost/user%3Dhadron_train%20dbname%3Dpostgres`,
+    `postgresql://holger@localhost/postgresql%3A%2F%2Fhadron_train%40localhost%2Fx`,
+    `postgresql://a%20b@localhost/hadron_train_test`,
+    `postgresql://hadron_train@localhost/Upper`,
+    `postgresql://hadron_train@localhost/`,
+    `postgresql://hadron_train@localhost`,
+  ])('refuses a role or database that is not a plain name: %s', (url) => {
+    expect(boundary.testDatabaseUrl({ TEST_DATABASE_URL: url })).toEqual({ ok: false, reason: 'TEST_DATABASE_URL names a role or database that is not a plain name (lower-case letters, digits, underscores)' });
   });
 
   it('refuses a URL that names no role, and keeps the allowed parameters', () => {

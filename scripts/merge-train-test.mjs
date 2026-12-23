@@ -100,6 +100,9 @@ const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
  */
 const TEST_DATABASE_URL_PARAMS = new Set(['application_name', 'connect_timeout', 'connection_limit', 'sslmode']);
 /** The test database URL handed to the batch: passwordless and on this host, or a reason that names no part of it. */
+/** A database or role name that means the same to every client: no quoting, no expansion. */
+const PLAIN_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
+
 export function testDatabaseUrl(from = process.env) {
   const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
   let url;
@@ -112,6 +115,11 @@ export function testDatabaseUrl(from = process.env) {
   if (unknown.length) return { ok: false, reason: `TEST_DATABASE_URL carries ${unknown.length} query parameter${unknown.length === 1 ? '' : 's'} outside ${[...TEST_DATABASE_URL_PARAMS].join(', ')}` };
   // The role is checked by name (testRoleReach): a URL without one would leave it to each client's default.
   if (!url.username) return { ok: false, reason: 'TEST_DATABASE_URL names no role' };
+  // Plain names only (BLIND F1 on #8218): psql expands a database name that holds "=" or a URI as a connection string, so
+  // the check could connect as another role than the batch does; a plain name is one database and one role everywhere.
+  let names;
+  try { names = [decodeURIComponent(url.username), decodeURIComponent(url.pathname.replace(/^\//, ''))]; } catch { names = ['', '']; }
+  if (!names.every((n) => PLAIN_NAME.test(n))) return { ok: false, reason: 'TEST_DATABASE_URL names a role or database that is not a plain name (lower-case letters, digits, underscores)' };
   return { ok: true, url: raw };
 }
 
@@ -122,20 +130,26 @@ export function testDatabaseUrl(from = process.env) {
  */
 export function testEmptyTemplate(from = process.env) {
   const name = from.TEST_EMPTY_TEMPLATE ?? 'hadron_train_empty';
-  return /^[a-z_][a-z0-9_]{0,62}$/.test(name) ? { ok: true, name } : { ok: false, reason: 'TEST_EMPTY_TEMPLATE is not a plain database name (lower-case letters, digits, underscores)' };
+  return PLAIN_NAME.test(name) ? { ok: true, name } : { ok: false, reason: 'TEST_EMPTY_TEMPLATE is not a plain database name (lower-case letters, digits, underscores)' };
 }
 
-/** Roles whose members reach the server's files or programs, or every table, beyond the test databases (#8028). */
-const REACHING_ROLES = ['pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files', 'pg_read_all_data', 'pg_write_all_data'];
 /**
  * What the role can become: the attributes of every role it is a member of (itself included), since it can SET ROLE to
- * any of them. A superuser is a member of every role, so its own row answers for it.
+ * any of them, and the names of those roles. The train's role is a member of none: any membership is refused, not only
+ * the predefined roles known to reach (BLIND F2 on #8218: pg_signal_backend, pg_maintain, pg_monitor and the rest each
+ * reach other roles' sessions or tables). pg_database_owner is left out: it is the owner of the current database, which
+ * the role is by design, and grants nothing beyond that. A superuser is a member of every role. And every grant on a
+ * server parameter to the role, a role it is in or PUBLIC, but the one the host step makes (SET session_replication_role).
  */
-const ROLE_REACH_SQL = `SELECT json_build_object(
+export const ROLE_REACH_SQL = `SELECT json_build_object(
   'superuser', coalesce(bool_or(rolsuper), false),
   'createrole', coalesce(bool_or(rolcreaterole), false),
   'replication', coalesce(bool_or(rolreplication), false),
-  'reaching', coalesce(array_agg(rolname ORDER BY rolname) FILTER (WHERE rolname IN (${REACHING_ROLES.map((r) => `'${r}'`).join(', ')})), '{}'))
+  'bypassrls', coalesce(bool_or(rolbypassrls), false),
+  'memberships', coalesce(array_agg(rolname ORDER BY rolname) FILTER (WHERE rolname <> session_user AND rolname <> 'pg_database_owner'), '{}'),
+  'parameters', coalesce((SELECT array_agg(DISTINCT a.parname ORDER BY a.parname) FROM pg_parameter_acl a, aclexplode(a.paracl) x
+    WHERE (x.grantee = 0 OR pg_has_role(session_user, x.grantee, 'MEMBER'))
+      AND NOT (a.parname = 'session_replication_role' AND x.privilege_type = 'SET')), '{}'))
 FROM pg_roles WHERE pg_has_role(session_user, oid, 'MEMBER')`;
 
 /**
@@ -151,24 +165,32 @@ export function testRoleReach(databaseUrl, { run = spawnSync, from = process.env
   // Connection fields as separate arguments: libpq refuses Prisma's connection_limit in a URI, and nothing else of the
   // URL (testDatabaseUrl allows only parameters that change neither the role nor the server) needs to reach psql.
   const host = url.hostname.replace(/^\[(.*)\]$/, '$1');
-  const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w',
-    ...(host ? ['-h', host] : []), ...(url.port ? ['-p', url.port] : []),
-    '-U', decodeURIComponent(url.username), '-d', decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres', '-c', ROLE_REACH_SQL];
-  const r = run('psql', args, { encoding: 'utf8', env: { PATH: from.PATH ?? '/usr/bin:/bin' }, timeout: 30_000 });
+  // In the environment, not -U/-d: libpq never expands PGDATABASE as a connection string (BLIND F1 on #8218).
+  const env = { PATH: from.PATH ?? '/usr/bin:/bin', PGUSER: decodeURIComponent(url.username),
+    PGDATABASE: decodeURIComponent(url.pathname.replace(/^\//, '')) || 'postgres', ...(host ? { PGHOST: host } : {}), ...(url.port ? { PGPORT: url.port } : {}) };
+  const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-w', '-c', ROLE_REACH_SQL];
+  const r = run('psql', args, { encoding: 'utf8', env, timeout: 30_000 });
   if (r.status !== 0) return { ok: false, reason: `cannot check the test database role (psql exit ${r.status ?? r.signal ?? 'unknown'})` };
   let seen;
   try { seen = JSON.parse(String(r.stdout).trim()); } catch { /* handled below */ }
-  if (seen === null || typeof seen !== 'object' || Array.isArray(seen) || !Array.isArray(seen.reaching) ||
-    !['superuser', 'createrole', 'replication'].every((k) => typeof seen[k] === 'boolean')) {
+  if (seen === null || typeof seen !== 'object' || Array.isArray(seen) || !Array.isArray(seen.memberships) ||
+    !seen.memberships.every((n) => typeof n === 'string') || !Array.isArray(seen.parameters) || !seen.parameters.every((n) => typeof n === 'string') ||
+    !['superuser', 'createrole', 'replication', 'bypassrls'].every((k) => typeof seen[k] === 'boolean')) {
     return { ok: false, reason: 'cannot check the test database role (no readable answer)' };
   }
+  // A superuser is a member of every role: name a few, count the rest.
+  const shown = seen.memberships.slice(0, 5).map((n) => `membership of ${n}`);
   const reach = [
     seen.superuser && 'SUPERUSER',
     seen.createrole && 'CREATEROLE',
     seen.replication && 'REPLICATION',
-    ...seen.reaching.filter((n) => REACHING_ROLES.includes(n)).map((n) => `membership of ${n}`),
+    seen.bypassrls && 'BYPASSRLS',
+    ...shown,
+    seen.memberships.length > shown.length && `${seen.memberships.length - shown.length} more membership(s)`,
+    // SECURITY F2 on #8218: a parameter grant beyond SET session_replication_role (the host step's one), ALTER SYSTEM on
+    // one among them, which reaches the whole cluster at its next reload.
+    ...seen.parameters.map((n) => `a grant on parameter ${n}`),
   ].filter(Boolean);
-  if (seen.reaching.some((n) => !REACHING_ROLES.includes(n))) return { ok: false, reason: 'cannot check the test database role (no readable answer)' };
   return reach.length ? { ok: false, reason: `the test database role reaches beyond the test databases: ${reach.join(', ')}` } : { ok: true };
 }
 
