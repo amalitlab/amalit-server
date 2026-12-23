@@ -13,6 +13,9 @@ import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor } from '../../../../../shared/lib/requestActor.js';
+import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
+import { lifecycleReason } from '../../../lib/appAgent.js';
+import { isLifecycleActive } from '@hadron-memory/access-control';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 
 const App = resolvers.App as any;
@@ -262,5 +265,82 @@ describe('parity with the lists (R2) and cost (R5)', () => {
     const six = await run(6);
     expect(two).toBeGreaterThan(0);
     expect(six, `two Apps read:\n${twoStatements.join('\n')}\n\nsix Apps read:\n${counted.join('\n')}`).toBe(two); // the licence reads are one batch, however many Apps ask
+  });
+});
+
+/**
+ * #7728 (F2, F3, F8): how the fine-reason read answers when the organization role check does not answer a plain yes or no.
+ * `requireOrgRole` reads the caller's membership with `orgMember.findFirst`; a context whose db answers that read with a
+ * chosen outcome stands for a denial of another message, or for a read that failed.
+ */
+describe('the fine-reason read and what the role check throws (#7728 F2, F3, F8)', () => {
+  const roleCheckAnswers = (outcome: () => never | void) => {
+    const orgMember = new Proxy(db.orgMember, {
+      get: (target, prop, receiver) => (prop === 'findFirst'
+        ? (args: object) => { outcome(); return target.findFirst(args as never); }
+        : Reflect.get(target, prop, receiver)),
+    });
+    return new Proxy(db, { get: (target, prop, receiver) => (prop === 'orgMember' ? orgMember : Reflect.get(target, prop, receiver)) });
+  };
+
+  it('a denial typed FORBIDDEN reads the coarse reason whatever its message (F2)', async () => {
+    const viewer = { ...ctxOf(lapsedReader), db: roleCheckAnswers(() => { throw authorizationDenied('Not a member here'); }) } as Context;
+    expect(await ask(viewer, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_UNAVAILABLE'));
+  });
+
+  it('a read that failed is not kept for the request: the next ask on the same context asks again (F2)', async () => {
+    let failing = true;
+    const viewer = { ...ctxOf(lapsedAdmin), db: roleCheckAnswers(() => { if (failing) throw new Error('connection reset'); }) } as Context;
+    await expect(ask(viewer, appIds.revokedRow!, agent.id)).rejects.toThrow('connection reset');
+    failing = false;
+    expect(await ask(viewer, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+  });
+
+  it('an uninstalled App is an App fact: answering it asks no role question (F8)', async () => {
+    const viewer = { ...ctxOf(homeMember), db: roleCheckAnswers(() => { throw new Error('the role check must not run'); }) } as Context;
+    expect(await ask(viewer, appIds.uninstalled!, agent.id)).toEqual(status('APP_UNINSTALLED'));
+  });
+
+  it('two contexts never share a role verdict: an admin and a reader of one organization read their own (F3)', async () => {
+    const [admin, reader] = [ctxOf(lapsedAdmin), ctxOf(lapsedReader)];
+    expect(await ask(admin, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+    expect(await ask(reader, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_UNAVAILABLE'));
+    expect(await ask(admin, appIds.revokedRow!, agent.id)).toEqual(status('LICENSE_REVOKED'));
+  });
+});
+
+describe('one Agent read per request, however many Apps ask (#7728 F5)', () => {
+  it('Apps of one list asking after the same Agent resolve and read it once', async () => {
+    const measured = new PrismaClient({ log: [{ emit: 'event', level: 'query' }] });
+    const statements: string[] = [];
+    measured.$on('query', (e) => statements.push(e.query));
+    try {
+      const viewer = { ...ctxOf(platformAdmin, ['ADMIN']), db: measured } as Context;
+      await Promise.all(['usableRow', 'usableDerived', 'revokedRow'].map((k) => ask(viewer, appIds[k]!, agent.id)));
+      const resolved = statements.filter((q) => /^SELECT "public"\."agents"\."id" FROM "public"\."agents" WHERE/.test(q));
+      const gateRead = statements.filter((q) => /"agents"\."visibility"::text, "public"\."agents"\."organization_id"/.test(q));
+      expect([resolved.length, gateRead.length]).toEqual([1, 1]);
+    } finally {
+      await measured.$disconnect();
+    }
+  });
+});
+
+describe('lifecycleReason is null exactly when isLifecycleActive is true (#7728 F7)', () => {
+  const now = new Date('2026-06-01T00:00:00Z');
+  const before = new Date('2026-05-01T00:00:00Z');
+  const after = new Date('2026-07-01T00:00:00Z');
+  const activated = [null, before];
+  const revoked = [null, before];
+  const expires = [null, before, now, after];
+  const rows = activated.flatMap((activatedAt) => revoked.flatMap((revokedAt) => expires.map((expiresAt) => ({ activatedAt, revokedAt, expiresAt }))));
+  it.each(rows.map((row, i) => [i, row] as const))('row %i: %j', (_i, row) => {
+    expect(lifecycleReason(row, now) === null).toBe(isLifecycleActive(row, now));
+  });
+  it('a missing row is LICENSE_MISSING, and the order revoked, expired, not yet active holds', () => {
+    expect(lifecycleReason(null, now)).toBe('LICENSE_MISSING');
+    expect(lifecycleReason({ activatedAt: null, revokedAt: before, expiresAt: before }, now)).toBe('LICENSE_REVOKED');
+    expect(lifecycleReason({ activatedAt: null, revokedAt: null, expiresAt: now }, now)).toBe('LICENSE_EXPIRED');
+    expect(lifecycleReason({ activatedAt: null, revokedAt: null, expiresAt: null }, now)).toBe('LICENSE_NOT_YET_ACTIVE');
   });
 });
