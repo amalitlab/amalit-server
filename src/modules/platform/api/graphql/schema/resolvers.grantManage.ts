@@ -119,19 +119,21 @@ export async function sessionOpen(tx: Prisma.TransactionClient, sessionId: strin
 }
 
 /**
+ * #7733 B-F1 (the outside-manager judge runs once for an unknown grant, as for a non-manager's): the App
+ * `managesWithoutParticipating` is asked about when the grant is unknown or its App deleted. Only the judge call is equalised, not the
+ * whole path or its cost (an unknown grant also skips `loadApp` and `resolveTaskActor`, and an organization's App costs the
+ * refusal two more membership reads); the answer is discarded. Read-safe: `managesApp` reads
+ * only by this id and these two owner fields, and an empty id matches no App, membership or credential row.
+ */
+const ABSENT_APP = { id: '', organizationId: null, ownerUserId: null } as const;
+
+/**
  * #7632 (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, QNL: "They may still revoke a grant or a key scope"): whether the caller
  * is a person acting as themselves ({@link resolveGrantPerson}: not an App key, a run, an impersonated session or a worker session,
  * so QMD's "platform-admin powers stay with the person" holds) who manages the App by the one shared predicate. Asked only when
  * `resolveTaskActor` refused, which needs participation: a platform admin manages a person's App (and an organization's, #7044)
  * without taking part in it. The revoke's own judge decides again in the transaction.
  */
-/**
- * #7733 (B-F1): the App `managesWithoutParticipating` is asked about when the grant is unknown or its App deleted, so a refusal
- * for a non-manager and one for an unknown grant run the same judge (one more read each, same shape) and answer in the same time.
- * Its answer is never used: `revokeGrant` refuses on the absent App first.
- */
-const ABSENT_APP = { id: '', organizationId: null, ownerUserId: null } as const;
-
 async function managesWithoutParticipating(ctx: ContextBase, app: Pick<TaskApp, 'id' | 'organizationId' | 'ownerUserId'>): Promise<boolean> {
   return (await resolveGrantPerson(ctx)) !== null && managesApp(ctx, app, 'manage');
 }
@@ -195,9 +197,11 @@ export const grantManageMutations = {
     const app = found ? await loadApp(ctx, found.appId) : null;
     const actor = app ? await resolveTaskActor(ctx, app) : null;
     // #7632: a person who manages the App without taking part in it (a platform admin on a person's App, cor:dmo:050:12).
-    // The judge runs for every caller that is not a participant or a run, an unknown grant's included (#7733 B-F1: one timing).
-    const judged = app && !app.deletedAt ? app : ABSENT_APP;
-    const outsideManager = !actor && !isRunPrincipal(ctx) ? (await managesWithoutParticipating(ctx, judged)) && judged === app : false;
+    // The judge is asked of every caller that is not a participant or a run, an unknown grant's included (#7733 B-F1: the same
+    // judge call count); the answer counts only for a live App.
+    const live = app && !app.deletedAt ? app : null;
+    const judgedOutside = !actor && !isRunPrincipal(ctx) ? await managesWithoutParticipating(ctx, live ?? ABSENT_APP) : false;
+    const outsideManager = live !== null && judgedOutside;
     // A NEW door: no headless run is admitted (the gate: no headless or impersonation bypass; Xanthos' keep-runs carve-out is for main's
     // older doors). A run, and every write precondition (impersonation, refused binding), answers as a non-manager does. #4167
     // (hrn:node:hadronmemory.com:specs:cor:acl:140:05, Holger 2026-11-14) is the one exception: an UNINSTALLED (not deleted) App no

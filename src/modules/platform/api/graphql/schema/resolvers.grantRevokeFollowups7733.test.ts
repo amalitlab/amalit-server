@@ -3,7 +3,7 @@
  *  - S-F1: the in-transaction judge reads the user row's platform role, never the request's (a stale ADMIN in a token revokes nothing);
  *  - S-F2: an App of a deleted organization answers GRANT_NOT_MANAGER as an unknown grant does (cor:acl:140:05, "Not allowed, unknown and
  *    unseen grants get the same answer"), not the gate's FORBIDDEN;
- *  - B-F1: a non-manager's refusal and an unknown grant's run the same judge once, so they cost the same.
+ *  - B-F1: a non-manager's refusal and an unknown grant's each ask the outside-manager judge once (the call count, not the whole cost).
  * Called as functions with a hand-built person context, as the R2 case of resolvers.grantRevokePlatformAdmin7632.test.ts does.
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ async function activeGrant(): Promise<string> {
     expires_at: raw(`${DB_NOW} + interval '1 hour'`), max_uses: null,
   });
 }
+/** The refusal the call threw, or null when it revoked. */
 const revoke = (ref: string, ctx: object) => grantManageMutations.revokeGrant(null, { ref }, { db, ...ctx } as never).then(() => null, (e) => e);
 
 beforeEach(async () => {
@@ -46,11 +47,16 @@ beforeEach(async () => {
   spy.managesApp.mockClear();
 });
 
+it('SETUP: the second user takes no part in the App (every case below is the outside-manager door)', async () => {
+  expect(await db.orgMember.count({ where: { organizationId: w.orgId, userId: adminId } })).toBe(0);
+  expect(await db.appMember.count({ where: { appId: w.appId, userId: adminId } })).toBe(0);
+});
+
 describe('#7733 S-F1: the in-transaction judge reads the user row\'s role, not the request\'s', () => {
   it('a token still carrying ADMIN for a user whose row has no role revokes nothing: the one answer, no REVOKE', async () => {
     const g = await activeGrant();
     await db.app.update({ where: { id: w.appId }, data: { organizationId: null, ownerUserId: w.userId } });
-    const unknown = await revoke(generateId(), { userId: adminId, roles: [] });
+    const unknown = await revoke(generateId(), { userId: adminId, roles: ['ADMIN'] });
     const stale = await revoke(g, { userId: adminId, roles: ['ADMIN'] });
     expect(stale).toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
     expect(stale.message).toBe(unknown.message);
@@ -78,13 +84,14 @@ describe('#7733 S-F2: an App of a deleted organization answers as an unknown gra
     await db.organization.update({ where: { id: w.orgId }, data: { deletedAt: new Date() } });
     const unknown = await revoke(generateId(), ctx);
     const refused = await revoke(g, ctx);
+    expect(unknown).not.toBeNull();
     expect(refused).toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
     expect(refused.message).toBe(unknown.message);
     expect((await grantRow(g)).revoked_at).toBeNull();
   });
 });
 
-describe('#7733 B-F1: a non-manager\'s refusal and an unknown grant\'s run the same judge', () => {
+describe('#7733 B-F1: a non-manager\'s refusal and an unknown grant\'s ask the judge once', () => {
   it('each asks managesApp exactly once before refusing', async () => {
     const g = await activeGrant();
     await db.app.update({ where: { id: w.appId }, data: { organizationId: null, ownerUserId: w.userId } });
