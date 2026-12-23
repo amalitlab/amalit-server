@@ -479,7 +479,7 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 }
 
 /** #7952: the caller's working-memory reach, from the batch's memo when there is one. */
-async function workingReach(db: PrismaClient, auth: AuthContext, opts: MemoryWriteRowOptions): Promise<readonly string[]> {
+async function workingReach(db: DbClient, auth: AuthContext, opts: MemoryWriteRowOptions): Promise<readonly string[]> {
   return opts.batchReach ? opts.batchReach.workingMemory() : memoryAccessRules().workingMemoryReach.reach({ db, caller: auth });
 }
 
