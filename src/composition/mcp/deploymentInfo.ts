@@ -726,7 +726,10 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
 // unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
 // the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.126.0';
+// 0.127.0 — ANSWER CHANGE (GraphQL; no SDL shape change) (hadron-internal#200, QXL B, cor:api:120:03): `Organization.members` answers an empty list for an App key and for a caller
+// with no user id (a run with none); the organization row and its other fields are unchanged for them. A person (a member) and a platform admin read the roster as before. The clients that read
+// `members`: the portal and the CLI authenticate as people; no MCP tool returns it. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.127.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
