@@ -543,6 +543,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
     await setWindow(7200);
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await evaluate(after(40))).toEqual([]);
     expect(await evaluate(after(125))).toHaveLength(1);
     expect((await health()).windowSeconds).toBe(7200);
@@ -593,6 +594,7 @@ describe('#4531 QCB — the per-App dark-team window', () => {
   it('lengthening the window during an open episode ends it as a recovery and a later silence raises a second alarm; shortening never ends one', async () => {
     await bind('Cora', { touched: after(-5) });
     await say('hello @cora', ['cora']);
+    await pinMessagesToT0();
     expect(await evaluate(after(40))).toHaveLength(1);
     await setWindow(600);
     expect(await evaluate(after(41))).toEqual([]);
