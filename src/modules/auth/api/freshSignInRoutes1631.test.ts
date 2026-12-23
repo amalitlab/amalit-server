@@ -212,14 +212,15 @@ describe('GitHub leg', () => {
     const s = await startGithub();
     const cb = await callback(s.state);
     const leg = legOf(cb);
-    const former = (c: string) => c.replace('amalit_', 'hadron_');
+    // Every cookie of the header: a name at the start or after `; `, never a value that happens to contain the prefix (#7745 F8).
+    const former = (c: string) => c.replace(/(^|;\s*)amalit_/g, '$1hadron_');
     const ok = await realFetch(`${base}/passkeys/sign-in/confirm`, {
       method: 'POST', redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN, cookie: `${former(s.cookie)}; hadron_ceremony_leg=${leg}` },
       body: '',
     });
     expect(ok.status).toBe(200);
-    expect(ok.headers.getSetCookie().map((c) => c.split('=')[0])).toEqual(['amalit_ceremony_leg', 'hadron_ceremony_leg']);
+    expect(ok.headers.getSetCookie().map((c) => c.split('=')[0]).sort()).toEqual(['amalit_ceremony_leg', 'hadron_ceremony_leg']);
     expect((await db.freshSignIn.findFirstOrThrow({ where: { userId: alice } })).confirmedAt).not.toBeNull();
   });
 

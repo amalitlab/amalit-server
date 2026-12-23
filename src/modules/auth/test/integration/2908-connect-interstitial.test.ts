@@ -13,6 +13,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { confirmConnect } from '../../../../shared/test/connectInterstitial.js';
 import { connectInterstitialToken, issueExchangeStartNonce } from '../../auth/authHandoff.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { EXPIRED_AT, setCookiesByName } from '../parseSetCookie.js';
 
 const ENV_KEYS = ['BASE_URL', 'GMAIL_CLIENT_ID', 'MICROSOFT_CLIENT_ID'] as const;
 const savedEnv: Record<string, string | undefined> = {};
@@ -151,12 +152,25 @@ describe('POST /auth/{provider}', () => {
   it('the page sets the binding as an HttpOnly, SameSite=Strict cookie scoped to the route, and a second tab reuses it', async () => {
     const nonce = await mint();
     const first = await fetch(url(nonce), { redirect: 'manual' });
-    const [cookie, former] = first.headers.getSetCookie();
-    expect(cookie).toMatch(/^amalit_connect_bind=[0-9a-f]{32}; Max-Age=120; Path=\/auth\/gmail; Expires=[^;]+; HttpOnly; SameSite=Strict$/);
+    // Parsed, by name: neither the order of the two cookies nor of their attributes is part of what is pinned (#7745 F2).
+    const cookies = setCookiesByName(first);
+    expect(Object.keys(cookies).sort()).toEqual(['amalit_connect_bind', 'hadron_connect_bind']);
+    const current = cookies.amalit_connect_bind!;
+    expect(current.value).toMatch(/^[0-9a-f]{32}$/);
+    expect(current.attributes).toEqual({ 'max-age': '120', path: '/auth/gmail', expires: expect.any(String), httponly: true, samesite: 'Strict' });
     // The former name is expired with the same flags, so a browser that holds it drops it.
-    expect(former).toMatch(/^hadron_connect_bind=; Path=\/auth\/gmail; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Strict$/);
-    const again = await fetch(url(nonce), { redirect: 'manual', headers: { cookie: cookie.split(';')[0] } });
+    expect(cookies.hadron_connect_bind).toMatchObject({ value: '', attributes: { path: '/auth/gmail', expires: EXPIRED_AT, httponly: true, samesite: 'Strict' } });
+    expect(cookies.hadron_connect_bind!.attributes).not.toHaveProperty('secure');
+    const again = await fetch(url(nonce), { redirect: 'manual', headers: { cookie: `amalit_connect_bind=${current.value}` } });
     expect(fieldOf(await again.text(), 'token')).toBe(fieldOf(await first.text(), 'token'));
+  });
+
+  it('behind an https BASE_URL the binding and the expiry of its former name both carry Secure, and nothing else changes (#7745 L2)', async () => {
+    process.env.BASE_URL = 'https://app.example.test';
+    const first = await fetch(url(await mint()), { redirect: 'manual' });
+    const cookies = setCookiesByName(first);
+    expect(cookies.amalit_connect_bind!.attributes).toEqual({ 'max-age': '120', path: '/auth/gmail', expires: expect.any(String), httponly: true, secure: true, samesite: 'Strict' });
+    expect(cookies.hadron_connect_bind).toMatchObject({ value: '', attributes: { path: '/auth/gmail', expires: EXPIRED_AT, httponly: true, secure: true, samesite: 'Strict' } });
   });
 
   it('a browser that holds only the former binding cookie (a page opened before the rename) is served and confirms with it (#4534)', async () => {

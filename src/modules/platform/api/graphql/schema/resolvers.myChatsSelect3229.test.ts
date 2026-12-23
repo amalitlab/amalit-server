@@ -57,7 +57,7 @@ beforeEach(async () => {
     },
   });
   shared = await db.memory.create({
-    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId: app.id },
+    data: { id: generateId(), organizationId: org.id, urn: `${org.urn}:shared`, name: 'shared', class: 'app', appId: app.id, sharedMemoryOfAgentId: agent.id },
   });
 
   chatA = await db.node.create({

@@ -1,13 +1,185 @@
 /** Test/bisect decisions for #5905. Side effects are injected: a suite runs on a built worktree, and rebuild creates a fresh subset on the same base. */
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants as fsConstants, existsSync, fstatSync, mkdirSync, openSync, mkdtempSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { isAbsolute, join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { safeDiagnostic } from './merge-train-diagnostic.mjs';
 
 const UNHANDLED_REPORTER = fileURLToPath(new URL('./merge-train-unhandled-reporter.mjs', import.meta.url));
 
+/*
+ * #5976 item 4: the execution boundary. Every command the batch controls (pnpm install with its lifecycle scripts, prisma
+ * generate, the typecheck and Vitest, which load the batch's own config and code) runs inside bubblewrap, never with the
+ * operator's identity around it:
+ * - a new user, PID, IPC and UTS namespace, killed with the train process;
+ * - an empty tmpfs over /home and /run, so the operator's HOME (the git credential helper and gh token, ~/.aws, the
+ *   agent account directories, every dotfile), the runtime sockets under /run/user and the SSH agent are not there to read;
+ * - read-only: /usr and /etc, the Node runtime, Corepack's package-manager cache, this script (the side reporter), the
+ *   repository's common git directory and the worktree's own .git file, bound over the writable worktree so the batch can
+ *   neither rewrite nor replace it (every git the operator runs later in that worktree, the push included, follows it);
+ * - writable: the worktree under test and the run's own temporary directory (also its /tmp and TMPDIR), which holds the
+ *   run's own pnpm store, so nothing the batch writes there reaches an install outside the sandbox;
+ * - no capabilities (--cap-drop ALL), an allow-listed environment (SUITE_ENV_PASSED plus what the runner sets),
+ *   GIT_CONFIG_NOSYSTEM, and HOME set to the empty sandbox home, so no inherited token, socket or credential helper
+ *   reaches the batch.
+ * Before any of it runs, `establishBoundary` refuses when the boundary cannot be shown to hold: no bwrap, a bound path
+ * that would expose a whole directory of the operator's HOME, user namespaces refused, the probe can still see the
+ * operator's HOME, environment or a git credential setting (or cannot read the git configuration), or the test database
+ * URL carries a password or points off this host. What stays reachable is the residual access, stated in
+ * scripts/merge-train.md: the network namespace (the test Postgres as its local role, the package registry, every
+ * loopback service and abstract unix socket of the host), and /etc and /usr read-only.
+ */
+export const DEFAULT_BWRAP = '/usr/bin/bwrap';
+const SANDBOX_HOME = '/home/sandbox';
+/** Operator variables passed into the sandbox by name: locale and time zone only. Everything else is set by the runner. */
+const SUITE_ENV_PASSED = ['LANG', 'LC_ALL', 'LC_CTYPE', 'TZ'];
+/** Set by the slot wrappers outside the sandbox (test-slot clamps the fork count, hadron-server#7573). */
+const SLOT_ENV = ['AMALIT_TEST_MAX_WORKERS', 'HADRON_TEST_MAX_WORKERS'];
+
+/** The allow-listed environment of a suite command: only names from SUITE_ENV_PASSED come from the operator. */
+export function suiteEnv(extra, from = process.env) {
+  const env = {};
+  for (const k of SUITE_ENV_PASSED) if (typeof from[k] === 'string') env[k] = from[k];
+  // PATH and HOME stay the operator's for the slot wrappers, which run outside; the sandbox replaces both (sandboxArgs).
+  for (const k of ['PATH', 'HOME']) if (typeof from[k] === 'string') env[k] = from[k];
+  return { ...env, ...extra };
+}
+
+/**
+ * The run's own pnpm store, inside the run directory: a store the batch can write must never be one an install outside
+ * the sandbox links from, or a lifecycle script could plant code that later runs as the operator. It is removed with the run.
+ */
+export function runStoreDir(runDir) { return join(runDir, 'pnpm-store'); }
+
+/**
+ * The bwrap arguments for one worktree. Mount order matters: the tmpfs over /home is laid first and the binds inside it
+ * after, so a bind is never hidden by a later tmpfs (or the reverse). `ro` and `rw` are absolute host paths, bound at the
+ * same path; a path that does not exist is skipped (bwrap would refuse it), except the worktree and the run directory.
+ */
+export function sandboxArgs({ worktree, runDir, gitCommonDir, home = homedir(), from = process.env, nodeDir = dirname(dirname(realpathSync(process.execPath))) }) {
+  const corepack = from.COREPACK_HOME || join(home, '.cache', 'node', 'corepack');
+  const store = runStoreDir(runDir);
+  const ro = [nodeDir, corepack, dirname(fileURLToPath(import.meta.url)), gitCommonDir].filter((p) => p && existsSync(p));
+  const args = [
+    '--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', '--die-with-parent', '--new-session', '--cap-drop', 'ALL',
+    '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/sbin', '/sbin',
+    '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--ro-bind', '/etc', '/etc',
+    '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/home', '--tmpfs', '/run', '--dir', SANDBOX_HOME,
+  ];
+  for (const p of ro) args.push('--ro-bind', p, p);
+  // The run directory is also the sandbox's /tmp and TMPDIR: a short path keeps the suite's Postgres socket paths within
+  // their limit (merge-train.mjs SOCKET_PATH_MAX_BYTES), and nothing else of the train's TMPDIR is visible.
+  // The worktree's .git (a file naming its git directory; a directory in a plain clone) is bound read-only over the writable
+  // worktree, after it: a batch that could rewrite it would point every later git of the operator in this worktree (the
+  // clean-tree check, the push) at a directory and configuration of its own, outside the sandbox.
+  args.push('--bind', worktree, worktree, '--ro-bind', join(worktree, '.git'), join(worktree, '.git'),
+    '--bind', runDir, runDir, '--bind', runDir, '/tmp', '--setenv', 'TMPDIR', '/tmp', '--chdir', worktree,
+    '--setenv', 'HOME', SANDBOX_HOME, '--setenv', 'PATH', [join(nodeDir, 'bin'), '/usr/local/bin', '/usr/bin', '/bin'].join(':'),
+    // pnpm 11 reads pnpm_config_*; without it pnpm puts a store at the root of the worktree's mount, which is the worktree
+    // itself inside the sandbox (seen in the #5976 smoke: the clean-tree check then refused the run).
+    '--setenv', 'COREPACK_HOME', corepack, '--setenv', 'pnpm_config_store_dir', store, '--setenv', 'npm_config_store_dir', store,
+    '--setenv', 'GIT_CONFIG_NOSYSTEM', '1');
+  return args;
+}
+
+const DEFAULT_TEST_DATABASE_URL = 'postgresql://holger@localhost:5432/hadron_test';
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '']);
+/** The test database URL handed to the batch: passwordless and on this host, or a reason that names no part of it. */
+export function testDatabaseUrl(from = process.env) {
+  const raw = from.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL;
+  let url;
+  try { url = new URL(raw); } catch { return { ok: false, reason: 'TEST_DATABASE_URL is not a URL' }; }
+  if (url.password || ['password', 'sslpassword', 'passfile', 'sslkey'].some((k) => url.searchParams.has(k))) return { ok: false, reason: 'TEST_DATABASE_URL carries a password or a key, which the batch would read' };
+  if (!LOOPBACK.has(url.hostname) || url.searchParams.has('host')) return { ok: false, reason: 'TEST_DATABASE_URL names a database host other than this one' };
+  return { ok: true, url: raw };
+}
+
+/** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
+const PROBE = `
+const fs = require('node:fs'), cp = require('node:child_process');
+const [paths, allowed] = [JSON.parse(process.argv[1]), new Set(JSON.parse(process.argv[2]))];
+// Every git setting the batch can read that carries or fetches a credential: a helper, an extra header, a URL with userinfo.
+const git = cp.spawnSync('git', ['config', '--get-regexp', '^(credential\\\\.|http\\\\..*(extraheader|proxy)$|remote\\\\..*(url|proxy)$|url\\\\.|core\\\\.(sshcommand|askpass)$)'], { encoding: 'utf8' });
+// 1 is "no match"; anything else (a bad config line, dubious ownership, a failed include) means the settings were not read.
+const lines = git.status === 0 ? git.stdout.split('\\n').filter(Boolean) : [];
+process.stdout.write(JSON.stringify({
+  visible: paths.filter((p) => { try { fs.lstatSync(p); return true; } catch { return false; } }).length,
+  env: Object.keys(process.env).filter((k) => !allowed.has(k)).sort(),
+  helper: lines.some((l) => /^(credential\\.|http\\..*extraheader |core\\.(sshcommand|askpass) )/i.test(l) || /:\\/\\/[^/\\s]*@/.test(l)),
+  gitUnread: git.status !== 0 && git.status !== 1,
+  home: process.env.HOME,
+}));
+`;
+
+/**
+ * Establish the boundary for this run, or say why it cannot be. Returns `{ ok: true, isolate }`, where `isolate(command,
+ * args, worktree)` gives the [command, args] that run `command` inside the sandbox for that worktree, or `{ ok: false,
+ * reason }`. The reason names files and variables by count or name only, never a value.
+ */
+export function establishBoundary({ worktree, runDir, bwrap = DEFAULT_BWRAP, home = homedir(), from = process.env, run = spawnSync }) {
+  if (!existsSync(bwrap)) return { ok: false, reason: `no execution boundary: bubblewrap is not installed at ${bwrap}` };
+  const common = run('git', ['-C', worktree, 'rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' });
+  const gitCommonDir = common.status === 0 ? common.stdout.trim() : '';
+  if (!isAbsolute(gitCommonDir)) return { ok: false, reason: 'no execution boundary: cannot find the worktree\'s git directory' };
+  const args = (wt) => sandboxArgs({ worktree: wt, runDir, gitCommonDir, home, from });
+  const bound = args(worktree).flatMap((a, i, all) => (['--ro-bind', '--bind'].includes(all[i - 1] ?? '') ? [a] : []));
+  // A bind at HOME or one level below it (a dotdir such as ~/.local or ~/.config) would hand the batch every sibling the
+  // operator keeps there, and the HOME probe below passes such a directory through, so it is refused here instead.
+  const shallow = bound.filter((b) => { const r = relative(home, b); return !r.startsWith('..') && !isAbsolute(r) && r.split(sep).filter(Boolean).length < 2; });
+  if (shallow.length) return { ok: false, reason: `no execution boundary: ${shallow.length} bound path${shallow.length === 1 ? ' is' : 's are'} the operator's home directory or a direct entry of it` };
+  // Every entry of the operator's HOME must be invisible, except the directories a bind passes through on its way down.
+  let entries;
+  try { entries = readdirSync(home).map((e) => join(home, e)); }
+  catch { return { ok: false, reason: 'no execution boundary: cannot list the operator\'s home directory to probe it' }; }
+  const passedThrough = (p) => bound.some((b) => b === p || b.startsWith(`${p}${sep}`));
+  const hidden = entries.filter((p) => !passedThrough(p));
+  const allowed = [...new Set([...SUITE_ENV_PASSED, 'PATH', 'HOME', 'TMPDIR', 'PWD', 'COREPACK_HOME', 'pnpm_config_store_dir', 'npm_config_store_dir', 'GIT_CONFIG_NOSYSTEM', ...SLOT_ENV])];
+  const probe = run(bwrap, [...args(worktree), '--', realpathSync(process.execPath), '-e', PROBE, JSON.stringify(hidden), JSON.stringify(allowed)],
+    { encoding: 'utf8', env: suiteEnv({}, from), timeout: 60_000 });
+  if (probe.status !== 0) return { ok: false, reason: `no execution boundary: the bubblewrap probe did not run (exit ${probe.status ?? probe.signal ?? 'unknown'}); user namespaces may be refused on this host` };
+  let seen;
+  try { seen = JSON.parse(probe.stdout); } catch { /* handled below */ }
+  if (seen === null || typeof seen !== 'object' || Array.isArray(seen)) return { ok: false, reason: 'no execution boundary: the bubblewrap probe gave no readable answer' };
+  const leaks = [
+    seen.visible > 0 && `${seen.visible} entr${seen.visible === 1 ? 'y' : 'ies'} of the operator's home directory`,
+    seen.env?.length > 0 && `environment variables ${seen.env.join(', ')}`,
+    seen.helper === true && 'a git credential setting (a helper, an extra header, a proxy or URL with userinfo, an SSH command or askpass)',
+    seen.gitUnread !== false && 'a git configuration the probe could not read',
+    seen.home !== SANDBOX_HOME && 'the operator\'s HOME',
+  ].filter(Boolean);
+  if (!Array.isArray(seen.env) || typeof seen.visible !== 'number' || leaks.length) {
+    return { ok: false, reason: `no execution boundary: inside the sandbox the batch could still reach ${leaks.join('; ') || 'an unknown part of the operator'}` };
+  }
+  // The batch shares the host's network, so the test database URL it is handed must hold no secret and name no other host.
+  const db = testDatabaseUrl(from);
+  if (!db.ok) return { ok: false, reason: `no execution boundary: ${db.reason}` };
+  return { ok: true, databaseUrl: db.url, isolate: (command, cmdArgs, wt) => [bwrap, [...args(wt), '--', command, ...cmdArgs]] };
+}
+
 /** A command owns only its direct child and never signals any other process. */
+/** The most of a batch-written file the operator reads: a whole-suite JSON report is tens of MB. */
+export const BATCH_FILE_MAX_BYTES = 512 * 1024 * 1024;
+/**
+ * #5976 item 4: read a file the batch wrote, or undefined (which fails closed). The batch can plant a symbolic link to an
+ * operator file, a FIFO that would block the read forever, or a file too large to hold, so the read follows no link,
+ * never waits, and accepts only a regular file of at most BATCH_FILE_MAX_BYTES.
+ */
+export function readBatchFile(path) {
+  let fd;
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > BATCH_FILE_MAX_BYTES) return undefined;
+    const buf = Buffer.alloc(st.size);
+    let at = 0;
+    for (let n; at < st.size && (n = readSync(fd, buf, at, st.size - at, at)) > 0;) at += n;
+    return buf.subarray(0, at).toString('utf8');
+  } catch { return undefined; }
+  finally { if (fd !== undefined) closeSync(fd); }
+}
+
 export function execSuiteCommand(command, args, { cwd, env, report, unhandledReportPath }) {
   // Do not accept a report or sidecar left by an earlier invocation. A cleanup failure (permissions, a directory at the
   // path) is a structured runner error, not an exception, and nothing runs after it (#6011 blind F1).
@@ -17,16 +189,11 @@ export function execSuiteCommand(command, args, { cwd, env, report, unhandledRep
     catch (e) { return { code: 1, cleanupError: `cannot clear ${path}: ${e instanceof Error ? e.message : String(e)}`, stderr: '' }; }
   }
   const child = spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 });
-  let contents;
-  if (report) {
-    try { contents = readFileSync(report, 'utf8'); } catch { /* missing reports fail closed */ }
-  }
-  let unhandledReport;
-  if (unhandledReportPath) {
-    try { unhandledReport = readFileSync(unhandledReportPath, 'utf8'); } catch { /* a missing file fails closed */ }
-  }
+  // Both files are written by the batch, in a directory it can write: read them as a file it made, never through a link.
+  const contents = report ? readBatchFile(report) : undefined;
+  const unhandledReport = unhandledReportPath ? readBatchFile(unhandledReportPath) : undefined;
   // An exit status of null (signal, spawn error) is passed on as null: it is unknown, never a test failure's exit 1.
-  return { code: child.status, signal: child.signal ?? undefined, report: contents, unhandledReport, stderr: child.stderr ?? '', error: child.error?.message };
+  return { code: child.status, signal: child.signal ?? undefined, report: contents, unhandledReport, stdout: child.stdout ?? '', stderr: child.stderr ?? '', error: child.error?.message };
 }
 
 const wellFormedFailure = (f) => f && typeof f === 'object' && (f.tests === undefined || (Array.isArray(f.tests) && f.tests.every((t) => typeof t === 'string')));
@@ -153,8 +320,24 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
   }
 }
 
+/**
+ * #5976 slice C: why a preparation step (install, generate, typecheck) failed, as one printable line: the END of its output
+ * (stdout then stderr, where such a tool says why), scrubbed of credentials and escapes and cut to `DIAGNOSTIC_LIMIT`. It goes into the result's
+ * `reason`, which the result file and the batch's receipts carry, so it must never hold a secret.
+ */
+function preparationDiagnostic(r) {
+  // A command that never started (not on PATH, no permission) has no stderr; its spawn error and signal are what say why.
+  // `tsc` writes its diagnostics to stdout and `pnpm` writes its own to stderr: both are read, stdout first so the END of the
+  // text is the stderr, and the tail is what is kept.
+  const said = [r?.stdout, r?.stderr, r?.error, r?.signal && `signal ${r.signal}`].filter((x) => typeof x === 'string' && x).join(' ');
+  const why = safeDiagnostic(said, { tail: true }).replace(/\s+/g, ' ').trim();
+  return why ? `: ${why}` : '';
+}
+
 /** Execute the repository's preparation and Vitest command through an injectable, child-owned runner. */
-export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false }) {
+export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, workers = 12, useTestSlot = false, isolate, databaseUrl }) {
+  // #5976 item 4: nothing the batch controls runs without an execution boundary; the caller establishes it.
+  if (typeof isolate !== 'function') return { status: 'ERROR', failures: [], reason: 'no execution boundary: the batch\'s commands were not run' };
   // Match vitest.config.ts: a fresh worktree has no .env, and Prisma's config requires DATABASE_URL even for generate.
   if (!Number.isInteger(workers) || workers < 1 || workers > 12 || (useTestSlot && workers > 4)) {
     return { status: 'ERROR', failures: [], reason: 'workers must be 1–12, or 1–4 with test-slot' };
@@ -162,27 +345,31 @@ export async function runBuiltSuite(batch, files, { run, tmpdir, reportPath, wor
   // AMALIT_TEST_SLOW=1: the train is a merge gate, so its whole-suite run includes the slow tests a plain local
   // `pnpm test` leaves out (src/test/slowTests.ts), and the failing-file rerun runs in the same mode as the suite.
   const unhandledPath = `${reportPath}.unhandled`;
-  const env = { ...process.env, AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgresql://holger@localhost:5432/hadron_test', TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' };
+  // The environment is an allow-list (suiteEnv), never the operator's: no token, socket or credential helper is passed on.
+  // `test` passes the database URL establishBoundary checked, so the runner never reads another one from the environment.
+  const env = suiteEnv({ AMALIT_TRAIN_UNHANDLED_FILE: unhandledPath, DATABASE_URL: databaseUrl ?? process.env.TEST_DATABASE_URL ?? DEFAULT_TEST_DATABASE_URL, TMPDIR: tmpdir, AMALIT_TEST_PARALLEL: '1', AMALIT_TEST_MAX_WORKERS: String(workers), AMALIT_TEST_SLOW: '1' });
   const opts = { cwd: batch.worktree, env };
+  /** The batch's own command, inside the boundary; a slot wrapper stays outside it and runs the sandbox. */
+  const inside = (command, args) => isolate(command, args, batch.worktree);
+  const slotted = (slot, command, args) => { const [c, a] = inside(command, args); return [slot, ['run', '--', c, ...a]]; };
   if (files === null) {
-    for (const [command, args] of [
-      ['pnpm', ['install', '--frozen-lockfile']],
-      ['pnpm', ['prisma', 'generate']],
-      ['tsc-slot', ['run', '--', 'pnpm', 'tsc', '--noEmit']],
+    for (const [label, [command, args]] of [
+      ['pnpm install', inside('pnpm', ['install', '--frozen-lockfile'])],
+      ['pnpm prisma', inside('pnpm', ['prisma', 'generate'])],
+      ['tsc-slot run', slotted('tsc-slot', 'pnpm', ['tsc', '--noEmit'])],
     ]) {
       // The server typecheck exceeds Node's default heap on this host; the slot still bounds concurrency.
-      const stepOpts = command === 'tsc-slot' ? { ...opts, env: { ...env, NODE_OPTIONS: [env.NODE_OPTIONS, '--max-old-space-size=8192'].filter(Boolean).join(' ') } } : opts;
+      const stepOpts = label === 'tsc-slot run' ? { ...opts, env: { ...env, NODE_OPTIONS: '--max-old-space-size=8192' } } : opts;
       const r = await run(command, args, stepOpts);
-      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${command} ${args[0]} failed` };
+      if (r.code !== 0) return { status: 'ERROR', failures: [], reason: `${label} failed${preparationDiagnostic(r)}` };
     }
   }
   if (files && (!Array.isArray(files) || files.some((p) => typeof p !== 'string' || !p || p.startsWith('-') || p.startsWith('/') || p.split('/').includes('..')))) {
     return { status: 'ERROR', failures: [], reason: 'unsafe failing-file path' };
   }
   const args = ['vitest', 'run', '--reporter=json', `--reporter=${UNHANDLED_REPORTER}`, '--outputFile', reportPath, ...(files ?? [])];
-  const r = useTestSlot
-    ? await run('test-slot', ['run', '--', 'pnpm', ...args], { ...opts, report: reportPath, unhandledReportPath: unhandledPath })
-    : await run('pnpm', args, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
+  const [suiteCommand, suiteArgs] = useTestSlot ? slotted('test-slot', 'pnpm', args) : inside('pnpm', args);
+  const r = await run(suiteCommand, suiteArgs, { ...opts, report: reportPath, unhandledReportPath: unhandledPath });
   if (!Number.isInteger(r.code)) {
     const why = [r.signal && `signal ${r.signal}`, r.error && `error: ${r.error}`].filter(Boolean).join(', ');
     return { status: 'ERROR', failures: [], reason: `suite command exit status unknown${why ? ` (${why})` : ''}` };
@@ -258,9 +445,11 @@ export async function runRecordedTrain(batch, { verify, write, runSuite, rebuild
 /** A test result must be tied to the exact built commit and an unmodified tracked tree. */
 export async function verifyBuiltHead(batch, run) {
   if (!batch || typeof batch.worktree !== 'string' || !/^[0-9a-f]{40}$/.test(batch.head ?? '')) return false;
+  // The batch ran in this worktree; its .git was read-only there. The train's runner (merge-train.mjs spawnRunner) also
+  // runs every git with no fsmonitor and no untracked cache, and submodules are not entered.
   const head = await run('git', ['-C', batch.worktree, 'rev-parse', 'HEAD']);
   if (head.code !== 0 || head.stdout?.trim() !== batch.head) return false;
-  const status = await run('git', ['-C', batch.worktree, 'status', '--porcelain', '--untracked-files=normal']);
+  const status = await run('git', ['-C', batch.worktree, 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
   return status.code === 0 && status.stdout === '';
 }
 
@@ -346,7 +535,7 @@ function pushEvidence(gitDir, state) {
 
 /** CLI integration: no push, no credentials of its own, and no signalling of unrelated processes. */
 export async function testCommand({ worktree, operator, tmpdir, train, workers = 12, useTestSlot = false, out = console.log, err = console.error, commandRunner = execSuiteCommand,
-  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }) }) {
+  acquireLock = (dir) => mkdirSync(dir, { mode: 0o700 }), boundary = establishBoundary }) {
   let dir;
   let ownedLock;
   const diagnostics = [];
@@ -377,6 +566,15 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     const reportDir = mkdtempSync(join(tmpdir, 'mtr-'));
     dir = reportDir;
     const reportPath = join(reportDir, 'vitest.json');
+    // #5976 item 4: the boundary is established, or the run refuses, before any command of the batch runs. The run directory
+    // is the one temporary directory the sandbox can write (its TMPDIR), and it is removed with the run.
+    const fence = await boundary({ worktree: state.worktree, runDir: reportDir });
+    if (!fence?.ok || typeof fence.isolate !== 'function') {
+      const reason = typeof fence?.reason === 'string' ? fence.reason : 'no execution boundary';
+      writeTestState(gitDir, { version: 1, repo: state.repo, baseMain: state.base, batchHead: state.head,
+        historical: state.historical, diagnostic: state.diagnostic === true, suite: 'ERROR', reason });
+      throw new Error(`refusing to run the batch's commands: ${reason}. See "The execution boundary" in scripts/merge-train.md.`);
+    }
     const verify = async (b) => {
       if (!await verifyBuiltHead(b, train.spawnRunner)) return false;
       if (b.historical) return true;
@@ -392,7 +590,7 @@ export async function testCommand({ worktree, operator, tmpdir, train, workers =
     });
     const result = await runRecordedTrain(state, {
       verify, rebuild,
-      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir, reportPath, workers, useTestSlot }),
+      runSuite: (b, files) => runBuiltSuite(b, files, { run: commandRunner, tmpdir: reportDir, reportPath, workers, useTestSlot, isolate: fence.isolate, databaseUrl: fence.databaseUrl }),
       write: (r) => { r.maxWorkers = workers; r.testSlot = useTestSlot; writeTestState(gitDir, r); },
     });
     out(JSON.stringify({ ...result, resultFile: join(gitDir, TEST_STATE_FILE) }, null, 2));

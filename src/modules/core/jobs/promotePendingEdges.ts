@@ -16,6 +16,7 @@ import {
   reconcileAllPendingEdgeCounts,
 } from '../lib/pendingEdgePromotion.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export interface PendingEdgePromotionSweepOutcome {
   promoted: number;
@@ -80,6 +81,9 @@ export interface PendingEdgePromotionLoop {
   stop: () => Promise<void>;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const PENDING_EDGE_PROMOTION_JOB = 'pending-edge-promotion';
+
 /** Start the durable promotion sweep. The stop handle keeps tests/shutdowns timer-safe. */
 export function startPendingEdgePromotionSweepLoop(
   db: PrismaClient = defaultDb,
@@ -92,7 +96,7 @@ export function startPendingEdgePromotionSweepLoop(
 
   const run = () => {
     if (stopped || running) return;
-    running = runPendingEdgePromotionSweep(db)
+    running = runJobPass(PENDING_EDGE_PROMOTION_JOB, () => runPendingEdgePromotionSweep(db))
       .then((outcome) => {
         if (outcome.promoted || outcome.failed) {
           console.log(

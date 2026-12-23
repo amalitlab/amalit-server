@@ -71,6 +71,13 @@ const active = (over: Record<string, any> = {}) => insertGrantUnguarded(w, {
   activated_at: past('1 minute'), starts_at: past('1 minute'), expires_at: ahead('1 hour'), max_uses: null, ...over,
 });
 const events = (g: string) => db.$queryRawUnsafe<any[]>('SELECT * FROM grant_events WHERE grant_id = $1 ORDER BY at, id', g);
+/** #7966 item 5: one event row of a grant, asserted present, so a missing row fails as an assertion that names it, not as a TypeError. */
+async function eventWhere(g: string, match: (e: any) => boolean, what: string): Promise<any> {
+  const row = (await events(g)).find(match);
+  expect(row, `grant_events: ${what} of grant ${g}`).toBeDefined();
+  return row;
+}
+const eventRow = (g: string, id: string) => eventWhere(g, (e) => e.id === id, `row ${id}`);
 const useCount = async (g: string) => (await db.$queryRawUnsafe<any[]>('SELECT use_count FROM grants WHERE id = $1', g))[0].use_count as number;
 /** Two recorded uses through the door, the second with the leaked secret; returns the grant and the two USE event ids, oldest first. */
 async function grantWithTwoUses(over: Record<string, any> = {}): Promise<{ g: string; first: string; second: string }> {
@@ -155,17 +162,17 @@ describe('#6518 part 1: Grant.uses, read by whoever may read the grant', () => {
 describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
   it('a manager blanks one note: the text is gone from the row and every read; the event, its time and the count stay; who and when are stored', async () => {
     const { g, first, second } = await grantWithTwoUses();
-    const before = (await events(g)).find((e) => e.id === second);
+    const before = await eventRow(g, second);
     const r = await post(managerKey, null, BLANK, { e: second });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect(r.data.blankGrantUseNote.id).toBe(g);
     expect(JSON.stringify(r)).not.toContain(NOTE_2);
-    const after = (await events(g)).find((e) => e.id === second);
+    const after = await eventRow(g, second);
     expect(after.detail).toBeNull();
     expect(after.detail_blanked_by_user_id).toBe(managerId);
     expect(Math.abs(new Date(after.detail_blanked_at).getTime() - Date.now())).toBeLessThan(60_000);
     for (const k of ['at', 'action', 'actor_user_id', 'worker_id', 'session_id', 'run_id']) expect(after[k], k).toEqual(before[k]);
-    expect((await events(g)).find((e) => e.id === first).detail).toBe(NOTE_1);
+    expect((await eventRow(g, first)).detail).toBe(NOTE_1);
     expect(await useCount(g)).toBe(2);
   });
 
@@ -191,7 +198,7 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     }
     expect([...answers]).toHaveLength(1);
     expect([...answers][0]).toMatch(/^GRANT_NOT_MANAGER\|/);
-    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null, detail_blanked_by_user_id: null });
+    expect(await eventRow(g, second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null, detail_blanked_by_user_id: null });
     expect((await db.$queryRawUnsafe<any[]>('SELECT detail FROM grant_events WHERE id = $1', otherUse))[0].detail).toBe(NOTE_1);
   });
 
@@ -206,10 +213,10 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
   it('a second blanking changes nothing: the first stands, with no second stamp', async () => {
     const { g, second } = await grantWithTwoUses();
     await post(managerKey, null, BLANK, { e: second });
-    const once = (await events(g)).find((e) => e.id === second);
+    const once = await eventRow(g, second);
     const again = await post(managerKey, null, BLANK, { e: second });
     expect(again.errors).toBeUndefined();
-    expect((await events(g)).find((e) => e.id === second)).toEqual(once);
+    expect(await eventRow(g, second)).toEqual(once);
   });
 
   it('two racing blankings record one', async () => {
@@ -218,26 +225,60 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     expect([a.errors, b.errors]).toEqual([undefined, undefined]);
     const at = (r: any) => r.data.blankGrantUseNote.uses.items.find((i: any) => i.id === second).detailBlankedAt;
     expect(at(a)).toBe(at(b));
-    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 
-  it('two different managers racing on one note: both succeed and read the one stamp (the event row lock orders them)', async () => {
-    const second = (await db.user.create({ data: { handle: `m2-${generateId().slice(-6)}` } })).id;
-    await db.orgMember.create({ data: { organizationId: w.orgId, userId: second, role: 'ADMIN' } });
-    const secondKey = await keyFor(second);
-    // Ten rounds: without the lock the loser's UPDATE meets a row already blanked, which the append-only trigger refuses.
-    for (let round = 0; round < 10; round++) {
-      const g = await active();
-      const use = await insertEvent(w, g, { action: 'USE', worker_id: w.workerId, detail: NOTE_2 });
-      const [a, b] = await Promise.all([post(managerKey, null, BLANK, { e: use }), post(secondKey, null, BLANK, { e: use })]);
-      expect([a.errors, b.errors], `round ${round}: ${JSON.stringify([a.errors, b.errors])}`).toEqual([undefined, undefined]);
-      const stamp = (r: any) => { const u = r.data.blankGrantUseNote.uses.items[0]; return [u.detailBlankedAt, u.detailBlankedByUserId]; };
-      expect(stamp(a)).toEqual(stamp(b));
-      const [row] = await events(g);
-      expect(row.detail).toBeNull();
-      expect([managerId, second]).toContain(row.detail_blanked_by_user_id);
-      expect(stamp(a)[1]).toBe(row.detail_blanked_by_user_id);
-    }
+  it('two different managers racing on one note: the second waits on the event row lock and reads the first one\'s stamp', { timeout: 30_000 }, async () => {
+    const secondManagerId = (await db.user.create({ data: { handle: `m2-${generateId().slice(-6)}` } })).id;
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: secondManagerId, role: 'ADMIN' } });
+    const secondKey = await keyFor(secondManagerId);
+    const g = await active();
+    const use = await insertEvent(w, g, { action: 'USE', worker_id: w.workerId, detail: NOTE_2 });
+    // #7966 item 4: the overlap is forced, not hoped for. The first manager's call is held inside its transaction right after
+    // it reads the event row (under FOR UPDATE), until the second manager's call is seen waiting on a lock on that row or has
+    // finished. With the row lock the second waits; without it the second reads the row unblanked, blanks it and commits first,
+    // so this test goes red on 'finished' (and the held call's own UPDATE then meets a blanked row).
+    let rowRead!: () => void; const read = new Promise<void>((r) => { rowRead = r; });
+    let release!: () => void; const released = new Promise<void>((r) => { release = r; });
+    const held = new Proxy(db, { get(target, key) {
+      if (key !== '$transaction') return Reflect.get(target, key);
+      return (callback: any, options: any) => db.$transaction(async (tx) => callback(new Proxy(tx, { get(t, k) {
+        if (k !== '$queryRaw') { const v = (t as any)[k]; return typeof v === 'function' ? v.bind(t) : v; }
+        return async (query: any, ...values: any[]) => {
+          const result = await (t.$queryRaw as any)(query, ...values);
+          const sql = Array.isArray(query) ? query.join('?') : query.sql;
+          if (/FROM grant_events WHERE id = /.test(sql)) { rowRead(); await released; }
+          return result;
+        };
+      } })), options);
+    } });
+    const first = grantManageMutations.blankGrantUseNote(null, { eventId: use }, { db: held, userId: managerId, appId: w.appId, organizationId: w.orgId, roles: [] } as never)
+      .then((v) => ({ v }), (e) => ({ e }));
+    // If the first call ends before it reads the event row (a refusal), fail here by name; it then holds nothing.
+    const ended = await Promise.race([read.then(() => null), first]);
+    expect(ended && ('e' in ended ? String(ended.e) : 'resolved'), 'the first call ended before reaching the event row read').toBeNull();
+    let secondDone = false;
+    const second = post(secondKey, null, BLANK, { e: use }).finally(() => { secondDone = true; });
+    // Who waits: a backend of this database blocked on a lock while running the event row read.
+    const waiting = async () => (await db.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%FROM grant_events WHERE id = %'`))[0].n;
+    let state: 'waiting' | 'finished' | 'neither' = 'neither';
+    try {
+      for (let i = 0; i < 200 && state === 'neither'; i++) {
+        if (secondDone) state = 'finished';
+        else if ((await waiting()) > 0) state = 'waiting';
+        else await new Promise((r) => setTimeout(r, 25));
+      }
+    } finally { release(); } // never leave the first transaction held
+    const [a, b] = [await first, await second];
+    expect(state, 'the second call must wait on the first one\'s event row lock').toBe('waiting');
+    expect('e' in a ? a.e : undefined).toBeUndefined();
+    expect(b.errors, JSON.stringify(b.errors)).toBeUndefined();
+    const row = await eventRow(g, use);
+    expect(row).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    const stamp = b.data.blankGrantUseNote.uses.items.find((i: any) => i.id === use);
+    expect(stamp, 'the second call reads the use it asked to blank').toBeDefined();
+    expect([new Date(stamp.detailBlankedAt).getTime(), stamp.detailBlankedByUserId]).toEqual([row.detail_blanked_at.getTime(), managerId]);
   });
 
   it('a use without a note answers GRANT_NOT_MANAGER, never GRANT_USE_HAS_NO_NOTE, to a member, an outsider and an App key', async () => {
@@ -256,13 +297,13 @@ describe('#6518 parts 2 and 3: blankGrantUseNote', () => {
     const { g, second } = await grantWithTwoUses();
     expect((await post(managerKey, null, REVOKE, { r: g })).errors).toBeUndefined();
     expect((await post(managerKey, null, BLANK, { e: second })).errors).toBeUndefined();
-    expect((await events(g)).find((e) => e.id === second).detail).toBeNull();
+    expect((await eventRow(g, second)).detail).toBeNull();
   });
 
   it('a blanked use still counts against max_uses', async () => {
     const g = await active({ max_uses: 1 });
     expect((await post(memberKey, workerSession, RECORD, { g, v: TERMS, d: NOTE_2 })).errors).toBeUndefined();
-    const use = (await events(g)).find((e) => e.action === 'USE');
+    const use = await eventWhere(g, (e) => e.action === 'USE', 'a USE event');
     expect((await post(managerKey, null, BLANK, { e: use.id })).errors).toBeUndefined();
     expect(code(await post(memberKey, workerSession, RECORD, { g, v: TERMS, d: NOTE_1 }))).toBe('GRANT_SPENT');
     expect(await useCount(g)).toBe(1);
@@ -294,10 +335,10 @@ describe('#6518: the refusal matrix and every read path', () => {
     ]) {
       await expect(grantManageMutations.blankGrantUseNote(null, { eventId: second }, ctx as never)).rejects.toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
     }
-    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
     const ok = await grantManageMutations.blankGrantUseNote(null, { eventId: second }, person as never);
     expect(ok.id).toBe(g);
-    expect((await events(g)).find((e) => e.id === second).detail).toBeNull();
+    expect((await eventRow(g, second)).detail).toBeNull();
   });
 
   it('the App key is no person: blankGrantUseNote gives it the one answer and writes nothing', async () => {
@@ -305,7 +346,7 @@ describe('#6518: the refusal matrix and every read path', () => {
     // An App key IS the caller with no userId (appKeyCaller): the person gate refuses it as having no user.
     const appKey = { db, appKeyId: 'some-key', appId: w.appId, organizationId: w.orgId, roles: [] };
     await expect(grantManageMutations.blankGrantUseNote(null, { eventId: second }, appKey as never)).rejects.toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
-    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
   });
 
   it('every read path of a grant\'s readers shows its uses (the holder worker\'s grant and grants, the holder person\'s myGrants, appGrants, a manager\'s revoke and blank)', { timeout: 60_000 }, async () => {
@@ -317,7 +358,7 @@ describe('#6518: the refusal matrix and every read path', () => {
     const held = await active({ worker_id: null, user_id: memberId });
     await insertEvent(w, held, { action: 'USE', detail: NOTE_1 });
     expect(total((await post(memberKey, null, MY)).data.myGrants.items.find((i: any) => i.id === held).uses)).toBe(1);
-    const firstUse = (await events(g)).find((e) => e.action === 'USE').id;
+    const firstUse = (await eventWhere(g, (e) => e.action === 'USE', 'a USE event')).id;
     expect(total((await post(managerKey, null, BLANK, { e: firstUse })).data.blankGrantUseNote.uses)).toBe(2);
     expect(total((await post(managerKey, null, REVOKE, { r: g })).data.revokeGrant.uses)).toBe(2);
   });
@@ -341,7 +382,17 @@ describe('#6518: the refusal matrix and every read path', () => {
     expect(JSON.stringify([revoked, withdrawn])).not.toContain(NOTE_1);
   });
 
-  it('an erased blanker reads null for the manager too; a page of limit 0 and one past the end are empty with the total', async () => {
+  it('a manager who withdraws their own pending request is handed the grant with its uses (withdrawGrant, manager read)', async () => {
+    // createGrant is not pinned this way: a grant it has just made has no uses to show.
+    const asked = await insertGrantUnguarded(w, { user_id: outsiderId, requested_by_user_id: managerId });
+    await insertEvent(w, asked, { action: 'USE', detail: NOTE_1 }); // no shipped path records a use on a pending grant; it makes a leak visible
+    const r = await post(managerKey, null, `mutation($r:ID!){withdrawGrant(ref:$r){id uses{${USE_FIELDS}}}}`, { r: asked });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data.withdrawGrant.uses.total).toBe(1);
+    expect(r.data.withdrawGrant.uses.items[0].detail).toBe(NOTE_1);
+  });
+
+  it('an erased blanker reads null for the manager too; a page of limit 0, a negative limit and one past the end are empty with the total', async () => {
     const { g, second } = await grantWithTwoUses();
     const helper = (await db.user.create({ data: { handle: `h-${generateId().slice(-6)}` } })).id;
     await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
@@ -350,8 +401,14 @@ describe('#6518: the refusal matrix and every read path', () => {
     const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses;
     expect(page.items.find((i: any) => i.id === second)).toMatchObject({ detail: null, detailBlankedByUserId: null });
     expect(page.items.find((i: any) => i.id === second).detailBlankedAt).toBeTruthy();
-    for (const [l, o] of [[0, 0], [5, 9]]) {
-      expect((await post(memberKey, workerSession, GRANT_PAGE, { r: g, l, o })).data.grant.uses).toEqual({ total: 2, items: [] });
+    // Clamping is intended: a limit below zero reads as zero and an offset below zero as zero (an empty page with the total
+    // here; a negative offset with a positive limit reads from the start, above), never an error. #7966 item 6: the SDL text of
+    // Grant.uses need not state it: both clamps are the shared list paging (clampListTake and the resolver's Math.max(0, offset)),
+    // which the list contract (cor:api:120:02) and most paged fields leave unstated; this test pins the behaviour instead.
+    for (const [l, o] of [[0, 0], [-1, 0], [0, -1], [-1, -1], [5, 9]]) {
+      const r = await post(memberKey, workerSession, GRANT_PAGE, { r: g, l, o });
+      expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+      expect(r.data.grant.uses, `limit ${l}, offset ${o}`).toEqual({ total: 2, items: [] });
     }
   });
 });
@@ -366,16 +423,15 @@ describe('#6518: an uninstalled App, as revokeGrant\'s manager arm (#4167)', () 
     expect(code(refused)).toBe('GRANT_NOT_MANAGER');
     const r = await post(managerKey, null, BLANK, { e: second });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
-    const rows = await events(g);
-    expect(rows.find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
-    expect(rows.find((e) => e.id === first).detail).toBe(NOTE_1);
+    expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect((await eventRow(g, first)).detail).toBe(NOTE_1);
   });
 
   it('a deleted App still answers as an unknown event, for its manager too', async () => {
     const { g, second } = await grantWithTwoUses();
     await db.app.update({ where: { id: w.appId }, data: { deletedAt: new Date() } });
     expect(code(await post(managerKey, null, BLANK, { e: second }))).toBe('GRANT_NOT_MANAGER');
-    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
   });
 
   it('a manager whose membership ends while the call waits gets the one answer there, never that the App is uninstalled', async () => {
@@ -393,7 +449,7 @@ describe('#6518: an uninstalled App, as revokeGrant\'s manager arm (#4167)', () 
     });
     const ctx = { db: lapsing, userId: managerId, appId: w.appId, organizationId: w.orgId, roles: [] };
     await expect(grantManageMutations.blankGrantUseNote(null, { eventId: second }, ctx as never)).rejects.toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
-    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
   });
 });
 
@@ -414,7 +470,7 @@ describe('#6518: the person is judged again in the transaction', () => {
     });
     const ctx = { db: binding, userId: managerId, appId: w.appId, organizationId: w.orgId, sessionId, roles: [] };
     await expect(grantManageMutations.blankGrantUseNote(null, { eventId: second }, ctx as never)).rejects.toMatchObject({ extensions: { code: 'GRANT_NOT_MANAGER' } });
-    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
+    expect(await eventRow(g, second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
   });
 });
 
@@ -423,12 +479,13 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
    * The App becomes the member's own (a person's App); the outsider holds the platform ADMIN role and is a plain member of the App
    * (never its owner), so the App's participation gate admits them and only the content gate is left to refuse.
    */
-  async function personsApp(): Promise<{ g: string; second: string; adminKey: string }> {
+  async function personsApp(): Promise<{ g: string; second: string; adminId: string; adminKey: string }> {
     const { g, second } = await grantWithTwoUses();
     await db.app.update({ where: { id: w.appId }, data: { organizationId: null, ownerUserId: memberId } });
     await db.user.update({ where: { id: outsiderId }, data: { roles: ['ADMIN'] } });
     await db.appMember.create({ data: { appId: w.appId, userId: outsiderId, role: 'guide' } });
-    return { g, second, adminKey: outsiderKey };
+    // From here the outsider is this describe's platform admin: the tests below call them adminId / adminKey (#7966 item 7).
+    return { g, second, adminId: outsiderId, adminKey: outsiderKey };
   }
 
   it('the platform admin lists the grant (manage) with an empty uses page, and blanking answers as an unknown event, writing nothing', async () => {
@@ -440,24 +497,41 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     const unknown = await post(adminKey, null, BLANK, { e: generateId() });
     expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
     expect(code(refused)).toBe('GRANT_NOT_MANAGER');
-    expect((await events(g)).find((e) => e.id === second).detail).toBe(NOTE_2);
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
+  });
+
+  it('a platform admin with no membership of the App at all reads no notes and blanks none', async () => {
+    // The beforeEach cleanDb gives every test its own rows, so deleting the admin's membership here touches nothing another test reads.
+    const { g, second, adminId, adminKey } = await personsApp();
+    await db.appMember.delete({ where: { appId_userId: { appId: w.appId, userId: adminId } } });
+    const listed = await post(adminKey, null, APP_GRANTS, { a: w.appId });
+    expect(listed.errors, JSON.stringify(listed.errors)).toBeUndefined();
+    expect(listed.data.appGrants.items.find((i: any) => i.id === g).uses).toEqual({ total: 0, items: [] });
+    // The platform admin may list the grants but is not a manager here: a note is content (#1734), which the platform role does
+    // not give on a person's App. So blanking answers exactly as an unknown event id does (code and message), and that one
+    // answer's code is GRANT_NOT_MANAGER: it names "not a manager who may read the content", not "not allowed to list".
+    const refused = await post(adminKey, null, BLANK, { e: second });
+    const unknown = await post(adminKey, null, BLANK, { e: generateId() });
+    expect(`${code(refused)}|${refused.errors?.[0]?.message}`).toBe(`${code(unknown)}|${unknown.errors?.[0]?.message}`);
+    expect(code(refused)).toBe('GRANT_NOT_MANAGER');
+    expect((await eventRow(g, second)).detail).toBe(NOTE_2);
   });
 
   it('the platform admin\'s revoke succeeds as a manager\'s, with an empty uses page', async () => {
-    const { g, adminKey } = await personsApp();
+    const { g, adminId, adminKey } = await personsApp();
     const r = await post(adminKey, null, `mutation($r:ID!){revokeGrant(ref:$r){id revokedByUserId uses{${USE_FIELDS}}}}`, { r: g });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     // revokedByUserId is the manager's alone, so this is the manager's view and only the content gate empties the page.
-    expect(r.data.revokeGrant).toEqual({ id: g, revokedByUserId: outsiderId, uses: { total: 0, items: [] } });
+    expect(r.data.revokeGrant).toEqual({ id: g, revokedByUserId: adminId, uses: { total: 0, items: [] } });
   });
 
   it('the platform admin\'s withdrawal of their own pending request succeeds as a manager\'s, with an empty uses page', async () => {
-    await personsApp();
-    const g = await insertGrantUnguarded(w, { user_id: memberId, requested_by_user_id: outsiderId });
+    const { adminId, adminKey } = await personsApp();
+    const g = await insertGrantUnguarded(w, { user_id: memberId, requested_by_user_id: adminId });
     await insertEvent(w, g, { action: 'USE', detail: NOTE_2 }); // no shipped path records a use on a pending grant; it makes a leak visible
-    const r = await post(outsiderKey, null, `mutation($r:ID!){withdrawGrant(ref:$r){id revokedByUserId uses{${USE_FIELDS}}}}`, { r: g });
+    const r = await post(adminKey, null, `mutation($r:ID!){withdrawGrant(ref:$r){id revokedByUserId uses{${USE_FIELDS}}}}`, { r: g });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
-    expect(r.data.withdrawGrant).toEqual({ id: g, revokedByUserId: outsiderId, uses: { total: 0, items: [] } });
+    expect(r.data.withdrawGrant).toEqual({ id: g, revokedByUserId: adminId, uses: { total: 0, items: [] } });
   });
 
   it('the App\'s own owner reads the notes and blanks one there', async () => {
@@ -467,14 +541,15 @@ describe('#6518: a note is content (#1734, cor:dmo:050:12), so the platform role
     const r = await post(memberKey, null, BLANK, { e: second });
     expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
     expect(r.data.blankGrantUseNote.uses.total).toBe(2);
-    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
+    expect(await eventRow(g, second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
   });
 
   it('on an organization\'s App the platform role gives content (#7044), so the platform admin reads and blanks', async () => {
     const { g, second } = await grantWithTwoUses();
-    await db.user.update({ where: { id: outsiderId }, data: { roles: ['ADMIN'] } });
-    expect((await post(outsiderKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
-    expect((await post(outsiderKey, null, BLANK, { e: second })).errors).toBeUndefined();
+    const [adminId, adminKey] = [outsiderId, outsiderKey]; // the outsider, given the platform ADMIN role here
+    await db.user.update({ where: { id: adminId }, data: { roles: ['ADMIN'] } });
+    expect((await post(adminKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.total).toBe(2);
+    expect((await post(adminKey, null, BLANK, { e: second })).errors).toBeUndefined();
   });
 });
 
@@ -496,7 +571,7 @@ describe('#6518 a non-manager racing an uninstall still gets exactly GRANT_NOT_M
     const [answers] = await Promise.all([Promise.all(calls), toggles()]);
     expect(answers.map((r) => code(r))).toEqual(answers.map(() => 'GRANT_NOT_MANAGER'));
     expect(new Set(answers.map((r) => r.errors?.[0]?.message)).size).toBe(1);
-    expect((await events(g)).find((e) => e.id === second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
+    expect(await eventRow(g, second)).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
   });
 });
 
@@ -510,7 +585,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     const g = await active(over);
     await insertEvent(w, g, { action: 'USE', detail: NOTE_1 });
     await insertEvent(w, g, { action: 'USE', detail: NOTE_2 });
-    return { g, second: (await events(g)).find((e) => e.detail === NOTE_2).id };
+    return { g, second: (await eventWhere(g, (e) => e.detail === NOTE_2, 'the use noted NOTE_2')).id };
   };
 
   it('the App\'s manager (an org admin) revokes and blanks, as on the installed App', { timeout: 60_000 }, async () => {
@@ -519,7 +594,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     expect((await post(managerKey, null, REVOKE, { r: a.g })).errors).toBeUndefined();
     expect((await events(a.g)).find((e) => e.action === 'REVOKE')).toBeDefined();
     expect((await post(managerKey, null, BLANK, { e: a.second })).errors).toBeUndefined();
-    expect((await events(a.g)).find((e) => e.id === a.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(await eventRow(a.g, a.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 
   it('the owner of a person\'s App revokes and blanks there too', { timeout: 60_000 }, async () => {
@@ -528,7 +603,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     await uninstall();
     expect((await post(memberKey, null, REVOKE, { r: b.g })).errors).toBeUndefined();
     expect((await post(memberKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
-    expect((await events(b.g)).find((e) => e.id === b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
+    expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: memberId });
   });
 
   it('a holder, a requester, an issuer who is still an Org member and an unrelated user get GRANT_NOT_MANAGER from both doors, as on the installed App', { timeout: 120_000 }, async () => {
@@ -559,7 +634,7 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
       const now = [answer(await post(key, null, BLANK, { e: f.second })), answer(await post(key, null, REVOKE, { r: f.g }))];
       expect(now.map((x) => x.split('|')[0]), name).toEqual(['GRANT_NOT_MANAGER', 'GRANT_NOT_MANAGER']);
       expect(now, `${name}: byte-identical to the installed App's refusal`).toEqual(canonical);
-      expect((await events(f.g)).find((e) => e.id === f.second), name).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
+      expect(await eventRow(f.g, f.second), name).toMatchObject({ detail: NOTE_2, detail_blanked_at: null });
       expect((await db.grant.findUniqueOrThrow({ where: { id: f.g } })).revokedAt, name).toBeNull();
     }
   });
@@ -570,9 +645,9 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     const managerWorker = (await db.session.create({ data: { id: generateId(), appId: w.appId, userId: managerId, workerId: w.workerId, agentId: w.agentId } })).id;
     await uninstall();
     expect(code(await post(managerKey, managerWorker, BLANK, { e: b.second }))).toBe('GRANT_NOT_MANAGER');
-    expect((await events(b.g)).find((e) => e.id === b.second).detail).toBe(NOTE_2);
+    expect((await eventRow(b.g, b.second)).detail).toBe(NOTE_2);
     // The same manager as a person blanks it.
     expect((await post(managerKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
-    expect((await events(b.g)).find((e) => e.id === b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+    expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
   });
 });

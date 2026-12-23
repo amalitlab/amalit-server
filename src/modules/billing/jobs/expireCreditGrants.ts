@@ -34,6 +34,7 @@ import {
 } from '../lib/metering/settleExpiredGrants.js';
 import { safeErrorCode } from '../../../shared/lib/safeErrorCode.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 const BATCH_SIZE = 500;
 const MAX_PASSES = 20;
@@ -137,6 +138,9 @@ export function creditExpirySweepDisabledReason(env: NodeJS.ProcessEnv = process
   return null;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const CREDIT_EXPIRY_SWEEP_JOB = 'credit-expiry-sweep';
+
 /** Start the hourly loop (first run after 60 s; runs never overlap). Returns a stop function. */
 export function startCreditExpirySweepLoop(
   db: PrismaClient,
@@ -149,7 +153,7 @@ export function startCreditExpirySweepLoop(
     if (running) return;
     running = true;
     try {
-      const r = await expireCreditGrants(db);
+      const r = await runJobPass(CREDIT_EXPIRY_SWEEP_JOB, () => expireCreditGrants(db));
       if (r.owners + r.failures > 0) {
         console.log(`${TAG}.settled owners=${r.owners} settlements=${r.settlements} failures=${r.failures}`);
       }

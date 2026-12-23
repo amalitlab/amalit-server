@@ -146,6 +146,7 @@ import { isNodeLocUniqueViolation } from '../../../../../shared/lib/prismaErrors
 import { forbiddenError, notFoundError, appUserNotFoundError } from '../../../../../shared/lib/refusals.js';
 import { requirePersonAsThemselves } from '../../../../auth/lib/auth/personAsThemselves.js';
 import { oauthSurfaceRefusal, oauthSurfaceRefusalMessage } from '../../../../auth/middleware/auth.js';
+import { carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveOrgRef } from '../../../../auth/lib/entityRef/orgRef.js';
 import { OrganizationNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { getProjectBaseUrl } from '../../../../../shared/lib/baseUrl.js';
@@ -156,6 +157,7 @@ import {
 } from '../../../integrations/mailboxConnect.js';
 import { refusalText } from '../../../../../shared/lib/refEcho.js';
 import { mintSessionHandle } from '../../../lib/sessionHandle.js';
+import { resolveNamedSessionOutcome } from '../../../lib/requestSessionBinding.js';
 
 /** `ConnectionProvider` enum value -> the emailClient provider key a connect flow is mounted under (#2897). */
 const CONNECTION_PROVIDER_KEYS: Record<string, string> = {
@@ -1981,7 +1983,7 @@ export const sessionMutations = {
               // Platform roles as the user row holds them now (held FOR SHARE
               // above), never the request's: a stale token grants nothing.
               const me = await tx.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
-              const roles = me && !me.deletedAt ? (me.roles as Context['roles']) : [];
+              const roles = me && !me.deletedAt && !carriesNoPlatformRole(ctx) ? (me.roles as Context['roles']) : [];
               if (await managesApp({ ...ctx, roles, db: tx }, bindApp, 'reporting-line')) return 'app-manager';
               throw new GraphQLError(
                 'This worker already reports to another worker. Its current one hands it over (setWorkerReportsTo), or whoever manages the App changes it.',
@@ -2104,7 +2106,7 @@ export const sessionMutations = {
     endSession: async (
       _: unknown,
       {
-        id,
+        id: named,
         summary,
         handoff,
         inputTokens,
@@ -2115,6 +2117,9 @@ export const sessionMutations = {
       }: { id: string; summary?: string; handoff?: string; inputTokens?: number; outputTokens?: number; turnCount?: number; errorCount?: number; resumeClaim?: boolean | null },
       ctx: Context,
     ) => {
+      // #7757 (ruling QVB): the id may be the session's handle, resolved by the one order (id first) among the caller's own
+      // open sessions; a name that resolves to nothing stays as given and meets the gate below as it always did.
+      const id = (await resolveNamedSessionOutcome(ctx.db, ctx, named)).binding?.sessionId ?? named;
       // #931: same write gate as updateSession — this was previously ungated,
       // so any authenticated principal holding a session id could end it and
       // overwrite its summary (and free another driver's persona, since
@@ -2440,7 +2445,7 @@ export const sessionMutations = {
           await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${event.sessionId} FOR SHARE`;
           const session = await tx.session.findUnique({
             where: { id: event.sessionId },
-            select: { userId: true, appId: true, deletedAt: true, launchOperationId: true },
+            select: { id: true, userId: true, appId: true, deletedAt: true, launchOperationId: true },
           });
           if (session && !session.deletedAt && ownsSession(ctx, session)) sessionId = event.sessionId;
         }
@@ -3749,6 +3754,7 @@ export const sessionMutations = {
         roles: ctx.roles,
         organizationId: ctx.organizationId,
         impersonation: ctx.impersonation,
+        workerCredential: ctx.workerCredential,
       };
 
       const loadAndRender = async (targetNodeUrn: string) => {

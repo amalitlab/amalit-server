@@ -18,6 +18,8 @@ const sql = async (urn: string): Promise<string | null> =>
 const URNS: Array<[string, string | null]> = [
   ['org:slug', 'slug'],
   ['hrn:mem:org:slug', 'slug'],
+  ['ama:mem:org:slug', 'slug'], // #4534: the scheme after the rename is read as hrn: is
+  ['ama:memory:org::slug', 'slug'],
   ['urn:memory:org:slug', 'slug'],
   ['org::slug', 'slug'], // `::` folds to `:`
   ['urn:memory:org::slug', 'slug'],
@@ -29,6 +31,8 @@ const URNS: Array<[string, string | null]> = [
   ['org:', null], // an empty slug half
   ['', null],
   ['HRN:MEM:org:slug', null], // the scheme prefixes are matched case-sensitively on both sides
+  ['AMA:MEM:org:slug', null],
+  ['ama:slug', 'slug'], // a bare root whose handle is `ama`: no memory type after it, so nothing is stripped
   ['urn:memory:slug', null], // no org atom
 ];
 // Not listed: whitespace, control or non-ASCII characters inside the slug atom. rootLocForMemory also runs validateLoc

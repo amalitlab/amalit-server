@@ -158,7 +158,7 @@ export async function deriveSessionSelection(
   const ctx = {
     db,
     clientId: auth.clientId ?? undefined,
-    userId: auth.userId,
+    userId: auth.userId, workerCredential: auth.workerCredential,
     appId: auth.appId,
     sessionId: auth.sessionId,
     roles: auth.roles as Context['roles'],

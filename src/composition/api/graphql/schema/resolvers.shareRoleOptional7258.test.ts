@@ -136,4 +136,17 @@ describe('#7258 updateMemoryShareRole without a role', () => {
     expect(await outcome({})).toBe(withRole);
     expect(await row()).toMatchObject({ role: 'reader', endsAt: null });
   });
+
+  // #7340: the principal gate (`requireMemorySharePrincipal`, at the resolver and again inside the transaction) judges the
+  // caller, not the shape of the arguments. A grantee reads the memory through the share, so only that gate stops them
+  // moving their own end time when `role` is left out: skipping it at both sites must turn these red.
+  it('a grantee cannot move or clear their own share end time with no role: FORBIDDEN, and the row is unchanged', async () => {
+    const end = hours(5);
+    await db.memoryShare.update({ where: { memoryId_granteeId: { memoryId: P.id, granteeId: ben.id } }, data: { role: 'writer', endsAt: end } });
+    const before = await row();
+    for (const args of [{ endsAt: hours(48) }, { endsAt: null }]) {
+      await expect(update(args, ben.id)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
+      expect(await row()).toEqual(before);
+    }
+  });
 });

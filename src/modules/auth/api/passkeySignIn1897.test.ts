@@ -12,6 +12,7 @@ import { beginPending, portalContinuation, oauthContinuation } from '../test/beg
 import * as pendingModule from '../auth/pendingEmailSignIn.js';
 import { sweepPasskeyCeremonies } from '../jobs/sweepPasskeyCeremonies.js';
 import * as evidenceModule from '../auth/loginEvidence.js';
+import { EXPIRED_AT, setCookiesByName } from '../test/parseSetCookie.js';
 
 // Pass-through spies: every call runs the real function unless a test overrides ONE call.
 vi.mock('../auth/pendingEmailSignIn.js', async (orig) => {
@@ -174,6 +175,14 @@ describe('portal continuation, switch on', () => {
     expect(handoff.codeHash).toBe(sha(code));
     expect((await db.pendingEmailSignIn.findFirstOrThrow()).signInId).toBe(signIn.id);
     expect(cookieOf(done, 'amalit_token')).toBeUndefined();
+    // #7745 F1/L1: the pending cookie is expired with the flags it was set with (HttpOnly, SameSite=Lax, path /auth/passkey), under
+    // its current name and its former one; a clear that dropped a flag or the path would leave the browser holding it.
+    const cleared = setCookiesByName(done);
+    expect(Object.keys(cleared).sort()).toEqual(['amalit_pending_signin', 'hadron_pending_signin']);
+    for (const name of ['amalit_pending_signin', 'hadron_pending_signin']) {
+      expect(cleared[name], name).toMatchObject({ value: '', attributes: { path: '/auth/passkey', expires: EXPIRED_AT, httponly: true, samesite: 'Lax' } });
+      expect(cleared[name]!.attributes, name).not.toHaveProperty('secure');
+    }
     expect((await db.passkeyCredential.findUniqueOrThrow({ where: { id: passkeyId } })).counter).toBe(1n);
   });
 

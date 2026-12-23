@@ -10,6 +10,8 @@ import { applyHttpTimeouts } from '../shared/lib/httpTimeouts.js';
 import { clearPortFile, portFilePath, writePortFile } from '../shared/lib/portFile.js';
 import { closeHttpListenerOutcome } from './lib/httpShutdown.js';
 import { errorToken, logFailedShutdownSteps, type EmbeddingStopOutcomes, type StepOutcome } from '../shared/lib/shutdownSteps.js';
+import { recordCredentialSwitchOn } from '../modules/platform/lib/workerSessionCredential.js';
+import { assertCredentialSwitchSafe } from './credentialSwitchGuard.js';
 import { stopProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { shutdownSpanSink } from '../shared/lib/telemetry/spans.js';
 
@@ -19,7 +21,18 @@ const port = Number(process.env.PORT ?? 4000);
 // attempt below is tracked; a later POST /reload never changes readiness.
 const readiness = createReadiness();
 
+// #7701 item 4: with the switch on, the start is refused unless S4's reach rule narrows a credential (throws). Before
+// createServer, which starts the job loops, so a refused start starts nothing (the registers are filled on import).
+assertCredentialSwitchSafe();
+
 const app = await createServer({ readiness });
+
+// #1880 (S3): with the switch on, the first start records it and ends every worker session credential issued before, before
+// one can be presented. A database that does not answer must not stop the server: a presentation asks this again.
+await recordCredentialSwitchOn(db).then(
+  (done) => { if (done?.ended) console.log(`worker session credentials: first switch-on, ${done.ended} issued before it ended`); },
+  (err) => console.error('worker session credentials: the switch-on was not recorded at start; the first presentation retries it:', err),
+);
 
 clearPortFile(); // #851: a stale port from a previous run of this container must never be read by the probe
 const httpServer = app.listen(port, () => {

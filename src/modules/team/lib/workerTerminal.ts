@@ -38,8 +38,9 @@ export type TerminalPrompt = (typeof TERMINAL_PROMPTS)[number];
  * agent terminal bound to the worker) join. The CLI reports both with `locked`, as it does `unrecognized`; like every
  * reason, the server accepts them with `locked` or `dark` (no pairing is enforced).
  * #6402 (hadron-cli#3782): `draft_held` joins — the host holds a chat delivery because the prompt holds a draft. The
- * roster shows the hold and nothing else follows from it. An agent is on the terminal, so it is NOT in
- * `AGENT_ABSENT_REASONS`. The same list lives in the
+ * roster shows the hold. The host reports it with status locked, as it does `no_screen` and `multiple_terminals`;
+ * with dark it does not hold back a desired start (#7646). The server still accepts it with `locked` or `dark`. An
+ * agent is on the terminal, so it is NOT in `AGENT_ABSENT_REASONS`. The same list lives in the
  * SDL enum `WorkerTerminalReason`, the CHECK on `workers.terminal` (`prisma/host-operation-invariants.sql` and its
  * migration copy) and the CLI contract — all change together.
  */

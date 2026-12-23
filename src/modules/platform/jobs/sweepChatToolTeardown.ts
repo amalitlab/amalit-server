@@ -10,6 +10,10 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
 import { chatToolTeardownSweepTick } from '../lib/chatToolTeardown.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
+
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const CHAT_TOOL_TEARDOWN_SWEEP_JOB = 'chat-tool-teardown-sweep';
 
 /** Start the recurring pass (every 5 minutes, first run after 60 s). Overlapping passes are skipped. Returns the initial timer. */
 export function startChatToolTeardownSweepLoop(
@@ -23,7 +27,7 @@ export function startChatToolTeardownSweepLoop(
     if (running) return; // a tool call can take its full 30 s timeout: never stack passes
     running = true;
     try {
-      const out = await chatToolTeardownSweepTick(db);
+      const out = await runJobPass(CHAT_TOOL_TEARDOWN_SWEEP_JOB, () => chatToolTeardownSweepTick(db));
       if (out.reconciled + out.capped + out.attempted > 0) {
         console.log(`[chat-tool-teardown-sweep] reconciled ${out.reconciled}, attempted ${out.attempted}, confirmed ${out.confirmed}, capped ${out.capped}`);
       }

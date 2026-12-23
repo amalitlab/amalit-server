@@ -277,6 +277,7 @@
  * | `personOwnedAppIdMembers` | an `app` row | read, write | widens | the person-owned branch of MCP `canWriteToMemory` (with the write's hold) and of the row read gate, and the `app` rows a participant writes in the MCP access map |
  * | `appIdMemberRecord` | any row | record | widens | the App-member fast path of the record gate (`canReadMemoryRecord`), before its tenant comparison |
  * | `boundSessionReach` | any row | read, write, list, record | replaces | for a caller with an App and a session and no user: the MCP access map (`getMemoryAccess`), MCP `canWriteToMemory`, and the GraphQL readable set (`getAccessibleMemoryIds`, its first branch) |
+ * | `sessionCredentialReach` | any row | read, write, list, record (delete is judged as a write) | narrows | for a caller the rule's own `appliesTo` names (a worker session's credential, #1880 S4), after the holder's own gates: the GraphQL readable set (`accessibleMemoryIdsWithin`, its user branch), the record gate (`canReadMemoryRecord`, point and batch, first), the `Query.memories` listing, the MCP access map (`getMemoryAccess`), the MCP row read gate (`canReadMemoryRow`, point and batch), the row write gate (`canWriteToMemoryRow`), and at the entry of `requireMemoryWriteAccess` and `requireMemoryManageAccess` |
  * | `readGrantReach` | any row | read, list, record | widens | the row read gate (`canReadMemoryRow`, point and batch), the GraphQL readable set and record gate (`canReadMemoryRecord`), the App key's `Query.memories` listing, and the branch detail of GraphQL `nodeBranchScopes` and of MCP's branch read (`core/mcp/branchRead.ts`, which `readProjection.ts` asks inside its read transaction); and, advisory (no gate: its answer decides no read or write), `reachesAnyone`, asked by the task-visibility warning (`taskMemoryCoversTargetReaders`): a yes makes the warning say containment is unproven |
  * | `runWriteGrant` | any row | write | widens | MCP `canWriteToMemory`, for a write that names its destination (core's `opts.destination &&` guard stays in front of it) |
  * | `ownAppIdMemory` | an `app` row | read, list | widens | the row read gate (point and batch, after its own pre-check `mayBe`), and the App key's `Query.memories` listing |
@@ -329,8 +330,8 @@
  *   takes the authority locks of the row `FOR SHARE` before it decides; on the pooled client it takes none, and its
  *   write answer counts only when the context says
  *   `installWritePreflight` (a door that rechecks inside its own transaction), or the context says
- *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first` and `allFirst` lock on the
- *   transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
+ *   `installWritePreview` (a plan, which reserves nothing). `writeAuthorityLocks.first`, `allFirst` and `definition` lock
+ *   on the transaction they are handed; `anchors` only reads. The members of S6 take no lock: `systemRecordAudience.opens`
  *   and `readGrantReach.reachesAnyone` only read, and `systemRecordAudience.batch` reads nothing.
  * - **Answers.** A member answers a value and never a refusal: every refusal and its code are the gate's. What it
  *   throws is a fault and reaches the gate's caller unchanged.
@@ -1098,8 +1099,12 @@ export interface MemoryAccessRules {
      * Agent points at them, whoever owns it and whatever its tenant. The platform role's shortcut skips exactly these
      * rows (it neither reads nor writes an Agent's instructions) and still covers a `system` row no live Agent points at,
      * which is nobody's instructions. A record that cannot tell answers every row it is asked about (the narrower answer).
+     *
+     * Input: the ids of `system` rows (its one caller, `agentDefinitionIds`, passes no other class; the memory-only record
+     * returns every id it is given, which is only right for that reason). Result: the subset a live Agent points at;
+     * ownership and tenant play no part.
      */
-    definitions(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
+    liveAgentDefinitionMemoryIds(ask: AccessAsk & { memoryIds: readonly string[] }): Promise<readonly string[]>;
   };
   /**
    * The hold on a strict owner's row made under an `app_id` (or under `user_memory_of_agent_id` alone), reached under
@@ -1188,6 +1193,19 @@ export interface MemoryAccessRules {
     writes(ask: AccessAsk & { appId: string; sessionId: string; caller: AuthContext; memoryId: string }): Promise<boolean>;
   };
   /**
+   * #1880 (S4): what a worker session's credential may reach (QMG A): what its holder may reach in the organization or
+   * person that owns the worker's App, plus PUBLIC knowledge to read; never the holder's personal or private memories,
+   * and never a write to another worker's working memory. NARROWS: asked only for a caller with `workerCredential`,
+   * after the holder's own gates; a memory it leaves out is refused there, and it never admits one. The App and the
+   * holder come from the credential's row, never from the request.
+   */
+  sessionCredentialReach: AccessRuleKey<'any-row', readonly ['read', 'write', 'list', 'record'], 'narrows'> & {
+    /** Synchronous: is the rule asked for this caller at all? A no leaves every gate's answer as it is. */
+    appliesTo(caller: AuthContext): boolean;
+    /** The ids of `memoryIds` the caller may keep for `operation` (a point check asks with one id); asked only where `appliesTo`. */
+    allows(ask: AccessAsk & { caller: AuthContext; memoryIds: readonly string[]; operation: AccessOperation }): Promise<ReadonlySet<string>>;
+  };
+  /**
    * What an App's signed `memory.read` grants let a pure App key or a userless run read. WIDENS: a memory in the reach
    * is read at the place it is asked; a branch admits the nodes under it only where the gate asks the detail.
    */
@@ -1248,6 +1266,12 @@ export interface MemoryAccessRules {
     first(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryId: string }): Promise<void>;
     /** Several memories: every anchor of the set in one ordered acquisition, then `first` for each. */
     allFirst(ask: { tx: Prisma.TransactionClient; ctx: Context; memoryIds: readonly string[] }): Promise<void>;
+    /**
+     * #7499 PR 3: only the authority of an Agent definition whose system memory this is, held by `actorUserId`: what an
+     * MCP node write takes before any memory, node or loc lock (#2206). Not `first`: that also takes an install memory's
+     * anchors and locks, which those writes never took. Nothing for any other memory.
+     */
+    definition(ask: { tx: Prisma.TransactionClient; actorUserId: string | null; memoryId: string }): Promise<void>;
     /** The anchors `first` would take for this memory, for a door that passes them to its own ordered acquisition. A read. */
     anchors(ask: { db: Pick<PrismaClient, 'memory' | 'app' | 'agent'>; caller: Pick<Context, 'userId'>; memoryId: string }): Promise<AuthorityAnchor[]>;
   };

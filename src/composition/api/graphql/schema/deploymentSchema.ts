@@ -48,20 +48,26 @@ export function deploymentSchema() {
  * #6153 (slice Y): a module's own endpoint is pruned by the same switches as the whole schema, by this one function,
  * so a field a deployment switch removes from /graphql is not served at /<module>/<version>/graphql either.
  */
-export function moduleDeploymentSchema(graphql: ModuleGraphql) {
-  // The part is pruned first, so its bare root types are decided on what is left (#6362).
-  return moduleSchemaParts({ ...graphql, ...pruneForDeployment(graphql) });
+export function moduleDeploymentSchema(graphql: ModuleGraphql, below: readonly ModuleGraphql[] = []) {
+  // The part is pruned first, so its bare root types are decided on what is left (#6362). The parts below it are pruned
+  // by the same switches, so a type they serve here is the type /graphql serves (#6898).
+  return moduleSchemaParts({ ...graphql, ...pruneForDeployment(graphql) }, below.map((part) => ({ ...part, ...pruneForDeployment(part) })));
 }
 
 /**
- * The module endpoints this deployment serves. A module whose every root field the switches turn off gets none: GraphQL
+ * The module endpoints this deployment serves, for a list of manifests in module order, lowest first (modules.ts). A
+ * module whose every root field the switches turn off gets none: GraphQL
  * has no schema without a root field, so its endpoint is absent, as each of its fields is at /graphql (#6362).
  */
 export function moduleEndpoints(manifests: readonly ModuleManifest[]) {
-  return manifests.flatMap((manifest) => {
+  return manifests.flatMap((manifest, index) => {
     const path = moduleGraphqlPath(manifest);
     if (!path || !manifest.graphql) return [];
-    const parts = moduleDeploymentSchema(manifest.graphql);
+    // #6898 (types of the modules below, never their roots; moduleSchema.ts): the parts of the modules before
+    // it in the list, which is lowest first (nothing checks that order; see the comment at `modules` in ../../../modules.ts),
+    // are the ones below it; the endpoint serves the types of theirs that its part names (moduleSchema.ts), never their root fields.
+    const below = manifests.slice(0, index).flatMap((lower) => (lower.graphql ? [lower.graphql] : []));
+    const parts = moduleDeploymentSchema(manifest.graphql, below);
     // A part that never declared a root is a mistake, not a switch: it is mounted, and refuses the start.
     const switchedOff = extendedRootTypes(manifest.graphql.typeDefs).length > 0 && extendedRootTypes(parts.typeDefs).length === 0;
     return switchedOff ? [] : [{ path, ...parts }];

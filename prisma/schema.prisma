@@ -91,18 +91,6 @@ enum Role {
   BILLING
 }
 
-/// Per-App default role assigned to new members when no Agent
-/// `installation_policy.memberRoles` override applies. Free-form
-/// AppMember.role strings (validated against installation_policy) are
-/// distinct from this enum — the enum survives mainly for legacy
-/// App.role storage.
-enum AppMembershipRole {
-  OWNER
-  ADMIN
-  CONTRIBUTOR
-  READER
-}
-
 /// **Deprecated** in favor of App.surfaces (008-agent-installation
 /// R-4). Kept to avoid spurious portal churn; a follow-up cleanup
 /// spec will drop it.
@@ -2755,9 +2743,10 @@ model AgentMemoryItem {
   /// the Agent can write to this memory.
   role      String    @default("read")
   /// #3951 (hrn:node:hadronmemory.com:specs:cor:dmo:050:09, hrn:node:hadronmemory.com:specs:cor:cht:020:01): the
-  /// retrieval mark. A server-owned chat turn of this Agent searches the marked memory as well as the chat's home
-  /// memory, read as the turn's principal. Set on attach or re-role, under the item's own gate; it limits and never
-  /// grants.
+  /// retrieval mark, false by default. When true, a chat turn that the server runs for this Agent searches this memory
+  /// too, besides the chat's home memory, and reads it as the person or key behind that turn. The mark only adds a
+  /// memory to the search; it never gives the turn access to a memory its principal cannot read. It is set when the
+  /// memory is attached or its role changes, under the item's own gate.
   retrieval Boolean   @default(false)
   createdAt DateTime  @default(now()) @map("created_at")
   createdBy String?   @map("created_by")
@@ -4300,9 +4289,6 @@ model App {
   /// in a follow-up cleanup spec (per 008 R-4); kept in place to
   /// avoid spurious portal churn.
   appType                           AppType              @default(WORKSTATION) @map("app_type")
-  /// Default member role applied when the Agent's
-  /// `installation_policy.memberRoles` doesn't apply.
-  role                              AppMembershipRole    @default(READER)
   description                       String?
   /// Tools this App's agent can access; default `[]`.
   agentTools                        String[]             @default([]) @map("agent_tools")
@@ -4988,6 +4974,15 @@ model Worker {
   /// a record of who acted, like `retiredBy`.
   leaveAloneBy     String?   @map("leave_alone_by")
   leaveAloneAt     DateTime? @map("leave_alone_at")
+  /// #6211 (hrn:node:hadronmemory.com:specs:cor:agt:050:10 and hrn:node:hadronmemory.com:specs:cor:agt:070:08, "A
+  /// worker's own lifecycle"; Holger QDU, 2026-12-07) — the worker's own lifecycle. Null (the default) follows its
+  /// Agent's `lifecycle`; set, it wins over the Agent's for this worker only. Every reader takes the EFFECTIVE value
+  /// (src/modules/platform/lib/workerLifecycle.ts: this column when set, else the Agent's): the desired state, the
+  /// session end and the agentless end, the start's run settings and args, the matcher's launch rule, the ticker
+  /// refusal and the due wakes. The context cap and reset-after-task keep following the Agent (Holger QDT, 2026-12-07:
+  /// "only whether it runs"). Set and cleared by whoever manages the App (`setWorkerLifecycle`), each change one
+  /// `worker.lifecycle-changed` team event.
+  lifecycleOverride     AgentLifecycle?        @map("lifecycle_override")
   /// #4291 (decisions 2 and 8) — the worker's record of its run settings: the family, model and effort its session last
   /// reported, one value each and no history. A REPORT, not a control: written only from a session's bind or report
   /// (src/lib/agentTasks/runSettings.ts `recordRunSettings`), never cleared by a null, kept when the worker unbinds. A
@@ -9460,7 +9455,9 @@ model ResumeClaim {
 ///   included, ends it in its own transaction. After an account merge the merged-away person's is refused at its check,
 ///   because the session moved to the survivor and the credential did not.
 /// - Rows are written once. The only state change is the one revocation (a trigger refuses every other).
-/// - Accepted nowhere yet (#1880 S1): no request authenticates with it, and it changes no caller's rights.
+/// - Accepted at the token step only while `WORKER_SESSION_CREDENTIAL_ENABLED` is on (#1880 S3; off by default). The first
+///   switch-on ends every credential issued before it (WorkerSessionCredentialSwitchOn). A dormant session's is refused and
+///   not ended.
 ///
 /// Background: #1880, #6369.
 model WorkerSessionCredential {
@@ -9494,6 +9491,19 @@ model WorkerSessionCredential {
   @@index([sessionId])
   @@index([workerId])
   @@map("worker_session_credentials")
+}
+
+/// The moment this platform first accepted worker session credentials (#1880 S3). ONE platform-wide row (id `platform`,
+/// a CHECK in prisma/worker-session-credential-invariants.sql), no relationships.
+///
+/// Behaviour: written once, by `recordCredentialSwitchOn` (src/modules/platform/lib/workerSessionCredential.ts), in the
+/// transaction that ends every credential issued before it. Never changed or removed: without it, the next server start
+/// with the switch on would end every live credential.
+model WorkerSessionCredentialSwitchOn {
+  id        String   @id
+  firstOnAt DateTime @map("first_on_at")
+
+  @@map("worker_session_credential_switch_on")
 }
 
 /// A single-use proof that a host hands to the agent it starts, so that the agent can open an ordinary worker
@@ -9689,16 +9699,20 @@ model HostKeyUse {
   /// empty or absent answer) | `task_write` (#5810: a task write a host key is REFUSED, createAgentTask, a task mutation or
   /// linkDefectToPullRequest; always with a refusedCode, `count` null: no key is admitted at those doors) | `app_write`
   /// (#5817: an App write a host key is REFUSED, updateApp; always with a refusedCode, `count` null: no key is admitted there) |
-  /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null).
+  /// `mcp` (#5814: an MCP tool call by an App key that no door of its own recorded, answered with refusedCode null or refused with its code; `count` null). |
+  /// `call` (#7866: an answered root field of a GraphQL request that no door recorded, written by the central recorder at the request settle; `count` null, never refused).
   action       String
-  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, QEG A): every distinct action one GraphQL request took, first
-  /// use first; `action` is the first of them. Null on a row written before #6234, or outside a GraphQL request (an MCP
-  /// tool call, a direct call): such a row reads as its one `action`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every distinct action one GraphQL request took, first use
+  /// first; `action` is the first of them. The column is a nullable list of text (`text[]`); Prisma has no optional list,
+  /// so this line reads `String[]`. It is NULL on a row written before #6234 and on a use outside a GraphQL request (an
+  /// MCP tool call, a direct call); an empty list is never stored. A reader takes a NULL list as the row's one `action`.
   actions      String[]
   operationId  String?  @map("operation_id")
-  /// #6234 (Peter, team chat #193317, on QEG A): every operation one GraphQL request's root fields named, in root-field
-  /// order, no repeats; `operationId` is the first. Null when the use named none, on a row written before #6234, or outside
-  /// a GraphQL request: such a row reads as its one `operationId`.
+  /// #6234 (hrn:node:hadronmemory.com:specs:cor:agt:070:07): every operation one GraphQL request's root fields named, in
+  /// root-field order, no repeats; `operationId` is the first. Like `actions`, a nullable list of text (`text[]`) that
+  /// this line reads as `String[]`. It is NULL when the use named no operation, on a row written before #6234, and on a
+  /// use outside a GraphQL request; an empty list is never stored. A reader takes a NULL list as the row's one
+  /// `operationId`, or as no operation when that is NULL too.
   operationIds String[] @map("operation_ids")
   count        Int?
   /// #1881 (hrn:node:hadronmemory.com:specs:cor:agt:070:07, Holger #10849): the refusal's code when the call
@@ -11589,13 +11603,17 @@ model GrantEvent {
   sessionId    String?  @map("session_id")
   runId        String?  @map("run_id")
   /// #6405 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, the use-recording door): on a USE event, the agent's own account of the act it
-  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event and on a use no door described.
+  /// is about to do, 1 to 500 characters (chk_grant_events_shape). NULL on every other event, on a use no door described,
+  /// and on a USE event whose note a manager blanked (then `detail_blanked_at` and `detail_blanked_by_user_id` are set).
   detail       String?
-  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03, QHB and QHM answer A): when whoever manages the App blanked this USE
-  /// event's note (database clock), and who. Both NULL, or both set on a USE event whose detail is NULL (chk_grant_events_shape);
-  /// set once, by the one UPDATE hadron_append_only_grant_event admits, and never changed again. The blanker carries no foreign
-  /// key, like the other actor ids of this sealed history.
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): when whoever manages the App blanked this USE event's note, by
+  /// the database clock; NULL while the note stands. Set together with `detail_blanked_by_user_id` (both NULL, or both set
+  /// on a USE event whose `detail` is NULL: chk_grant_events_shape), by the one UPDATE hadron_append_only_grant_event
+  /// admits, and never changed again.
   detailBlankedAt       DateTime? @map("detail_blanked_at") @db.Timestamp(3)
+  /// #6518 (hrn:node:hadronmemory.com:specs:cor:acl:140:03): the id of the person who blanked this USE event's note; NULL
+  /// while the note stands. It carries no foreign key, like the other actor ids of this sealed history, and the API shows
+  /// it to a manager of the App only.
   detailBlankedByUserId String?   @map("detail_blanked_by_user_id")
 
   app App @relation(fields: [appId], references: [id], onDelete: Cascade)
@@ -11786,11 +11804,16 @@ model WakeCeilingEpisode {
   @@map("wake_ceiling_episodes")
 }
 
-/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, a server that lacks a
-/// recorded module refuses, and one that has a module not recorded yet adds it. Nothing removes a row today: removing a
-/// module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
+/// #6899 (decision D-2026-12-05-005): the modules installed in this database, one row each. At start, before any route or
+/// job exists, a server compares the names of the modules it has with these rows. If a row names a module this server does
+/// not have, it refuses to start and changes nothing (MissingInstalledModulesError, src/modules/auth/lib/installedModules.ts):
+/// that module's data would be unprotected. Otherwise it adds a row for each of its modules not recorded yet. Nothing removes
+/// a row today: removing a module is an explicit step that has no command yet. The names are `INSTALLED_MODULE_NAMES` in
+/// `src/composition/modules.ts`.
 model InstalledModule {
+  /// The module's name, one of `INSTALLED_MODULE_NAMES` in `src/composition/modules.ts`.
   name        String   @id
+  /// When the row was added: the first start of a server that has this module.
   installedAt DateTime @default(now()) @map("installed_at")
 
   @@map("installed_modules")

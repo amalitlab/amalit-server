@@ -70,6 +70,7 @@ import { logAssetEvent } from '../lib/asset/audit.js';
 import { ORPHAN_MIN_AGE_MS } from '../lib/asset/retention.js';
 import { isStagingKey, parseObjectIdFromKey } from '../lib/asset/storageKey.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 /** Objects requested per ListObjectsV2 call (the S3 maximum). */
 const PAGE_SIZE = 1000;
@@ -322,6 +323,9 @@ async function loadPresentAssetIds(
   }
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const ASSET_ORPHAN_SWEEP_JOB = 'asset-orphan-sweep';
+
 /**
  * Run the orphan sweep on an interval for the server's lifetime.
  *
@@ -338,7 +342,7 @@ export function startOrphanObjectReaperLoop(
   const run = async () => {
     if (!isObjectStoreConfigured()) return;
     try {
-      const outcome = await reapOrphanAssetObjects({ db });
+      const outcome = await runJobPass(ASSET_ORPHAN_SWEEP_JOB, () => reapOrphanAssetObjects({ db }));
       if (outcome.orphans > 0 || outcome.errors > 0 || outcome.unrecognized > 0) {
         const verb = outcome.dryRun ? 'would reap' : 'reaped';
         // eslint-disable-next-line no-console

@@ -5,6 +5,7 @@ import { generateId } from '../../lib/id.js';
 import { faultRequestId, logInternalFault } from '../../lib/internalFault.js';
 import { currentActor } from '../../lib/requestActor.js';
 import { currentTaskUsed } from '../../lib/taskUsedScope.js';
+import { noteDbOperation } from '../../lib/telemetry/spans.js';
 import { currentWorkScope, recordDbOperation } from '../../lib/telemetry/workScope.js';
 import { statementLinesOn, writeDbOpLine } from '../../lib/telemetry/jobLine.js';
 import { performance } from 'node:perf_hooks';
@@ -256,6 +257,8 @@ export const db = basePrisma.$extends({
     // request line. It counts Prisma operations, not SQL statements (decided by the project lead), including those of an
     // interactive transaction's client; raw `pg` use is not counted. Outside a scope nothing is timed.
     //
+    // #7099: with telemetry on, an operation counted there may also become a span of its trace (telemetry/spans.ts).
+    //
     // #7098: a background job's pass and its steps are work scopes too (jobLine.ts). `AMALIT_LOG_DETAIL=statements`
     // writes one `db.op` line per operation, in a scope or not: model, operation, time, rows and where it ran, never
     // its arguments or SQL text.
@@ -276,7 +279,10 @@ export const db = basePrisma.$extends({
       finally {
         if (counted || detailed) {
           const ms = performance.now() - started;
-          if (counted) recordDbOperation(ms, rows);
+          if (counted) {
+            recordDbOperation(ms, rows);
+            noteDbOperation(model, operation, started, ms, failed);
+          }
           if (detailed) writeDbOpLine(model, operation, ms, rows, failed);
         }
       }

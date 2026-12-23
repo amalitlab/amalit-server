@@ -1,13 +1,10 @@
-import { buildAuthRateAdmission } from '../modules/auth/auth/authRate.js';
-import { AUTH_COOKIE_NAME } from '../modules/auth/auth/cookieName.js';
 import { isSessionSupersededError, respondSessionSuperseded } from '../modules/platform/lib/sessionSuperseded.js';
-import { assertRateReadiness, checkRateConfiguration, cleanupRateBuckets } from '../modules/auth/lib/rateLimit/index.js';
+import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
 import { requestReadCachesPlugin } from './api/graphql/requestReadCachesPlugin.js';
 import { requestHostKeyUseStorage, withRootFieldOrdinals } from '../shared/lib/requestHostKeyUse.js';
 import { hostKeyUsePlugin } from '../modules/team/api/graphql/hostKeyUsePlugin.js';
-import { verifiedLoginEvidence } from '../modules/auth/auth/loginEvidence.js';
 import crypto from 'crypto';
 import { mountTeamSpecSchemaRoutes } from '../modules/team/api/teamSpecSchema.js';
 import { readTeamRecordKeys } from '../modules/team/lib/teamSpec/record.js';
@@ -19,56 +16,11 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import rateLimit from 'express-rate-limit';
 import express, { type Express } from 'express';
-import { decodeJwt } from 'jose';
 import { db } from '../shared/integrations/db/client.js';
-import {
-  buildAuthUrl,
-  exchangeCode,
-  fetchUser,
-  checkOrgMembership,
-  signJwt,
-  verifyAuthenticatedJwt,
-  sendMagicLink,
-  verifyMagicLink,
-  buildEmailSendPerIpRateLimit,
-  buildEmailRecipientRateLimit,
-  validateEmailSendRequest,
-  buildGoogleAuthUrl,
-  exchangeGoogleCode,
-  verifyGoogleIdToken,
-  resolveGoogleUser,
-  buildAppleAuthUrl,
-  exchangeAppleCode,
-  verifyAppleIdToken,
-  parseAppleUserField,
-  resolveAppleUser,
-} from '../modules/auth/auth/index.js';
-import { requireSignupBotCheck } from '../modules/auth/auth/turnstile.js';
-import { issueLoginCode, redeemLoginCode } from '../modules/auth/auth/authHandoff.js';
-import { startUserDeletionNoticeLoop } from '../modules/auth/jobs/sendUserDeletionNotices.js';
-import { startPasskeyRegistrationNoticeLoop } from '../modules/auth/jobs/sendPasskeyRegistrationNotices.js';
-import {
-  createPendingLoginState,
-  claimPendingLoginState,
-  type ClaimResult,
-  type ClaimedLoginState,
-  type LoginProvider,
-  type NewPendingLogin,
-} from '../modules/auth/auth/pendingLoginState.js';
-import { mintProviderNonce, nonceExpectation, refuseUnboundNonce } from '../modules/auth/auth/providerNonce.js';
-import { failLoginCallback, type LoginFailureReason } from '../modules/auth/auth/login-error.template.js';
-import { mountDevLoginRoutes } from '../modules/auth/auth/devLogin.js';
-import { mountPasskeyCeremonyRoutes } from '../modules/auth/api/passkeyCeremonyRoutes.js';
-import { mountActConfirmationRoutes } from '../modules/auth/api/actConfirmationRoutes.js';
 import { mountSecretChangeCeremonyRoutes } from '../modules/platform/api/secretChangeCeremonyRoutes.js';
 import { mountGrantSigningCeremonyRoutes } from '../modules/platform/api/grantSigningCeremonyRoutes.js';
 import { mountGrantSelectionSigningCeremonyRoutes } from '../modules/platform/api/grantSelectionSigningCeremonyRoutes.js';
 import { mountSecretRevealRoutes } from '../modules/platform/api/secretRevealRoutes.js';
-import { mountPasskeySignInRoutes } from '../modules/auth/api/passkeySignInRoutes.js';
-import { signingSurfacePolicy } from '../modules/auth/lib/signing/surface.js';
-import { completeCeremonyLeg, mountFreshSignInRoutes } from '../modules/auth/api/freshSignInRoutes.js';
-import { googleReauthenticatedSince } from '../modules/auth/auth/google.js';
-import { isSignInProviderConfigured } from '../modules/auth/auth/signInProviders.js';
 import {
   oauthSurfaceRefusal,
   oauthSurfaceRefusalMessage,
@@ -78,16 +30,15 @@ import {
 } from '../modules/auth/middleware/auth.js';
 import { bindPresentedSession } from '../modules/platform/lib/requestSessionBinding.js';
 import { applyTrustProxy } from '../modules/auth/auth/trustedProxies.js';
-import { startRateBucketCleanupLoop } from '../modules/auth/lib/rateLimit/maintenance.js';
 import { assertProductionSigningSecret } from '../modules/auth/auth/signingSecret.js';
 import { assertProductionAddresses } from '../shared/lib/ownAddresses.js';
 import { assertRequiredNeedsFilled } from '../shared/lib/needs.js';
 import './hooks.js';
-import { isServerLocalPath } from '../modules/auth/auth/server-local-path.js';
-import { mountOAuthRoutes } from '../modules/auth/auth/oauth.js';
 import { impersonationReadOnlyPlugin } from '../modules/auth/api/graphql/impersonationReadOnlyPlugin.js';
+import { staleSessionHeaderPlugin } from '../modules/platform/api/graphql/staleSessionHeaderPlugin.js';
 import { signedOutRefDoorsPlugin } from '../modules/auth/api/graphql/signedOutRefDoorsPlugin.js';
-import { billingOnlyPlugin } from '../modules/billing/api/graphql/billingOnlyPlugin.js';
+import { billingOnlyPlugin } from '../modules/auth/api/graphql/billingOnlyPlugin.js';
+import { workerCredentialSurfacePlugin } from './workerCredentialSurface.js';
 import { isBillingOnlyPrincipal } from '../modules/auth/lib/auth/billingRole.js';
 import { taskWarningsPlugin } from '../modules/proj/api/graphql/taskWarningsPlugin.js';
 import type { Context } from './api/graphql/schema/resolvers.js';
@@ -106,7 +57,6 @@ import {
 } from '../modules/core/api/graphql/formatError.js';
 import { safeEqual } from '../shared/lib/constantTime.js';
 import { sourceNamesRepo } from '../tools/gh/lib/gitSource.js';
-import { provisionEmailUser, provisionGithubUser } from '../modules/auth/auth/userProvision.js';
 import { controller } from './controller/controller.js';
 import { syncGraphFromGithub } from '../tools/gh/integrations/github/syncGraphFromGithub.js';
 import { assignRequestId, bindRequestId, REQUEST_ID_HEADER } from '../shared/lib/requestContext.js';
@@ -122,8 +72,6 @@ import { respondInternalFault } from '../shared/lib/internalFault.js';
 import { internalFaultErrorHandler } from './lib/internalFaultErrorHandler.js';
 import { handleMcpRequest, handleMcpDelete, handleMcpSessionlessRequest, mcpServingMode, startMcpTransportSweepLoop } from './mcp/server.js';
 import { startSecretChangeSweepLoop } from '../modules/platform/jobs/sweepSecretChanges.js';
-import { startPasskeyCeremonySweepLoop } from '../modules/auth/jobs/sweepPasskeyCeremonies.js';
-import { startMergeConsentSweepLoop } from '../modules/auth/jobs/sweepMergeConsents.js';
 import { startUsageGrowthReportLoop } from '../modules/analytics/jobs/usageGrowthReport.js';
 import { startUsageReadFoldLoop } from '../modules/analytics/jobs/foldReadUsageEvents.js';
 import { creditExpirySweepDisabledReason, startCreditExpirySweepLoop } from '../modules/billing/jobs/expireCreditGrants.js';
@@ -131,7 +79,6 @@ import { startChatToolTeardownSweepLoop } from '../modules/platform/jobs/sweepCh
 import { piiAccessSweepDisabledReason, startPiiAccessSweepLoop } from '../modules/platform/jobs/piiAccessSweep.js';
 import { secretSweepDisabledReason, startSecretSweepLoop } from '../modules/platform/jobs/secretSweep.js';
 import { startGitMirrorObligationSweepLoop } from '../tools/gh/jobs/sweepGitMirrorObligations.js';
-import { startOauthClientGcLoop } from '../modules/auth/jobs/gcOauthClients.js';
 import { startGrantLapseSweepLoop } from '../modules/platform/jobs/sweepGrantLapse.js';
 import { startAppKeyCacheSweepLoop } from '../modules/platform/lib/secrets/appKeys.js';
 import { startSessionReaperLoop } from '../modules/platform/jobs/reapSessions.js';
@@ -177,7 +124,7 @@ import {
 } from '../modules/platform/integrations/googleDrive/auth.js';
 import { mountMailboxConnectRoutes } from '../modules/platform/integrations/mailboxConnect.js';
 import { mapSessionOutcomeResult, recordSessionOutcome } from '../modules/platform/lib/sessionOutcome.js';
-import { readRenamedHeader, setRenamedCookie } from '../shared/lib/renamedRequestNames.js';
+import { readRenamedHeader } from '../shared/lib/renamedRequestNames.js';
 
 /**
  * #557: named once, because the raw-body capture in the body parser and the
@@ -270,11 +217,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // configured keyring refuses boot without echoing secret values.
   readTeamRecordKeys();
   const app = express();
-  // #4675: the sign-in and verification navigations may answer a refusal with the page; the API routes never do.
-  const authRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'none', form: 'page' });
-  const sessionAuthRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'none', form: 'json' });
-  const userAuthRate = buildAuthRateAdmission(db, { protocol: 'rest', credential: 'bearer', form: 'json' });
-
   // Trust-proxy for spec 025-oauth-for-mcp (FR-006). Express must know
   // which upstream proxies it can trust so `req.protocol` resolves to
   // 'https' via X-Forwarded-Proto (otherwise the RFC 9728
@@ -414,894 +356,25 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   app.use(cookieParser());
 
   // ---------------------------------------------------------------------------
-  // GitHub OAuth
+  // Sign-in (auth's routes, `modules/auth/module.ts`), each at its place among the others
   // ---------------------------------------------------------------------------
-
-  // Spec 025-oauth-for-mcp FR-007: the pending login state carries the OAuth
-  // state-CSRF token plus an optional `returnTo` (Option-C). When
-  // `returnTo` is set, the callback writes a server-domain
-  // `amalit_token` cookie and redirects to `returnTo` instead of
-  // bouncing the JWT through the frontend.
-  //
-  // The state store is DB-backed (`src/modules/auth/auth/pendingLoginState.ts`,
-  // `pending_login_states`) — the former per-provider in-process Maps lost
-  // every in-flight login on deploy/restart (the callback then 400d), which
-  // is the failure mode behind the Apple App Review login rejection. The
-  // per-provider-Map replay isolation survives as the row's `provider`
-  // column; single use is an atomic delete-by-PK claim.
-
-  /**
-   * Persist a freshly minted login state or answer a 500. Returns false when
-   * the response has been written — Express 4 does not catch async throws,
-   * so a DB hiccup on the start route must not hang the request.
-   */
-  const persistStateOrFail = async (
-    res: express.Response,
-    state: string,
-    login: NewPendingLogin,
-  ): Promise<boolean> => {
-    const { provider } = login;
-    try {
-      await createPendingLoginState(state, login);
-      return true;
-    } catch (err) {
-      Sentry.captureException(err);
-      respondInternalFault(res, `auth/${provider}/start`, err);
-      return false;
-    }
-  };
-
-  /**
-   * Single-use atomic claim of a callback's pending state. On any failure
-   * (unknown / expired / another provider's state / store error) the
-   * response has been written — the friendly HTML page, since these
-   * endpoints are only ever hit by browsers — and null is returned.
-   */
-  const claimStateOrFail = async (
-    res: express.Response,
-    state: string,
-    provider: LoginProvider,
-  ): Promise<ClaimedLoginState | null> => {
-    let claim: ClaimResult;
-    try {
-      claim = await claimPendingLoginState(state, provider);
-    } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, provider, 'state_claim_failed', { status: 500, err });
-      return null;
-    }
-    if (!claim.ok) {
-      failLoginCallback(res, provider, claim.reason);
-      return null;
-    }
-    return claim.pending;
-  };
-
-  app.get('/auth/github', authRate, async (req, res) => {
-    // #7190: as for Google and Apple, a deployment without the GitHub OAuth App answers 503 here instead of
-    // redirecting with client_id=undefined. The same check decides whether /capabilities lists `signin-github`.
-    if (!isSignInProviderConfigured('github')) {
-      res.status(503).json({ error: 'GitHub login is not configured on this server' });
-      return;
-    }
-
-    const redirect = (req.query.redirect as string) || '/';
-
-    // Option-C: optional `return_to` query param routes the post-
-    // callback redirect through this server's domain (rather than the
-    // frontend). Validated with the strict server-local-path predicate
-    // — open-redirect mitigation per FR-007. The candidate is bound
-    // to a local so the predicate's type-guard narrowing flows into
-    // the assignment below (without the local, TS sees two separate
-    // accesses of req.query.return_to and re-widens to the union).
-    let returnTo: string | undefined;
-    const candidate = req.query.return_to;
-    if (candidate !== undefined) {
-      if (!isServerLocalPath(candidate)) {
-        res.status(400).json({
-          error: 'Invalid return_to: must be a server-local path (starts with / and not //, no protocol, no backslash, no control bytes).',
-        });
-        return;
-      }
-      returnTo = candidate;
-    }
-
-    // #477 session-fixation binding: the portal sets an HttpOnly browser nonce
-    // at login start (/auth/start/github) and forwards it here as `client_state`.
-    // We carry it through the OAuth round-trip and stamp it onto the login
-    // handoff code so the browser that FINISHES login must be the one that
-    // STARTED it.
-    const clientStateRaw = req.query.client_state;
-    const clientState = typeof clientStateRaw === 'string' && clientStateRaw !== ''
-      ? clientStateRaw
-      : undefined;
-
-    // The binding is MANDATORY on the portal-handoff path (Codex #504 P2): an
-    // unbound login code redeems for any browser, which reopens the very
-    // session-fixation vector this change closes (an attacker mints a code for
-    // their own account by hitting this backend URL directly, then lures a
-    // victim to /auth/callback?code=… within the TTL). Option-C (`return_to`)
-    // is exempt — it sets the amalit_token cookie on this server's origin and
-    // mints NO handoff code, so there is nothing to bind.
-    if (!returnTo && !clientState) {
-      res.status(400).json({
-        error: 'client_state is required — start login via the portal (/auth/start/github), not the backend URL directly.',
-      });
-      return;
-    }
-
-    const state = crypto.randomBytes(16).toString('hex');
-    if (!(await persistStateOrFail(res, state, { provider: 'github', data: { redirect, returnTo, clientState } }))) {
-      return;
-    }
-    // #6772: the sign-in choice after "Switch account" asks for GitHub's account picker; nothing else does.
-    res.redirect(buildAuthUrl(state, { selectAccount: req.query.select_account === '1' }));
-  });
-
-  app.get('/auth/github/callback', authRate, async (req, res) => {
-    const { code, state } = req.query as { code?: string; state?: string };
-
-    if (!code || !state) {
-      failLoginCallback(res, 'github', 'state_missing');
-      return;
-    }
-
-    const pending = await claimStateOrFail(res, state, 'github');
-    if (!pending) return;
-
-    // Diagnostics phase marker: which stage the try block is in, so the
-    // catch can log a stable short reason code (never tokens, codes, or
-    // emails) — App Review reports arrive with no client-side logs.
-    let phase: LoginFailureReason = 'exchange_failed';
-    try {
-      // #627 / spec 048: `isNew` is derived from whether THIS callback created
-      // the user row (`createdAt` on/after `startedAt`, captured before the
-      // lookup). App and DB share a host clock, so the comparison is exact.
-      const startedAt = Date.now();
-      const ghToken = await exchangeCode(code);
-      const ghUser = await fetchUser(ghToken);
-
-      const requiredOrg = process.env.GITHUB_ORG;
-      if (requiredOrg) {
-        const isMember = await checkOrgMembership(ghToken, requiredOrg);
-        if (!isMember) {
-          console.error('[auth] github login callback failed: org_membership_denied');
-          res.status(403).json({
-            error: `Must be a member of the ${requiredOrg} GitHub organization`,
-          });
-          return;
-        }
-      }
-      phase = 'internal_error';
-
-      // #1631 PR1b: a passkey ceremony's sign-in leg. Look up by the GitHub id only: a username can be renamed
-      // and re-registered by someone else, and the leg must never link or create (Ruth §10 condition 3).
-      if (pending.ceremonyNonceHash) {
-        await completeCeremonyLeg(req, res, {
-          provider: 'github', ceremonyNonceHash: pending.ceremonyNonceHash,
-          lookup: () => db.user.findFirst({ where: { githubId: ghUser.id, deletedAt: null }, select: { id: true } }),
-        });
-        return;
-      }
-
-      // Upsert user — first check by githubUsername to handle seed data
-      // that may have a placeholder githubId
-      const existing = await db.user.findUnique({
-        where: { githubUsername: ghUser.login },
-      });
-      // Handle is NOT NULL (spec 047): a NEW GitHub user gets a legal,
-      // currently-free handle seeded from the login then the display name.
-      // Returning logins skip generation; the create path retries on a lost
-      // handle race, mirroring the Google/Apple paths.
-      const user = existing
-        ? await db.user.update({
-            where: { id: existing.id },
-            data: {
-              githubId: ghUser.id,
-              name: ghUser.name,
-              avatarUrl: ghUser.avatar_url,
-            },
-          })
-        : await provisionGithubUser(db, ghUser);
-
-      // #627 / spec 048: no workspace is provisioned at signup (the auto-personal
-      // org is retired). `isNew` is now purely an onboarding hint for the portal.
-      const isNew = user.createdAt.getTime() >= startedAt;
-
-      // Issue JWT
-      const login = await verifiedLoginEvidence(db, 'github');
-      const jwt = await signJwt({
-        login,
-        sub: user.id,
-        githubUsername: user.githubUsername ?? undefined,
-        roles: user.roles,
-        githubId: ghUser.id,
-      });
-
-      // Spec 025 FR-007 Option-C: when `returnTo` is set in the
-      // pending state, the caller wants to remain on the server
-      // domain (e.g., Phase 2's /oauth/authorize consent screen).
-      // Set the JWT as an HttpOnly `amalit_token` cookie on the
-      // server's own origin and redirect to the server-local path.
-      // The predicate in /auth/github already validated returnTo.
-      //
-      // **Cookie maxAge is derived from the JWT's `exp` claim**
-      // (rather than hardcoded to 7d) so cookie lifetime tracks
-      // JWT_EXPIRY env var changes automatically. Both expire
-      // together; the cookie's HttpOnly bit prevents a stale token
-      // from being read after expiry by JavaScript anyway.
-      //
-      // **`path: '/'`** is a deliberately broad scope: amalit_token
-      // is the universal session cookie. /mcp does NOT consume
-      // cookies (resolveAuthContext reads Authorization headers
-      // only; see src/middleware/auth.ts), so this doesn't bypass
-      // the explicit Bearer-token requirement at the MCP boundary.
-      //
-      // **Option-C honors the caller's returnTo regardless of isNew**,
-      // because the OAuth flow (the only Option-C caller in v1) needs to
-      // remain on the AS domain. Onboarding gating for new OAuth users is
-      // a Phase 2 concern (the consent screen can check user state inline).
-      if (pending.returnTo) {
-        const { exp } = decodeJwt(jwt);
-        const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          maxAge,
-          path: '/',
-        });
-        res.redirect(pending.returnTo);
-        return;
-      }
-
-      // #477 Sink 1: hand off via a single-use, short-TTL code instead of
-      // putting the 30-day JWT in the redirect URL. The portal's server `load`
-      // redeems it at POST /auth/session (server-to-server) and sets the cookie
-      // itself. redirect + isNew ride in the code record, not the URL. The
-      // GitHub-flow clientState binds the finishing browser (session fixation).
-      const handoffCode = await issueLoginCode({
-        login,
-        userId: user.id,
-        redirect: pending.redirect,
-        isNew,
-        clientState: pending.clientState ?? null,
-      });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
-      callbackUrl.searchParams.set('code', handoffCode);
-      res.redirect(callbackUrl.toString());
-    } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'github', phase, { status: 500, err });
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Google OAuth (Sign-in-with-Google, #581) — near-verbatim sibling of the
-  // GitHub pair above; see those handlers for the rationale comments. The
-  // shared pending-login-state store keys rows by provider, so a state minted
-  // for one provider can never be replayed against the other's callback.
-  // ---------------------------------------------------------------------------
-
-  app.get('/auth/google', authRate, async (req, res) => {
-    // Fail loud and early when the deployment doesn't carry the Google OAuth
-    // client — a 302 built with an undefined client_id would send the user to
-    // a Google error page instead.
-    // #7190: the shared check, which also decides whether /capabilities lists `signin-google`.
-    if (!isSignInProviderConfigured('google')) {
-      res.status(503).json({ error: 'Google login is not configured on this server' });
-      return;
-    }
-
-    const redirect = (req.query.redirect as string) || '/';
-
-    let returnTo: string | undefined;
-    const candidate = req.query.return_to;
-    if (candidate !== undefined) {
-      if (!isServerLocalPath(candidate)) {
-        res.status(400).json({
-          error: 'Invalid return_to: must be a server-local path (starts with / and not //, no protocol, no backslash, no control bytes).',
-        });
-        return;
-      }
-      returnTo = candidate;
-    }
-
-    const clientStateRaw = req.query.client_state;
-    const clientState = typeof clientStateRaw === 'string' && clientStateRaw !== ''
-      ? clientStateRaw
-      : undefined;
-
-    // #477 session-fixation binding, mandatory on the portal-handoff path —
-    // same contract as /auth/github (Codex #504 P2).
-    if (!returnTo && !clientState) {
-      res.status(400).json({
-        error: 'client_state is required — start login via the portal (/auth/start/google), not the backend URL directly.',
-      });
-      return;
-    }
-
-    const state = crypto.randomBytes(16).toString('hex');
-    // #2204: the OIDC nonce, independent of `state` and `client_state`; only its hash is stored.
-    const { nonce, nonceHash } = mintProviderNonce();
-    if (!(await persistStateOrFail(res, state, { provider: 'google', data: { redirect, returnTo, clientState, providerNonceHash: nonceHash } }))) {
-      return;
-    }
-    // #6772: the sign-in choice after "Switch account" asks for Google's account chooser; nothing else does.
-    res.redirect(buildGoogleAuthUrl(state, nonce, { selectAccount: req.query.select_account === '1' }));
-  });
-
-  app.get('/auth/google/callback', authRate, async (req, res) => {
-    const { code, state } = req.query as { code?: string; state?: string };
-
-    if (!code || !state) {
-      failLoginCallback(res, 'google', 'state_missing');
-      return;
-    }
-
-    const pending = await claimStateOrFail(res, state, 'google');
-    if (!pending) return;
-
-    // #2204: what the ID token's nonce must match. Null = a row with no nonce hash (ceremony or ordinary), refused before any
-    // exchange (#2282: no row is exempt).
-    const nonceExpected = nonceExpectation(pending);
-    if (!nonceExpected) {
-      refuseUnboundNonce('google', pending);
-      failLoginCallback(res, 'google', 'verify_failed');
-      return;
-    }
-
-    // Diagnostics phase marker — see the GitHub callback.
-    let phase: LoginFailureReason = 'exchange_failed';
-    try {
-      // #627 / spec 048: `isNew` derived from user-creation time (see the GitHub
-      // callback). Captured before the lookup.
-      const startedAt = Date.now();
-      // Identity comes from the VERIFIED ID-token claims (issuer, audience,
-      // signature against Google's JWKS) — never a bare decode.
-      const idToken = await exchangeGoogleCode(code);
-      phase = 'verify_failed';
-      const identity = await verifyGoogleIdToken(idToken, nonceExpected);
-      phase = 'internal_error';
-
-      // #1631 PR1b: a passkey ceremony's sign-in leg. Google was asked to re-authenticate (max_age=0, R154), so an
-      // auth_time older than this leg refuses. Lookup by the Google id only: no email link, no creation.
-      if (pending.ceremonyNonceHash) {
-        const reauthenticated = googleReauthenticatedSince(identity.authTime, pending.startedAt);
-        await completeCeremonyLeg(req, res, {
-          provider: 'google', ceremonyNonceHash: pending.ceremonyNonceHash,
-          lookup: async () => reauthenticated
-            ? db.user.findFirst({ where: { googleId: identity.sub, deletedAt: null }, select: { id: true } })
-            : null,
-        });
-        return;
-      }
-
-      // Match order per #581: by googleId → by verified email (link) → create.
-      const user = await resolveGoogleUser(identity);
-
-      // #627 / spec 048: no workspace provisioned at signup; `isNew` is an
-      // onboarding hint only.
-      const isNew = user.createdAt.getTime() >= startedAt;
-
-      // Same claim shape POST /auth/session rebuilds from the user row.
-      const login = await verifiedLoginEvidence(db, 'google');
-      const jwt = await signJwt({
-        login,
-        sub: user.id,
-        roles: user.roles,
-        ...(user.email ? { email: user.email } : {}),
-      });
-
-      // Spec 025 FR-007 Option-C — cookie maxAge derived from the JWT exp so
-      // both expire together (see the GitHub callback for the full rationale).
-      if (pending.returnTo) {
-        const { exp } = decodeJwt(jwt);
-        const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          maxAge,
-          path: '/',
-        });
-        res.redirect(pending.returnTo);
-        return;
-      }
-
-      // #477 Sink 1: single-use handoff code; the JWT never rides a URL.
-      const handoffCode = await issueLoginCode({
-        login,
-        userId: user.id,
-        redirect: pending.redirect,
-        isNew,
-        clientState: pending.clientState ?? null,
-      });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
-      callbackUrl.searchParams.set('code', handoffCode);
-      res.redirect(callbackUrl.toString());
-    } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'google', phase, { status: 500, err });
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // Apple OAuth (Sign in with Apple, #584) — sibling of the Google pair above;
-  // see the GitHub handlers for the shared-machinery rationale. Apple-specific:
-  // the callback is a POST (response_mode=form_post is forced by the `name
-  // email` scopes) carrying code/state/user as urlencoded form fields, and the
-  // user's name arrives in the `user` field on the FIRST authorization only.
-  // The shared pending-login-state store keys rows by provider, so a state
-  // minted for one provider can never be replayed against another's callback.
-  // ---------------------------------------------------------------------------
-
-  app.get('/auth/apple', authRate, async (req, res) => {
-    // All four vars are required together (client id for the authorize URL,
-    // team id + key id + private key for the token-call client secret) — a
-    // half-configured deployment must fail loud here, not 500 mid-callback.
-    // #7190: the shared check, which also decides whether /capabilities lists `signin-apple`.
-    if (!isSignInProviderConfigured('apple')) {
-      res.status(503).json({ error: 'Apple login is not configured on this server' });
-      return;
-    }
-
-    const redirect = (req.query.redirect as string) || '/';
-
-    let returnTo: string | undefined;
-    const candidate = req.query.return_to;
-    if (candidate !== undefined) {
-      if (!isServerLocalPath(candidate)) {
-        res.status(400).json({
-          error: 'Invalid return_to: must be a server-local path (starts with / and not //, no protocol, no backslash, no control bytes).',
-        });
-        return;
-      }
-      returnTo = candidate;
-    }
-
-    const clientStateRaw = req.query.client_state;
-    const clientState = typeof clientStateRaw === 'string' && clientStateRaw !== ''
-      ? clientStateRaw
-      : undefined;
-
-    // #477 session-fixation binding, mandatory on the portal-handoff path —
-    // same contract as /auth/github and /auth/google (Codex #504 P2).
-    if (!returnTo && !clientState) {
-      res.status(400).json({
-        error: 'client_state is required — start login via the portal (/auth/start/apple), not the backend URL directly.',
-      });
-      return;
-    }
-
-    const state = crypto.randomBytes(16).toString('hex');
-    // #2204: see the Google start route.
-    const { nonce, nonceHash } = mintProviderNonce();
-    if (!(await persistStateOrFail(res, state, { provider: 'apple', data: { redirect, returnTo, clientState, providerNonceHash: nonceHash } }))) {
-      return;
-    }
-    res.redirect(buildAppleAuthUrl(state, nonce));
-  });
-
-  // POST, not GET: Apple form_posts the result cross-site. The state lives in
-  // the server-side pending-login-state store (a DB row keyed by the body's
-  // `state`), NOT in a cookie — which is load-bearing: SameSite=Lax cookies
-  // are not sent on a cross-site POST, so a cookie-based state check here
-  // would always fail. Don't "fix" this into cookies. The route-scoped
-  // urlencoded parser is needed because the app only mounts JSON parsers
-  // globally.
-  app.post('/auth/apple/callback', authRate, express.urlencoded({ extended: false }), async (req, res) => {
-    // typeof guards, not a cast: repeated form fields (`code=a&code=b`) parse
-    // to arrays, which would slip past a bare truthiness check and 500 inside
-    // the exchange. Non-string shapes collapse to the same 400 as absent
-    // fields (mirrors POST /auth/session).
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const code = typeof body.code === 'string' ? body.code : '';
-    const state = typeof body.state === 'string' ? body.state : '';
-    const userField = body.user;
-
-    if (!code || !state) {
-      failLoginCallback(res, 'apple', 'state_missing');
-      return;
-    }
-
-    const pending = await claimStateOrFail(res, state, 'apple');
-    if (!pending) return;
-
-    // #2204: what the ID token's nonce must match. Null = a row with no nonce hash (ceremony or ordinary), refused before any
-    // exchange (#2282: no row is exempt).
-    const nonceExpected = nonceExpectation(pending);
-    if (!nonceExpected) {
-      refuseUnboundNonce('apple', pending);
-      failLoginCallback(res, 'apple', 'verify_failed');
-      return;
-    }
-
-    // Diagnostics phase marker — see the GitHub callback.
-    let phase: LoginFailureReason = 'exchange_failed';
-    try {
-      // #627 / spec 048: `isNew` derived from user-creation time (see the GitHub
-      // callback). Captured before the lookup.
-      const startedAt = Date.now();
-      // Identity comes from the VERIFIED ID-token claims (issuer, audience,
-      // signature against Apple's JWKS) — never a bare decode.
-      const idToken = await exchangeAppleCode(code);
-      phase = 'verify_failed';
-      const identity = await verifyAppleIdToken(idToken, nonceExpected);
-      phase = 'internal_error';
-
-      // #1631 PR1b: a passkey ceremony's sign-in leg. Lookup by the Apple id only: no email link, no creation.
-      // Apple offers no re-authentication request, so a silent Apple session is accepted (R154 known limit).
-      if (pending.ceremonyNonceHash) {
-        await completeCeremonyLeg(req, res, {
-          provider: 'apple', ceremonyNonceHash: pending.ceremonyNonceHash,
-          lookup: () => db.user.findFirst({ where: { appleId: identity.sub, deletedAt: null }, select: { id: true } }),
-        });
-        return;
-      }
-
-      // First-authorization-only name capture; null on every later login.
-      const name = parseAppleUserField(userField);
-
-      // Match order per #584: by appleId → by verified email (link) → create.
-      const user = await resolveAppleUser(identity, name);
-
-      // #627 / spec 048: no workspace provisioned at signup; `isNew` is an
-      // onboarding hint only.
-      const isNew = user.createdAt.getTime() >= startedAt;
-
-      // Same claim shape POST /auth/session rebuilds from the user row.
-      const login = await verifiedLoginEvidence(db, 'apple');
-      const jwt = await signJwt({
-        login,
-        sub: user.id,
-        roles: user.roles,
-        ...(user.email ? { email: user.email } : {}),
-      });
-
-      // Spec 025 FR-007 Option-C — cookie maxAge derived from the JWT exp so
-      // both expire together (see the GitHub callback for the full rationale).
-      if (pending.returnTo) {
-        const { exp } = decodeJwt(jwt);
-        const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          maxAge,
-          path: '/',
-        });
-        res.redirect(pending.returnTo);
-        return;
-      }
-
-      // #477 Sink 1: single-use handoff code; the JWT never rides a URL.
-      const handoffCode = await issueLoginCode({
-        login,
-        userId: user.id,
-        redirect: pending.redirect,
-        isNew,
-        clientState: pending.clientState ?? null,
-      });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
-      callbackUrl.searchParams.set('code', handoffCode);
-      res.redirect(callbackUrl.toString());
-    } catch (err) {
-      Sentry.captureException(err);
-      failLoginCallback(res, 'apple', phase, { status: 500, err });
-    }
-  });
-
-  // ---------------------------------------------------------------------------
-  // OAuth 2.1 Authorization Server (spec 025 Phase 2)
-  // ---------------------------------------------------------------------------
-
-  // Phase 2A advertises the RFC 9728 PRM + RFC 8414 AS metadata
-  // endpoints. /oauth/register, /oauth/authorize, /oauth/token land
-  // in later sub-PRs (2B/2C/2D). The metadata endpoint MUST advertise
-  // /oauth/register even before the handler exists — per EF-001,
-  // Claude Desktop silently bails when registration_endpoint is
-  // absent from AS metadata, so advertising it (even if the URL
-  // 404s until 2B lands) is what unblocks the OAuth dance discovery.
-  //
-  // #560/#1239: build both email-send limiters ONCE and share their stores
-  // across /auth/email and /oauth/authorize/email. Alternating routes must
-  // neither double one recipient's cap nor give one IP two send budgets.
-  const emailSendPerIpRateLimit = buildEmailSendPerIpRateLimit();
-  const emailRecipientRateLimit = buildEmailRecipientRateLimit();
-  mountOAuthRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
-
-  // ---------------------------------------------------------------------------
-  // Email magic-link auth
-  // ---------------------------------------------------------------------------
-
-  // #560: both brakes run BEFORE the handler, so a throttled request never
-  // reaches Resend. Per-IP bounds one attacker; per-address bounds what one
-  // victim's inbox receives, which per-IP cannot do — spreading a single
-  // target across many source addresses is how an email bomb is actually sent.
-  app.post(
-    '/auth/email',
-    // Validate FIRST: the limiters must only ever count requests that will
-    // actually attempt a send. See validateEmailSendRequest for why this
-    // ordering is the fix rather than a style choice.
-    validateEmailSendRequest,
-    emailSendPerIpRateLimit,
-    // #2257: bot check after the no-send validation and before the recipient
-    // limiter, so a refused request neither burns a token nor a victim's budget.
-    requireSignupBotCheck,
-    emailRecipientRateLimit,
-    async (req, res) => {
-      const { redirect } = req.body as { redirect?: string };
-
-      // Already validated by `validateEmailSendRequest` above, which answered
-      // 400 for anything unsendable BEFORE the limiters counted it. The handler
-      // reads that result rather than re-deriving it: a second copy of the rule
-      // here is exactly what drifted from the first (@codex, PR #1238), where a
-      // whitespace-only `client_state` was skipped by both budgets and still
-      // sent mail.
-      //
-      // #505: the nonce binds every handoff code to one browser
-      // (session-fixation defense). The portal supplies it via
-      // /auth/start/email; a direct caller without it would otherwise mint an
-      // unbound, transferable code any browser could redeem.
-      const { emailSend } = req as typeof req & { emailSend: { email: string; clientState: string } };
-      const clientStateHash = crypto
-        .createHash('sha256')
-        .update(emailSend.clientState)
-        .digest('hex');
-      try {
-        await sendMagicLink(emailSend.email, db, redirect, clientStateHash);
-        res.json({ ok: true });
-      } catch (err) {
-        Sentry.captureException(err);
-        respondInternalFault(res, 'auth/email', err);
-      }
-    },
-  );
-
-  app.get('/auth/email/verify', authRate, async (req, res) => {
-    const { token, redirect: redirectParam, return_to: returnToRaw } = req.query as {
-      token?: string;
-      redirect?: string;
-      return_to?: unknown;
-    };
-    if (!token) {
-      res.status(400).json({ error: 'Missing token' });
-      return;
-    }
-
-    // #804 Option-C: `return_to` rides in the emailed verify URL (appended by
-    // sendMagicLink for links requested from the OAuth email-entry page).
-    // Validate with the SAME strict server-local-path predicate as the
-    // github/google/apple legs — and BEFORE consuming the single-use token, so
-    // a tampered value 400s without burning a link the user could still use.
-    let returnTo: string | undefined;
-    if (returnToRaw !== undefined) {
-      if (!isServerLocalPath(returnToRaw)) {
-        res.status(400).json({
-          error: 'Invalid return_to: must be a server-local path (starts with / and not //, no protocol, no backslash, no control bytes).',
-        });
-        return;
-      }
-      returnTo = returnToRaw;
-    }
-
-    try {
-      // #627 / spec 048: `isNew` derived from user-creation time (see the GitHub
-      // callback). Captured before the upsert.
-      const startedAt = Date.now();
-      const result = await verifyMagicLink(token, db);
-      if (!result) {
-        res.status(400).json({ error: 'Invalid or expired token' });
-        return;
-      }
-      // #505 (Codex #511 P2): a token minted before this deploy — or by any path
-      // that skipped the clientState requirement — carries no binding hash.
-      // Refuse it rather than mint an UNBOUND, transferable handoff code (which
-      // would leave the email fixation gap open for still-valid legacy tokens).
-      // Fail closed: the user re-requests and gets a bound link. verifyMagicLink
-      // has already consumed the token, so there's nothing to clean up.
-      //
-      // #804 Option-C exemption: a token minted via /oauth/authorize/email
-      // carries NO clientStateHash by design — the magic link opens out-of-band
-      // (on iOS, the system browser OUTSIDE the app's auth session), so binding
-      // to the requesting browser is impossible. The Option-C branch below
-      // mints no handoff code (it sets the amalit_token cookie on THIS origin
-      // and redirects to the validated server-local return_to), so there is
-      // nothing to bind — the same exemption the github/google/apple Option-C
-      // legs document. An unbound token WITHOUT a return_to still fails closed
-      // here; a BOUND (portal) token always takes the handoff path below, so
-      // appending return_to to a portal link cannot bypass the #505 binding.
-      const isOptionC = !result.clientStateHash && returnTo !== undefined;
-      if (!result.clientStateHash && !isOptionC) {
-        res.status(400).json({ error: 'Invalid or expired token' });
-        return;
-      }
-
-      // Upsert user by email (+ pool principal, #692; one retry on a lost email-unique race, #442).
-      const user = await provisionEmailUser(db, result.email);
-
-      // #627 / spec 048: no workspace provisioned at signup; `isNew` is an
-      // onboarding hint only.
-      const isNew = user.createdAt.getTime() >= startedAt;
-
-      // #4339 (decision of 2026-11-17, recorded on the private tracker): sign-in never depends on a passkey and never prompts for one, whatever the
-      // passkey switches say and whatever passkeys this person holds. A passkey is asked for only by an act that needs
-      // one (signing). This reverses the #1897 B1 step that redirected here to /auth/passkey/sign-in (the passkey-for-every-magic-link
-      // rule, withdrawn 2026-11-18 (Holger)),
-      // which dead-ended every user without a passkey. Nothing on a sign-in path begins a passkey step now: a valid magic
-      // link signs the user in (hrn:node:hadronmemory.com:specs:cor:aut:030:01).
-      // #804 Option-C: same contract as the github/google/apple callbacks —
-      // set the JWT as an HttpOnly `amalit_token` cookie on THIS server's
-      // origin and 302 to the validated server-local return_to (the original
-      // /oauth/authorize URL), which then renders consent and completes the
-      // standard code+PKCE dance. Cookie maxAge derived from the JWT exp so
-      // both expire together (see the GitHub callback for the full
-      // rationale). Option-C honors return_to regardless of isNew.
-      const login = await verifiedLoginEvidence(db, 'email');
-      if (isOptionC) {
-        const jwt = await signJwt({
-          login,
-          sub: user.id,
-          roles: user.roles,
-          ...(user.email ? { email: user.email } : {}),
-        });
-        const { exp } = decodeJwt(jwt);
-        const maxAge = exp ? exp * 1000 - Date.now() : 7 * 24 * 60 * 60 * 1000;
-        setRenamedCookie(res, AUTH_COOKIE_NAME, jwt, {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          maxAge,
-          path: '/',
-        });
-        res.redirect(returnTo!);
-        return;
-      }
-
-      // #477 Sink 1: hand off via a single-use code, not the JWT-in-URL.
-      // #505 session-fixation binding: the handoff code inherits the
-      // clientStateHash stored on the token at request time (the SHA-256 of the
-      // portal's browser nonce). At /auth/session the redeeming browser must
-      // present the matching raw nonce from its cookie — so the browser that
-      // REQUESTED the link is the only one that can complete sign-in. (This
-      // makes email magic links same-browser-only by design; cross-device open
-      // is intentionally no longer supported — the fixation defense requires it.)
-      // Custom redirect (e.g., from invite link) takes priority; otherwise the
-      // portal's default landing (it branches on `isNew` itself for onboarding).
-      // `redirectParam` rides in the emailed verify URL, so validate it with the
-      // strict server-local-path predicate before using it as the post-login
-      // redirect — a tampered `&redirect=https://evil` must not become an open
-      // redirect (PR #770 review, Copilot). Falls back to `/` when not local.
-      const dest = redirectParam && isServerLocalPath(redirectParam) ? redirectParam : '/';
-      const code = await issueLoginCode({
-        login,
-        userId: user.id,
-        redirect: dest,
-        isNew,
-        clientStateHash: result.clientStateHash,
-      });
-      const frontendUrl =
-        process.env.FRONTEND_URL || 'http://localhost:5173';
-      const callbackUrl = new URL('/auth/callback', frontendUrl);
-      callbackUrl.searchParams.set('code', code);
-      res.redirect(callbackUrl.toString());
-    } catch (err) {
-      Sentry.captureException(err);
-      respondInternalFault(res, 'auth/email/verify', err);
-    }
-  });
-
-  // #792 — dev-only login (triple-gated: DEV_LOGIN_ENABLED + non-production
-  // NODE_ENV + localhost Host; otherwise indistinguishable from a 404).
-  mountDevLoginRoutes(app, db);
-  mountPasskeyCeremonyRoutes(app);
+  // The ceremony pages of core and platform stand between them, so auth names several mounts and not one.
+  moduleManifests.auth.routes.providerSignIn(app);
+  moduleManifests.auth.routes.oauth(app);
+  moduleManifests.auth.routes.emailSignIn(app);
+  moduleManifests.auth.routes.devLogin(app);
+  moduleManifests.auth.routes.passkeyCeremony(app);
   // #1632 S2b-2 (cor:dmo:130:08): the signing ceremony page; mounted only when the signing switch is on (#1895).
   moduleManifests.core.routes.signingCeremony(app);
   // #3649 slice C: the grant signing ceremony, on the same switch.
   mountGrantSigningCeremonyRoutes(app);
   mountGrantSelectionSigningCeremonyRoutes(app);
   mountSecretChangeCeremonyRoutes(app);
-  // #6560: the passkey confirmation page for API-key minting, account deletion and OWNER grants.
-  mountActConfirmationRoutes(app);
+  moduleManifests.auth.routes.actConfirmation(app);
   mountSecretRevealRoutes(app);
-  mountPasskeySignInRoutes(app);
-  mountFreshSignInRoutes(app, { emailSendPerIpRateLimit, emailRecipientRateLimit });
-
-  // #477 Sink 1 — login handoff exchange. The portal's server `load` (NOT the
-  // browser) POSTs the one-time code from /auth/callback?code=… here and gets
-  // the session JWT back in the response body, which it seats as an HttpOnly
-  // cookie on the portal origin. The JWT never rides in a browser-visible URL.
-  // `clientState` (GitHub flow) is the raw browser nonce the portal read from
-  // its HttpOnly cookie; the code's stored hash must match (session fixation).
-  app.post('/auth/session', sessionAuthRate, async (req, res) => {
-    const body = (req.body ?? {}) as { code?: unknown; clientState?: unknown };
-    const code = typeof body.code === 'string' ? body.code : '';
-    const clientState = typeof body.clientState === 'string' ? body.clientState : undefined;
-    if (!code) {
-      res.status(400).json({ error: 'Missing code' });
-      return;
-    }
-
-    const redeemed = await redeemLoginCode(code, clientState);
-    if (!redeemed) {
-      // Unknown / expired / already-redeemed / clientState mismatch all collapse
-      // to one uninformative error (no probing signal).
-      res.status(400).json({ error: 'Invalid or expired code' });
-      return;
-    }
-
-    const user = await db.user.findUnique({ where: { id: redeemed.userId } });
-    if (!user) {
-      res.status(400).json({ error: 'Invalid or expired code' });
-      return;
-    }
-
-    // Rebuild the same claim set the GitHub/email flows used to mint, from the
-    // authoritative user row (roles may have changed since the code was issued).
-    const jwt = await signJwt({
-      login: redeemed.login,
-      ...(redeemed.signInId ? { sid: redeemed.signInId } : {}),
-      sub: user.id,
-      roles: user.roles,
-      ...(user.githubUsername ? { githubUsername: user.githubUsername } : {}),
-      ...(user.githubId != null ? { githubId: user.githubId } : {}),
-      ...(user.email ? { email: user.email } : {}),
-    });
-
-    res.json({ token: jwt, redirect: redeemed.redirect, isNew: redeemed.isNew });
-  });
-
-  app.get('/auth/me', userAuthRate, async (req, res) => {
-    const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      res.status(401).json({ error: 'No token provided' });
-      return;
-    }
-    try {
-      const payload = await verifyAuthenticatedJwt(authHeader.slice(7), db);
-      // Admin impersonation: this endpoint bypasses resolveAuthContext (and so
-      // the session-row re-validation), so an impersonation token is rejected
-      // outright rather than echoing the target's profile.
-      if (payload.imp) {
-        res.status(401).json({ error: 'Impersonation tokens are not accepted here' });
-        return;
-      }
-      // findFirst + deletedAt so a soft-deleted user's still-unexpired JWT
-      // stops returning their profile here too. `resolveJwt` has had this
-      // liveness check since #662 ("deleteUser must cut off ALL credentials
-      // immediately"); this endpoint verifies the JWT directly and had been
-      // missing it, so the two disagreed for up to a token lifetime.
-      const user = await db.user.findFirst({ where: { id: payload.sub, deletedAt: null } });
-      if (!user) {
-        res.status(404).json({ error: 'User not found' });
-        return;
-      }
-      // #5097 (cor:api:010:01): a BILLING-only user does the ledger writes and nothing else, judged on the stored row.
-      if (isBillingOnlyPrincipal({ userId: user.id, roles: user.roles })) {
-        res.status(403).json({ error: 'Forbidden', code: 'FORBIDDEN' });
-        return;
-      }
-      res.json({
-        id: user.id,
-        githubId: user.githubId,
-        githubUsername: user.githubUsername,
-        identityProvider: user.identityProvider,
-        name: user.name,
-        email: user.email,
-        avatarUrl: user.avatarUrl,
-        roles: user.roles,
-      });
-    } catch {
-      res.status(401).json({ error: 'Invalid or expired token' });
-    }
-  });
+  moduleManifests.auth.routes.passkeySignIn(app);
+  moduleManifests.auth.routes.freshSignIn(app);
+  moduleManifests.auth.routes.session(app);
 
   // ---------------------------------------------------------------------------
   // GraphQL
@@ -1346,7 +419,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       typeDefs,
       // #6234: each root field runs under its position in the operation, so a host key's one use row is in root-field order.
       resolvers: withRootFieldOrdinals(deploymentResolvers),
-      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
+      plugins: [sentryApolloPlugin, impersonationReadOnlyPlugin, staleSessionHeaderPlugin, signedOutRefDoorsPlugin, billingOnlyPlugin, workerCredentialSurfacePlugin, taskWarningsPlugin, deliveryPendingPlugin, hostKeyUsePlugin, requestReadCachesPlugin, complexityAdmissionPlugin(admission), memoryPressurePlugin(), requestTelemetryPlugin],
       // #918 — typed client errors carry their stable `extensions.code`.
       // The mapping list lives beside the Sentry predicate that reads it.
       formatError: formatGraphQLError,
@@ -2047,22 +1120,6 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
   // #430: interval-only retries of recorded Git failures; helper skips tests and the disable flag.
   startGitMirrorObligationSweepLoop(db);
 
-  // #1770 — retention for account-merge consent requests: a retired request
-  // is deleted 30 days after the later of its expiry and consumption
-  // (cor:api:010:02), in bounded batches. Live proofs and sealed receipts stay.
-  // #1793: bounded inactive-counter retention, identical with/without the optional bus.
-  if (process.env.NODE_ENV !== 'test') {
-    startRateBucketCleanupLoop(()=>cleanupRateBuckets(db),error=>{
-      const raw=error && typeof error==='object' ? (error as {code?:unknown}).code : undefined;
-      const code=typeof raw==='string' && /^(P\d{4}|[0-9A-Z]{5})$/.test(raw) ? raw : 'UNKNOWN';
-      console.error('rate-limit cleanup failed',{code});
-    });
-  }
-
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_MERGE_CONSENT_SWEEP !== 'true') {
-    startMergeConsentSweepLoop(db);
-  }
-
   // #5608 (refs #1443): daily usage_events size and growth report (log line, optional Sentry alarm). Read-only, and
   // deliberately not part of /health or /ready (cor:api:270:01). The helper skips tests and the disable flag.
   startUsageGrowthReportLoop(db);
@@ -2097,30 +1154,17 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     else if (off !== 'NODE_ENV=test') console.warn(`pii_access_sweep.disabled reason=${off} retention=off`);
   }
 
-  // #3122: transient passkey/signing ceremonies; independent of feature flags so old rows still retire.
-  startPasskeyCeremonySweepLoop(db);
   startSecretChangeSweepLoop(db);
-
-  // #155 — collect unused DCR OAuth clients 7 days past their expiry (soft delete). Dry run, logging
-  // the count it would collect, until OAUTH_CLIENT_GC_ENABLED=true (R220).
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_OAUTH_CLIENT_GC !== 'true') {
-    startOauthClientGcLoop(db);
-  }
 
   // #4178 — end the grants of agents whose installation lapsed with no write door (licence expiry/revoke, deleted organization).
   if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_GRANT_LAPSE_SWEEP !== 'true') {
     startGrantLapseSweepLoop(db);
   }
 
-  // #1647 — resume pending notices of admin-initiated account erasures (restart-safe outbox).
-  if (process.env.NODE_ENV !== 'test' && process.env.DISABLE_USER_DELETION_NOTICES !== 'true') {
-    startUserDeletionNoticeLoop(db);
-  }
-
-  // #1631 PR2 — send every passkey registration's email notice (restart-safe outbox). Dark with the
-  // registration switch: nothing registers while it is off, so the loop doesn't run either.
-  if (process.env.NODE_ENV !== 'test' && signingSurfacePolicy().registration) {
-    startPasskeyRegistrationNoticeLoop(db);
+  // #6899: auth's jobs (`modules/auth/jobs/authJobs.ts`), in their order, here, where the last of them stood. Each is
+  // off in tests and behind its own switch, as it was here.
+  for (const job of moduleManifests.auth.jobs) {
+    if (job.disabledReason() === null) await job.start();
   }
 
   // Background job (#930, narrowed by #1114): end sessions past `expiresAt`,

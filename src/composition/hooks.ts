@@ -25,6 +25,8 @@
  * | `erasePersonOwnedData`, `releasePersonHoldsAndSessions`, `erasePersonConnections`, `erasePersonMemberships`, `deleteOwnerSecrets`, `endPersonGrants`, `removeOrganizationChatTools` | `platform` (which calls `core` for `core`'s tables) |
  * | A member leaves an organization, required: `endDepartedMemberGrants` | `platform` (the grants the person holds in that organization's Apps) |
  * | A person's access is reduced, required: `personAccessReduced` | `platform` (the session credentials of workers the person may no longer hold) |
+ * | Is a worker session's credential live, required: `checkWorkerSessionCredential` | `platform` (the switch, the first switch-on, the session and its hold) |
+ * | Is it still live inside an authorized transaction, required: `workerSessionCredentialLiveInTx` | `platform` (the same ends, under a share lock, writing nothing) |
  *
  * | Slot of `core` (`needs.ts`) | Filled by |
  * |---|---|
@@ -176,7 +178,7 @@ import { registerOwnRightReader } from '../modules/platform/lib/appMemoryLinks.j
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from './appRowActs.js';
 import { holdsContentReadIndependently } from '../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { endDepartedMemberGrants } from '../modules/platform/lib/grants/departure.js';
-import { personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
+import { acceptWorkerSessionCredential, workerSessionCredentialLiveInTx, personAccessReduced } from '../modules/platform/lib/workerSessionCredential.js';
 import { assertLedgerSnapshotFresh, detachOwnerFromLedger } from '../modules/billing/lib/metering/ledgerOwner.js';
 import { fillCore, fillCoreAuthNeeds, fillCoreDbClientNeeds } from '../modules/core/fill.js';
 import {
@@ -225,6 +227,9 @@ export function provideAuthNeeds(): void {
   authNeeds.provide('endDepartedMemberGrants', 'platform', endDepartedMemberGrants);
   // A person's access is reduced (`auth/needs.ts`, "A person's access is reduced").
   authNeeds.provide('personAccessReduced', 'platform', personAccessReduced);
+  authNeeds.provide('checkWorkerSessionCredential', 'platform', acceptWorkerSessionCredential);
+  // #7701 item 2: the same credential judged again inside an authorized transaction (`liveTxContext`).
+  authNeeds.provide('workerSessionCredentialLiveInTx', 'platform', workerSessionCredentialLiveInTx);
 }
 
 /**
@@ -334,7 +339,7 @@ export function providePlatformNeeds(): void {
   // Host keys (`platform/needs.ts`, "`hostKeys`"): `team`'s three functions as they are. `recordedKeyCall` is the
   // one `core`'s slot `recordedCall` is filled with above, so one call is one use row whichever module's door ran it.
   platformNeeds.provide('hostKeys', 'team', async () => teamHostKeys);
-  // `proj`'s two slots (`platform/needs.ts`, "Two slots of `proj`"): its own functions as they are, on the client the caller hands them.
+  // `proj`'s three slots (`platform/needs.ts`, "Three slots of `proj`"): its own functions as they are, on the client the caller hands them.
   platformNeeds.provide('projectZero', 'proj', async () => projProjectZero);
   platformNeeds.provide('modelGroups', 'proj', async () => projModelGroups);
   // `taskRefs` (`platform/needs.ts`, "`taskRefs`"): `proj`'s `resolveTaskRef` as it is (hadron-server#7497).

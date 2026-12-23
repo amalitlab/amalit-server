@@ -39,6 +39,23 @@ function sourceFiles(dir: string): string[] {
 const files = sourceFiles(src).map((file) => ({ name: relative(src, file).split(sep).join('/'), body: readFileSync(file, 'utf8') }));
 
 /**
+ * #7876: the scans below used to strip the comments of every file in every test, which took about 3.5 s a test on an
+ * idle machine and passed the 5 s default on a loaded CI shard. Now a file is stripped only when its raw text holds the
+ * name a test looks for (a file whose text lacks the name can hold no call, import or mention of it, so nothing is
+ * missed), and at most once.
+ */
+const stripped = new Map<string, string>();
+const codeOf = (file: { name: string; body: string }): string => {
+  let out = stripped.get(file.name);
+  if (out === undefined) stripped.set(file.name, (out = code(file.body)));
+  return out;
+};
+/** The files whose raw text holds `name`: every file that could name it in code. */
+const holding = (name: string) => files.filter((f) => f.body.includes(name));
+/** Room for reading a few files on a loaded shard; the scans no longer touch the whole tree. */
+const SCAN_TIMEOUT_MS = 30_000;
+
+/**
  * The text without its comments, so a comment that mentions a name is no caller. Strings stay (none of these names is in
  * one). The TypeScript scanner tells a comment from a `/*` or `//` inside a string, a template or a line comment, which a
  * regex pass cannot; a regex literal is not told apart from a division, and none is in these files' calls.
@@ -63,8 +80,8 @@ function code(body: string): string {
 }
 
 /** Whether `body`, the source of `name` (a path from `src/`), imports `target` (a path from `src/`), by a relative or a rooted specifier. */
-function imports(name: string, body: string, target: string): boolean {
-  for (const [, specifier] of code(body).matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
+function imports(name: string, body: string, target: string, text = code(body)): boolean {
+  for (const [, specifier] of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\bexport\s*\*\s*from\s*)['"]([^'"]+)['"]/g)) {
     const resolved = specifier!.startsWith('.') ? posix.join(dirname(name), specifier!) : specifier!;
     if (resolved === target || resolved.endsWith(`/${target}`)) return true;
   }
@@ -74,11 +91,12 @@ function imports(name: string, body: string, target: string): boolean {
 describe("#7542 the roster's terminal field and platform's workerTerminalView have no caller that could forget to await them", () => {
   it("platform's workerTerminalView is called by the two field resolvers only, once each, and they hand its promise to GraphQL", () => {
     const callers: Record<string, number> = {};
-    for (const { name, body } of files) {
+    for (const file of holding('workerTerminalView')) {
+      const { name, body } = file;
       if (name === PLATFORM_CALL) continue; // its definition, which only asks the slot
       // A file that takes the name from platform's call file (an import, a re-export or an import()).
-      if (!imports(name, body, PLATFORM_CALL.replace(/\.ts$/, '.js')) || !/\bworkerTerminalView\b/.test(code(body))) continue;
-      callers[name] = (code(body).match(/\bworkerTerminalView\s*\(/g) ?? []).length;
+      if (!imports(name, body, PLATFORM_CALL.replace(/\.ts$/, '.js'), codeOf(file)) || !/\bworkerTerminalView\b/.test(codeOf(file))) continue;
+      callers[name] = (codeOf(file).match(/\bworkerTerminalView\s*\(/g) ?? []).length;
     }
     expect(callers).toEqual({ [WORKER]: 1, [ROSTER]: 1 });
     // Each call is the field resolver's whole answer: returned as it is, never read on.
@@ -86,22 +104,22 @@ describe("#7542 the roster's terminal field and platform's workerTerminalView ha
     expect(worker).toMatch(/\n\s*return\s+workerTerminalView\(worker\.terminal\);\n/);
     const roster = files.find((f) => f.name === ROSTER)!.body;
     expect(roster).toMatch(/\n\s*terminal:\s*\(r: RosterRow\)\s*=>\s*workerTerminalView\(r\.terminal\),\n/);
-  });
+  }, SCAN_TIMEOUT_MS);
 
   it("team's own workerTerminalView is reached by the slot's two fillers only (the server's and the test setup's)", () => {
-    const importers = files
-      .filter(({ name, body }) => imports(name, body, TEAM_VIEW) && /\bworkerTerminalView\b/.test(code(body)))
+    const importers = holding('workerTerminalView')
+      .filter((file) => imports(file.name, file.body, TEAM_VIEW, codeOf(file)) && /\bworkerTerminalView\b/.test(codeOf(file)))
       .map(({ name }) => name);
-    expect(importers.sort()).toEqual(['composition/hooks.ts', 'composition/test/fillAboveCore.ts']);
-  });
+    expect(importers.sort()).toEqual(['composition/hooks.ts', 'modules/team/test/fill.ts']);
+  }, SCAN_TIMEOUT_MS);
 
   it('the resolver map\'s TeamRosterEntry is named in code only where it is defined', () => {
-    const naming = files.filter(({ name, body }) => name !== SDL && /\bTeamRosterEntry\b/.test(code(body))).map(({ name }) => name);
+    const naming = holding('TeamRosterEntry').filter((file) => file.name !== SDL && /\bTeamRosterEntry\b/.test(codeOf(file))).map(({ name }) => name);
     expect(naming).toEqual([ROSTER]);
-    const roster = code(files.find((f) => f.name === ROSTER)!.body);
+    const roster = codeOf(files.find((f) => f.name === ROSTER)!);
     expect(roster.match(/\bTeamRosterEntry\b/g)).toHaveLength(1);
     expect(roster).toMatch(/\n {2}TeamRosterEntry: \{\n/);
-  });
+  }, SCAN_TIMEOUT_MS);
 });
 
 describe('the pin\'s own readers (#7747)', () => {
@@ -120,6 +138,13 @@ describe('the pin\'s own readers (#7747)', () => {
     expect(out).toContain('/* y */'); // inside a template string: text, not a comment
   });
 
+  it('code() counts the braces of an object inside a `${ }`, so a comment after it is still dropped (#7805 L-2)', () => {
+    const out = code('const t = `a ${ {k: 1}.k /* gonecomment */ } b`; keep(1);');
+    expect(out).not.toContain('gonecomment');
+    expect(out).toContain('keep(1)');
+    expect(out).toContain('b`'); // the template's own tail survives
+  });
+
   it('imports() resolves a relative specifier against the importing file, and still takes a rooted one', () => {
     const target = 'modules/team/lib/workerTerminal.js';
     expect(imports('modules/team/api/x.ts', "import { a } from '../lib/workerTerminal.js';", target)).toBe(true);
@@ -128,5 +153,13 @@ describe('the pin\'s own readers (#7747)', () => {
     expect(imports('composition/hooks.ts', "import { a } from '../modules/team/lib/workerTerminal.js';", target)).toBe(true);
     expect(imports('modules/proj/lib/x.ts', "import { a } from './workerTerminal.js';", target)).toBe(false);
     expect(imports('modules/team/lib/x.ts', "// import { a } from './workerTerminal.js';", target)).toBe(false);
+  });
+
+  it('imports() takes a rooted specifier, with or without a prefix before the path from src/, and not a longer name (#7805 L-1)', () => {
+    const target = 'modules/team/lib/workerTerminal.js';
+    expect(imports('x.ts', "import { a } from 'modules/team/lib/workerTerminal.js';", target)).toBe(true);
+    expect(imports('x.ts', `import { a } from 'src/${target}';`, target)).toBe(true);
+    expect(imports('x.ts', `import { a } from 'xmodules/team/lib/workerTerminal.js';`, target)).toBe(false);
+    expect(imports('x.ts', "import { a } from 'modules/team/lib/other.js';", target)).toBe(false);
   });
 });

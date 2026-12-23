@@ -14,7 +14,8 @@
  *    worker is assigned to that host with its workdir confirmed (the launch readers' ASSIGNMENT_IN_EFFECT);
  *  - the session runs on that host: a host-launched session names it as its launch host; for a hand-started one it is
  *    the worker's sole live registration (#4294 §10, Rook P2-1; Peter's ruling, team chat #110707);
- *  - the worker's Agent is SHORT_LIVED (the Agent its open session was bound under, as #4223 reads it);
+ *  - the worker is SHORT_LIVED: its own lifecycle when it has one (#6211), else that of the Agent its open session was
+ *    bound under, as #4223 reads it (`workerLifecycle`);
  *  - the worker is the assignee of no PENDING or STARTED task. A task waiting on its open children is STARTED, so
  *    050:10's G7 is covered.
  *

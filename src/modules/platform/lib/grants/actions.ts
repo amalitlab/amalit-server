@@ -70,6 +70,14 @@ export interface ActionDefinition {
   /** #4162: who may hold a grant of this action for it to cover a worker's act (see {@link GrantReach}). Absent means `WORKER`, the narrowest. Code-only: never stored or served. */
   reach?: GrantReach;
   /**
+   * #7737 (cor:acl:140:06, Proposed as built): `false` when a grant of this action never reaches a headless RUN of its agent, so a run
+   * lists the grant but reads `allows: false` (`readRunAgentGrants`). Absent means the answer is unchanged. A property of its own:
+   * `enforcement` and `reach` cannot stand in for it (`workers.staff` is `SERVER`, and `schedule.create` has the same `reach`). Set where only a
+   * worker session can record a use (`act.described`, `prod.read`) or where the door refuses a run (`workers.staff`, `app.members`).
+   * Code-only like `reach`: never stored or served. Only `false` or absent is valid.
+   */
+  reachesRuns?: false;
+  /**
    * #4162 (cor:acl:140:10 line 4: "the action's own declaration"): the names of the parameters whose value may be a LIST of ids, a
    * grant covering an act on any member. Every other parameter takes one id only (a list names nothing). Code-only like `reach`, so
    * the stored and served parameter shape (name, type, refusesWildcard) is unchanged.
@@ -95,11 +103,11 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
   // #6159: a signed grant names the App itself, with no parameter to widen.
   {
     name: 'workers.staff', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'SERVER',
-    issuerRule: 'APP_MANAGER', summaryTemplate: 'Staff workers in {app}', reach: 'WORKER_OR_ROLE_AGENT',
+    issuerRule: 'APP_MANAGER', summaryTemplate: 'Staff workers in {app}', reach: 'WORKER_OR_ROLE_AGENT', reachesRuns: false,
   },
   {
     name: 'app.members', source: 'PLATFORM', parameters: [], tool: null, enforcement: 'SERVER',
-    issuerRule: 'APP_MANAGER', summaryTemplate: 'Manage members in {app}', reach: 'WORKER_OR_ROLE_AGENT',
+    issuerRule: 'APP_MANAGER', summaryTemplate: 'Manage members in {app}', reach: 'WORKER_OR_ROLE_AGENT', reachesRuns: false,
   },
   {
     name: 'schedule.create', source: 'PLATFORM', parameters: [ENTRY_NODE], tool: null, enforcement: 'SERVER',
@@ -113,7 +121,8 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
   },
   // #3823 (ruling 0267, cor:agt:040:11 r8): the two boot-prompt grants. The edit names ONE source node (a single value, enforced
   // where it is spent); the batch names the compiled prompts it covers. The signer must manage the App, and what more the signer must
-  // manage for the named node is judged where the grant is spent (src/lib/grants/bootPromptGrant.ts), on the node itself.
+  // manage for the named node is judged where the grant is spent (src/lib/grants/bootPromptGrant.ts), on the node itself; for the
+  // edit's source in an Agent's own system memory, when it is signed too (issuers.ts, hadron-internal#135).
   {
     name: 'bootprompt.source.edit', source: 'PLATFORM', parameters: [{ name: 'sourceNode', type: 'node-ref', refusesWildcard: true }], tool: null,
     enforcement: 'SERVER', issuerRule: 'APP_MANAGER', summaryTemplate: 'Change the text of the boot prompt source {sourceNode} in {app}, once, within an hour',
@@ -215,7 +224,7 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
       { name: 'query-shape', type: 'prod-query-shape', refusesWildcard: true },
     ],
     summaryTemplate: 'Read {target} of production, only: {query-shape}',
-    reach: 'WORKER_OR_ROLE_AGENT',
+    reach: 'WORKER_OR_ROLE_AGENT', reachesRuns: false,
   },
   // #6406 (cor:acl:140:02 "The described act"; Holger QPS A and QPW A, 2026-12-16): the ONE action for an act a person describes in
   // words. The words are the grant's value (`act`, ./actText.ts), so describing an act adds no action. The server cannot judge whether an
@@ -227,9 +236,15 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
     name: DESCRIBED_ACT_ACTION, source: 'PLATFORM', tool: null, enforcement: 'HARNESS_INSTRUCTION', issuerRule: 'APP_MANAGER',
     parameters: [{ name: 'act', type: ACT_TEXT_TYPE, refusesWildcard: true }],
     summaryTemplate: 'In {app}, do an act described in words. Amalit does not enforce this act. The exact words: {act}',
-    reach: 'WORKER_OR_ROLE_AGENT',
+    reach: 'WORKER_OR_ROLE_AGENT', reachesRuns: false,
   },
 ];
+
+/**
+ * #7737: the names of the actions whose grants never reach a headless run (`reachesRuns: false`), for the run's read of its own grants. The
+ * platform's own definitions only, by design: actions are code (see the head of this file), so no other source can set the property.
+ */
+export const RUN_UNREACHED_ACTIONS: ReadonlySet<string> = new Set(PLATFORM_ACTIONS.filter((a) => a.reachesRuns === false).map((a) => a.name));
 
 export interface UpsertResult { inserted: number; updated: number; unchanged: number }
 
@@ -248,6 +263,7 @@ function validate(list: readonly ActionDefinition[]): void {
     if (!(ISSUER_RULE_KEYS as readonly string[]).includes(a.issuerRule)) {
       throw new Error(`action ${a.name}: unknown issuerRule ${JSON.stringify(a.issuerRule)} (closed set: ${ISSUER_RULE_KEYS.join(', ')})`);
     }
+    if (a.reachesRuns !== undefined && a.reachesRuns !== false) throw new Error(`action ${a.name}: reachesRuns must be false or absent (got ${JSON.stringify(a.reachesRuns)})`);
     if (a.reach !== undefined && !(['WORKER', 'WORKER_OR_ROLE_AGENT', 'NO_WORKER'] as readonly string[]).includes(a.reach)) throw new Error(`action ${a.name}: unknown reach`);
     for (const n of a.listParameters ?? []) {
       const p = a.parameters.find((x) => x.name === n);
