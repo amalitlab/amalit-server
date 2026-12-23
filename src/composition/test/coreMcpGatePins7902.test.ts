@@ -23,7 +23,7 @@ import { canReadMemory, canWriteToMemory } from '../../modules/core/mcp/access-c
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
 
 const M = resolvers.Mutation as unknown as Record<string, (p: unknown, a: unknown, c: Context) => Promise<any>>;
-const userAuth = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ userId, roles: ['READER'], clientId: `user:${userId}`, ...extra });
+const userAuth = (userId: string, extra: Partial<AuthContext> = {}): AuthContext => ({ workerCredential: null, userId, roles: ['READER'], clientId: `user:${userId}`, ...extra });
 const mcp = (auth: AuthContext) => createTestableMcpServer(auth);
 
 beforeEach(async () => { await cleanDb(db); });
@@ -37,7 +37,7 @@ describe('#7902 1: amalit_list_memories lists the caller\'s own personal memorie
     const appB = await db.app.create({ data: { id: generateId(), name: 'b', urn: `${owner.handle}:app-b`, ownerUserId: owner.id } });
     await db.appAgent.create({ data: { appId: appA.id, agentId: agent.id } });
     await createDbAppMember(db, appB.id, owner.id, 'member');
-    const own = await M.createMemoryInApp(null, { appRef: appA.id, agentRef: agent.id, memoryClass: 'personal' }, { db, userId: owner.id, roles: [] } as Context);
+    const own = await M.createMemoryInApp(null, { appRef: appA.id, agentRef: agent.id, memoryClass: 'personal' }, { workerCredential: null, db, userId: owner.id, roles: [] } as Context);
     // The gate this pins: the row is App A's, so it is not readable with App B active.
     expect(await canReadMemory(db, userAuth(owner.id, { appId: appB.id }), own.id)).toBe(false);
     expect(await canReadMemory(db, userAuth(owner.id), own.id)).toBe(true);
