@@ -278,10 +278,15 @@ export function isLocalDbHost(url = baseTestDbUrl()): boolean {
     host.endsWith('.localhost')
   );
   if (!isLocalName(u.hostname)) return false;
-  // #8236: a `host=` parameter replaces the URL's host for node-postgres and libpq, so `postgresql://holger@localhost/db?host=db.example`
-  // connects to db.example. It counts as local only when it is a socket directory (an absolute path) or a local name.
-  for (const h of u.searchParams.getAll('host')) {
-    if (!h.startsWith('/') && !isLocalName(h)) return false;
+  // #8236: a `host=` (or `hostaddr=`) parameter replaces the URL's host for node-postgres and libpq, so
+  // `postgresql://holger@localhost/db?host=db.example` connects to db.example, and a comma-separated value is a LIST of hosts. Every
+  // element must be a socket directory (an absolute path) or a local name; an empty value falls back to the URL's own host, already judged.
+  for (const key of ['host', 'hostaddr']) {
+    for (const value of u.searchParams.getAll(key)) {
+      for (const h of value.split(',')) {
+        if (h !== '' && !h.startsWith('/') && !isLocalName(h)) return false;
+      }
+    }
   }
   return true;
 }

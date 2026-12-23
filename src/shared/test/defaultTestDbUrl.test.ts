@@ -56,6 +56,15 @@ describe('the URL helpers take the one accepted socket form (#8236)', () => {
     expect(isLocalDbHost('postgresql://holger@localhost/db?host=10.0.0.5')).toBe(false);
     expect(isLocalDbHost('postgresql://holger@localhost/db?host=/var/run/postgresql&host=db.prod.example.com')).toBe(false);
     expect(isLocalDbHost('postgresql://holger@db.prod.example.com/db?host=/var/run/postgresql')).toBe(false);
+    // a comma-separated value is a host list for libpq and node-postgres: every element is judged
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=/var/run/postgresql,db.prod.example.com')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=db.prod.example.com,/var/run/postgresql')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=/var/run/postgresql,localhost')).toBe(true);
+    // hostaddr overrides the target too
+    expect(isLocalDbHost('postgresql://holger@localhost/db?hostaddr=10.0.0.5')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?hostaddr=127.0.0.1')).toBe(true);
+    // an empty value falls back to the URL's own host, which is local here (the intent: it adds no other machine)
+    expect(isLocalDbHost('postgresql://holger@localhost/db?host=')).toBe(true);
   });
 
   it('baseTestDbUrl, workerDbUrl, maintenanceUrl and runTemplateUrl keep host= and change only what they name', () => {
