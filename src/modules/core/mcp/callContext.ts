@@ -3,7 +3,9 @@
  * from `createMcpServerInstance` with no change). Each reads `auth` when it is called, not when the tool is registered:
  * a connection's caller may select an App or bind a session between two calls.
  *
- * They are separate because they differ on purpose: what a context leaves out decides what the resolver may do with it.
+ * One base, {@link callerCtx}, holds what every one of them carries. The scope tools and the object and edge tools take it as it is
+ * (their builders are separate names so that a change for one does not reach the other); the recovery, validation and door
+ * contexts add what only they need. What a context leaves out decides what the resolver may do with it.
  */
 import { db } from '../../../shared/integrations/db/client.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
@@ -11,8 +13,8 @@ import { mcpContextSessionFields, mcpDelegatedPrincipal, mcpRequestSessionContex
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { mcpReadsTask } from './taskReadGate.js';
 
-/** GraphQL Context for the scope tools — appId + sessionId are load-bearing (#206). */
-export const mcpScopeCtx = (auth: AuthContext): Context => ({
+/** What every context here carries from the connection's caller — appId + sessionId are load-bearing (#206). */
+const callerCtx = (auth: AuthContext): Context => ({
   db,
   readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through mcpRecoveryCtx()
   clientId: auth.clientId ?? undefined,
@@ -24,6 +26,9 @@ export const mcpScopeCtx = (auth: AuthContext): Context => ({
   organizationId: auth.organizationId ?? undefined,
   ...mcpDelegatedPrincipal(auth),
 });
+
+/** GraphQL Context for the scope tools. */
+export const mcpScopeCtx = (auth: AuthContext): Context => callerCtx(auth);
 
 /** #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate. */
 export const mcpRecoveryCtx = (auth: AuthContext): Context => ({ ...mcpScopeCtx(auth), appKeyId: auth.appKeyId ?? undefined,
@@ -57,15 +62,4 @@ export const mcpDoorCtx = (auth: AuthContext, canReplay?: Context['governedCanRe
 });
 
 /** The GraphQL context of the object and edge tools. */
-export const mcpObjectCtx = (auth: AuthContext): Context => ({
-  db,
-  readsAuthorTask: mcpReadsTask(auth), // #1329
-  clientId: auth.clientId ?? undefined,
-  userId: auth.userId ?? undefined, workerCredential: auth.workerCredential,
-  apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-  appId: auth.appId ?? undefined,
-  ...mcpContextSessionFields(auth),
-  roles: auth.roles as Context['roles'],
-  organizationId: auth.organizationId ?? undefined,
-  ...mcpDelegatedPrincipal(auth),
-});
+export const mcpObjectCtx = (auth: AuthContext): Context => callerCtx(auth);

@@ -15,6 +15,7 @@
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { sweepRetiredMergeConsents } from '../lib/userMergeConsent.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 const BATCH_SIZE = 500;
 const MAX_PASSES = 20;
@@ -30,6 +31,9 @@ export async function sweepMergeConsents(db: PrismaClient, now = new Date()): Pr
   return total;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const MERGE_CONSENT_SWEEP_JOB = 'merge-consent-sweep';
+
 /** Start the recurring sweep (hourly, first run after 60s). Returns the initial timer. */
 export function startMergeConsentSweepLoop(
   db: PrismaClient,
@@ -39,7 +43,7 @@ export function startMergeConsentSweepLoop(
   const initialDelayMs = options.initialDelayMs ?? 60 * 1000;
   const run = async () => {
     try {
-      const count = await sweepMergeConsents(db);
+      const count = await runJobPass(MERGE_CONSENT_SWEEP_JOB, () => sweepMergeConsents(db));
       if (count > 0) console.log(`[merge-consent-sweep] deleted ${count} retired consent requests`);
     } catch (err) {
       console.error('[merge-consent-sweep] failed:', err);

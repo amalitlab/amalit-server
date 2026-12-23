@@ -9,11 +9,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
-import { attestedAuthoring, judgeAuthoring } from '../../core/lib/authoringAttestation.js';
-import type { Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { attestedAuthoring, judgeAuthoring } from '../lib/authoringAttestation.js';
+import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
-import { canReadMemory, EXPLICIT_REF } from '../../core/mcp/access-control.js';
-import { mcpReadsTask } from '../../core/mcp/taskReadGate.js';
+import { canReadMemory, EXPLICIT_REF } from './access-control.js';
+import { mcpReadsTask } from './taskReadGate.js';
 
 let n = 900;
 const mem = (urn: string, d: Record<string, unknown>) => db.memory.create({ data: { id: generateId(), urn, name: urn, ...d } as never });

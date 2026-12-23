@@ -63,18 +63,18 @@ function assertSanitized(result: unknown) {
 
 describe('#1695 MCP raw-fallback sites', () => {
   it.each([
-    ['amalit_create_task', 'createTaskNode', { urn, name: 'Test' }],
-    ['amalit_update_task', 'updateTaskNode', { urn, content: 'Test' }],
-    ['amalit_create_review', 'createReviewNode', { urn, name: 'Test' }],
-    ['amalit_update_review', 'updateReviewNode', { urn, content: 'Test' }],
-    ['amalit_update_node_data', 'updateNodeData', { nodeUrn: urn, data: {} }],
-    ['amalit_create_object', 'createObject', { memoryUrn, type: 'item', fields: {} }],
-    ['amalit_update_object', 'updateObject', { ref: urn, fields: {} }],
-    ['amalit_delete_object', 'deleteObject', { ref: urn }],
-    ['amalit_replace_text', 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
-  ])('%s redacts a deep Prisma failure and reports failure', async (tool, resolver, args) => {
+    ['hadron_create_task', mutations, 'createTaskNode', { urn, name: 'Test' }],
+    ['hadron_update_task', mutations, 'updateTaskNode', { urn, content: 'Test' }],
+    ['hadron_create_review', mutations, 'createReviewNode', { urn, name: 'Test' }],
+    ['hadron_update_review', mutations, 'updateReviewNode', { urn, content: 'Test' }],
+    ['hadron_update_node_data', mutations, 'updateNodeData', { nodeUrn: urn, data: {} }],
+    ['hadron_create_object', ownMutations, 'createObject', { memoryUrn, type: 'item', fields: {} }],
+    ['hadron_update_object', ownMutations, 'updateObject', { ref: urn, fields: {} }],
+    ['hadron_delete_object', ownMutations, 'deleteObject', { ref: urn }],
+    ['hadron_replace_text', mutations, 'searchReplaceInNodes', { oldText: 'a', newText: 'b', nodeUrns: [urn] }],
+  ])('%s redacts a deep Prisma failure and reports failure', async (tool, map, resolver, args) => {
     const error = failure();
-    vi.spyOn(resolver in ownMutations ? ownMutations : mutations, resolver).mockRejectedValueOnce(error);
+    vi.spyOn(map, resolver).mockRejectedValueOnce(error);
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     assertSanitized(await mcp.callTool(tool, args));
     expect(log).toHaveBeenCalledWith('[mcp] internal_fault', expect.objectContaining({ error }));

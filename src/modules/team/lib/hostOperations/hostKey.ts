@@ -289,7 +289,8 @@ export type AnsweredRoots = { key: { appKeyId: string; appId: string } | null; r
  * #7866: the `call` uses of the root fields the request ANSWERED and no door recorded. A root counts when the credential is a
  * host key ({@link hostOfKeyForRecord}: a key that never held `host:operate` records nothing), the response did not refuse it
  * (`refused`, by its response key), and no held use sits under its ordinal (a door that records covers its root, so one call
- * stays one use and no existing row changes). A refused root no door recorded still leaves nothing (QVZ: refusals stay each
+ * stays one use and no existing row changes, except an unplaceable nested use in a multi-root request: see below, where the row may list
+ * `call` beside it). A refused root no door recorded still leaves nothing (QVZ: refusals stay each
  * door's job). A nested field is not a root and writes nothing (#5989). Never throws: a failure is logged and the held
  * uses are written as before.
  */

@@ -2915,7 +2915,8 @@ const restTypeDefs = `#graphql
 
 
   """
-  Returned once at App creation — the raw key is never stored
+  An App with its raw key, shown once (the raw key is never stored). No field returns this type today: createApp answers App and
+  regenerateAppKey answers AppKeyRegenerated.
   """
   type AppCreated {
     app: App!

@@ -12,7 +12,7 @@ import { getAccessibleMemoryIds as gqlAccessibleMemoryIds, type Context } from '
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
 import { refusalResult } from './toolError.js';
-import { ownerKindByColumn } from '../lib/ownerKinds.js';
+import { OwnerKindMissingError, ownerKindByColumn } from '../lib/ownerKinds.js';
 import { safeEmitEntityUrnV2 } from './urnResolution.js';
 import {
   SHAPE_HADRON_LIST_SCOPES,
@@ -21,6 +21,22 @@ import {
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
 } from './coreToolShapes.js';
+
+/**
+ * The URNs of the distinct owners a page names, a removed owner's included, through the kind the module above registered
+ * (#7499: `core` does not read the App and Agent tables). One call per distinct owner, not one batch: the kinds read with
+ * `findUnique`, which Prisma combines into about one SQL statement per kind however many owners the page has (pinned in
+ * `scopeOwnerUrns7755.test.ts`, with the control that `findFirst` would not be). A column no kind claims throws
+ * {@link OwnerKindMissingError} rather than leave the owner's id where its URN belongs (#7755); the list's own gates drop such
+ * a scope before it gets here, so this is a wiring fault, reached by no caller.
+ */
+export async function ownerUrns(db: PrismaClient, column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
+  const ids = [...new Set(refs.filter((x): x is string => !!x))];
+  const kind = ownerKindByColumn(column);
+  if (ids.length > 0 && !kind) throw new OwnerKindMissingError(column);
+  const urns = await Promise.all(ids.map((id) => kind!.urnOf({ db, id, includeRemoved: true })));
+  return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
+}
 
 export function registerScopeTools(
   server: McpServer,
@@ -36,22 +52,11 @@ export function registerScopeTools(
   type ScopeRow = { id: string; name: string; description: string | null; organizationId: string | null; agentId: string | null; appId: string | null };
 
   /**
-   * The URNs of the distinct owners a page names, a removed owner's included, through the kind the module above registered
-   * (#7499: `core` does not read the App and Agent tables). One read per distinct owner.
-   */
-  async function ownerUrns(column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
-    const kind = ownerKindByColumn(column);
-    const ids = [...new Set(refs.filter((x): x is string => !!x))];
-    const urns = await Promise.all(ids.map((id) => kind?.urnOf({ db, id, includeRemoved: true }) ?? null));
-    return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
-  }
-
-  /**
    * A PAGE of scopes rendered for the caller — owner, id, readable memories in
-   * order, hidden count — in few queries whatever the page size:
-   * one for the join rows (live memories only), one for their memories, one for the
-   * organizations and one per distinct App or Agent that owns one, and the accessible set computed ONCE (Copilot on PR #1160: the
-   * per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
+   * order, hidden count — in few SQL statements whatever the page size:
+   * one for the join rows (live memories only), one for their memories, one for the organizations, and one per kind of
+   * owner for the Apps and the Agents (a call per distinct owner, which Prisma combines: see `ownerUrns`), and the accessible
+   * set computed ONCE (Copilot on PR #1160: the per-scope field resolvers recomputed it twice per row, ~5 queries × 200).
    */
   async function renderScopes(ctx: Context, scopes: ScopeRow[]): Promise<string[]> {
     if (scopes.length === 0) return [];
@@ -68,8 +73,8 @@ export function registerScopeTools(
       // gap, `feedback:memory-access-gate-parity`).
       gqlAccessibleMemoryIds(ctx),
       db.organization.findMany({ where: { id: { in: scopes.map((s) => s.organizationId).filter((x): x is string => !!x) } }, select: { id: true, urn: true } }),
-      ownerUrns('agentId', scopes.map((s) => s.agentId)),
-      ownerUrns('appId', scopes.map((s) => s.appId)),
+      ownerUrns(db, 'agentId', scopes.map((s) => s.agentId)),
+      ownerUrns(db, 'appId', scopes.map((s) => s.appId)),
     ]);
     const readable = new Set(accessible);
     const urnOf = { org: new Map(orgs.map((o) => [o.id, o.urn])), agent: agents, app: apps };

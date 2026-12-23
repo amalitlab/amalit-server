@@ -31,7 +31,7 @@ const SURFACE_FILES = ['auth-v1.sdl', 'core-v1.sdl', 'graphql-inventory.json', '
 const TWO_SURFACES_MS = 60_000;
 
 describe('#6865 pnpm modules:surface', () => {
-  it('writes the three files, and a second run gives the same bytes', async () => {
+  it('writes the six files, and a second run gives the same bytes', async () => {
     const first = await collectSurface();
     const second = await collectSurface();
     expect(Object.keys(first).sort()).toEqual(SURFACE_FILES);
@@ -44,6 +44,19 @@ describe('#6865 pnpm modules:surface', () => {
     expect(buildSchema(first['core-v1.sdl']).getQueryType()).toBeTruthy();
     expect(first['core-v1.sdl'].length).toBeGreaterThan(first['auth-v1.sdl'].length);
     expect(first['core-v1.sdl'].length).toBeLessThan(first['graphql.sdl'].length);
+    // #7926: length alone would pass an empty or a wrong schema. Core's endpoint states core's own types, and every type
+    // and field in it is one of the whole schema's.
+    const core = buildSchema(first['core-v1.sdl']);
+    const whole = buildSchema(first['graphql.sdl']);
+    expect(core.getType('Memory')).toBeTruthy();
+    expect(core.getType('Node')).toBeTruthy();
+    for (const type of Object.values(core.getTypeMap())) {
+      if (type.name.startsWith('__') || !('getFields' in type)) continue;
+      const wholeType = whole.getType(type.name);
+      expect(wholeType && 'getFields' in wholeType, `core-v1.sdl type ${type.name} is in graphql.sdl`).toBeTruthy();
+      const wholeFields = Object.keys((wholeType as unknown as { getFields(): object }).getFields());
+      for (const field of Object.keys(type.getFields())) expect(wholeFields, `${type.name}.${field}`).toContain(field);
+    }
     expect(JSON.parse(first['graphql-owners.json'])).toHaveProperty('Query.memory', 'core');
     const tools = JSON.parse(first['mcp-tools.json']) as Record<string, Array<{ name: string }>>;
     // The principals and, for each, the tools are the tool golden's: the export lists what the golden pins, by name.
