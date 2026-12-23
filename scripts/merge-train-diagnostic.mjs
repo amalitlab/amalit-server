@@ -94,11 +94,15 @@ function redactByName(text, head, value, { flags = false, keeps } = {}) {
 }
 
 /** Where a command may start: after `;`, `|`, `||`, `&&` or a newline. */
-/** A command ends at `;`, `|`, `||`, `&`, `&&` or a newline, and a command substitution or subshell starts a new one (`$(curl -u ...)`, `` `curl -u ...` ``, `(mkdir -p x)`). */
-const COMMAND_BREAK = /[;|&\n`(]/g;
+/** A command ends at `;`, `|`, `||`, `&`, `&&` or a newline, and a command substitution, a subshell or the end of a group starts a new one (`$(curl -u ...)`, `` `curl -u ...` ``, `(mkdir -p x)`, `(git status) docker login`). */
+const COMMAND_BREAK = /[;|&\n`()]/g;
 const DOCKERS = new Set(['docker', 'podman', 'nerdctl']);
 /** Words that run the next command: `sudo mkdir -p x` is `mkdir`. A closed list. */
 const WRAPPERS = new Set(['sudo', 'env', 'time', 'nohup', 'exec', 'command', 'nice']);
+/** What the strips below remove that separated two lines: a carriage return, vertical tab, form feed, the file, group, record and unit separators, NEL, the line and paragraph separators, and a cursor-movement or erase escape (colour codes are not one). */
+const LINE_JOINERS = /[\r\v\f\x1c-\x1f\x85\u2028\u2029]|\x1b\[[0-?]*[ -/]*[A-HJKSTfn]/;
+/** The options of a wrapper that take no value, the only ones read past before the command: `sudo -E mkdir -p x`, `env -i git push -u`. */
+const WRAPPER_FLAGS = new Set(['-E', '-i', '-n', '-H', '-S', '-b', '-k', '-P', '-v']);
 /** Commands whose `-p` is `--parents`, `--preserve` or `--partial`, and whose `-u` is `--unique`, `--update` or an upstream. A closed list: add one here with its pin. */
 const KEEPS_DASH_P = new Set(['mkdir', 'cp', 'install', 'rsync', 'ls']);
 const KEEPS_DASH_U = new Set(['sort', 'uniq', 'ls']);
@@ -111,14 +115,16 @@ const commandWord = (word) => word.replace(/^["']+/, '').replace(/^.*\//, '');
  * The command a segment runs and its subcommand, from the words of the segment before the flag: the first word that is not an
  * option, a prompt or trace mark (`+`, `$`), an assignment (`CI=1`) or a wrapper (`sudo`), after the last `: ` (`Command failed: mkdir -p x`
  * runs `mkdir`; a lead-in of any other shape makes the command unknown, and its flag is redacted). The command is the segment's own: text before a `;`, `|`, `&&`, newline,
- * backtick or `(` belongs to another command, and a word later in the segment is an argument, not the command.
+ * backtick, `(` or `)` belongs to another command, and a word later in the segment is an argument, not the command.
  */
-function commandOf(segment) {
-  const lead = segment.lastIndexOf(': ');
+function commandOf(segment, lead = scanQuotes(segment).lead) {
   const words = (lead < 0 ? segment : segment.slice(lead + 2)).split(/\s+/).filter(Boolean);
   let command = '';
   for (let i = 0; i < words.length; i += 1) {
     const word = commandWord(words[i]);
+    // An option before the command is skipped only if it takes no value (`sudo -E`, `env -i`); any other (`sudo -g git curl ...`) may hold a
+    // value that looks like a command, so the command is unknown and its flag is redacted.
+    if (!command && word.startsWith('-') && !WRAPPER_FLAGS.has(word)) return { command: '', subcommand: '', subsubcommand: '' };
     if (word.startsWith('-') || /^[+$#>]+$/.test(word) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(word) || WRAPPERS.has(word)) continue;
     if (!command) { command = word; continue; }
     return { command, subcommand: word, subsubcommand: commandWord(words.slice(i + 1).find((w) => !w.startsWith('-')) ?? '') };
@@ -126,8 +132,23 @@ function commandOf(segment) {
   return { command, subcommand: '', subsubcommand: '' };
 }
 
-/** A `"` or `'` opened and not closed before the flag: the flag is inside a quoted value (`git -c core.sshCommand='sshpass -p S ssh' fetch`), not an option of the command. */
-const opensQuote = (segment) => (segment.match(/"/g) ?? []).length % 2 === 1 || (segment.match(/'/g) ?? []).length % 2 === 1;
+/**
+ * Reads a segment the way a shell reads quotes: `'...'` holds anything, `"..."` and the bare text take a backslash as an escape, and a quote of the
+ * other kind inside one is plain text. `open` is a quote left open at its end (the flag is inside a quoted value: `git -c core.sshCommand='sshpass -p S
+ * ssh' fetch`), and `lead` is the last `: ` outside every quote (`Command failed: mkdir -p x`), not one inside (`curl -d 'kind: git push' -u a:S`).
+ */
+function scanQuotes(segment) {
+  let state = '';
+  let lead = -1;
+  for (let i = 0; i < segment.length; i += 1) {
+    const c = segment[i];
+    if (c === '\\' && state !== "'") { i += 1; continue; }
+    if (state) { if (c === state) state = ''; continue; }
+    if (c === '"' || c === "'") state = c;
+    else if (c === ':' && segment[i + 1] === ' ') lead = i;
+  }
+  return { open: state !== '', lead };
+}
 
 /**
  * Whether `-p` or `-u` is a known non-secret here, judged by the command it belongs to and nothing else in the line: `mkdir -p`,
@@ -137,8 +158,13 @@ const opensQuote = (segment) => (segment.match(/"/g) ?? []).length % 2 === 1 || 
  * Anything not named here is redacted.
  */
 function keepsShortFlag(flag, value, segment) {
-  if (opensQuote(segment)) return false;
-  const { command, subcommand, subsubcommand } = commandOf(segment);
+  const { open, lead } = scanQuotes(segment);
+  if (open) return false;
+  const { command: first } = commandOf(segment, lead);
+  // The command's own flag is the first of its kind. A second one in the same segment belongs to something nested in its arguments
+  // (`mkdir -p x docker login -p S`); only a container's repeated `-p` (several ports) is read again, and it needs a port mapping.
+  if (!DOCKERS.has(first) && new RegExp(`(^|\\s)${flag}(\\s|$)`).test(segment)) return false;
+  const { command, subcommand, subsubcommand } = commandOf(segment, lead);
   if (command === 'git') return true;
   if (flag === '-u') return KEEPS_DASH_U.has(command);
   if (KEEPS_DASH_P.has(command)) return true;
@@ -217,9 +243,9 @@ export function safeDiagnostic(value, { tail = false } = {}) {
   // NFKC first: fullwidth and other compatibility forms (`ｐａｓｓｗｏｒｄ＝x`, `ｇｈｐ_...`) become the letters the rules read. Whatever it makes, the
   // escape and control strippers below see, so a token broken by an invisible character is whole again before it is matched.
   const raw = String(value ?? '');
-  // A carriage return is removed below, so a token it broke is whole again; that also joins the lines it separated, and a command's own word could then
+  // A carriage return, a line or paragraph separator, an erase escape and the like are removed below, so a token it broke is whole again; that also joins the lines it separated, and a command's own word could then
   // be read as the command of the next line. So no -p or -u exception applies to text that held one (a progress line costs a message, never a secret).
-  const lineJoined = raw.includes('\r');
+  const lineJoined = LINE_JOINERS.test(raw);
   let text = raw
     .normalize('NFKC')
     .replace(ANSI, '')

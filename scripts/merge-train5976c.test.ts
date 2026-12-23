@@ -1045,6 +1045,9 @@ describe('#8057 fullwidth and compatibility letters are read as the letters they
   ])('redacts %s', (input, secret) => {
     expect(safeDiagnostic(input)).not.toContain(secret);
   });
+  it('keeps the text of a coloured line: a colour code is not a line break', () => {
+    expect(safeDiagnostic('\u001b[31mmkdir -p x\u001b[0m failed')).toBe('mkdir -p x failed');
+  });
   it('writes a compatibility form as its letters in what it keeps (the one change to a message)', () => {
     expect(safeDiagnostic('ﬁle not found')).toBe('file not found');
   });
@@ -1065,6 +1068,24 @@ describe('#8057 what a short flag or a name keeps, and what it still redacts', (
     'CI=1 git push -u origin main',
     'sudo -E mkdir -p x',
     'env -i git push -u origin main',
+    'sudo -n git push -u origin main',
+    'env mkdir -p x',
+    // Inside single quotes a backslash is a plain character: this one ends at the second quote, so the flag after it is the command's own.
+    "git add 'a\\' -p src",
+    'git -c "x=it\'s" push -u origin main',
+    'git -c core.pager="less -R" push -u origin main',
+    'Command failed: git push -u origin main',
+    'mkdir --parents -p build/out',
+    'mkdir my-p -p build/out',
+    'sort --unique -u names',
+    'time mkdir -p x',
+    'nohup mkdir -p x',
+    'exec mkdir -p x',
+    'command mkdir -p x',
+    'nice mkdir -p x',
+    'docker run -p 8080:80 -p 8443:443 img',
+    '(git status) mkdir -p x',
+    'mkdir -m 755 -p build/out failed',
     'cp -p a b',
     'install -p a b',
     'rsync -p a b',
@@ -1118,6 +1139,38 @@ describe('#8057 what a short flag or a name keeps, and what it still redacts', (
     ["git -c alias.x='!curl -u u:SYNTHKEEP21 https://h.test' x", 'SYNTHKEEP21'],
     ['git -c core.sshCommand="sshpass -p SYNTHKEEP34 ssh" fetch', 'SYNTHKEEP34'],
     ['docker run img mongo -u u -p SYNTHKEEP22', 'SYNTHKEEP22'],
+    // QA delta read: the first -p of a command is its own; a second belongs to what is nested in its arguments, and a closed group ends a command.
+    ['mkdir -p x docker login -p SYNTHKEEP44', 'SYNTHKEEP44'],
+    ['ls -p docker login -p SYNTHKEEP45', 'SYNTHKEEP45'],
+    ['mkdir -p "a b" docker login -p SYNTHKEEP46', 'SYNTHKEEP46'],
+    ['(git status) docker login -p SYNTHKEEP47', 'SYNTHKEEP47'],
+    ['sort -u a docker login -u SYNTHKEEP48', 'SYNTHKEEP48'],
+    // BLIND delta read: a value of a wrapper's option is not the command.
+    ['sudo -g git curl -u admin:SYNTHKEEP35 https://h.test', 'SYNTHKEEP35'],
+    ['sudo -h git sshpass -p SYNTHKEEP36 ssh h', 'SYNTHKEEP36'],
+    ['sudo -C ls docker login -p SYNTHKEEP37', 'SYNTHKEEP37'],
+    ['sudo -g mkdir sshpass -p SYNTHKEEP38 ssh h', 'SYNTHKEEP38'],
+    ['nice -n 5 git push -p SYNTHKEEP39', 'SYNTHKEEP39'],
+    // The text the control strip joins is not read as one command: a vertical tab, a form feed, a line separator.
+    ['git status\vdocker login -p SYNTHKEEP40', 'SYNTHKEEP40'],
+    ['git status\fdocker login -p SYNTHKEEP41', 'SYNTHKEEP41'],
+    ['git status\u2028docker login -p SYNTHKEEP42', 'SYNTHKEEP42'],
+    ['git status\u2029docker login -p SYNTHKEEP43', 'SYNTHKEEP43'],
+    // SECURITY delta read: every separator and erase the strips remove joins two lines; a wrapper option's value is not the command; quotes are read as a shell reads them.
+    ['git status\u001cdocker login -p SYNTHKEEP49', 'SYNTHKEEP49'],
+    ['git status\u001ddocker login -p SYNTHKEEP50', 'SYNTHKEEP50'],
+    ['git status\u001edocker login -p SYNTHKEEP51', 'SYNTHKEEP51'],
+    ['git status\u001fdocker login -p SYNTHKEEP52', 'SYNTHKEEP52'],
+    ['git status\u0085docker login -p SYNTHKEEP53', 'SYNTHKEEP53'],
+    ['git status\u001b[2Kdocker login -p SYNTHKEEP54', 'SYNTHKEEP54'],
+    ['git status\u001b[1Adocker login -p SYNTHKEEP55', 'SYNTHKEEP55'],
+    ['sudo -u git sshpass -p SYNTHKEEP56 ssh h', 'SYNTHKEEP56'],
+    ['exec -a git sshpass -p SYNTHKEEP57 ssh h', 'SYNTHKEEP57'],
+    ['env -u git docker login -p SYNTHKEEP58', 'SYNTHKEEP58'],
+    ['sudo -u mkdir sshpass -p SYNTHKEEP59 ssh h', 'SYNTHKEEP59'],
+    ['git -c core.sshCommand="sshpass \\" -p SYNTHKEEP60 ssh" fetch', 'SYNTHKEEP60'],
+    ["curl -d 'kind: git push' -u admin:SYNTHKEEP61 https://h.test", 'SYNTHKEEP61'],
+    ['curl -d "kind: git push" -u admin:SYNTHKEEP62 https://h.test', 'SYNTHKEEP62'],
     ['docker login run -u u -p SYNTHKEEP23', 'SYNTHKEEP23'],
     ['docker login -u git -p SYNTHKEEP24', 'SYNTHKEEP24'],
     ['git diff $(sshpass -p SYNTHKEEP25 ssh h)', 'SYNTHKEEP25'],
