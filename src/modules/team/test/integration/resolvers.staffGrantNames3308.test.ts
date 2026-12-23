@@ -1,16 +1,17 @@
-/** #3308 PR A: provision the two named grants before staffing/member enforcement is deployed. */
+/**
+ * #3308 PR A staged the grant names; #6242 removed WORKERS_STAFF and APP_MEMBERS (the refusals are pinned in
+ * appGrantNamesContract6242.test.ts). What stays here: the closed list rejects unknown names, the ticker grant works, and the
+ * CHECK's migration history replays (the older migration 20261103160000 widens it, so the replay below is in a rolled-back transaction).
+ */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { ApolloServer } from '@apollo/server';
 import { readFileSync } from 'node:fs';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import { runAsActor } from '../../../../shared/lib/requestActor.js';
-import { wakeStampsFor } from '../../lib/tickers/postStamp.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { typeDefs } from '../../../../composition/api/graphql/schema/typeDefs.js';
 const M = resolvers.Mutation as any;
+/** The two names the older migration 20261103160000 allows and #6242 removed: only its replay can store them. */
 const names = [['WORKERS_STAFF', 'workers.staff'], ['APP_MEMBERS', 'app.members']] as const;
 let f: Awaited<ReturnType<typeof fixture>>;
 async function fixture() {
@@ -32,48 +33,6 @@ const person = (extra: Partial<Context> = {}): Context => ({ db, userId: f.holde
 const grant = (name: string, c = person(), extra = {}) => M.grantApp({}, { appRef: f.app.id, workerRef: f.worker.id, name, ...extra }, c);
 
 describe('#3308 staged grant-name provisioning', () => {
- for (const [wire, stored] of names) {
-  it(`${wire}: manager gives the named grant, idempotently, and revokes it`, async () => {
-   const row = await grant(wire);
-   expect(row).toMatchObject({ appId: f.app.id, granteeWorkerId: f.worker.id, name: stored, grantedBy: f.holder.id, revokedAt: null });
-   expect((await grant(wire)).id).toBe(row.id);
-   expect(await db.appGrant.count({ where: { appId: f.app.id, name: stored, revokedAt: null } })).toBe(1);
-   await M.revokeAppGrant({}, { appRef: f.app.id, workerRef: f.worker.id, name: wire }, person());
-   expect((await db.appGrant.findUniqueOrThrow({ where: { id: row.id } })).revokedAt).not.toBeNull();
-  });
-  it(`${wire}: the database accepts the new closed-list value`, async () => {
-   await expect(db.appGrant.create({ data: { appId: f.app.id, granteeWorkerId: f.worker.id, name: stored, grantedBy: f.holder.id } })).resolves.toMatchObject({ name: stored, grantedBy: f.holder.id });
-  });
-  for (const claim of [undefined, { kind: 'LIVE_CHAT', ref: 'client-chat:turn-1' }]) {
-   it(`${wire}: worker cannot give itself a grant (${claim ? 'claimed instruction' : 'no instruction'})`, async () => {
-    await expect(grant(wire, person({ sessionId: f.session.id }), { instruction: claim })).rejects.toMatchObject({ extensions: { code: 'APP_GRANT_FORBIDDEN' } });
-    expect(await db.appGrant.count({ where: { appId: f.app.id } })).toBe(0);
-   });
-  }
-  it(`${wire}: real GraphQL enum input/output round-trips the stored name`, async () => {
-   const server = new ApolloServer<Context>({ typeDefs, resolvers });
-   try {
-    const result = await server.executeOperation({ query: `mutation($a:String!,$w:String!){grantApp(appRef:$a,workerRef:$w,name:${wire}){name revokedAt}}`, variables: { a: f.app.id, w: f.worker.id } }, { contextValue: person() });
-    expect(result.body.kind).toBe('single');
-    if (result.body.kind !== 'single') throw new Error('Expected one response');
-    expect(result.body.singleResult.errors).toBeUndefined();
-    expect(result.body.singleResult.data).toMatchObject({ grantApp: { name: wire, revokedAt: null } });
-   } finally { await server.stop(); }
-  });
- }
- for (const [wire] of names) it(`${wire}: does not grant ticker subscriptions or broadcast wakes`, async () => {
-  await grant(wire);
-  const target = await db.worker.create({ data: { ...WORKER_SIGNATURE_DEFAULTS, appId: f.app.id, agentId: f.agent.id, name: 'OtherWorker', slug: 'other-worker' } });
-  const ticker = await M.createTicker({}, { appRef: f.app.id, input: { name: 'Ticker', cadenceSeconds: 600 } }, person());
-  const workerCtx = person({ sessionId: f.session.id });
-  const subscribe = () => runAsActor({ workerId: f.worker.id, agentId: f.agent.id }, () => M.subscribeWorker({}, { tickerRef: ticker.id, workerRef: target.id }, workerCtx));
-  await expect(subscribe()).rejects.toMatchObject({ extensions: { code: 'SUBSCRIBE_FORBIDDEN' } });
-  const stamps = () => runAsActor({ workerId: f.worker.id, agentId: f.agent.id }, () => db.$transaction(tx => wakeStampsFor(workerCtx, tx, f.app, f.worker.id, ['all'])));
-  expect(await stamps()).toEqual({});
-  await grant('TICKER_SUBSCRIBE_WORKERS');
-  expect(await stamps()).toEqual({ broadcastWakes: true });
-  await expect(subscribe()).resolves.toBeTruthy();
- });
  it('schema-only migration upgrades the old CHECK, replays, preserves grants and creates no grants itself', async () => {
   const existing = await grant('TICKER_SUBSCRIBE_WORKERS');
   // #3341: a REVOKED grant is preserved as it is; a migration that revived it would fail here.
@@ -110,11 +69,5 @@ describe('#3308 staged grant-name provisioning', () => {
  });
  it('the existing ticker grant remains supported', async () => {
   expect((await grant('TICKER_SUBSCRIBE_WORKERS')).name).toBe('ticker.subscribe-workers');
- });
- it('the legacy API can still issue app.members but that unsigned grant no longer admits member-add', async () => {
-  await grant('APP_MEMBERS');
-  await expect(M.ensureAppMember({}, { appRef: f.app.id, userRef: f.target.id, role: 'owner' }, person({ sessionId: f.session.id }))).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
-  expect(await db.appGrant.count({ where: { appId: f.app.id, name: 'app.members', revokedAt: null } })).toBe(1);
-  expect(await db.appMember.findUnique({ where: { appId_userId: { appId: f.app.id, userId: f.target.id } } })).toBeNull();
  });
 });

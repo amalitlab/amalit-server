@@ -9365,7 +9365,7 @@ const restTypeDefs = `#graphql
     """
     appGrants(appRef: String!, limit: Int, offset: Int): GrantsPage!
     """
-    #7219 (hrn:node:hadronmemory.com:specs:cor:agt:080:24, hrn:node:hadronmemory.com:specs:cor:api:120:04): the AppGrant rows of one App, all three names, live and revoked, newest first (grantedAt, then id), for whoever manages the App as a person (the reach appGrants gives). name and state narrow the rows (absent = all). limit is clamped like every list (default 20, at most 200; 0 returns the count only), offset is floored at 0. Anyone else (a member who does not manage, an outsider, an App key, a run, an impersonation, a worker session) and an unknown or deleted App get the same empty page, never an error. Only revokedAt tells a live row from a revoked one: WORKERS_STAFF and APP_MEMBERS rows allow nothing whether live or not. The wider audience hrn:node:hadronmemory.com:specs:cor:agt:080:24 proposes (anyone who can see the App's workers) is not built; today only the manager reads.
+    #7219 (hrn:node:hadronmemory.com:specs:cor:agt:080:24, hrn:node:hadronmemory.com:specs:cor:api:120:04): the AppGrant rows of one App, live and revoked, newest first (grantedAt, then id), for whoever manages the App as a person (the reach appGrants gives). name and state narrow the rows (absent = all). limit is clamped like every list (default 20, at most 200; 0 returns the count only), offset is floored at 0. Anyone else (a member who does not manage, an outsider, an App key, a run, an impersonation, a worker session) and an unknown or deleted App get the same empty page, never an error. Only revokedAt tells a live row from a revoked one: WORKERS_STAFF and APP_MEMBERS rows allow nothing whether live or not. The wider audience hrn:node:hadronmemory.com:specs:cor:agt:080:24 proposes (anyone who can see the App's workers) is not built; today only the manager reads.
     """
     appWorkerGrants(appRef: String!, name: AppGrantName, state: AppGrantState, limit: Int, offset: Int): AppGrantsPage!
     """
@@ -9980,7 +9980,7 @@ const restTypeDefs = `#graphql
     "#2162 — a failure after the claim that the host saw; the reset ends and the mark is released."
     reportContextResetRelaunchFailed(input: ReportContextResetRelaunchFailedInput!): ContextResetStep!
 
-    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. WORKERS_STAFF and APP_MEMBERS are accepted for compatibility but no longer authorize acts; use signed Grant actions instead."
+    "#1747 — give a worker a named App grant (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Whoever manages the App only. Idempotent. Person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12, #3277): never a worker session (a worker never gives a grant to itself) in any shape, a run principal, an impersonation or an App key, even when the worker's holder manages the App. The only name is TICKER_SUBSCRIBE_WORKERS: WORKERS_STAFF and APP_MEMBERS were removed in #6242 (they are signed Grant actions, not App grants), so a client that still sends either is refused."
     grantApp(appRef: String!, workerRef: String!, name: AppGrantName!): AppGrant!
 
     "#1747 — revoke a grant. Whoever manages the App, as themselves, or through their held worker on a validated instruction (hrn:node:hadronmemory.com:specs:cor:dmo:050:12 S6); an admitted instructed revoke records one team event (never the grant id). ${RUN_REFUSAL_3340} Takes effect at the grantee next call."
@@ -13504,14 +13504,10 @@ const restTypeDefs = `#graphql
     OFF
   }
 
-  "#1747, #3308 — the closed list of named App grants (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Giving any grant stays person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12)."
+  "#1747, #3308, #6242 — the closed list of named App grants (hrn:node:hadronmemory.com:specs:cor:agt:080:24). Giving any grant stays person-only (hrn:node:hadronmemory.com:specs:cor:dmo:050:12). WORKERS_STAFF and APP_MEMBERS left the list in #6242: workers.staff and app.members are signed Grant actions only, and a client that still sends either name to grantApp, revokeAppGrant or appWorkerGrants is refused as an unknown enum value."
   enum AppGrantName {
     "Subscribe and unsubscribe OTHER workers of the App, at any cadence."
     TICKER_SUBSCRIBE_WORKERS
-    "Legacy AppGrant name; it no longer authorizes staffing acts. Use a signed Grant for the workers.staff action instead."
-    WORKERS_STAFF
-    "Legacy AppGrant name; it no longer authorizes App-member changes. Use a signed Grant for the app.members action instead."
-    APP_MEMBERS
   }
 
   enum DueWakeStatus {

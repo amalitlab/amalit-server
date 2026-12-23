@@ -10487,9 +10487,8 @@ model AgentTaskStopHold {
 /// Behaviour:
 /// - `name` comes from a closed list (CHECK `chk_app_grants_shape`, prisma/ticker-invariants.sql):
 ///   `ticker.subscribe-workers` lets the worker subscribe other workers to tickers, and lets its `@all` and
-///   `@team` mentions wake everyone at once when a person is behind its session; `workers.staff` lets the
-///   worker's session use the staffing calls, and `app.members` the member calls, without a per-call
-///   instruction from its holder. In each case the holder must still have the right.
+///   `@team` mentions wake everyone at once when a person is behind its session; the holder must still have the
+///   right. (`workers.staff` and `app.members` were names here until #6242; they are signed Grant actions only.)
 /// - There is at most one live row per App, worker and name (partial index `app_grants_live_uniq`). A row is
 ///   live while `revokedAt` is null; revoking keeps the row.
 /// - Only whoever manages the App gives or revokes a grant, and giving is done by a person as themselves. A

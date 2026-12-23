@@ -4,7 +4,7 @@
  * name maps, prisma/ticker-invariants.sql (what a fresh database gets), the NEWEST migration that
  * touches `chk_app_grants_shape` (what a migrated database gets), and the live constraint itself.
  * cor:agt:080:24. The applied migration 20261103160000 stays immutable: a later change adds a newer one,
- * and the migration scan below then follows it.
+ * and the migration scan below then follows it (#6242 did: 20261223230000 removed workers.staff and app.members).
  */
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -47,7 +47,7 @@ describe('#3341 the closed grant-name list agrees everywhere it is written', () 
     expect(sorted(Object.values(GRANT_ENUM_TO_NAME))).toEqual(sorted(APP_GRANT_NAMES));
   });
   it('GRANT_ENUM_TO_NAME is the exact inverse of GRANT_NAME_TO_ENUM and equals the literal it replaced', () => {
-    expect(GRANT_ENUM_TO_NAME).toEqual({ TICKER_SUBSCRIBE_WORKERS: 'ticker.subscribe-workers', WORKERS_STAFF: 'workers.staff', APP_MEMBERS: 'app.members' });
+    expect(GRANT_ENUM_TO_NAME).toEqual({ TICKER_SUBSCRIBE_WORKERS: 'ticker.subscribe-workers' });
     for (const [name, wire] of Object.entries(GRANT_NAME_TO_ENUM)) expect(GRANT_ENUM_TO_NAME[wire]).toBe(name);
   });
 });

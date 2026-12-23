@@ -16,10 +16,10 @@ describe('ticker-invariants.sql (#1747)', () => {
   it('the original migration keeps its original invariants; #3308 expands only the grant CHECK later', () => {
     const source = readFileSync(new URL('../../../../../prisma/ticker-invariants.sql', import.meta.url), 'utf8');
     const migration = readFileSync(new URL('../../../../../prisma/migrations/20261011020000_tickers/migration.sql', import.meta.url), 'utf8');
-    // Applied migrations stay immutable. The separate #3308 DDL expands this one closed list;
-    // its replay and resulting DB constraints are exercised in resolvers.staffGrantNames3308.test.ts.
-    const original = source.replace("name IN ('ticker.subscribe-workers', 'workers.staff', 'app.members')", "name IN ('ticker.subscribe-workers')");
-    expect(migration.endsWith(original)).toBe(true);
+    // Applied migrations stay immutable. #3308 expanded the closed grant-name list in its own migration and #6242 (20261223230000)
+    // contracted it back to the original one name, so this file equals the original again; the replay and the resulting DB
+    // constraint are exercised in resolvers.staffGrantNames3308.test.ts and appGrantNamesContract6242.test.ts.
+    expect(migration.endsWith(source)).toBe(true);
   });
 
   it('post-push.sql includes the invariants file', () => {
