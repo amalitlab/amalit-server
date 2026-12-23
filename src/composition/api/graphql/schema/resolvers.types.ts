@@ -29,9 +29,9 @@ import { loadSelfJoinFacts } from '../../../../modules/platform/api/graphql/sche
 import { resolveSelfJoinRole, SelfJoinNotAllowedError } from '../../../../modules/platform/controller/operations/joinApp.js';
 import { isRefusedPrincipal } from '../../../../modules/auth/lib/auth/requestPrincipal.js';
 import { currentActor, currentActorAmbiguity } from '../../../../shared/lib/requestActor.js';
-import { authorizationDenied } from '../../../../modules/auth/lib/auth/authorizationDenied.js';
+import { AUTHORIZATION_DENIED_CODE, authorizationDenied } from '../../../../modules/auth/lib/auth/authorizationDenied.js';
 import { sessionEndReason } from '../../../../modules/platform/lib/sessionEndReason.js';
-import { appInstallVerdictOf, coarsen } from '../../../../modules/platform/lib/agentInstallationStatus.js';
+import { batchedAppInstallVerdict, coarsen } from '../../../../modules/platform/lib/agentInstallationStatus.js';
 import { resolveAgentRef } from '../../../../modules/platform/lib/entityRef/agentRef.js';
 import { AgentNotFoundError, AmbiguousLegacyUrnError, UrnNotQualifiedError } from '../../../../shared/lib/entityRef/errors.js';
 // typeResolvers — GraphQL type-level field resolvers extracted from resolvers.ts
@@ -453,11 +453,12 @@ export async function filterReadableAppRows<T extends {
 /** One verdict per organization (or user-owned App) per request, keyed on the request context: a role changed between requests is judged on the next. */
 const fineReasonVerdicts = new WeakMap<object, Map<string, Promise<boolean>>>();
 /**
- * #3464 slice B (Riana, AT0.5009.8): may this caller read the FINE reason an install is unusable (which licence cause, or that
+ * #3464 slice B: may this caller read the FINE reason an install is unusable (which licence cause, or that
  * the owner is no longer eligible)? Only an organization ADMIN (a platform ADMIN or OWNER included, as `requireOrgRole` decides)
  * or, for a user-owned App, its owning user or a current owner-role member: the people who can act on it. An impersonated
  * session, a headless run, a worker-bound session and a caller with no user (an App key) act for someone else or for nobody,
- * as `Organization.agentOrgGrants` rules, and read the coarse value. Decided once per organization per request.
+ * as `Organization.agentOrgGrants` rules, and read the coarse value. Decided once per organization per request, by a denial
+ * typed FORBIDDEN (whatever its message); any other failure surfaces, and is not kept for the rest of the request (#7728 F2).
  */
 async function mayReadFineInstallReason(
   ctx: Context,
@@ -476,7 +477,7 @@ async function mayReadFineInstallReason(
           await requireOrgRole(ctx, app.organizationId, 'ADMIN');
           return true;
         } catch (e) {
-          if (e instanceof Error && e.message === 'Forbidden') return false;
+          if (e instanceof GraphQLError && e.extensions?.code === AUTHORIZATION_DENIED_CODE) return false;
           throw e;
         }
       }
@@ -487,35 +488,56 @@ async function mayReadFineInstallReason(
       })) !== null;
     })();
     perCtx.set(key, verdict);
+    // A read that failed is not a verdict: the next ask on this context asks again (#7728 F2).
+    verdict.catch(() => { if (perCtx!.get(key) === verdict) perCtx!.delete(key); });
   }
   return verdict;
 }
 
+/** The Agent an `agentRef` names AND the caller may read, once per (request, ref): Apps of one list ask after the same Agent (#7728 F5). */
+const readableAgentIds = new WeakMap<object, Map<string, Promise<string | null>>>();
+function readableAgentIdOf(ctx: Context, agentRef: string): Promise<string | null> {
+  let perCtx = readableAgentIds.get(ctx);
+  if (!perCtx) readableAgentIds.set(ctx, (perCtx = new Map()));
+  let found = perCtx.get(agentRef);
+  if (!found) {
+    found = (async () => {
+      try {
+        const { id } = await resolveAgentRef(ctx.db, agentRef);
+        const readable = await readableNestedAgent(ctx, await ctx.db.agent.findUnique({
+          where: { id },
+          select: { id: true, deletedAt: true, visibility: true, organizationId: true, ownerUserId: true },
+        }));
+        return readable?.id ?? null;
+      } catch (error) {
+        if (!(error instanceof AgentNotFoundError || error instanceof UrnNotQualifiedError || error instanceof AmbiguousLegacyUrnError)) throw error;
+        return null;
+      }
+    })();
+    perCtx.set(agentRef, found);
+    // A read that failed is not an answer: the next ask on this context reads again.
+    found.catch(() => { if (perCtx!.get(agentRef) === found) perCtx!.delete(agentRef); });
+  }
+  return found;
+}
+
 /**
- * #3464 slice B (Holger's ruling A, Q1): `App.agentInstallation(agentRef:)`. The order is Riana's R1: the install-list audience
- * (the audience of `App.agents` and of `Agent.apps`, both), then the Agent read gate, then this App's installs, so a ref that
- * names a real Agent installed elsewhere costs what a nonexistent one does, and every refusal is the same null, no error.
- * Nothing but the enum leaves (R4): no date, grantor or id.
+ * #3464 slice B (Holger's ruling A, Q1): `App.agentInstallation(agentRef:)`. The order: the install-list audience (the audience
+ * of `App.agents` and of `Agent.apps`, both), then the Agent read gate, then this App's installs, so a ref that names a real
+ * Agent installed elsewhere costs what a nonexistent one does, and every refusal is the same null, no error.
+ * Nothing but the enum leaves: no date, grantor or id. The fine reason is told by {@link mayReadFineInstallReason}; an
+ * uninstalled App is an App fact and asks no role question.
  */
 async function agentInstallationOf(ctx: Context, parent: { id: string }, agentRef: string) {
   if (await appRosterWithheld(ctx, parent)) return null;
   const app = await loadReadableNestedApp(ctx, parent.id);
   if (!app || (await keepInstallListAudience(ctx, [app])).length === 0) return null;
-  let agentId: string | null = null;
-  try {
-    const { id } = await resolveAgentRef(ctx.db, agentRef);
-    const readable = await readableNestedAgent(ctx, await ctx.db.agent.findUnique({
-      where: { id },
-      select: { id: true, deletedAt: true, visibility: true, organizationId: true, ownerUserId: true },
-    }));
-    agentId = readable?.id ?? null;
-  } catch (error) {
-    if (!(error instanceof AgentNotFoundError || error instanceof UrnNotQualifiedError || error instanceof AmbiguousLegacyUrnError)) throw error;
-  }
+  const agentId = await readableAgentIdOf(ctx, agentRef);
   if (!agentId) return null;
-  const verdict = await appInstallVerdictOf(ctx, ctx.db, app.id, agentId);
+  const verdict = await batchedAppInstallVerdict(ctx, ctx.db, app.id, agentId);
   if (!verdict) return null;
   if (verdict.reason === null) return { usable: true, reason: null };
+  if (verdict.reason === 'APP_UNINSTALLED') return { usable: false, reason: verdict.reason };
   return { usable: false, reason: (await mayReadFineInstallReason(ctx, app)) ? verdict.reason : coarsen(verdict.reason) };
 }
 
