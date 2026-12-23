@@ -17,7 +17,6 @@
  */
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
@@ -32,7 +31,7 @@ import { normalizeUrnForLookup } from '../../../../shared/lib/urn.js';
 import { emitEntityUrnV2, safeNodeUrnV2 } from '../../../../shared/lib/urnEmit.js';
 import { previewServedBootPrompt } from './serve.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export const SIGNING_PREVIEW_STALE_CODE = 'BOOT_PROMPT_SIGNING_PREVIEW_STALE';
 /** Adopted at the #2973 gate (6745905876): ten minutes, judged on the database clock. */

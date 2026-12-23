@@ -37,6 +37,7 @@ import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import type { MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { isInstallMemoryRow } from '../../../core/lib/auth/installMemoryRow.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export type InstallPrincipal = {
   userId?: string | null;
@@ -99,7 +100,7 @@ export async function installMemoryAudience(
   if (!principal.userId || isRunPrincipal(principal)) return NO_INSTALL_AUDIENCE;
   // A bound pure App key has no userId and is rejected above; a hybrid
   // principal with a session is judged on the user alone, like the team space.
-  const client = db as PrismaClient;
+  const client = db;
   const app = await client.app.findUnique({
     where: { id: memory.appId },
     select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true, uninstalledAt: true },
@@ -134,7 +135,7 @@ export async function installMemoryAudience(
 
 /** Is the principal a live participant of THIS App (the register's attendee rule)? */
 async function participantAppIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
   app: AppForInstall,
 ): Promise<string[]> {
@@ -150,7 +151,7 @@ async function participantAppIds(
  * the user participates in. A soft-deleted App contributes nothing.
  */
 export async function readableInstallMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
   /** #7109: judge only these memories. */
   onlyIds?: readonly string[],
@@ -200,7 +201,7 @@ export async function writableInstallMemoryIds(
  * would show every org member the record of every App's customisation.
  */
 export async function listableInstallMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   principal: InstallPrincipal,
 ): Promise<string[]> {
   if (!principal.userId || isRunPrincipal(principal)) return [];

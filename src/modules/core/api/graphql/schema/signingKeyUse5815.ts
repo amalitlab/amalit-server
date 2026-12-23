@@ -46,7 +46,7 @@ export function signingWriteCall<T>(ctx: Context, fn: () => Promise<T>): Promise
   const key = appKeyCaller(ctx);
   if (!key) return fn();
   doorInOperation.add(ctx);
-  return recordedCallByKey(ctx.db as PrismaClient, key, 'signing', fn, () => null);
+  return recordedCallByKey(ctx.db, key, 'signing', fn, () => null);
 }
 
 /** A signing READ door (a Query field): the call is a `read` use whose count is the rows it answered. */
@@ -54,7 +54,7 @@ export function signingReadCall<T>(ctx: Context, fn: () => Promise<T>): Promise<
   const key = appKeyCaller(ctx);
   if (!key) return fn();
   doorInOperation.add(ctx);
-  return recordedCallByKey(ctx.db as PrismaClient, key, 'read', fn, countListOrOne);
+  return recordedCallByKey(ctx.db, key, 'read', fn, countListOrOne);
 }
 
 /**
@@ -72,7 +72,7 @@ export async function signingFieldReadCall<T>(ctx: Context, fn: () => Promise<T>
   if (!inHostKeyUseOperation()) return outside();
   const key = appKeyCaller(ctx);
   if (!key || doorInOperation.has(ctx) || parkedFieldUse.has(ctx)) return fn();
-  const parked: ParkedFieldUse = { key, db: ctx.db as PrismaClient, failure: NO_FAILURE, settled: false };
+  const parked: ParkedFieldUse = { key, db: ctx.db, failure: NO_FAILURE, settled: false };
   parkedFieldUse.set(ctx, parked);
   try {
     return await fn();
@@ -142,7 +142,7 @@ export async function keyEverHeldHostOperate(db: PrismaClient, appKeyId: string)
  */
 export async function refuseHostKeySigningRequest(ctx: Context): Promise<void> {
   const key = appKeyCaller(ctx);
-  if (key && (await keyEverHeldHostOperate(ctx.db as PrismaClient, key.appKeyId))) {
+  if (key && (await keyEverHeldHostOperate(ctx.db, key.appKeyId))) {
     throw new GraphQLError('A host key cannot open or withdraw a signing request.', { extensions: { code: 'FORBIDDEN' } });
   }
 }

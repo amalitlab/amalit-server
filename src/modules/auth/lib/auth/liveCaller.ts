@@ -13,11 +13,16 @@
 
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { carriesNoPlatformRole } from './platformRole.js';
-import { type AuthRequest, type WithoutRequestCaches, withoutRequestCaches } from './authRequest.js';
+import { type AuthRequestBase, type TxContext, type WithoutRequestCaches, withoutRequestCaches } from './authRequest.js';
 
-/** The caller with live roles and no memoized decisions, or null when the user is gone. */
-export async function liveCaller<C extends AuthRequest>(ctx: C, tx?: Prisma.TransactionClient): Promise<WithoutRequestCaches<C> | null> {
-  const base = withoutRequestCaches(ctx, tx);
+/**
+ * The caller with live roles and no memoized decisions, or null when the user is gone. #7659: given `tx` the result is a
+ * {@link TxContext} (its `db` is that transaction); without it, a context with the request's own client.
+ */
+export async function liveCaller<C extends AuthRequestBase>(ctx: C, tx: Prisma.TransactionClient): Promise<TxContext<C> | null>;
+export async function liveCaller<C extends AuthRequestBase>(ctx: C): Promise<WithoutRequestCaches<C> | null>;
+export async function liveCaller<C extends AuthRequestBase>(ctx: C, tx?: Prisma.TransactionClient): Promise<WithoutRequestCaches<C> | TxContext<C> | null> {
+  const base: WithoutRequestCaches<C> | TxContext<C> = tx ? withoutRequestCaches(ctx, tx) : withoutRequestCaches(ctx);
   if (!ctx.userId) return base;
   const user = await base.db.user.findUnique({ where: { id: ctx.userId }, select: { roles: true, deletedAt: true } });
   if (!user || user.deletedAt) return null;

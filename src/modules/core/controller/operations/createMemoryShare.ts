@@ -28,13 +28,10 @@
  * the call throwing.
  */
 
-import type {
-  PrismaClient,
-  MemoryShareRole,
-  MemoryShare,
-} from '../../../../generated/prisma/index.js';
+import type { MemoryShareRole, MemoryShare } from '../../../../generated/prisma/index.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js';
 import { requireFutureShareEnd } from '../../lib/memoryShareEnd.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export class InvalidMemoryClassForShareError extends Error {
   constructor(memoryId: string, actualClass: string) {
@@ -81,7 +78,7 @@ export class CrossOrgShareNotAllowedError extends Error {
 }
 
 export async function createMemoryShare(
-  db: PrismaClient,
+  db: DbClient,
   args: {
     memoryId: string;
     granteeId: string;

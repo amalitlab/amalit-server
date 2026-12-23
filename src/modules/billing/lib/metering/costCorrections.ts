@@ -184,7 +184,7 @@ export async function correctUsageCosts(db: Db, params: CorrectUsageCostsParams)
       if (debit && correctedCharge != null && previousCharge != null && previousCharge !== correctedCharge) {
         const owner: OwnerRef = debit.organization_id != null ? { organizationId: debit.organization_id } : { userId: debit.owner_user_id as string };
         try {
-          await adjustCredits(tx as unknown as PrismaClient, {
+          await adjustCredits(tx, {
             owner,
             amountMicroCents: previousCharge - correctedCharge,
             sourceType: 'cost-correction',

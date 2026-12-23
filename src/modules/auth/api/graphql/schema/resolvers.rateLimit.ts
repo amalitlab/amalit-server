@@ -1,5 +1,5 @@
 import { GraphQLError } from 'graphql';
-import type { AuthRequest } from '../../../lib/auth/authRequest.js';
+import type { AuthRequest, AuthRequestBase } from '../../../lib/auth/authRequest.js';
 import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 import { withAuthorizedTx } from './authorizedTx.js';
 import { isRunPrincipal } from '../../../lib/auth/runPrincipal.js';
@@ -8,7 +8,7 @@ import { RATE_CLASSES, type FieldClass, type EnforcementMode } from '../../../li
 import { generateId } from '../../../../../shared/lib/id.js';
 import type { RateLimitPolicy } from '../../../../../generated/prisma/index.js';
 
-function requireRateAdmin(ctx: AuthRequest) {
+function requireRateAdmin(ctx: AuthRequestBase) {
   if (!ctx.userId || !isPlatformAdmin(ctx) || ctx.appId || ctx.appKeyId || ctx.sessionId || ctx.sessionBindingRefused || ctx.impersonation || isRunPrincipal(ctx)) {
     throw new GraphQLError('Forbidden', { extensions: { code: 'FORBIDDEN' } });
   }

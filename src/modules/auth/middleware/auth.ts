@@ -12,6 +12,7 @@ import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersona
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { authNeeds } from '../needs.js';
 import { carriesNoPlatformRole } from '../lib/auth/platformRole.js';
 
@@ -386,7 +387,7 @@ function validatedUserRoles(roles: readonly string[]): NonNullable<AuthContext['
  * through its holder's (#1880).
  */
 export async function getCurrentUserRoles(
-  db: PrismaClient,
+  db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<NonNullable<AuthContext['roles']> | null> {
   if (!auth.userId || auth.impersonation) return [];

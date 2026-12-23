@@ -5,9 +5,9 @@
  * any task row. This serializes protocol changes with one another and with existing task lifecycle
  * writes. Reads hold the graph shared and the contributing task rows shared for one coherent answer.
  */
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mutateTask, mayDirectTask, isAssignee, notAssignee, refuseEnded, SEAT_RECEIPT_REMEDY, withReadableTask, resolveTaskRef, taskError, taskNotFound, actorManagesApp, recordInstructedManagerAct, type TaskRow, type TaskActor, type TaskApp } from './resolvers.agentTask.js';
 import type { ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
@@ -146,7 +146,7 @@ function currentAssignment(events: Event[], slot: string): Event | undefined {
   const superseded = new Set(assigned.map(e => data(e).supersedes).filter((id): id is string => typeof id === 'string'));
   return assigned.find(e => data(e).slot === slot && !superseded.has(e.taskId!));
 }
-async function ownerChain(tx: Prisma.TransactionClient, c: Context, app: TaskApp, actor: TaskActor, task: TaskRow, excludeAssignee = false) {
+async function ownerChain(tx: Prisma.TransactionClient, c: ContextBase, app: TaskApp, actor: TaskActor, task: TaskRow, excludeAssignee = false) {
   if ((excludeAssignee && isAssignee(actor, task)) || !await mayDirectTask(tx, c, app, actor, task)) {
     throw taskError('TASK_NOT_OWNER', 'Only the task\'s owner chain performs this command; the assignee alone has no standing.');
   }
@@ -174,7 +174,7 @@ async function reviewerModelSnapshot(tx: Prisma.TransactionClient, actor: TaskAc
 }
 
 /** Mirrors obey the ordinary size/schema constraints, but are never consulted as protocol facts. */
-async function record(tx: Prisma.TransactionClient, c: Context, task: TaskRow, event: PrProtocolEvent, mirror: Record<string, Prisma.InputJsonValue | null>) {
+async function record(tx: Prisma.TransactionClient, c: ContextBase, task: TaskRow, event: PrProtocolEvent, mirror: Record<string, Prisma.InputJsonValue | null>) {
   const properties = normalizeTaskProperties({ ...(task.properties as Record<string, unknown> | null ?? {}), ...mirror });
   await checkAgainstTeamSchema(tx, c, task.appId, properties);
   const actor = currentActor();
@@ -351,7 +351,7 @@ export const prProtocolMutations = {
       };
       // #5810 (cor:agt:070:07): the key is never admitted, so its call is this refusal, recorded once as a `task_write` use (the read inside it records nothing).
       const key = appKeyCaller(ctx);
-      return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'task_write', refuse, null) : refuse();
+      return key ? recordedKeyCall(ctx.db, key, 'task_write', refuse, null) : refuse();
     }
     let out: ReturnType<typeof defectLink> | undefined;
     // mutateTask answers a caller who may not read the App's tasks as for a task that does not exist.

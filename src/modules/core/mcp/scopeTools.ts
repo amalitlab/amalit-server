@@ -28,13 +28,14 @@ import {
  * `findUnique`, which Prisma combines into about one SQL statement per kind however many owners the page has (pinned in
  * `scopeOwnerUrns7755.test.ts`, with the control that `findFirst` would not be). A column no kind claims throws
  * {@link OwnerKindMissingError} rather than leave the owner's id where its URN belongs (#7755); the list's own gates drop such
- * a scope before it gets here, so this is a wiring fault, reached by no caller.
+ * a scope before it gets here, so this is a wiring fault, reached by no caller. Exported so a test can reach that throw.
  */
 export async function ownerUrns(db: PrismaClient, column: 'agentId' | 'appId', refs: Array<string | null>): Promise<Map<string, string>> {
   const ids = [...new Set(refs.filter((x): x is string => !!x))];
+  if (ids.length === 0) return new Map();
   const kind = ownerKindByColumn(column);
-  if (ids.length > 0 && !kind) throw new OwnerKindMissingError(column);
-  const urns = await Promise.all(ids.map((id) => kind!.urnOf({ db, id, includeRemoved: true })));
+  if (!kind) throw new OwnerKindMissingError(column);
+  const urns = await Promise.all(ids.map((id) => kind.urnOf({ db, id, includeRemoved: true })));
   return new Map(ids.flatMap((id, i) => { const urn = urns[i]; return urn ? [[id, urn] as const] : []; }));
 }
 

@@ -8,7 +8,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { WORKER_SIGNATURE_DEFAULTS } from './workerSignature.js';
-import { acceptWorkerSessionCredential as accept, recordCredentialSwitchOn } from './workerSessionCredential.js';
+import { acceptWorkerSessionCredential as accept, recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from './workerSessionCredential.js';
 
 const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
 const saved = process.env[SWITCH];
@@ -19,6 +19,7 @@ let userId: string, appId: string, agentId: string;
 beforeEach(async () => {
   off();
   await cleanDb(db);
+  resetCredentialSwitchOnMemo();
   userId = (await db.user.create({ data: { handle: `h-${generateId()}`, roles: ['READER'] } })).id;
   const org = await db.organization.create({ data: { name: 'sw', urn: `sw-${generateId()}` } });
   await db.orgMember.create({ data: { organizationId: org.id, userId, role: 'CONTRIBUTOR' } });

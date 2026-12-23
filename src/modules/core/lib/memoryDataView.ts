@@ -55,6 +55,7 @@
  */
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { coreNeeds } from '../needs.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** Per-person buckets on a multi-human host's `data` node, keyed by user id. */
 export const USERS_KEY = 'users';
@@ -102,7 +103,7 @@ export function isMultiHumanChatHost(memory: Pick<DataHostMemory, 'class'> | nul
  * value is never filed under one rule and read under another.
  */
 export async function declaredMemoryWideFields(
-  db: PrismaClient,
+  db: DbClient,
   memory: DataHostMemory,
 ): Promise<ReadonlySet<string>> {
   return coreNeeds.use('sharedDataFields')(db, memory);
