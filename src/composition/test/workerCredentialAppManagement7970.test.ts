@@ -18,6 +18,7 @@
  * pinned here or a list of what is not App management, so a new field is not left out silently.
  */
 import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -458,7 +459,8 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // The reads whose own gate is the manager right on some path, each pinned by behaviour in this file.
     const pinnedReads = [...READS.map((x) => x.name), 'appRun', 'latestAppRun', 'automationTeamSnapshotGrants', 'automationTeamSnapshotGrant'];
     // The other reads that ask the manager right on some path. They ask it through managesApp or managesAppBatch, which
-    // hold the bound since hadron-internal#190: the predicate pins below cover them, not one pin per read.
+    // hold the bound: the predicate pins below cover them, and the call-site scan below holds that each passes the caller's
+    // credential on, not one pin per read.
     const byPredicate = words(`
       appGrants appWorkerGrants grantSigningRequest grantSigningSelection registerRolePick previewAgentTaskMatch castWorkerPreview
       deleteWorkerPreview dueWakes installMemory resolveUrn
@@ -542,7 +544,7 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect(await batch(own)).toEqual(ownExpected);
   }, 60_000);
 
-  it('a door outside #7970\'s: a chat\'s served prompts answer the credential on another owner\'s App as none; the holder reads them', async () => {
+  it('a manager read with no bound of its own: a chat\'s served prompts answer the credential on another owner\'s App as none; the holder reads them', async () => {
     const { sibling } = await moreApps();
     const chatOf = async (appId: string) => {
       const app = await row(appId);
@@ -567,6 +569,41 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
     expect(await total(credential, await chatOf(team.appId))).toBe(1);
     expect(await total(credential, await chatOf(sibling.id))).toBe(1);
   }, 60_000);
+
+  it('a credential whose row is gone manages no App, its own included (fails closed)', async () => {
+    const { sibling, leos } = await moreApps();
+    const apps = [await row(team.appId), sibling, await row(away.appId), leos];
+    const gone = { db, userId: holder, roles: [] as string[], workerCredential: { id: generateId(), sessionId, workerId: generateId() } } as unknown as Context;
+    for (const app of apps) expect(await managesApp(gone, app, 'manage'), app.id).toBe(false);
+    expect([...(await managesAppBatch(gone, apps, 'manage')).values()]).toEqual(apps.map(() => false));
+  }, 60_000);
+
+  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
+    // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
+    // names `workerCredential`; one that does neither judges someone other than the caller, and is listed here with why.
+    const judgesAnother: Record<string, string> = {
+      'src/modules/platform/lib/auth/instructedAct.ts': 'the grant issuer\'s standing; the caller\'s own right is allowsHolder on ctx',
+    };
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const path = `${dir}/${e.name}`;
+      if (e.isDirectory()) return e.name === 'generated' ? [] : files(path);
+      return e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [path] : [];
+    });
+    const found: Record<string, string[]> = {};
+    for (const file of files('src')) {
+      const text = readFileSync(file, 'utf8');
+      for (const m of text.matchAll(/\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g)) {
+        let depth = 0, end = m.index! + m[0].length - 1;
+        for (; end < text.length; end++) {
+          if (text[end] === '{') depth++;
+          else if (text[end] === '}' && --depth === 0) break;
+        }
+        const literal = text.slice(m.index! + m[0].length - 1, end + 1);
+        if (!literal.includes('...') && !/\bworkerCredential\b/.test(literal)) (found[file] ??= []).push(literal);
+      }
+    }
+    expect(Object.keys(found).sort()).toEqual(Object.keys(judgesAnother).sort());
+  });
 
   it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
     const { leos, pia } = await moreApps();

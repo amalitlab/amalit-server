@@ -185,7 +185,9 @@ function planManagesApp(caller: ManagerIdentity, app: ManagedApp, act: AppManage
  * whatever its holder manages. Every App for any other caller. Asked by {@link managesApp} and {@link managesAppBatch}
  * after the identity fold and before any membership read, so every door that asks them, and every door added later,
  * is bounded without a check of its own. It only takes away: an App it keeps is still judged by the arms below.
- * The credential's row is read on every call (`sessionCredentialAppsReached`), never memoized on the caller.
+ * The credential's row is read on every call (`sessionCredentialAppsReached`), never memoized on the caller, so a
+ * credential caller costs one more read per {@link managesApp} call: judge many Apps with {@link managesAppBatch}, which
+ * reads it once. A row that is gone reaches no App, its own included.
  */
 async function credentialAppsReached<A extends ManagedApp>(ctx: AppManagerCaller, apps: readonly A[]): Promise<readonly A[]> {
   if (!ctx.workerCredential || apps.length === 0) return apps;
