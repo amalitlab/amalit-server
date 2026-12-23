@@ -7,8 +7,8 @@
  * (`describeEdgeUpdate`). server.ts imports and re-exports what it used to export; this module never imports ./server.js.
  */
 
-import { linkKey, liveOutgoingLinkKeys, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
-import { edgeQueries } from '../api/graphql/schema/resolvers.query.edge.js';
+import { linkKey, liveOutgoingLinks, reverseEdgeWarning, reverseEdgeWarnings, type NewLink, type ReverseEdgeAdvice, type ReverseEdgeWarning } from '../lib/reverseEdgeWarning.js';
+import { edgeQueries, edgeMemoriesReadable } from '../api/graphql/schema/resolvers.query.edge.js';
 import { getAccessibleMemoryIds as getGraphqlReadableMemoryIds, withoutRequestCaches, type Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { settleEdgeSetMark } from '../lib/edgeSetMark.js';
 import { GraphQLError } from 'graphql';
@@ -388,7 +388,7 @@ export async function addEdge(args: {
           occupant.type !== (edgeType ?? DEFAULT_EDGE_TYPE) ||
           occupant.description !== description || occupant.isRunnable !== isRunnable ||
           occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-        return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; choose another loc.`;
+        return `[edge_loc_conflict] Edge loc "${edgeLoc}" is occupied; give the edge a name or a loc of its own.`;
       }
     }
     // #6049: the source's edge-set marker as this transaction leaves it (an idempotent replay wrote nothing, so the value
@@ -431,10 +431,14 @@ export function mcpReverseEdgeWarnings(auth: AuthContext, links: NewLink[]): Pro
     async (tx, id, memoryId) => {
       if (!await canReadMemory(tx as typeof db, auth, memoryId, EXPLICIT_REF)) return false;
       return !!await edgeQueries.edge(null, { ref: id }, withoutRequestCaches({ db, ...auth } as Context, tx));
+    },
+    async (tx, memories) => {
+      if (!await canReadMemory(tx as typeof db, auth, memories.edge, EXPLICIT_REF)) return false;
+      return edgeMemoriesReadable(withoutRequestCaches({ db, ...auth } as Context, tx), memories);
     });
 }
 
-export { liveOutgoingLinkKeys };
+export { liveOutgoingLinks };
 
 /**
  * Replace the outgoing edges of `sourceNodeId` with `resolved`, in a
@@ -553,7 +557,7 @@ export async function replaceOutgoingEdgesInTransaction(
     resolved: ResolvedEdge[];
     createdBy: string | null;
   },
-  /** #6948: filled with the links this replacement made new (none that the set already held). */
+  /** #6948: filled with the links this replacement wrote, each with what the set already held of it. */
   newLinks?: NewLink[],
 ): Promise<string | null> {
   const source = {
@@ -572,7 +576,7 @@ export async function replaceOutgoingEdgesInTransaction(
   if (missing) return 'Edge target not found';
 
   // #6948: the set as it stood before this replacement, read before the delete.
-  const before = newLinks ? await liveOutgoingLinkKeys(tx, args.sourceNodeId) : null;
+  const before = newLinks ? await liveOutgoingLinks(tx, args.sourceNodeId) : null;
   const locs = args.resolved.map((e) => e.loc ?? deriveEdgeLoc(args.sourceLoc, e.name, e.targetLoc, e.type));
   // Derived INCLUDE edges (#2040) belong to the content writer.
   await tx.edge.deleteMany({ where: { sourceId: args.sourceNodeId, governedKind: null } });
@@ -598,15 +602,16 @@ export async function replaceOutgoingEdgesInTransaction(
     // locs in this request. Abort the enclosing node+edge transaction so the
     // old outgoing set and any node edit remain intact.
     if (count !== args.resolved.length) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
+      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; give each edge a name or a loc of its own.');
     }
   }
   if (newLinks && before) {
     newLinks.length = 0;
     args.resolved.forEach((e, i) => {
-      if (!before.has(linkKey(e.targetNodeId, e.name))) {
-        newLinks.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]! });
-      }
+      newLinks.push({
+        sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc: locs[i]!,
+        heldIn: before.get(linkKey(e.targetNodeId, e.name)),
+      });
     });
   }
   return null;
@@ -623,10 +628,10 @@ export async function addOutgoingEdgesInTransaction(
   tx: Prisma.TransactionClient,
   args: { sourceNodeId: string; sourceLoc: string; sourceMemoryId: string; resolved: ResolvedEdge[]; createdBy: string | null },
   /**
-   * #6948: filled with the links this call made new: an item reported `unchanged` never is, nor one whose (target,
-   * exact name) `existedBefore` holds (the source's set as the call found it, before any removal it made).
+   * #6948: filled with the links this call added (an item reported `unchanged` is not one), each with what
+   * `existedBefore` holds of it (the source's set as the call found it, before any removal it made).
    */
-  newLinks?: { out: NewLink[]; existedBefore: Set<string> },
+  newLinks?: { out: NewLink[]; existedBefore: Map<string, string[]> },
 ): Promise<{ error: string } | { added: number; unchanged: number }> {
   const source = { id: args.sourceNodeId, loc: args.sourceLoc, memoryId: args.sourceMemoryId };
   const targets = args.resolved.map((edge) => ({ id: edge.targetNodeId, loc: edge.targetLoc, memoryId: edge.targetMemoryId }));
@@ -656,8 +661,11 @@ export async function addOutgoingEdgesInTransaction(
     });
     if (count === 1) {
       added += 1;
-      if (newLinks && !newLinks.existedBefore.has(linkKey(e.targetNodeId, e.name))) {
-        newLinks.out.push({ sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc });
+      if (newLinks) {
+        newLinks.out.push({
+          sourceId: args.sourceNodeId, targetId: e.targetNodeId, name: e.name, memoryId: args.sourceMemoryId, loc,
+          heldIn: newLinks.existedBefore.get(linkKey(e.targetNodeId, e.name)),
+        });
       }
       continue;
     }
@@ -665,7 +673,7 @@ export async function addOutgoingEdgesInTransaction(
     if (!occupant || occupant.deletedAt || occupant.sourceId !== args.sourceNodeId || occupant.targetId !== e.targetNodeId ||
         occupant.name !== e.name || occupant.type !== (e.type ?? DEFAULT_EDGE_TYPE) || occupant.description !== e.description || occupant.isRunnable !== e.isRunnable ||
         occupant.condition !== null || occupant.priority !== 0 || occupant.data !== null) {
-      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; choose unique edge locs.');
+      throw new EdgeLocConflictError('[edge_loc_conflict] An edge loc is already occupied; give each edge a name or a loc of its own.');
     }
     unchanged += 1;
   }

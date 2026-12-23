@@ -1,4 +1,7 @@
 import { moduleManifests } from '../../../modules.js';
+import { closedByDefault } from '../../../../modules/auth/lib/auth/closedOrganization.js';
+import { composedFieldsOf } from './composedResolvers.js';
+import { mergeResolverMaps } from '../../../../shared/lib/moduleManifest.js';
 import { guardNodeFieldsFromAbove } from '../../../../modules/core/api/graphql/schema/nodeFieldGuards.js';
 import {
   byOrganization, coreTypeResolvers, loadReadableNestedOrganization, ownIdIfCaller, portalUrlOfEntity,
@@ -885,15 +888,15 @@ export const typeResolvers = {
   // core's own fields come guarded; a module above answers these, and they pass the same guards (nodeFieldGuards.ts).
   Node: {
     ...coreTypeResolvers.Node,
-    ...guardNodeFieldsFromAbove({
+    // The modules' own `Node` fields (#7519; specs' #5109 lint today) are merged in here so that they pass the guards; a field
+    // stated here and by a module is refused at load.
+    ...guardNodeFieldsFromAbove(mergeResolverMaps('Node', {
       /** #2048 — link lint, computed on read from the stored source and the caller's own reads; null when unavailable. */
       lintWarnings: (
         n: { id: string; memoryId: string; content: string | null; role?: string | null; nodeType?: string | null },
         args: { first?: number | null; after?: string | null },
         ctx: Context,
       ) => lintWarningPage(ctx, n, args),
-      /** #5109 — spec content lint, from specs' manifest (#6896). */
-      ...moduleManifests.specs.schema.Node,
       // #2610 — the event code register address for a register:<code> entry in
       // an Agent system memory; null for every other node. A second address beside
       // `urn` (which keeps resolving), computed from the holding Agent's own urn.
@@ -903,7 +906,7 @@ export const typeResolvers = {
       // selects — the SAME value (the hrn:eventcode spelling), never the retired one.
       actionUrn: (n: { loc: string; memoryId: string }, _: unknown, ctx: Context) =>
         resolveNodeEventCodeUrnField(n, ctx),
-    }),
+    }, composedFieldsOf(Object.values(moduleManifests), 'Node'))),
   },
   AppRun: {
     /** #2047: the run's record, self-authorized (the run read gate). */
@@ -1105,13 +1108,6 @@ export const typeResolvers = {
         return null;
       }
     },
-    /**
-     * #4464 stage 1: the App's own role is deprecated — the field answers the
-     * constant READER whatever the row stores, and no writer persists a
-     * caller-supplied value anymore. Legacy stored values are untouched until
-     * the last stage drops the column.
-     */
-    role: () => 'READER',
     /** #2171 (R211): the union reader every admission decides with. */
     availableMemberRoles: async (a: { id: string }, _: unknown, ctx: Context) =>
       (await appMemberOnlyView(ctx, a)) ? null : offeredRolesOf(await appInstallationsOf(ctx, a.id)).roles,
@@ -1628,59 +1624,61 @@ export const typeResolvers = {
     },
   },
   Organization: {
-    // auth's own fields of Organization come from its manifest, core's two from core; the fields that point to the modules
-    // above stay here.
+    // auth's own fields of Organization come from its manifest, core's two from core (closed by default there); the fields that
+    // point to the modules above stay here, closed by default for an organization closed to the caller (cor:acl:110:02 S3).
     ...authTypes.Organization,
     ...coreTypeResolvers.Organization,
-    /**
-     * The direct query's audience and rows (`listOrgExchangeConnections`). Its
-     * FORBIDDEN becomes `[]` here, indistinguishable from an org with none, so an
-     * admitted parent keeps its other fields; any other error propagates. Ignores
-     * any eager row (hadron-internal#18).
-     */
-    exchangeConnections: async (org: { id: string }, _: unknown, ctx: Context) => {
-      try {
-        return await listOrgExchangeConnections(ctx, org.id);
-      } catch (error) {
-        if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') return [];
-        throw error;
-      }
-    },
-    apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
-      // An Organization may be nested under a readable Memory even when its
-      // Apps are not. Scope each returned App to its own read audience.
-      const apps = org.apps ?? await orgAppsOf(ctx, org.id);
-      return filterReadableAppRows(ctx, apps as Array<{
-        id: string;
-        organizationId: string | null;
-        ownerUserId: string | null;
-        deletedAt: Date | null;
-      }>);
-    },
-    // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
-    agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
-    // 008-agent-installation: list grants for this Org. Resolvable only to
-    // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
-    // than erroring — same shape as User.appMemberships).
-    agentOrgGrants: async (org: { id: string }, _: unknown, ctx: Context) => {
-      // A headless run acts for its App, never as the admin it runs on behalf of (Xan's disposition on #2188), even with a platform role.
-      if (isRunPrincipal(ctx)) return [];
-      // An org-scoped client (app key / OAuth client) stays pinned to its own
-      // org; a user token carries no organizationId, so the role gate decides.
-      if (ctx.organizationId && ctx.organizationId !== org.id && !isPlatformAdmin(ctx)) return [];
-      // A worker-bound session acts for its Worker, never as the org admin whose token it rides (as stopSignal's personEntry).
-      if (currentActor().workerId || currentActorAmbiguity()) return [];
-      try {
-        await requireOrgRole(ctx, org.id, 'ADMIN');
-      } catch (e) {
-        if (e instanceof Error && e.message === 'Forbidden') return [];
-        throw e;
-      }
-      return ctx.db.agentOrgGrant.findMany({
-        where: { orgId: org.id },
-        orderBy: { createdAt: 'asc' },
-      });
-    },
+    ...closedByDefault({
+      /**
+       * The direct query's audience and rows (`listOrgExchangeConnections`). Its
+       * FORBIDDEN becomes `[]` here, indistinguishable from an org with none, so an
+       * admitted parent keeps its other fields; any other error propagates. Ignores
+       * any eager row (hadron-internal#18).
+       */
+      exchangeConnections: async (org: { id: string }, _: unknown, ctx: Context) => {
+        try {
+          return await listOrgExchangeConnections(ctx, org.id);
+        } catch (error) {
+          if (error instanceof GraphQLError && error.extensions?.code === 'FORBIDDEN') return [];
+          throw error;
+        }
+      },
+      apps: async (org: { id: string; apps?: unknown[] }, _: unknown, ctx: Context) => {
+        // An Organization may be nested under a readable Memory even when its
+        // Apps are not. Scope each returned App to its own read audience.
+        const apps = org.apps ?? await orgAppsOf(ctx, org.id);
+        return filterReadableAppRows(ctx, apps as Array<{
+          id: string;
+          organizationId: string | null;
+          ownerUserId: string | null;
+          deletedAt: Date | null;
+        }>);
+      },
+      // #6293: the organizations raised in one tick share one query (`orgAgentsOf`); each gets the rows it got.
+      agents: (org: { id: string }, _: unknown, ctx: Context) => orgAgentsOf(ctx, org.id),
+      // 008-agent-installation: list grants for this Org. Resolvable only to
+      // ADMIN/OWNER of the org. Non-admins get an empty list (silent rather
+      // than erroring — same shape as User.appMemberships).
+      agentOrgGrants: async (org: { id: string }, _: unknown, ctx: Context) => {
+        // A headless run acts for its App, never as the admin it runs on behalf of (Xan's disposition on #2188), even with a platform role.
+        if (isRunPrincipal(ctx)) return [];
+        // An org-scoped client (app key / OAuth client) stays pinned to its own
+        // org; a user token carries no organizationId, so the role gate decides.
+        if (ctx.organizationId && ctx.organizationId !== org.id && !isPlatformAdmin(ctx)) return [];
+        // A worker-bound session acts for its Worker, never as the org admin whose token it rides (as stopSignal's personEntry).
+        if (currentActor().workerId || currentActorAmbiguity()) return [];
+        try {
+          await requireOrgRole(ctx, org.id, 'ADMIN');
+        } catch (e) {
+          if (e instanceof Error && e.message === 'Forbidden') return [];
+          throw e;
+        }
+        return ctx.db.agentOrgGrant.findMany({
+          where: { orgId: org.id },
+          orderBy: { createdAt: 'asc' },
+        });
+      },
+    }),
   },
   // ExchangeConnection / SlackConnection have no entry: their only resolvers
   // were timestamp serializers, now handled by the DateTime scalar (#205).

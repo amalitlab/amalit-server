@@ -159,6 +159,7 @@ export async function deriveSessionSelection(
     db,
     clientId: auth.clientId ?? undefined,
     userId: auth.userId,
+    workerCredential: auth.workerCredential,
     appId: auth.appId,
     sessionId: auth.sessionId,
     roles: auth.roles as Context['roles'],

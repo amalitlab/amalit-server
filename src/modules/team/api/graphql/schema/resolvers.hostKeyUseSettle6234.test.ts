@@ -13,7 +13,7 @@ import { APP_KEY_PREFIX, hashAppKey } from '../../../../auth/middleware/auth.js'
 import { joinHostForKey } from '../../../test/agentTeamHost.js';
 import { dropTestActions, seedWorld, type World } from '../../../../platform/lib/grants/grantFixtures3668.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
-import { markHostKeyUsesCollected, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals } from '../../../../../shared/lib/requestHostKeyUse.js';
+import { markHostKeyUsesHeld, requestHostKeyUseStorage, rootFieldsFinished, withRootFieldOrdinals } from '../../../../../shared/lib/requestHostKeyUse.js';
 import { signingFieldUsePlugin } from '../../../../core/api/graphql/signingFieldUsePlugin.js';
 import { hostKeyUsePlugin } from '../hostKeyUsePlugin.js';
 import { hostOfKeyForRecord, recordHostKeyUse, recordHostKeyUseApart, settleRequestHostKeyUses } from '../../../lib/hostOperations/hostKey.js';
@@ -50,7 +50,7 @@ describe('#6234 the request\'s one row: order, transactions and operations', () 
   const key = () => ({ appKeyId: hostKeyId, appId: w.appId });
   const inCollectingRequest = <T>(fn: () => Promise<T>) =>
     requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, async () => {
-      markHostKeyUsesCollected();
+      markHostKeyUsesHeld();
       const out = await fn();
       await settleRequestHostKeyUses(db);
       return out;
@@ -90,7 +90,7 @@ describe('#6234 the request\'s one row: order, transactions and operations', () 
     expect(row).toEqual({ action: 'read', actions: ['read', 'report'], count: 1, refusedCode: 'HOST_OPERATION_NOT_FOUND', operationId: o1, operationIds: [o1, o2] });
   });
 
-  it('8d: nothing held, nothing written; a store whose plugin did not start (no collecting) writes each use itself, as before', async () => {
+  it('8d: nothing held, nothing written; a store whose plugin did not start (not holding) writes each use itself, as before', async () => {
     await inCollectingRequest(async () => undefined);
     expect(await rows()).toEqual([]);
     await requestHostKeyUseStorage.run({ doorRecorded: false, txRows: [], settles: true }, async () => {
@@ -104,7 +104,7 @@ describe('#6234 the request\'s one row: order, transactions and operations', () 
     await inCollectingRequest(async () => { await recordHostKeyUseApart(db, key(), 'read', { count: 1 }); });
     const store = { doorRecorded: false, txRows: [], settles: true };
     await requestHostKeyUseStorage.run(store, async () => {
-      markHostKeyUsesCollected();
+      markHostKeyUsesHeld();
       await recordHostKeyUseApart(db, key(), 'read', { count: 2 });
       await settleRequestHostKeyUses(db);
       await recordHostKeyUseApart(db, key(), 'signing', { refusedCode: 'LATE' }); // a root still running when the row went

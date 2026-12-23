@@ -22,7 +22,7 @@
 
 import { URN_ATOM as ATOM, URN_SEP as SEP } from '../../core/lib/nodeUrnTokens.js';
 import MarkdownIt from 'markdown-it';
-import { ANY_SCHEME, ANY_SCHEME_IN_ANY_CASE } from '../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN_IN_ANY_CASE, NODE_URN_PREFIX } from '../../../shared/lib/urnScheme.js';
 
 const wikilinkMarkdown = new MarkdownIt();
 
@@ -75,13 +75,10 @@ export function corpusReferencePattern(memoryUrns: readonly string[]): RegExp {
     // `<corpus>::pas:010::x` names loc `x` in a deeper memory, not `pas:010`
     // here. Rejecting only `::` is not enough, since the loc would backtrack to
     // `pas`; a real loc already consumes every `:<atom>` greedily.
-    `(?<![A-Za-z0-9._:-])(${ANY_SCHEME_IN_ANY_CASE}:[Nn][Oo][Dd][Ee]:)?(${memories.join('|')})${SEP}(${LOC})(?![A-Za-z0-9_-]|:[A-Za-z0-9:]|\\.[._-]*[A-Za-z0-9])`,
+    `(?<![A-Za-z0-9._:-])(${ANY_SCHEME_PATTERN_IN_ANY_CASE}:[Nn][Oo][Dd][Ee]:)?(${memories.join('|')})${SEP}(${LOC})(?![A-Za-z0-9_-]|:[A-Za-z0-9:]|\\.[._-]*[A-Za-z0-9])`,
     'g',
   );
 }
-
-/** A node URN's scheme and type, any scheme and any case. */
-export const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
 
 /** Every reference into the corpus that `text` contains, in order. */
 export function findCorpusReferences(text: string | null | undefined, pattern: RegExp): TextReferenceMatch[] {
@@ -158,6 +155,39 @@ export function rewriteCorpusReferences(
   return { text: count === 0 ? text : out + text.slice(last), count };
 }
 
+/** A wikilink's target whose bare loc is `fromLoc` or inside its subtree, with its offsets in the source text. */
+function bareWikilinkTargets(text: string, fromLoc: string): Array<{ targetStart: number; targetEnd: number; target: string }> {
+  const out: Array<{ targetStart: number; targetEnd: number; target: string }> = [];
+  for (const link of findWikilinks(text)) {
+    if (link.target !== fromLoc && !link.target.startsWith(`${fromLoc}:`)) continue;
+    // `target` is trimmed; find it after the opening brackets.
+    const targetStart = link.start + 2 + link.text.slice(2).indexOf(link.target);
+    out.push({ targetStart, targetEnd: targetStart + link.target.length, target: link.target });
+  }
+  return out;
+}
+
+/**
+ * #1618 slice 2 (cor:spc:020:05): rewrite the TARGET of every bare wikilink (`[[loc]]`, `[[loc|label]]`) that names the
+ * renumbered spec or one of its descendants. A bare target names a node of the containing corpus (cor:urn:020:01), so it
+ * needs no memory check. The bare form is kept (no qualification is added) and the label is never touched. Wikilinks in
+ * code spans and fences are not links and are left alone (`findWikilinks`). A qualified target is a URN and is rewritten
+ * by `rewriteCorpusReferences`, so it never matches here (its text does not start with a loc of the moved subtree).
+ */
+export function rewriteWikilinkTargets(text: string, fromLoc: string, toLoc: string): { text: string; count: number } {
+  let out = '';
+  let last = 0;
+  let count = 0;
+  for (const link of bareWikilinkTargets(text, fromLoc)) {
+    const next = renumberedLoc(link.target, fromLoc, toLoc);
+    if (next === null) continue;
+    out += text.slice(last, link.targetStart) + next;
+    last = link.targetEnd;
+    count++;
+  }
+  return { text: count === 0 ? text : out + text.slice(last), count };
+}
+
 /** Where a citation appears as bare text, outside any URN reference. */
 export interface TextCitationMatch {
   start: number;
@@ -179,7 +209,10 @@ export function findTextCitations(
   fromLoc: string,
 ): TextCitationMatch[] {
   if (!text) return [];
-  const urnSpans = findCorpusReferences(text, pattern).map((r) => [r.start, r.end] as const);
+  const urnSpans: Array<readonly [number, number]> = findCorpusReferences(text, pattern).map((r) => [r.start, r.end] as const);
+  // #1618 slice 2: a bare wikilink target into the moved subtree is rewritten by `rewriteWikilinkTargets`, so it is not a
+  // bare-text citation; its label still is.
+  for (const link of bareWikilinkTargets(text, fromLoc)) urnSpans.push([link.targetStart, link.targetEnd]);
   const insideUrn = (i: number) => urnSpans.some(([s, e]) => i >= s && i < e);
   // (@codex P2, #1453) A dot followed by an atom character continues the loc
   // (`pas:010.v2` is a different citation), while a dot ending a sentence

@@ -127,7 +127,8 @@ async function mayLeaveOnOwn(ctx: AuthRequest, orgId: string): Promise<boolean> 
 /**
  * #7261 (cor:acl:010:01, QLY = A): a platform admin who holds the platform role alone does not let themselves in to an
  * organization, nor change their own role there. Asked before the transaction and again inside it, on the live roles.
- * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer.
+ * `userId` is the person the door would admit or re-role; the refusal is the role gate's own answer. Lowering one's own role
+ * is refused too, as raising it is: the rule is about touching one's own membership through the platform role, not its direction.
  */
 async function refuseSelfAdmissionByPlatformRole(ctx: AuthRequest, orgId: string, userId: string | null | undefined): Promise<void> {
   if (userId && userId === ctx.userId && (await managesOrgOnlyByPlatformRole(ctx, orgId))) throw authorizationDenied();
@@ -947,7 +948,8 @@ export const orgMutations = {
         // cor:dmo:040:03: giving the owner role, or changing an owner's, takes an owner (or a platform admin). Judged on the
         // caller's live role, before the typed miss and the last-owner guard, so the refusal does not depend on the target.
         // #7261 (cor:acl:010:01, QLY A): a caller changing their OWN role is judged as the person they are, not through the
-        // platform role, so an organization ADMIN who is also a platform admin cannot raise themselves to OWNER.
+        // platform role: their own change to or from OWNER is judged on their organization role alone, so an ADMIN cannot raise
+        // themselves to OWNER and an OWNER may step down, unless they are the last owner (the guard below).
         if (role === 'OWNER' || existingRole === 'OWNER') {
           await requireOrgRole(resolvedUserId === ctx.userId ? withoutPlatformRole(txCtx) : txCtx, resolvedOrgId, 'OWNER');
         }

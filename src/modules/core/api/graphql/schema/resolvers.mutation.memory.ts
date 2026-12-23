@@ -41,6 +41,9 @@ import {
   CrossOrgShareNotAllowedError,
 } from '../../../controller/operations/createMemoryShare.js';
 import { cloneMemoryGraph } from '../../../controller/operations/cloneMemory.js';
+import { OWN_READ_REFUSAL, readsInOwnRight, requireOwnRead } from '../../../lib/auth/ownRead.js';
+import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
+import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { extractParentNodeGraph } from '../../../controller/operations/extractParentNode.js';
 import {
   MERGE_POST_COMMIT_REMEDY,
@@ -120,7 +123,7 @@ import {
   validateUserSlug,
   hasSchemePrefix,
 } from '../../../../../shared/lib/urn.js';
-import { ANY_SCHEME, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
+import { ANY_SCHEME_PATTERN, urnPrefix } from '../../../../../shared/lib/urnScheme.js';
 import { GraphQLError } from 'graphql';
 import { mapDeadlockToWriteConflict } from '../../../lib/memoryLockConflict.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
@@ -148,6 +151,7 @@ import {
   canOpenMemoryRecordById,
   refArgNotFoundError,
   requireMemoryWriteAccess,
+  refuseShareTakeOut,
   withoutRequestCaches,
   MEMORY_INCLUDE,
   ORG_INCLUDE,
@@ -332,6 +336,25 @@ async function requireMemorySubscription(
   });
 }
 
+/**
+ * hadron-internal#157: `cloneMemory`'s source claim for a caller who holds the platform role. They read the source in their
+ * own right, or hold `memory.clone` in its organization without the role (what the door asks of everyone else).
+ */
+async function requireOwnCloneClaim(ctx: Context, client: Context['db'] | Prisma.TransactionClient, memoryId: string): Promise<void> {
+  if (await readsInOwnRight(client, ctx, memoryId)) return;
+  const db = client as Context['db'];
+  const { organizationId } = await db.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { organizationId: true } });
+  try {
+    if (organizationId !== null) return await requireOrgAction(withoutPlatformRole({ ...ctx, db }), organizationId, 'memory.clone');
+  } catch (error) {
+    if (!isAuthorizationDenial(error)) throw error;
+  }
+  throw forbiddenError(OWN_READ_REFUSAL);
+}
+
+/** A memory slug a client may not supply: one that starts with a scheme or a URN type word, or holds a `::` separator. */
+const PREFIXED_OR_HIERARCHICAL_SLUG = new RegExp(`^(?:${ANY_SCHEME_PATTERN}|memory|agent|app|node|org):|::`);
+
 export const memoryMutations = {
     mergeMemories: async (
       _: unknown,
@@ -389,6 +412,10 @@ export const memoryMutations = {
       // private, org ADMIN otherwise (mirrors deleteMemory).
       await requireMemoryWriteAccess(ctx, targetMem.id);
       await requireMemoryWriteAccess(ctx, sourceMem.id);
+      // cor:dmo:060:08: write access to a shared memory is not enough to take its content out of it.
+      await refuseShareTakeOut(ctx, sourceMem.id);
+      // hadron-internal#157: and the source's content lands in the target, so a read of it in the caller's own right.
+      await requireOwnRead(ctx.db, ctx, sourceMem.id);
       if (deleteSourceMem) {
         if (sourceMem.class === 'personal' || sourceMem.class === 'private') {
           if (!ctx.userId || sourceMem.userId !== ctx.userId) {
@@ -442,6 +469,7 @@ export const memoryMutations = {
           deleteSourceMem,
           editor,
           principal: ctx,
+          authorizeSource: (tx) => requireOwnRead(tx, ctx, sourceMem.id),
           ownerLimitCaller: ownerLimitCaller(ctx),
           movedEdgeIds,
         });
@@ -1005,7 +1033,7 @@ export const memoryMutations = {
         // (the prod /app/orgs outage). Reject a client-supplied slug carrying a
         // scheme prefix, a URN type marker at the start, or a `::` hierarchy
         // separator BEFORE the write, so a bad value can never be persisted.
-        if (new RegExp(`^(?:${ANY_SCHEME}|memory|agent|app|node|org):|::`).test(urn)) {
+        if (PREFIXED_OR_HIERARCHICAL_SLUG.test(urn)) {
           throw new GraphQLError(
             `Invalid memory slug "${urn}": expected a bare slug (e.g. "experiments"), not a full or prefixed URN.`,
             { extensions: { code: 'BAD_USER_INPUT' } },
@@ -1433,6 +1461,7 @@ export const memoryMutations = {
           // clone; the cross-org DESTINATION gate below is unchanged (#604).
           await requireOrgAction(ctx, source.organizationId, 'memory.clone');
         }
+        await requireOwnCloneClaim(ctx, ctx.db, source.id); // hadron-internal#157
       });
       // system/app-class memories auto-provision via the agent/install
       // paths (same rationale as createMemory rejecting these classes) —
@@ -1536,6 +1565,7 @@ export const memoryMutations = {
       const isUserOwned = source.class === 'personal' || source.class === 'private';
       const { memoryId } = await cloneMemoryGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
+        authorizeSource: (tx) => requireOwnCloneClaim(ctx, tx, source.id),
         sourceMemoryId: source.id,
         name,
         newUrn,
@@ -1603,6 +1633,8 @@ export const memoryMutations = {
           extensions: { code: 'NODE_NOT_FOUND' },
         });
       }
+
+      await requireOwnRead(ctx.db, ctx, source.id); // hadron-internal#157
 
       // v1 gating mirrors cloneMemory: encrypted sources need a cross-key
       // re-encrypt of the moved content (a separate follow-up); system/app
@@ -1778,6 +1810,7 @@ export const memoryMutations = {
       const vectorIndexEnabled = newClass === 'knowledge';
       const { memoryId } = await mapDeadlockToWriteConflict(source.id, async () => extractParentNodeGraph(ctx.db, {
         ownerLimitCaller: ownerLimitCaller(ctx),
+        authorizeSource: (tx) => requireOwnRead(tx, ctx, source.id),
         sourceMemoryId: source.id,
         parentLoc: parent.loc,
         newUrn,

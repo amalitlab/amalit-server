@@ -2,16 +2,26 @@
  * Keep a list of organizations in a COPY of the database and delete everything else (epic #7095).
  *
  *   export DATABASE_URL=<the copy, as the owner of its tables>
- *   pnpm tsx scripts/db/keep-organizations.ts plan  <input.json> <safety.json> [plan.json]     # writes nothing to the database
- *   pnpm tsx scripts/db/keep-organizations.ts mark  <safety.json>                              # once, right after the restore
+ * pnpm tsx scripts/db/keep-organizations.ts plan <input.json> <safety.json> [plan.json]
+ *     # writes nothing to the database
+ * pnpm tsx scripts/db/keep-organizations.ts mark <safety.json> # once, right after the restore
  *   pnpm tsx scripts/db/keep-organizations.ts apply <input.json> <safety.json> <plan hash>
  *   pnpm tsx scripts/db/keep-organizations.ts check <input.json> <safety.json> [plan.json]
  *
- * Give `check` the file `plan` wrote. Without it, links that were broken before the wipe count as findings too.
+ * Give `check` the file `plan` wrote, made for this input and this database. Without it, links that were broken before
+ * the wipe count as findings too,
+ * and the scan of the kept rows for a removed organization's id and URN does not run (the plan file holds what they
+ * were: keep it private). `check` refuses a plan file whose `removed` no longer fits its `removedHash` (a guard against
+ * an accidental edit, not against someone who writes the hash too).
+ * `allowReferences` in input.json lists `table.column:count` entries: that many hits of that scan, which you have read,
+ * pass; one more fails.
+ * A pass of `check` (and of `apply`) does not prove that no kept row mentions a removed organization elsewhere (free
+ * text, other spellings): run the search for mentions.
  *
- * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory and hold
- * a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and `apply` refuse a
- * second connected session; `apply` also refuses a copy without its own marker and a plan that has changed.
+ * NEVER on a database that serves people, `plan` and `check` included: they write nothing, but they take memory
+ * and hold a snapshot. Every verb refuses a cluster on the list of live ones and a wrong typed name; `mark` and
+ * `apply` refuse a second connected session; `apply` also refuses a copy without its own marker and a plan that
+ * has changed.
  * `apply` is one transaction, triggers included: to repeat a round, restore the dump again.
  *
  * input.json is `KeepInput` (keep-organizations/engine.ts), safety.json is `Safety` (keep-organizations/apply.ts).
@@ -25,8 +35,17 @@
  * Exit codes: 0 done, 1 refused, failed or the check found something, 2 usage.
  */
 import { readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { apply, check, markCopy, plan, type Safety } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, KeepRefusal } from './keep-organizations/engine.js';
+import {
+  apply,
+  check,
+  failures,
+  type Identity,
+  markCopy,
+  plan,
+  type Safety,
+  type ScanTiming,
+} from './keep-organizations/apply.js';
+import { inputDigest, type KeepInput, KeepRefusal, type Removed, removedDigest } from './keep-organizations/engine.js';
 
 function readJson(path: string): unknown {
   let text: string;
@@ -43,43 +62,117 @@ function readJson(path: string): unknown {
 }
 
 /** Every field present and of its type, and no field beside them: a misspelled one must not be ignored. */
-function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list'>): T {
+function read<T extends object>(path: string, shape: Record<keyof T & string, 'text' | 'list' | 'list?'>): T {
   const value = readJson(path) as Record<string, unknown>;
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new KeepRefusal(`${path}: not a JSON object`);
+  if (typeof value !== 'object' || value === null || Array.isArray(value))
+    throw new KeepRefusal(`${path}: not a JSON object`);
   const wrong = [
-    ...Object.entries<string>(shape).filter(([k, kind]) =>
-      kind === 'text' ? typeof value[k] !== 'string' || !value[k] : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string')).map(([k]) => k),
+    ...Object.entries<string>(shape)
+      .filter(([k, kind]) =>
+        kind === 'text'
+          ? typeof value[k] !== 'string' || !value[k]
+          : kind === 'list?' && value[k] === undefined
+            ? false
+            : !Array.isArray(value[k]) || !(value[k] as unknown[]).every((x) => typeof x === 'string'),
+      )
+      .map(([k]) => k),
     ...Object.keys(value).filter((k) => !Object.hasOwn(shape, k)),
   ];
   if (wrong.length) throw new KeepRefusal(`${path}: missing, mistyped or unknown: ${wrong.join(', ')}`);
   return value as T;
 }
-const readInput = (path: string): KeepInput => {
-  const input = read<KeepInput>(path, {
-    keepOrganizations: 'list', fullPeopleOf: 'list', people: 'list', admins: 'list', removeApps: 'list', uninstallApps: 'list', keepCredentialsOfApps: 'list',
-    serverOrganization: 'text', serverUrl: 'text',
+/** The address is judged by `plan`, `apply` and `check` themselves (#7930), so a caller other than this command cannot
+ * skip it. */
+const readInput = (path: string): KeepInput =>
+  read<KeepInput>(path, {
+    keepOrganizations: 'list',
+    fullPeopleOf: 'list',
+    people: 'list',
+    admins: 'list',
+    removeApps: 'list',
+    uninstallApps: 'list',
+    keepCredentialsOfApps: 'list',
+    serverOrganization: 'text',
+    serverUrl: 'text',
+    allowReferences: 'list?',
   });
-  if (!URL.canParse(input.serverUrl) || new URL(input.serverUrl).protocol !== 'https:') throw new KeepRefusal(`${path}: serverUrl is not an https address`);
-  return input;
-};
-/** The links `plan` found broken, from a plan made for this same input: any other file could hide a new one. */
-function readAlreadyBroken(path: string, input: KeepInput): Record<string, number> {
-  const p = readJson(path) as { input?: unknown; alreadyBroken?: unknown } | null;
+/** The links `plan` found broken, from a plan made for this same input and, in `check`, this same database: any other
+ * file could hide a new one. */
+function readPlan(
+  path: string,
+  input: KeepInput,
+): { alreadyBroken: Record<string, number>; identity: Identity; removed: Removed } {
+  const p = readJson(path) as {
+    input?: unknown;
+    alreadyBroken?: unknown;
+    identity?: unknown;
+    removed?: unknown;
+    removedHash?: unknown;
+  } | null;
   if (p?.input !== inputDigest(input)) throw new KeepRefusal(`${path}: not a plan for this input`);
   const links = p.alreadyBroken;
-  if (typeof links !== 'object' || links === null || Array.isArray(links) || !Object.values(links).every((n) => Number.isInteger(n) && (n as number) > 0)) {
+  if (
+    typeof links !== 'object' ||
+    links === null ||
+    Array.isArray(links) ||
+    !Object.values(links).every((n) => Number.isInteger(n) && (n as number) > 0)
+  ) {
     throw new KeepRefusal(`${path}: alreadyBroken is not a list of counts`);
   }
-  return links as Record<string, number>;
+  const who = p.identity as Partial<Identity> | undefined;
+  if (
+    typeof who !== 'object' ||
+    who === null ||
+    ![who.database, who.oid, who.cluster].every((x) => typeof x === 'string')
+  ) {
+    throw new KeepRefusal(`${path}: the plan has no database identity: run plan again`);
+  }
+  // #7929: the names of the organizations that went, which the check scans the kept rows for.
+  const names = p.removed as { ids?: unknown; urns?: unknown; handles?: unknown } | undefined;
+  const list = (x: unknown) => Array.isArray(x) && x.every((t) => typeof t === 'string' && t);
+  if (!names || !list(names.ids) || !list(names.urns) || !list(names.handles))
+    throw new KeepRefusal(`${path}: removed is not a list of ids, URNs and handles: make the plan again`);
+  // #8000 item 2: the plan says what its `removed` hashes to, so an accidental change that hides a term from the scan
+  // is refused, not run. This is a guard against mistakes, not against someone who edits the hash too.
+  if (p.removedHash === undefined) throw new KeepRefusal(`${path}: the plan has no removedHash: make the plan again`);
+  if (p.removedHash !== removedDigest(names as Removed))
+    throw new KeepRefusal(`${path}: removed was edited: make the plan again`);
+  return { alreadyBroken: links as Record<string, number>, identity: who as Identity, removed: names as Removed };
 }
+/**
+ * What the scan for a removed organization's values did, and what it leaves out (#7929, #8000 items 3 and 6). `null` is
+ * "there is no plan": it did not run. The scan runs inside `apply`'s transaction, where a hit must roll the delete
+ * back, so its time is printed by `apply` and `check` alike.
+ */
+function scanNote(removed: Removed | null, scan: ScanTiming): string {
+  if (!removed) return "note: no plan file, so the scan for a removed organization's values did not run";
+  if (!removed.ids.length && !removed.urns.length && !removed.handles.length)
+    return 'note: the plan names no removed organization or person, so the scan had nothing to look for';
+  const took = scan.seconds === undefined ? '' : ` in ${scan.seconds.toFixed(1)} s`;
+  return (
+    `note: scanned the kept rows for ${removed.ids.length} removed id(s), ${removed.urns.length} removed URN(s) ` +
+    `and ${removed.handles.length} removed handle(s)${took}; tables emptied by their rule are not scanned; ` +
+    'a handle is matched only as the first part of a URN, not as a bare value'
+  );
+}
+/** What a pass of the check does not say (#7930). */
+const MENTIONS = 'a pass does not prove that no kept row mentions a removed organization; run the search for mentions';
 const readSafety = (path: string) => read<Safety>(path, { liveClusters: 'list', confirm: 'text' });
 
 async function main(argv: string[]): Promise<number> {
   const url = process.env.DATABASE_URL;
   const [verb, ...rest] = argv;
-  const wants = new Map([['plan', [2, 3]], ['mark', [1]], ['apply', [3]], ['check', [2, 3]]]).get(verb ?? '');
+  const wants = new Map([
+    ['plan', [2, 3]],
+    ['mark', [1]],
+    ['apply', [3]],
+    ['check', [2, 3]],
+  ]).get(verb ?? '');
   if (!url || !wants?.includes(rest.length)) {
-    console.error('usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> <safety> [plan.json] | mark <safety> | apply <input> <safety> <plan hash> | check <input> <safety> [plan.json]');
+    console.error(
+      'usage: DATABASE_URL=<copy> keep-organizations.ts plan <input> <safety> [plan.json] | mark <safety> | ' +
+        'apply <input> <safety> <plan hash> | check <input> <safety> [plan.json]',
+    );
     return 2;
   }
   if (verb === 'mark') {
@@ -90,18 +183,30 @@ async function main(argv: string[]): Promise<number> {
   const input = readInput(rest[0]);
   const safety = readSafety(rest[1]);
   if (verb === 'check') {
-    const found = await check(url, input, safety, rest[2] ? readAlreadyBroken(rest[2], input) : {});
-    for (const f of found) console.log(f);
-    console.log(found.length ? `check FAILED: ${found.length} finding(s)` : 'check passed');
-    return found.length ? 1 : 0;
+    const planned = rest[2] ? readPlan(rest[2], input) : undefined;
+    const scan: ScanTiming = {};
+    // Without the plan nothing says what the removed organizations were: `null`, the scan does not run.
+    const { alreadyBroken, identity, removed } = planned ?? {};
+    const found = await check(url, input, safety, alreadyBroken, identity, removed ?? null, scan);
+    for (const f of found) console.log(f.line);
+    console.log(scanNote(planned?.removed ?? null, scan));
+    const failed = failures(found);
+    console.log(failed.length ? `check FAILED: ${failed.length} finding(s)` : `check passed\n${MENTIONS}`);
+    return failed.length ? 1 : 0;
   }
   if (verb === 'plan' && rest[2]) {
     // An existing plan file is replaced, so it must not be one of the two files that were just read.
     let old: string | null = null;
-    try { old = realpathSync(rest[2]); } catch { /* a new file */ }
-    if (old && [rest[0], rest[1]].some((path) => realpathSync(path) === old)) throw new KeepRefusal(`${rest[2]}: is the input or the safety file, and the plan would replace it`);
+    try {
+      old = realpathSync(rest[2]);
+    } catch {
+      /* a new file */
+    }
+    if (old && [rest[0], rest[1]].some((path) => realpathSync(path) === old))
+      throw new KeepRefusal(`${rest[2]}: is the input or the safety file, and the plan would replace it`);
   }
-  const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety);
+  const scan: ScanTiming = {};
+  const p = verb === 'plan' ? await plan(url, input, safety) : await apply(url, input, rest[2], safety, scan);
   if (verb === 'plan' && rest[2]) {
     rmSync(rest[2], { force: true }); // `mode` counts only for a new file, and `wx` writes to no other
     writeFileSync(rest[2], JSON.stringify(p, null, 2), { mode: 0o600, flag: 'wx' });
@@ -114,17 +219,25 @@ async function main(argv: string[]): Promise<number> {
   for (const [link, n] of Object.entries(p.alreadyBroken)) console.log(`already broken before the wipe: ${link}: ${n}`);
   for (const name of p.alsoOpensTheSource) console.log(`kept, and also opens the source server: ${name}`);
   for (const name of p.droppedHoldings) console.log(`goes with its Agent, though its owner stays: memory ${name}`);
-  console.log(verb === 'plan' ? `plan ${p.hash}` : 'applied, check passed');
+  if (verb === 'apply') console.log(scanNote(p.removed, scan));
+  console.log(verb === 'plan' ? `plan ${p.hash}` : `applied, check passed\n${MENTIONS}`);
   return 0;
 }
 
 main(process.argv.slice(2)).then(
-  (code) => { process.exitCode = code; },
+  (code) => {
+    process.exitCode = code;
+  },
   (e: unknown) => {
     // A refusal is ours to print. Any other message can carry the URL or row content: its name and code only.
     const code = (e as { code?: unknown } | null)?.code;
     const table = (e as { table?: unknown } | null)?.table;
-    console.error(e instanceof KeepRefusal ? `refused: ${e.message}` : `failed: ${e instanceof Error ? e.name : typeof e}${code ? ` code=${code}` : ''}${table ? ` table=${table}` : ''}`);
+    console.error(
+      e instanceof KeepRefusal
+        ? `refused: ${e.message}`
+        : `failed: ${e instanceof Error ? e.name : typeof e}` +
+            `${code ? ` code=${code}` : ''}${table ? ` table=${table}` : ''}`,
+    );
     process.exitCode = 1;
   },
 );

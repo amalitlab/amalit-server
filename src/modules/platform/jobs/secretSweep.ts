@@ -18,6 +18,7 @@ import { sweepSecretAutoDelete } from '../lib/secrets/autoDelete.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { purgeExpiredSecretEvents, purgeSupersededVersions } from '../lib/secrets/purge.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 const TAG = 'secret_sweep';
 
@@ -36,16 +37,16 @@ export async function secretSweepTick(
   runRetention = true,
 ): Promise<{ versions: number; events: number; tombstones: number; deleted: number }> {
   const out = { versions: 0, events: 0, tombstones: 0, deleted: 0 };
-  try { out.deleted = await legs.autoDelete?.(db) ?? 0; }
+  try { out.deleted = await jobStep('auto-delete', async () => await legs.autoDelete?.(db) ?? 0); }
   catch (err) { console.error(`${TAG}.auto_delete_failed`, { code: safeErrorCode(err) }); }
   if (!runRetention) return out;
   try {
-    out.versions = (await legs.purgeVersions(db)).purged;
+    out.versions = (await jobStep('purge-versions', () => legs.purgeVersions(db))).purged;
   } catch (err) {
     console.error(`${TAG}.version_purge_failed`, { code: safeErrorCode(err) });
   }
   try {
-    const e = await legs.purgeEvents(db);
+    const e = await jobStep('purge-events', () => legs.purgeEvents(db));
     out.events = e.events;
     out.tombstones = e.tombstones;
   } catch (err) {
@@ -66,6 +67,9 @@ export interface SecretSweepLoop {
   stop: () => void;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const SECRET_SWEEP_JOB = 'secret-sweep';
+
 /** Start the minute loop (hourly retention, first tick after 60 s; ticks never overlap). */
 export function startSecretSweepLoop(
   db: PrismaClient,
@@ -80,7 +84,7 @@ export function startSecretSweepLoop(
     running = true;
     try {
       const retention = Date.now() >= nextRetentionAt;
-      const n = await secretSweepTick(db, options.legs ?? defaultLegs, retention);
+      const n = await runJobPass(SECRET_SWEEP_JOB, () => secretSweepTick(db, options.legs ?? defaultLegs, retention));
       if (retention) nextRetentionAt = Date.now() + 60 * 60 * 1000;
       if (n.versions + n.events + n.tombstones + n.deleted > 0) {
         console.log(`${TAG}.purged versions=${n.versions} events=${n.events} tombstones=${n.tombstones} deleted=${n.deleted}`);

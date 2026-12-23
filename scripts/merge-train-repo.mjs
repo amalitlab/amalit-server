@@ -88,3 +88,65 @@ export function dedupeTasksById(rows) {
   }
   return [...byId.values()];
 }
+
+/**
+ * The end (exclusive) of the bracketed value that starts at `from`, brackets inside strings not counted; -1 if none, and
+ * -2 when the scan would pass `limit` (the scan budget left, #7750 F2).
+ */
+function endOfValue(text, from, limit) {
+  let depth = 0; let inString = false;
+  const stop = Math.min(text.length, from + limit);
+  for (let i = from; i < stop; i += 1) {
+    const c = text[i];
+    if (inString) { if (c === '\\') i += 1; else if (c === '"') inString = false; continue; }
+    if (c === '"') inString = true;
+    else if (c === '[' || c === '{') depth += 1;
+    else if ((c === ']' || c === '}') && (depth -= 1) === 0) return i + 1;
+  }
+  return stop < text.length ? -2 : -1;
+}
+
+/**
+ * How many characters `jsonIn` may scan in all, over every line it tries (#7750 F2). Each try scans from its line to
+ * where its brackets balance, so many lines that open a bracket and never close it made the search quadratic (20,000
+ * such lines took about 2 s). A few such note lines before a payload of any size stay well inside the budget.
+ */
+export const jsonScanBudget = (length) => 8 * length + (1 << 20);
+
+/**
+ * The JSON in a command's output or a suite log (the operator scripts): the whole text, else the FIRST complete value
+ * that starts a line with `[` or `{` and ends its line. So a note line before the payload may hold a bracket (#6498),
+ * and a structured log line after it is not taken for it (#7672). `fits` says what shape the caller expects, so a log line
+ * before the payload is skipped too. A literal `null`, no JSON, or none that fits throws a named error.
+ */
+export function jsonIn(s, fits = () => true) {
+  const text = String(s);
+  let v; let found = false;
+  try { v = JSON.parse(text); found = v === null || fits(v); } catch {
+    let budget = jsonScanBudget(text.length);
+    for (const m of text.matchAll(/^[[{]/gm)) {
+      const end = endOfValue(text, m.index, budget);
+      if (end === -2) throw new Error(`no JSON in the answer within the scan budget (${text.length} characters, too many lines open a bracket they do not close)`);
+      if (end > 0) budget -= end - m.index; else budget -= text.length - m.index;
+      if (end < 0 || !/^[ \t\r]*(?:\n|$)/.test(text.slice(end))) continue; // a note such as "[1] a note"
+      try { v = JSON.parse(text.slice(m.index, end)); } catch { continue; }
+      if (fits(v)) { found = true; break; }
+    }
+  }
+  if (!found) throw new Error('no JSON in the answer');
+  if (v === null) throw new Error('the answer is null (an unbound session answers null: run from your bound worktree)');
+  return v;
+}
+
+/** A list of task rows: every row an object with a string handle, so a one-line `[1]` before the payload is not taken for it (#7750 F4). */
+const isTaskRows = (rows) => Array.isArray(rows) && rows.every((t) => t !== null && typeof t === 'object' && typeof t.handle === 'string');
+/** The shapes the operator scripts ask `jsonIn` for: a task list, one task, a readiness answer. */
+export const isTaskList = (x) => isTaskRows(x) || isTaskRows(x?.tasks) || isTaskRows(x?.items);
+export const isTask = (x) => typeof x?.handle === 'string' && typeof x?.status === 'string';
+export const isReadiness = (x) => x !== null && typeof x === 'object' && 'ready' in x;
+
+/** Where the operator scripts' state files live: $TRAIN_HOME, default /var/tmp/mt. */
+export const trainHome = (env) => env.TRAIN_HOME ?? '/var/tmp/mt';
+
+/** A name usable as a file-name component and an argument: no path separator, no leading dash. */
+export const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

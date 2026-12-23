@@ -6,7 +6,8 @@ import { ASSET_RETENTION_WINDOW_MS } from '../../lib/asset/retention.js';
 import { restoreAsset } from './restoreAsset.js';
 import { resetAssetBytesMissingDedupe } from '../../lib/asset/bytesMissingAlarm.js';
 import { resolvers } from '../../../../composition/api/graphql/schema/resolvers.js';
-import { isOrgAdminFor as isAdminFor } from '../../api/graphql/schema/resolvers.helpers.js';
+import { isOrgAdminForCaller } from '../../api/graphql/schema/resolvers.helpers.js';
+const isAdminFor = isOrgAdminForCaller({});
 
 const headObjectMock = vi.hoisted(() => vi.fn());
 const captureMessage = vi.hoisted(() => vi.fn());

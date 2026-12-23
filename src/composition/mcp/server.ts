@@ -1,90 +1,37 @@
 import { readRenamedEnv } from '../../shared/lib/renamedEnv.js';
+import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
 import { emitNodeWriteWarnings, renderTaskWarnings, type TaskWarningsContext } from '../../modules/proj/api/graphql/schema/resolvers.taskWarnings.js';
-import { personalAppKeyReadIds } from '../../modules/platform/lib/auth/personalAppKeyRead.js';
-import { assertMoveWithinSizeLimit, mapMoveExpiry, SubtreeMoveTimedOutError, SubtreeMoveTooLargeError } from '../../modules/core/lib/moveSizeLimit.js';
 import { MCP_WORKER_BINDING_UNSUPPORTED, offTeamTool } from '../../shared/mcp/disabledTools.js';
 import { registerAutomationTeamSnapshotGrantTools } from '../../modules/proj/mcp/automationTeamSnapshotGrantTools.js';
 import { appendDeliveryPending } from '../../modules/team/lib/tickers/deliveryPending.js';
-import { isChatSeqUniqueViolation, CHAT_SEQ_CONFLICT_MESSAGE } from '../../shared/lib/prismaErrors.js';
-import {
-  assertInstructionPlacement, assertTaskRoleRunnable, instructionPlacementRefusalText, isTaskRoleNotRunnableRefusal, TASK_ROLE_NOT_RUNNABLE_MESSAGE,
-} from '../../modules/core/lib/instructionRoles.js';
-import { assertSpecPlacement } from '../../modules/core/lib/specPlacement.js';
-import { mcpDelegatedPrincipal, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
-import { mcpBranchPrefixesFor, mcpNodeBranchScopes } from '../../modules/core/mcp/branchRead.js';
-import { unrelatedPublicWhere, withoutUnrelatedPublic } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
-import { branchAdmitsLoc } from '../../modules/core/lib/auth/locPrefix.js';
+import { mcpAppKeyBindingRefused, mcpContextSessionFields, mcpRequestSessionContext } from '../../modules/auth/mcp/requestSession.js';
+import { unrelatedPublicWhere } from '../../modules/core/lib/auth/unrelatedPublicMemory.js';
 import { forgetMemoizedMemoryAccess, withMemoryAccessMemo } from '../../modules/core/lib/auth/memoryAccessMemo.js';
-import { branchNodeWhereArms } from '../../modules/core/lib/auth/branchRead.js';
-import { stampEmbeddingObligation } from '../../modules/core/services/embedding/obligation.js';
-import { assertBootPromptWriteAllowed, assertNoBootPromptRows, isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
+import { isBootPromptRole } from '../../modules/platform/lib/bootPrompt.js';
 import { sessionEndReason } from '../../modules/platform/lib/sessionEndReason.js';
-import { governedKindAnnotation } from '../../modules/core/lib/edgeGovernedKind.js';
 import { GraphQLError } from 'graphql';
 import { writeResumeClaim, type ResumeCandidate } from '../../modules/platform/lib/resumeClaims.js';
 import { registerAutomationPinTools } from '../../modules/platform/mcp/automationPinTools.js';
 import { registerAgentDefinitionTools } from '../../modules/platform/mcp/agentDefinitionTools.js';
-import {
-  effectiveScope,
-  findEffectiveNodeIdByLoc,
-  markInherited,
-  resolveInheritedEdges,
-  retainEffective,
-  stillInherited,
-} from '../../modules/platform/lib/effectiveSystemMemory.js';
-import type { InheritedFrom } from '../../modules/core/lib/inheritedFrom.js';
 import { chatByline } from '../../modules/platform/mcp/chatByline.js';
 import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessionPrivacy.js';
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
 import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { createHmac } from 'crypto';
 // Spec 049 S4 — the protected-loc gate on hadron_update_node (no lock on that path).
-import { COMMENT_NODE_TYPE, assertNotCommentWrite, commentGovernedError, isCommentGovernedError } from '../../modules/core/lib/comments/index.js';
-import { commentHitInfo, commentHitLabel } from '../../modules/core/lib/comments/hitLabel.js';
-import { commentIdsAmong, hardDeleteThreadsOfTargets, softDeleteThreadsOfTargets } from '../../modules/core/lib/comments/lifecycle.js';
-import { questionContainedError, questionFamilyAmong, isQuestionFamilyRole, refuseQuestionFamily } from '../../modules/platform/lib/questions/index.js';
-import { assertLocWritable, LocProtectedError } from '../../modules/core/lib/protectedLoc.js';
-import { assertNoGenericMessageSeqWrite, isLegacyMessageSeqError } from '../../modules/platform/lib/legacyMessageSeq.js';
-import {
-  assertGovernedWrite,
-  assertRoleDeclaredForWrite,
-  RoleNotDeclaredError,
-  governedKindsOf,
-  roleIsOrDescendsFrom,
-  type GovernedKind,
-  mergedGovernedState,
-  RoleGovernedError,
-  GOVERNED_KINDS,
-} from '../../modules/core/lib/governedRole.js';
-import { assertRoleWritersForNodes, assertRoleWritersForWrite, roleWriterRefusalText } from '../../modules/core/lib/nodeRoleWriters.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { generateId } from '../../shared/lib/id.js';
 import { recordedMcpToolCall, recordHostKeyUseApart, refuseHostKeyOnMcp } from '../../modules/team/lib/hostOperations/hostKey.js';
-import { type UsageNodeRef, recordNodeRead, recordNodeUsage, recordNodeWrite } from '../../modules/analytics/lib/usageRecorder.js';
-import {
-  buildNodeRevisionSnapshot,
-  revisionStateHashRefreshMarker,
-  ensureCurrentNodeRevisionInTransaction,
-  createNodeRevision,
-  editorFromAuth,
-  diffNodeChanges,
-} from '../../modules/core/lib/nodeRevisionSnapshot.js';
-import { assertAuthoring, assertRenameAuthoring, attestedAuthoring } from '../../modules/core/lib/authoringAttestation.js';
-import { assertTaskUsed, collectNodeWriteWarnings, recordTaskUsed, withTaskUsed, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
-import { mcpReadsTask } from '../../modules/proj/mcp/taskReadGate.js';
-import { authoredContentChanged, clearNodeAuthorship, type NodeAuthorshipStamp } from '../../modules/core/lib/nodeAuthorship.js';
+import { collectNodeWriteWarnings, type AuthoredWithInput } from '../../modules/core/lib/taskUsed.js';
+import { mcpDoorCtx, mcpRecoveryCtx, mcpScopeCtx } from '../../modules/core/mcp/callContext.js';
+import { scopeErrorResult } from '../../modules/core/mcp/scopeErrorResult.js';
 import {
   parseUrnInput,
-  assertFullyQualifiedUrn,
-  splitNodeUrn,
-  validateUrnType,
   normalizeUrnForLookup,
   hasSchemePrefix,
   parseUrnV2,
   composeUrnV2,
-  UrnNotQualifiedError,
-  UrnParseError,
 } from '../../shared/lib/urn.js';
 import { composeWorkerUrn } from '../../shared/lib/entityRef/workerUrn.js';
 import { nameWork, runInChildWorkScope, setWorkOutcome } from '../../shared/lib/telemetry/workScope.js';
@@ -92,76 +39,34 @@ import { jsonRpcErrorOutcome, noteJsonRpcSent, noteToolCallReached, observeTrans
 import { currentActorAmbiguity, publishActor, publishUser, runInChildActorScope } from '../../shared/lib/requestActor.js';
 import { runInFlightCall } from './sessionlessInFlight.js';
 import {
-  emitEntityUrnV2,
   emitNodeUrnV2,
   nodeUrnRoundTrips,
   safeEntityUrnV2,
   safeNodeUrnV2,
 } from '../../shared/lib/urnEmit.js';
-import { ANY_SCHEME, urnPrefix } from '../../shared/lib/urnScheme.js';
+import { urnPrefix } from '../../shared/lib/urnScheme.js';
 import { portalUrlForUrn } from '../../shared/lib/portalUrl.js';
-import { registerCommentTools } from './commentTools.js';
 import { registerQuestionTools } from '../../modules/platform/mcp/questionTools.js';
-import { registerAssetTools } from './assetTools.js';
-import { signingSurfacePolicy, switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
-import { registerSigningTools } from './signingTools.js';
+import { switchCapabilities } from '../../modules/auth/lib/signing/surface.js';
 import { registerAgentTaskTools } from '../../modules/proj/mcp/agentTaskTools.js';
 import { registerTickerTools } from '../../modules/team/mcp/tickerTools.js';
 import { registerStopSignalTools } from '../../modules/team/mcp/stopSignalTools.js';
 import { registerChannelTools } from './channelTools.js';
-import { registerRecoveryTools } from './recoveryTools.js';
 import { registerChatRegisterTools } from './registerTools.js';
-import { registerScopeTools } from './scopeTools.js';
-import { registerMatchPathsTools } from './matchPathsTools.js';
-import { registerObjectTools } from './objectTools.js';
-import { registerEdgeTools } from './edgeTools.js';
 import { registerRunTools } from './runTools.js';
-import { registerValidateTools } from './validateTools.js';
+import { registerSyncGraphTool } from './syncGraphTool.js';
 import { registerWebPollTools } from '../../modules/platform/mcp/webPollTools.js';
 import { registerGrantTools } from '../../modules/platform/mcp/grantTools.js';
 import { registerGrantUseTools } from '../../modules/platform/mcp/grantUseTools.js';
 import { registerSecretTools } from '../../modules/platform/mcp/secretTools.js';
-import { openThreadCounts } from '../../modules/core/lib/comments/summary.js';
-import { loadSignatureStatuses, type NodeSignatureStatusView } from '../../modules/core/lib/signing/status.js';
-import { validateParentRel, InvalidParentRelError } from '../../modules/core/lib/parentRel.js';
-import type { NodeWhere } from '../../modules/core/lib/retrieval/nodeWhere.js';
-import { NodeSchemaViolation } from '../../modules/core/lib/validateNodeAgainstSchema.js';
-import { normalizeObjectType, normalizeRole, validateNodeSchemaOnWrite } from '../../modules/core/lib/enforceNodeSchema.js';
-import { validateLocOrThrow } from '../../modules/core/lib/validateLocOrThrow.js';
-import {
-  archiveTombstone,
-  discoverArchivePlan,
-  validateArchivePlan,
-  withArchivePlanRetries,
-  ArchivePlanExhaustedError,
-} from '../../modules/core/lib/tombstoneArchive.js';
-import { deletePendingEdgesTargetingNodes, promotePendingEdgeForTarget, reconcilePendingEdgeCounts } from '../../modules/core/lib/pendingEdgePromotion.js';
-import {
-  lockEdgeEndpointMemories,
-} from '../../modules/core/lib/edgeEndpointLock.js';
+import { normalizeObjectType } from '../../modules/core/lib/enforceNodeSchema.js';
 // @modelcontextprotocol/node is pinned at 2.1.2 beside client and server at 2.4.0 on purpose: it is released on its own
 // version line, 2.1.2 is its newest release (#5474), and its peer range (@modelcontextprotocol/server ^2.4.0) accepts 2.4.0.
 import { z } from 'zod';
-import { jsonObjectInput } from '../../shared/lib/jsonObjectInput.js';
 import { db } from '../../shared/integrations/db/client.js';
-import { foreignEdgeMemoryIds } from '../../modules/core/lib/foreignEdgeMemories.js';
-import { acquireLockSet, ancestorLocs, lockAncestorsForCreate, lockLocForWrite, lockNodeForDelete } from '../../modules/core/lib/nodeSubtreeLock.js';
-import { createChatbotContainers, missingChatbotContainers } from '../../modules/chatbot/lib/chatbotAncestors.js';
-import { lockMemoryStructure } from '../../modules/core/lib/memoryStructureLock.js';
-import { governedAmong, governedRemovalError, lockGovernedRowsIn, lockRemovalRows } from '../../modules/core/lib/governedRemoval.js';
-import { escapePrismaLikePattern } from '../../modules/core/lib/literalLocPrefix.js';
-import {
-  moveNodeSubtree,
-  SubtreeMoveCollisionError,
-  SubtreeMoveIntoSelfError,
-  SubtreeMoveSourceChangedError,
-  CrossMemoryMoveUnsupportedError,
-  SubtreeMoveSchemaViolationError,
-  type MoveNodeSubtreeResult,
-} from '../../modules/core/lib/nodeSubtreeMove.js';
-import { mirrorNodeMoveToGit } from '../../tools/gh/integrations/github/mirrorNodeMove.js';
 import { type AuthContext } from '../../modules/auth/middleware/auth.js';
-import { validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
+import { workerCredentialToolRefusal } from '../workerCredentialSurface.js';
+import { resolveNamedSessionOutcome, validateSessionBinding } from '../../modules/platform/lib/requestSessionBinding.js';
 import { holdKeyOnNamedSession, saveSessionSelection, type SessionSelectionPatch } from '../../modules/platform/lib/mcpNamedSession.js';
 import {
   resolveAppIdentifier,
@@ -174,42 +79,28 @@ import {
   type AppSelectionErrorEnvelope,
 } from '../../modules/platform/mcp/app-selection-errors.js';
 import { mcpLog } from './mcp-log.js';
-import { unstorableTextRefusal, reservedJsonKeyRefusal, refusalResult, toolErrorResult, withToolErrorBoundary } from '../../modules/core/mcp/toolError.js';
-import { urnRefusalResult } from './toolRefusals.js';
-import { federationRefusalOf, isFederationRefusal } from '../../modules/fed/lib/federationRefusal.js';
-import { edgeTextFields, unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
+import {
+  createMemoryRefusalText,
+  refusalResult,
+  toolErrorResult,
+  withToolErrorBoundary,
+} from '../../modules/core/mcp/toolError.js';
+import { EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE } from '../../modules/core/mcp/eventCodeRef.js';
+import { scopeNoteLine } from '../../modules/core/mcp/searchScopeNote.js';
+import { unstorableTextText } from '../../shared/lib/unstorableTextInput.js';
 import { refNamesNothing } from '../../shared/lib/entityRef/refNamesNothing.js';
 import { textResult } from '../../shared/mcp/textResult.js';
 import { moduleManifests } from '../modules.js';
-import { publicErrorExtensions } from '../../shared/lib/errorDiagnostics.js';
-import { tagsInputSchema } from '../../modules/core/mcp/tagsInput.js';
+import type { MemoryKeyHolder } from '../../modules/core/mcp/coreTools.js';
 import {
   EDGE_DESCRIPTION_DOC,
-  AUTHORED_WITH_ARG,
   SHAPE_HADRON_SET_ACTIVE_MEMORY,
-  SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
-  SHAPE_HADRON_CREATE_MEMORY,
   SHAPE_HADRON_LIST_SCOPES,
   SHAPE_HADRON_CREATE_SCOPE,
   SHAPE_HADRON_UPDATE_SCOPE,
   SHAPE_HADRON_DELETE_SCOPE,
   SHAPE_HADRON_SCOPE_EXPLAIN,
   SHAPE_HADRON_SET_ACTIVE_SCOPE,
-  SHAPE_HADRON_CREATE_PARENT_NODE,
-  SHAPE_HADRON_FIND_NODES,
-  SHAPE_HADRON_GET_NODE,
-  SHAPE_HADRON_GET_NODES,
-  SHAPE_HADRON_GET_NEXT_NODE,
-  SHAPE_HADRON_LIST_NODES,
-  SHAPE_HADRON_UNLOCK_MEMORY,
-  SHAPE_HADRON_LOCK_MEMORY,
-  SHAPE_HADRON_CREATE_NODE,
-  SHAPE_HADRON_UPDATE_NODE,
-  SHAPE_HADRON_UPDATE_NODE_DATA,
-  SHAPE_HADRON_UPDATE_NODES,
-  SHAPE_HADRON_REPLACE_TEXT,
-  SHAPE_HADRON_DELETE_NODE,
-  SHAPE_HADRON_MOVE_NODE,
 } from '../../modules/core/mcp/coreToolShapes.js';
 import {
   TEAM_CHAT_MONITOR_MAX_TARGETS,
@@ -257,15 +148,8 @@ function multipleAppsWayOut(): string {
 }
 import {
   canReadMemory,
-  canWriteToMemory,
-  filterWritableMemoryIds,
   EXPLICIT_REF,
-  explainWriteRefusal,
-  filterReadableMemoryIds,
   getAccessibleMemoryIds,
-  readableSharedMemoryIds,
-  getMemoryAccess,
-  isWriteBeyondRead,
 } from '../../modules/core/mcp/access-control.js';
 import { globalSearch } from '../../modules/platform/lib/global-search/index.js';
 import {
@@ -274,16 +158,6 @@ import {
   type SearchPrincipal,
 } from '../../modules/platform/lib/global-search/index.js';
 import { getMemberOrgIds } from '../../modules/auth/lib/auth/memberOrgIds.js';
-import { lockAgentDefinitionAuthority } from '../../modules/platform/lib/auth/managedSystemMemory.js';
-import { publishNodeWritten } from '../../modules/core/lib/events/nodeWritten.js';
-import { computeContentHash, isAbstractUnverified } from '../../modules/core/lib/contentHash.js';
-import { deriveAbstractOriginHash } from '../../modules/core/lib/abstractOriginHash.js';
-import { assertRootAllocationAllowed, lockRootSiblings, nextSiblingSeq } from '../../modules/core/lib/nodeSeq.js';
-import { BATCH_READ_MAX_NODES, BATCH_READ_MAX_BYTES, BATCH_READ_MAX_EDGES } from '../../modules/core/lib/batchRead.js';
-import { isCiphertext } from '../../shared/lib/crypto.js';
-import { enqueueNodeEmbedding, pendingAtForRevival } from '../../modules/core/services/embedding/enqueue.js';
-import { joinAppendedContent } from '../../modules/core/lib/appendContent.js';
-import { sessionKeyCache, SessionKeyConflictError } from '../../modules/core/lib/sessionKeyCache.js';
 import {
   isSessionLive,
   loadLastEventBySession,
@@ -291,35 +165,19 @@ import {
   sessionLapsesAt,
   OPEN_SESSION_SCAN_CAP,
 } from '../../modules/platform/lib/sessionActivity.js';
-import {
-  decryptNodeFieldsWithKey,
-  encryptNodeFieldsWithKey,
-} from '../../modules/core/lib/nodeCrypto.js';
-import { resolveSuppliedKey, MemoryUnlockError } from '../../modules/core/lib/memoryUnlock.js';
-import { retryOnDeadlock } from '../../shared/lib/serializableRetry.js';
-import { MemoryWriteConflictError, mapDeadlockToMemoryWriteConflictError } from '../../modules/core/lib/memoryLockConflict.js';
 import { resolveChannelRefId } from '../../modules/platform/lib/entityRef/channelRef.js';
-import { sortSiblings } from '../../modules/core/lib/siblingOrder.js';
 import {
-  NodeNotFoundError,
-  EdgeNotFoundError,
   AmbiguousLegacyUrnError,
-  NodeAbstractTooLongError,
-  InvalidContentScopeError,
 } from '../../shared/lib/entityRef/errors.js';
 import { isId } from '../../shared/lib/entityRef/shape.js';
 import { resolveAppRef } from '../../modules/platform/lib/entityRef/appRef.js';
-import { resolveEdgeRef } from '../../modules/core/lib/entityRef/edgeRef.js';
 import { resolveAgentRef } from '../../modules/platform/lib/entityRef/agentRef.js';
 import { readAgentBindBriefing } from '../../modules/platform/lib/bootPrompt/agentBind.js';
 import { resolveWorkerRef } from '../../modules/platform/lib/entityRef/workerRef.js';
 import {
   AgentNotFoundError,
-  AppNotFoundError,
-  OrganizationNotFoundError,
   WorkerNotFoundError,
 } from '../../shared/lib/entityRef/errors.js';
-import { MemoryNotFoundError } from '../../modules/core/lib/asset/gate.js';
 import {
   renderWorkerContinuity,
   type RenderableContinuity,
@@ -331,30 +189,13 @@ import {
 } from '../../modules/platform/api/graphql/schema/resolvers.mutation.session.js';
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
-import { normalizeFindNodesPaging } from '../../modules/core/lib/findNodesPaging.js';
-import { deleteEdgeInDoorTx, isShareMoveOut, nodeDoorTxContext, SHARE_MOVE_OUT_REFUSAL } from '../../modules/core/api/graphql/schema/resolvers.mutation.node.js';
-import { lockInstallAuthoritiesFirst } from '../../modules/platform/api/graphql/schema/installMemory.js';
-import { validationTaskSetsForNodes } from '../../modules/core/api/graphql/schema/resolvers.validationTaskSet.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
 // #1005: the SHARED App-participation predicate (#943) — reused here so
 // reconnect recovery admits exactly whom startSession admitted, rather than a
 // narrower member-row copy that would drift from it.
-import { resolveNodeContent } from '../../modules/core/lib/includes/resolveNodeContent.js';
-import {
-  CONTENT_RESOLUTION_LIMIT_EXCEEDED,
-  isContentResolutionLimitError,
-  resolutionLimitPhrase,
-  type ResolutionLimit,
-} from '../../modules/core/lib/includes/resolutionBudget.js';
-import { checkNodeTypesFilter, NodeTypesFilterError } from '../../modules/core/lib/retrieval/nodeTypeList.js';
-import { checkLocsFilter, LocsFilterError } from '../../modules/core/lib/retrieval/locList.js';
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
-/** Most changed nodes whose lint one hadron_replace_text result checks; the rest are disclosed, never silently dropped. */
-const REPLACE_LINT_MAX_NODES = 100;
-import { safePlainPinWarnings, renderIncludePinWarnings, includePinWarningsFor } from '../../modules/core/lib/includes/plainPinWarnings.js';
-import { includeRefusalText } from '../../modules/core/lib/includes/writeIncludes.js';
-import { isOwnerOrOrgMember, throwOnInvalidEntryCondition } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isOwnerOrOrgMember } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,
@@ -364,9 +205,7 @@ import {
   maySeeWorkerInternals,
 } from '../../modules/platform/api/graphql/schema/resolvers.worker.js';
 import { renderCheckStatusLong, renderCheckStatusShort, type WorkerCheckStatus } from '../../modules/platform/lib/workerCheckStatus.js';
-import { splitNodeUrnTolerant, nodeFragmentRefusal } from '../../modules/core/lib/splitNodeUrnTolerant.js';
 import { safeEqual } from '../../shared/lib/constantTime.js';
-import { vectorIndexForList } from '../../modules/core/api/graphql/schema/resolvers.memoryVectorIndex.js';
 // #1012 — durable per-client MCP selections (active App / active memory).
 import {
   saveActiveApp,
@@ -380,8 +219,6 @@ import { resolveActiveOrg, type ActiveOrgResolution } from '../../modules/auth/l
 import { GraphQLError as ScopeGraphQLError } from 'graphql';
 // Spec 049 Phase 3 — the search ladder on MCP.
 import { resolveSearchScope, canReadScope, resolveScopeByNameInApp, type SearchScopeResolution } from '../../modules/core/lib/scopes.js';
-import { admitOperationRate } from '../../modules/auth/lib/rateLimit/index.js';
-import { transportRateIdentity } from '../../modules/auth/lib/rateLimit/identity.js';
 // Spec 049 Phase 6 — the register block on hadron_whoami's bound rows.
 import { resolveRegister, renderDerivedBlocks } from '../../modules/platform/lib/resolveRegister.js';
 import { collapseLineBreaks } from '../../shared/lib/collapseLineBreaks.js';
@@ -393,57 +230,17 @@ import {
   resumableOwnWorkerIds,
 } from '../../modules/platform/lib/ownWorkerSessions.js';
 import { isOrgRefResolutionFailure, resolveOrgRef } from '../../modules/auth/lib/entityRef/orgRef.js';
-import { edgeDisplayOrder } from '../../modules/core/lib/edgeOrder.js';
-import { Prisma, type PrismaClient } from '../../generated/prisma/index.js';
-import { memoryIsVectorIndexed } from '../../modules/core/lib/embedding/indexing.js';
-import { ownerLimitCaller, requireNodeHeadroom } from '../../modules/auth/lib/ownerLimits/nodes.js';
-import { assertNodeContentSize, resultingNodeContent } from '../../modules/core/lib/nodeContentLimit.js';
-import { refusalText } from '../../shared/lib/refEcho.js';
+import { type PrismaClient } from '../../generated/prisma/index.js';
 import {
   resolveNodeRefForAuth,
   safeEmitEntityUrnV2,
   loadMemoryUrn,
-  memoizedMemoryUrnLookup,
-  nodeUrn,
-  nodeUrnResult,
-  resolveParentForRead,
-  resolveMemoryByUrn,
-  resolveReadableMemoryByUrn,
   resolveVisibleMemoryByUrn,
 } from '../../modules/core/mcp/urnResolution.js';
 import {
   type ResolvedEdge,
   resolveEdgeRefs,
-  InlineEdgeEndpointError,
-  EdgeLocConflictError,
-  NodeMovedDuringWriteError,
-  MemoryEncryptionChangedDuringWriteError,
-  MemoryWriteAccessChangedDuringWriteError,
-  MoveSourceBeyondReadError,
-  assertLockedMemoryWriteAccess,
-  assertMemoryEncryptionStateForWrite,
-  lockOutgoingEdgeMemories,
-  applyIncludesInTransaction,
-  replaceOutgoingEdgesInTransaction,
-  addOutgoingEdgesInTransaction,
-  liveOutgoingLinkKeys,
-  mcpReverseEdgeWarnings,
 } from '../../modules/core/mcp/edgeWriters.js';
-import { renderReverseEdgeAdvice, type NewLink } from '../../modules/core/lib/reverseEdgeWarning.js';
-import {
-  noteFragment,
-  type ReadProjectionNode,
-  readProjectionInclude,
-  loadCurrentReadProjection,
-  mcpDecryptOrMark,
-  batchValidationReports,
-  batchReadableTaskRefs,
-  batchHumanNames,
-  concealUnreadableEdgeEnds,
-  batchShownLinkCount,
-  batchEventCodeUrns,
-  renderNodeReadProjection,
-} from '../../modules/core/mcp/readProjection.js';
 export { resolveEdgeRefs, addEdge, replaceOutgoingEdges, describeEdgeUpdate } from '../../modules/core/mcp/edgeWriters.js';
 export type { ResolvedEdge, AddEdgeResult, EdgeUpdateReadback } from '../../modules/core/mcp/edgeWriters.js';
 import {
@@ -472,9 +269,6 @@ export {
   handleMcpDelete,
 } from './transportRegistry.js';
 export type { McpSessionReservation } from './transportRegistry.js';
-
-/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
-const MAX_FIND_NODES_OFFSET = 2147483647;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -561,13 +355,6 @@ function verifyTeamChatMonitorCheckpoint(token: string): TeamChatMonitorCheckpoi
 // other modules import the symbols straight from ./deploymentInfo.js.
 
 /**
- * #6116 — the batch read's refusal of a malformed or unqualified ref (the caller's text is never quoted). The pre-pass
- * appends `(the ref at index N)`.
- */
-const MALFORMED_BATCH_REF_REFUSAL =
-  'hadron_get_nodes: the ref is neither a node id nor a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). A relative or malformed ref is a caller error, not an access outcome, so it is reported here rather than in the Unavailable list.';
-
-/**
  * Test-only harness — invoke a registered MCP tool by name without
  * spinning up an HTTP transport. Behavioral tests use this to exercise
  * the full closure inside `createMcpServerInstance` (including `auth`
@@ -608,75 +395,10 @@ export interface TestableMcpServer {
 }
 
 /**
- * #1301 — the generic node-write fields a governed MCP door tool can ALSO
- * carry (its `governedDoorArgs`), so a refusal only advertises the door when
- * the refused call could be replayed through it (@codex, PR #1305). A test
- * pins every entry to the registered door schemas, so the two cannot drift.
+ * #1301: the replay check of the governed MCP doors is `core`'s, beside its doors (#7499); tests read it from here.
  */
-export const GOVERNED_MCP_DOOR_FIELDS: readonly string[] = [
-  'name', 'description', 'abstract', 'content', 'tags', 'nodeType', 'seq', 'properties', 'data',
-];
-
-/**
- * Whether a generic MCP node write could be replayed through `kind`'s door
- * (`op`): every field it sets is one that door carries, and it clears neither
- * `content`, `abstract` nor `data` (the doors take strings for the first two
- * and an OBJECT for data — none of the three is nullable, so a null cannot
- * replay; #3729, which became reachable when #3721 made the generic update
- * schema's `data` nullable).
- *
- * The kind SIGNALS are door-specific (@copilot + @codex, PR #1305): only the
- * task update door carries `isRunnable`, only the review update door carries
- * `role`, and the create doors carry neither: they SET their own signal. So a
- * signal is replayable only through its own kind's door, and on a create only
- * as the value that door sets. Other kinds (spec) have no MCP door, so the
- * question is moot and answered true.
- */
-export function mcpDoorCanReplay(
-  fields: Record<string, unknown>,
-  kind: GovernedKind,
-  op: 'create' | 'update',
-): boolean {
-  if (kind !== 'task' && kind !== 'review') return true;
-  for (const [key, value] of Object.entries(fields)) {
-    if (value === undefined) continue;
-    // #937 — a revision precondition replays through governed UPDATE doors,
-    // but is intentionally absent from every CREATE door.
-    if (key === 'expectedRevision') {
-      if (op !== 'update') return false;
-      continue;
-    }
-    if (key === 'isRunnable') {
-      if (kind !== 'task' || (op === 'create' && value !== true)) return false;
-      continue;
-    }
-    if (key === 'role') {
-      // #1345 review (@codex): the review CREATE door now sets any role in the
-      // review family it is asked for (`review` or a dotted `review.*`), so a
-      // generic create of `review.security` replays there.
-      if (kind !== 'review' || (op === 'create' && !(typeof value === 'string' && roleIsOrDescendsFrom(value, 'review')))) {
-        return false;
-      }
-      // The review door refuses ANOTHER governed family ("spec" and every
-      // `spec.*` sub-role have their own door), while `review.*` remains owned
-      // by this door (#1322). Null and ordinary open roles also replay.
-      if (
-        typeof value === 'string' &&
-        governedKindsOf({ role: value }).some((entry) => entry.kind !== 'review')
-      ) return false;
-      continue;
-    }
-    if (!GOVERNED_MCP_DOOR_FIELDS.includes(key)) return false;
-    // #3729 — a null cannot replay: content/abstract take strings on the
-    // doors, and `data` takes an object (governedDoorArgs.data is optional,
-    // never nullable), so a bag-clearing `data: null` has no door either.
-    if ((key === 'content' || key === 'abstract' || key === 'data') && value === null) return false;
-  }
-  // The create doors require a non-blank name (callGovernedDoor), which the
-  // generic create tool does not (@codex, PR #1305).
-  if (op === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) return false;
-  return true;
-}
+export { GOVERNED_MCP_DOOR_FIELDS, mcpDoorCanReplay } from '../../modules/core/mcp/governedDoorTools.js';
+export { codedRefusalText } from '../../modules/core/mcp/toolError.js';
 
 export function createTestableMcpServer(
   auth: AuthContext,
@@ -788,47 +510,6 @@ export function createTestableMcpServer(
         .join('\n');
     },
   };
-}
-
-/** A node URN's scheme and type, any scheme and any case. */
-const NODE_URN_PREFIX = new RegExp(`^${ANY_SCHEME}:node:`, 'i');
-
-/** A qualified memory address with an explicit empty node loc is a loc error,
- * rather than an unqualified-ref error. Other malformed refs retain their own
- * refusal; never put the supplied ref into this message. */
-function emptyNodeLocRefusal(ref: string, field: string) {
-  const bare = ref.replace(NODE_URN_PREFIX, '');
-  if (!/^(?:[^:]+:[^:]+:|[^:]+(?:::[^:]+)+::)$/.test(bare)) return null;
-  try { validateLocOrThrow('', field); } catch (e) {
-    if (e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT') return refusalResult(e.message);
-    throw e;
-  }
-  return null;
-}
-
-/**
- * #1332: a trusted resolver refusal as `[<code>] <message>`, then its public extensions as
- * `key: value` lines (the comment tools' format). Only called for a trusted refusal.
- */
-export function codedRefusalText(e: unknown): string {
-  if (!(e instanceof GraphQLError)) return 'Error: refused';
-  const { code, ...rest } = publicErrorExtensions(e.extensions ?? {});
-  const extras = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-  return [`[${String(code ?? 'ERROR').toLowerCase()}] ${e.message}`, ...extras].join('\n');
-}
-
-/**
- * #4039 (B4): the MCP form of `throwOnInvalidEntryCondition`: the same code, reason and detail, as the typed refusal text
- * the tools already use for a coded resolver refusal. Null when the write carries no entry condition or a valid one.
- */
-function entryConditionRefusal(loc: string, data: unknown) {
-  try {
-    throwOnInvalidEntryCondition(loc, data);
-    return null;
-  } catch (e) {
-    if (e instanceof GraphQLError) return refusalResult(codedRefusalText(e));
-    throw e;
-  }
 }
 
 /**
@@ -1038,6 +719,18 @@ export function createMcpServerInstance(
     }],
   });
   /**
+   * #7757: a session NAMED in a tool's own argument (`session`, or `hadron_end_session`'s `id`) by handle is turned into its
+   * id here, through the one resolver ({@link resolveNamedSessionOutcome}: id first), before the gate or the tool judges
+   * it, so every check and write downstream sees an id. A name that resolves to nothing is left as it was, for the gate
+   * and the tool to refuse as they always did (an ended session's id keeps its late-metrics path).
+   */
+  const canonicalSessionArgument = async (input: unknown, argumentName: string): Promise<unknown> => {
+    const named = (input as Record<string, unknown> | undefined)?.[argumentName];
+    if (typeof named !== 'string' || named.length === 0) return input;
+    const { binding } = await resolveNamedSessionOutcome(db, auth, named);
+    return binding && binding.sessionId !== named ? { ...(input as object), [argumentName]: binding.sessionId } : input;
+  };
+  /**
    * #5857: write a selection onto the named session, or answer a tool error. The selection already applies to THIS
    * request, but it vanishes with it, so a write that did not land must not read as success: the next call naming the
    * session would run in the old selection while the caller believes the new one.
@@ -1134,7 +827,11 @@ export function createMcpServerInstance(
     // gets this outer boundary before the SDK can stringify a database fault.
     const registerTool = (...args: unknown[]) => {
       const cbIndex = args.length - 1;
-      const guarded = withToolErrorBoundary(args[0] as string, args[cbIndex] as ToolCallback);
+      const toolName = args[0] as string;
+      const handler = args[cbIndex] as ToolCallback;
+      // #1880 (S3): a worker session's credential calls the tools of one closed table and names no other session. Here,
+      // before the actor is settled, so a refused call reads and writes nothing and no tool can be registered around it.
+      const guarded = withToolErrorBoundary(toolName, (input, extra) => workerCredentialToolRefusal(auth, toolName, input) ?? handler(input, extra));
       // #5814 (cor:agt:070:07): every tool call an App key makes is a use of it, answered or refused. This is the one
       // dispatch boundary, outside the error boundary, so a refusal result and a thrown fault both reach it.
       // Read per call: `auth` is the connection's, refreshed per request.
@@ -1162,7 +859,8 @@ export function createMcpServerInstance(
           args[shapeIndexNeutral] = shape;
         }
         args[index] = async (input: unknown, extra: unknown) => {
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
+          if (!addsSession && shape && 'session' in shape) input = await canonicalSessionArgument(input, 'session');
           if (addsSession && input && typeof input === 'object') {
             const { session: _named, ...rest } = input as Record<string, unknown>;
             input = rest;
@@ -1214,10 +912,15 @@ export function createMcpServerInstance(
       args[cbIndex] = (input: unknown, extra: unknown) =>
         runInChildActorScope(async () => {
           // #5857: a named session that did not validate is refused before the gate reads or writes anything.
-          if (namedSessionRefused) return namedSessionRefusal(name);
+          // hadron-internal#122 (cor:aut:020:02): so is a pure App key's on a sessionful connection, named on `initialize`
+          // or on this request (read per call: `auth` is the connection's, refreshed per request), never served unbound.
+          // Every tool answers so, hadron_whoami and hadron_server_info included: the key recovers by naming a live session
+          // on its next request, which decides for itself (mcpGateSessionBinding).
+          if (namedSessionRefused || mcpAppKeyBindingRefused(auth)) return namedSessionRefusal(name);
           // #2176: this tool call's own validated user (auth is the connection's, refreshed per request),
           // published in the call's own scope like its Worker, so a batch sibling cannot overwrite it.
           publishUser(auth.userId ?? null);
+          input = await canonicalSessionArgument(input, argumentName);
           const named = (input as Record<string, unknown> | undefined)?.[argumentName];
           const humanArgument = EXPLICIT_HUMAN_ARGUMENT[name];
           const asHuman = humanArgument !== undefined && (input as Record<string, unknown> | undefined)?.[humanArgument] === true;
@@ -1226,8 +929,15 @@ export function createMcpServerInstance(
             return await callWarned(input, extra);
           }
           let footerSession = typeof named === 'string' && named.length ? undefined : mcpRequestSessionContext(auth).sessionId;
-          const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; });
+          let boundByArgument = false;
+          const refusal = await settleCallerSession(name, named, toolOwnsArgument, id => { footerSession = id; boundByArgument = true; });
           if (refusal) return refusal;
+          // #7757 (ruling QVC, "refuse with a typed error"): a write whose session HEADER names no resolvable session is
+          // refused, never credited to nobody. A session named in the call's own argument that resolves answers for the
+          // call. The one tool exempted HERE is `hadron_end_session` (its late-metrics path for an ended session). Reads,
+          // `hadron_start_session` and `hadron_resume_session` are neutral tools: they take the other wrapper and never
+          // reach this gate, so a stale header cannot lock a caller out of them.
+          if (!boundByArgument && name !== 'hadron_end_session' && auth.requestSession?.headerRefused === true) return namedSessionRefusal(name);
           // #1769: the gate's own argument is spent once the actor is settled.
           // A tool that spreads its args into a write (the governed doors) would
           // otherwise carry it into the node row. Only when the gate added it:
@@ -1393,23 +1103,6 @@ export function createMcpServerInstance(
     });
   };
 
-  /** The `scope:` line every scoped search result starts with (plan §2 S3). */
-  const scopeNoteLine = (r: SearchScopeResolution): string => {
-    const what =
-      r.kind === 'scope'
-        ? `scope "${r.label}"${r.ownerUrn ? ` (owned by ${r.ownerUrn})` : ''}`
-        : r.kind === 'app'
-          ? `app ${safeEmitEntityUrnV2('app', r.label)} — its attached memories`
-          : r.kind === 'global'
-            ? `global — organization ${safeEmitEntityUrnV2('org', r.label)}`
-            : 'your user-owned memories (no organization)';
-    const dropped =
-      r.droppedCount > 0
-        ? ` — ${r.droppedCount} ${r.droppedCount === 1 ? 'memory' : 'memories'} in this scope are not readable by you and were dropped. [degraded:scope_narrowed]`
-        : '';
-    return `scope: ${what} (via ${r.source}). Pass scope: "global" for your whole organization, or a scope id / name.${dropped}`;
-  };
-
   /**
    * Resolve the caller's active organization by the shared ladder, with this
    * session's inputs: the pinned App (`auth.appId`, which for a user principal
@@ -1510,7 +1203,7 @@ export function createMcpServerInstance(
       // AppMember mutations.
       if (engagedWithNewSurface) {
         const message =
-          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. If you're calling from a project directory, set 'app' in '.hadron/config.json'.` +
+          `No active Amalit App. Call hadron_list_apps to see options, then hadron_set_active_app with the one you want. ${NO_ACTIVE_APP_HINT}` +
           (isReconnect ? RECONNECT_NOTE : '');
         mcpLog('warn', 'no_active_app_typed_error', {
           userId: auth.userId,
@@ -1788,6 +1481,7 @@ export function createMcpServerInstance(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1831,6 +1525,7 @@ export function createMcpServerInstance(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1905,6 +1600,7 @@ export function createMcpServerInstance(
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId,
+        workerCredential: auth.workerCredential,
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       } as Context,
@@ -1985,155 +1681,26 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_list_memories ──────────────────────────────────────────────────────
+  // core's tools register through its manifest, each group where the pinned tool list has it (#7499).
+  const coreTools = moduleManifests.core.mcpTools;
+  const coreMcpHost = {
+    server,
+    auth,
+    searchScope: mcpSearchScope,
+    // Read when a tool runs, never here: both are declared further down.
+    eventCodeEntry: (rawUrn: string) => resolveEventCodeEntryRef(rawUrn),
+    bootPromptLint: async (node: { id: string; role: string | null }) =>
+      !isBootPromptRole(node.role) ? '' : renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), node.id)),
+    writeLint: async (node: string | { memoryId: string; loc: string }) => renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), node)),
+    sessionBinding: (sessionId: string) => validateSessionBinding(db, auth, sessionId),
+    // #7499 PR 4: who holds a memory key, and the named session that holds one, are the connection's. keyHolderOf is
+    // declared further down: read when a tool runs.
+    keyHolderOf: (toolName: string) => keyHolderOf(toolName),
+    holdKeyOnNamedSession,
+    namedSessionRefusal,
+  };
 
-  server.tool(
-    'hadron_list_memories',
-    'List all memories this caller has access to, with URN and access level (read-only or read-write).',
-    {},
-    async () => {
-      // Spec 026 / D-2026-05-21-003: hadron_list_memories is advisory — it
-      // works without an active App. When auth.appId is unset but
-      // auth.userId is set (multi-App OAuth caller without selection),
-      // getMemoryAccess unions memory access across the user's
-      // accessible Apps. No requireAppScope() gate on purpose.
-      if (!auth.clientId && !auth.appId && !auth.userId) return refusalResult('Not authenticated.');
-
-      // Effective access level per memory. The App/org access map is
-      // personal-free by design, so fold in personal-key reads and the
-      // caller's own personal/private memories separately below.
-      const accessMap = await getMemoryAccess(db, auth);
-      const levels = new Map<string, string>(accessMap);
-      for (const id of await personalAppKeyReadIds(db, auth)) levels.set(id, 'READ_ONLY');
-
-      // #282: a user's own personal/private memories are reachable per-node via
-      // canReadMemory but absent from the access map — so without this they
-      // can't be *discovered* over MCP, the CLI-vs-MCP asymmetry #282 reported.
-      // Fold them in here for a user. The personal-key read-only fold above is separate.
-      // canReadMemory / canWriteToMemory
-      // are the canonical gates, so the listing can never disagree with what
-      // hadron_get_node allows — including per-App isolation for app-scoped personal
-      // rows and the spec-034 free-standing owner-only case.
-      if (auth.userId) {
-        const owned = await db.memory.findMany({
-          where: {
-            userId: auth.userId,
-            class: { in: ['personal', 'private'] },
-            deletedAt: null,
-          },
-          select: { id: true },
-        });
-        // Each memory is independent and keyed by a unique id, so run the gate
-        // checks concurrently rather than as a serial 2N+1 round-trip when a
-        // user owns many personal memories. The synchronous `levels.set`
-        // between awaits is race-free: the ids are distinct, so no two
-        // callbacks ever touch the same key.
-        await Promise.all(
-          owned.map(async ({ id }) => {
-            if (levels.has(id)) return;
-            if (!(await canReadMemory(db, auth, id))) return;
-            levels.set(id, (await canWriteToMemory(db, auth, id)) ? 'READ_WRITE' : 'READ_ONLY');
-          }),
-        );
-      }
-      // #6352: the personal memories shared with a person acting as themselves, listed as the owner's own are: the
-      // row gate already decided each (App scope included), and the write gate gives the level a writer share earns.
-      // #6958: in one batch each: the shares and the grantee's memberships are read once, whatever their number.
-      const sharedIds = new Set(await readableSharedMemoryIds(db, auth, { access: accessMap }));
-      const unleveled = [...sharedIds].filter((id) => !levels.has(id));
-      const writableShared = await filterWritableMemoryIds(db, auth, unleveled, { access: accessMap });
-      for (const id of unleveled) levels.set(id, writableShared.has(id) ? 'READ_WRITE' : 'READ_ONLY');
-
-      // Surface the active scope so a narrow list isn't silently mistaken for
-      // "no access" (#282; also the #187/#190 dual-namespace confusion) — an
-      // App-Key session is intentionally narrower than a user session.
-      let scope: string;
-      if (auth.appId) {
-        const app = await db.app.findUnique({ where: { id: auth.appId }, select: { urn: true } });
-        const who = app ? safeEmitEntityUrnV2('app', app.urn) : auth.appId;
-        scope = auth.userId
-          ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
-          : `Scope: App key · ${who} (App-scoped) — this App's accessible memories; a user-owned App key also reads its owner's personal memories and personal shares in this App or free-standing. Private and organization-owned memory access remains restricted.`;
-      } else if (auth.userId) {
-        scope = `Scope: user · no active App — the union across your Apps + org-readable memories + all your personal memories and those shared with you. Select one with hadron_set_active_app to narrow the view.`;
-      } else {
-        scope = `Scope: ${auth.clientId ?? 'authenticated caller'}.`;
-      }
-
-      if (levels.size === 0) {
-        return textResult(`${scope}\n\nNo memories accessible. Subscribe to an agent with memories first.`);
-      }
-
-      const memoryIds = [...levels.keys()];
-      const memories = await db.memory.findMany({
-        where: { id: { in: memoryIds } },
-        select: { id: true, urn: true, name: true, data: true, schema: true, class: true },
-      });
-
-      // #339: the displayed level MUST equal what mutating ops enforce.
-      // canWriteToMemory grants global ADMIN/OWNER a write bypass on
-      // non-personal memories, but getMemoryAccess — which `levels` is built
-      // from — never encodes it (it tops out at READ_ONLY for org-readable
-      // rows). So a platform admin's READ_ONLY non-personal rows are asked
-      // of the write gate itself: the bypass does not reach an Agent's
-      // definition (#6715), and a hand-copied role check here would label
-      // such a row read-write while every write into it is refused.
-      // Personal/private rows keep the strict-ownership level the owned fold
-      // above already computed via canWriteToMemory.
-      // In one batch (Jamir BLIND delta P2-C on #6826, Peter's ruling): filterWritableMemoryIds loads the rows and the
-      // Agent definitions once and reuses this access map, so an ordinary row costs no query of its own.
-      const isSuperWriter = !!auth.roles?.includes('ADMIN') || !!auth.roles?.includes('OWNER');
-      if (isSuperWriter) {
-        const asked = memories.filter((m) =>
-          levels.get(m.id) !== 'READ_WRITE' && m.class !== 'personal' && m.class !== 'private');
-        for (const id of await filterWritableMemoryIds(db, auth, asked.map((m) => m.id), { access: accessMap })) levels.set(id, 'READ_WRITE');
-      }
-
-      // #358: a manager's line `Vector index: N indexed, N waiting, N failed`. Every memory the caller can write is gated
-      // first (the field's own manage gate: nothing is said about a memory the caller does not manage), then the managed,
-      // indexed ones are scanned, 50 to a grouped statement, so no statement grows with the list and none is left
-      // without its line. A failure leaves the lines off and never fails the listing.
-      const askable = memories.filter((m) => {
-        const isPersonal = m.class === 'personal' || m.class === 'private';
-        return levels.get(m.id) === 'READ_WRITE' || (isSuperWriter && !isPersonal);
-      });
-      let vectorIndexOf = new Map<string, { indexed: number; waiting: number; failed: number }>();
-      try {
-        vectorIndexOf = await vectorIndexForList(scopeCtx(), askable.map((m) => m.id));
-      } catch (err) {
-        console.warn('[hadron_list_memories] vector index lines skipped:', err);
-      }
-
-      const lines = memories.map((m) => {
-        const isPersonal = m.class === 'personal' || m.class === 'private';
-        const writable = levels.get(m.id) === 'READ_WRITE';
-        const level = writable ? 'read-write' : 'read-only';
-        // Tag personal/private rows so it's clear *why* an otherwise-private
-        // memory shows up (it's the caller's own); knowledge/app/group rows
-        // keep the bare `(level)` form they've always had.
-        const cls = isPersonal ? `${m.class}, ${sharedIds.has(m.id) ? 'shared with you, ' : ''}` : '';
-        const head = `- **${safeEmitEntityUrnV2('memory', m.urn)}** — ${m.name} (${cls}${level})`;
-        // Free-form metadata bag (no server-side semantics). Surfaced
-        // read-only on its own indented line, only when non-null so the
-        // listing stays scannable — mirrors hadron_get_node's `Data: <json>`
-        // idiom. Writing `data` is a GraphQL-only path: the MCP surface has
-        // no memory-mutation tool (memories are created/edited via
-        // createMemory / updateMemory). MCP also bypasses encryption (#206),
-        // but `data` is plaintext-by-design metadata, so there's no
-        // decrypt-parity gap to bridge here.
-        // #725 — surface the property schema read-only for discovery (which
-        // collections + typed fields this memory declares), so an agent knows
-        // what objectType/where to query. Authoring stays GraphQL-only.
-        const dataLine = m.data != null ? `\n  data: ${JSON.stringify(m.data)}` : '';
-        const schemaLine = m.schema != null ? `\n  schema: ${JSON.stringify(m.schema)}` : '';
-        const vi = vectorIndexOf.get(m.id);
-        const vectorLine = vi ? `\n  Vector index: ${vi.indexed} indexed, ${vi.waiting} waiting, ${vi.failed} failed` : '';
-        return `${head}${dataLine}${schemaLine}${vectorLine}`;
-      });
-
-      return textResult(`${scope}\n\n${memories.length} accessible memories:\n\n${lines.join('\n')}`);
-    },
-  );
+  coreTools.memories(coreMcpHost); // hadron_list_memories (#7499)
 
   // ── hadron_set_active_memory ──────────────────────────────────────────────────
 
@@ -2195,53 +1762,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // #5203 S3 (#5197 blind F5): a refused NAME answers with the typed `[bad_user_input]` prefix, as an unstorable one does;
-  // every other refusal keeps its text.
-  const createMemoryRefusalText = (e: unknown): string =>
-    e instanceof GraphQLError && e.extensions?.code === 'BAD_USER_INPUT'
-      ? `[bad_user_input] ${e.message}`
-      : `Error: ${e instanceof Error ? e.message : 'create failed'}`;
-
-  // ── hadron_create_memory (#2511) ──────────────────────────────────────────────
-  //
-  // A thin door onto the createMemory mutation: it calls the resolver, so the
-  // class allowlist, the memory.create grant, the live-org-membership rule for
-  // org-anchored personal/private, the owner/visibility invariants and the
-  // group-owner bootstrap have ONE implementation and MCP can never do what the
-  // API refuses. It takes no owner, App or agent argument, selects nothing and
-  // is not createMemoryInApp: an App-key caller has no user to own a personal
-  // memory, so the mutation refuses it exactly as it does over GraphQL.
-
-  server.tool(
-    'hadron_create_memory',
-    "Create a memory. `memoryClass` is 'knowledge' (default), 'group', 'personal' or 'private'. knowledge and group are shared with an organization, so they need `org` and the organization's memory.create permission (a group's creator becomes its first owner). personal and private are owner-only: omit `org` to create one in your own namespace, or pass `org` to create it in an organization you belong to (reusing the name of a deleted organization-owned memory there also needs memory.create). Exactly the same rules as the createMemory GraphQL mutation. System and App memories are not created here. This does not select the new memory: pass its URN to hadron_set_active_memory.",
-    SHAPE_HADRON_CREATE_MEMORY,
-    async ({ name, memoryClass, org, shortDescription, description, tags, visibility }) => {
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-      };
-      try {
-        const created = await resolvers.Mutation.createMemory(
-          {},
-          { name, memoryClass, orgRef: org, shortDescription, description, tags, visibility },
-          ctx,
-        );
-        return textResult(
-          `Memory created: ${safeEmitEntityUrnV2('memory', created.urn)} (class: ${created.class}, id: ${created.id}). ` +
-            'Use hadron_set_active_memory to work in it.',
-        );
-      } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? createMemoryRefusalText(e), 'hadron_create_memory:resolver');
-      }
-    },
-  );
+  coreTools.createMemory(coreMcpHost); // hadron_create_memory (#7499)
 
   // #2661: one creation policy, delegated to the GraphQL resolver.
   server.tool(
@@ -2250,7 +1771,8 @@ export function createMcpServerInstance(
     SHAPE_HADRON_CREATE_APP_MEMORY,
     async ({ app, name, shortDescription, description, tags }) => {
       const ctx: Context = {
-        db, userId: auth.userId, clientId: auth.clientId,
+        db, userId: auth.userId,
+        workerCredential: auth.workerCredential, clientId: auth.clientId,
         appId: auth.appId, appKeyId: auth.appKeyId,
         ...mcpRequestSessionContext(auth),
         apiKeyId: auth.apiKeyId, signInId: auth.signInId,
@@ -2266,50 +1788,7 @@ export function createMcpServerInstance(
     },
   );
 
-  // #1332 (cor:dmo:160:01): one write path for content-validation reports, delegated to the
-  // GraphQL resolver, so the gates, the ordered refusals and the server-derived reporter are
-  // computed once. The reporter is never an argument: a bound worker session reports as that
-  // worker, otherwise the caller's own user or App key does.
-  server.tool(
-    'hadron_record_content_validation',
-    'Record the result of running a node\'s validation task on one revision of the node (cor:dmo:160:01). Advisory: it never edits the node or blocks a write. '
-      + 'validationTaskRef is a task the node\'s rules name now (the "Validation tasks" line of hadron_get_node lists them), and validationTaskRevision the task revision that ran. Any writer of the memory may report except the author of that node revision; '
-      + 'if you started a worker session with hadron_start_session, the report is recorded as that worker. runId makes a retry idempotent (same runId, same reporter, same revisions returns the first report); '
-      + 'any other reuse is refused [content_validation_run_id_conflict]. A [conflict] means the node changed during the call: nothing was written, re-read it and decide whether to report again.',
-    SHAPE_HADRON_RECORD_CONTENT_VALIDATION,
-    async ({ nodeRef, nodeRevision, validationTaskRef, validationTaskRevision, outcome, runId, session }) => {
-      // The #1701 gate already published the named session's actor, or cleared it when the
-      // session did not validate. A refused argument is carried to the resolver, which refuses
-      // SESSION_NOT_BOUND only after the not-found and writer gates; it never falls back to
-      // recording the report as the caller's own principal.
-      const requestSession = mcpRequestSessionContext(auth);
-      const argumentRefused = typeof session === 'string' && session.length > 0
-        && !(await validateSessionBinding(db, auth, session));
-      const ctx: Context = {
-        db, userId: auth.userId, clientId: auth.clientId,
-        appId: auth.appId, appKeyId: auth.appKeyId,
-        ...requestSession,
-        sessionBindingRefused: requestSession.sessionBindingRefused || argumentRefused,
-        apiKeyId: auth.apiKeyId, signInId: auth.signInId,
-        roles: auth.roles, organizationId: auth.organizationId,
-        impersonation: auth.impersonation,
-      };
-      try {
-        const receipt = await resolvers.Mutation.recordNodeContentValidationReport(
-          {}, { nodeRef, nodeRevision, validationTaskRef, validationTaskRevision, outcome, runId }, ctx,
-        );
-        const r = receipt.report;
-        return textResult(
-          `${receipt.replayed ? 'Replayed (nothing written)' : 'Recorded'}: ${r.outcome} for revision ${r.nodeRevision} of node ${receipt.nodeId}`
-            + ` (task ${r.validationTaskRef ?? 'unreadable'}${r.validationTaskRevision ? ` revision ${r.validationTaskRevision}` : ''}; author check ${r.authorCheck}).`
-            + ` Current revision state: ${receipt.state}.`,
-        );
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${refusalText(e)}`);
-        return toolErrorResult(e, () => codedRefusalText(e), 'hadron_record_content_validation:resolver');
-      }
-    },
-  );
+  coreTools.contentValidation(coreMcpHost); // hadron_record_content_validation (#7499)
 
   // ── hadron_server_info ────────────────────────────────────────────────────────
   //
@@ -2410,7 +1889,7 @@ export function createMcpServerInstance(
 
   server.tool(
     'hadron_list_apps',
-    'List the Amalit Apps you have access to. Use this to find an App to pass to hadron_set_active_app, or to check what an `app` field in `.hadron/config.json` resolves to.',
+    LIST_APPS_DESCRIPTION,
     {},
     async () => {
       // Auth gate first; only then mark the session "engaged" so an
@@ -2643,14 +2122,12 @@ export function createMcpServerInstance(
     return o ? `**${safeEmitEntityUrnV2('org', o.urn)}** (${o.name})` : orgId;
   }
 
-  // ── #1609 — comment nodes (cor:dmo:110): thin over the GraphQL comment resolvers ──
-  registerCommentTools(server, { db, auth });
+  coreTools.comments(coreMcpHost);
   registerQuestionTools(server, { db, auth }); // #4430: Questions S6
-  registerAssetTools(server, { db, auth });
+  coreTools.assetPublicLink(coreMcpHost);
   registerAutomationTeamSnapshotGrantTools(server, { db, auth });
 
-  // ── #1632 — signing requests (cor:dmo:130): request and read, never sign ──
-  registerSigningTools(server, { db, auth });
+  coreTools.signing(coreMcpHost);
 
   // ── #1705 — agent tasks (cor:agt:050): thin over the GraphQL agent-task resolvers ──
   registerAgentTaskTools(server, { db, auth });
@@ -2666,59 +2143,13 @@ export function createMcpServerInstance(
   // #1892 — an Agent's task and process lists (cor:dmo:050:15, :16).
   registerAgentDefinitionTools(server, { db, auth });
 
-  // ── Spec 049 Phase 2 — scopes: list / create / update / delete / explain ──────
-  //
-  // Thin over the SAME resolvers GraphQL serves (`resolvers.scope.ts` →
-  // `lib/scopes.ts`): the desktop track needs CRUD on MCP (#1150), and two
-  // entry points over one computation is how the two surfaces stay in parity.
+  const scopeCtx = (): Context => mcpScopeCtx(auth);
 
-  /** GraphQL Context for the scope tools — appId + sessionId are load-bearing (#206). */
-  const scopeCtx = (): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329: every direct writer's reader comes from here, through recoveryCtx()
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
+  const recoveryCtx = (): Context => mcpRecoveryCtx(auth);
+  coreTools.recovery(coreMcpHost);
 
-  /**
-   * #3659: Node.validationTasks reads as the recorder does, so it needs what the recorder's context
-   * carries and scopeCtx() does not: an impersonator would otherwise read as a writer.
-   */
-  const validationReadCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
-    ...mcpRequestSessionContext(auth), impersonation: auth.impersonation ?? undefined });
-
-  // #2175: explicit recovery twins delegate to the same writer-plus-reader resolver gate.
-  const recoveryCtx = (): Context => ({ ...scopeCtx(), appKeyId: auth.appKeyId ?? undefined,
-    impersonation: auth.impersonation ?? undefined });
-  registerRecoveryTools(server, { recoveryCtx }); // #46 seam B
-
-  /** A resolver refusal as `[<code>] <message>` text, the app-selection envelope convention. */
-  const scopeErrorResult = (e: unknown) => {
-    if (e instanceof ScopeGraphQLError) {
-      return refusalResult(`[${String(e.extensions?.code ?? 'ERROR').toLowerCase()}] ${e.message}`);
-    }
-    // A ref that names nothing is the caller's input, not a server fault
-    // (Copilot on PR #1160): keep it inside the `[code]` envelope.
-    if (
-      e instanceof AppNotFoundError ||
-      e instanceof AgentNotFoundError ||
-      e instanceof OrganizationNotFoundError ||
-      e instanceof MemoryNotFoundError
-    ) {
-      return refusalResult('[not_found] No match for the given ref.');
-    }
-    if (e instanceof UrnNotQualifiedError) return refusalResult(`[bad_user_input] ${refusalText(e)}`);
-    throw e;
-  };
-
-  registerScopeTools(server, { db, auth, scopeCtx, scopeErrorResult });
-  registerMatchPathsTools(server, { db, auth, matchPathsCtx: scopeCtx }); // #589
+  coreTools.scopes(coreMcpHost);
+  coreTools.matchPaths(coreMcpHost);
 
   registerChannelTools(server, { auth, scopeCtx, scopeErrorResult }); // #46 seam B
 
@@ -2762,853 +2193,10 @@ export function createMcpServerInstance(
     },
   );
 
-  // ── hadron_create_parent_node ───────────────────────────────────────────────────
+  coreTools.parentNode(coreMcpHost); // hadron_create_parent_node (#7499)
 
-  server.tool(
-    'hadron_create_parent_node',
-    'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
-    SHAPE_HADRON_CREATE_PARENT_NODE,
-    async ({ urn: rawUrn, name: rawName, description, tags, authoredWith }) => {
-      // Spec 022: qualification at the API boundary.
-      try {
-        assertFullyQualifiedUrn(rawUrn, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
-        throw e;
-      }
-
-      const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
-      const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return refusalResult(fragRefusal);
-      // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
-      const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-      if (!memory) {
-        return refusalResult('Memory not found.');
-      }
-      const memoryId = memory.id;
-      // Default name to the last loc atom (e.g. `services:db-helpers` → `db-helpers`).
-      const name = rawName ?? loc.split(':').pop()!;
-      const content = description ?? `Section: ${name}`;
-
-      try {
-        validateLocOrThrow(loc, 'loc');
-      } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
-      }
-
-      if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
-        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
-      }
-      // #4096: caller text a NUL or unpaired surrogate would fail the write (Postgres 22021 / encoding) is refused typed, before any write and after authorization.
-      const unstorableParent = unstorableTextRefusal({ name: rawName, description, tags });
-      if (unstorableParent) return unstorableParent;
-
-      const parentMemoryState = await db.memory.findUniqueOrThrow({
-        where: { id: memoryId }, select: { isEncrypted: true },
-      });
-      const parentKey = parentMemoryState.isEncrypted
-        ? sessionKeyCache.getByMemoryId(memoryId) : null;
-      if (parentMemoryState.isEncrypted && !parentKey) {
-        return textResult('This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).');
-      }
-      const storedParentContent = parentKey
-        ? encryptNodeFieldsWithKey({ content }, parentKey).content : content;
-
-      // #1201 (@copilot, PR #1203 round 2). This helper writes through a RAW
-      // upsert whose update branch preserves omitted fields, so pointed at an
-      // existing review or runnable task it rewrites the node while keeping its
-      // governed signals — a generic MCP surface editing a governed node, which
-      // is the thing the gate exists to stop.
-      //
-      // It never SETS a governed signal (its create branch has neither), so the
-      // only reachable case is the one above: an existing governed node. The
-      // merge is still written as a merge rather than a bare read, because the
-      // rule is "what does this write PRODUCE" and a shortcut here would be the
-      // next thing to drift.
-      const parentGovernedProbe = await db.node.findUnique({
-        where: { loc_memoryId: { loc, memoryId } },
-        select: { role: true, isRunnable: true, nodeType: true },
-      });
-      try {
-        // #1606 (cor:dmo:110:04) — a comment is never rewritten as a section.
-        assertNotCommentWrite(parentGovernedProbe?.nodeType, undefined, 'update');
-        // #2043 — the same compiled-node guard the shared writer applies.
-        assertBootPromptWriteAllowed(parentGovernedProbe, {}, 'update');
-        assertGovernedWrite(
-          parentGovernedProbe,
-          mergedGovernedState(parentGovernedProbe, {}),
-          'update',
-          // No route: a parent (section) write is not an edit the kind's
-          // door performs.
-        );
-      } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
-        throw e;
-      }
-
-      const upsertArgs = {
-        where: { loc_memoryId: { loc, memoryId } },
-        create: {
-          id: generateId(),
-          memoryId,
-          loc,
-          name,
-          nodeType: 'info',
-          description: description ?? null,
-          content: storedParentContent,
-          tags: tags ?? [],
-          createdBy: auth.clientId ?? null,
-        },
-        update: {
-          name,
-          nodeType: 'info',
-          description: description ?? null,
-          content: storedParentContent,
-          tags: tags ?? [],
-        },
-      };
-      // #664 (Model A — see nodeSubtreeLock.ts): a section node is a hierarchy
-      // parent, so creating it under a concurrently-deleted grandparent is
-      // exactly the orphan race. Serialize against an ancestor-delete by holding
-      // advisory locks on the ancestor path across the upsert, matching the
-      // hadron_create_node / createNode paths. A root-level loc takes no
-      // ancestor lock, but still goes through the helper: it is also the
-      // spec 049 S4 protected-loc gate, and a root-level Channel address
-      // was otherwise overwritable here (Codex P1 on PR #1165).
-      let sectionId: string;
-      let sectionContentSaved = false;
-      let sectionPinStoredContent: string | null = null;
-      try {
-        sectionId = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => db.$transaction(async (tx) => {
-          // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
-          await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
-          // #1777 D1777-fence: declare the complete address set (the ancestors and the section's own loc) first, as
-          // hadron_create_node does, then take the memory row FOR SHARE before any node row (A -> P -> M -> N).
-          await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(l => ({ memoryId, loc: l })));
-          await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
-          await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
-          // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
-          // an authoring write of name/description/content/tags, so it takes
-          // the same revision protocol as hadron_update_node — row lock,
-          // drift reconciled as its own revision, the real predecessor
-          // snapshotted — instead of a bare upsert whose change the next read
-          // would misattribute to a raw writer. A new row is baselined by the
-          // insert trigger; a tombstone is left as the upsert leaves it.
-          const prior = await tx.node.findUnique({
-            where: { loc_memoryId: { loc, memoryId } },
-            select: { id: true, deletedAt: true, role: true, isRunnable: true },
-          });
-          let sectionChanged = false;
-          let sectionStamp: NodeAuthorshipStamp | null = null;
-          // #1331 — an existing section keeps its role through this write, so the
-          // role's writer level applies to the edit (and to reviving a tombstone).
-          if (prior) {
-            // Lock the section row first (live or tombstone: node before rulebook), then judge its locked state. The
-            // probe above is only a fast refusal; the generic owning-operation refusal is re-applied on the locked row.
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${prior.id} FOR UPDATE`;
-            const lockedSection = await tx.node.findUniqueOrThrow({
-              where: { id: prior.id },
-              select: { loc: true, memoryId: true, role: true, isRunnable: true, nodeType: true },
-            });
-            if (lockedSection.loc !== loc || lockedSection.memoryId !== memoryId) {
-              throw new NodeMovedDuringWriteError(
-                `[write_conflict] the section at "${loc}" moved while this write waited — re-read and retry.`,
-              );
-            }
-            assertNotCommentWrite(lockedSection.nodeType, undefined, 'update');
-            assertGovernedWrite(lockedSection, mergedGovernedState(lockedSection, {}), 'update');
-            await assertRoleWritersForWrite(tx, auth, memoryId, {
-              priorRole: lockedSection.role, nextRole: lockedSection.role,
-              priorRunnable: lockedSection.isRunnable, nextRunnable: lockedSection.isRunnable,
-            });
-          }
-          let storedForIncludes: string | null = null;
-          if (prior && !prior.deletedAt) {
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${prior.id} FOR UPDATE`;
-            await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
-            // Reconcile only while the row is still in this memory.
-            await ensureCurrentNodeRevisionInTransaction(tx, prior.id, { expectedMemoryId: memoryId });
-            const current = await tx.node.findUniqueOrThrow({ where: { id: prior.id } });
-            // Found by (loc, memory), locked by id: a row that moved or was
-            // deleted in between refuses (@copilot, PR #1339).
-            if (current.loc !== loc || current.memoryId !== memoryId || current.deletedAt) {
-              throw new NodeMovedDuringWriteError(
-                `[write_conflict] the section at "${loc}" moved while this write waited — re-read and retry.`,
-              );
-            }
-            // Compare logical plaintext. Fresh AES-GCM ciphertext differs on
-            // every save even when the section body is unchanged.
-            const currentForDiff = parentKey
-              ? decryptNodeFieldsWithKey({ ...current }, parentKey)
-              : current;
-            storedForIncludes = (currentForDiff.content as string | null) ?? null;
-            const changes = diffNodeChanges(currentForDiff, {
-              ...upsertArgs.update, content,
-            });
-            if (changes.length === 0) {
-              await assertTaskUsed(tx, { changesNothing: true });
-              await recordTaskUsed(tx, current.id);
-              return current.id;
-            }
-            sectionChanged = authoredContentChanged(changes);
-            // #1328 — a re-save is an update whatever the tool is called
-            // (`findings:parent-node-upsert-is-authoring`).
-            sectionStamp = await assertAuthoring(tx, memoryId, {
-              priorRole: current.role, priorRunnable: current.isRunnable,
-              role: current.role, runnable: current.isRunnable, mintHuman: true, authoredChange: sectionChanged,
-            }, attestedAuthoring(recoveryCtx(), authoredWith));
-            // #6228, #6248 — this tool writes tags: it may not mark a section as a spec in a memory that takes none.
-            await assertSpecPlacement(tx, { prior: current, next: { role: current.role, tags: tags ?? [], memoryId } });
-            // #5019 (cor:dmo:060:19) — the section stores its description as its body too, so both count. #5223: after
-            // the authoring gate — a size refusal counts stored fields, so a writer that gate refuses must not learn
-            // the over/under bit.
-            assertNodeContentSize(() => resultingNodeContent({ content, description: description ?? null }, currentForDiff));
-            await createNodeRevision(tx, {
-              id: generateId(),
-              ...buildNodeRevisionSnapshot(current, editorFromAuth(auth), { changes }),
-            });
-          }
-          if (!prior || prior.deletedAt) {
-            await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
-            const kept = prior ? await tx.node.findUnique({ where: { id: prior.id } }) : null;
-            await assertSpecPlacement(tx, { prior: kept, next: { role: kept?.role, tags: tags ?? [], memoryId } }); // #6228
-            assertNodeContentSize(() => resultingNodeContent(
-              { content, description: description ?? null }, kept && parentKey ? decryptNodeFieldsWithKey({ ...kept }, parentKey) : kept,
-            ));
-          }
-          // #5015 (cor:acl:150:04) — only a fresh insert adds a live node here: the upsert leaves a tombstone deleted and
-          // a live section is an update. The memory row is held FOR SHARE just above, so the owner read is the one at
-          // commit; the owner-limit key is this write's last lock (gate ruling 5).
-          // #5390 — a fresh conversation-family section (`prompts:<name>`) also gets its missing container parents, counted with it.
-          // #6360 — a new section reaches no authoring check, so its claim is judged here, before the first write.
-          await assertTaskUsed(tx);
-          const containers = prior ? [] : await missingChatbotContainers(tx, memoryId, [loc]);
-          if (!prior) await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
-          await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
-          const row = await tx.node.upsert({
-            ...upsertArgs,
-            update: { ...upsertArgs.update, ...(sectionChanged ? (sectionStamp ?? clearNodeAuthorship()) : {}), revisionContentHash: revisionStateHashRefreshMarker() },
-          });
-          await applyIncludesInTransaction(tx, row, content, auth, storedForIncludes);
-          sectionContentSaved = true;
-          sectionPinStoredContent = storedForIncludes;
-          return row.id;
-        })));
-      } catch (e) {
-        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message);
-        if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
-        if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
-        const includeText = includeRefusalText(e);
-        if (includeText) return refusalResult(includeText);
-        const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return refusalResult(writerRefusal);
-
-        throw e;
-      }
-
-      // #1061 — a section node is a node; creating or re-saving one is a write,
-      // recorded exactly as hadron_create_node's is.
-      recordNodeWrite(db, { id: sectionId, loc, memoryId }, auth);
-
-      const urn = await nodeUrn(loc, memoryId);
-      return textResult(`Node saved: ${urn}${sectionContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content, sectionPinStoredContent)) : ''}`);
-    },
-  );
-
-  // ── hadron_find_nodes ─────────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
-    SHAPE_HADRON_FIND_NODES,
-    async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, offset, minScore, expand, granularity, where, scope }) => {
-      // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
-      // early return below, with the one validator the resolver also runs.
-      try {
-        checkNodeTypesFilter({ nodeType, nodeTypes }, 'hadron_find_nodes');
-      } catch (e) {
-        if (e instanceof NodeTypesFilterError) return refusalResult(e.message);
-        throw e;
-      }
-      // #5556 — likewise `locs`, with the resolver's own validator, before any scope work or early return.
-      try {
-        checkLocsFilter({ locs }, 'hadron_find_nodes');
-      } catch (e) {
-        if (e instanceof LocsFilterError) return refusalResult(e.message);
-        throw e;
-      }
-      try {
-        validateParentRel(parentRel);
-      } catch (e) {
-        if (e instanceof InvalidParentRelError) return refusalResult(e.message);
-        throw e;
-      }
-
-      // PR2 (#403): delegate retrieval to resolvers.Query.findNodes (the unified
-      // cor:api:090 engine) instead of re-implementing keyword/vector/hybrid
-      // inline. This is what adopts the Postgres FTS keyword semantics (stemmed,
-      // relevance-ranked, boolean operators, body + abstract indexed) on the MCP
-      // surface. Scope resolution + the BOLA gates below stay HERE (the MCP
-      // surface's memoryUrn / parentRel resolution, canReadMemory checks, and the
-      // exact "not found" strings are its contract); the resolved scope is handed
-      // to findNodes as filter.memoryIds / filter.locPrefix, and the envelope is
-      // re-rendered into the tool's text output.
-      const effectiveMode = mode ?? 'keyword';
-
-      // Spec 033 US2 — chunk granularity requires explicit mode:vector. MCP's
-      // default mode is keyword (no chunks); hybrid's RRF is node-level.
-      if (granularity === 'chunk' && effectiveMode !== 'vector') {
-        return textResult(
-          `granularity:chunk requires mode:vector (got mode:${effectiveMode}). Hybrid + chunk passages is out of v1.`,
-        );
-      }
-
-      // Survey mode: "*" / "" lists every node in the lexical modes, but is
-      // meaningless to a vector embedder — reject it up front for vector/hybrid
-      // (preserves the pre-delegation [empty_vector_query] contract). For the
-      // lexical modes it maps to a query-omitted findNodes call (filtered list).
-      // createTestableMcpServer bypasses zod validation (the test-parity gap),
-      // so coerce a non-string query before .trim() rather than crash.
-      const safeQuery = typeof query === 'string' ? query : '';
-      const trimmedQuery = safeQuery.trim();
-      const isSurvey = trimmedQuery === '' || trimmedQuery === '*';
-      if (isSurvey && (effectiveMode === 'vector' || effectiveMode === 'hybrid')) {
-        return textResult(
-          `Note: empty or "*" queries are keyword-only (survey mode); supply a natural-language query for mode:${effectiveMode}. [empty_vector_query]\n\nFound 0 node(s).`,
-        );
-      }
-
-      const trimmedParentRel = parentRel?.trim();
-      const accessibleMemoryIds = await getAccessibleMemoryIds(db, auth);
-      // #5412 section 5: memories read only under a branch pass the pre-gates below; findNodes restricts them to the branch in
-      // its statement (it judges the same grants, from the same key, through the context built below).
-      const branches = await mcpNodeBranchScopes(db, auth);
-      const readableOrBranch = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
-
-      // The canonical point gate confines session-bound keys and admits the sole
-      // 0114 B exception (named PUBLIC knowledge). Do not intersect a second,
-      // narrower session-only map here: it would undo that shared read rule.
-
-      // Resolved scope handed to findNodes. When neither memoryUrn nor a
-      // memory-resolvable parentRel is supplied, both stay undefined and
-      // findNodes falls back to its own accessible-set scoping.
-      let filterMemoryRefs: string[] | undefined;
-      let filterLocPrefix: string | undefined;
-
-      // #498 — at most one memory selector. memoryUrn (single), memoryUrns (a
-      // set), and allMemories (everything accessible) are three ways to say
-      // "where"; combining them is ambiguous. allMemories needs no scope work —
-      // leaving filterMemoryRefs undefined makes findNodes use the accessible set
-      // (session-scoped downstream); it exists as the explicit, discoverable
-      // form of "omit the scope" so agents reach for the org-wide probe.
-      const memSelectors = [
-        memoryUrn ? 'memoryUrn' : null,
-        memoryUrns && memoryUrns.length > 0 ? 'memoryUrns' : null,
-        allMemories ? 'allMemories' : null,
-      ].filter(Boolean);
-      if (memSelectors.length > 1) {
-        return textResult(
-          `Pass only one memory scope — got ${memSelectors.join(' + ')}. Use memoryUrn (one), memoryUrns (a set), or allMemories (every memory you can read that you have a tie to).`,
-        );
-      }
-
-      // Scope to memory URN if provided. Spec 022 (FR-003): no fallback to the
-      // active memory — the caller supplies a fully-qualified URN. #188: route
-      // through canReadMemory so personal/private memories (FR-016 strict
-      // ownership; ADMIN/OWNER do NOT bypass) and non-admin scope gating both
-      // apply. Match hadron_get_node's "not found" phrasing so absence and
-      // denial are indistinguishable.
-      if (memoryUrn) {
-        try {
-          assertFullyQualifiedUrn(memoryUrn, 'memory');
-        } catch (e) {
-          if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
-          throw e;
-        }
-        const mem = await resolveReadableMemoryByUrn(memoryUrn, readableOrBranch);
-        if (
-          !mem ||
-          !(await readableOrBranch(mem.id))
-        ) {
-          return textResult(
-            `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
-          );
-        }
-        filterMemoryRefs = [mem.id];
-      }
-
-      // Scope to a SET of memories (#498). Each URN gets the SAME gates as the
-      // single-memory path (qualification + canReadMemory + session boundary),
-      // so absence and denial stay indistinguishable per the memoryUrn contract.
-      // Dedup + resolve in parallel (#567 review, Gemini); surface the first
-      // failure in input order.
-      if (memoryUrns && memoryUrns.length > 0) {
-        const resolved = await Promise.all(
-          [...new Set(memoryUrns)].map(async (urn): Promise<{ id: string } | { error: string }> => {
-            try {
-              assertFullyQualifiedUrn(urn, 'memory');
-            } catch (e) {
-              if (e instanceof UrnNotQualifiedError) return { error: refusalText(e) };
-              throw e;
-            }
-            const mem = await resolveReadableMemoryByUrn(urn, readableOrBranch);
-            if (
-              !mem ||
-              !(await readableOrBranch(mem.id))
-            ) {
-              return {
-                error: `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
-              };
-            }
-            return { id: mem.id };
-          }),
-        );
-        const bad = resolved.find((r): r is { error: string } => 'error' in r);
-        if (bad) return refusalResult(bad.error);
-        filterMemoryRefs = resolved.map((r) => (r as { id: string }).id);
-      }
-
-      // Explicit org-wide scope (#498). Materialize the readable set so
-      // SYSTEM-class memories are included: findNodes hides class='system' on a
-      // scope-less broad search, but explicit ids bypass that (#567 review,
-      // Codex), so a bare undefined here would silently drop the agent's own
-      // system memory despite "every memory you can read". accessibleMemoryIds
-      // is a list for every caller (#6715: a platform admin's too). The
-      // resolver re-gates whatever ids we pass, so this cannot broaden beyond
-      // the caller's actual reach.
-      if (allMemories) {
-        // #470: `allMemories` names no memory, so the PUBLIC ones the caller has no tie to stay out (the resolver reads
-        // a materialised list as named).
-        filterMemoryRefs = await withoutUnrelatedPublic(db, auth, accessibleMemoryIds);
-        // #5412: and every branch-only memory (restricted to its branch by findNodes), as a broad GraphQL search has them.
-        filterMemoryRefs = [...new Set([...filterMemoryRefs, ...branches.keys()])];
-      }
-
-      // #2526: the explicit-parent gate is shared with list_nodes; discovery
-      // cannot hide a directly readable owner memory before authorization.
-      if (trimmedParentRel) {
-        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, accessibleMemoryIds, auth, branches);
-        if (!parent.ok) {
-          return parent.kind === 'notFound'
-            ? textResult(`No nodes found matching "${safeQuery}".`)
-            : refusalResult(parent.message);
-        }
-        filterLocPrefix = parent.loc;
-        if (parent.memoryId) filterMemoryRefs = [parent.memoryId];
-      }
-
-      // Build a GraphQL Context from the MCP auth, including appId + sessionId so
-      // access scoping resolves the same way it does for the other delegating
-      // tools. Both fields are load-bearing and were once omitted — the #206
-      // finding. (The `gqlCtx` helper that omitted them is gone with the
-      // chatbot tools, #1141; the requirement it got wrong is not.)
-      const ctx: Context = {
-        db,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        limiterIdentity: auth.limiterIdentity,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        // #5412: the key, so findNodes judges the App's read grants (whole and branch) from the same key the pre-gates did.
-        appKeyId: auth.appKeyId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        ...mcpDelegatedPrincipal(auth),
-      };
-
-      // Spec 049 Phase 3 — the ladder. An explicit selector above outranks the
-      // ambient rungs; a scope named in the call intersects with it.
-      let scopeRes: SearchScopeResolution | null = null;
-      let scopeOrgId: string | undefined;
-      try {
-        scopeRes = await mcpSearchScope(scope, memSelectors.length > 0 || !!trimmedParentRel);
-      } catch (e) {
-        if (e instanceof ScopeGraphQLError) return refusalResult(`[${String(e.extensions?.code ?? 'error').toLowerCase()}] ${e.message}`);
-        throw e;
-      }
-      if (scopeRes?.memoryIds) {
-        const inScope = new Set(scopeRes.memoryIds);
-        filterMemoryRefs = filterMemoryRefs ? filterMemoryRefs.filter((id) => inScope.has(id)) : scopeRes.memoryIds;
-        if (filterMemoryRefs.length === 0) {
-          // This valid empty result returns before the resolver. Charge it
-          // here once through the same admission engine, without turning an
-          // empty filter into an unscoped core retrieval.
-          try {
-            await admitOperationRate(ctx,db,'FAN_OUT_READS',auth.limiterIdentity ?? transportRateIdentity(auth));
-          } catch(error) {
-            return toolErrorResult(error,()=>error instanceof Error ? error.message : 'Search failed.','hadron_find_nodes');
-          }
-          return textResult(`${scopeNoteLine(scopeRes)}\n\nFound 0 node(s) — ${memSelectors.length ? 'the memories you named are outside this scope' : 'this scope lists no memory you can read'}.`);
-        }
-      }
-      // #1987: as in the resolver, the global view's materialised list still
-      // takes the org narrowing (App-memory exclusion of the runnable catalogue).
-      if (scopeRes?.kind === 'global') scopeOrgId = scopeRes.orgScopeId ?? undefined;
-      // Every scoped return below — passages, the vector diagnostics, the node
-      // list — starts with the disclosure (Codex + Copilot on PR #1161).
-      const scopePrefix = scopeRes ? `${scopeNoteLine(scopeRes)}\n\n` : '';
-
-      // #7217 (cor:api:090:04): one paging rule on every transport. The page is normalized here with the resolver's own
-      // normalizer, so the next offset a note names is the offset sent plus the page size actually used after the
-      // clamp (#497: 10 for a query, 20 for survey mode), never plus the hits shown: hydration can show fewer.
-      // #7217: GraphQL's Int type bounds offset at 2147483647; past the database's bigint an OFFSET is an
-      // internal error, so MCP holds the same bound and refuses a larger one loudly. The shape says it too; this line
-      // also covers callers that bypass the schema.
-      if (typeof offset === 'number' && offset > MAX_FIND_NODES_OFFSET) {
-        return refusalResult(`offset must be at most ${MAX_FIND_NODES_OFFSET} (the GraphQL Int bound, one paging rule on every transport).`);
-      }
-      const paging = normalizeFindNodesPaging(limit ?? (isSurvey ? 20 : 10), offset);
-      const nextOffset = paging.offset + paging.limit;
-      // #7217: never name an offset the bound above refuses; past it, say so instead.
-      const nextStep = (purpose: string): string =>
-        nextOffset <= MAX_FIND_NODES_OFFSET
-          ? `send offset: ${nextOffset} ${purpose}.`
-          : `the next page starts past the largest offset this tool takes (${MAX_FIND_NODES_OFFSET}); narrow the search to reach it.`;
-      /**
-       * #7217 (cor:api:120:04): the paging note a page from the search ends with. true: more results follow. false: none,
-       * so no note. null (vector, hybrid, any minScore, passages): the search does not say, which must never read like
-       * false (cor:api:120:04 records null as "this read does not say", never "no more"; the null stays under #2212).
-       */
-      const pagingNote = (hasMore: boolean | null | undefined): string | null =>
-        hasMore === false
-          ? null
-          : hasMore === true
-            ? `Note: more results follow this page; ${nextStep('for the next page')} [has_more]`
-            : `Note: this search does not say whether more results follow; ${nextStep('to look at the next page')} [has_more_unknown]`;
-      const withPagingNote = (text: string, hasMore: boolean | null | undefined): string => {
-        const line = pagingNote(hasMore);
-        return line ? `${text}\n\n${line}` : text;
-      };
-      let result: Awaited<ReturnType<typeof resolvers.Query.findNodes>>;
-      try {
-        result = await resolvers.Query.findNodes(
-          {},
-          {
-            // Survey mode → omit query so findNodes returns the filtered list
-            // (subsumes the old matchesQuery "*" / "" path).
-            query: isSurvey ? undefined : safeQuery,
-            mode: effectiveMode,
-            orgRef: scopeOrgId,
-            filter: {
-              memoryRefs: filterMemoryRefs,
-              isRunnable: isRunnable ?? undefined,
-              hasOpenThreads: hasOpenThreads ?? undefined,
-              role: role ?? undefined,
-              contentScope: nodeKind ?? undefined, // #1678: MCP nodeKind → GraphQL contentScope
-              objectType: objectType ?? undefined,
-              nodeType: nodeType ?? undefined, // #331: exact-match pass-through to NodeFilter.nodeType
-              nodeTypes: nodeTypes ?? undefined, // #3113: the explicit list, through the same resolver
-              locPrefix: filterLocPrefix,
-              childrenOf: childrenOf ?? undefined, // #2832: direct children only; '' is the top level
-              locs: locs ?? undefined, // #5556: exact locs, through the same resolver and validator
-              // #719 — structured JSONB predicate; findNodes validates it and
-              // throws BAD_USER_INPUT on a malformed/oversized tree (surfaced as
-              // tool-error text by the catch below).
-              where: (where ?? undefined) as NodeWhere | undefined,
-            },
-            expand: expand ?? undefined,
-            granularity: granularity ?? undefined,
-            // #497 — a query defaults to a tight page (10); an agent iterating
-            // search shouldn't pay 20 full abstracts of context per call. Survey
-            // mode ("*"/"") is a deliberate full listing, so it gets a wider page (20). The
-            // minScore floor never applies to survey (those hits are unscored).
-            limit: paging.limit,
-            offset: paging.offset, // #7217: the same normalized page the next offset is counted from
-            minScore: isSurvey ? undefined : minScore,
-          },
-          ctx,
-        );
-      } catch (e) {
-        // findNodes throws BAD_USER_INPUT for a malformed boolean query, an
-        // invalid regex, etc. The MCP contract surfaces tool errors as text.
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'BAD_USER_INPUT') return refusalResult(e.message);
-        // #415: anything else, such as a regex statement the database
-        // cancelled at its budget, goes through the #1695 boundary, so a
-        // Prisma message (driver internals, the SQL shape) never reaches the
-        // caller.
-        return toolErrorResult(e, () => (e instanceof Error ? e.message : 'Search failed.'), 'hadron_find_nodes');
-      }
-      const memoryUrnOf = memoizedMemoryUrnLookup();
-
-      // ── Chunk (passage) rendering ──────────────────────────────────────────
-      // findNodes passages carry parentNodeId + parentNodeUrn; re-fetch the
-      // parent so the URN is emitted in canonical form (nodeUrn) and the node
-      // name is shown, matching the pre-delegation output.
-      if (granularity === 'chunk') {
-        const passages = result.passages ?? [];
-        // #7217: a passage search that ended for a stated reason (no_vector_index, stopped_early,
-        // embedding_unavailable) ran no page to continue from, so it keeps its output with no paging note (issue item 4).
-        if (passages.length === 0) {
-          const empty = `${scopePrefix}Found 0 passage(s).`;
-          return textResult(result.reason ? empty : withPagingNote(empty, result.hasMore));
-        }
-        const parentIds = [...new Set(passages.map((p) => p.parentNodeId))];
-        const parentNodes = await db.node.findMany({
-          where: { id: { in: parentIds } },
-          select: { id: true, name: true, loc: true, memoryId: true },
-        });
-        const parentById = new Map(parentNodes.map((n) => [n.id, n]));
-        const passageComments = await commentHitInfo(db, parentIds); // #1608
-        const lines: string[] = [];
-        for (const p of passages) {
-          const parent = parentById.get(p.parentNodeId);
-          const urn = parent ? await nodeUrn(parent.loc, parent.memoryId, memoryUrnOf) : p.parentNodeUrn;
-          const name = parent?.name ?? '';
-          // Guard the score like renderHit does — a passage without a numeric
-          // score renders without the trailing marker rather than crashing.
-          const scoreStr = p.score != null ? `  (score ${p.score.toFixed(3)})` : '';
-          const header = `- **${urn}** [chunk ${p.chunkIndex} @ chars ${p.charStart}-${p.charEnd}] — ${name}${scoreStr}`;
-          // #5094: no passage text is stored for an encrypted memory, so `text` is null there. One fixed line, never the text.
-          const bodyLines = p.text == null
-            ? [`  (passage text is not stored for an encrypted memory; read the node with its key and take chars ${p.charStart}-${p.charEnd})`]
-            : p.text.split(/\r?\n/).map((l) => `  ${l}`);
-          const asComment = parent && branches.has(parent.memoryId) ? undefined : passageComments.get(p.parentNodeId); // #5412
-          const label = asComment
-            ? [commentHitLabel(asComment, (await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf)).urn)]
-            : [];
-          lines.push([header, ...label, ...bodyLines].join('\n'));
-        }
-        return textResult(withPagingNote(`${scopePrefix}Found ${lines.length} passage(s):\n\n${lines.join('\n')}`, result.hasMore));
-      }
-
-      // ── Diagnostic states → text notes (FR-021) ────────────────────────────
-      // Map findNodes's reason/degraded codes back to the tool's note lines.
-      // A vector-mode `reason` is terminal (empty envelope); a hybrid `degraded`
-      // note is prepended to the keyword-only results.
-      if (result.reason === 'no_vector_index') {
-        return textResult(
-          `${scopePrefix}Note: this memory has no vector index — enable it on the memory to use mode:vector. [no_vector_index]\n\nFound 0 node(s).`,
-        );
-      }
-      if (result.reason === 'stopped_early') {
-        // #2772 (cor:api:090:04): the vector work budget ended the search before it found a page; never a silent empty.
-        // #4779 adds two causes: an uncertified hybrid order (budget or keyword ceiling) and a page still short after one re-ranking.
-        return textResult(
-          `${scopePrefix}Note: the search stopped early (the vector work budget ran out, the offset+limit window passed 20000 rows, a hybrid ranking could not be certified inside the budget, the vector rank depth or the keyword ceiling, or a page stayed short after one re-ranking, before a page was found); narrow the filters or lower the offset. [stopped_early]\n\nFound 0 node(s).`,
-        );
-      }
-      if (result.reason === 'embedding_unavailable') {
-        // findNodes collapses "no endpoint configured" and "embed() failed" into
-        // one code, so the note names both causes (the pre-delegation surface
-        // had separate messages).
-        return textResult(
-          `${scopePrefix}Note: vector search is unavailable — no embedding endpoint is configured or embed() failed. [embedding_unavailable]\n\nFound 0 node(s).`,
-        );
-      }
-      // `degraded` may carry MULTIPLE comma-separated flags (PR-482 — e.g.
-      // 'no_vector_index,literal_fallback'), so parse the set instead of
-      // comparing the whole string.
-      const degradedFlags = new Set((result.degraded ?? '').split(',').filter(Boolean));
-      const noteLines: string[] = [];
-      if (degradedFlags.has('stopped_early')) {
-        noteLines.push(
-          'Note: the search stopped early (the vector work budget ran out, the offset+limit window was cut at 20000 rows, a hybrid ranking could not be certified inside the budget, the vector rank depth or the keyword ceiling, or a page stayed short after one re-ranking), so this page may be shorter than, or ordered differently from, the true page. [degraded:stopped_early]',
-        );
-      }
-      if (degradedFlags.has('no_vector_index')) {
-        noteLines.push(
-          'Note: vector half unavailable (no vector index); showing keyword results only. [degraded:no_vector_index]',
-        );
-      }
-      if (degradedFlags.has('embedding_unavailable')) {
-        // findNodes sets this code both when no endpoint is configured AND when
-        // embed() throws — name both causes rather than assert one.
-        noteLines.push(
-          'Note: vector half unavailable — no embedding endpoint is configured or embed() failed; showing keyword results only. [degraded:embedding_unavailable]',
-        );
-      }
-      if (degradedFlags.has('literal_fallback')) {
-        noteLines.push(
-          'Note: the query was not valid boolean syntax, so it ran as a literal phrase search. Operators are UPPERCASE-only (AND/OR/NOT). [degraded:literal_fallback]',
-        );
-      }
-      if (degradedFlags.has('and_relaxed_to_or')) {
-        noteLines.push(
-          'Note: no node matched ALL of your terms (keyword search ANDs them), so the search was relaxed to ANY term (OR). These hits each match at least one term — a single missing word likely zeroed the strict search; drop or change it to narrow back down. [degraded:and_relaxed_to_or]',
-        );
-      }
-      if (degradedFlags.has('encrypted_data_left_out')) {
-        // #5198 (cor:sec:040:05): data is ciphertext on an encrypted memory, so a where/sort on it cannot be answered there.
-        const left = ((result as { encryptedLeftOut?: string[] | null }).encryptedLeftOut ?? []).join(', ');
-        noteLines.push(
-          `Note: a where or sortProperty on data cannot be answered on an encrypted memory (its data is ciphertext), so ${left || 'an encrypted memory'} was left out of this search. [degraded:encrypted_data_left_out]`,
-        );
-      }
-      // Spec 049: every scoped result says which scope it ran under, first.
-      if (scopeRes) noteLines.unshift(scopeNoteLine(scopeRes));
-      const note: string | null = noteLines.length ? noteLines.join('\n') : null;
-
-      // ── Node rendering ─────────────────────────────────────────────────────
-      // #497 — the top score of the result set, used to show each hit's score as
-      // a fraction of the best hit. Relative score is mode-independent (it
-      // normalizes within one result set), so an agent can judge "is anything
-      // here actually strong?" without knowing each mode's absolute score scale.
-      // Unscored expand-neighbours carry score null and are excluded.
-      const scores = (result.hits ?? [])
-        .map((h) => h.score)
-        .filter((s): s is number => typeof s === 'number');
-      // Reduce, not Math.max(...scores): `limit` is caller-controlled, so a huge
-      // page would spread too many args into Math.max and throw RangeError.
-      const topScore = scores.length ? scores.reduce((m, s) => (s > m ? s : m), -Infinity) : null;
-      // #1608 — what each comment hit is about, so its line says it is feedback.
-      const commentInfo = await commentHitInfo(db, (result.hits ?? [])
-        .filter((h: { node: { nodeType?: string } }) => h.node.nodeType === COMMENT_NODE_TYPE)
-        .map((h: { node: { id: string } }) => h.node.id));
-      const renderHit = async (hit: {
-        node: {
-          id: string;
-          loc: string;
-          memoryId: string;
-          nodeType?: string;
-          name: string;
-          description: string | null;
-          abstract: string | null;
-          abstractOriginHash: string | null;
-          content: string | null;
-          tags: string[] | null;
-          outgoingEdges?: Array<{
-            target: { loc: string; memoryId: string; deletedAt: Date | null } | null;
-            name: string | null;
-            loc: string;
-            memoryId: string;
-            deletedAt: Date | null;
-          }>;
-        };
-        score: number | null;
-      }): Promise<string> => {
-        const n = hit.node;
-        const { urn, fellBack: urnFellBack } = await nodeUrnResult(n.loc, n.memoryId, memoryUrnOf);
-        const score = hit.score;
-        // #497: show the score relative to the top hit (mode-independent signal).
-        const relStr =
-          score != null && topScore != null && topScore > 0
-            ? `, ${Math.round((score / topScore) * 100)}% of top`
-            : '';
-        // #322: surface the stable PK so callers can reference this node by id.
-        const parts = [
-          score != null
-            ? `- **${urn}** (id: ${n.id}) — ${n.name}  (score ${score.toFixed(3)}${relStr})`
-            : `- **${urn}** (id: ${n.id}) — ${n.name}`,
-        ];
-        // #5412: a hit in a branch-only memory carries nothing from outside it (no comment target, no edges).
-        const hitByBranch = branches.has(n.memoryId);
-        const asComment = hitByBranch ? undefined : commentInfo.get(n.id);
-        if (asComment) {
-          const target = await nodeUrnResult(asComment.targetLoc, asComment.targetMemoryId, memoryUrnOf);
-          parts.push(commentHitLabel(asComment, target.urn));
-        }
-        // Spec 033 FR-023 — `Source: abstract-stale` on a ranked hit whose stored
-        // abstract no longer matches the current (plaintext) content. Unscored
-        // expand-neighbours are skipped (they weren't matched via an abstract).
-        const isStale =
-          score != null &&
-          n.content != null &&
-          !isCiphertext(n.content) &&
-          isAbstractUnverified(n);
-        if (isStale) parts.push('  Source: abstract-stale');
-        // #881 — the hit's portal URL, so an agent citing a search result hands
-        // over a working link instead of assembling one from the URN above.
-        // Excluded from `brief` mode for the same reason the abstract is: brief
-        // stays terse (cor:api:020:03). Omitted when no portal origin is set.
-        // Omitted for a best-effort fallback URN — see renderNodeReadProjection.
-        if (!brief && !urnFellBack) {
-          const hitPortalUrl = portalUrlForUrn(urn);
-          if (hitPortalUrl) parts.push(`  URL: ${hitPortalUrl}`);
-        }
-        // #1885 — a hit read through a child's effective system memory names
-        // its base, and shows none of the base's edges.
-        const hitInheritedFrom = (n as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-        if (hitInheritedFrom) parts.push(`  Inherited from: ${emitEntityUrnV2('agent', hitInheritedFrom.agentUrn)}`);
-        if (n.description) parts.push(`  ${n.description}`);
-        // Spec 031 US2 — surface the abstract as a two-space-indented block
-        // beneath the description (excluded from brief mode). `/\r?\n/` so
-        // CRLF-terminated lines don't leave a trailing `\r` mid-output.
-        if (!brief && n.abstract) {
-          for (const absLine of n.abstract.split(/\r?\n/)) parts.push(`  ${absLine}`);
-        }
-        if (n.tags?.length) parts.push(`  Tags: ${n.tags.join(', ')}`);
-        // Brief edge rendering — hide edges whose target is soft-deleted
-        // (#180 Bug 2) or that are themselves soft-deleted (#6635); findNodes includes both, so filter here.
-        if (brief && !hitByBranch) {
-          // #1893 — an inherited hit's edges come through its child, never raw.
-          const edges = hitInheritedFrom
-            ? (hitInheritedFrom.via
-              ? (await resolveInheritedEdges(db, {
-                  nodeId: n.id,
-                  via: hitInheritedFrom.via,
-                  direction: 'out',
-                  canReadMemory: (memoryId) => canReadMemory(db, auth, memoryId, EXPLICIT_REF),
-                })).map(({ edge, endpoint }) => ({ ...edge, target: endpoint }))
-              : [])
-            : (await concealUnreadableEdgeEnds(auth, {
-                memoryId: n.memoryId,
-                outgoingEdges: (n.outgoingEdges ?? []).flatMap((e) => (e.deletedAt == null && e.target && e.target.deletedAt == null ? [{ ...e, target: e.target }] : [])),
-                incomingEdges: [],
-              })).outgoingEdges;
-          if (edges.length) {
-            const edgeStrs = await Promise.all(
-              edges.map(async (e) => {
-                const targetUrn = await nodeUrn(e.target!.loc, e.target!.memoryId, memoryUrnOf);
-                return `→ ${targetUrn} (${e.name ?? e.loc})${governedKindAnnotation((e as { governedKind?: unknown }).governedKind)}`;
-              }),
-            );
-            parts.push(`  Edges: ${edgeStrs.join(', ')}`);
-          }
-        }
-        return parts.join('\n');
-      };
-
-      const lines = await Promise.all((result.hits ?? []).map(renderHit));
-      if (lines.length === 0) {
-        // Preserve the byte-identical "no match" output for the lexical path —
-        // when hybrid degraded to keyword AND found nothing, prepend the note.
-        const baseMsg = `No nodes found matching "${safeQuery}".`;
-        // #7217: a page from the search can be empty with more behind it (rows changed between reads, or past the end).
-        return textResult(withPagingNote(note ? `${note}\n\n${baseMsg}` : baseMsg, result.hasMore));
-      }
-
-      // #497 — "weak results" heuristic. When several scored hits all sit in a
-      // narrow band just below the top (the weakest is still a large fraction of
-      // the best), the ranking failed to single out a clear match — the classic
-      // "the answer isn't here, but the search dumped 50 plausible-looking rows
-      // anyway" failure. Flag it so an agent can rule the query out without
-      // reading the whole tail. Advisory only: it annotates, never drops (that's
-      // what minScore is for). The band is measured over the shown scored hits,
-      // and relative (fraction of top), so it's sound across every mode.
-      let weakNote: string | null = null;
-      if (scores.length >= 5 && topScore != null && topScore > 0) {
-        const lo = scores.reduce((m, s) => (s < m ? s : m), Infinity); // reduce, not spread (see topScore)
-        const relLo = lo / topScore;
-        if (relLo >= 0.6) {
-          weakNote =
-            `Note: these ${scores.length} hits sit in a narrow score band ` +
-            `(${lo.toFixed(3)}–${topScore.toFixed(3)}; the weakest is ${Math.round(relLo * 100)}% of the top), ` +
-            `so the ranking did not single out a clear best match — what you're looking for may not be present. ` +
-            `Verify the top hits directly, or try a narrower query / different mode before trusting the full list. [weak_results]`;
-        }
-      }
-
-      const body = `Found ${lines.length} node(s):\n\n${lines.join('\n')}`;
-      const notes = [note, weakNote].filter(Boolean).join('\n\n');
-      return textResult(withPagingNote(notes ? `${notes}\n\n${body}` : body, result.hasMore));
-    },
-  );
-
-  // ── hadron_get_node ──────────────────────────────────────────────────────────
-
-  /** An event code URN — a register entry's second address (#2610, #3669, cor:urn:010:01). */
-  const EVENT_CODE_REF_RE = new RegExp(`^${ANY_SCHEME}:eventcode:`);
-  /**
-   * #3669 (ruling 0251): the retired `hrn:action` register spelling. It answers exactly as a URN that names
-   * nothing, here the same `Node not found.` a missing code gets, for as long as no grant-action URN can take that
-   * shape; it is never normalized to `eventcode` and never reaches the node-qualification refusal, which would name
-   * the type.
-   */
-  const RETIRED_ACTION_REF_RE = new RegExp(`^${ANY_SCHEME}:action:`);
+  // hadron_find_nodes, hadron_get_node, hadron_get_nodes, hadron_get_next_node, hadron_list_nodes (#7499).
+  coreTools.nodeReads(coreMcpHost);
 
   /**
    * #2610 / #3669 — resolve `hrn:eventcode:<root>:<agent-slug>:<code>` to its register
@@ -3701,1306 +2289,6 @@ export function createMcpServerInstance(
     return entry;
   };
 
-  /**
-   * The read tail shared by hadron_get_node's two address forms — the node URN
-   * path and the #2610 action-URN path — so one projection, one reconcile, one
-   * usage event and one lint pass serve both of a node's addresses and cannot
-   * drift (the same rule cor:api:040:01 holds the batch to).
-   */
-  const serveNodeReadProjection = async (
-    node: { id: string; memoryId: string; loc: string },
-    o: {
-      rawUrn: string;
-      contentScope?: 'content' | 'abstract' | 'all';
-      raw?: boolean;
-      inheritedFrom?: InheritedFrom | null;
-      fragment?: string;
-      matchedLiteral?: boolean;
-      /** #5412 section 5: the node's memory is read only under these branch prefixes. */
-      branch?: readonly string[];
-    },
-  ) => {
-      // Spec 031 — contentScope-driven response shape. Default 'content'
-      // preserves pre-spec output byte-for-byte. Defensive enum check: zod
-      // validates the same set at the MCP transport boundary, but direct-
-      // handler callers (createTestableMcpServer's _registeredTools shortcut)
-      // bypass that parsing, so re-validate here. InvalidContentScopeError is
-      // the single source of truth for the message (and any future GraphQL
-      // `extensions.code` mapping). MCP convention: return error text, not throw.
-      if (
-        o.contentScope !== undefined &&
-        o.contentScope !== 'content' &&
-        o.contentScope !== 'abstract' &&
-        o.contentScope !== 'all'
-      ) {
-        const err = new InvalidContentScopeError(String(o.contentScope));
-        return refusalResult(err.message);
-      }
-      const scope = o.contentScope ?? 'content';
-      // Reconcile + fetch under one row lock. The first lookup selects the
-      // address and authorizes its memory; it must not supply the body after a
-      // reconciliation advanced the counter.
-      const current = await loadCurrentReadProjection(node.id, node.memoryId, auth, o.inheritedFrom?.via ?? node.memoryId, 'body', !!o.branch);
-      if (
-        !current ||
-        current.memoryId !== node.memoryId ||
-        current.loc !== node.loc ||
-        // #5412: a branch-only node is judged again, by its memory's branches now and its own current loc.
-        (o.branch && !branchAdmitsLoc(await mcpBranchPrefixesFor(db, auth, current.memoryId), current.loc)) ||
-        // An inherited node was admitted through the child's memory above.
-        (!o.branch && !o.inheritedFrom && !(await canReadMemory(db, auth, current.memoryId, EXPLICIT_REF)))
-      ) {
-        return refusalResult('Node not found.');
-      }
-      // The version actually served must still be the child's to show
-      // (Diego, #1891 P2-1): not turned boot prompt, not overridden since.
-      if (o.inheritedFrom && !(await stillInherited(db, o.inheritedFrom, current))) {
-        return refusalResult('Node not found.');
-      }
-      if (o.inheritedFrom) markInherited([current], new Map([[current.memoryId, o.inheritedFrom]]));
-      // Spec 041: decrypt when this session holds the key; mark locked
-      // otherwise (blanked fields + Locked meta line, never raw ciphertext).
-      const lockState = mcpDecryptOrMark(current);
-      // Shared with hadron_get_nodes (batch) so the per-node projection can never
-      // drift between the single-read and batch-read surfaces (cor:api:040:01).
-      // #2041 — include tags resolve with the caller's own read access; `raw` skips it.
-      // #5412: a branch-only node serves its stored text (an include can name any node of the memory).
-      const served = lockState === 'locked' || o.raw || o.branch
-        ? current
-        : { ...current, content: await resolveNodeContent(scopeCtx(), current, { raw: o.raw }) };
-      const projection = await renderNodeReadProjection(served, scope, {
-        locked: lockState === 'locked',
-        encryptedMemory: lockState !== 'plaintext',
-        auth,
-        viaBranch: !!o.branch,
-        // The rules are the base memory's, and a report is recorded against the base node.
-        validationTasks: o.inheritedFrom || o.branch ? undefined : (await validationTaskSetsForNodes(validationReadCtx(), [current.id])).get(current.id),
-      });
-
-      // Record usage event (fire-and-forget), AFTER the projection is in hand:
-      // the defensive contentScope check above returns an error for a direct
-      // handler call with a bad scope, and recording first would count a read
-      // for content never returned (PR #1062 review — Copilot).
-      //
-      // #796: `memoryId` is attributed directly so the event stays counted for
-      // this memory after the node is deleted (nodeId is SetNull).
-      //
-      // #930 (PR-933 Codex P1): the shared recorder attributes the event to the
-      // bound session. `auth.sessionId` is a validated Session.id — an App-key
-      // caller's X-Amalit-Session, checked in resolveAppKey for existence, App
-      // ownership, not-ended and not-past-expiry — so this is a real FK, not the
-      // MCP transport session id. It was hardcoded null in all five MCP usage
-      // writers, which meant MCP work produced no session heartbeat at all: the
-      // #930 reaper counts the latest attributed UsageEvent as liveness, so a
-      // The residual this comment used to describe — "user-credential MCP
-      // callers cannot bind a session today" — was CLOSED by #934 four days
-      // after it was written: `bindSession` takes both principal shapes, and a
-      // user principal binds a session attributed to them. The real gap was
-      // narrower and outlived it: a desktop caller's session is created
-      // mid-conversation by `hadron_start_session`, so it can never reach an
-      // `X-Amalit-Session` header on a connection that already exists, leaving
-      // `auth.sessionId` null and every event here unattributed. #1081 gives
-      // that caller an explicit heartbeat instead (`heartbeatSession`).
-      //
-      // A LOCKED node still records: the projection is what crossed the
-      // boundary, and the caller did read this node's addressable state.
-      // An alias read names the node at its CURRENT address; never pair the
-      // historical input loc with the target memory in the usage event.
-      recordNodeRead(db, { id: current.id, loc: current.loc, memoryId: current.memoryId }, auth);
-
-      // #696: `#data` addresses the node's DATA, not the node — and before the
-      // urn-lib-js 0.0.15 bump the fragment stayed glued to the loc, so such a
-      // read simply missed. Now it decomposes, and returning the parent's
-      // projection with no word said would answer a question the caller did not
-      // ask — the hadron-server#994 harm (resolving to the parent) arriving on
-      // a read surface. This tool has no data view, so it serves the node and
-      // SAYS which resource that is; `resolveUrn` tags its result the same way.
-      // No notice when the LITERAL row matched: nothing was resolved away, the
-      // caller got exactly the loc they named.
-      // #2048 (cor:agt:040:13 R19): the warnings that hold for this boot-prompt source now, recomputed on every read.
-      const lint = lockState === 'locked' || o.branch || !isBootPromptRole(current.role) ? '' : renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), current.id));
-      return textResult(noteFragment(projection, o.matchedLiteral ? undefined : o.fragment) + lint);
-  };
-
-  server.tool(
-    'hadron_get_node',
-    "Read a node by its fully-qualified URN. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). An event code URN (hrn:eventcode:<root>:<agent-slug>:<code>) is also accepted — the register entry's SECOND address, resolved to that entry and served as the same projection; the retired hrn:action spelling names nothing. Optional `contentScope` selects what the response includes: 'content' (default) — meta block + body, with the abstract substituted into the body slot when content is null/empty (a `Source: abstract-fallback` line then appears in the meta block); 'abstract' — meta block + abstract, no body; 'all' — meta block + abstract + body. When the abstract is in the response and its origin hash disagrees with the current content's hash, the meta block also carries a `Source: abstract-stale` line — treat the abstract as a possibly-outdated preview (spec 032 FR-010; on encrypted memories only while unlocked — spec 041). It means the content changed after the abstract was written, NOT that the abstract is known to be wrong. To clear it: read both, then either rewrite the abstract, or — if it still describes the node — re-save the identical text via hadron_update_node (or assert `abstractStillAccurate`). Rewriting an abstract you have not first found inaccurate is the wrong move; the marker is a prompt to check, not a verdict. Spec 031 + 032. The meta block also carries a `URL:` line — the node's portal link. To refer a human to this node, COPY that URL verbatim; never build a link yourself and never put a bare `hrn:` URN in a markdown href (it renders as a link and resolves to nothing). When the line is absent this deployment has no portal configured, so there is no link to give. A node that is an entry of the event code register also carries an `Event code URN:` line — its event code address; cite THAT (not the node URN) when naming the event code.",
-    SHAPE_HADRON_GET_NODE,
-    async ({ urn: rawUrn, contentScope, raw }) => {
-      // #2610 — an event code URN is a register entry's SECOND address, not a node
-      // URN: the node-qualification gate below would refuse it as a wrong-kind
-      // prefix. Resolve it through the eventcode arm's steps and serve the ENTRY's
-      // projection — one projection for both of a node's addresses, so the
-      // surfaces cannot drift.
-      if (RETIRED_ACTION_REF_RE.test(rawUrn)) return refusalResult('Node not found.');
-      // #700: ahead of every shape test, so `<urn>@<instance>` is never answered as a miss (the event code form was).
-      const federated = federationRefusalOf(rawUrn);
-      if (federated) return urnRefusalResult(federated);
-      if (EVENT_CODE_REF_RE.test(rawUrn)) {
-        const entry = await resolveEventCodeEntryRef(rawUrn);
-        if (!entry) return refusalResult('Node not found.');
-        return serveNodeReadProjection(entry, { rawUrn, contentScope, raw });
-      }
-
-      // Spec 022: qualification at the API boundary.
-      try {
-        assertFullyQualifiedUrn(rawUrn, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return urnRefusalResult(e);
-        throw e;
-      }
-
-      // Tolerant of an already-corrupt stored loc containing `#`: reads are
-      // how a bad row is discovered, so the decomposer refusing one would make
-      // exactly the row you need to see the one row you cannot read (urn-lib-js
-      // 0.0.14 → 0.0.15 bump). `#data` still decomposes normally and is
-      // reported below rather than silently serving the parent.
-      const { memoryUrn, loc, fragment, literalLoc } = splitNodeUrnTolerant(rawUrn);
-      // #5891 (cor:urn:030:02, ruling 0221; cor:api:140:03): a memory prefix held by several live memories refuses as
-      // ambiguous when this caller reads ANY claimant, the same refusal as hadron_list_nodes / hadron_find_nodes. Only
-      // when it reads none is the ambiguity concealed (null): the node reference below then answers exactly as before,
-      // 'Memory not found.' unless a moved node's alias names a node it reads. "Reads" is this door's own predicate for
-      // one memory: whole-memory read, or a `branch` grant (#5412 section 5), since this door serves a node inside one.
-      const readsClaimant = async (id: string) =>
-        await canReadMemory(db, auth, id, EXPLICIT_REF) || !!(await mcpBranchPrefixesFor(db, auth, id));
-      const memory = await resolveReadableMemoryByUrn(memoryUrn, readsClaimant);
-      const sourceReadable = !!memory && await canReadMemory(db, auth, memory.id, EXPLICIT_REF);
-      // #5412 section 5: a memory read only through a `branch` grant answers inside the branch; everything else in it answers
-      // exactly like a missing node, and the memory itself is named (the grant names it), so the text is 'Node not found.'.
-      const branch = !sourceReadable && memory ? await mcpBranchPrefixesFor(db, auth, memory.id) : undefined;
-      const missing = () => refusalResult(sourceReadable || branch
-        ? 'Node not found.'
-        : 'Memory not found.');
-      if (branch && memory) {
-        // No inheritance for a branch-only memory (a branch is the grant giver's memory, never an Agent's base), and every
-        // candidate row is judged by its own loc.
-        const admitted = async (candidate: string) => {
-          const row = await db.node.findFirst({ where: { loc: candidate, memoryId: memory.id, deletedAt: null }, include: readProjectionInclude });
-          return row && branchAdmitsLoc(branch, row.loc) ? row : null;
-        };
-        let hit = await admitted(literalLoc ?? loc);
-        const literal = !!hit && !!literalLoc;
-        if (!hit && literalLoc) hit = await admitted(loc);
-        if (!hit) {
-          // A moved node: the alias names the node; its CURRENT memory decides, whole or by branch.
-          let target: { id: string; memoryId: string; loc: string } | null = null;
-          try {
-            const { id } = await resolveNodeRefForAuth(rawUrn, auth);
-            target = await db.node.findFirst({ where: { id, deletedAt: null }, select: { id: true, memoryId: true, loc: true } });
-          } catch (e) {
-            if (!(e instanceof NodeNotFoundError)) throw e;
-          }
-          if (!target) return missing();
-          if (await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF)) {
-            return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment });
-          }
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          return serveNodeReadProjection(target, { rawUrn, contentScope, raw, fragment, branch: targetBranch });
-        }
-        return serveNodeReadProjection(hit, { rawUrn, contentScope, raw, fragment, matchedLiteral: literal, branch });
-      }
-
-      // The projection's include, named so the two candidate lookups below
-      // cannot drift apart.
-      const nodeReadInclude = readProjectionInclude;
-
-      // A LITERAL match wins over the fragment reading. `#data` decomposes to
-      // parent + fragment, but a row's stored loc can BE `foo#data` (it
-      // predates loc validation), and only the database can tell which was
-      // meant — so the exact loc is tried first and the parent is the fallback
-      // (PR #1088 review, Codex P2). Without this the read either misses or
-      // returns a different node that happens to exist under the parent loc.
-      //
-      // #180 Bug 2: soft-deleted nodes are not addressable via read —
-      // findFirst with an explicit `deletedAt: null` rather than findUnique, so
-      // a tombstoned row returns "not found" instead of leaking its last
-      // content.
-      let matchedLiteral = false;
-      let node = sourceReadable && memory
-        ? await db.node.findFirst({
-            where: { loc: literalLoc ?? loc, memoryId: memory.id, deletedAt: null },
-            include: nodeReadInclude,
-          })
-        : null;
-      if (node && literalLoc) matchedLiteral = true;
-      if (!node && literalLoc && sourceReadable && memory) {
-        node = await db.node.findFirst({
-          where: { loc, memoryId: memory.id, deletedAt: null },
-          include: nodeReadInclude,
-        });
-      }
-      let inheritedFrom: InheritedFrom | null = null;
-      let movedId: string | undefined;
-      if (!node) {
-        // #1391 — the old memory or loc can have vanished on a move. Resolve
-        // the full address (LIVE first, alias on miss) before gating the node
-        // at its CURRENT memory. Even when the old memory is unreadable, a live
-        // occupant there must beat a historical alias to another node.
-        const aliasRefs = literalLoc && fragment
-          ? [rawUrn, rawUrn.slice(0, rawUrn.lastIndexOf('#'))]
-          : [rawUrn];
-        for (const aliasRef of aliasRefs) {
-          try {
-            ({ id: movedId } = await resolveNodeRefForAuth(aliasRef, auth));
-            if (aliasRef === rawUrn && literalLoc) matchedLiteral = true;
-            break;
-          } catch (e) {
-            if (e instanceof NodeNotFoundError) continue;
-            throw e;
-          }
-        }
-        if (!movedId) {
-          // #1885 (cor:dmo:050:14) — no node of its own at the loc, and none
-          // moved from it: an Agent's system memory reads through to the
-          // nearest base that passes one down (GraphQL's node(ref:) resolves
-          // in the same order). The answer keeps the base's address and says
-          // it is inherited.
-          const effective = sourceReadable && memory
-            ? await findEffectiveNodeIdByLoc(db, memory.id, literalLoc ?? loc)
-            : null;
-          if (!effective?.inheritedFrom) return missing();
-          node = await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: nodeReadInclude });
-          if (!node) return missing();
-          inheritedFrom = effective.inheritedFrom;
-        }
-      }
-      if (!node && movedId) {
-        const target = await db.node.findFirst({
-          where: { id: movedId, deletedAt: null },
-          select: { memoryId: true, loc: true },
-        });
-        if (!target) return missing();
-        if (!(await canReadMemory(db, auth, target.memoryId, EXPLICIT_REF))) {
-          // #7034 (cor:urn:030:02: an old address is judged under the same predicates as the current one): a node whose CURRENT memory
-          // this caller reads only through a `branch` grant is served when its current loc is inside the branch, whatever the old
-          // address's own memory is, and answers like a missing node otherwise. It carries nothing from outside the branch.
-          const targetBranch = await mcpBranchPrefixesFor(db, auth, target.memoryId);
-          if (!targetBranch || !branchAdmitsLoc(targetBranch, target.loc)) return missing();
-          // `rawUrn` stays the OLD address the caller asked for on purpose: the projection keys on the node it is handed (`id`, `memoryId`,
-          // `loc`, all CURRENT), and prints the node's current address, so the old address yields the same output as the current one.
-          const movedNode = { id: movedId, memoryId: target.memoryId, loc: target.loc };
-          return serveNodeReadProjection(movedNode, { rawUrn, contentScope, raw, fragment, matchedLiteral, branch: targetBranch });
-        }
-        node = await db.node.findFirst({
-          where: { id: movedId, memoryId: target.memoryId, deletedAt: null },
-          include: nodeReadInclude,
-        });
-        if (!node) return missing();
-      }
-      if (!node) return missing();
-
-      return serveNodeReadProjection(node, { rawUrn, contentScope, raw, inheritedFrom, fragment, matchedLiteral });
-    },
-  );
-
-  // ── hadron_get_nodes (batch multi-node read) ──────────────────────────────────
-
-  server.tool(
-    'hadron_get_nodes',
-    "Batch read — return the full per-node projection (meta + edges + contentScope body, identical to hadron_get_node) for MANY nodes in one call. Two mutually-exclusive forms: (1) `refs` — an explicit list of node references, returned in input order; (2) `memoryUrn` + `locPrefix` — every readable node whose loc starts with the prefix in one memory, returned in loc order. Each `refs` entry is a node's primary key OR its fully-qualified URN, so a caller holding either form reads in ONE call. Optional `contentScope` ('content' default | 'abstract' | 'all') applies to every node, so abstract-only triage is cheap. Per-node authorization: unreadable or non-existent refs are reported in a separate Unavailable list (denied and not-found are indistinguishable) and never fail the batch. A ref whose SHAPE is wrong (relative/unqualified, or a URN of another entity kind) is a loud error instead — a caller mistake never hides among denials; that refusal names the FIRST bad ref, of either kind, by its 0-based position in `refs` as sent (before any duplicate is collapsed), ending '(the ref at index N)' (a malformed or unqualified ref and a wrong-type ref are judged in caller order, so the earlier one is named; a federated URN keeps its own refusal, which carries no position). Bounded by hard caps — exceeding the node-count cap is a loud error; the links the selected nodes show (outgoing plus incoming, only links you can read) share one cap of 2,000, the same as GraphQL nodeBatch, and over it the call is refused with `[bad_user_input]` and returns no node (read one node's links with hadron_get_node, or in pages with the CLI or GraphQL edges); exceeding the response-size cap returns a partial result flagged `truncated` (never a silent short read). Spec cor:api:040.",
-    SHAPE_HADRON_GET_NODES,
-    async ({ refs, memoryUrn, locPrefix, contentScope, raw }) => {
-      // Defensive contentScope validation — parity with hadron_get_node (covers
-      // direct-handler callers that bypass the transport's zod parsing).
-      if (
-        contentScope !== undefined &&
-        contentScope !== 'content' &&
-        contentScope !== 'abstract' &&
-        contentScope !== 'all'
-      ) {
-        return refusalResult(new InvalidContentScopeError(String(contentScope)).message);
-      }
-      const scope = contentScope ?? 'content';
-
-      const hasSet = Array.isArray(refs) && refs.length > 0;
-      // locPrefix '' is a valid "whole memory" prefix — test for presence, not
-      // truthiness, so an empty prefix isn't mistaken for the absent form.
-      const hasPrefix = memoryUrn !== undefined && locPrefix !== undefined;
-      // Exactly one form (FR-002: both capabilities exist; one tool, two modes).
-      if (hasSet === hasPrefix) {
-        return refusalResult(
-          'hadron_get_nodes: provide EITHER `refs` (an explicit set) OR `memoryUrn` + `locPrefix` (a subtree) — not both, not neither.',
-        );
-      }
-
-      // Authorized, existing nodes in caller-meaningful order, plus the refs we
-      // couldn't return — denied OR not-found, reported indistinguishably so the
-      // result never discloses whether an unreadable node exists (cor:api:040:03).
-      const ordered: Array<ReadProjectionNode & { id: string }> = [];
-      /** node id -> the fragment its ref named, for the shared notice below. */
-      const fragmentByNodeId = new Map<string, string>();
-      /** resolved node id -> caller ref; prefix reads naturally fall back to id. */
-      const echoByNodeId = new Map<string, string>();
-      const unavailable: string[] = [];
-      let prefixInheritance: Awaited<ReturnType<typeof effectiveScope>> | null = null;
-      let prefixReadMemoryId: string | undefined;
-      // #5412 section 5: the memories this caller reads only under a branch, judged once for the call, and the nodes admitted
-      // through one (they render without anything from outside the node, and are judged by branch again at render).
-      const branches = await mcpNodeBranchScopes(db, auth);
-      const branchNodeIds = new Set<string>();
-      const admitsByBranch = (n: { memoryId: string; loc: string }) => branchAdmitsLoc(branches.get(n.memoryId), n.loc);
-
-      if (hasPrefix) {
-        // ── Prefix subtree (one memory, gated once) ──────────────────────────
-        const mem = await resolveReadableMemoryByUrn(
-          memoryUrn!, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
-        );
-        const memBranch = mem ? branches.get(mem.id) : undefined;
-        if (mem && memBranch) {
-          // #5412: a branch-only memory's subtree is the prefix intersected with the branch, in the statement; no inheritance.
-          const rows = await db.node.findMany({
-            where: { AND: [{ memoryId: mem.id, loc: { startsWith: locPrefix! }, deletedAt: null }, ...branchNodeWhereArms(new Map([[mem.id, memBranch]]))] },
-            orderBy: { loc: 'asc' },
-            take: BATCH_READ_MAX_NODES + 1,
-            include: readProjectionInclude,
-            omit: { content: true },
-          });
-          if (rows.length > BATCH_READ_MAX_NODES) {
-            return refusalResult(
-              `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
-            );
-          }
-          for (const r of rows) branchNodeIds.add(r.id);
-          ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
-        } else if (!mem || !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
-          // Don't leak existence — mirror the single read's phrasing.
-          return refusalResult('Memory not found.');
-        } else {
-        prefixReadMemoryId = mem.id;
-        // Count cap (cor:api:040:02): take MAX+1 to detect overflow, then fail
-        // loud rather than silently returning a truncated subtree.
-        // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
-        // reads as its effective memory, as hadron_list_nodes does.
-        const inheritance = await effectiveScope(db, [mem.id]);
-        prefixInheritance = inheritance;
-        const rows = await db.node.findMany({
-          where: {
-            memoryId: { in: inheritance.memoryIds },
-            loc: { startsWith: locPrefix! },
-            deletedAt: null,
-            ...(inheritance.excludeNodeIds.length > 0 ? { id: { notIn: inheritance.excludeNodeIds } } : {}),
-          },
-          orderBy: { loc: 'asc' },
-          take: BATCH_READ_MAX_NODES + 1,
-          include: readProjectionInclude,
-          omit: { content: true },
-        });
-        markInherited(rows, inheritance.inheritedFrom);
-        if (rows.length > BATCH_READ_MAX_NODES) {
-          return refusalResult(
-            `hadron_get_nodes: prefix "${locPrefix}" matches more than the ${BATCH_READ_MAX_NODES}-node cap. Narrow the prefix (or page by sub-prefix); the batch read does not silently truncate.`,
-          );
-        }
-        ordered.push(...(rows as unknown as Array<ReadProjectionNode & { id: string }>));
-        }
-      } else {
-        // ── Explicit set (mixed-memory; per-node gate) ───────────────────────
-        // Count cap up front — the caller knows the count, so fail loud before
-        // any work (cor:api:040:02).
-        if (refs!.length > BATCH_READ_MAX_NODES) {
-          return refusalResult(
-            `hadron_get_nodes: ${refs!.length} refs exceeds the ${BATCH_READ_MAX_NODES}-node cap. Split into smaller batches; the batch read does not silently truncate.`,
-          );
-        }
-        // #5268 / #6116 — a bad SHAPE is a caller mistake, not a miss, and the refusal names the failing ref by its
-        // POSITION: the 0-based index in the caller's `refs` as sent, of the FIRST bad ref in caller order (first
-        // occurrence), whatever its kind (ruling QDG A): a wrong-type URN (`hrn:mem:…`, `hrn:app:…`) answers the
-        // parser's kind refusal, a malformed or unqualified ref answers the "neither a node id nor a fully-qualified
-        // node URN" refusal, each ending `(the ref at index N)`. The screen is ONE synchronous PRE-PASS over the raw list,
-        // judging each ref's kind and then its qualification, before the dedup and the PK/URN split below lose the
-        // caller's positions, so an earlier malformed ref beats a later wrong-type one and the reverse. A federated URN
-        // keeps its own typed refusal (#700), which carries no position. The position is not caller-typed, so the no-echo
-        // rule of #5168 / cor:api:140:01 holds; the shared parser reports only the URN KIND, never the value. MCP text
-        // results carry no extensions, so the position lives in the message alone.
-        for (let i = 0; i < refs!.length; i++) {
-          const ref = refs![i];
-          if (isId(ref)) continue;
-          const typeErr = validateUrnType(parseUrnInput(ref), 'node');
-          if (typeErr) {
-            // #6469: urn-lib-js names the parsed kind `memory`; the URN a caller writes is `hrn:mem:`.
-            const kindRefusal = typeErr.replace(`got ${urnPrefix('memory')}`, `got ${urnPrefix('mem')}`);
-            return refusalResult(`hadron_get_nodes: ${kindRefusal} (the ref at index ${i})`);
-          }
-          try {
-            assertFullyQualifiedUrn(ref, 'node');
-            // The same tolerant split the read below runs, so a ref it would refuse (an empty loc before a fragment) is
-            // named here, by its own index, and not after a later wrong-type ref.
-            splitNodeUrnTolerant(ref);
-          } catch (e) {
-            if (isFederationRefusal(e)) return urnRefusalResult(e);
-            // Only the parser's own refusals are the caller's mistake; anything else is a fault and must surface as one.
-            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
-            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${i})`);
-          }
-        }
-        // Dedup the input strings up front so a repeated ref isn't rendered (and
-        // billed via a UsageEvent) twice. This only collapses byte-identical
-        // repeats; the load-bearing dedup is on the RESOLVED node below, since a
-        // PK and that node's URN are different strings naming one node.
-        // First-occurrence order is preserved.
-        const uniqueRefs = [...new Set(refs!)];
-
-        // A ref is a PK or a fully-qualified node URN (cor:api:140). Splitting by
-        // shape keeps the URN path's group-by-memory fetch — one gate + one query
-        // per distinct memory, not N lookups — while a PK needs no resolution at
-        // all: it IS the node id, and the gate below still decides readability.
-        //
-        // A ref whose SHAPE is wrong fails the whole call. Filing it under
-        // `unavailable` next to genuinely-denied nodes is what let this tool's
-        // missing PK capability sit unnoticed: the symptom was indistinguishable
-        // from a legitimate access outcome (#822, mirroring #813 on GraphQL).
-        type UrnRef = { raw: string; memoryUrn: string; loc: string; literalLoc?: string };
-        // A `#data` ref reaches its PARENT node, and the projection must say so
-        // exactly as the single read does (cor:api:040:01). Keyed by raw ref,
-        // then re-keyed to node id below, because one node can be named twice
-        // in a batch — once by PK and once by a fragment URN.
-        const fragmentByRef = new Map<string, string>();
-        const urnRefs: UrnRef[] = [];
-        const pkRefs: string[] = [];
-        for (const raw of uniqueRefs) {
-          if (isId(raw)) {
-            pkRefs.push(raw);
-            continue;
-          }
-          // A wrong-type URN never reaches here: the synchronous pre-pass
-          // above already refused it with the caller's index (#5268), so this
-          // loop only splits refs whose type screen passed.
-          try {
-            assertFullyQualifiedUrn(raw, 'node');
-            // Tolerant, exactly as hadron_get_node is: cor:api:040:01 promises
-            // this batch produces the SAME per-node projection as the single
-            // read, and a corrupt stored loc containing `#` readable one way
-            // and a "malformed ref" the other breaks that promise for the rows
-            // most likely to be looked up in bulk (PR #1088 review, Codex P2).
-            const { memoryUrn: mu, loc, fragment, literalLoc } = splitNodeUrnTolerant(raw);
-            if (fragment) fragmentByRef.set(raw, fragment);
-            urnRefs.push({ raw, memoryUrn: mu, loc, literalLoc });
-          } catch (e) {
-            // #700: a federated URN has its own typed refusal, and quotes nothing.
-            if (isFederationRefusal(e)) return urnRefusalResult(e);
-            if (!(e instanceof UrnNotQualifiedError) && !(e instanceof UrnParseError)) throw e;
-            // The pre-pass has judged every ref, so this is reached only by a ref the tolerant split refuses; it names the
-            // first occurrence in the caller's list, the same index the pre-pass would have given.
-            return refusalResult(`${MALFORMED_BATCH_REF_REFUSAL} (the ref at index ${Math.max(0, refs!.indexOf(raw))})`);
-          }
-        }
-
-        // The per-node projection every fetch below must produce, identical to
-        // hadron_get_node's (cor:api:040:01) — kept in one place so the PK and
-        // URN paths cannot drift apart.
-        const projectionInclude = readProjectionInclude;
-
-        const nodeByRef = new Map<string, ReadProjectionNode & { id: string }>();
-        const movedFallbacks: UrnRef[] = [];
-
-        // URN refs: group by memory so each distinct memory is gated + fetched
-        // once (not N findFirsts).
-        const byMemory = new Map<string, UrnRef[]>();
-        for (const r of urnRefs) {
-          const arr = byMemory.get(r.memoryUrn);
-          if (arr) arr.push(r);
-          else byMemory.set(r.memoryUrn, [r]);
-        }
-        for (const [mu, group] of byMemory) {
-          // #6059 (cor:api:040:03 r8; cor:urn:030:02): a memory address held by several live
-          // memories refuses the WHOLE batch (AmbiguousLegacyUrnError, naming no memory and no count) when this caller
-          // reads ANY claimant. Only when it reads none is the ambiguity concealed (null): the group then falls to the
-          // unavailable list, byte-identical to a never-existing address. "Reads" is this door's own predicate for one
-          // memory: whole read, or a `branch` grant (#5412), as hadron_get_node's (#5891).
-          const reads = async (id: string) => branches.has(id) || await canReadMemory(db, auth, id, EXPLICIT_REF);
-          const mem = await resolveReadableMemoryByUrn(mu, reads);
-          const viaBranch = !!mem && branches.has(mem.id);
-          if (!mem || !(await reads(mem.id))) {
-            movedFallbacks.push(...group);
-            continue;
-          }
-          // Both candidates for a fragmented ref, in ONE query: the literal
-          // stored loc (`foo#data`, a row predating loc validation) and the
-          // decomposed parent. The literal wins where it exists — same rule as
-          // the single read, since only the database can tell which was meant
-          // (PR #1088 review, Codex P2).
-          const wanted = new Set<string>();
-          for (const r of group) {
-            wanted.add(r.loc);
-            if (r.literalLoc) wanted.add(r.literalLoc);
-          }
-          const rows = await db.node.findMany({
-            where: { memoryId: mem.id, loc: { in: [...wanted] }, deletedAt: null },
-            include: projectionInclude, omit: { content: true },
-          });
-          const rowByLoc = new Map(rows.map((r) => [r.loc, r]));
-          // #5412: a branch-only memory's rows outside the branch are not there for this caller.
-          if (viaBranch) for (const [loc, row] of rowByLoc) if (!admitsByBranch(row)) rowByLoc.delete(loc);
-          for (const r of group) {
-            const literal = r.literalLoc ? rowByLoc.get(r.literalLoc) : undefined;
-            const row = literal ?? rowByLoc.get(r.loc);
-            if (!row) {
-              movedFallbacks.push(r);
-              continue;
-            }
-            // A literal match resolved nothing away, so it carries no notice.
-            if (literal) fragmentByRef.delete(r.raw);
-            if (viaBranch) branchNodeIds.add(row.id);
-            nodeByRef.set(r.raw, row as unknown as ReadProjectionNode & { id: string });
-          }
-        }
-
-        // #1391: old addresses are a fallback only after the grouped live
-        // lookup missed. Bound resolver concurrency, then coalesce the target
-        // liveness probes, memory gates and projections for the WHOLE fallback
-        // set. Without this, 200 historical refs did their target gate and
-        // projection serially, turning a batch read back into N+1 round trips.
-        const movedIdByRef = new Map<string, string>();
-        let nextFallback = 0;
-        const resolveFallbackWorker = async () => {
-          while (nextFallback < movedFallbacks.length) {
-            const r = movedFallbacks[nextFallback++];
-            const aliasRefs = r.literalLoc && fragmentByRef.has(r.raw)
-              ? [r.raw, r.raw.slice(0, r.raw.lastIndexOf('#'))]
-              : [r.raw];
-            for (const aliasRef of aliasRefs) {
-              try {
-                const { id } = await resolveNodeRefForAuth(aliasRef, auth);
-                movedIdByRef.set(r.raw, id);
-                if (aliasRef === r.raw && r.literalLoc) fragmentByRef.delete(r.raw);
-                break;
-              } catch (e) {
-                if (e instanceof NodeNotFoundError) continue;
-                // #6059: an ambiguous historical address escapes as the batch's refusal. resolveNodeRefForAuth has
-                // already turned one the caller reads no claimant of into NodeNotFoundError (cor:urn:030:02), so what
-                // reaches here is for a caller who reads a claimant (cor:api:040:03 r8).
-                throw e;
-              }
-            }
-          }
-        };
-        await Promise.all(Array.from(
-          { length: Math.min(8, movedFallbacks.length) },
-          () => resolveFallbackWorker(),
-        ));
-        const movedIds = [...new Set(movedIdByRef.values())];
-        const movedProbes = movedIds.length
-          ? await db.node.findMany({
-              where: { id: { in: movedIds }, deletedAt: null, memory: { deletedAt: null } },
-              select: { id: true, memoryId: true, loc: true },
-            })
-          : [];
-        const readableMemory = new Map<string, boolean>();
-        await Promise.all([...new Set(movedProbes.map((n) => n.memoryId))].map(async (memoryId) => {
-          readableMemory.set(memoryId, await canReadMemory(db, auth, memoryId, EXPLICIT_REF));
-        }));
-        // #5412: a moved node whose current memory is branch-only counts when its current loc is inside the branch.
-        for (const n of movedProbes) if (!readableMemory.get(n.memoryId) && admitsByBranch(n)) branchNodeIds.add(n.id);
-        const allowedProbes = movedProbes.filter((n) => readableMemory.get(n.memoryId) || branchNodeIds.has(n.id));
-        const movedRows = allowedProbes.length
-          ? await db.node.findMany({
-              where: { OR: allowedProbes.map((n) => ({ id: n.id, memoryId: n.memoryId })), deletedAt: null },
-              include: projectionInclude, omit: { content: true },
-            })
-          : [];
-        const movedRowById = new Map(movedRows.map((n) => [n.id, n]));
-        // #1885 (cor:dmo:050:14) — a ref with no live node and no moved one
-        // reads through an Agent's system memory to the nearest base that
-        // passes one down, exactly as hadron_get_node does (cor:api:040:01).
-        const childReadable = new Map<string, string | null>();
-        for (const r of movedFallbacks) {
-          const id = movedIdByRef.get(r.raw);
-          const row = id && movedRowById.get(id);
-          if (row) {
-            nodeByRef.set(r.raw, row as unknown as ReadProjectionNode & { id: string });
-            continue;
-          }
-          if (!childReadable.has(r.memoryUrn)) {
-            // A branch-only memory never reads through to a base (canReadMemory is false for it).
-            const mem = await resolveMemoryByUrn(r.memoryUrn).catch(() => null);
-            childReadable.set(r.memoryUrn, mem && (await canReadMemory(db, auth, mem.id, EXPLICIT_REF)) ? mem.id : null);
-          }
-          const childId = childReadable.get(r.memoryUrn);
-          const effective = childId ? await findEffectiveNodeIdByLoc(db, childId, r.literalLoc ?? r.loc) : null;
-          const inherited = effective?.inheritedFrom
-            ? await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: projectionInclude, omit: { content: true } })
-            : null;
-          if (inherited && effective?.inheritedFrom) {
-            markInherited([inherited], new Map([[inherited.memoryId, effective.inheritedFrom]]));
-            nodeByRef.set(r.raw, inherited as unknown as ReadProjectionNode & { id: string });
-          } else {
-            unavailable.push(r.raw);
-          }
-        }
-
-        // PK refs: gate BEFORE fetching the projection, mirroring the URN path
-        // above (which gates a memory, then reads only inside it). A PK carries
-        // no memory, so that takes two queries: a cheap id+memoryId probe to
-        // learn each row's memory, then the full projection for the readable
-        // subset only. Fetching everything first and filtering after would pull
-        // denied nodes' content and edges into memory just to discard them —
-        // wasted work on a 200-ref batch, and content the caller was refused
-        // has no reason to be materialized at all (PR #824 review, Copilot).
-        //
-        // A PK naming an unreadable node and a PK naming nothing both land in
-        // `unavailable`, indistinguishably — the same answer the URN path gives
-        // (cor:api:040:03).
-        if (pkRefs.length > 0) {
-          const probes = await db.node.findMany({
-            where: { id: { in: pkRefs }, deletedAt: null },
-            select: { id: true, memoryId: true, loc: true },
-          });
-          const readable = new Map<string, boolean>();
-          for (const memId of new Set(probes.map((p) => p.memoryId))) {
-            readable.set(memId, !branches.has(memId) && await canReadMemory(db, auth, memId, EXPLICIT_REF));
-          }
-          // #5412: a PK in a branch-only memory counts when its loc is inside the branch.
-          for (const p of probes) if (branches.has(p.memoryId) && admitsByBranch(p)) branchNodeIds.add(p.id);
-          const allowedIds = probes.filter((p) => readable.get(p.memoryId) || branchNodeIds.has(p.id)).map((p) => p.id);
-          const rowById = new Map(
-            (allowedIds.length > 0
-              ? await db.node.findMany({
-                  where: { id: { in: allowedIds } },
-                  include: projectionInclude, omit: { content: true },
-                })
-              : []
-            ).map((r) => [r.id, r]),
-          );
-          for (const pk of pkRefs) {
-            const row = rowById.get(pk);
-            if (row) {
-              nodeByRef.set(pk, row as unknown as ReadProjectionNode & { id: string });
-            } else {
-              unavailable.push(pk);
-            }
-          }
-        }
-
-        // Reassemble in input order (cor:api:040:01), deduping on the RESOLVED
-        // node so a PK and that node's URN in one call render — and bill — once.
-        const seenIds = new Set<string>();
-        for (const raw of uniqueRefs) {
-          const n = nodeByRef.get(raw);
-          if (!n) continue;
-          // Recorded BEFORE the seen-check: one node can be named twice in a
-          // batch — once by PK, once by a #data URN — and skipping first drops
-          // the notice whenever the plain ref happens to come earlier. My last
-          // commit claimed to have handled exactly this and did not
-          // (PR #1088 review, Copilot).
-          const frag = fragmentByRef.get(raw);
-          if (frag && !fragmentByNodeId.has(n.id)) fragmentByNodeId.set(n.id, frag);
-          if (seenIds.has(n.id)) continue;
-          seenIds.add(n.id);
-          echoByNodeId.set(n.id, raw);
-          ordered.push(n);
-        }
-      }
-
-      // Render in order, packing until the response-size cap. Over the cap we
-      // stop and flag `truncated` (cor:api:040:02) — never a silent short read.
-      // At least one node always renders so a single oversize node still
-      // returns. One `read` UsageEvent per RETURNED node (cor:api:040:01 —
-      // per-node parity with hadron_get_node).
-      const blocks: string[] = [];
-      const omitted: string[] = [];
-      // hadron-internal#40: nodes whose resolved read is over a resolution limit, with the limit (never partial text).
-      const refused: Array<{ urn: string; limit: ResolutionLimit }> = [];
-      const readEvents: UsageNodeRef[] = [];
-      let bytes = 0;
-      let truncated = false;
-      const visible: ReadProjectionNode[] = [];
-      let shownLinks = 0;
-      for (const selected of ordered) {
-        // #1885 — recheck the child through which the inherited row was admitted.
-        const inheritedFrom = (selected as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-        const byBranch = branchNodeIds.has(selected.id);
-        const n = await loadCurrentReadProjection(selected.id, selected.memoryId, auth, inheritedFrom?.via ?? prefixReadMemoryId ?? selected.memoryId, 'metadata', byBranch);
-        if (
-          !n ||
-          n.memoryId !== selected.memoryId ||
-          n.loc !== selected.loc ||
-          (byBranch && !admitsByBranch(n)) ||
-          (!byBranch && !inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
-        ) {
-          unavailable.push(echoByNodeId.get(selected.id) ?? selected.id);
-          continue;
-        }
-        // Re-check the version actually served (Diego, #1891 P2-1): a single
-        // ref against the child it came through, a prefix row against the
-        // prefix's whole scope.
-        const stillShown = !inheritedFrom
-          || (inheritedFrom.via
-            ? await stillInherited(db, inheritedFrom, n)
-            : prefixInheritance !== null && (await retainEffective(db, [n], prefixInheritance)).length === 1);
-        if (!stillShown) {
-          unavailable.push(echoByNodeId.get(selected.id) ?? selected.id);
-          continue;
-        }
-        if (inheritedFrom) markInherited([n], new Map([[n.memoryId, inheritedFrom]]));
-        // #2854 (cor:api:040:02): the links the result shows share one cap with GraphQL nodeBatch, refused before any
-        // body is read. Only links this caller is shown count, so the refusal reveals no hidden link (cor:api:140:03).
-        shownLinks += await batchShownLinkCount(auth, n, { viaBranch: byBranch, remaining: BATCH_READ_MAX_EDGES - shownLinks });
-        if (shownLinks > BATCH_READ_MAX_EDGES) {
-          return refusalResult(
-            `[bad_user_input] hadron_get_nodes: the selected nodes show more than ${BATCH_READ_MAX_EDGES} links, which exceeds the link cap; nothing was returned. Read one node's links with hadron_get_node, read links in pages with the CLI (amalit edge ...) or GraphQL edges(filter, limit, offset), or select fewer nodes.`,
-          );
-        }
-        visible.push(n);
-      }
-      // #1326: the single-node renderer queries one latest report and up to
-      // two task refs per node. At the 200-node batch cap those lookups were
-      // serialized inside this loop. Prefetch only after reconciliation, so
-      // each report is judged against the revision the batch will actually
-      // render, and gate each distinct task memory before exposing its URN.
-      // #5412: a branch-only node takes none of the batch's records (see renderBranchOnlyProjection).
-      const recordable = visible.filter((n) => !branchNodeIds.has(n.id));
-      const reports = await batchValidationReports(recordable);
-      const memoryUrnOf = memoizedMemoryUrnLookup();
-      // #1632: signatures for the batch in one load; their signers join the
-      // one human-name lookup. #1885: never for an inherited node, whose line
-      // is blank, so the base's signers are not even looked up.
-      const signatures = signingSurfacePolicy().signing
-        ? await loadSignatureStatuses(db, recordable
-          .filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom)
-          .map((n) => n.id))
-        : new Map<string, NodeSignatureStatusView>();
-      const signerIds = [...signatures.values()].flatMap((st) => st.signatures.map((sig) => sig.signerId));
-      const [taskRefs, humanNames, feedback, eventCodeUrns] = await Promise.all([
-        batchReadableTaskRefs(recordable, reports, auth, memoryUrnOf),
-        batchHumanNames(recordable, signerIds),
-        openThreadCounts(db, recordable.map((n) => n.id)),
-        batchEventCodeUrns(recordable),
-      ]);
-      const batchProvenance = { reports, taskRefs, humanNames, feedback, signatures, eventCodeUrns };
-      const batchReadCtx = scopeCtx(); // one memo for the whole call (#2041)
-      const validationTaskSets = await validationTaskSetsForNodes(validationReadCtx(),
-        recordable.filter((n) => !(n as { inheritedFrom?: InheritedFrom }).inheritedFrom).map((n) => n.id));
-      for (const metadata of visible) {
-        if (truncated) {
-          omitted.push(await nodeUrn(metadata.loc, metadata.memoryId, memoryUrnOf));
-          continue;
-        }
-        const inheritedFrom = (metadata as { inheritedFrom?: InheritedFrom }).inheritedFrom;
-        const via = inheritedFrom?.via ?? prefixReadMemoryId ?? metadata.memoryId;
-        const mode = scope === 'abstract' ? (raw ? 'abstract-raw' : 'abstract-expanded') : 'body';
-        const byBranch = branchNodeIds.has(metadata.id);
-        const n = await loadCurrentReadProjection(metadata.id, metadata.memoryId, auth, via, mode, byBranch);
-        if (!n || n.memoryId !== metadata.memoryId || n.loc !== metadata.loc
-          || (byBranch && !admitsByBranch(n))
-          || (!byBranch && !inheritedFrom && !(await canReadMemory(db, auth, n.memoryId, EXPLICIT_REF)))
-          || (inheritedFrom && !(inheritedFrom.via
-            ? await stillInherited(db, inheritedFrom, n)
-            : prefixInheritance !== null && (await retainEffective(db, [n], prefixInheritance)).length === 1))) {
-          unavailable.push(echoByNodeId.get(metadata.id) ?? metadata.id);
-          continue;
-        }
-        if (inheritedFrom) markInherited([n], new Map([[n.memoryId, inheritedFrom]]));
-        // A concurrent revision after metadata prefetch must not pair the new
-        // body with provenance selected for an older revision. Only raced rows
-        // fall back to the single renderer's current provenance reads.
-        const provenance = n.revSeq === metadata.revSeq ? batchProvenance : undefined;
-        const lockState = mcpDecryptOrMark(n); // spec 041 — same posture as hadron_get_node
-        let served = n;
-        if (lockState !== 'locked' && !raw && !byBranch) {
-          try {
-            served = { ...n, content: await resolveNodeContent(batchReadCtx, n, { raw }) };
-          } catch (e) {
-            // A per-node, loud reason (cor:api:040:02); the other nodes still return.
-            if (!isContentResolutionLimitError(e)) throw e;
-            refused.push({ urn: await nodeUrn(n.loc, n.memoryId, memoryUrnOf), limit: e.limit });
-            continue;
-          }
-        }
-        const projection = await renderNodeReadProjection(served, scope, {
-          locked: lockState === 'locked',
-          encryptedMemory: lockState !== 'plaintext',
-          auth,
-          batch: provenance,
-          memoryUrnOf,
-          viaBranch: byBranch,
-          // Gated on this copy, as the single read is: the map is keyed by node id, and an inherited
-          // copy carries the base node's id (BLIND 6704825426).
-          validationTasks: inheritedFrom ? undefined : validationTaskSets.get(n.id),
-        });
-        // Measured on the ANNOTATED block, which is what actually ships: sizing
-        // the bare projection and pushing the annotated one lets a block cross
-        // the advertised hard cap and leaves every later check counting from an
-        // undercounted total (PR #1088 review, Codex P2).
-        const block = noteFragment(projection, fragmentByNodeId.get(n.id));
-        const size = Buffer.byteLength(block, 'utf8');
-        if (blocks.length > 0 && bytes + size > BATCH_READ_MAX_BYTES) {
-          truncated = true;
-          omitted.push(await nodeUrn(n.loc, n.memoryId, memoryUrnOf));
-          continue;
-        }
-        blocks.push(block);
-        bytes += size;
-        readEvents.push({ id: n.id, loc: n.loc, memoryId: n.memoryId });
-      }
-      // One batched insert for all returned nodes' read events, fire-and-forget
-      // (parity with hadron_get_node's non-blocking single create). A per-node
-      // create loop would fire up to BATCH_READ_MAX_NODES concurrent unawaited
-      // inserts and pressure the connection pool — createMany is one round-trip
-      // (PR #283 review). Only nodes that made it into the response are pushed
-      // above, so a node the byte cap omitted records no read.
-      recordNodeUsage(db, 'read', readEvents, auth);
-
-      const headerParts = [`returned ${blocks.length} node(s)`];
-      if (unavailable.length) headerParts.push(`${unavailable.length} unavailable`);
-      if (refused.length) headerParts.push(`${refused.length} refused`);
-      if (truncated) headerParts.push(`truncated: response-size cap reached, ${omitted.length} omitted`);
-      const parts: string[] = [`Batch read — ${headerParts.join('; ')}.`];
-      if (blocks.length) {
-        parts.push(blocks.join('\n\n────────────────────────────────────────\n\n'));
-      }
-      if (unavailable.length) {
-        parts.push(
-          `Unavailable (denied or not found):\n${unavailable.map((u) => `  - ${u}`).join('\n')}`,
-        );
-      }
-      if (refused.length) {
-        parts.push(
-          `Refused (${CONTENT_RESOLUTION_LIMIT_EXCEEDED}: over a content resolution limit; nothing partial returned — read it with raw: true for the stored text):\n${refused
-            .map((r) => `  - ${r.urn} (over ${resolutionLimitPhrase(r.limit)}; limit: ${r.limit})`)
-            .join('\n')}`,
-        );
-      }
-      if (truncated) {
-        parts.push(
-          `Omitted (response-size cap — re-request with contentScope: 'abstract' or a narrower set):\n${omitted
-            .map((u) => `  - ${u}`)
-            .join('\n')}`,
-        );
-      }
-      return textResult(parts.join('\n\n'));
-    },
-  );
-
-  // ── hadron_get_next_node ─────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_get_next_node',
-    'Read the next sibling node under a parent, ordered by `seq`. Returns the first child if current is omitted. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).',
-    SHAPE_HADRON_GET_NEXT_NODE,
-    async ({ parent: rawParent, current: rawCurrent, raw }) => {
-      // Spec 022: qualification at the API boundary.
-      try {
-        assertFullyQualifiedUrn(rawParent, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`Parent: ${refusalText(e)}`);
-        throw e;
-      }
-      if (rawCurrent) {
-        try {
-          assertFullyQualifiedUrn(rawCurrent, 'node');
-        } catch (e) {
-          if (e instanceof UrnNotQualifiedError) return refusalResult(`Current: ${refusalText(e)}`);
-          throw e;
-        }
-      }
-
-      const { memoryUrn, loc: parentLoc } = splitNodeUrn(rawParent);
-      // #5779: an ambiguous memory part none of whose claimants the gate below admits answers the same missing text.
-      const memory = await resolveReadableMemoryByUrn(memoryUrn, (id) => canReadMemory(db, auth, id, EXPLICIT_REF));
-      if (!memory) {
-        return refusalResult('Memory not found.');
-      }
-      if (!(await canReadMemory(db, auth, memory.id, EXPLICIT_REF))) {
-        return refusalResult('Memory not found.');
-      }
-      const prefix = parentLoc + ':';
-
-      const allNodes = await db.node.findMany({
-        // #180 Bug 2: skip tombstoned children so `next` doesn't land on
-        // a soft-deleted row and either error or expose stale content.
-        where: { memoryId: memory.id, loc: { startsWith: prefix }, deletedAt: null },
-        orderBy: { loc: 'asc' },
-      });
-      // Direct children only (no further colons after prefix)
-      // #857 review: the comparator is SHARED with the GraphQL `nextNode`
-      // query (src/lib/siblingOrder.ts) so the two surfaces cannot present
-      // different reading orders. Behavior is unchanged here — that file is
-      // this logic, lifted, with the equal-seq loc tiebreak made explicit
-      // rather than relying on Array.sort stability over a loc-ordered fetch.
-      const children = sortSiblings(
-        allNodes.filter((n) => !n.loc.slice(prefix.length).includes(':')),
-      );
-
-      if (children.length === 0) {
-        return textResult(`No children found under "${parentLoc}".`);
-      }
-
-      let next;
-      if (!rawCurrent) {
-        next = children[0];
-      } else {
-        const { memoryUrn: currentMemoryUrn, loc: currentLoc } = splitNodeUrn(rawCurrent);
-        if (currentMemoryUrn !== memoryUrn) {
-          return textResult('The current node is not in the parent\'s memory.');
-        }
-        const idx = children.findIndex((n) => n.loc === currentLoc);
-        if (idx === -1) {
-          return refusalResult('Current node not found among the parent\'s children.');
-        }
-        if (idx + 1 >= children.length) {
-          return textResult('No more nodes after the current node.');
-        }
-        next = children[idx + 1];
-      }
-
-      const nextRow = await db.node.findUnique({
-        where: { id: next.id },
-        include: {
-          // #180 Bug 2: hide edges whose other end is tombstoned; #6635: and edges that are themselves soft-deleted.
-          outgoingEdges: {
-            include: { target: true },
-            where: { deletedAt: null, target: { deletedAt: null } },
-            orderBy: edgeDisplayOrder(),
-          },
-          incomingEdges: {
-            include: { source: true },
-            where: { deletedAt: null, source: { deletedAt: null } },
-            orderBy: edgeDisplayOrder(),
-          },
-        },
-      });
-      if (!nextRow) return refusalResult('Node not found.');
-      const node = await concealUnreadableEdgeEnds(auth, nextRow); // #1647
-
-      // #1061 — this tool returns the node's full content, exactly as
-      // hadron_get_node does, so it records the same single read. Its GraphQL
-      // twin (`nextNode`) gets there by delegating to `node(ref:)`; this one has
-      // its own projection, so it records here.
-      recordNodeRead(db, { id: node.id, loc: node.loc, memoryId: node.memoryId }, auth);
-
-      const memoryUrnOf = memoizedMemoryUrnLookup();
-      const { urn, fellBack: urnFellBack } = await nodeUrnResult(node.loc, node.memoryId, memoryUrnOf);
-      const outEdgeLines = await Promise.all(node.outgoingEdges.map(async (e) => {
-        const targetUrn = await nodeUrn(e.target.loc, (e.target as any).memoryId, memoryUrnOf);
-        // #322: surface the target's stable PK alongside the URN.
-        return `  - ${targetUrn} (id: ${e.target.id}) (${e.target.name}) — ${e.name ?? e.loc}${governedKindAnnotation((e as { governedKind?: unknown }).governedKind)}`;
-      }));
-      // #186: nodeType in the meta block, mirroring hadron_get_node's format.
-      // #881 — parity with hadron_get_node, including the fallback-URN omission.
-      const nextPortalUrl = urnFellBack ? null : portalUrlForUrn(urn);
-      const meta = [
-        `**${node.name}**`,
-        urn,
-        // #322: stable PK (immutable across move/rename) — see hadron_get_node.
-        `ID: ${node.id}`,
-        nextPortalUrl ? `URL: ${nextPortalUrl}` : '',
-        node.description ? `> ${node.description}` : '',
-        `Type: ${node.nodeType}`,
-        node.tags.length ? `Tags: ${node.tags.join(', ')}` : '',
-        node.seq !== null ? `Seq: ${node.seq}` : '',
-        outEdgeLines.length ? `Related:\n${outEdgeLines.join('\n')}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const body = raw ? node.content : await resolveNodeContent(scopeCtx(), node, { raw });
-      return textResult(meta + '\n\n---\n\n' + (body || ''));
-    },
-  );
-
-  // ── hadron_list_nodes ─────────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_list_nodes',
-    'Browse the tree structure of an Amalit memory. Returns an indented tree view.',
-    SHAPE_HADRON_LIST_NODES,
-    async ({ parentRel, memoryUrn, depth, isRunnable }) => {
-      try {
-        validateParentRel(parentRel);
-      } catch (e) {
-        if (e instanceof InvalidParentRelError) return refusalResult(e.message);
-        throw e;
-      }
-
-      // Normalize parentRel once (matches the hadron_find_nodes pattern).
-      const trimmedParentRel = parentRel?.trim();
-
-      // Spec 022 (FR-003): no fallback to `activeMemoryUrn`. Caller MUST
-      // supply either `memoryUrn` or `parentRel`.
-      if (!memoryUrn && !trimmedParentRel) {
-        return textResult('Please provide a memoryUrn or parentRel.');
-      }
-
-      const memoryIds = await getAccessibleMemoryIds(db, auth);
-      const maxDepth = depth ?? 1;
-      // #5412 section 5: a memory named here that the caller reads only under a branch lists that branch alone.
-      const branches = await mcpNodeBranchScopes(db, auth);
-
-      // Resolve the parent prefix
-      let prefix: string;
-      let memoryId: string | undefined;
-      if (trimmedParentRel) {
-        const parent = await resolveParentForRead(trimmedParentRel, memoryUrn, memoryIds, auth, branches);
-        if (!parent.ok) return refusalResult(parent.message);
-        prefix = parent.loc;
-        memoryId = parent.memoryId;
-      } else {
-        prefix = '';
-        // Find memory by URN. #100 #3: route through resolveMemoryByUrn so
-        // a canonical 'urn:memory:' input doesn't miss against bare-stored
-        // Memory.urn. Spec 022: require qualification at this boundary.
-        if (memoryUrn) {
-          try {
-            assertFullyQualifiedUrn(memoryUrn, 'memory');
-          } catch (e) {
-            if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
-            throw e;
-          }
-          const mem = await resolveReadableMemoryByUrn(
-            memoryUrn, async (id) => branches.has(id) || (await canReadMemory(db, auth, id, EXPLICIT_REF)),
-          );
-          if (!mem) {
-            return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
-            );
-          }
-          // #188 (Gemini): canReadMemory gate — same shape as the
-          // hadron_find_nodes memoryUrn branch.
-          if (!branches.has(mem.id) && !(await canReadMemory(db, auth, mem.id, EXPLICIT_REF))) {
-            return textResult(
-              `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
-            );
-          }
-          memoryId = mem.id;
-        }
-      }
-      const branchPrefixes = memoryId ? branches.get(memoryId) : undefined;
-
-      // #180 Bug 2: tombstoned nodes are not part of the live tree, so
-      // they shouldn't show up in browse output. (Their absence also
-      // means a parent ceases to be "implicit" once its only child is
-      // soft-deleted — the synthesize-parent pass below operates on the
-      // filtered set.)
-      // #1608 (cor:dmo:110:08) — the content tree: comments are feedback beside
-      // it, found with hadron_find_nodes nodeKind COMMENTS (GraphQL contentScope).
-      const where: Record<string, unknown> = { deletedAt: null, nodeType: { not: COMMENT_NODE_TYPE } };
-      if (prefix) where.loc = { startsWith: prefix + ':' };
-      if (memoryId) where.memoryId = memoryId;
-      // #6715: the accessible set is a list for every caller, a platform admin's included (no null "see all").
-      else where.memoryId = { in: memoryIds };
-      // NB: the runnable filter (cor:api:060) is applied IN-MEMORY below, not
-      // here — see the realByKey/nodes split. Filtering it into this DB query
-      // would hide real-but-non-runnable ancestors (parent nodes are usually
-      // isRunnable=null), so the synthesize-parent walk would mislabel them as
-      // "(missing — materialize)" even though they exist.
-
-      // #1885 (cor:dmo:050:14) — one memory listed reads as its effective
-      // memory: an Agent's system memory gains its bases' inherited nodes,
-      // without their overridden nodes or boot prompts. They are listed in the
-      // child's tree, under their own URNs, marked (realMemoryId below).
-      if (branchPrefixes) where.AND = branchNodeWhereArms(new Map([[memoryId!, branchPrefixes]]));
-      const inheritance = memoryId && !branchPrefixes ? await effectiveScope(db, [memoryId]) : null;
-      if (inheritance && inheritance.memoryIds.length > 1) {
-        where.memoryId = { in: inheritance.memoryIds };
-        if (inheritance.excludeNodeIds.length > 0) where.id = { notIn: inheritance.excludeNodeIds };
-      }
-
-      let allNodes: Array<Awaited<ReturnType<typeof db.node.findMany>>[number] & { realMemoryId?: string; inheritedFrom?: InheritedFrom }> =
-        await db.node.findMany({ where, orderBy: { loc: 'asc' } });
-      // The exclusion list was a snapshot: re-check what was read (P2-1).
-      if (inheritance && inheritance.inheritedFrom.size > 0) allNodes = await retainEffective(db, allNodes, inheritance);
-      if (inheritance && memoryId && inheritance.inheritedFrom.size > 0) {
-        allNodes = allNodes.map((n) => {
-          const from = inheritance.inheritedFrom.get(n.memoryId);
-          return from ? { ...n, memoryId, realMemoryId: n.memoryId, inheritedFrom: from } : n;
-        });
-      }
-
-      // An unpinned parent can match the same loc in more than one memory. The
-      // query above is only a coarse candidate filter: an ordinary caller's
-      // App-derived allow-list can contain legacy/directly-created rows. Re-run the
-      // canonical gate for every candidate memory before rendering:
-      // personal/private access also depends on identity, the selected App and,
-      // for legacy rows, the installed Agent + active subscription.
-      if (!memoryId) {
-        const readableMemoryIds = await filterReadableMemoryIds(
-          db,
-          auth,
-          allNodes.map((node) => node.memoryId),
-        );
-        allNodes = allNodes.filter((node) => readableMemoryIds.has(node.memoryId));
-      }
-
-      // Deduplicate by (memoryId, loc): prefer canonical (isLink=false)
-      // over link nodes. Multi-memory listings (memoryUrn unset, parentRel
-      // resolving without a memoryId) can legitimately have the same loc
-      // in two different memories, so the key MUST include memoryId.
-      const dedupKey = (memId: string, loc: string) => `${memId}::${loc}`;
-      const byKey = new Map<string, typeof allNodes[0]>();
-      for (const n of allNodes) {
-        const k = dedupKey(n.memoryId, n.loc);
-        const existing = byKey.get(k);
-        if (!existing || (existing.isLink && !n.isLink)) byKey.set(k, n);
-      }
-      const allDeduped = Array.from(byKey.values());
-      // Runnable filter (cor:api:060) — prune the VISIBLE rows + child counts
-      // to (non-)task nodes. `realByKey` is intentionally built from the
-      // UNFILTERED set so the synthesize-parent walk renders a real-but-non-
-      // runnable ancestor (typical parent node: isRunnable=null) as the node it
-      // is, rather than a misleading "(missing — materialize)" gap. An implicit
-      // parent still surfaces only when a matching descendant keeps it in view.
-      const realByKey = new Map(
-        allDeduped.map((n) => [dedupKey(n.memoryId, n.loc), n] as const),
-      );
-      const nodes =
-        isRunnable != null
-          ? allDeduped.filter((n) => n.isRunnable === isRunnable)
-          : allDeduped;
-
-      // Depth math: prefix has `prefixDepth` segments; a node's depth-
-      // relative-to-prefix is the number of segments BEYOND the prefix
-      // (1 = direct child).
-      const prefixDepth = prefix ? prefix.split(':').length : 0;
-      // #5500 item 7: a whole-memory listing of a memory read only under a branch counts depth from the branch
-      // root's PARENT, so the branch root is the first level (as a top-level node is in a whole memory). Counted from the
-      // memory's top, a root two levels deep (`docs:api`) sat past the default depth and the list read "No child nodes found".
-      // With an explicit prefix the caller named the parent, so its depth stands.
-      const depthRelative = (loc: string): number => {
-        if (branchPrefixes && !prefix) {
-          const roots = branchPrefixes.filter((p) => loc === p || loc.startsWith(p + ':'));
-          if (roots.length > 0) {
-            const outermost = Math.min(...roots.map((p) => p.split(':').length));
-            return loc.split(':').length - (outermost - 1);
-          }
-        }
-        return loc.split(':').length - prefixDepth;
-      };
-      const isWithinScope = (loc: string) =>
-        !prefix || loc === prefix || loc.startsWith(prefix + ':');
-
-      // Issue #183 (#3, #4): render a true tree rather than a flat
-      // depth-from-colons list.
-      //   - Indent reflects actual parent depth in this view (a depth-2
-      //     loc following an unrelated depth-1 loc no longer LOOKS like
-      //     a child of it — the previous renderer indented purely by
-      //     colon count, which made orphaned subtrees appear nested
-      //     under the previous row).
-      //   - Missing intermediate parents are synthesized so a node
-      //     added bottom-up (e.g. `data-model:entities:user` with no
-      //     `data-model:entities`) shows the gap explicitly instead of
-      //     leaving the descendant visually floating.
-      interface TreeRow {
-        loc: string;
-        depth: number;
-        node: typeof allNodes[0] | null; // null = synthesized intermediate
-        memoryId: string;
-      }
-      const visibleByKey = new Map<string, TreeRow>();
-
-      for (const n of nodes) {
-        const d = depthRelative(n.loc);
-        if (d <= 0) continue;
-        const k = dedupKey(n.memoryId, n.loc);
-        // Only nodes within the depth window become visible rows; deeper
-        // nodes still feed the synthesize-parent walk so their in-window
-        // ancestors materialize (#185 F4 — a depth-2 orphan must surface
-        // its missing depth-1 parent at maxDepth=1).
-        if (d <= maxDepth) {
-          visibleByKey.set(k, { loc: n.loc, depth: d, node: n, memoryId: n.memoryId });
-        }
-
-        // Walk up the parent chain WITHIN this memory and add missing
-        // intermediates as synthesized rows for ancestors that fall in
-        // the depth window. Before #185 F4 this loop early-exited any
-        // node deeper than maxDepth, so implicit parents at depth=1
-        // with only depth=2+ children rendered as gaps — agents read
-        // those gaps as "data lost."
-        let cur = n.loc;
-        while (true) {
-          const idx = cur.lastIndexOf(':');
-          if (idx === -1) break;
-          cur = cur.substring(0, idx);
-          const pd = depthRelative(cur);
-          if (pd <= 0) break;
-          if (!isWithinScope(cur)) break;
-          // #5412: never above a branch root (the caller cannot see whether such an ancestor exists).
-          if (branchPrefixes && !branchAdmitsLoc(branchPrefixes, cur)) break;
-          if (pd > maxDepth) continue; // ancestor out of window; keep walking up
-          const pk = dedupKey(n.memoryId, cur);
-          if (visibleByKey.has(pk)) break;
-          const real = realByKey.get(pk) ?? null;
-          visibleByKey.set(pk, { loc: cur, depth: pd, node: real, memoryId: n.memoryId });
-        }
-      }
-
-      if (visibleByKey.size === 0) {
-        return textResult(`No child nodes found under "${prefix || memoryUrn}".`);
-      }
-
-      // Sort so parents render before children. Across memories, sort
-      // by memoryId first to keep each memory's subtree contiguous.
-      // Within a memory, compare loc SEGMENT-BY-SEGMENT instead of
-      // running localeCompare on the full string: `:` is ASCII 58, so
-      // a sibling like `services-helper` (ASCII `-` = 45) or any digit
-      // sorts BEFORE `services:db` (a child of `services`) under a
-      // naive string compare, splitting parents from their descendants
-      // in the rendered tree. Segment-by-segment compare keeps the
-      // hierarchy intact: same prefix → shorter path wins (parent
-      // first), then break the tie at the first differing segment.
-      const compareLocs = (a: string, b: string): number => {
-        const aParts = a.split(':');
-        const bParts = b.split(':');
-        const minLen = Math.min(aParts.length, bParts.length);
-        for (let i = 0; i < minLen; i++) {
-          if (aParts[i] !== bParts[i]) return aParts[i].localeCompare(bParts[i]);
-        }
-        return aParts.length - bParts.length;
-      };
-      const sortedRows = Array.from(visibleByKey.values()).sort((a, b) => {
-        if (a.memoryId !== b.memoryId) return a.memoryId.localeCompare(b.memoryId);
-        return compareLocs(a.loc, b.loc);
-      });
-
-      const memoryUrnOf = memoizedMemoryUrnLookup();
-      const lines = await Promise.all(sortedRows.map(async (row) => {
-        const indent = '  '.repeat(row.depth - 1);
-        // Direct-child count uses the full node set (not just visible
-        // rows) so the hint reflects what's actually in the memory,
-        // even when the depth window hides them.
-        const childPrefix = row.loc + ':';
-        const rowSegCount = row.loc.split(':').length;
-        const childCount = nodes.filter((c) =>
-          c.memoryId === row.memoryId &&
-          c.loc.startsWith(childPrefix) &&
-          c.loc.split(':').length === rowSegCount + 1,
-        ).length;
-        const childInfo = childCount > 0 ? ` (${childCount} children)` : '';
-        const real = row.node as { realMemoryId?: string; inheritedFrom?: InheritedFrom } | null | undefined;
-        const nUrn = await nodeUrn(row.loc, real?.realMemoryId ?? row.memoryId, memoryUrnOf);
-        if (row.node) {
-          const inherited = real?.inheritedFrom ? ` (inherited from ${emitEntityUrnV2('agent', real.inheritedFrom.agentUrn)})` : '';
-          return `${indent}├── ${nUrn} — ${row.node.name} [${(row.node as { nodeType?: string }).nodeType ?? 'info'}]${inherited}${childInfo}`;
-        }
-        // Synthesized intermediate. Surface the gap explicitly rather
-        // than silently rendering it as a real row.
-        return `${indent}├── ${nUrn} — (missing — use hadron_create_parent_node to materialize)${childInfo}`;
-      }));
-
-      const header = `Tree: ${prefix || memoryUrn}`;
-      return textResult(`${header}\n${lines.join('\n')}`);
-    },
-  );
-
-  // Spec 031 — normalize an inbound `abstract` value before the DB write.
-  // Length cap on the raw input; then trim-then-check (empty AND
-  // whitespace-only collapse to null; non-empty trimmed values persist
-  // untrimmed so intentional surrounding whitespace on real paragraphs
-  // is lossless). `undefined` (key absent on hadron_update_node) is passed
-  // through unchanged so the caller can implement "omitted = preserve"
-  // by spreading conditionally. The throw is the typed-error class —
-  // the MCP transport catches and surfaces the error message to the
-  // caller as a tool-result error.
-  function normalizeAbstract(raw: string | null | undefined): string | null | undefined {
-    if (raw === undefined) return undefined;
-    if (raw === null) return null;
-    if (raw.length > 2000) {
-      throw new NodeAbstractTooLongError(raw.length);
-    }
-    if (raw.trim() === '') return null;
-    return raw;
-  }
-
   // ── hadron_unlock_memory / hadron_lock_memory (spec 041 PR-2, closes #206) ──
 
   /**
@@ -5011,8 +2299,7 @@ export function createMcpServerInstance(
    * every session-end path already evicts by. With no session named there is nothing that can end the holding, so the
    * answer is a typed refusal, never a key held for no one.
    */
-  type KeyHolder = { kind: 'transport'; holder: string } | { kind: 'named'; holder: string };
-  const keyHolderOf = (toolName: string): KeyHolder | { refusal: ReturnType<typeof refusalResult> | ReturnType<typeof textResult> } => {
+  const keyHolderOf = (toolName: string): MemoryKeyHolder | { refusal: ReturnType<typeof refusalResult> | ReturnType<typeof textResult> } => {
     if (sessionless) {
       if (namedSessionId) return { kind: 'named', holder: namedSessionId };
       return {
@@ -5028,2615 +2315,31 @@ export function createMcpServerInstance(
     return { kind: 'transport', holder: `mcp:${sid}` };
   };
 
-  server.tool(
-    'hadron_unlock_memory',
-    'Unlock an encrypted PRIVATE memory for THIS session (spec 041). Supply exactly one of passphrase / dataKey; owner-only. While unlocked, reads return plaintext and writes encrypt. On a connection that holds an MCP session the key is held for that connection; on a server that holds none (sessionless), name your session (the session argument or the X-Amalit-Session header) and the key is held for that session, which a call naming none is refused for. The key lives only in server memory — never on disk — and is dropped when the session ends (or the connection closes), via hadron_lock_memory, or after the memory goes UNUSED for the key-cache idle window (#1114; 24h by default, and every read or write refreshes it, so an unlock you are actually using does not expire under you). That last case is the one to expect: after a long quiet stretch a read may report the memory locked again with no lock and no disconnect having happened — call this tool again. Key material outliving all use is a worse failure than an extra unlock, which is why the expiry exists rather than the promise being unconditional.',
-    SHAPE_HADRON_UNLOCK_MEMORY,
-    async ({ memoryUrn, passphrase, dataKey }) => {
-      // Owner-only, mirroring the GraphQL header-unlock rule (PR-514):
-      // private memories are owner-only by class; an App-key session has no
-      // business unlocking them, and unowned refs get a uniform not-found.
-      if (!auth.userId) {
-        return refusalResult('hadron_unlock_memory requires a user-authenticated MCP connection.');
-      }
-      const holding = keyHolderOf('hadron_unlock_memory');
-      if ('refusal' in holding) return holding.refusal;
-      // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
-      // keep other tools on their existing URN-only resolver and preserve the owner gate below.
-      const mem = isId(memoryUrn)
-        ? await db.memory.findFirst({ where: { id: memoryUrn, deletedAt: null }, select: { id: true, urn: true } })
-        : await resolveMemoryByUrn(memoryUrn);
-      const row = mem
-        ? await db.memory.findUnique({
-            where: { id: mem.id },
-            select: {
-              id: true, urn: true, userId: true, isEncrypted: true,
-              kdfSalt: true, kdfParams: true, keyVerifier: true,
-            },
-          })
-        : null;
-      if (!row || row.userId !== auth.userId) {
-        return refusalResult('Memory not found.');
-      }
-      if (!row.isEncrypted) {
-        return textResult(`Memory "${row.urn}" is not encrypted.`);
-      }
-      try {
-        const key = await resolveSuppliedKey(row, { passphrase, dataKey });
-        if (holding.kind === 'transport') sessionKeyCache.set(holding.holder, row.id, key);
-        else if (!(await holdKeyOnNamedSession(db, holding.holder, row.id, key))) {
-          // The named session ended after the request layer admitted it: nothing is held (#6233).
-          return namedSessionRefusal('hadron_unlock_memory');
-        }
-      } catch (err) {
-        if (err instanceof MemoryUnlockError || err instanceof SessionKeyConflictError) return refusalResult(err.message);
-        // Anything not typed is a fault (#1789).
-        return toolErrorResult(err, () => String((err as Error).message), 'hadron_unlock_memory');
-      }
-      return textResult(
-        holding.kind === 'named'
-          ? `Memory unlocked for your named session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-              'The key is dropped when that session ends, is superseded or expires (or call hadron_lock_memory naming it).'
-          : `Memory unlocked for this session: ${row.urn}. Reads now return plaintext; writes encrypt. ` +
-              'The key is dropped when this session ends (or call hadron_lock_memory).',
-      );
-    },
-  );
+  coreTools.memoryKeys(coreMcpHost); // hadron_unlock_memory, hadron_lock_memory (#7499)
 
-  server.tool(
-    'hadron_lock_memory',
-    'Drop THIS session\'s key for an encrypted memory (spec 041) — reads return to locked markers, writes to it are rejected. On a server that holds no MCP session (sessionless), name the session that unlocked it (the session argument or the X-Amalit-Session header). Other sessions holding the key are unaffected.',
-    SHAPE_HADRON_LOCK_MEMORY,
-    async ({ memoryUrn }) => {
-      const holding = keyHolderOf('hadron_lock_memory');
-      if ('refusal' in holding) return holding.refusal;
-      // Same owner gate + uniform not-found as hadron_unlock_memory
-      // (PR-517 review, Codex P2): without it, the existing-vs-missing
-      // response split makes lock an existence oracle for private URNs.
-      if (!auth.userId) {
-        return refusalResult('hadron_lock_memory requires a user-authenticated MCP connection.');
-      }
-      // #2122: these two tools accept IDs per Vera's disposition (cor:api:010:01);
-      // keep other tools on their existing URN-only resolver and preserve the owner gate below.
-      const mem = isId(memoryUrn)
-        ? await db.memory.findFirst({ where: { id: memoryUrn, deletedAt: null }, select: { id: true, urn: true } })
-        : await resolveMemoryByUrn(memoryUrn);
-      const row = mem
-        ? await db.memory.findUnique({ where: { id: mem.id }, select: { id: true, userId: true } })
-        : null;
-      if (!row || row.userId !== auth.userId) {
-        return refusalResult('Memory not found.');
-      }
-      sessionKeyCache.release(holding.holder, row.id);
-      return textResult(`Memory locked for ${holding.kind === 'named' ? 'your named session' : 'this session'}: ${memoryUrn}.`);
-    },
-  );
-
-  // #2044 (cor:agt:040:06): `install: { app, agent }` on hadron_create_node / hadron_update_node
-  // targets an App's install memory. Both delegate to the GraphQL createNode / updateNode, so the
-  // first-customisation create, the authority anchors and the gates are the ones the portal uses.
-  const writeInstallNodeViaGraphql = async (
-    op: 'create' | 'update',
-    install: { app: string; agent: string },
-    fields: Record<string, unknown>,
-  ) => {
-    const ctx = doorCtx(() => true);
-    const input = { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), install: { appRef: install.app, agentRef: install.agent } };
-    try {
-      const node = op === 'create'
-        ? await resolvers.Mutation.createNode({}, { input: input as never }, ctx)
-        : await resolvers.Mutation.updateNode({}, { input: input as never }, ctx);
-      const urn = await nodeUrn(node.loc, node.memoryId);
-      return textResult(`${op === 'create' ? 'Node created' : 'Node updated'} in the App's install memory: ${urn} (id: ${node.id})${renderIncludePinWarnings(await includePinWarningsFor(ctx, node))}`);
-    } catch (e) {
-      return toolErrorResult(e, () => `Error: ${e instanceof Error ? e.message : `${op} failed`}`, `hadron_${op}_node:install`);
-    }
-  };
-
-  // ── hadron_create_node ───────────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_create_node',
-    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use hadron_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
-    SHAPE_HADRON_CREATE_NODE,
-    async ({ urn: rawUrn, authoredWith, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, install }) => {
-      // #2044: an App's install memory is written through the GraphQL operation (one write path
-      // for the first-customisation create), not this inline parity writer.
-      if (install) {
-        if (edges || isRunnable) return textResult('`install` does not support `edges` or `isRunnable`; write those with a plain memory node.');
-        return writeInstallNodeViaGraphql('create', install, {
-          authoredWith,
-          loc: rawUrn, name, nodeType, objectType, role: rawRole, description, abstract, content, seq, tags: tags as never,
-          properties, data: nodeData, llmModel, aiAgent,
-        });
-      }
-      // #1219 — this tool is an inline parity writer, NOT a writeNodeCore
-      // delegate (#206), so the core's role normalization does not reach it:
-      // normalize here, before the governance probe and the payload build.
-      const role = normalizeRole(rawRole);
-      // Spec 022: enforce qualification at the API boundary. Relative-form
-      // URNs (e.g., `review:sort-imports` without org+memory) reject here
-      // before any DB lookup runs.
-      try {
-        assertFullyQualifiedUrn(rawUrn, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawUrn, 'loc') ?? refusalResult(refusalText(e));
-        throw e;
-      }
-
-      // Split into memory URN + loc and resolve the memory.
-      const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
-      const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return refusalResult(fragRefusal);
-      // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
-      const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-      if (!memory) {
-        return refusalResult('Memory not found.');
-      }
-      const memoryId = memory.id;
-
-      try {
-        validateLocOrThrow(loc, 'loc');
-      } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_node:validateLoc');
-      }
-
-      if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
-        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memoryId)}`);
-      }
-      // #4096: as hadron_create_parent_node — typed refusal, field named, before any write and after authorization.
-      const unstorableCreate = unstorableTextRefusal({ name, description, abstract, content, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, properties, data: nodeData, ...edgeTextFields(edges) });
-      if (unstorableCreate) return unstorableCreate;
-      // #5733: a `__proto__` JSON key cannot be stored; the node core's refusal, after authorization and before any write.
-      const reservedCreate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges) });
-      if (reservedCreate) return reservedCreate;
-      // #4039 (B4): an invalid entry condition on a conversation node never lands, before any write (parity with writeNodeCore).
-      const entryRefusal = entryConditionRefusal(loc, nodeData);
-      if (entryRefusal) return entryRefusal;
-
-      // #1201 — the GOVERNED-KIND gate, on the state this create would PRODUCE.
-      // Inline here for the same reason as on hadron_update_node: this handler
-      // is a parity implementation of writeNodeCore (#206), not a delegate, and
-      // MCP is the surface an agent actually reaches — which makes it the
-      // threat this mechanism exists for rather than an afterthought. No
-      // ownsKind is ever passed: there is deliberately no MCP door, and that
-      // absence is what keeps the agent surface on the refused path.
-      //
-      // MERGED with whatever is at the loc, tombstone included (@copilot,
-      // PR #1203 round 2) — the identical defect to the one fixed in
-      // writeNodeCore, left behind here because this handler is a PARITY
-      // implementation and I fixed one consumer of the shared rule and not the
-      // other. This tool resurrects a soft-deleted row and preserves the fields
-      // the caller omits, so the resulting state can be governed while the
-      // input names nothing.
-      //
-      // The probe is read AFTER this point in the handler, so it is read here
-      // instead; it is the same stale-read-for-payload-purposes row, and the
-      // authoritative decision for a RACE is the one writeNodeCore takes under
-      // the lock. What this closes is the ordinary, unraced case.
-      const governedProbe = await db.node.findUnique({
-        where: { loc_memoryId: { loc, memoryId } },
-        select: { role: true, isRunnable: true, deletedAt: true, nodeType: true },
-      });
-      try {
-        // #1606 (cor:dmo:110:04) — no generic create makes or resurrects a comment.
-        assertNotCommentWrite(governedProbe?.nodeType, nodeType, 'create');
-        // #2987 (V13): the seq gate for a create runs UNDER the lock, on the full locked row. It cannot run here:
-        // this probe selects no seq (a same-seq tombstone recreation would read as a change), and it would answer
-        // before the Channel gate, which lives in the lock helper (Beckett LOCAL review).
-        assertBootPromptWriteAllowed(governedProbe, { nodeType, role: normalizeRole(role) }, 'create');
-        assertGovernedWrite(
-          governedProbe,
-          mergedGovernedState(governedProbe, { role, isRunnable }),
-          'create',
-          undefined,
-          // A LIVE node at this loc makes any create a NODE_LOC_CONFLICT, the
-          // create doors included (@codex, PR #1305).
-          // …and only when that kind's door could replay this exact call.
-          // Not for a RESURRECTION either (@codex, PR #1305 round 6): this
-          // tool CLEARS the fields a resurrecting call omits, while the doors
-          // PRESERVE them, so no door replays it. A route is offered only when
-          // the loc holds no row at all — the conservative rule, closing the
-          // class rather than chasing each field.
-          governedProbe
-            ? {}
-            : {
-                context: 'node-write',
-                surface: 'mcp',
-                canReplay: (kind) =>
-                  mcpDoorCanReplay({ name, nodeType, objectType, isRunnable, role, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges }, kind, 'create'),
-              },
-        );
-      } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
-        if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
-        throw e;
-      }
-
-      // Resolve edge targets BEFORE the source upsert so an
-      // unresolvable target rolls back cleanly with no source-node
-      // mutation (parallel to the GraphQL upsertNode resolver from
-      // #106). Issue #107 review feedback.
-      //
-      // Spec 022: each edge target MUST be a fully-qualified URN (or an
-      // ID-shape value via spec 007 dispatch). Pre-validate so short-loc
-      // targets reject at the API boundary, before resolveEdgeRefs.
-      let resolvedEdges: ResolvedEdge[] | null = null;
-      const createdLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
-      if (edges) {
-        for (const edge of edges) {
-          try {
-            if (!isId(edge.targetUrn)) {
-              assertFullyQualifiedUrn(edge.targetUrn, 'node');
-            }
-          } catch (e) {
-            if (e instanceof UrnNotQualifiedError) {
-              return refusalResult(`Edge target: ${refusalText(e)}`);
-            }
-            throw e;
-          }
-        }
-        const r = await resolveEdgeRefs(
-          edges.map((e) => ({
-            targetId: e.targetUrn,
-            name: e.name ?? null,
-            loc: e.loc ?? null,
-            description: e.description ?? null,
-            isRunnable: e.isRunnable ?? null,
-            type: e.type ?? null,
-          })),
-          memoryId,
-          auth,
-        );
-        if ('error' in r) return refusalResult(r.error);
-        resolvedEdges = r.resolved;
-      }
-
-      // A STALE read, kept for PAYLOAD PREPARATION only — never for a decision.
-      // It supplies the create-payload `id`, the auto-assigned `seq` for a new
-      // node, and the preserve-on-omit fallbacks for `objectType` / `properties`.
-      // It is read before the loc write lock is taken, so it may be out of date
-      // by the time anything is written; treat it as "what was probably there",
-      // not as the state of the row.
-      const existing = await db.node.findUnique({ where: { loc_memoryId: { loc, memoryId } } });
-
-      // Issue #1181 — a LIVE node at (loc, memoryId) REFUSES rather than being
-      // overwritten, which is parity with the two sibling surfaces: the GraphQL
-      // `createNode` mutation (writeNodeCore mode 'create', spec 039 Phase 0 D1,
-      // resolvers.mutation.node.ts) and the runner's own hadron_create_node tool
-      // (src/lib/runner/tools/nodeTools.ts). Until that gate existed, one tool
-      // name had two opposite behaviours on the operation that decides whether
-      // the node at an address is still the same node — and the overwriting one
-      // was the surface AGENTS drive, i.e. the callers least able to notice.
-      //
-      // That gate is NOT here, and no refusal short-circuits at this point: the
-      // handler enters the transaction below for a free loc and an occupied one
-      // alike, and the authoritative decision is a re-read taken there under the
-      // loc's write lock. `existing` cannot make it — being pre-lock, two racing
-      // calls both see no row. An early-out here would pass every test the real
-      // gate passes while doing nothing in the one case that matters, so it is
-      // deliberately absent rather than kept as a "fast path": a redundant check
-      // that no test can distinguish from the authoritative one is how the
-      // authoritative one gets deleted later.
-      //
-      // To be explicit for anyone pruning: the probe above still earns its
-      // keep for the payload reasons listed on it. It is the GATE that is
-      // absent here, not the READ.
-      //
-      // Issue #543 — hadron_create_node resurrects a SOFT-DELETED node at the
-      // target loc (the gate tests liveness, so a tombstone falls through).
-      // Writing to it must clear deletedAt/deletedBy, matching the GraphQL
-      // createNode contract (resolvers.mutation.node.ts `isResurrect`). Note
-      // this flag is derived from the STALE probe and is overridden inside the
-      // transaction from the authoritative row. Without this the
-      // update branch below writes the new fields but leaves the row flagged
-      // deleted — the "worst of both worlds": findable nowhere, yet still
-      // feeding compiled reads only via stale paths.
-      const isResurrect = !!existing?.deletedAt;
-
-      // Spec 031 — length-cap + trim-then-check the abstract before write.
-      let normalizedAbstract: string | null;
-      try {
-        normalizedAbstract = normalizeAbstract(abstract) ?? null;
-      } catch (e) {
-        if (e instanceof NodeAbstractTooLongError) return refusalResult(e.message);
-        throw e;
-      }
-
-      // Spec 032 — every call that REACHES a write writes the full set of
-      // provided fields, so there is no field-level merge to reason about.
-      // Since #1181 the calls that reach one are a fresh create and a
-      // soft-deleted-node resurrection; a live loc returns before any write, so
-      // read "every call writes" as scoped to those two rather than as the old
-      // upsert-semantics claim. If the caller is supplying an abstract, the hash
-      // is recomputed from the supplied content (FR-003). Null/empty content
-      // with an abstract yields null hash (FR-007). No abstract → no hash
-      // (FR-006). Hash is computed on plaintext content (FR-009).
-      const nextAbstractOriginHash: string | null =
-        normalizedAbstract !== null ? computeContentHash(content ?? null) : null;
-
-      // Spec: cor:dmo:020:01 (Node ordering).
-      // Auto-assign `seq` for a NEW node joining an already-ordered sibling
-      // list (parity with the GraphQL upsertNode resolver). Create-only; an
-      // explicit `seq` arg wins; an unordered / empty list leaves it null.
-      // #443: root and nested allocation both read inside the write transaction (root under K).
-      const createSeq = seq !== undefined ? seq : null;
-
-      // Spec 041 (PR-2, closes #206 write-side): on an encrypted memory,
-      // encrypt with this session's key — or REJECT when locked. Pre-041 the
-      // MCP path silently stored plaintext rows into encrypted memories.
-      // abstractOriginHash above is computed on PLAINTEXT (FR-009), before
-      // this envelope; the enqueueNodeEmbedding call below keeps the
-      // in-closure plaintext (FR-027 prompt-drain).
-      const memEncRow = await db.memory.findUnique({
-        where: { id: memoryId },
-        select: { isEncrypted: true, schema: true },
-      });
-      // Payload diff hint only. #1186 validates resulting schema fields from
-      // the locked row in snapshotOverwrittenNode, never from this probe.
-      const resultObjectType =
-        objectType !== undefined ? (objectType.trim() || null) : (existing?.objectType ?? null);
-      let storedContent = content ?? null;
-      let storedAbstract = normalizedAbstract;
-      let storedData = (nodeData ?? undefined) as unknown;
-      if (memEncRow?.isEncrypted) {
-        const key = sessionKeyCache.getByMemoryId(memoryId);
-        if (!key) {
-          return textResult(
-            'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
-          );
-        }
-        const enc = encryptNodeFieldsWithKey(
-          { content: storedContent, abstract: storedAbstract, data: storedData ?? null },
-          key,
-        );
-        storedContent = enc.content ?? null;
-        storedAbstract = enc.abstract ?? null;
-        storedData = enc.data ?? undefined;
-      }
-
-      const upsertArgs = {
-        where: { loc_memoryId: { loc, memoryId } },
-        create: {
-          id: existing?.id ?? generateId(),
-          memoryId,
-          loc,
-          name,
-          nodeType: nodeType ?? 'info',
-          objectType: objectType?.trim() || null,
-          isRunnable: isRunnable ?? null,
-          role: role ?? null,
-          description: description ?? null,
-          abstract: storedAbstract,
-          abstractOriginHash: nextAbstractOriginHash,
-          content: storedContent,
-          revisionContentHash: revisionStateHashRefreshMarker(),
-          seq: createSeq,
-          tags: tags ?? [],
-          properties: properties as any ?? undefined,
-          data: storedData as any ?? undefined,
-          llmModel: llmModel ?? null,
-          aiAgent: aiAgent ?? null,
-          createdBy: auth.clientId ?? null,
-        },
-        update: {
-          name,
-          ...(nodeType ? { nodeType } : {}),
-          ...(objectType !== undefined ? { objectType: objectType.trim() || null } : {}),
-          ...(isRunnable !== undefined ? { isRunnable } : {}),
-          ...(role !== undefined ? { role } : {}),
-          description: description ?? null,
-          abstract: storedAbstract,
-          abstractOriginHash: nextAbstractOriginHash,
-          content: storedContent,
-          revisionContentHash: revisionStateHashRefreshMarker(),
-          // seq is structural ordering, not content: preserve it on update when
-          // omitted (parity with the upsertNode resolver) so a content-only
-          // re-write doesn't wipe a node out of its ordered list (PR #309 review).
-          ...(seq !== undefined ? { seq } : {}),
-          tags: tags ?? [],
-          ...(properties !== undefined ? { properties: properties as any } : {}),
-          ...(nodeData !== undefined ? { data: storedData as any } : {}),
-          ...(llmModel ? { llmModel } : {}),
-          ...(aiAgent ? { aiAgent } : {}),
-          // Resurrect a soft-deleted node on write (#543).
-          ...(isResurrect ? { deletedAt: null, deletedBy: null } : {}),
-          updatedBy: auth.clientId ?? null,
-        } as any,
-      };
-
-      /**
-       * #976 — snapshot the row this "create" is about to OVERWRITE.
-       * hadron_create_node WAS create-OR-update (#543), and its update branch
-       * used to write no NodeRevision at all, so re-minting an existing loc
-       * destroyed the prior content with no recoverable history — while every
-       * sibling surface snapshots (hadron_update_node, hadron_replace_text and
-       * hadron_update_node_data via the resolver, hadron_move_node, and
-       * writeNodeCore's own `if (existing)` branch).
-       *
-       * Since #1181 a LIVE row is refused before reaching here, so the only row
-       * this can still overwrite is a SOFT-DELETED one being resurrected. That
-       * narrows what it protects but does not retire it: a tombstone's content
-       * is still real content, and losing it silently was the #976 defect.
-       *
-       * The create-vs-overwrite decision is made HERE, under the loc's write
-       * lock — never from the `existing` probe above, which is read before the
-       * transaction and can be stale by the time we write (PR #977 review, both
-       * bots: two concurrent calls both see no row, one creates, and the other
-       * would overwrite it believing it created it). Returns the pre-write row
-       * so the caller can also derive the resurrect decision from it.
-       *
-       * On an encrypted memory this stores the at-rest CIPHERTEXT row,
-       * deliberately — same contract as hadron_update_node. `changes` compares
-       * against the values this upsert will actually write, which for the
-       * clobber-semantics fields (description/abstract/content/tags) is the
-       * resolved `?? null` / `?? []` value, not the raw argument.
-       */
-      let takeOverwriteSnapshot: (() => Promise<unknown>) | null = null;
-      const snapshotOverwrittenNode = async (tx: Prisma.TransactionClient) => {
-        takeOverwriteSnapshot = null;
-        const prior = await tx.node.findUnique({
-          where: { loc_memoryId: { loc, memoryId } },
-          select: { id: true },
-        });
-        if (prior) await tx.$queryRaw`SELECT id FROM nodes WHERE id = ${prior.id} FOR UPDATE`;
-        let pre = prior ? await tx.node.findUnique({ where: { id: prior.id } }) : null;
-        if (pre && (pre.loc !== loc || pre.memoryId !== memoryId)) {
-          throw new NodeMovedDuringWriteError(
-            `[write_conflict] the node at "${loc}" moved while this write waited — re-read and retry.`,
-          );
-        }
-        if (pre && !pre.deletedAt) throw LIVE_LOC_CONFLICT;
-        // #1186: use the locked tombstone, or the new-row input when absent,
-        // before reconciliation/snapshot can produce any revision side effect.
-        await validateNodeSchemaOnWrite(
-          tx, memoryId,
-          objectType !== undefined ? (objectType.trim() || null) : pre?.objectType,
-          properties !== undefined ? properties : pre?.properties,
-        );
-        if (!pre) return null;
-        await ensureCurrentNodeRevisionInTransaction(tx, pre.id, { expectedMemoryId: memoryId });
-        pre = await tx.node.findUniqueOrThrow({ where: { id: pre.id } });
-        const overwritten = pre;
-        // #6360 (Bianca P2-1) — the snapshot reads the claim `assertAuthoring` judges below: taken after it.
-        takeOverwriteSnapshot = () => createNodeRevision(tx, {
-          id: generateId(),
-          ...buildNodeRevisionSnapshot(overwritten, editorFromAuth(auth), {
-            changes: diffNodeChanges(overwritten, {
-              name,
-              nodeType,
-              objectType: resultObjectType,
-              isRunnable,
-              description: description ?? null,
-              abstract: storedAbstract,
-              content: storedContent,
-              // #1127 review — an overwrite that only re-stamps the
-              // fingerprint is still a change to restorable state, so this
-              // snapshot reports it. NOT every diff caller passes this field
-              // (@copilot, same review): the move paths omit it because a move
-              // cannot change the hash, `restoreNodeRevision` already carries
-              // it via restorableNodeFields, and the GraphQL upsert computes
-              // its hash AFTER its diff — the same ordering this tool had. That
-              // last one is a cosmetic omission rather than the defect fixed
-              // here: with no `abstractStillAccurate` on that surface, a hash
-              // change always rides along with an abstract or content change
-              // the diff already names, so `changes` is never empty there.
-              abstractOriginHash: nextAbstractOriginHash,
-              seq,
-              tags: tags ?? [],
-              properties,
-              data: storedData,
-              llmModel,
-              aiAgent,
-            }),
-          }),
-        });
-        return pre;
-      };
-
-      // #664 (Model A — see nodeSubtreeLock.ts): serialize this create against a
-      // concurrent ancestor-delete by holding advisory locks on the node's
-      // ancestor path across the upsert, matching the GraphQL createNode path.
-      // READ COMMITTED (the default) is required so the delete's descendant
-      // count sees this row once our commit releases the lock.
-      //
-      // #976: EVERY write takes the transaction now, root-level locs included.
-      // Two reasons, both about the snapshot: it must commit with the write it
-      // records (else a failed upsert leaves an orphan revision —
-      // hadron_move_node is the precedent), and the create-vs-overwrite
-      // decision must be made under the loc's own write lock. Deciding from the
-      // pre-transaction `existing` probe lost a revision under concurrency: two
-      // calls both saw no row, one created it, the other overwrote it on the
-      // create branch (PR #977 review, both bots). lockLocForWrite takes the
-      // same key as an ancestor-create and as lockNodeForDelete. This path
-      // declares ancestors plus own-loc together, then re-enters only subsets (#2054).
-      // #1181 — thrown from INSIDE the transaction by the authoritative gate
-      // below and mapped to a refusal outside it. A sentinel rather than a
-      // string match: throwing aborts the transaction, which is exactly what we
-      // want (no revision written, no upsert), and identity comparison cannot
-      // be confused with a genuine Prisma error.
-      const LIVE_LOC_CONFLICT = Symbol('live-loc-conflict');
-
-      let upserted;
-      try {
-        // #5855: reviving a tombstone at the memory's slug loc fires the #5640 root-page clear trigger, whose `UPDATE
-        // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
-        // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
-        // as hadron_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
-        // the database. Past DEADLOCK_RETRIES the 40P01 answers the typed [memory_write_conflict] (#1777).
-        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
-          // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
-          if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
-          // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
-          await lockAgentDefinitionAuthority(tx, auth.userId ?? null, memoryId);
-          if (resolvedEdges !== null) {
-            await lockOutgoingEdgeMemories(tx, memoryId, resolvedEdges);
-          }
-          await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(loc => ({ memoryId, loc })));
-          await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
-          await lockLocForWrite(tx, memoryId, loc);
-
-          // #1181 — THE AUTHORITATIVE live-collision gate, and the ONLY one.
-          // The pre-transaction `existing` probe far above is payload
-          // preparation, not a first line of defence: it is read before this
-          // lock, so two racing calls both see no row (the same staleness #977
-          // fixed for the snapshot decision, one line below, for the same
-          // reason). Re-reading here, under the loc's own write lock, is what
-          // makes the refusal true: the second caller sees the first's
-          // committed row and is told, instead of overwriting it through the
-          // upsert's update branch.
-          //
-          // This is what makes create-over-a-live-loc genuinely unreachable
-          // rather than merely unlikely, and it is the property #1178 needs from
-          // a citation allocator — one attempt, a typed refusal, no lease.
-          const authoritative = await tx.node.findUnique({
-            where: { loc_memoryId: { loc, memoryId } },
-          });
-          if (authoritative && !authoritative.deletedAt) throw LIVE_LOC_CONFLICT;
-
-          // #1777 D1777-fence: the memory row (FOR SHARE, with the live write-access recheck) before the tombstone's node row.
-          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
-          if (authoritative) {
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
-            // #1777 D1777-fence (LOCAL F1): access revoked while this write waited on the tombstone's row still refuses.
-            await assertLockedMemoryWriteAccess(tx, auth, memoryId);
-          }
-
-          const pre = await snapshotOverwrittenNode(tx);
-          // #2987 — re-judged on the locked tombstone, before anything is written.
-          assertNoGenericMessageSeqWrite(pre, nodeType, seq, 'create');
-
-          // #1330 — H1 strict sub-roles, as writeNodeCore judges them (this
-          // handler is its parity implementation, so the gate is repeated here).
-          // Judged on `pre`, the tombstone as LOCKED by the snapshot, not on the
-          // unlocked `authoritative` read: a writer that takes no loc lock (git
-          // sync) could change the tombstone's role in between, and a stale
-          // prior role would make an undeclared one read as unchanged (#1400
-          // review). A refusal rolls the snapshot back with everything else.
-          await assertRoleDeclaredForWrite(tx, memoryId, {
-            role: role === undefined ? (pre?.role ?? null) : role,
-            priorRole: pre?.role ?? null,
-            runnableAfter: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
-          });
-          // #1331 — the writer level of the role before AND after, on the locked tombstone.
-          await assertRoleWritersForWrite(tx, auth, memoryId, {
-            priorRole: pre?.role ?? null,
-            nextRole: role === undefined ? (pre?.role ?? null) : role,
-            priorRunnable: pre?.isRunnable ?? null,
-            nextRunnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
-          });
-          // #1328 — parity with writeNodeCore: a new row or a revived tombstone
-          // is authored, with the tombstone's role judged on the locked row.
-          const authoredStamp = await assertAuthoring(tx, memoryId, {
-            priorRole: pre?.role ?? null, priorRunnable: pre?.isRunnable ?? null,
-            role: role === undefined ? (pre?.role ?? null) : role,
-            runnable: mergedGovernedState(pre, { role, isRunnable }).isRunnable,
-            mintHuman: true, authoredChange: true,
-          }, attestedAuthoring(recoveryCtx(), authoredWith));
-          await takeOverwriteSnapshot?.();
-          // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked tombstone or the new row, after the gates.
-          assertTaskRoleRunnable({ ...mergedGovernedState(pre, { role, isRunnable }), nodeType: nodeType ?? pre?.nodeType ?? null });
-          // #6153 — parity with writeNodeCore: an instruction role is placed in a system memory, under a known kind; the
-          // locked tombstone as it was is admitted.
-          assertInstructionPlacement({
-            prior: pre ? { role: pre.role, memoryId: pre.memoryId } : null,
-            next: { role: role === undefined ? (pre?.role ?? null) : role, memoryId, memoryClass },
-          });
-          // #6228, #6248 — parity with writeNodeCore: some memories take no spec. This tool clears omitted tags.
-          await assertSpecPlacement(tx, { prior: pre, next: { role: role === undefined ? pre?.role : role, tags: tags ?? [], memoryId } });
-          // #5019 (cor:dmo:060:19) — the resulting node in plaintext: this tool clears an omitted body or description, and a
-          // revived tombstone keeps its omitted data and properties. #5160: after the role and authoring gates, as in
-          // writeNodeCore; the snapshot above rolls back with a refusal. A kept field is measured at rest (ciphertext, never
-          // smaller than its plaintext) only when the key lapses during this call: without one the call was refused above.
-          assertNodeContentSize(() => {
-            const sizeKey = memEncRow?.isEncrypted ? sessionKeyCache.getByMemoryId(memoryId) : null;
-            return resultingNodeContent(
-              { content: content ?? null, description: description ?? null, data: nodeData, properties },
-              pre && sizeKey ? decryptNodeFieldsWithKey({ ...pre }, sizeKey) : pre,
-            );
-          });
-          // #1460 — the locked tombstone can retain vectors from its old
-          // plaintext. Purge both kinds before the upsert makes it searchable.
-          if (pre?.deletedAt) {
-            await tx.nodeEmbedding.deleteMany({ where: { nodeId: pre.id } });
-            await tx.node.updateMany({ where: { id: pre.id }, data: { embeddingTruncatedChunks: null } });
-          }
-          // Invalidate an old in-flight embed before the asynchronous enqueue
-          // restamps the marker after commit.
-          const indexed = pre?.deletedAt
-            ? await tx.memory.findUniqueOrThrow({ where: { id: memoryId }, select: { vectorIndexEnabled: true, class: true } })
-            : null;
-          const revivedPendingAt = pre?.deletedAt
-            ? pendingAtForRevival(pre.embeddingPendingAt, memoryIsVectorIndexed(indexed!))
-            : undefined;
-          // #443: nested siblings already share the held immediate-parent key.
-          // Allocate on this writing transaction only after that wait.
-          // A ROOT has no parent key: it takes K (held to commit) before the read.
-          // Keyed on the AUTHORITATIVE read under the locks, not the stale pre-transaction probe: a row that appeared after
-          // the probe must not make this root take K after its FOR UPDATE and revision writes.
-          const autoSeq = seq === undefined && pre == null;
-          if (autoSeq && !loc.includes(':')) await lockRootSiblings(tx, memoryId);
-          const nestedSeq = autoSeq ? await nextSiblingSeq(tx, memoryId, loc) : null;
-          // #5015 (cor:acl:150:04) — every write that reaches here adds a live node (a live loc refused above): an insert,
-          // or a tombstone revived. The memory row is held FOR SHARE (assertMemoryEncryptionStateForWrite), so the owner
-          // read is the one at commit; the owner-limit key is this write's last lock (gate ruling 5).
-          // #5390 — parity with writeNodeCore: a conversation, stage or prompt node also gets its missing container parents,
-          // under the ancestor keys held above, counted with it (cor:acl:150:04).
-          const containers = await missingChatbotContainers(tx, memoryId, [loc]);
-          await requireNodeHeadroom(tx, { memoryId, amount: 1n + BigInt(containers.length), caller: ownerLimitCaller(auth) });
-          await createChatbotContainers(tx, memoryId, containers, auth.clientId ?? null);
-          const written = await tx.node.upsert({
-            ...upsertArgs,
-            create: { ...upsertArgs.create, ...(authoredStamp ?? {}), ...(nestedSeq != null ? { seq: nestedSeq } : {}) },
-            // Resurrect (#543) on the authoritative row, not the stale probe: a
-            // tombstone that appeared after it would otherwise stay flagged
-            // deleted while taking the new content.
-            update: {
-              ...upsertArgs.update,
-              ...(pre ? (authoredStamp ?? clearNodeAuthorship()) : {}),
-              ...(pre?.deletedAt ? { deletedAt: null, deletedBy: null, embeddingPendingAt: revivedPendingAt } : {}),
-            } as any,
-          });
-          if (resolvedEdges !== null) {
-            const edgeError = await replaceOutgoingEdgesInTransaction(tx, {
-              sourceNodeId: written.id,
-              sourceLoc: written.loc,
-              sourceMemoryId: written.memoryId,
-              resolved: resolvedEdges,
-              createdBy: auth.clientId ?? null,
-            }, createdLinks);
-            if (edgeError) throw new InlineEdgeEndpointError(edgeError);
-          }
-          await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
-          written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
-          return written;
-        }))));
-      } catch (e) {
-        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
-        // #2622: this tool writes through its own inline Prisma calls (not
-        // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
-        // or the caller sees a raw internal error instead of the named refusal.
-        if (isChatSeqUniqueViolation(e)) {
-          return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
-        }
-        if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
-        if (e === LIVE_LOC_CONFLICT) {
-          return refusalResult(`Node already exists at "${rawUrn}" — use hadron_update_node.`);
-        }
-        if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
-        if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
-        if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
-        const placementText = instructionPlacementRefusalText(e);
-        if (placementText) return refusalResult(placementText);
-        const includeText = includeRefusalText(e);
-        if (includeText) return refusalResult(includeText);
-        const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return refusalResult(writerRefusal);
-        if (e instanceof InlineEdgeEndpointError) return refusalResult(e.message);
-        if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
-        if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-
-        throw e;
-      }
-
-      // Resolve any PendingEdges waiting for this node (by ID or loc).
-      // Spec 037: the promoted Edge lives in its SOURCE node's memory and
-      // gets a loc (the pending edge's authored loc, else derived from the
-      // source loc + name + this newly-arrived target's loc).
-      const pendingByLoc = await db.pendingEdge.findMany({ where: { targetId: loc } });
-      const pendingById = await db.pendingEdge.findMany({ where: { targetId: upserted.id } });
-      const pendingIds = new Set([...pendingByLoc, ...pendingById].map((pending) => pending.id));
-      for (const pendingId of pendingIds) {
-        await promotePendingEdgeForTarget(pendingId, upserted.id);
-      }
-
-      // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
-      recordNodeWrite(db, { id: upserted.id, loc, memoryId }, auth);
-
-      // Announce the write (event pivot): the git mirror subscriber re-reads
-      // and mirrors — this replaced the re-fetch + direct writeNodeToGit.
-      // Note: on an ENCRYPTED memory the subscriber punts, so MCP writes
-      // (which store plaintext on the row, #206) no longer git-mirror there —
-      // acceptable in the #206 gray zone and safer than pushing maybe-mixed
-      // rows.
-      void publishNodeWritten({
-        nodeId: upserted.id,
-        memoryId,
-        ownerRepo: '',
-        clientId: auth.clientId,
-      });
-
-      // 033 — (re-)embed on write. MCP stores plaintext on the row (#206), and
-      // `content`/`normalizedAbstract` are plaintext here.
-      void enqueueNodeEmbedding(db, {
-        nodeId: upserted.id,
-        workToken: upserted.embeddingWorkToken,
-        memoryId,
-        plaintext: { content: content ?? null, abstract: normalizedAbstract },
-      });
-
-      const savedUrn = await nodeUrn(loc, memoryId);
-      // #322: return the stable PK too — edges/replies created against the URN
-      // break if the node is later moved/renamed; the id never changes.
-      // #2048 (cor:agt:040:13): a boot-prompt source's link-lint warnings ride on the result; they never block the write.
-      return textResult(`Node saved: ${savedUrn} (id: ${upserted.id})${renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId }, content))}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), upserted.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, createdLinks))}`);
-    },
-  );
-
-  // ── hadron_update_node ────────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_update_node',
-    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from hadron_get_node to refuse atomically if the node changed since you read it. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
-    SHAPE_HADRON_UPDATE_NODE,
-    async (mcpArgs) => {
-      const { urn: rawUrn, authoredWith, expectedRevision, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges: rawAddEdges, removeEdges: rawRemoveEdges, reason, install } = mcpArgs;
-      // #4929 (item 4): an empty addEdges / removeEdges is absent, exactly as if omitted (no write, snapshot, event or receipt line). Not `edges`: `edges: []` still clears (cor:api:210:02).
-      const addEdges = rawAddEdges?.length ? rawAddEdges : undefined;
-      const removeEdges = rawRemoveEdges?.length ? rawRemoveEdges : undefined;
-      // #340: append/prepend join the body read under the row lock (inside the transaction below). The argument refusals need
-      // no read, so they come first and write nothing.
-      const appending = appendContent !== undefined || prependContent !== undefined;
-      if (content !== undefined && appending) {
-        return refusalResult('`content` cannot be combined with `appendContent` or `prependContent`: `content` replaces the whole body, the other two add to it. Send one or the other.');
-      }
-      if (separator !== undefined && !appending) {
-        return refusalResult('`separator` applies only with `appendContent` or `prependContent`.');
-      }
-      if (install) {
-        // #340: writeInstallNodeViaGraphql has no append, so the new arguments are refused here rather than dropped.
-        if (edges || addEdges || removeEdges || isRunnable || abstractStillAccurate || appending || separator !== undefined) return textResult('`install` does not support `edges`, `addEdges`, `removeEdges`, `isRunnable`, `abstractStillAccurate`, `appendContent`, `prependContent` or `separator`.');
-        return writeInstallNodeViaGraphql('update', install, {
-          authoredWith,
-          loc: rawUrn, expectedRevision, name, nodeType, objectType, role: rawRole, description, abstract, content, seq, tags: tags as never,
-          properties, data: nodeData, llmModel, aiAgent, reason,
-        });
-      }
-      // #1219 — inline parity writer, not a writeNodeCore delegate (#206):
-      // normalize before mergedGovernedState, the door replay and the payload.
-      const role = normalizeRole(rawRole);
-      // Spec 022: qualification at the API boundary.
-      try {
-        assertFullyQualifiedUrn(rawUrn, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
-        throw e;
-      }
-
-      const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
-      const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return refusalResult(fragRefusal);
-      // #1316: hidden from this caller ⇒ the missing branch; a reader keeps the denial.
-      const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-      if (!memory) {
-        return refusalResult('Memory not found.');
-      }
-
-      // Auth BEFORE any node-existence probe: returning "not found" for an
-      // existing-but-forbidden node while "access denied" for others would be
-      // a membership oracle (Gemini review). Gate on the resolved memory.id
-      // first — matches hadron_create_node's auth-first ordering.
-      if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
-        return refusalResult(`Write access denied for this memory.${await explainWriteRefusal(db, auth, memory.id)}`);
-      }
-      // #860: `edges` replaces the whole set; the additive pair is a different intent, so the two never combine.
-      // Judged after authorization (no oracle) and before any write or edge resolution.
-      if (edges !== undefined && (addEdges !== undefined || removeEdges !== undefined)) {
-        return refusalResult('`edges` replaces the whole outgoing set and cannot be combined with `addEdges` or `removeEdges`; use `addEdges` / `removeEdges` alone to change some edges and keep the rest.');
-      }
-      // #4096: typed refusal for caller text carrying a NUL, after authorization and before any write.
-      const unstorableUpdate = unstorableTextRefusal({ name, description, abstract, content, appendContent, prependContent, separator, tags, role: rawRole, nodeType, objectType, llmModel, aiAgent, reason, properties, data: nodeData, removeEdgeRefs: removeEdges, ...edgeTextFields(edges ?? addEdges) });
-      if (unstorableUpdate) return unstorableUpdate;
-      // #5733: as hadron_create_node.
-      const reservedUpdate = reservedJsonKeyRefusal({ properties, data: nodeData, ...edgeTextFields(edges ?? addEdges) });
-      if (reservedUpdate) return reservedUpdate;
-      // #4039 (B4): the same save-time check as hadron_create_node, before any write.
-      const entryRefusal = entryConditionRefusal(loc, nodeData);
-      if (entryRefusal) return entryRefusal;
-      // Spec 049 S4: an in-place update takes no lock, so the gate is explicit.
-      try {
-        await assertLocWritable(db, memory.id, loc, 'update');
-      } catch (e) {
-        if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
-        if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
-        throw e;
-      }
-
-      const existing = await db.node.findUnique({
-        where: { loc_memoryId: { loc, memoryId: memory.id } },
-      });
-
-      // #1201 — the GOVERNED-KIND gate, on the RESULTING state. This handler is
-      // an INLINE parity implementation of writeNodeCore (#206), not a delegate,
-      // so the gate has to be here too: MCP is the surface an agent actually
-      // reaches, which makes it the threat this mechanism exists for rather
-      // than an afterthought. Never passes an ownsKind — there is no MCP door,
-      // by design.
-      try {
-        // #1606 (cor:dmo:110:04) — no generic update edits, makes or unmakes a comment.
-        assertNotCommentWrite(existing?.nodeType, nodeType, 'update');
-        // #2987 (V13) — see hadron_create_node; judged only for a live row, a missing one is NODE_NOT_FOUND below.
-        if (existing && !existing.deletedAt) assertNoGenericMessageSeqWrite(existing, nodeType, seq, 'update');
-        // #5453 Ask 5: the compiled-node guard alone. A worker session's update of a source or a rule needs no grant.
-        assertBootPromptWriteAllowed(existing, { nodeType, role: normalizeRole(role) }, 'update');
-        assertGovernedWrite(
-          existing,
-          mergedGovernedState(existing, { role, isRunnable }),
-          'update',
-          undefined,
-          // A route only for a LIVE node (a tombstone is NODE_NOT_FOUND to the
-          // update doors too) and a call the door could replay (@codex, #1305).
-          existing && existing.deletedAt == null
-            ? {
-                context: 'node-write',
-                surface: 'mcp',
-                canReplay: (kind) =>
-                  // #340: appendContent/prependContent/separator are carried by no governed door, so a call with them never replays.
-                  mcpDoorCanReplay({ name, nodeType, objectType, isRunnable, role, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges, removeEdges, reason, expectedRevision }, kind, 'update'),
-              }
-            : {},
-        );
-      } catch (e) {
-        if (e instanceof RoleGovernedError || isCommentGovernedError(e)) return refusalResult(`[role_governed] ${(e as Error).message}`);
-        if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
-        throw e;
-      }
-
-      // A soft-deleted node is treated as not-found here (#543), mirroring the
-      // GraphQL update-mode contract (resolvers.mutation.node.ts) and every MCP
-      // read/find/list path, which all exclude deletedAt. hadron_update_node is
-      // a partial update, not a resurrect — a caller who wants a deleted loc
-      // back must recreate it via hadron_create_node (which resurrects).
-      if (!existing || existing.deletedAt) {
-        return refusalResult('Node not found');
-      }
-
-      // Resolve edge targets BEFORE the revision snapshot + node update
-      // so an unresolvable target rolls back cleanly with no source-
-      // node mutation. Issue #107 review feedback.
-      //
-      // Spec 022: pre-validate edge URN qualification (matches hadron_create_node).
-      let resolvedEdges: ResolvedEdge[] | null = null;
-      if (edges !== undefined) {
-        for (const edge of edges) {
-          try {
-            if (!isId(edge.targetUrn)) {
-              assertFullyQualifiedUrn(edge.targetUrn, 'node');
-            }
-          } catch (e) {
-            if (e instanceof UrnNotQualifiedError) {
-              return refusalResult(`Edge target: ${refusalText(e)}`);
-            }
-            throw e;
-          }
-        }
-        const r = await resolveEdgeRefs(
-          edges.map((e) => ({
-            targetId: e.targetUrn,
-            name: e.name ?? null,
-            loc: e.loc ?? null,
-            description: e.description ?? null,
-            isRunnable: e.isRunnable ?? null,
-            type: e.type ?? null,
-          })),
-          existing.memoryId,
-          auth,
-        );
-        if ('error' in r) return refusalResult(r.error);
-        resolvedEdges = r.resolved;
-      }
-
-      // #860: the additive pair. addEdges takes exactly what `edges` takes, through the same resolver; removeEdges names
-      // edges of THIS node by the identifier hadron_delete_edge takes. Both are resolved before any write.
-      let resolvedAdds: ResolvedEdge[] | null = null;
-      const updatedLinks: NewLink[] = []; // #6948: the links this call made new, for the reverse-link advice
-      if (addEdges !== undefined) {
-        for (const edge of addEdges) {
-          try {
-            if (!isId(edge.targetUrn)) assertFullyQualifiedUrn(edge.targetUrn, 'node');
-          } catch (e) {
-            if (e instanceof UrnNotQualifiedError) return refusalResult(`Edge target: ${refusalText(e)}`);
-            throw e;
-          }
-        }
-        const r = await resolveEdgeRefs(
-          addEdges.map((e) => ({
-            targetId: e.targetUrn,
-            name: e.name ?? null,
-            loc: e.loc ?? null,
-            description: e.description ?? null,
-            isRunnable: e.isRunnable ?? null,
-            type: e.type ?? null,
-          })),
-          existing.memoryId,
-          auth,
-        );
-        if ('error' in r) return refusalResult(r.error);
-        resolvedAdds = r.resolved;
-      }
-      let removeTargets: Array<{ edgeId: string; ref: string; memoryId: string }> | null = null;
-      if (removeEdges !== undefined) {
-        removeTargets = [];
-        const seen = new Set<string>();
-        for (const ref of removeEdges) {
-          // The one answer deleteEdge gives for an unknown, foreign or unreadable edge: no existence oracle.
-          const notFound = refusalResult('Edge not found');
-          let edgeId: string;
-          try {
-            ({ id: edgeId } = await resolveEdgeRef(db, ref));
-          } catch (e) {
-            if (e instanceof EdgeNotFoundError) return notFound;
-            if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
-            throw e;
-          }
-          const owned = await db.edge.findUnique({ where: { id: edgeId }, select: { sourceId: true, memoryId: true } });
-          // Scoped to this node's own outgoing edges: another node's edge, in any memory, is not found here.
-          if (!owned || owned.sourceId !== existing.id || owned.memoryId !== existing.memoryId) return notFound;
-          if (seen.has(edgeId)) continue;
-          seen.add(edgeId);
-          removeTargets.push({ edgeId, ref, memoryId: owned.memoryId });
-        }
-      }
-      const edgeWrite = resolvedEdges !== null || resolvedAdds !== null || removeTargets !== null;
-      // True only while the removal loop runs, so its refusal mappings never reformat an unrelated refusal on a combined call.
-      let removing = false;
-      const edgeReceipt = { removed: 0, added: 0, unchanged: 0 };
-
-      // Spec 031 — length-cap + trim-then-check the abstract BEFORE the
-      // revision snapshot, so an over-cap abstract aborts cleanly without
-      // mutating either the row or the revision history.
-      let normalizedAbstract: string | null | undefined;
-      try {
-        normalizedAbstract = normalizeAbstract(abstract);
-      } catch (e) {
-        if (e instanceof NodeAbstractTooLongError) return refusalResult(e.message);
-        throw e;
-      }
-
-      // Spec 041 (PR-2, PR-517 review): the encrypted-memory gate runs
-      // BEFORE any side effect — a locked rejection must leave NO trace,
-      // including the revision-history row below (Codex P2).
-      const updMemEnc = await db.memory.findUnique({
-        where: { id: existing.memoryId },
-        select: { isEncrypted: true, schema: true },
-      });
-      // #1186: resulting-state schema validation runs under the row lock.
-      const updKey = updMemEnc?.isEncrypted
-        ? sessionKeyCache.getByMemoryId(existing.memoryId)
-        : null;
-      // #340 (v1, Xavier's disposition): no append/prepend on an encrypted memory, locked or not. A wrong join of a
-      // decrypted body would corrupt the ciphertext silently; send the whole body as `content` instead. A memory that
-      // becomes encrypted while this write waits is refused by assertMemoryEncryptionStateForWrite under the lock.
-      if (appending && updMemEnc?.isEncrypted) {
-        return refusalResult('[append_unsupported_encrypted] `appendContent` and `prependContent` are not supported on an encrypted memory. Read the node and send the whole new body as `content`.');
-      }
-      if (updMemEnc?.isEncrypted && !updKey) {
-        return textResult(
-          'This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).',
-        );
-      }
-
-      // Spec 041 (PR-517 review, Codex P2): decrypt `existing` in place NOW
-      // — everything below (the abstractOriginHash matrix, the embedding
-      // enqueue's fallback plaintext) treats existing.content/abstract as
-      // PLAINTEXT. Without this, an abstract-only update hashes ciphertext
-      // (false-stale forever) and a content-only update embeds ciphertext.
-      if (updKey) {
-        decryptNodeFieldsWithKey(existing, updKey);
-      }
-
-      // Spec 032 — abstractOriginHash partial-update matrix (10 rows from
-      // the contract; #1126 added the abstractStillAccurate row). Drives off whether `normalizedAbstract` was
-      // supplied (undefined = preserve, null = clear, string = set).
-      // Hash always computed on plaintext per FR-009 (existing.* is
-      // plaintext here — decrypted above for encrypted memories).
-      // #340: the same rule runs again under the lock on the joined body when this call appends or prepends.
-      const nextAbstractOriginHash = deriveAbstractOriginHash(
-        normalizedAbstract, abstractStillAccurate, existing.abstract,
-        content !== undefined ? content : existing.content,
-      );
-
-      // The authoritative at-rest snapshot and its #620 diff are built under
-      // the address lock below, after this plaintext-derived hash is known.
-      // Build partial update — only fields that were provided
-      const data: Record<string, unknown> = {};
-      if (name !== undefined) data.name = name;
-      if (nodeType !== undefined) data.nodeType = nodeType;
-      if (objectType !== undefined) data.objectType = objectType.trim() || null;
-      if (isRunnable !== undefined) data.isRunnable = isRunnable;
-      // #1201 — null CLEARS, omit preserves, matching every other partial field here.
-      if (role !== undefined) data.role = role;
-      if (description !== undefined) data.description = description;
-      if (normalizedAbstract !== undefined) data.abstract = normalizedAbstract;
-      if (nextAbstractOriginHash !== undefined) data.abstractOriginHash = nextAbstractOriginHash;
-      if (content !== undefined) data.content = content;
-      if (seq !== undefined) data.seq = seq;
-      if (tags !== undefined) data.tags = tags;
-      if (properties !== undefined) data.properties = properties as any;
-      if (nodeData !== undefined) data.data = nodeData as any;
-      if (llmModel !== undefined) data.llmModel = llmModel;
-      if (aiAgent !== undefined) data.aiAgent = aiAgent;
-      // Keep the authored plaintext projection for the row-lock comparison.
-      // The write payload below may become fresh randomized ciphertext.
-      const plaintextUpdates = { ...data };
-
-      // Spec 041 (PR-2): encrypted memory — encrypt the provided encrypted-
-      // envelope fields with this session's key (gate + key resolved above,
-      // before the revision snapshot).
-      if (updKey) {
-        const enc = encryptNodeFieldsWithKey(
-          {
-            content: (data.content as string | null | undefined) ?? null,
-            abstract: (data.abstract as string | null | undefined) ?? null,
-            data: (data.data as unknown) ?? null,
-          },
-          updKey,
-        );
-        if (data.content !== undefined) data.content = enc.content ?? null;
-        if (data.abstract !== undefined) data.abstract = enc.abstract ?? null;
-        if (data.data !== undefined) data.data = (enc.data ?? null) as never;
-      }
-
-      // #277: normalize the persistence value only after preserving plaintextUpdates.
-      // Omitted data stays omitted; explicit null clears rather than storing JSON null.
-      if (nodeData === null) data.data = Prisma.DbNull;
-
-      let includePinContentSaved = false;
-      let includePinPriorContent: string | null = null;
-      // #340: the joined body is only known under the lock, so an append always enters the transaction.
-      let appendedBody: string | null | undefined;
-      let appendWritten = false;
-      // #4929 (item 4): a call that supplies nothing to write (an empty addEdges / removeEdges is absent) enters no transaction and announces no write.
-      const writes = Object.keys(data).length > 0 || edgeWrite || expectedRevision !== undefined || appending;
-      if (writes) {
-        // Spec 049 S4: the write holds the address lock and the gate runs
-        // under it — the check above is the fast refusal, this the
-        // authoritative one (Copilot on PR #1165).
-        try {
-          await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memory.id, () => db.$transaction(async (tx) => {
-            // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST lock: the install authority
-            // (or, for an Agent's own system memory, the Agent-definition authority, which lockInstallAuthorityFirst takes
-            // itself, so #2206's 'authority before any memory lock' holds).
-            if (removeTargets !== null) {
-              await lockInstallAuthoritiesFirst(tx, objectCtx(), [existing.memoryId]);
-            }
-            // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
-            await lockAgentDefinitionAuthority(tx, auth.userId ?? null, existing.memoryId);
-            // #1777 D1777-fence: the per-memory structure lock (C) comes before the memory row, also when removeEdges
-            // holds the row FOR SHARE: a subtree move holds C and then waits for the row FOR NO KEY UPDATE, so the old
-            // order (row, then C) was a cycle.
-            if (resolvedEdges !== null || resolvedAdds !== null) {
-              await lockOutgoingEdgeMemories(tx, existing.memoryId, [...(resolvedEdges ?? []), ...(resolvedAdds ?? [])]);
-            }
-            // removeEdges: the memory row FOR SHARE before any node or loc lock, deleteEdge's order.
-            if (removeTargets !== null) {
-              await tx.$queryRaw`SELECT id FROM memories WHERE id = ${existing.memoryId} FOR SHARE`;
-            }
-            await lockLocForWrite(tx, memory.id, loc);
-            // #1072/#1185/#1323 — read and snapshot only after the address
-            // lock, in the SAME transaction as the visible update. The old
-            // no-edge branch snapshotted on the base client and swallowed any
-            // failure, leaving phantom/consumed revisions and stale concurrent
-            // pre-states.
-            // Row lock BEFORE the authoritative read (@codex P1, PR #1339): the
-            // address lock above binds only writers that take it, so without
-            // this a non-participating writer could commit between this read
-            // and the update, and the refreshed fingerprint would then hide it.
-            // Same order as the GraphQL update path.
-            // #1777 D1777-fence: the memory row (FOR SHARE, then the live write-access recheck) before the node row.
-            const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-            // #1777 D1777-fence (LOCAL F1): the node row can be waited on for a while; access revoked during that wait
-            // must still refuse, as before the reorder (the check above ran before the wait).
-            await assertLockedMemoryWriteAccess(tx, auth, memory.id);
-            // Read the locked row before validation and drift reconciliation.
-            let current = await tx.node.findUnique({
-              where: { id: existing.id },
-            });
-            // The address lock above guards (memory, loc), but this write goes
-            // by id: a move that committed between the pre-lock probe and the
-            // row lock would otherwise have this edit — authorized, encrypted
-            // and schema-checked for the OLD address — land wherever the row
-            // went (@copilot, PR #1339). Same re-check as the GraphQL path.
-            if (!current || current.deletedAt || current.memoryId !== memory.id || current.loc !== loc) {
-              throw new NodeMovedDuringWriteError(
-                `[write_conflict] ${rawUrn} moved, was deleted or changed memory while this update waited — re-read it and retry.`,
-              );
-            }
-            // #2987 — re-judged on the locked row, before any write.
-            assertNoGenericMessageSeqWrite(current, nodeType, seq, 'update');
-            // #1186 / cor:dmo:020:05 — omitted fields come from the locked
-            // row, not the probe, and a refusal leaves no reconciliation.
-            await validateNodeSchemaOnWrite(
-              tx, memory.id,
-              objectType !== undefined ? (objectType.trim() || null) : current.objectType,
-              properties !== undefined ? properties : current.properties,
-            );
-            await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: memory.id });
-            current = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
-            // #937 — bind a client-side read/modify/write to the Revision it
-            // actually read. The row lock + #1339 reconciliation above make
-            // this the same atomic revSeq guard used by writeNodeCore. Do not
-            // include the current value in the refusal: write authority is not
-            // necessarily read authority, and a conflict must not become a
-            // revision oracle.
-            if (expectedRevision !== undefined && current.revSeq !== expectedRevision) {
-              throw new ScopeGraphQLError(
-                `Node at loc "${loc}" changed since it was read — re-read and retry.`,
-                { extensions: { code: 'NODE_WRITE_CONFLICT', loc, memoryId: memory.id } },
-              );
-            }
-            // #1330 — H1 strict sub-roles on the locked row, as writeNodeCore.
-            await assertRoleDeclaredForWrite(tx, memory.id, {
-              role: role === undefined ? current.role : role,
-              priorRole: current.role,
-              runnableAfter: mergedGovernedState(current, { role, isRunnable }).isRunnable,
-            });
-            // #1331 — the writer level of the role before AND after, on the locked row.
-            await assertRoleWritersForWrite(tx, auth, memory.id, {
-              priorRole: current.role,
-              nextRole: role === undefined ? current.role : role,
-              priorRunnable: current.isRunnable,
-              nextRunnable: mergedGovernedState(current, { role, isRunnable }).isRunnable,
-            });
-            // #340: join from the LOCKED row, after the move/delete, expectedRevision and role-writer re-checks, then
-            // feed the result to everything below exactly as if the caller had sent `content: <joined>` (diff,
-            // revision, includes, embedding). The abstract hash is re-derived from that body by the same rule.
-            if (appending) {
-              if (updKey) throw new Error('#340: append reached the write on an encrypted memory'); // refused above
-              appendedBody = joinAppendedContent(current.content, { prependContent, appendContent, separator });
-              data.content = appendedBody;
-              plaintextUpdates.content = appendedBody;
-              const lockedHash = deriveAbstractOriginHash(normalizedAbstract, abstractStillAccurate, current.abstract, appendedBody);
-              delete data.abstractOriginHash;
-              delete plaintextUpdates.abstractOriginHash;
-              if (lockedHash !== undefined) {
-                data.abstractOriginHash = lockedHash;
-                plaintextUpdates.abstractOriginHash = lockedHash;
-              }
-            }
-            // A guard-only call is a useful no-op check and must not manufacture
-            // a history row or advance the live revision.
-            if (Object.keys(data).length === 0 && !edgeWrite) {
-              await assertTaskUsed(tx, { changesNothing: true });
-              await recordTaskUsed(tx, current.id);
-              return;
-            }
-            // Snapshot the ciphertext row, but compare the caller's plaintext
-            // with a decrypted copy. An identical encrypted save is a no-op.
-            const currentForDiff = updKey
-              ? decryptNodeFieldsWithKey({ ...current }, updKey)
-              : current;
-            const changedFields = diffNodeChanges(currentForDiff, plaintextUpdates);
-            if (changedFields.length === 0 && !edgeWrite) {
-              await assertTaskUsed(tx, { changesNothing: true });
-              await recordTaskUsed(tx, current.id);
-              return;
-            }
-            // #5019 (cor:dmo:060:19) — parity with writeNodeCore: the resulting node, before the snapshot; edges are not content.
-            if (changedFields.length > 0) assertNodeContentSize(resultingNodeContent(plaintextUpdates, currentForDiff));
-            // #1328 — parity with writeNodeCore, before the snapshot.
-            const authoredChange = authoredContentChanged(changedFields);
-            const authoredStamp = await assertAuthoring(tx, memory.id, {
-              priorRole: current.role, priorRunnable: current.isRunnable,
-              role: role === undefined ? current.role : role,
-              runnable: mergedGovernedState(current, { role, isRunnable }).isRunnable,
-              mintHuman: true, authoredChange,
-            }, attestedAuthoring(recoveryCtx(), authoredWith));
-            // #5489 review (Ella F1, Bob P2) — the task-role CHECK, typed, on the locked row, after the role and authoring gates.
-            assertTaskRoleRunnable({ ...mergedGovernedState(current, { role, isRunnable }), nodeType: nodeType ?? current.nodeType });
-            // #6153 — parity with writeNodeCore: the role this write leaves, in the memory the row is in.
-            assertInstructionPlacement({
-              prior: { role: current.role, memoryId: current.memoryId },
-              next: { role: role === undefined ? current.role : role, memoryId: memory.id, memoryClass },
-            });
-            // #6228, #6248 — parity with writeNodeCore: no spec, by role or by tag, newly in a memory that takes none.
-            await assertSpecPlacement(tx, {
-              prior: current,
-              next: { role: role === undefined ? current.role : role, tags: tags === undefined ? current.tags : tags, memoryId: memory.id },
-            });
-            // #3497 / rulings0149+0198: the token was checked above; an
-            // edge-only replacement applies below without consuming it.
-            // Mixed writes retain exactly one pre-edit snapshot.
-            if (changedFields.length > 0) {
-              await createNodeRevision(tx, {
-                id: generateId(),
-                ...buildNodeRevisionSnapshot(current, editorFromAuth(auth), {
-                  revLabel: reason,
-                  changes: changedFields,
-                }),
-              });
-            }
-            if (authoredChange) Object.assign(data, authoredStamp ?? clearNodeAuthorship());
-            data.revisionContentHash = revisionStateHashRefreshMarker();
-            const updated = Object.keys(data).length > 0
-              ? await tx.node.update({ where: { id: existing.id }, data })
-              : existing;
-            // #6360 — an edit of no authored column (edges only) stores the claim too.
-            await recordTaskUsed(tx, existing.id);
-            if (resolvedEdges !== null) {
-              const edgeError = await replaceOutgoingEdgesInTransaction(tx, {
-                sourceNodeId: updated.id,
-                sourceLoc: updated.loc,
-                sourceMemoryId: updated.memoryId,
-                resolved: resolvedEdges,
-                createdBy: auth.clientId ?? null,
-              }, updatedLinks);
-              if (edgeError) throw new InlineEdgeEndpointError(edgeError);
-            }
-            // #860: removals first, then additions, in this one transaction; a refused item aborts all of it.
-            if (removeTargets !== null || resolvedAdds !== null) {
-              // #6948: the set as this call found it, before its removals, so a link removed and added back is not new.
-              const existedBefore = resolvedAdds !== null ? await liveOutgoingLinkKeys(tx, updated.id) : null;
-              if (removeTargets !== null && removeTargets.length > 0) {
-                const txCtx = await nodeDoorTxContext(objectCtx(), tx, [updated.memoryId]);
-                removing = true;
-                for (const target of removeTargets) {
-                  await deleteEdgeInDoorTx(tx, txCtx, { edgeId: target.edgeId, edgeRef: target.ref, memoryId: target.memoryId, expectedSourceId: updated.id });
-                  edgeReceipt.removed += 1;
-                }
-                removing = false;
-              }
-              // #6948: `edges` never combines with addEdges/removeEdges (refused above), so updatedLinks is still empty
-              // here; this transaction is not retried, so nothing from an earlier attempt is in it either.
-              if (resolvedAdds !== null) {
-                const added = await addOutgoingEdgesInTransaction(tx, {
-                  sourceNodeId: updated.id,
-                  sourceLoc: updated.loc,
-                  sourceMemoryId: updated.memoryId,
-                  resolved: resolvedAdds,
-                  createdBy: auth.clientId ?? null,
-                }, { out: updatedLinks, existedBefore: existedBefore! });
-                if ('error' in added) throw new InlineEdgeEndpointError(added.error);
-                edgeReceipt.added = added.added;
-                edgeReceipt.unchanged = added.unchanged;
-              }
-            }
-            if (appending) appendWritten = true;
-            const savedBody = content !== undefined ? content : appendedBody;
-            if (savedBody !== undefined) {
-              await applyIncludesInTransaction(tx, updated, savedBody, auth, (currentForDiff.content as string | null) ?? null);
-              includePinContentSaved = true;
-              includePinPriorContent = (currentForDiff.content as string | null) ?? null;
-            }
-            existing.embeddingWorkToken = await stampEmbeddingObligation(tx, updated.id, updated.memoryId);
-            const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
-            existing.content = embeddedPlaintext.content;
-            existing.abstract = embeddedPlaintext.abstract;
-          })));
-        } catch (e) {
-          if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
-          // #2622: same as hadron_create_node — an inline writer needs its own
-          // typed branch for the #992 per-chat seq conflict.
-          if (isChatSeqUniqueViolation(e)) {
-            return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
-          }
-          if (e instanceof NodeSchemaViolation) return refusalResult(`Schema violation: ${e.message}`);
-          if (e instanceof LocProtectedError) return refusalResult(`[loc_protected] ${e.message}`);
-          if (isLegacyMessageSeqError(e)) return refusalResult(`[seq_protected] ${e.message}`);
-          if (isTaskRoleNotRunnableRefusal(e)) return refusalResult(`[task_role_not_runnable] ${TASK_ROLE_NOT_RUNNABLE_MESSAGE}`);
-          const placementText = instructionPlacementRefusalText(e);
-          if (placementText) return refusalResult(placementText);
-          if (e instanceof NodeMovedDuringWriteError) return refusalResult(e.message);
-          if (e instanceof MemoryEncryptionChangedDuringWriteError) return refusalResult(e.message);
-          if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-          if (e instanceof InlineEdgeEndpointError) return refusalResult(e.message);
-          if (e instanceof EdgeLocConflictError) return refusalResult(e.message);
-          // #860: removeEdges' per-item refusals are deleteEdge's own, with its own text.
-          if (removing && e instanceof GraphQLError && (e.extensions?.code === 'EDGE_NOT_FOUND' || e.extensions?.code === 'INCLUDE_EDGE_DERIVED')) return refusalResult(e.message);
-          if (removing && isCommentGovernedError(e)) return refusalResult((e as Error).message);
-          // #860: whatever else deleteEdge's checks refuse (a boot-prompt row, write access revoked since the preflight) reaches the
-          // caller as deleteEdge's own text, through the same boundary that tool uses; anything untrusted stays a fault.
-          if (removing && e instanceof GraphQLError) return toolErrorResult(e, () => e.message, 'hadron_update_node:removeEdges');
-          if (e instanceof RoleNotDeclaredError) return refusalResult(`[role_not_declared] ${e.message}`);
-          const includeText = includeRefusalText(e);
-        if (includeText) return refusalResult(includeText);
-        const writerRefusal = roleWriterRefusalText(e);
-          if (writerRefusal) return refusalResult(writerRefusal);
-
-          if (e instanceof ScopeGraphQLError && e.extensions?.code === 'NODE_WRITE_CONFLICT') {
-            return refusalResult(`[node_write_conflict] ${e.message}`);
-          }
-          throw e;
-        }
-      }
-
-      // Record usage event (#796 memoryId + 046 FR-001 attribution, as in
-      // hadron_get_node's event — see the shared recorder).
-      recordNodeWrite(db, { id: existing.id, loc, memoryId: existing.memoryId }, auth);
-
-      // Announce the write (event pivot): the git mirror subscriber re-reads
-      // and mirrors (encrypted memories punt there — see hadron_create_node).
-      if (writes) {
-        void publishNodeWritten({
-          nodeId: existing.id,
-          memoryId: existing.memoryId,
-          ownerRepo: '',
-          clientId: auth.clientId,
-        });
-      }
-
-      // 033 — re-embed when content or abstract changed (existing.* is plaintext
-      // on the MCP path, #206). Other-field-only updates don't touch the index.
-      // #340: existing.content is the body this write stored (set from the updated row inside the transaction).
-      if (content !== undefined || normalizedAbstract !== undefined || appendWritten) {
-        void enqueueNodeEmbedding(db, {
-          nodeId: existing.id,
-          workToken: existing.embeddingWorkToken,
-          memoryId: existing.memoryId,
-          plaintext: {
-            content: content !== undefined ? content : existing.content,
-            abstract: normalizedAbstract !== undefined ? normalizedAbstract : existing.abstract,
-          },
-        });
-      }
-
-      const updatedUrn = await nodeUrn(loc, existing.memoryId);
-      // #322: surface the stable PK (immutable across move/rename).
-      const edgeDeltaText = removeTargets !== null || resolvedAdds !== null
-        ? ` — edges: ${edgeReceipt.added} added, ${edgeReceipt.unchanged} unchanged, ${edgeReceipt.removed} removed`
-        : '';
-      return textResult(`Node updated: ${updatedUrn} (id: ${existing.id})${edgeDeltaText}${includePinContentSaved ? renderIncludePinWarnings(await safePlainPinWarnings(scopeCtx(), { memoryId: existing.memoryId }, content !== undefined ? content : appendedBody, includePinPriorContent)) : ''}${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), existing.id))}${renderReverseEdgeAdvice(await mcpReverseEdgeWarnings(auth, updatedLinks))}`);
-    },
-  );
-
-  // ── the GOVERNED-KIND doors: hadron_create_task / _review and their updates ──
-  //
-  // #1201. `hadron_create_node` and `hadron_update_node` REFUSE a write that
-  // would produce a governed node; these are how an agent produces one
-  // deliberately. They delegate to the kind's GraphQL door rather than
-  // reimplementing the write, so the exemption is decided server-side per kind
-  // and there is exactly one place it lives.
-  //
-  // WHY THESE ARE ON THE AGENT SURFACE AT ALL, since the doors were originally
-  // specified as absent from it. The absence rule was written for one threat —
-  // an agent reaching for the GENERIC tool by habit — and it is still exactly
-  // right for `spec`, whose authoring surface is `amalit spec` in the CLI and
-  // which therefore gets NO tool here. It is wrong for these two:
-  //
-  //   - TASK's threat is a PRINCIPAL, not a tool (#1202: a memory shared with
-  //     someone who authors a runnable node that reads the owner's data when
-  //     the OWNER runs it). A door no legitimate surface can reach does not
-  //     mitigate that; it just removes the ability to author tasks, which is
-  //     how this platform's own task corpus is written.
-  //   - REVIEW is now a component of any task or run rather than a coding
-  //     convenience (@Holger, 2026-09-18) — work results should be reviewed, so
-  //     the agent doing the work needs to be able to author the review.
-  //
-  // What still protects them is unchanged: the GENERIC surface refuses, so
-  // producing a governed node takes a deliberate switch of tool. These are that
-  // switch. The principal check lands on the same doors in #1202.
-  //
-  // Named `create`/`update`, not `author`: six `create_*` tools and six
-  // `update_*` tools already exist here and zero `author_*` ones, and
-  // `hadron_run_task` already establishes "task" as a noun on this surface.
-  // A second verb for the same act buys nothing a reader can act on.
+  // hadron_create_node, hadron_update_node, hadron_create_task, hadron_update_task, hadron_create_review,
+  // hadron_update_review (#7499).
+  coreTools.nodeWrites(coreMcpHost);
 
   /** The GraphQL context for a delegated door call — same shape as chatCtx below. */
-  const doorCtx = (canReplay?: Context['governedCanReplay']): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329
-    // #1301: a refusal from the delegated door addresses an MCP caller, and
-    // names an MCP door only if this call could be replayed through it.
-    transport: 'mcp',
-    ...(canReplay ? { governedCanReplay: canReplay } : {}),
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    // #1868: the presented hdr_user_ key, for any gate on the door's path that
-    // re-checks it (consistency with the other delegating contexts).
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
-
-  /** One handler shape for all four tools — the kind and the mode are the only variables. */
-  async function callGovernedDoor(
-    kind: 'task' | 'review',
-    mode: 'create' | 'update',
-    shape: Record<string, unknown>,
-    args: Record<string, unknown>,
-  ): Promise<{ content: { type: 'text'; text: string }[] }> {
-    const entry = GOVERNED_KINDS.find((e) => e.kind === kind)!;
-    const doorName = entry.doors[mode];
-    const { urn: rawUrn, ...rest } = args as { urn: string } & Record<string, unknown>;
-    // #1769: these doors hand `fields` to the resolver directly, so GraphQL's
-    // input type never filters them. Admit only what this tool advertises, so
-    // a stray key (the settlement `session`, or one that happens to match a
-    // real node column) is dropped instead of written or crashing the upsert.
-    const fields: Record<string, unknown> = {};
-    for (const key of Object.keys(shape)) {
-      if (key !== 'urn' && key !== 'session' && key in rest) fields[key] = rest[key];
-    }
-    // #4864: the tasks-index edge is the task CREATE door's own argument, not a field of the node input.
-    let taskIndex: { agent: string; trigger: string } | undefined;
-    let taskSkill: { name: string; description: string } | undefined;
-    if (kind === 'task' && mode === 'create') {
-      const { agent, trigger } = fields as { agent?: unknown; trigger?: unknown };
-      delete fields.agent;
-      delete fields.trigger;
-      taskSkill = fields.skill as { name: string; description: string } | undefined;
-      delete fields.skill;
-      if (agent !== undefined || trigger !== undefined) {
-        if (typeof agent !== 'string' || agent.trim() === '' || typeof trigger !== 'string' || trigger.trim() === '') {
-          return textResult('hadron_create_task: "agent" and "trigger" go together: name the Agent whose tasks index lists this task and the trigger label for it.');
-        }
-        taskIndex = { agent, trigger };
-      }
-    }
-    // #1291: the merge option is the task door's own argument, not a field of the node input.
-    const mergeExports = kind === 'task' && mode === 'update' && fields.mergeExports === true;
-    delete fields.mergeExports;
-    let memoryUrn: string;
-    let loc: string;
-    let fragment: string | undefined;
-    try {
-      assertFullyQualifiedUrn(rawUrn, 'node');
-      ({ memoryUrn, loc, fragment } = splitNodeUrn(rawUrn));
-    } catch (e) {
-      if (e instanceof UrnNotQualifiedError) {
-        const empty = emptyNodeLocRefusal(rawUrn, 'loc');
-        if (empty) return empty;
-      }
-      return toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:parseUrn`);
-    }
-    const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-    if (fragRefusal) return refusalResult(fragRefusal);
-    // #1316: hidden from this caller ⇒ the missing branch. Before this the door's
-    // own concealment answered instead, echoing the RESOLVED id it was handed —
-    // the victim memory's internal id, to a caller who cannot read it.
-    const memory = await resolveVisibleMemoryByUrn(auth, memoryUrn, 'write');
-    if (!memory) return refusalResult('Memory not found.');
-    try {
-      validateLocOrThrow(loc, 'loc');
-    } catch (e) {
-      return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, `hadron_${mode}_${kind}:validateLoc`);
-    }
-
-    // `name` is optional in the shared arg set because an UPDATE preserves it,
-    // but a CREATE requires it — and these tools call the resolver directly, so
-    // GraphQL's `String!` never gets a chance to say so (@copilot, PR #1203).
-    // Without this the omission surfaces from somewhere deeper as a Prisma or
-    // validation error that names neither the field nor the tool.
-    if (mode === 'create' && (typeof fields.name !== 'string' || fields.name.trim() === '')) {
-      return refusalResult(`hadron_create_${kind}: "name" is required when creating a node.`);
-    }
-
-    // On CREATE the governed signal is set BY THE DOOR, never by the caller:
-    // the tool IS the statement of intent, so asking for it again would let the
-    // two disagree — a node authored as one kind and labelled another.
-    //
-    // On UPDATE the door must NOT force it, or a governed node can never be
-    // RETIRED: clearing `isRunnable` is how a task stops being runnable, and
-    // that is legitimate — it just belongs to the task's own door rather than
-    // to the generic surface, which is exactly what the before-union-after gate
-    // now requires. Omitted still preserves, so an ordinary edit is unaffected.
-    //
-    // #1345 review (@codex): a role-governed kind is a FAMILY since #1322, so
-    // the review create door sets the family member the caller names
-    // (`review.security`) — defaulting to the base `review` — and refuses one
-    // outside the family. Without this, `review.*` was governed away from the
-    // generic tool with no MCP route left to author it.
-    let signal: Record<string, unknown> = {};
-    if (mode === 'create') {
-      if (entry.signal.field === 'isRunnable') {
-        signal = { isRunnable: true };
-      } else {
-        const asked = fields.role;
-        if (asked != null && !(typeof asked === 'string' && roleIsOrDescendsFrom(asked, entry.signal.value))) {
-          return textResult(
-            `hadron_create_${kind}: "role" must be "${entry.signal.value}" or a dotted "${entry.signal.value}.<sub-role>" (got ${JSON.stringify(asked)}).`,
-          );
-        }
-        signal = { role: typeof asked === 'string' ? asked : entry.signal.value };
-      }
-    }
-
-    try {
-      const ctx = doorCtx((k) => mcpDoorCanReplay(fields, k, mode));
-      const node = await (
-        resolvers.Mutation as unknown as Record<string, (...a: unknown[]) => Promise<{ id: string }>>
-      )[doorName](
-        {},
-        { input: { memoryRef: memory.id, loc, ...fields, ...signal }, ...(mergeExports ? { mergeExports: true } : {}), ...(taskIndex ? { index: taskIndex } : {}), ...(taskSkill ? { skill: taskSkill } : {}) },
-        ctx,
-      );
-      return textResult(`${kind} node ${mode === 'create' ? 'created' : 'updated'}: ${rawUrn} (id: ${node.id})${taskIndex ? ` · listed in the tasks index of ${taskIndex.agent} (trigger: ${taskIndex.trigger.trim()})` : ''}${renderIncludePinWarnings(await includePinWarningsFor(ctx, node))}`);
-    } catch (e) {
-      return toolErrorResult(e, () => {
-        const code = (e as { extensions?: { code?: string } }).extensions?.code;
-        return code ? `[${String(code).toLowerCase()}] ${(e as Error).message}` : `Error: ${(e as Error).message}`;
-      }, `hadron_${mode}_${kind}:resolver`);
-    }
-  }
-
-  server.tool(
-    'hadron_create_task',
-    'Create a RUNNABLE node — a task `hadron_run_task` can execute. This is the only way to author one: `hadron_create_node` refuses a write that would produce a runnable node, because authoring something the platform will EXECUTE is not the same act as writing prose. The runnable flag is set by this tool, so you do not pass it. Use it when you are deliberately writing a procedure for an agent to run; for ordinary notes, docs or findings use hadron_create_node. To list the task on an Agent\'s task list in the same step, pass `agent` and `trigger` together: the node and one edge to the node the Agent\'s tasksIndexRef names are written in one transaction, so either both exist or neither does (the task must be created in that Agent\'s own system memory).',
-    taskCreateArgs,
-    async (args) => callGovernedDoor('task', 'create', taskCreateArgs, args),
-  );
-
-  server.tool(
-    'hadron_update_task',
-    'Edit an existing RUNNABLE node. Needed because `hadron_update_node` refuses ANY edit whose result is still a runnable node — including one that changes only prose — so that a procedure the platform executes cannot be rewritten through the generic surface. Omitted fields are preserved. Pass isRunnable: false to RETIRE the task.',
-    taskUpdateArgs,
-    async (args) => callGovernedDoor('task', 'update', taskUpdateArgs, args),
-  );
-
-  server.tool(
-    'hadron_create_review',
-    'Create a REVIEW node — a check on work performed. Reviews are not coding-specific: any work can be reviewed, and a review may be a SAFETY check, which is why removing or rewriting one is treated as an attack and why `hadron_create_node` refuses to author one. The review role is set by this tool: "review" by default, or pass a dotted review sub-role such as "review.security". Reach for this when recording what must be verified about a piece of work, not when writing up the work itself.',
-    reviewCreateArgs,
-    async (args) => callGovernedDoor('review', 'create', reviewCreateArgs, args),
-  );
-
-  server.tool(
-    'hadron_update_review',
-    'Edit an existing REVIEW node. Needed because `hadron_update_node` refuses any edit whose result is still a review node — a safety check must not be rewritable through the generic surface. Omitted fields are preserved. Pass role: null to RETIRE the node from the review kind.',
-    reviewUpdateArgs,
-    async (args) => callGovernedDoor('review', 'update', reviewUpdateArgs, args),
-  );
+  const doorCtx = (canReplay?: Context['governedCanReplay']): Context => mcpDoorCtx(auth, canReplay);
 
   // ── the modules' MCP tools (#6896) ────────────────────────────────────
   //
-  // Each module that states `mcpTools` in its manifest registers its tools here, where specs' `hadron_retire_spec`
-  // (#3429) has always been registered: the tool-surface golden compares names in order.
-  const moduleMcpHost = { server, doorCtx };
-  for (const m of Object.values(moduleManifests)) if ('mcpTools' in m) m.mcpTools(moduleMcpHost);
+  // A module whose tools stand together states one function, called here, where specs' `hadron_retire_spec` (#3429) has
+  // always been registered: the tool-surface golden compares names in order. A module whose tools do not stand together
+  // states named groups instead (core, #7499), each called where it stands.
+  moduleManifests.specs.mcpTools({ server, doorCtx });
 
-  // ── hadron_update_node_data ───────────────────────────────────────────
-  //
-  // Shallow-MERGE a JSON patch into a node's `data` bag (issue #366).
-  // Distinct from hadron_update_node's `data` arg, which REPLACES the whole
-  // bag — use this when you want to set/overwrite a few keys and keep the
-  // rest. Delegates to the GraphQL updateNodeData resolver so the single-write
-  // invariants (per-memory auth, encryption, revision history, git mirror) have
-  // ONE implementation; like hadron_replace_text (and unlike the inline write
-  // tools, #206) the delegated path encrypts/decrypts correctly.
+  coreTools.nodeData(coreMcpHost); // hadron_update_node_data (#7499)
 
-  server.tool(
-    'hadron_update_node_data',
-    "Merge a JSON object into a node's `data` bag, preserving keys you don't mention. The patch's top-level keys are written over the node's existing data (the patch wins on collision); other keys stay as they were; a node with no data yet takes the patch as-is. The merge is SHALLOW — a nested object value is replaced wholesale, not deep-merged. Use this for partial data edits; to REPLACE the whole `data` bag instead, use hadron_update_node's `data` argument. Honors write permissions, revision history, and encryption.",
-    SHAPE_HADRON_UPDATE_NODE_DATA,
-    async ({ nodeUrn: rawNodeUrn, data, authoredWith }) => {
-      // Build a GraphQL Context from the MCP auth, including appId + sessionId
-      // so app-keyed write authorization resolves the same way it does for
-      // hadron_update_node. Both fields are load-bearing and were once omitted
-      // — the #206 finding. (The `gqlCtx` helper that omitted them is gone with
-      // the chatbot tools, #1141; the requirement it got wrong is not.)
-      const ctx: Context = {
-        db,
-        readsAuthorTask: mcpReadsTask(auth), // #1329
-        // #1301: a refusal from the delegated resolver addresses an MCP caller;
-        // a door takes a whole `data` object, so the replace it names replays.
-        transport: 'mcp',
-        governedCanReplay: () => true,
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        ...mcpDelegatedPrincipal(auth),
-      };
+  coreTools.objects(coreMcpHost);
 
-      try {
-        const node = await resolvers.Mutation.updateNodeData(
-          {},
-          { nodeRef: rawNodeUrn, data, authoredWith },
-          ctx,
-        );
-        const urn = await nodeUrn(node.loc, node.memoryId);
-        return textResult(`Node data merged: ${urn} (id: ${node.id})${renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), node.id))}`);
-      } catch (e) {
-        // #4039 (B3): the entry-condition refusal keeps its code, reason and detail, as on hadron_create_node / hadron_update_node.
-        return toolErrorResult(e, () => e instanceof GraphQLError && e.extensions?.code === 'INVALID_ENTRY_CONDITION'
-          ? codedRefusalText(e)
-          : unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'update failed'}`, 'hadron_update_node_data:resolver');
-      }
-    },
-  );
+  coreTools.bulkWrites(coreMcpHost); // hadron_replace_text, hadron_update_nodes (#7499)
 
-  // ── Object store (#745): hadron_create_object / _get_object / _update_object
-  //    / _delete_object / _find_objects ─────────────────────────────────────
-  //
-  // The legible sugar surface over structured storage — an object IS a node.
-  // Each tool delegates to a GraphQL object resolver (createObject / object /
-  // updateObject / deleteObject / findObjects), which is itself a thin
-  // projection over the node write/read paths, so auth, encryption, schema
-  // conformance, revisions and the atomic merge have ONE implementation.
-  // Objects are flat JSON records { id, type, ...fields }.
+  coreTools.edges(coreMcpHost);
 
-  const objectCtx = (): Context => ({
-    db,
-    readsAuthorTask: mcpReadsTask(auth), // #1329
-    clientId: auth.clientId ?? undefined,
-    userId: auth.userId ?? undefined,
-    apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-    appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
-    roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined,
-    ...mcpDelegatedPrincipal(auth),
-  });
-
-  registerObjectTools(server, { objectCtx });
-
-  // ── hadron_replace_text ──────────────────────────────────────────────
-  //
-  // Bulk literal/regex search-and-replace across many nodes at once. Delegates
-  // to the GraphQL searchReplaceInNodes resolver so there is ONE implementation
-  // of the write invariants (per-memory auth, encryption, revision history,
-  // abstract-staleness, re-embedding, git mirror). Unlike the other MCP write
-  // tools (#206), the delegated path encrypts/decrypts correctly because the
-  // resolver owns that logic.
-
-  server.tool(
-    'hadron_replace_text',
-    "Search-and-replace a piece of text across MANY nodes in one call. Selection is the union of explicit node URNs and whole memories (memoryUrns), optionally narrowed to a subtree by 'prefix' (a parent loc — matches that node plus its descendants on ':' path boundaries, so 'auth' matches 'auth' and 'auth:tokens' but not 'authoring'; requires memoryUrns). Searches the chosen text fields (content, name, alias, description, abstract, tags); JSON fields are not touched. Literal substring match by default; set regex:true to treat oldText as a regular expression and newText as a replacement pattern (supports $1/$& backrefs). ALWAYS run with dryRun:true first to preview match counts before writing — this tool can rewrite a lot of nodes at once. Governed nodes and Channel addresses are protected and reported as skipped rather than searched. Multi-node runs are all-or-nothing: a node whose edited field would violate a field cap (e.g. the 2000-character abstract cap, whose refusal reports the edit's delta and remaining headroom) refuses the WHOLE batch before any write — nothing is partially applied; fix the edit and re-run. Honors write permissions, revision history (each change is undoable), and re-embeds changed nodes.",
-    SHAPE_HADRON_REPLACE_TEXT,
-    async ({ oldText, newText, nodeUrns, memoryUrns, prefix, fields, caseInsensitive, regex, dryRun, authoredWith }) => {
-      // Build a GraphQL Context from the MCP auth. Include appId + sessionId so
-      // app-keyed write authorization (requireMemoryWriteAccess) resolves the
-      // same way it does for hadron_create_node / hadron_update_node.
-      const ctx: Context = {
-        db,
-        readsAuthorTask: mcpReadsTask(auth), // #1329
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
-        appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        ...mcpDelegatedPrincipal(auth),
-      };
-
-      // The resolver accepts IDs OR URNs for both selectors, so URNs pass
-      // through unchanged.
-      try {
-        const result = await resolvers.Mutation.searchReplaceInNodes(
-          {},
-          {
-            input: {
-              authoredWith,
-              oldText,
-              newText,
-              nodeRefs: nodeUrns,
-              memoryRefs: memoryUrns,
-              prefix,
-              fields,
-              caseInsensitive: caseInsensitive ?? false,
-              regex: regex ?? false,
-              dryRun: dryRun ?? false,
-            },
-          } as never,
-          ctx,
-        );
-
-        // Render a compact, URN-addressed summary.
-        const memoryUrnOf = memoizedMemoryUrnLookup();
-        const lines = await Promise.all(
-          result.results.map(async (r: { loc: string; memoryId: string; replacements: number; fields: Array<{ field: string; matches: number }> }) => {
-            const urn = await nodeUrn(r.loc, r.memoryId, memoryUrnOf);
-            const breakdown = r.fields.map((f) => `${f.field}×${f.matches}`).join(', ');
-            return `  - ${urn} (${r.replacements}: ${breakdown})`;
-          }),
-        );
-
-        const verb = result.dryRun ? 'Would replace' : 'Replaced';
-        const header =
-          `${verb} ${result.totalReplacements} occurrence(s) across ` +
-          `${result.nodesChanged} of ${result.nodesScanned} node(s) scanned` +
-          (result.dryRun ? ' (dry run — nothing written).' : '.');
-
-        const coverage =
-          `Coverage: ${result.nodesSelected} selected; ${result.nodesScanned} scanned; ` +
-          `${result.nodesSkipped} skipped/protected ` +
-          `(${result.skipCounts.governed} governed, ` +
-          `${result.skipCounts.protectedAddress} protected address).`;
-
-        // #2285: explain the existing aggregate skip, without inferring or
-        // exposing a selected node's kind or changing the resolver's gates.
-        const guidance: string[] = [];
-        if (result.nodesScanned === 0 && result.nodesSkipped > 0) {
-          guidance.push('Selected nodes were skipped before text scanning; 0 scanned does not mean those selected nodes were not found.');
-        }
-        if (result.skipCounts.governed > 0) {
-          guidance.push('Governed nodes require their own update door: tasks use hadron_update_task; reviews use hadron_update_review; specs use the CLI amalit spec commands (no MCP spec door). Other governed kinds require their owning operation. From the CLI, `amalit node update <urn>` routes a node of one governed kind (task, review or spec) through its own door by itself.');
-        }
-        // #2048: lint warnings of each boot-prompt source this call changed (a dry run changed nothing).
-        const lintLines: string[] = [];
-        for (const item of result.results) {
-          const warning = renderIncludePinWarnings(await includePinWarningsFor(ctx, item));
-          if (warning) lintLines.push(warning);
-        }
-        if (!result.dryRun) {
-          const changed = result.results.filter((x: { replacements: number }) => x.replacements > 0);
-          for (const r of changed.slice(0, REPLACE_LINT_MAX_NODES)) {
-            const text = renderLintWarnings(await lintWarningPageForNodeId(scopeCtx(), { memoryId: r.memoryId, loc: r.loc }));
-            if (text) lintLines.push(`${await nodeUrn(r.loc, r.memoryId, memoryUrnOf)}:${text}`);
-          }
-          if (changed.length > REPLACE_LINT_MAX_NODES) {
-            lintLines.push(`Lint warnings not checked for ${changed.length - REPLACE_LINT_MAX_NODES} of ${changed.length} changed node(s); read a boot-prompt node with hadron_get_node to see its lint warnings.`);
-          }
-        }
-        return textResult([header, coverage, ...guidance, ...lines, ...lintLines].join('\n'));
-      } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'search-and-replace failed'}`, 'hadron_replace_text:resolver');
-      }
-    },
-  );
-
-  // ── hadron_update_nodes (#332) ───────────────────────────────────────
-  //
-  // The batch classification update: ONE shared patch (nodeType, tags, objectType, seq) over an explicit node list.
-  // A thin wrapper over the GraphQL `updateNodes` resolver, which runs every node through the single update's own
-  // path, so there is one implementation of the write invariants and the gates of hadron_update_node apply per node.
-
-  server.tool(
-    'hadron_update_nodes',
-    "Apply ONE shared classification change to an explicit list of nodes in one call: set nodeType, REPLACE the tag set, set or clear objectType, set or clear seq (at least one), with one shared `reason` recorded as every changed node's revision label. Content, name, role and every other field are NOT accepted (an argument this tool does not declare is refused, never ignored): use hadron_update_node for those. At most 50 nodes; an empty list or the same reference twice is refused before anything is read. Every gate of hadron_update_node applies to each node; a node a gate refuses is reported SKIPPED with that gate's code and never fails the batch, and a node that is missing, deleted or not visible to you is UNAVAILABLE (one answer, no reason). NOT all-or-nothing: each node is its own transaction, so earlier nodes stay written if a later one is skipped, and the result says so, one line per node in request order. Run with dryRun:true first to see every outcome without writing anything. Takes ONE authoredWith claim for the whole batch (the task you followed, or \"none\" with a reason), judged once before any node is read: a claim naming a task you do not list refuses the whole call, and so does a call with no claim where the deployment refuses unclaimed writes. A node whose role rule names an author task passes only when it names the claimed task, otherwise it is SKIPPED; a changed node no rule governs has its authorship stamp cleared to unknown (a seq-only change keeps it: seq is ordering, not authored content). A server fault on one node fails the call with an error instead of being reported as SKIPPED; the nodes handled before the fault stay written and the error does not list them. A dry run cannot rule such a fault out.",
-    SHAPE_HADRON_UPDATE_NODES,
-    async ({ urns, nodeType, tags, objectType, seq, reason, dryRun, authoredWith }) => {
-      const ctx: Context = {
-        db,
-        readsAuthorTask: mcpReadsTask(auth),
-        clientId: auth.clientId ?? undefined,
-        userId: auth.userId ?? undefined,
-        apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
-        roles: auth.roles as Context['roles'],
-        organizationId: auth.organizationId ?? undefined,
-        ...mcpDelegatedPrincipal(auth),
-      };
-      try {
-        const result = await resolvers.Mutation.updateNodes(
-          {},
-          { input: { nodes: urns, patch: { nodeType, tags, objectType, seq }, reason, dryRun: dryRun ?? false, authoredWith } } as never,
-          ctx,
-        ) as { dryRun: boolean; results: Array<{ ref: string; status: string; reason?: string; revision?: number }> };
-        const count = (status: string) => result.results.filter((r) => r.status === status).length;
-        const header = result.dryRun
-          ? `Dry run, nothing written: ${count('WOULD_UPDATE')} would update, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}).`
-          : `${count('UPDATED')} updated, ${count('UNCHANGED')} unchanged, ${count('SKIPPED')} skipped, ${count('UNAVAILABLE')} unavailable (of ${result.results.length}). Each node was its own write: the ones marked UPDATED are written whatever the others say.`;
-        const lines = result.results.map((r) =>
-          `  - ${r.status} ${r.ref}${r.reason ? ` [${r.reason}]` : ''}${r.revision != null ? ` (revision ${r.revision})` : ''}`);
-        return textResult([header, ...lines].join('\n'));
-      } catch (e) {
-        return toolErrorResult(e, () => unstorableTextText(e) ?? `Error: ${e instanceof Error ? e.message : 'batch update failed'}`, 'hadron_update_nodes:resolver');
-      }
-    },
-  );
-
-  registerEdgeTools(server, { auth, objectCtx });
-
-  // ── hadron_delete_node ────────────────────────────────────────────────────────
-  //
-  // #180 Bug 1 — agents had no way to remove a node they created in error.
-  // Soft-delete is the default; `hard: true` opts into the row delete.
-  //
-  // Refuses if the node has descendants (by URN hierarchy) unless the
-  // caller passes `recursive: true`. The refusal envelope includes the
-  // descendant count so agents can decide what to do. Safest default —
-  // an `archive` node with 19 children should not vanish as a side-
-  // effect of a single delete call.
-  //
-  // Hard-delete cascade (per Node FK relations in prisma/schema.prisma):
-  //   - Edge (source + target): onDelete: Cascade.
-  //   - PendingEdge (source): onDelete: Cascade for the SOURCE side
-  //     only. The targetId column is INTENTIONALLY NOT a foreign key
-  //     (it points at nodes that don't exist yet), so the target side
-  //     does NOT cascade — we delete those rows explicitly inside the
-  //     transaction below. Caught in PR-189 review.
-  //   - NodeRevision: onDelete: Cascade.
-  //   - UsageEvent.nodeId: SetNull — audit history preserved.
-  //
-  // Cross-memory edge gate (hard-delete only): if any edge bridges this
-  // memory to another and either endpoint is in the to-be-deleted set,
-  // the call refuses without `cascadeCrossMemoryEdges: true`. The caller
-  // has write access here but NOT necessarily to the other memory;
-  // cascading would silently mutate data the caller doesn't own.
-  //
-  // Atomicity: descendant-count → refuse-or-act runs inside a single
-  // transaction (#664) so a descendant created mid-flight either appears in the
-  // recursive scope or causes the refusal to fire — never a half-complete state
-  // where the descendant is silently orphaned. An advisory lock on this node's
-  // loc (taken first, keyed identically to the lock every descendant-create
-  // holds on it as an ancestor — see nodeSubtreeLock.ts) closes the
-  // count-then-act race: a concurrent descendant-create either commits before
-  // the lock (counted → refused) or waits until this delete commits (create
-  // after delete — tolerated). READ COMMITTED (the default) is required so the
-  // count runs on a fresh snapshot taken after the lock is granted.
-
-  server.tool(
-    'hadron_delete_node',
-    `Delete a node. Soft-delete by default (sets deletedAt; node disappears from find/read/list and is excluded from Related / Referenced-by edge surfaces). Pass \`hard: true\` to remove the row entirely.
-
-Hard-delete cascades to Edge (both directions) and NodeRevision via FK. PendingEdge source-side rows also cascade via FK, but the target-side column is intentionally not a foreign key — those rows are deleted explicitly inside the same transaction. UsageEvent.nodeId is SetNull so audit history is preserved.
-
-Refuses if the node has descendants under its URN prefix unless \`recursive: true\`. Hard-delete additionally refuses if any edge bridges this memory to another (the caller doesn't necessarily own the other memory) unless \`cascadeCrossMemoryEdges: true\`. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).`,
-    SHAPE_HADRON_DELETE_NODE,
-    async ({ urn: rawUrn, hard, recursive, cascadeCrossMemoryEdges }) => {
-      try {
-        assertFullyQualifiedUrn(rawUrn, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(refusalText(e));
-        throw e;
-      }
-
-      const { memoryUrn, loc, fragment } = splitNodeUrn(rawUrn);
-      const fragRefusal = nodeFragmentRefusal(rawUrn, fragment);
-      if (fragRefusal) return refusalResult(fragRefusal);
-      const memory = await resolveMemoryByUrn(memoryUrn);
-      if (!memory) {
-        return refusalResult('Node not found.');
-      }
-      if (!(await canWriteToMemory(db, auth, memory.id, EXPLICIT_REF))) {
-        // Match the "not found" phrasing used elsewhere on access denial
-        // so the response doesn't distinguish absence from denial.
-        return refusalResult('Node not found.');
-      }
-
-      // Find the node by (loc, memoryId). Already-tombstoned nodes are
-      // treated as not-found for soft-delete (idempotent no-op shape) but
-      // are addressable for hard-delete so callers can compact them.
-      const existing = await db.node.findUnique({
-        where: { loc_memoryId: { loc, memoryId: memory.id } },
-      });
-      if (!existing) return refusalResult('Node not found.');
-      if (existing.deletedAt && !hard) {
-        return textResult(
-          'The node is already soft-deleted. Pass hard: true to remove the row entirely.',
-        );
-      }
-
-      type DeleteResult =
-        | { refused: 'descendants'; count: number }
-        | { refused: 'crossMem'; count: number }
-        | { refused: 'crossMemAccess' }
-        | { refused: 'changed' }
-        | { refused: 'access' }
-        | { refused: 'mintedSpec'; message: string }
-        | { refused: 'comment'; message: string }
-        | { refused: 'question'; message: string }
-        | { refused: 'governed'; message: string }
-        | { refused: 'writerLevel'; message: string }
-        | { ok: true; descendantCount: number };
-
-      // #449 — source memories whose pending-edge count a hard delete changed.
-      let pendingSourceMemories: string[] = [];
-      // #5798 (cor:int:010:01): a root-page delete runs the #5640 capture trigger, whose UPDATE memories upgrades the
-      // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
-      // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
-      // attempt wrote nothing) instead of surfacing the deadlock as an internal error. Nothing in the body acts outside
-      // the database (the pending-edge reconcile runs after commit). hadron_update_node is NOT wrapped (out of #5798's scope).
-      const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
-        pendingSourceMemories = []; // a retried attempt starts clean
-        // Keep the dead-Channel cleanup verdict stable through the delete.
-        // Channel resurrection takes this same key before any loc key.
-        await lockMemoryStructure(tx, memory.id);
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memory.id} FOR SHARE`;
-        if (!(await canWriteToMemory(tx as typeof db, auth, memory.id, EXPLICIT_REF))) {
-          return { refused: 'access' };
-        }
-        // lockNodeForDelete acquires the loc lock and then re-runs the
-        // protected-loc gate on a fresh snapshot. While this memory lock is
-        // held, a reuse that already won is visible and a later reuse cannot
-        // invalidate the verdict.
-        await lockNodeForDelete(tx, memory.id, loc);
-        // A stable node id can move while this request waits on the old loc.
-        // Abort instead of deleting that id at its new address/memory.
-        const current = await tx.node.findUnique({
-          where: { id: existing.id },
-          select: { memoryId: true, loc: true },
-        });
-        if (!current || current.memoryId !== memory.id || current.loc !== loc) {
-          return { refused: 'changed' };
-        }
-        // Descendants by URN hierarchy: loc startsWith node.loc + ':'.
-        // Soft-delete refuses based on LIVE descendants; hard-delete
-        // refuses based on the union (a tombstoned descendant still has
-        // an FK that the row delete would cascade through, surprising
-        // for the caller).
-        const descendantWhere = {
-          memoryId: memory.id,
-          loc: { startsWith: escapePrismaLikePattern(loc + ':') },
-          ...(hard ? {} : { deletedAt: null }),
-        };
-        const descendantCount = await tx.node.count({ where: descendantWhere });
-        if (descendantCount > 0 && !recursive) {
-          return { refused: 'descendants', count: descendantCount };
-        }
-
-        // #1468 — the complete removal scope, under the loc lock above. A hard
-        // delete also removes tombstones; a soft delete removes live rows. Hard
-        // deletes reuse these ids for the cross-memory check + PendingEdge
-        // cleanup.
-        const affectedIds =
-          recursive && descendantCount > 0
-            ? (await tx.node.findMany({
-                where: {
-                  memoryId: memory.id,
-                  ...(hard ? {} : { deletedAt: null }),
-                  OR: [{ id: existing.id }, { loc: { startsWith: escapePrismaLikePattern(loc + ':') } }],
-                },
-                select: { id: true },
-              })).map((n) => n.id)
-            : [existing.id];
-        // Refused before any write, so returning (not throwing) commits nothing.
-
-        // #1606 (cor:dmo:110:04/05) — a comment is removed only by the comment
-        // path's thread delete; a target takes its threads with it.
-        if ((await commentIdsAmong(tx, affectedIds)).length > 0) {
-          return { refused: 'comment', message: commentGovernedError('delete', 'removes').message };
-        }
-        await assertNoBootPromptRows(tx, affectedIds, 'delete');
-        // #1641 §3.2 — a question is withdrawn, never deleted.
-        const questions = await questionFamilyAmong(tx, affectedIds);
-        if (questions.length > 0) {
-          return { refused: 'question', message: questionContainedError('Deleting this node', questions.map((d) => d.loc)).message };
-        }
-        // A governed node is removed only after its marker is cleared through
-        // the kind's door: the whole affected set is judged on locked rows.
-        const removed = await lockRemovalRows(tx, memory.id, affectedIds, { hard: !!hard });
-        const governedHits = governedAmong(removed);
-        if (governedHits.length > 0) {
-          return { refused: 'governed', message: governedRemovalError(governedHits, 'mcp').message };
-        }
-        // cor:acl:130:07 — removing a node writes it: each removed row needs its
-        // writer level, judged on the rows locked above.
-        try {
-          await assertRoleWritersForNodes(tx, auth, removed, { from: memory.id });
-        } catch (e) {
-          const text = roleWriterRefusalText(e);
-          if (text) return { refused: 'writerLevel', message: text };
-          throw e;
-        }
-        if (hard) await hardDeleteThreadsOfTargets(tx, affectedIds);
-        else await softDeleteThreadsOfTargets(tx, affectedIds, { deletedBy: auth.userId ?? auth.clientId ?? null, at: new Date() });
-
-        if (hard) {
-
-          if (!cascadeCrossMemoryEdges) {
-            const crossMemEdges = await tx.edge.count({
-              where: {
-                OR: [
-                  { targetId: { in: affectedIds }, source: { memoryId: { not: memory.id } } },
-                  { sourceId: { in: affectedIds }, target: { memoryId: { not: memory.id } } },
-                ],
-              },
-            });
-            if (crossMemEdges > 0) {
-              return { refused: 'crossMem', count: crossMemEdges };
-            }
-          }          // #1647: acknowledging the cascade is not write authority over the other holdings it edits. Refused atomically.
-          for (const other of await foreignEdgeMemoryIds(tx, affectedIds, memory.id)) {
-            if (!(await canWriteToMemory(tx as typeof db, auth, other, EXPLICIT_REF))) return { refused: 'crossMemAccess' };
-          }
-
-          // PendingEdge target-side cleanup — NOT a FK, so the cascade
-          // misses these (PR-189 review caught this), in both node-keyed forms (#449).
-          pendingSourceMemories = await deletePendingEdgesTargetingNodes(tx, affectedIds);
-
-          if (recursive && descendantCount > 0) {
-            await tx.node.deleteMany({
-              where: {
-                memoryId: memory.id,
-                OR: [{ id: existing.id }, { loc: { startsWith: escapePrismaLikePattern(loc + ':') } }],
-              },
-            });
-          } else {
-            await tx.node.delete({ where: { id: existing.id } });
-          }
-        } else {
-          const now = new Date();
-          const deletedBy = auth.userId ?? auth.clientId ?? null;
-          if (recursive && descendantCount > 0) {
-            await tx.node.updateMany({
-              where: {
-                memoryId: memory.id,
-                deletedAt: null,
-                OR: [{ id: existing.id }, { loc: { startsWith: escapePrismaLikePattern(loc + ':') } }],
-              },
-              data: { deletedAt: now, deletedBy },
-            });
-          } else {
-            await tx.node.update({
-              where: { id: existing.id },
-              data: { deletedAt: now, deletedBy },
-            });
-          }
-        }
-
-        return { ok: true, descendantCount };
-      // #1619 — the 5 s default expires on a large cascade. Same accepted pool/lock
-      // trade-off as GraphQL deleteNode (see the comment there).
-      }, { timeout: 120_000 }));
-      await reconcilePendingEdgeCounts(db, pendingSourceMemories).catch((err) =>
-        console.warn('[hadron_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
-      );
-
-      if ('refused' in result) {
-        if (result.refused === 'access') {
-          return refusalResult('Node not found.');
-        }
-        if (result.refused === 'crossMemAccess') {
-          return textResult(
-            'Hard-delete refused: it would remove edges held by a memory you cannot write. Nothing was deleted.',
-          );
-        }
-        if (result.refused === 'changed') {
-          return textResult('The node moved while this delete waited; re-read it and retry.');
-        }
-        if (result.refused === 'comment') {
-          return refusalResult(`[role_governed] ${result.message}`);
-        }
-        if (result.refused === 'question') {
-          return refusalResult(`[question_contained] ${result.message}`);
-        }
-        if (result.refused === 'governed') {
-          return refusalResult(`[role_governed] ${result.message}`);
-        }
-        if (result.refused === 'writerLevel') {
-          return refusalResult(result.message);
-        }
-        if (result.refused === 'descendants') {
-          const mode = hard ? 'hard delete' : 'soft delete';
-          return textResult(
-            `The node has ${result.count} descendant(s). ` +
-              `${mode} refuses without recursive: true. ` +
-              `Pass recursive: true to apply the same ${hard ? 'hard' : 'soft'} delete to every descendant.`,
-          );
-        }
-        return textResult(
-          `Hard-delete refused: ${result.count} edge(s) bridge this memory to another. ` +
-            `Pass cascadeCrossMemoryEdges: true to acknowledge that cascading will remove those edges ` +
-            `(the other memory's view loses them with no further notice).`,
-        );
-      }
-
-      // #1061 — a delete is a write, on the addressed node only (a recursive
-      // delete's descendants are not counted individually, matching the GraphQL
-      // deleteNode). A HARD delete records nothing: the row is gone, so the
-      // event's `nodeId` FK has nothing to point at — and unlike the soft case
-      // there is no surviving node whose usage series the event belongs to.
-      if (!hard) {
-        recordNodeWrite(
-          db,
-          { id: existing.id, loc: existing.loc, memoryId: existing.memoryId },
-          auth,
-        );
-      }
-
-      const totalAffected = (recursive ? result.descendantCount : 0) + 1;
-      const mode = hard ? 'Hard-deleted' : 'Soft-deleted';
-      const suffix =
-        recursive && result.descendantCount > 0
-          ? ` (1 node + ${result.descendantCount} descendant(s) = ${totalAffected} total)`
-          : '';
-      return textResult(`${mode} "${rawUrn}"${suffix}.`);
-    },
-  );
-
-  // ── hadron_move_node ──────────────────────────────────────────────────────────
-
-  server.tool(
-    'hadron_move_node',
-    `Move or rename a node, optionally across memories. The node keeps its stable ID so all edge references remain valid. Both URNs MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).
-
-Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call hadron_delete_node (hard: true) on the target first if you need that.
-
-Descendants move WITH the node (#768): a node's loc-subtree (every node whose loc is prefixed by \`<loc>:\`) is rebased onto the new loc, so children's URNs follow the parent. This works within one memory OR across memories (#781) — a different memory in \`targetUrn\` relocates the whole subtree there, carrying the moved nodes' embeddings and rewriting the edges whose source moved to the destination memory. A boundary edge to a node left behind becomes a cross-memory edge (its far endpoint is access-gated on read). Edges that touch the moved subtree are kept in step (#2947): a DERIVED edge loc (one built from its endpoints and name) is re-derived from the new endpoints, an AUTHORED loc is left as written, and every edge URN the move changes keeps its OLD URN resolving; the response lists them. A collision at any DESCENDANT slot refuses the whole move (overwrite only evicts the explicitly-named target loc).
-
-The node's \`name\` (its human-authored display title) is PRESERVED — a move changes the address, not the title, exactly as the GraphQL \`moveNode\` mutation does (#1017). Pass \`renameToLeaf: true\` if you want the name re-derived from the new loc's terminal atom instead. Descendants' names are never rewritten either way.
-
-Atomicity: collision-evict → per-node NodeRevision snapshot → subtree move all run inside a single db.$transaction so a partial failure cannot leave the URN slot empty.
-
-On success returns the moved node's record: new URN, name, type, tags, edge counts, and immediate-child count (empty sections omitted). A cross-memory move also reports raw relative content links that now miss or point to a different node; content is not rewritten. A deadlock the move loses is re-run for you; if every attempt loses, the call refuses with the retryable [memory_write_conflict] (re-run the same call).`,
-    SHAPE_HADRON_MOVE_NODE,
-    async ({ urn: rawFrom, targetUrn: rawTo, overwrite, renameToLeaf, authoredWith }) => {
-      // Spec 022: qualification at the API boundary for both source and target.
-      try {
-        assertFullyQualifiedUrn(rawFrom, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return refusalResult(`Source: ${refusalText(e)}`);
-        throw e;
-      }
-      try {
-        assertFullyQualifiedUrn(rawTo, 'node');
-      } catch (e) {
-        if (e instanceof UrnNotQualifiedError) return emptyNodeLocRefusal(rawTo, 'toLoc') ?? refusalResult(`Target: ${refusalText(e)}`);
-        throw e;
-      }
-
-      const { memoryUrn: fromMemoryUrn, loc: fromLoc, fragment: fromFrag } =
-        splitNodeUrn(rawFrom);
-      const { memoryUrn: toMemoryUrn, loc: toLoc, fragment: toFrag } = splitNodeUrn(rawTo);
-      // BOTH ends: a fragment on the destination would move the node to the
-      // parent's loc and silently drop the "#data" the caller wrote.
-      const moveRefusal =
-        nodeFragmentRefusal(rawFrom, fromFrag) ?? nodeFragmentRefusal(rawTo, toFrag);
-      if (moveRefusal) return refusalResult(moveRefusal);
-
-      // #1316: BOTH ends conceal at the point their missing branch answers —
-      // a later refusal would leak through the loc validation and the source
-      // node lookup that run in between.
-      const fromMemory = await resolveVisibleMemoryByUrn(auth, fromMemoryUrn, 'write');
-      // #2206 (B): a move carries the node's content (and its render, below) to the caller, so a source memory the
-      // caller may write but not read answers as one it cannot see.
-      if (!fromMemory || (await isWriteBeyondRead(db, auth, fromMemory.id))) {
-        return refusalResult('Source memory not found.');
-      }
-      const toMemory = await resolveVisibleMemoryByUrn(auth, toMemoryUrn, 'write');
-      if (!toMemory) {
-        return refusalResult('Target memory not found.');
-      }
-
-      try {
-        validateLocOrThrow(toLoc, 'toLoc');
-      } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
-      }
-
-      const existing = await db.node.findUnique({
-        where: { loc_memoryId: { loc: fromLoc, memoryId: fromMemory.id } },
-      });
-      if (!existing) return refusalResult('Node not found.');
-
-      if (!(await canWriteToMemory(db, auth, fromMemory.id, EXPLICIT_REF))) {
-        return refusalResult(`Write access denied for source memory.${await explainWriteRefusal(db, auth, fromMemory.id)}`);
-      }
-      if (toMemory.id !== fromMemory.id && !(await canWriteToMemory(db, auth, toMemory.id, EXPLICIT_REF))) {
-        return refusalResult(`Write access denied for target memory.${await explainWriteRefusal(db, auth, toMemory.id)}`);
-      }
-      // #6352: a share admits writing the owner's personal memory in place; moving its content into another memory over
-      // MCP is not yet open to a grantee (as before MCP honoured shares).
-      if (toMemory.id !== fromMemory.id && await isShareMoveOut(db, auth.userId, fromMemory.id)) {
-        return refusalResult(`${SHARE_MOVE_OUT_REFUSAL}.`);
-      }
-
-      const isSameSlot = toLoc === fromLoc && toMemory.id === fromMemory.id;
-
-      // Transactional core. Collision-check, eviction-re-stamp, NodeRevision
-      // snapshot, and the row move all run inside one transaction. The move
-      // itself targets the row BY ID (not by composite key) so the post-
-      // move record fetch can't race against a concurrent move into the
-      // same slot — `id` is stable across moves.
-      type MoveResult =
-        | { refused: 'urn-exists'; targetUrn: string }
-        | {
-            ok: true;
-            moved: {
-              name: string;
-              description: string | null;
-              nodeType: string;
-              tags: string[];
-              outgoingEdges: Array<{ id: string }>;
-              incomingEdges: Array<{ id: string }>;
-            };
-            childCount: number;
-          };
-
-      let result: MoveResult;
-      // #1095 — the relocated set (each node's id + the loc it LEFT), captured
-      // inside the transaction so the git mirror can run after it commits. Empty
-      // for the same-slot no-op branch, which relocates nothing.
-      let relocated: MoveNodeSubtreeResult['moved'] = [];
-      let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
-      let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
-      try {
-        // #5855: overwriting the root page soft-deletes it (the #5640 capture trigger) and a move onto the slug loc fires the
-        // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
-        // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
-        // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
-        // answers the typed [memory_write_conflict] (#1777).
-        const completed = await mapMoveExpiry(() => mapDeadlockToMemoryWriteConflictError(fromMemory.id, () => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
-          let relocated: MoveNodeSubtreeResult['moved'] = [];
-          let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
-          let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
-          const attemptResult = await db.$transaction<MoveResult>(async (tx) => {
-            let attemptAuth = auth;
-            const authorizeAttempt = async () => {
-              if (auth.userId) {
-                const user = await tx.user.findUnique({ where: { id: auth.userId }, select: { roles: true, deletedAt: true } });
-                if (!user || user.deletedAt) throw new MemoryWriteAccessChangedDuringWriteError('[node_write_conflict] Memory write access changed while this write waited — re-read and retry.');
-                attemptAuth = { ...auth, roles: auth.impersonation ? [] : user.roles };
-              }
-              await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
-              await assertLockedMemoryWriteAccess(tx, attemptAuth, toMemory.id);
-              // #3052 (MCP twin of #3039/#3031): a move carries the source's content, so the preflight's content-read
-              // refusal is repeated here on the transaction client with the refreshed roles, after the authority wait
-              // and on every attempt. Same refusal as the preflight, byte for byte; install audiences stay in their own gate.
-              if (await isWriteBeyondRead(tx as never, attemptAuth, fromMemory.id)) throw new MoveSourceBeyondReadError();
-            };
-            // #2206 (#2233): an Agent definition's authority, at either end, before any loc or row lock.
-            await lockAgentDefinitionAuthority(tx, auth.userId ?? null, [fromMemory.id, toMemory.id]);
-            await authorizeAttempt();
-            // #664/#752: moving a node INTO a subtree is the same orphan vector as
-            // creating there — lock the destination's ancestor path first (matching
-            // the GraphQL moveNode resolver and hadron_delete_node's own-loc lock),
-            // so a concurrent non-recursive delete of a destination ancestor can't
-            // count zero descendants and then let this move land under it. Taken
-            // before any row-locking statement to keep advisory-before-row ordering
-            // consistent with the delete path (no lock-order inversion).
-            // #1187 (@codex + @copilot on PR #1211) — DECLARE the complete key
-            // set first, in the one global order, exactly as the GraphQL
-            // `moveNode` resolver does. This surface was missed when that
-            // protocol landed: it took the destination ancestors here and reached
-            // the source path only later, inside `moveNodeSubtree`
-            // (`lockSourceForMove`). For source `a` and destination `z:child`
-            // that is `z` then `a`, while the GraphQL path takes `a` then `z` —
-            // so the two SURFACES could deadlock against each other, and two MCP
-            // moves with opposing paths against themselves.
-            //
-            // Enumerating the multi-key callers from the GraphQL resolvers alone
-            // is how this was missed; the writers are enumerated by STATE (who
-            // takes two keys), never by the call sites one happens to know.
-            // #1466: an edge writer holds this memory key across endpoint
-            // validation and insertion. Take it before any loc lock so an edge
-            // cannot land after archiveTombstone enumerates the target's edges.
-            // #1213: an owning move holds the full source/destination set before its loc and row locks.
-            await lockEdgeEndpointMemories(tx, [fromMemory.id, toMemory.id]);
-            const archivePlan = await discoverArchivePlan(tx, toMemory.id, toLoc);
-            await acquireLockSet(tx, [
-              ...archivePlan.descendantLocs.map(loc => ({ memoryId: toMemory.id, loc })),
-              ...ancestorLocs(toLoc).map((loc) => ({ memoryId: toMemory.id, loc })),
-              ...ancestorLocs(fromLoc).map((loc) => ({ memoryId: fromMemory.id, loc })),
-              { memoryId: fromMemory.id, loc: fromLoc },
-              { memoryId: toMemory.id, loc: toLoc },
-            ]);
-            await lockAncestorsForCreate(tx, toMemory.id, toLoc);
-            await authorizeAttempt();
-            await validateArchivePlan(tx, archivePlan);
-
-            if (isSameSlot) {
-              // Same-slot "move": source and target address are identical, so the
-              // ONLY thing left to do is the opt-in leaf rename (#1017). Without
-              // it this is a literal no-op — writing a NodeRevision for it would
-              // record a change that did not happen, and on a memory with a
-              // maxRevCount cap it would evict real history to store nothing.
-              //
-              // The rename is itself skipped when the name ALREADY equals the
-              // leaf (PR #1018 review, Copilot): re-stamping an identical value
-              // is the same no-op-history problem one line up, and a same-slot
-              // call is exactly where it is most likely — a caller normalizing a
-              // name that is already normalized.
-              const newName = toLoc.split(':').pop()!;
-              if (renameToLeaf === true && existing.name !== newName) {
-                // Row lock + drift reconciled as its own revision, then the
-                // authoritative re-read the snapshot is built from — the rule on
-                // every single-row revisioned writer (PR #1339 review).
-                // Re-validate BEFORE reconciling (@copilot, PR #1339): the row
-                // must still be the live node at the authorized (memory, loc),
-                // or this would reconcile — and then rename — a row that moved.
-                // #1777 D1777-fence: this direct same-slot rename bypasses moveNodeSubtree but still snapshots
-                // history. Hold the source encryption flag (the memory row) before the node row.
-                await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${fromMemory.id} FOR SHARE`;
-                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-                await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
-                const still = await tx.node.findUnique({
-                  where: { id: existing.id },
-                  select: { memoryId: true, loc: true, deletedAt: true },
-                });
-                if (!still || still.deletedAt || still.memoryId !== fromMemory.id || still.loc !== fromLoc) {
-                  throw new SubtreeMoveSourceChangedError(existing.id);
-                }
-                await ensureCurrentNodeRevisionInTransaction(tx, existing.id, { expectedMemoryId: fromMemory.id });
-                const locked = await tx.node.findUniqueOrThrow({ where: { id: existing.id } });
-                // #1641 — a question's name is its rendered `<code>: <title>`,
-                // which its approval covers; only the question doors change it.
-                if (isQuestionFamilyRole(locked.role)) throw questionContainedError('Renaming this node', [locked.loc]);
-                // #1328 — the name is authored; the address is not.
-                const renameStamp = await assertRenameAuthoring(tx, fromMemory.id, toMemory.id, {
-                  priorRole: locked.role, priorRunnable: locked.isRunnable,
-                  role: locked.role, runnable: locked.isRunnable, mintHuman: true, authoredChange: true,
-                }, attestedAuthoring(recoveryCtx(), authoredWith));
-                await createNodeRevision(tx, {
-                  id: generateId(),
-                  ...buildNodeRevisionSnapshot(locked, editorFromAuth(auth), {
-                    changes: diffNodeChanges(locked, { loc: toLoc, name: newName, memoryId: toMemory.id }),
-                  }),
-                });
-                await tx.node.update({
-                  where: { id: existing.id },
-                  data: {
-                    loc: toLoc,
-                    name: newName,
-                    memoryId: toMemory.id,
-                    ...(renameStamp ?? clearNodeAuthorship()),
-                    revisionContentHash: revisionStateHashRefreshMarker(),
-                  },
-                });
-              }
-            } else {
-              const crossMemory = toMemory.id !== fromMemory.id;
-
-              // Collision policy for the EXPLICITLY-named target loc: a live
-              // occupant refuses unless overwrite:true, which soft-deletes it and
-              // re-stamps its loc out of the way so the (loc, memoryId) unique
-              // doesn't block. Use the FULL id in the archived loc — UUIDv7's first
-              // 6 bytes are the ms timestamp, so an 8-char slice was timestamp-only
-              // entropy (PR-189). Descendant-slot collisions are always refused —
-              // moveNodeSubtree throws SubtreeMoveCollisionError (caught below).
-              // #5128 (cor:api:190:01): an over-limit subtree is refused before the occupant is touched or any node is
-              // locked or written; the read and write gates above have already run (advisory locks above are not the move's work).
-              await assertMoveWithinSizeLimit(tx, existing);
-              const existingTarget = await tx.node.findUnique({
-                where: { loc_memoryId: { loc: toLoc, memoryId: toMemory.id } },
-              });
-              if (existingTarget && !existingTarget.deletedAt && !overwrite) {
-                const targetUrn = await nodeUrn(toLoc, toMemory.id);
-                return { refused: 'urn-exists', targetUrn };
-              }
-              // #1777 D1777-fence (LOCAL F2): an overwrite touches the occupant's node row (soft delete, archive) before
-              // moveNodeSubtree would take the memory rows, so take them here first, sorted, at the mode the move uses
-              // (FOR NO KEY UPDATE: no upgrade later), then judge write access on the locked rows.
-              if (existingTarget) {
-                for (const memoryId of [...new Set([fromMemory.id, toMemory.id])].sort()) {
-                  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
-                }
-                await authorizeAttempt();
-              }
-              // #1331 — overwriting evicts the occupant: its role's writer level applies.
-              if (existingTarget && !existingTarget.deletedAt) {
-                await assertRoleWritersForNodes(tx, attemptAuth, [existingTarget], { from: toMemory.id });
-              }
-              if (existingTarget) {
-                if (!existingTarget.deletedAt) {
-                  await tx.node.update({
-                    where: { id: existingTarget.id },
-                    data: { deletedAt: new Date(), deletedBy: auth.userId ?? auth.clientId ?? null },
-                  });
-                }
-                // #1466: the old node's edges keep locs derived from this address.
-                // Rekey them with the tombstone inside the same move transaction,
-                // before the mover takes the address and can create its own edges.
-                await archiveTombstone(tx, existingTarget, archivePlan);
-              }
-
-              // #768/#781: rebase the whole loc-subtree via the shared helper (the
-              // ONE implementation the GraphQL moveNode resolver also uses) — SAME-
-              // memory or CROSS-memory (destMemoryId carries nodes + embeddings +
-              // outgoing edges across). It locks + revalidates the source and
-              // writes a NodeRevision per moved node.
-              //
-              // #1017: renameSourceLeaf is now the CALLER's choice, defaulting off.
-              // It used to be hardcoded true, which silently overwrote the moved
-              // node's human-authored `name` with the target loc's terminal atom —
-              // unconditional, undocumented, and the opposite of what the GraphQL
-              // `moveNode` resolver does with the same helper. Two surfaces of one
-              // operation disagreeing is bad enough; the tool's own description
-              // enumerated what survives a move (id, edges, descendants) and never
-              // mentioned `name`, so the contract actively taught the wrong thing.
-              // The damage was quiet, too — loc and name are usually similar
-              // enough that a clobbered title still reads plausibly.
-              const subtreeResult = await moveNodeSubtree(tx, {
-                source: existing,
-                destLoc: toLoc,
-                destMemoryId: crossMemory ? toMemory.id : undefined,
-                editor: editorFromAuth(auth),
-                renameSourceLeaf: renameToLeaf === true,
-                renameAuthoring: attestedAuthoring(recoveryCtx(), authoredWith),
-                authorizeLockedMemory: (memoryId) => assertLockedMemoryWriteAccess(tx, attemptAuth, memoryId),
-                principal: attemptAuth,
-                canReadMemoryId: memoryId => canReadMemory(tx as typeof db, attemptAuth, memoryId, EXPLICIT_REF),
-                ownerLimitCaller: ownerLimitCaller(auth),
-              });
-              relocated = subtreeResult.moved;
-              linkWarnings = subtreeResult.linkWarnings;
-              edgeUrnChanges = subtreeResult.edgeUrnChanges;
-              // Preserve question and governed-node checks on the overwritten occupant.
-              if (existingTarget) {
-
-                // #1641 §3.2 — evicting a question would delete it.
-                await refuseQuestionFamily(tx, [existingTarget.id], 'Overwriting this node');
-                // Evicting a live occupant is a removal: a governed occupant is
-                // replaced only after its marker is cleared through the kind's
-                // door. A tombstoned occupant is only re-keyed.
-                if (!existingTarget.deletedAt) {
-                  const governedOccupant = await lockGovernedRowsIn(tx, toMemory.id, [existingTarget.id]);
-                  if (governedOccupant.length > 0) throw governedRemovalError(governedOccupant, 'mcp', 'overwrite');
-                }
-              }
-            }
-
-            // Move BY ID — id is stable across moves, so this refetch can't race a
-            // concurrent move into the same slot.
-            // #6994 — a same-address move takes no row lock, so a hard delete can commit under it: no row is a
-            // concurrent source change, not a fault.
-            const moved = await tx.node.findUnique({
-              where: { id: existing.id },
-              include: {
-                outgoingEdges: {
-                  where: { deletedAt: null, target: { deletedAt: null } },
-                  select: { id: true },
-                },
-                incomingEdges: {
-                  where: { deletedAt: null, source: { deletedAt: null } },
-                  select: { id: true },
-                },
-              },
-            });
-            if (!moved) throw new SubtreeMoveSourceChangedError(existing.id);
-
-            // Immediate children now living under the destination loc (the moved
-            // descendants plus any that were pre-staged there).
-            const childCount = await tx.node.count({
-              where: {
-                memoryId: toMemory.id,
-                loc: { startsWith: toLoc + ':' },
-                deletedAt: null,
-              },
-            });
-
-            return { ok: true, moved, childCount };
-          },
-          // A large same-memory subtree touches many rows (two updates + a revision
-          // per node); the default 5s interactive-txn timeout is too tight — match
-          // the GraphQL moveNode path so inputs that succeed there don't time out
-          // here (mirrors extractParentNodeGraph / cloneMemory).
-          { timeout });
-          return { result: attemptResult, relocated, linkWarnings, edgeUrnChanges };
-        }))));
-        result = completed.result;
-        relocated = completed.relocated;
-        linkWarnings = completed.linkWarnings;
-        edgeUrnChanges = completed.edgeUrnChanges;
-      } catch (e) {
-        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
-        // #3786 (Charles QA F1, from #3776's stamped QA matrix): the move is
-        // the third inline writer that can drive the #992 per-chat seq
-        // constraint — a rebase of a seq-bearing chat-message into a taken
-        // (chat, seq). Without this branch the caller saw the raw P2002 as an
-        // internal error while the GraphQL moveNode answered the typed
-        // refusal; the refused move itself was already atomic.
-        if (isChatSeqUniqueViolation(e)) {
-          return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
-        }
-        if (e instanceof ArchivePlanExhaustedError) return refusalResult('The node was moved concurrently; re-read it and retry.');
-        if (e instanceof MoveSourceBeyondReadError) return refusalResult('Source memory not found.');
-        if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
-        // A descendant-slot collision (or a move-into-own-subtree) aborts the
-        // whole transaction — including any overwrite eviction — and surfaces as
-        // a refusal, not a partial move.
-        if (e instanceof SubtreeMoveCollisionError) {
-          return textResult(
-            `URN_ALREADY_EXISTS: A node already occupies loc "${e.loc}" in the destination memory ` +
-              `(a descendant slot of this move). Free it first, then retry.`,
-          );
-        }
-        if (e instanceof SubtreeMoveIntoSelfError) {
-          return refusalResult('Cannot move a node into its own subtree.');
-        }
-        if (e instanceof SubtreeMoveTooLargeError) {
-          return refusalResult(`[move_too_large] ${e.message}`);
-        }
-        if (e instanceof SubtreeMoveTimedOutError) {
-          return refusalResult(`[move_timed_out] ${e.message}`);
-        }
-
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
-          return refusalResult(`[role_governed] ${e.message}`);
-        }
-        if (e instanceof SubtreeMoveSourceChangedError) {
-          return refusalResult('[conflict] The node was moved concurrently; re-read it and retry.');
-        }
-        const placementText = instructionPlacementRefusalText(e);
-        if (placementText) return refusalResult(placementText);
-        const includeText = includeRefusalText(e);
-        if (includeText) return refusalResult(includeText);
-        const writerRefusal = roleWriterRefusalText(e);
-        if (writerRefusal) return refusalResult(writerRefusal);
-        if (
-          e instanceof CrossMemoryMoveUnsupportedError ||
-          e instanceof SubtreeMoveSchemaViolationError
-        ) {
-          return refusalResult(e.message);
-        }
-        throw e;
-      }
-
-      const fromUrn = await nodeUrn(fromLoc, fromMemory.id);
-      const toUrn = await nodeUrn(toLoc, toMemory.id);
-
-      if ('refused' in result) {
-        return textResult(
-          `URN_ALREADY_EXISTS: A live node already occupies "${result.targetUrn}". ` +
-            `Pass overwrite: true to soft-delete it first and move into its place, ` +
-            `or use hadron_delete_node (hard: true) to compact it before retrying.`,
-        );
-      }
-
-      const { moved, childCount } = result;
-
-      // #1061 — a move is a write, recorded at the node's POST-move address
-      // (matching the GraphQL moveNode); rebased descendants are not counted
-      // individually. The PK comes from `existing` rather than `moved` because
-      // the transaction's declared return shape omits it — and a move never
-      // changes the PK, which is the whole point of relocating in place.
-      recordNodeWrite(db, { id: existing.id, loc: toLoc, memoryId: toMemory.id }, auth);
-
-      // #1095 — mirror the move into the affected repos (destination gains the
-      // files, source loses them). Fired after the commit and NOT awaited: a
-      // mirror never fails a write that already landed. Same call the GraphQL
-      // moveNode resolver makes, so the two surfaces mirror identically.
-      void mirrorNodeMoveToGit(db, {
-        srcMemoryId: fromMemory.id,
-        destMemoryId: toMemory.id,
-        moved: relocated,
-        clientId: auth.clientId ?? null,
-      });
-
-      // Empty sections omitted, matching hadron_get_node's pattern (PR-189
-      // review feedback).
-      const lines: string[] = [
-        `Moved "${fromUrn}" → "${toUrn}".`,
-        ``,
-        `**${moved.name}**`,
-        toUrn,
-      ];
-      if (moved.description) lines.push(`> ${moved.description}`);
-      lines.push(`Type: ${moved.nodeType}`);
-      if (moved.tags.length) lines.push(`Tags: ${moved.tags.join(', ')}`);
-      const outgoing = moved.outgoingEdges.length;
-      const incoming = moved.incomingEdges.length;
-      if (outgoing + incoming > 0) {
-        lines.push(`Edges: ${outgoing} outgoing, ${incoming} incoming.`);
-      }
-      if (childCount > 0) {
-        lines.push(`Children: ${childCount} immediate descendant(s).`);
-      }
-      // #2947: every edge whose URN this move changed. Each old URN keeps resolving through an alias (ruling 0162).
-      if (edgeUrnChanges.length > 0) {
-        lines.push('', `Edge URNs changed (${edgeUrnChanges.length}); each old URN still resolves:`);
-        for (const c of edgeUrnChanges.slice(0, 50)) lines.push(`${c.previousUrn} -> ${c.urn}`);
-        if (edgeUrnChanges.length > 50) lines.push(`(and ${edgeUrnChanges.length - 50} more)`);
-      }
-      if (linkWarnings.length > 0) {
-        lines.push('', `Broken content links (${linkWarnings.length}):`);
-        for (const warning of linkWarnings) {
-          lines.push(
-            `${warning.nodeLoc}: ${warning.raw} — ` +
-              (warning.status === 'MISSING'
-                ? 'missing in destination'
-                : warning.status === 'AMBIGUOUS'
-                  ? 'ambiguous in destination'
-                  : 'points to a different node in destination'),
-          );
-        }
-      }
-
-      return textResult(lines.join('\n'));
-    },
-  );
+  coreTools.deleteAndMove(coreMcpHost); // hadron_delete_node, hadron_move_node (#7499)
 
   // chatCtx is defined further down this function: handed over as a call, resolved when a tool runs.
   registerRunTools(server, { auth, sessionless, isReconnect, getActiveMemoryUrn: () => activeMemoryUrn, scopeCtx, chatCtx: () => chatCtx(), EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE, resolveEventCodeEntryRef });
@@ -7879,9 +2582,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         // #7430: the bind gate judges these. Dropped, an App key would read as nobody and a support view as its target.
@@ -7965,9 +2669,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -7994,9 +2699,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
         impersonation: auth.impersonation ?? undefined,
@@ -8106,9 +2812,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           db,
           clientId: auth.clientId ?? undefined,
           userId: auth.userId ?? undefined,
+          workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -8509,9 +3216,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           db,
           clientId: auth.clientId ?? undefined,
           userId: auth.userId ?? undefined,
+          workerCredential: auth.workerCredential,
           apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
           appId: auth.appId ?? undefined,
-          sessionId: auth.sessionId ?? undefined,
+          ...mcpContextSessionFields(auth),
           roles: auth.roles as Context['roles'],
           organizationId: auth.organizationId ?? undefined,
         };
@@ -8555,9 +3263,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
     db,
     clientId: auth.clientId ?? undefined,
     userId: auth.userId ?? undefined,
+    workerCredential: auth.workerCredential,
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
     appId: auth.appId ?? undefined,
-    sessionId: auth.sessionId ?? undefined,
+    ...mcpContextSessionFields(auth),
     roles: auth.roles as Context['roles'],
     organizationId: auth.organizationId ?? undefined,
   });
@@ -9086,9 +3795,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             db,
             clientId: auth.clientId ?? undefined,
             userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -9367,9 +4077,10 @@ function ageOf(at: Date, now: Date = new Date()): string {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -9589,13 +4300,18 @@ function ageOf(at: Date, now: Date = new Date()): string {
         }
       }
 
+      // hadron-internal#122: a pure App key reads its binding for this call, as the other hand-built contexts do.
+      const sessionFields = mcpContextSessionFields(auth);
       const ctx: Context = {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? (await explicitActingSessionId(session)),
+        ...sessionFields,
+        // hadron-internal#122: a refused binding stays unbound; no explicit session is looked up behind it.
+        sessionId: sessionFields.sessionBindingRefused === true ? undefined : sessionFields.sessionId ?? (await explicitActingSessionId(session)),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -9791,9 +4507,10 @@ function ageOf(at: Date, now: Date = new Date()): string {
     SHAPE_HADRON_DELETE_WORKER,
     async ({ workerRef, confirmNoExternalAttribution }) => {
       const ctx: Context = {
-        db, userId: auth.userId ?? undefined, appId: auth.appId ?? undefined,
+        db, userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
         clientId: auth.clientId ?? undefined, apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
-        sessionId: auth.sessionId ?? undefined, organizationId: auth.organizationId ?? undefined,
+        ...mcpContextSessionFields(auth), organizationId: auth.organizationId ?? undefined,
         roles: auth.roles as Context['roles'],
       };
       try {
@@ -9848,6 +4565,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -9921,6 +4639,7 @@ function ageOf(at: Date, now: Date = new Date()): string {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId,
         appId: auth.appId ?? undefined,
         ...mcpRequestSessionContext(auth),
@@ -9964,9 +4683,10 @@ function ageOf(at: Date, now: Date = new Date()): string {
         db,
         clientId: auth.clientId ?? undefined,
         userId: auth.userId ?? undefined,
+        workerCredential: auth.workerCredential,
         apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
         appId: auth.appId ?? undefined,
-        sessionId: auth.sessionId ?? undefined,
+        ...mcpContextSessionFields(auth),
         roles: auth.roles as Context['roles'],
         organizationId: auth.organizationId ?? undefined,
       };
@@ -10021,13 +4741,14 @@ function ageOf(at: Date, now: Date = new Date()): string {
             db,
             clientId: auth.clientId ?? undefined,
             userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             // #3078: carry impersonation into the resolver, whose record gate refuses it and whose heartbeat (since #3078)
             // would otherwise drive the impersonated user's session. /mcp rejects an impersonation JWT at init, so this
             // is defence in depth, as in the other delegations that pass it.
             impersonation: auth.impersonation ?? undefined,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -10130,9 +4851,10 @@ function ageOf(at: Date, now: Date = new Date()): string {
             db,
             clientId: auth.clientId ?? undefined,
             userId: auth.userId ?? undefined,
+            workerCredential: auth.workerCredential,
             apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, // #1868: the shared authorized tx re-checks the presented key
             appId: auth.appId ?? undefined,
-            sessionId: auth.sessionId ?? undefined,
+            ...mcpContextSessionFields(auth),
             roles: auth.roles as Context['roles'],
             organizationId: auth.organizationId ?? undefined,
           },
@@ -10151,7 +4873,8 @@ function ageOf(at: Date, now: Date = new Date()): string {
     },
   );
 
-  registerValidateTools(server, { auth, scopeCtx });
+  coreTools.validation(coreMcpHost);
+  registerSyncGraphTool(server, { auth, scopeCtx });
 
   return server;
 }
@@ -10208,80 +4931,3 @@ function withSessionField(shape: Record<string, unknown>): Record<string, unknow
   }
   return widened;
 }
-
-// ── #2260: parameter shapes, built ONCE per process ──────────────────────────
-// A shape is pure data (no session state: moved here only because nothing in it resolves to a
-// function- or block-scoped binding, so `tsc` rejects one that captures `auth` or any other
-// per-session value). Every MCP session registers these same objects instead of rebuilding ~15 MB.
-
-const governedDoorArgs = {
-  authoredWith: AUTHORED_WITH_ARG,
-  urn: z.string().describe('Fully-qualified node URN (hrn:node:<root>:<memory>:<loc>).'),
-  name: z.string().optional().describe('Node name. Required when creating.'),
-  description: z.string().optional().describe('Short description'),
-  abstract: z.string().optional().describe('Paragraph-length summary (max 2000 chars); for the long form use `content`.'),
-  content: z.string().optional().describe('Markdown content'),
-  // The same lenient schema as the generic node tools ("a,b" or an array),
-  // so a call the generic tool accepted replays through the door
-  // unchanged (@codex, PR #1305).
-  tags: tagsInputSchema.optional().describe('Tags'),
-  nodeType: z.string().optional().describe('Node classification. Distinct from the governed kind — see Node.role.'),
-  seq: z.number().optional().describe('Sort order among siblings (lower values first)'),
-  properties: jsonObjectInput().optional().describe('Structured key-value properties'),
-  data: jsonObjectInput().optional().describe('Runtime data bag'),
-};
-
-/** #4864: the CREATE door's own arguments, beside the shared ones. Absent from the update door: an edit never lists a task. */
-const taskCreateArgs = {
-  ...governedDoorArgs,
-  agent: z.string().optional().describe('The Agent (ID or URN) whose tasks index lists this task. Give it with `trigger`; the task must be created in that Agent\'s own system memory.'),
-  trigger: z.string().optional().describe('The trigger label of the tasks-index edge: what the Agent\'s task list shows for this task. One line of at most 200 characters. Give it with `agent`.'),
-  skill: z
-    .object({ name: z.string(), description: z.string() })
-    .optional()
-    .describe('Opt-in skill export: writes an enabled properties.exports.claudeSkill block with this name and description, checked by the skill lint (an error refuses the whole call). Omit it and no block is written.'),
-};
-
-/**
- * The UPDATE doors additionally accept their own governed signal, so a
- * governed node can be RETIRED through the door that owns it. Absent from the
- * create args on purpose — there the tool is the statement of intent.
- */
-//
-// PER KIND, not shared (@copilot, PR #1203). A single arg set carrying both
-// signals reads as if both are actionable on both tools, and they are not:
-// `isRunnable` through the review door is refused by the gate every time,
-// because the review door owns the review kind and not the task kind. A
-// description that promises an argument the gate always refuses is worse than
-// no argument.
-const taskUpdateArgs = {
-  ...governedDoorArgs,
-  mergeExports: z
-    .boolean()
-    .optional()
-    .describe('Merge instead of replace (#1291). When true, the WHOLE `properties` is a PATCH, not only `exports`: named keys are replaced whole, except `exports`, which merges per host and per field (null removes a host); keys you do not name are kept, and the merge is atomic against concurrent edits. `properties` must then be an object. Omit or false: `properties` replaces the whole bag, as before.'),
-  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
-  isRunnable: z
-    .boolean()
-    .optional()
-    .describe('Set false to RETIRE this task — it stops being runnable. Omit to preserve. This door is the only way to change it: the generic surface is refused, because clearing the signal is how a governed node is un-governed.'),
-};
-
-const reviewUpdateArgs = {
-  ...governedDoorArgs,
-  expectedRevision: z.number().int().positive().max(2_147_483_647).optional().describe('Optional positive Revision value from hadron_get_node. A mismatch refuses atomically with [node_write_conflict].'),
-  role: z
-    .string()
-    .nullable()
-    .optional()
-    .describe('Set null to RETIRE this node from the review kind. Omit to preserve. This door is the only way to change it, including moving it between "review" and a dotted "review.<sub-role>" (#1322). Setting it to another GOVERNED family ("spec" / "spec.*") is refused — that kind has its own door.'),
-};
-
-// #1345 review (@codex): the review family is authored here, sub-roles included.
-const reviewCreateArgs = {
-  ...governedDoorArgs,
-  role: z
-    .string()
-    .optional()
-    .describe('Which member of the review family to create: "review" (the default) or a dotted sub-role such as "review.security" (#1322). Anything outside the review family is refused.'),
-};

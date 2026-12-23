@@ -8,7 +8,7 @@
  *     the core identity row; an unknown tool connection is dropped silently.
  *   - At-least-once dedupe: the same (connectionId, envelopeId) dispatches
  *     ONCE — the duplicate is dropped before any consumer runs.
- *   - slack.command answers the /hadron usage text via the tool's respond
+ *   - slack.command answers the /amalit usage text via the tool's respond
  *     op (the Phase-2 acceptance round-trip); a failing respond call never
  *     errors the ingress.
  */
@@ -41,7 +41,7 @@ function commandEvent(overrides: Partial<InboundSlackEvent> = {}): InboundSlackE
     teamId: 'T0001',
     channelId: 'C0123',
     slackUserId: 'U0HUMAN',
-    command: '/hadron',
+    command: '/amalit',
     text: 'help',
     responseUrl: 'https://hooks.slack.test/r/1',
     triggerId: 'trig-1',
@@ -128,7 +128,7 @@ describe('POST /internal/slack-events', () => {
     expect(provider).toBe('slack');
     expect(operation).toBe('respond');
     expect(input).toMatchObject({ connectionId: 'tool-conn-slack', responseUrl: 'https://hooks.slack.test/r/1' });
-    expect(String(input.text)).toContain('/hadron find');
+    expect(String(input.text)).toContain('/amalit find'); // #7947: the typed command; slackEvents.usageCommand7947.test.ts
   });
 
   it('drops an unknown tool connection silently (202, no consumer)', async () => {

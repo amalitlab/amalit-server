@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
 import { resolveRoleAgentTickers } from './roleAgentSubscriptions.js';
 import { mentionReach, mentionReachSql, reachEnvelopeOf } from '../../../platform/lib/mentionReach.js';
 import { enrichTickWakes } from './tickActions.js';
@@ -23,7 +24,7 @@ import { enrichTickWakes } from './tickActions.js';
 // the channels pass. They wake at once like a mention, under the same floor
 // and budget, and are acknowledged per event through the v2 proof.
 //
-// STOPPED SHORT-LIVED WORKERS (#4234): a worker of a SHORT_LIVED Agent with no
+// STOPPED SHORT-LIVED WORKERS (#4234): a SHORT_LIVED worker (#6211: its own lifecycle, else its Agent's) with no
 // open session is not running, so it is due nothing (`isStoppedShortLived`).
 // Nothing is moved: what was due stays due and is handed out once it runs.
 
@@ -43,6 +44,7 @@ import { BROADCAST_MENTION_TOKENS, mentionTokenOf } from '../../../platform/lib/
 import { currentTick, oldestUnackedTickAt, type TickerSchedule } from './ticks.js';
 import { liveAlarmTypes } from './alarmReasons.js';
 import { liveEventTypes } from './eventReasons.js';
+import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
 import { isWorkerDormant, toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import {
   relevantMentionCount,
@@ -144,7 +146,7 @@ function withoutTasks(wake: WorkerWake): WorkerWake | null {
 const utcDay = (d: Date): Date => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
 
 /**
- * #4234 (S11 of #4229): a worker of a SHORT_LIVED Agent that holds no open session is not running (its stint ended, or
+ * #4234 (S11 of #4229): a SHORT_LIVED worker (#6211: its own lifecycle, else its Agent's) that holds no open session is not running (its stint ended, or
  * it has not started yet), so no wake can be delivered to it. "Open" is the matcher's reach (`holdsOpenSession`: not
  * ended, not past its hard expiry, however quiet), not liveness: a running worker deep in one long turn still has a
  * terminal. A LONG_LIVED worker is never stopped by this rule.
@@ -182,7 +184,7 @@ async function readableWorkers(
     where,
     orderBy: { id: 'asc' },
     take,
-    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, agent: { select: { lifecycle: true } } },
+    select: { id: true, name: true, agentId: true, createdAt: true, heldByUserId: true, lifecycleOverride: true, agent: { select: { lifecycle: true } } },
   });
 }
 
@@ -446,8 +448,7 @@ async function latestPerWorker(db: Context['db'], workerIds: string[], probe: Pr
 }
 
 // #7497: the lock lives in platform (one advisory-lock statement keyed by the App); this path keeps its name.
-export { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
-import { lockWakeBudget } from '../../../platform/lib/agentTasks/appLocks.js';
+export { lockWakeBudget };
 
 export async function computeDueWakes(args: {
   ctx: Context;
@@ -714,7 +715,8 @@ export async function computeDueWakes(args: {
     // #4234 (S11 of #4229): a SHORT_LIVED worker with no open session is stopped between tasks and has no terminal to
     // type into, so it is handed nothing. Its mentions wait in the channel for its next run to read; a task starts that
     // run through the desired state (only a task starts it, G8), with the task as its first prompt.
-    if (isStoppedShortLived(w.agent.lifecycle, activity.get(w.id))) continue;
+    // #6211: the worker's own lifecycle when it has one, else its Agent's.
+    if (isStoppedShortLived(effectiveLifecycle(w.lifecycleOverride, w.agent.lifecycle), activity.get(w.id))) continue;
     const isDormant = isWorkerDormant(activity.get(w.id)?.lastActiveAt, settings.sessionDormancyDays, now);
     if (isDormant) {
       const n = relevantMentionCount(inputs, w.id, workerTokens);

@@ -15,8 +15,7 @@ import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { frameUntrustedMemoryContent } from './untrustedContent.js';
 import { truncateCodePoints } from './runner/tools/memorySearchTools.js';
 import { MAX_QUERY_CHARS } from '../../core/lib/retrieval/tsquery.js';
-import { SessionExpiredError } from '../../core/lib/nodeCrypto.js';
-import { isCiphertext } from '../../../shared/lib/crypto.js';
+import { hasSealedFields, SessionExpiredError } from '../../core/lib/nodeCrypto.js';
 import { sessionKeyCache } from '../../core/lib/sessionKeyCache.js';
 import { translateSessionExpired } from './channels.js';
 
@@ -176,13 +175,20 @@ export async function retrieveForTurn(
 
 /**
  * Blind delta F4 on #7373: node search decrypts a hit only when its memory's key is in the session key cache, and
- * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must never reach the provider, so a hit from an
+ * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must not reach the provider, so a hit from an
  * encrypted memory with no cached key fails the turn with the `SESSION_EXPIRED` the turn's history path raises for the
  * same state (`translateSessionExpired`), before anything of the turn is written.
  *
  * Blind N1 on #7373: the cache is read here after the search, so a key cached between the two would pass the check above
- * while the hit is still the stored envelope. A hit whose own fields are still ciphertext is refused the same way, whatever
- * the cache holds now: the retry finds the key and the search decrypts it.
+ * while the hit is still the stored envelope. A hit whose own fields are still an envelope that authenticates under that key
+ * (so a plaintext lookalike is not one) is refused the same way: the retry finds the key and the search
+ * decrypts it. What this check can and cannot see: a field that does NOT authenticate under the cached key (another key,
+ * damage) is not refused here, by the coordinator's ruling on #7551, and a plaintext that merely looks sealed passes as
+ * text. When the key was already cached at the search, `decryptNodesBatch` has decrypted every hit and thrown on such a
+ * field first, so it never gets here. In the race above (searched with no key, key cached after) a stored envelope that
+ * does not authenticate under the key that arrived does reach this check, is judged plaintext, and passes as text: it is
+ * ciphertext of the memory, never its plaintext, and it is the limit of judging by authentication (the cached key is
+ * checked against the memory's verifier, so a stored envelope of this memory authenticates; one that does not is damage).
  */
 async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): Promise<void> {
   if (nodes.length === 0) return;
@@ -191,18 +197,9 @@ async function refuseLockedEncryptedHits(db: Context['db'], nodes: HitNode[]): P
   );
   for (const node of nodes) {
     if (!encrypted.has(node.memoryId)) continue;
-    // Only an encrypted memory's hit is judged by its fields: a plaintext node may hold any text, a marker lookalike too.
-    if (!sessionKeyCache.getByMemoryId(node.memoryId) || stillEncrypted(node)) {
+    const key = sessionKeyCache.getByMemoryId(node.memoryId);
+    if (!key || hasSealedFields(node, key)) {
       translateSessionExpired(node.memoryId, () => { throw new SessionExpiredError(node.memoryId); });
     }
   }
-}
-
-/** A node still in the stored envelope: its content or abstract is a ciphertext marker, or its data is the `__enc` wrapper. */
-function stillEncrypted(node: HitNode): boolean {
-  if (isCiphertext(node.content) || isCiphertext(node.abstract)) return true;
-  const data = node.data;
-  if (data == null || typeof data !== 'object' || Array.isArray(data)) return false;
-  const keys = Object.keys(data);
-  return keys.length === 1 && keys[0] === '__enc' && typeof (data as { __enc?: unknown }).__enc === 'string';
 }

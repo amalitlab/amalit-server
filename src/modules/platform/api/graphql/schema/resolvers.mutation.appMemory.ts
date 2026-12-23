@@ -50,7 +50,7 @@ import { resolveAgentRef } from '../../../lib/entityRef/agentRef.js';
 import { AgentNotFoundError } from '../../../../../shared/lib/entityRef/errors.js';
 import { resolveMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
 import { agentSlugFromUrn, normalizeUrnForLookup } from '../../../../../shared/lib/urn.js';
-import { CURRENT_SCHEME } from '../../../../../shared/lib/urnScheme.js';
+import { currentUrnTypePrefixPattern } from '../../../../../shared/lib/urnScheme.js';
 import { refusedAppUserMemoryPrincipal, heldAppUserMemoryClasses, isUserOwnerOfApp } from './appUserMemoryEligibility.js';
 import { appUserMemorySlug, APP_USER_MEMORY_MAX_TAIL } from '../../../lib/appUserMemoryName.js';
 import { withFsProjectionRollback } from '../../../../core/lib/fsProjectionRollback.js';
@@ -838,6 +838,9 @@ export const appMemoryMutations = {
   },
 };
 
+/** The current schemes' `mem:` prefix, in any letter case. */
+const CURRENT_MEM_URN_PREFIX = currentUrnTypePrefixPattern('mem');
+
 /** Classes the attachable-memory picker never offers: `system` (refused by attach) and `app` (R3, Decided; cor:dmo:060:22). */
 const UNATTACHABLE_CLASSES = ['system', 'app'] as const;
 
@@ -877,7 +880,7 @@ export async function attachableMemoriesPage(
   const literal = (text: string) => text.replace(/[\\%_]/g, (c) => `\\${c}`);
   const raw = query?.trim() ?? '';
   const needle = literal(raw);
-  const urnNeedle = literal(raw.replace(new RegExp(`^${CURRENT_SCHEME}:mem:`, 'i'), ''));
+  const urnNeedle = literal(raw.replace(CURRENT_MEM_URN_PREFIX, ''));
   const where: Prisma.MemoryWhereInput = {
     id: { in: ids },
     deletedAt: null,

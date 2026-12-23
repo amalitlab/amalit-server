@@ -8,7 +8,7 @@ import { isTrustedRefusal } from '../../core/api/graphql/formatError.js';
 import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { AUTOMATION_GRANT_INSTRUCTION } from '../../platform/mcp/automationGrantInstructionShape.js';
-import { mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
+import { mcpContextSessionFields, mcpDelegatedPrincipal } from '../../auth/mcp/requestSession.js';
 
 export const SHAPE_SET_TEAM_SNAPSHOT_GRANT = {
   app: z.string().min(1), triggerKind: z.enum(['SCHEDULE', 'WEBHOOK']), triggerId: z.string().min(1),
@@ -21,10 +21,11 @@ export const SHAPE_LIST_TEAM_SNAPSHOT_GRANTS = {
   app: z.string().min(1), includeRevoked: z.boolean().optional(), limit: z.number().int().optional(), offset: z.number().int().optional(),
 };
 export function registerAutomationTeamSnapshotGrantTools(server: McpServer, { db, auth }: { db: PrismaClient; auth: AuthContext }) {
-  const ctx = (): Context => ({ db, transport: 'mcp', userId: auth.userId ?? undefined, appId: auth.appId ?? undefined,
-    appKeyId: auth.appKeyId ?? undefined, clientId: auth.clientId ?? undefined, sessionId: auth.sessionId ?? undefined,
+  const ctx = (): Context => ({ db, transport: 'mcp', userId: auth.userId ?? undefined,
+  workerCredential: auth.workerCredential, appId: auth.appId ?? undefined,
+    appKeyId: auth.appKeyId ?? undefined, clientId: auth.clientId ?? undefined, ...mcpContextSessionFields(auth),
     apiKeyId: auth.apiKeyId ?? undefined, signInId: auth.signInId, roles: auth.roles as Context['roles'],
-    organizationId: auth.organizationId ?? undefined, sessionBindingRefused: auth.sessionBindingRefused, impersonation: auth.impersonation,
+    organizationId: auth.organizationId ?? undefined, impersonation: auth.impersonation,
     ...mcpDelegatedPrincipal(auth) });
   const call = async (fn: () => Promise<unknown>) => {
     try { return { content: [{ type: 'text' as const, text: JSON.stringify(await fn()) }] }; }

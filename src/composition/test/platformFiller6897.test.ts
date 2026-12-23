@@ -1,0 +1,59 @@
+/**
+ * hadron-server#6897, PR 3a: a filler belongs to the module that PROVIDES it. What `platform` provides to `auth`, `core`
+ * and the database client is filled in `src/modules/platform/test/fill.ts`, not in the composition's `fillAboveCore.ts`.
+ * `analytics`' slot `requestCountsAsActivity` is the one slot `platform` fills that stays in the composition, because
+ * `platform` may not import `analytics`.
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { authNeeds } from '../../modules/auth/needs.js';
+import { coreNeeds } from '../../modules/core/needs.js';
+import { dbClientNeeds } from '../../shared/integrations/db/needs.js';
+import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
+
+const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf8');
+const PLATFORM_PROVIDES = /\b(authNeeds|coreNeeds|dbClientNeeds)\.provide\(\s*'[A-Za-z]+',\s*'platform'/g;
+const PLATFORM_HANDLERS = /register(OwnerRootRenamed|UsersMerged)Handler\('platform'/g;
+
+describe('platform registers its own test fillers (#6897)', () => {
+  const above = read('src/composition/test/fillAboveCore.ts');
+  const own = read('src/modules/platform/test/fill.ts');
+
+  it("fillAboveCore.ts fills none of `platform`'s own slots of auth, core or the database client", () => {
+    expect(above.match(PLATFORM_PROVIDES) ?? []).toEqual([]);
+    expect(above.match(PLATFORM_HANDLERS) ?? []).toEqual([]);
+  });
+
+  it("platform/test/fill.ts fills them, and imports no module above platform", () => {
+    // The count is not a literal: the slots the filler fills are read back from the three registers it fills (a slot
+    // counts when `platform` is among its providers), so adding a filler to fill.ts raises both sides together and a
+    // call this file's pattern cannot see (a second spelling of `provide`) fails here instead of passing unnoticed.
+    // The call is idempotent: a slot's provider is keyed by name.
+    fillPlatformForTests();
+    const filledByPlatform = [authNeeds, coreNeeds, dbClientNeeds]
+      .flatMap((needs) => Object.entries(needs.providers() as Record<string, string[]>).filter(([, who]) => who.includes('platform')));
+    expect(
+      (own.match(PLATFORM_PROVIDES) ?? []).length,
+      'fill.ts has a `provide(<slot>, \'platform\', ...)` call the registers do not show as platform-filled, or the reverse: see src/modules/platform/test/fill.ts',
+    ).toBe(filledByPlatform.length);
+    expect(filledByPlatform.length, 'platform fills at least one slot').toBeGreaterThan(0);
+    // The two owner-root handlers are named, not counted: a new one is added here with its name.
+    expect([...own.matchAll(PLATFORM_HANDLERS)].map((m) => m[1])).toEqual(['OwnerRootRenamed', 'UsersMerged']);
+    const above = /from '(?:\.\.\/)+(?:modules\/)?(proj|team|chatbot|analytics|billing|fed|tools\/gh|composition)\//;
+    expect(own.split('\n').filter((l) => l.startsWith('import') && above.test(l))).toEqual([]);
+  });
+
+  it('the composition runs platform\'s filler before the modules above', () => {
+    expect(above).toContain('fillPlatformForTests();');
+    // Whatever the modules above still fill in `fillAboveCore.ts` (the first `<module>Needs.provide(` line, whichever
+    // module it is) and the fillers of `proj` and `team` come after platform's block, so the pin names no one filler (#8046 F3).
+    const platformAt = above.indexOf('fillPlatformForTests();');
+    const firstProvide = above.search(/^\s*\w+Needs\.provide\(/m);
+    expect(firstProvide, 'fillAboveCore.ts still fills a slot itself').toBeGreaterThan(0);
+    expect(platformAt).toBeGreaterThanOrEqual(0);
+    expect(platformAt).toBeLessThan(firstProvide);
+    expect(platformAt).toBeLessThan(above.indexOf('fillProjForTests();'));
+    expect(platformAt).toBeLessThan(above.indexOf('fillTeamForTests();'));
+  });
+});

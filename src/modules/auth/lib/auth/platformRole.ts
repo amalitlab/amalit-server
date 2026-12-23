@@ -20,6 +20,15 @@ export function isPlatformAdmin(ctx: Pick<AuthContext, 'roles'>): boolean {
 }
 
 /**
+ * Does this principal act for a user WITHOUT that user's platform roles, whatever the user row says? An impersonation
+ * (cor:aut, no privilege inheritance) and a worker session's credential (#1880, Holger's QMD). Every place that reads the
+ * roles of the user row again must ask this, or the re-read hands back what the credential was resolved without.
+ */
+export function carriesNoPlatformRole(auth: { impersonation?: unknown; workerCredential?: unknown }): boolean {
+  return Boolean(auth.impersonation || auth.workerCredential);
+}
+
+/**
  * #6715 (QMT A, QMX A; hrn:node:hadronmemory.com:specs:cor:dmo:050:13): the same caller with no platform role, for a gate
  * that must judge someone as the person they are on a door that returns or changes an Agent's instructions. Every org arm
  * that short-circuits on the platform ADMIN/OWNER role (`requireOrgRole`, `requireOwnerOrOrgRole`) then asks the caller's

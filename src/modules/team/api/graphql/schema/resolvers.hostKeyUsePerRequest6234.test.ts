@@ -199,9 +199,10 @@ describe('#6234 one host-key GraphQL request records one use', () => {
     expect(Number(nulls[0]!.n)).toBe(2);
     expect(stored.map((r) => [r.actions, r.operationIds])).toEqual([[[], []], [[], []]]);
     const page = await R.AppKey.hostUsesPage({ id: hostKeyId, appId: w.appId }, {}, asManager());
-    const byAction = Object.fromEntries(page.items.map((u: any) => [u.action, [u.actions, u.operationIds]]));
+    // #7479 (item 9): the lists are the `HostKeyUse` field resolvers', so a reader that returns the raw row gets them too
+    const byAction = Object.fromEntries(page.items.map((u: any) => [u.action, [R.HostKeyUse.actions(u), R.HostKeyUse.operationIds(u)]]));
     expect(byAction).toEqual({ report: [['report'], [opId]], read: [['read'], []] });
     const list = await R.AppKey.hostUses({ id: hostKeyId, appId: w.appId }, {}, asManager());
-    expect(list.map((u: any) => u.actions)).toEqual(expect.arrayContaining([['report'], ['read']]));
+    expect(list.map((u: any) => R.HostKeyUse.actions(u))).toEqual(expect.arrayContaining([['report'], ['read']]));
   });
 });

@@ -8,10 +8,15 @@
  *   pnpm modules:surface --out /tmp/surface-after      # on the branch
  *   diff -r /tmp/surface-before /tmp/surface-after     # empty when the surface is unchanged
  *
- * Three files:
+ * Six files:
  *
  * - `graphql.sdl`: the whole GraphQL schema, exactly what `pnpm schema:export` prints (sorted, from `typeDefs`).
  * - `auth-v1.sdl`: the schema of auth's own endpoint, `/auth/v1/graphql`, built the way the server builds it.
+ * - `core-v1.sdl`: the schema of core's own endpoint, `/core/v1/graphql` (#7910; #7860 left it out), built the way the
+ *   server builds it: core's part and the types of auth it names (`moduleSchemaParts` with auth below it).
+ * - `graphql-owners.json` and `graphql-inventory.json` (#7910, slice 1 of #7906): the module of every GraphQL field,
+ *   from the code (`graphql-owners.ts`). The first is the clients' table, root fields only; the second is the slices'.
+ *   Generated, never edited by hand.
  * - `mcp-tools.json`: what `tools/list` answers over MCP, for one principal of each kind that changes which tools
  *   register (`MCP_SURFACE_PRINCIPALS`, the same record the tool golden reads). Per tool: everything the server
  *   answers for it (name, description, input schema, annotations, and a title, output schema or `_meta` if a tool
@@ -38,7 +43,11 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { typeDefs } from '../../src/composition/api/graphql/schema/typeDefs.js';
 import { moduleSchemaParts } from '../../src/composition/api/graphql/schema/moduleSchema.js';
 import { createMcpServerInstance } from '../../src/composition/mcp/server.js';
+import { resolvers } from '../../src/composition/api/graphql/schema/resolvers.js';
+import { modules } from '../../src/composition/modules.js';
 import { authModule } from '../../src/modules/auth/module.js';
+import { coreModule } from '../../src/modules/core/module.js';
+import { collectOwners } from './graphql-owners.js';
 import type { AuthContext } from '../../src/modules/auth/middleware/auth.js';
 import { isProcessEntry } from '../../src/shared/jobs/isProcessEntry.js';
 import { MCP_SURFACE_PRINCIPALS } from '../../src/shared/test/mcpSurfacePrincipals.js';
@@ -102,10 +111,14 @@ export async function mcpToolList(server: McpServerInstance): Promise<Array<{ na
 export async function collectSurface(build: (auth: Record<string, unknown>) => McpServerInstance = buildMcpServer): Promise<Record<string, string>> {
   const tools: Record<string, unknown> = {};
   for (const [principal, auth] of Object.entries(MCP_SURFACE_PRINCIPALS)) tools[principal] = await mcpToolList(build(auth));
+  const { owners, inventory } = await collectOwners({ typeDefs, resolvers, manifests: modules });
   return {
     'graphql.sdl': sortedSdl(typeDefs),
     'auth-v1.sdl': sortedSdl(moduleSchemaParts(authModule.graphql).typeDefs),
+    'core-v1.sdl': sortedSdl(moduleSchemaParts(coreModule.graphql, [authModule.graphql]).typeDefs),
     'mcp-tools.json': stableJson(tools),
+    'graphql-owners.json': stableJson(owners),
+    'graphql-inventory.json': stableJson(inventory),
   };
 }
 
@@ -121,7 +134,7 @@ export function outDirOf(argv: readonly string[]): string | null {
 async function main(): Promise<void> {
   const dir = outDirOf(process.argv.slice(2));
   if (!dir) {
-    console.error('Usage: pnpm modules:surface --out <directory>   (writes graphql.sdl, auth-v1.sdl and mcp-tools.json there)');
+    console.error('Usage: pnpm modules:surface --out <directory>   (writes the surface files there; see scripts/modules/README.md)');
     process.exit(2);
   }
   const files = await collectSurface();

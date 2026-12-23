@@ -49,7 +49,7 @@ export async function recordSessionOutcome(
 
   const target = await db.session.findUnique({
     where: { id: sessionId },
-    select: { appId: true, userId: true, launchOperationId: true, memoryId: true, deletedAt: true },
+    select: { id: true, appId: true, userId: true, launchOperationId: true, memoryId: true, deletedAt: true },
   });
   if (!target || target.deletedAt) return { kind: 'not_found' };
   try {

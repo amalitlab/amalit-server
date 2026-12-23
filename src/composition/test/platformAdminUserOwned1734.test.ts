@@ -304,6 +304,8 @@ describe('4 and 5. No host command, no held worker, no content', () => {
     await joinPat();
     for (const [type, args] of ops()) expect([type, await refusal(issue(type, args, asPat()))]).toEqual([type, 'HOST_OPERATION_NOT_PERMITTED']);
     expect(await refusal(M.setWorkerLeaveAlone({}, { input: { worker: kit.id, appRef: app.id, leaveAlone: true } }, asPat()))).toBe('WORKER_LEAVE_ALONE_NOT_PERMITTED');
+    // #6211: a worker's own lifecycle, the same manage-App door.
+    expect(await refusal(M.setWorkerLifecycle({}, { input: { worker: kit.id, appRef: app.id, lifecycle: 'SHORT_LIVED' } }, asPat()))).toBe('WORKER_LIFECYCLE_NOT_PERMITTED');
     expect(await refusal(M.setAppSweepMode({}, { appRef: app.id, mode: 'APPLY' }, asPat()))).toBe('FORBIDDEN');
   });
 

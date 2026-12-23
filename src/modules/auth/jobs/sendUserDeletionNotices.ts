@@ -28,6 +28,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { isEmailSenderConfigured, sendAccountDeletionNotice } from '../auth/email.js';
 import { decryptToken } from '../../../shared/lib/tokenCrypto.js';
 import { refuseDirectRun } from '../../../shared/jobs/isProcessEntry.js';
+import { runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const MAX_NOTICE_ATTEMPTS = 3;
 /** Longer than any sane provider call; a claim older than this is a crashed or hung pass. */
@@ -106,6 +107,9 @@ export async function processUserDeletionNotices(
   return terminal;
 }
 
+/** #7100: the name of this job's `job.pass` line and pass span (jobLine.ts). */
+export const USER_DELETION_NOTICE_JOB = 'user-deletion-notice';
+
 /** Start the recurring pass (every minute, first run after 30s): resumes PENDING intents after a restart or a failed try. */
 export function startUserDeletionNoticeLoop(
   db: PrismaClient,
@@ -115,7 +119,7 @@ export function startUserDeletionNoticeLoop(
   const initialDelayMs = options.initialDelayMs ?? 30 * 1000;
   const run = async () => {
     try {
-      await processUserDeletionNotices(db);
+      await runJobPass(USER_DELETION_NOTICE_JOB, () => processUserDeletionNotices(db));
     } catch (err) {
       console.error('[user-deletion-notice] pass failed:', err);
     }

@@ -460,6 +460,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_edges_type_not_blank",
+      "kind": "check-constraint",
+      "file": "edge-type-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_fresh_sign_in_shape",
       "kind": "check-constraint",
       "file": "fresh-sign-in-invariants.sql",
@@ -832,6 +838,12 @@
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
     },
     {
+      "name": "chk_pending_edges_type_not_blank",
+      "kind": "check-constraint",
+      "file": "edge-type-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
       "name": "chk_pending_email_sign_in_shape",
       "kind": "check-constraint",
       "file": "pending-email-sign-in-invariants.sql",
@@ -1139,6 +1151,12 @@
     },
     {
       "name": "chk_worker_session_credential_shape",
+      "kind": "check-constraint",
+      "file": "worker-session-credential-invariants.sql",
+      "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
+    },
+    {
+      "name": "chk_worker_session_credential_switch_on_single",
       "kind": "check-constraint",
       "file": "worker-session-credential-invariants.sql",
       "why": "CHECK constraint enforcing a platform invariant; Prisma schema language cannot express CHECK constraints (it has unique and foreign-key constraints)."
