@@ -40,7 +40,7 @@ import { publicKnowledgeAmong, readsPublicKnowledgeWithoutUser } from '../lib/au
 import type { WriteDestination } from '../lib/auth/writeDestination.js';
 import { isInstallMemoryRow } from '../lib/auth/installMemoryRow.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
-import { credentialKeeps, credentialNarrows, keepCredentialReach } from '../lib/auth/credentialReach.js';
+import { credentialReaches, credentialIsNarrowed, narrowToCredentialReach } from '../lib/auth/credentialReach.js';
 import type { StrictOwnerHoldBatch } from '../needs.js';
 import { isAppTenantRow } from '../lib/auth/appIdTenant.js';
 import { actsAsThemselves, granteeShareAccess, type KnownGranteeShares } from '../lib/auth/granteeShareAccess.js';
@@ -210,10 +210,10 @@ export async function getMemoryAccess(
 
   // #1880 (S4): a worker session's credential keeps only what the register's `sessionCredentialReach` leaves it: a
   // memory it may not read leaves the map, and one it may read but not write is read-only.
-  if (access.size > 0 && credentialNarrows(auth)) {
+  if (access.size > 0 && credentialIsNarrowed(auth)) {
     const ids = [...access.keys()];
-    const readable = new Set(await keepCredentialReach(db, auth, ids, 'read'));
-    const writable = new Set(await keepCredentialReach(db, auth, ids.filter((id) => access.get(id) === 'READ_WRITE'), 'write'));
+    const readable = new Set(await narrowToCredentialReach(db, auth, ids, 'read'));
+    const writable = new Set(await narrowToCredentialReach(db, auth, ids.filter((id) => access.get(id) === 'READ_WRITE'), 'write'));
     for (const id of ids) {
       if (!readable.has(id)) access.delete(id);
       else if (access.get(id) === 'READ_WRITE' && !writable.has(id)) access.set(id, 'READ_ONLY');
@@ -461,7 +461,7 @@ interface MemoryWriteRowOptions extends ShareArmOptions {
    * (that is {@link canWriteToMemory}, which still asks `isMember` with its hold).
    */
   teamSpaceMemberIds?: ReadonlySet<string>;
-  /** #7952: the rows of the batch the caller's worker-session credential keeps for a write (`keepCredentialReach`), read once; unset, `credentialKeeps` asks per row. */
+  /** #7952: the rows of the batch the caller's worker-session credential keeps for a write (`narrowToCredentialReach`), read once; unset, `credentialReaches` asks per row. */
   credentialKeptIds?: ReadonlySet<string>;
 }
 
@@ -495,7 +495,7 @@ async function canWriteToMemoryRow(
 ): Promise<boolean> {
   // #1880 (S4): the holder's gates first, then a worker session's credential narrows.
   if (!await canWriteToMemoryRowAsHolder(db, auth, memory, opts)) return false;
-  return opts.credentialKeptIds ? opts.credentialKeptIds.has(memory.id) : await credentialKeeps(db, auth, memory.id, 'write');
+  return opts.credentialKeptIds ? opts.credentialKeptIds.has(memory.id) : await credentialReaches(db, auth, memory.id, 'write');
 }
 
 async function canWriteToMemoryRowAsHolder(
@@ -695,7 +695,7 @@ export async function filterWritableMemoryIds(
   const teamSpaceMemberIds = memories.some((m) => m.ownerUserId !== null)
     ? await memoryAccessRules().personOwnedAppIdMembers.members({ db, caller: auth, rows: memories })
     : new Set<string>();
-  const credentialKeptIds = credentialNarrows(auth) ? new Set(await keepCredentialReach(db, auth, memories.map((m) => m.id), 'write')) : undefined;
+  const credentialKeptIds = credentialIsNarrowed(auth) ? new Set(await narrowToCredentialReach(db, auth, memories.map((m) => m.id), 'write')) : undefined;
   const writable = new Set<string>();
   for (const memory of memories) {
     if (await canWriteToMemoryRow(db, auth, memory, { definitionIds, access, knownShares, batchReach, teamSpaceMemberIds, credentialKeptIds })) writable.add(memory.id);
@@ -789,15 +789,17 @@ function readsOwnNoAppHolding(auth: AuthContext, memory: MemoryReadRow): boolean
   return !binding.sessionId && binding.sessionBindingRefused !== true;
 }
 
-/** Apply the canonical MCP memory-read gate to a row that is already loaded. */
-/** The row read gate: the holder's gates ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4). */
+/**
+ * Apply the canonical MCP memory-read gate to a row that is already loaded: the holder's gates
+ * ({@link canReadMemoryRowAsHolder}), then a worker session's credential narrows (#1880 S4).
+ */
 async function canReadMemoryRow(
   db: DbClient,
   auth: AuthContext,
   memory: MemoryReadRow,
   opts: MemoryReadRowOptions = {},
 ): Promise<boolean> {
-  return await canReadMemoryRowAsHolder(db, auth, memory, opts) && await credentialKeeps(db, auth, memory.id, 'read');
+  return await canReadMemoryRowAsHolder(db, auth, memory, opts) && await credentialReaches(db, auth, memory.id, 'read');
 }
 
 async function canReadMemoryRowAsHolder(

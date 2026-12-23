@@ -351,7 +351,7 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/platform/api/graphql/schema/resolvers.mutation.chat.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.mutation.importNode.ts': 1,
   'src/modules/core/api/graphql/schema/resolvers.mutation.memory.ts': 4,
-  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 29,
+  'src/modules/core/api/graphql/schema/resolvers.mutation.node.ts': 32,
   'src/modules/specs/api/graphql/schema/resolvers.mutation.retireSpec.ts': 2,
   'src/modules/core/api/graphql/schema/resolvers.nodeApproval.ts': 1,
   'src/modules/platform/api/graphql/schema/resolvers.questions.ts': 3,

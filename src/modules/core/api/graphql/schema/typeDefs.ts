@@ -4499,6 +4499,8 @@ export const coreTypeDefs = `#graphql
     A share grantee cannot merge a shared personal memory into another memory,
     writer included: that is the owner's, and it is refused FORBIDDEN
     (hrn:node:hadronmemory.com:specs:cor:dmo:060:08).
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (with partialMerge when batches had committed); re-run the same call.
     """
     mergeMemories(input: MergeMemoriesInput!): Memory!
 
@@ -4827,6 +4829,8 @@ export const coreTypeDefs = `#graphql
     because both the slug and node locs change, other URN references among the
     moved nodes WILL break; and
     unresolved PendingEdges within the subtree are dropped.
+    A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT
+    (re-run the same call).
     """
     extractParentNodeToMemory(parentRef: ID!, targetUrn: String!, move: Boolean = false): Memory!
 

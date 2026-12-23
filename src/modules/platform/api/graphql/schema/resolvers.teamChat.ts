@@ -916,7 +916,7 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   // space) the App and the host are judged as the holder alone, as the cross-App author check does
   // (`{ db, userId, roles: [] }`). Only the post, and only a team space: a chat hosted anywhere else (the holder's
   // personal memory, a worker's working memory) stays under the credential's reach, and so does reading any chat.
-  const judge = mode === 'post' && ctx.workerCredential && app
+  const gateCaller = mode === 'post' && ctx.workerCredential && app
     ? ({ db: ctx.db, userId: ctx.userId, roles: [] } as unknown as Context)
     : ctx;
   // The READ gate decides existence; a reader who may not post gets FORBIDDEN
@@ -927,7 +927,7 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
     // `hostMemoryReadable` defers to. It runs FIRST — that ordering is the
     // precondition of the impersonation exception documented there.
     try {
-      await requireTeamChatAccess(judge, app, 'read');
+      await requireTeamChatAccess(gateCaller, app, 'read');
     } catch (e) {
       // Only the gate's refusal is "no match"; anything else is rethrown.
       if (isAppGateRefusal(e)) throw channelNotFound(ref);
@@ -939,8 +939,8 @@ async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 
   // end-user session out of the team space (Codex P1 on PR #1169); for a host
   // with no App it is the ENTIRE gate, and the reason a Channel may now live in
   // a `personal` memory without every AppMember of some App reading it.
-  if (!(await hostMemoryReadable(judge, channel.memoryId, app))) throw channelNotFound(ref);
-  if (mode === 'post') await requireChannelPostAccess(judge, app, channel.memoryId);
+  if (!(await hostMemoryReadable(gateCaller, channel.memoryId, app))) throw channelNotFound(ref);
+  if (mode === 'post') await requireChannelPostAccess(gateCaller, app, channel.memoryId);
   return {
     channelId: channel.id,
     lastSeq: channel.lastSeq,

@@ -40,7 +40,7 @@ describe('#3707: the shipped platform list', () => {
     expect(Object.fromEntries(PLATFORM_ACTIONS.map((a) => [a.name, a.issuerRule]))).toEqual({
       'workers.staff': 'APP_MANAGER', 'app.members': 'APP_MANAGER',
       'schedule.create': 'APP_SCHEDULE_ADMIN', 'webhook.create': 'APP_WEBHOOK_ADMIN',
-      'bootprompt.source.edit': 'APP_MANAGER', 'bootprompt.compile.approve': 'APP_MANAGER', 'secret.reveal': 'SECRET_READ_CLIENT', 'secret.use': 'SECRET_READ_CLIENT', 'worker.session.restart': 'APP_MANAGER', 'memory.read': 'MEMORY_READ_APPROVER', 'memory.write': 'MEMORY_WRITE_APPROVER', 'prod.read': 'APP_MANAGER', 'act.described': 'APP_MANAGER',
+      'bootprompt.source.edit': 'APP_MANAGER', 'bootprompt.compile.approve': 'APP_MANAGER_OWN_RIGHT', 'secret.reveal': 'SECRET_READ_CLIENT', 'secret.use': 'SECRET_READ_CLIENT', 'worker.session.restart': 'APP_MANAGER', 'memory.read': 'MEMORY_READ_APPROVER', 'memory.write': 'MEMORY_WRITE_APPROVER', 'prod.read': 'APP_MANAGER', 'act.described': 'APP_MANAGER',
     });
   });
 });
