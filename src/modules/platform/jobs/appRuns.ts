@@ -30,6 +30,7 @@ import { toNaiveUtc } from '../lib/sessionActivity.js';
 import { getBusClient } from '../../../shared/lib/bus/index.js';
 import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
 import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
+import { runToolPolicyAllows } from '../lib/runner/runToolNames.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
@@ -875,7 +876,7 @@ export interface RunExecutionDeps {
 /** Trigger payload + envelope, envelope wins; `__`-keys (plumbing like
  *  `__aiConfigName`) never leak into templates or conditions (D-MN-1).
  *  BOTH sources are filtered — a persisted envelope is history, not a
- *  trusted channel (PR-532 review, Copilot). Exported for hadron_spawn:
+ *  trusted channel (PR-532 review, Copilot). Exported for amalit_spawn:
  *  children inherit the parent's view as trigger payload (D-SP-3). */
 export function mergedView(
   eventData: unknown,
@@ -1182,7 +1183,7 @@ async function executeAppRunInner(
       let result: LlmResult;
       let extracted: Record<string, unknown> | null = null;
       let toolCalls: LlmToolLoopResult['toolCalls'] | null = null;
-      const hopLogs: string[] = []; // hadron_log sink → this hop's trail element
+      const hopLogs: string[] = []; // amalit_log sink → this hop's trail element
       try {
         if (spec.script) {
           // #670 (cor:agt:010:04): the declared call, no model. Args render BEFORE any admission (a missing
@@ -1382,7 +1383,7 @@ async function executeAppRunInner(
         finishedAt: Date.now(),
         tokensSpent: spent,
         // Tool-hop audit (plan-tools D-TL-7): what the LLM called + the
-        // author's hadron_log lines. Omitted entirely on non-tool hops.
+        // author's amalit_log lines. Omitted entirely on non-tool hops.
         ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
         ...(hopLogs.length > 0 ? { logs: hopLogs } : {}),
       });
@@ -1455,7 +1456,8 @@ async function activationVerdict(
     select: { status: true, policy: true, budgetActions: true, budgetTokens: true },
   });
   if (!run || run.status !== 'RUNNING') return 'CANCELLED';
-  if (!evaluatePolicyChain(action, parseRunPolicySnapshot(run.policy))) return 'POLICY';
+  // #4534: a renamed run tool is allowed by a link that lists either of its names (runToolNames.ts).
+  if (!runToolPolicyAllows(action, parseRunPolicySnapshot(run.policy))) return 'POLICY';
   if (run.budgetTokens != null && run.budgetTokens <= 0) return 'BUDGET'; // zeroed = kill switch
   const cost = opts.actionCost ?? 0;
   if (cost > 0) {

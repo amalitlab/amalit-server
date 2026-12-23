@@ -39,7 +39,10 @@ export async function mapDeadlockToWriteConflict<T>(memoryId: string, run: () =>
 /**
  * #1777 D1777-fence: the MCP twin of {@link mapDeadlockToWriteConflict}. A tool handler turns this into the typed,
  * retryable `[memory_write_conflict]` refusal; `memoryId` names the first operand only and a P2034 is not proof of a
- * deadlock (#1776). Not used inside a delegated `opts.transaction`, whose outer owner maps.
+ * deadlock (#1776). Not used inside a delegated `opts.transaction`, whose outer owner maps. The tools that map it, through
+ * {@link mapDeadlockToMemoryWriteConflictError}, are `amalit_create_node` and `amalit_update_node` (`nodeWriteTools.ts`),
+ * `amalit_create_parent_node` (`parentNodeTools.ts`) and `amalit_move_node` (`nodeDeleteMoveTools.ts`); each handler turns it
+ * into the refusal. Another tool's deadlock victim is not mapped here: a tool that takes the same locks must wrap its transaction too.
  */
 export class MemoryWriteConflictError extends Error {
   constructor(readonly memoryId: string) {

@@ -1,6 +1,6 @@
 /**
- * Node tools (plan-tools D-TL-2, phase 3): hadron_read_node /
- * hadron_create_node / hadron_update_node — the first tools a flow's LLM
+ * Node tools (plan-tools D-TL-2, phase 3): amalit_read_node /
+ * amalit_create_node / amalit_update_node — the first tools a flow's LLM
  * can call to ACT on the graph, under the run principal. Names follow the
  * MCP convention (locked); the write tools carry FULL MCP arg parity
  * (Holger review 2026-07-07 — e.g. `seq` so an appended chat message gets
@@ -77,7 +77,7 @@ function principalAuth(ctx: RunToolContext): AuthContext {
 }
 
 export const amalitReadNode: RunToolDef = {
-  name: 'hadron_read_node',
+  name: 'amalit_read_node',
   description:
     'Read an Amalit node by fully-qualified URN (hrn:node:<root>:<memory>:<loc>). Returns its name, ' +
     'content, and data. Same-organization nodes only.',
@@ -137,10 +137,10 @@ function runToolAuthoring(ctx: RunToolContext, args: Record<string, unknown>) {
 }
 
 export const amalitCreateNode: RunToolDef = {
-  name: 'hadron_create_node',
+  name: 'amalit_create_node',
   description:
     'Create a new Amalit node at the given fully-qualified URN (hrn:node:<root>:<memory>:<loc>). ' +
-    'Fails if a node already exists there — use hadron_update_node to change one. ' +
+    'Fails if a node already exists there — use amalit_update_node to change one. ' +
     'Set seq when appending ordered items of an ordinary node type. The default nodeType is record, and a record (or chat-message) outside a Channel refuses an explicit seq (SEQ_PROTECTED): seq is protected conversation order. ' +
     'When the memory\'s owner has reached its node limit, nothing is written and the result is created: false with an error whose code is OWNER_LIMIT_REACHED.',
   inputSchema: {
@@ -164,7 +164,7 @@ export const amalitCreateNode: RunToolDef = {
           loc,
           nodeType: 'record',
           ...pickWriteFields(args),
-          reason: `run tool hadron_create_node (run ${ctx.run.id})`,
+          reason: `run tool amalit_create_node (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
         'create',
@@ -177,7 +177,7 @@ export const amalitCreateNode: RunToolDef = {
       if (refused) return { created: false, urn, ...refused };
       const code = (err as { extensions?: { code?: string } }).extensions?.code;
       if (code === 'NodeLocConflictError') {
-        throw new Error(`Node already exists at "${urn}" — use hadron_update_node.`);
+        throw new Error(`Node already exists at "${urn}" — use amalit_update_node.`);
       }
       throw err;
     }
@@ -185,7 +185,7 @@ export const amalitCreateNode: RunToolDef = {
 };
 
 export const amalitUpdateNode: RunToolDef = {
-  name: 'hadron_update_node',
+  name: 'amalit_update_node',
   description:
     'Update an existing Amalit node by fully-qualified URN. Only the fields you pass ' +
     'change; `data` merges shallowly into the existing data (your keys win, others stay).',
@@ -204,7 +204,7 @@ export const amalitUpdateNode: RunToolDef = {
       // review, Copilot): null/array/scalar `data` is a loud tool error,
       // not a surprising merge.
       if (fields.data === null || typeof fields.data !== 'object' || Array.isArray(fields.data)) {
-        throw new Error(`hadron_update_node: "data" must be a plain object (got ${Array.isArray(fields.data) ? 'array' : typeof fields.data}).`);
+        throw new Error(`amalit_update_node: "data" must be a plain object (got ${Array.isArray(fields.data) ? 'array' : typeof fields.data}).`);
       }
       // Shallow merge, patch wins — amalit_update_node_data semantics.
       const existing =
@@ -219,7 +219,7 @@ export const amalitUpdateNode: RunToolDef = {
           memoryId: memory.id,
           loc,
           ...fields,
-          reason: `run tool hadron_update_node (run ${ctx.run.id})`,
+          reason: `run tool amalit_update_node (run ${ctx.run.id})`,
         } as never,
         ctx.principal,
         'update',

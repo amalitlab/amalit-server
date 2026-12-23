@@ -2,7 +2,7 @@ import { assertPinnedToolIdentity } from '../../automation/pins.js';
 /**
  * Dynamic run tools backed by REGISTERED HOME ASSISTANT INSTANCES (the
  * hadrontool-home-assistant tool). The static registry in index.ts covers
- * built-in `hadron_*` tools; anything named `ha__<slug>__<op>` resolves
+ * built-in `amalit_*` tools; anything named `ha__<slug>__<op>` resolves
  * here instead — against the run org's HomeAssistantInstance rows and the
  * CLOSED op catalog in src/lib/homeAssistant.ts (no live tools/list; the
  * defs are static, which is the whole point: deterministic passthroughs,

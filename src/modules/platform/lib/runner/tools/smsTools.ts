@@ -1,5 +1,5 @@
 /**
- * SMS tools (hadrontool-twilio): hadron_send_sms — send ONE outbound SMS
+ * SMS tools (hadrontool-twilio): amalit_send_sms — send ONE outbound SMS
  * through the platform Twilio account via the internal SMS capability tool.
  *
  * Intent: internal/staff notifications, not a mass-campaign channel. That is
@@ -8,7 +8,7 @@
  *
  * Governance — outbound communication is the most-gated action class:
  *  1. Policy chain: the kernel gates every call via
- *     checkActivation('tool.hadron_send_sms', {actionCost: 1}) — the tool
+ *     checkActivation('tool.amalit_send_sms', {actionCost: 1}) — the tool
  *     must be activated for the run AND the run must have action-budget
  *     headroom (cor:agt:010:02).
  *  2. Daily counters (cor:acl:050:04 tier 1): each send consumes `sms.send`
@@ -70,7 +70,7 @@ async function refundSmsQuota(db: PrismaClient, scopeKind: QuotaScopeKind, scope
 }
 
 export const amalitSendSms: RunToolDef = {
-  name: 'hadron_send_sms',
+  name: 'amalit_send_sms',
   description:
     'Send ONE SMS text message to a phone number. Intended for internal/staff ' +
     'notifications (alerts, reminders, briefing pings) — not bulk messaging: every ' +
@@ -94,14 +94,14 @@ export const amalitSendSms: RunToolDef = {
   cost: 1,
   execute: async (ctx, args) => {
     // #5077: organization-only; a person's run is refused before any query or counter.
-    const runOrgId = requireOrgTenantForTool(requireOwnerRefOf(ctx.run), 'hadron_send_sms');
+    const runOrgId = requireOrgTenantForTool(requireOwnerRefOf(ctx.run), 'amalit_send_sms');
     const to = String(args.to ?? '').trim();
     const body = typeof args.body === 'string' ? args.body : '';
     if (!E164_RE.test(to)) {
-      throw new Error('hadron_send_sms: "to" must be an E.164 phone number, e.g. "+15551234567".');
+      throw new Error('amalit_send_sms: "to" must be an E.164 phone number, e.g. "+15551234567".');
     }
     if (body.length === 0 || body.length > MAX_SMS_BODY_CHARS) {
-      throw new Error(`hadron_send_sms: "body" must be 1-${MAX_SMS_BODY_CHARS} characters.`);
+      throw new Error(`amalit_send_sms: "body" must be 1-${MAX_SMS_BODY_CHARS} characters.`);
     }
     // Config preflight BEFORE any governance touch: an unconfigured
     // deployment must not drain the scarce counters/ticket ledger on
@@ -118,12 +118,12 @@ export const amalitSendSms: RunToolDef = {
     // counter consumed; mintAppRun's run.execute pattern).
     const { db, run } = ctx;
     if (!(await consumeQuota(db, 'app', run.appId, 'sms.send', defaultQuotaLimit('app', 'sms.send')))) {
-      ctx.log(`hadron_send_sms: skipped — app SMS quota exhausted (to ${masked})`);
+      ctx.log(`amalit_send_sms: skipped — app SMS quota exhausted (to ${masked})`);
       return { isError: true, error: 'Daily SMS quota for this App is exhausted. Do not retry today.' };
     }
     if (!(await consumeQuota(db, 'org', runOrgId, 'sms.send', defaultQuotaLimit('org', 'sms.send')))) {
       await refundSmsQuota(db, 'app', run.appId);
-      ctx.log(`hadron_send_sms: skipped — organization SMS quota exhausted (to ${masked})`);
+      ctx.log(`amalit_send_sms: skipped — organization SMS quota exhausted (to ${masked})`);
       return { isError: true, error: 'Daily SMS quota for this organization is exhausted. Do not retry today.' };
     }
 
@@ -133,7 +133,7 @@ export const amalitSendSms: RunToolDef = {
     if (!(await consumeActionTicket(db, { organizationId: runOrgId }, run.appId, 'comm.outbound', run.id))) {
       await refundSmsQuota(db, 'app', run.appId);
       await refundSmsQuota(db, 'org', runOrgId);
-      ctx.log(`hadron_send_sms: skipped — no comm.outbound ticket (to ${masked})`);
+      ctx.log(`amalit_send_sms: skipped — no comm.outbound ticket (to ${masked})`);
       return {
         isError: true,
         error:
@@ -152,7 +152,7 @@ export const amalitSendSms: RunToolDef = {
         // Tool-level rejection (bad number, unauthorized account, rate
         // limit…) — the model should see it and adapt, not TOOL_FAIL.
         const smsErrorCode = typeof err.extensions.smsErrorCode === 'string' ? err.extensions.smsErrorCode : undefined;
-        ctx.log(`hadron_send_sms: rejected${smsErrorCode ? ` (${smsErrorCode})` : ''} (to ${masked})`);
+        ctx.log(`amalit_send_sms: rejected${smsErrorCode ? ` (${smsErrorCode})` : ''} (to ${masked})`);
         return {
           isError: true,
           error: `The SMS was not sent: ${err.message} Do not retry with the same input.`,
@@ -164,7 +164,7 @@ export const amalitSendSms: RunToolDef = {
       throw err;
     }
 
-    ctx.log(`hadron_send_sms: sent to ${masked} (${body.length} chars, sid ${result.sid})`);
+    ctx.log(`amalit_send_sms: sent to ${masked} (${body.length} chars, sid ${result.sid})`);
     return { sent: true, sid: result.sid, status: result.status, to: masked };
   },
 };

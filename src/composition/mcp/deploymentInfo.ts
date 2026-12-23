@@ -716,7 +716,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
 // and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
 // gates and every answer are unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.124.0';
+// 0.125.0 — CHANGED NAMES (flow run tools; stored content keeps working) (#4534 step 4, pull request 2): every run tool a flow node names is
+// `amalit_*` (`amalit_create_node` for `hadron_create_node`, `amalit_log`, `amalit_fail`, ...): the tool list a model is offered, a hop's
+// `toolCalls`, messages and the action `tool.amalit_*`. A node that declares a former name runs the same tool. An action policy that lists
+// `tool.hadron_x` or `tool.amalit_x` allows the tool under both names, and a present link that lists neither denies it under both; a call is
+// counted once. `effectiveActionPolicy` answers with the same reading. No GraphQL shape change (descriptions only), no migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.125.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

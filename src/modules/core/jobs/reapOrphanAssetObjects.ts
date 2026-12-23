@@ -10,7 +10,7 @@
  * collect keys first); an encrypted memory, whose `storageKey` a deletion
  * path usually cannot decrypt; an abandoned upload, whose bytes were PUT
  * but never completed; a failed best-effort compensation in
- * `hadron_store_file`; and, once staging becomes reachable, staged assets.
+ * `amalit_store_file`; and, once staging becomes reachable, staged assets.
  * All of them look identical from the bucket: an object with no row.
  *
  * **Encryption is not in the way.** `Asset.storageKey` is encrypted at

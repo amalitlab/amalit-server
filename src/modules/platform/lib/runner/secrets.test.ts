@@ -3,7 +3,7 @@
  * file pins:
  *   - the CSS cascade order (user → org) and first-match wins;
  *   - scope pinning and the no-user skip;
- *   - hadron_read_secret: value → model, trail line never carries the value;
+ *   - amalit_read_secret: value → model, trail line never carries the value;
  *   - loadWebFetchAuthSecret kind assertion + origin binding
  *     (assertUrlWithinPrefix evil-origin / near-miss cases).
  */
@@ -124,7 +124,7 @@ describe('resolveRunSecret — the CSS cascade', () => {
   });
 });
 
-describe('hadron_read_secret', () => {
+describe('amalit_read_secret', () => {
   it('returns the decrypted value + winning scope, and the trail line never carries the value', async () => {
     await seedGeneric('user', user.id, 'sk-super-secret');
     const out = await amalitReadSecret.execute(ctx, { name: 'api-key' });

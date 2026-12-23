@@ -28,14 +28,19 @@ const held: Array<[string, string]> = [];
 
 function tools(host: Partial<Pick<CoreMcpHost, 'keyHolderOf' | 'holdKeyOnNamedSession' | 'namedSessionRefusal'>>) {
   const handlers = new Map<string, Handler>();
-  const fake = { tool: (name: string, _d: string, _s: unknown, handler: Handler) => handlers.set(name, handler) };
+  // The handler is the LAST argument of `tool()`, whatever sits between (description, shape, annotations).
+  const fake = { tool: (name: string, ...rest: unknown[]) => handlers.set(name, rest[rest.length - 1] as Handler) };
   registerMemoryKeyTools(fake as never, {
     auth: { userId, roles: ['READER'], clientId: `user:${userId}` } as AuthContext,
     keyHolderOf: host.keyHolderOf ?? (() => { throw new Error('keyHolderOf not stubbed'); }),
     holdKeyOnNamedSession: host.holdKeyOnNamedSession ?? (async () => { throw new Error('holdKeyOnNamedSession not stubbed'); }),
     namedSessionRefusal: host.namedSessionRefusal ?? (() => { throw new Error('namedSessionRefusal not stubbed'); }),
   });
-  return { unlock: handlers.get('amalit_unlock_memory')!, lock: handlers.get('amalit_lock_memory')! };
+  const unlock = handlers.get('amalit_unlock_memory');
+  const lock = handlers.get('amalit_lock_memory');
+  expect(typeof unlock, 'amalit_unlock_memory registered a handler').toBe('function');
+  expect(typeof lock, 'amalit_lock_memory registered a handler').toBe('function');
+  return { unlock: unlock!, lock: lock! };
 }
 
 beforeEach(async () => {
@@ -77,6 +82,24 @@ describe('#7902: the memory key tools through the CoreMcpHost members', () => {
     expect(unlocked.content[0]!.text).toContain('unlocked for your named session');
     expect(holds).toEqual([['named-session-7902', memory.id]]);
     expect(sessionKeyCache.hasMemory(memory.id)).toBe(false);
+  });
+
+  it('a named holder: lock releases the key of the named session by its URN, and no other holder\'s', async () => {
+    const named = `named-lock-${generateId()}`;
+    const other = `transport-${generateId()}`;
+    held.push([named, memory.id], [other, memory.id]);
+    // Hold the key for the named session and for another holder, through the unlock tool of each.
+    await tools({ keyHolderOf: () => ({ kind: 'transport', holder: named }) }).unlock({ memoryUrn: memory.id, passphrase: PASS });
+    await tools({ keyHolderOf: () => ({ kind: 'transport', holder: other }) }).unlock({ memoryUrn: memory.id, passphrase: PASS });
+    expect(sessionKeyCache.hasForSession(memory.id, named)).toBe(true);
+    const asked: string[] = [];
+    const t = tools({ keyHolderOf: (name) => { asked.push(name); return { kind: 'named', holder: named } satisfies MemoryKeyHolder; } });
+    const locked = await t.lock({ memoryUrn: `hrn:mem:${memory.urn}` });
+    expect(locked.isError).toBeFalsy();
+    expect(locked.content[0]!.text).toContain('locked for your named session');
+    expect(sessionKeyCache.hasForSession(memory.id, named)).toBe(false);
+    expect(sessionKeyCache.hasForSession(memory.id, other)).toBe(true);
+    expect(asked).toEqual(['amalit_lock_memory']);
   });
 
   it('a named session that ended meanwhile answers the host\'s namedSessionRefusal for that tool', async () => {

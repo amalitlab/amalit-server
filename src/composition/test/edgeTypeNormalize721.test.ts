@@ -2,7 +2,7 @@
  * hadron-server#721 slice 2 (cor:dmo:060:03): write-time normalization, the temporary shim. A writer that still supplies a bare
  * `next` / `next.*` name and no `type` gets `type = 'next'`; an EXPLICIT type always wins. The shim sets the type ONLY and never a
  * priority (ruling A on #721: the runner sorts priority, then name index, so deriving a priority would reorder). Removed in slice 4.
- * Doors: GraphQL createEdge / updateEdge / inline edge blocks, MCP hadron_create_edge / inline edges (`resolveEdgeRefs`).
+ * Doors: GraphQL createEdge / updateEdge / inline edge blocks, MCP amalit_create_edge / inline edges (`resolveEdgeRefs`).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../shared/integrations/db/client.js';
@@ -143,7 +143,7 @@ describe('#721 slice 2 inline edge blocks', () => {
   });
 });
 
-describe('#721 slice 2 MCP hadron_create_edge', () => {
+describe('#721 slice 2 MCP amalit_create_edge', () => {
   it('stores type next and no priority, and an identical replay is idempotent', async () => {
     const first = await addEdge({ sourceUrn: a.id, targetUrn: b.id, name: 'next.2.x', auth: auth() });
     expect('error' in first).toBe(false);

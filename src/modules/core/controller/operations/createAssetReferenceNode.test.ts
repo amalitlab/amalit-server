@@ -131,7 +131,7 @@ describe('createAssetReferenceNode', () => {
 
     expect(node.nodeType).toBe('reference');
     expect(node.loc).toBe('files:plan');
-    // Same data.asset shape hadron_store_file writes — one shape for
+    // Same data.asset shape amalit_store_file writes — one shape for
     // both origins, so readers don't branch on how the file got here.
     const data = node.data as { asset: Record<string, unknown> };
     expect(data.asset).toMatchObject({

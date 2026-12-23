@@ -267,14 +267,14 @@ it.each(['entry', 'runAsSelf'] as const)('an authorized owner %s edit re-capture
 
 it('tool-loop wrapping preserves AUTOMATION_CHANGED and refuses the effect', async () => {
   const f = await fixture();
-  await db.node.update({ where: { id: f.entry.id }, data: { data: { tools: ['hadron_log'] } } });
+  await db.node.update({ where: { id: f.entry.id }, data: { data: { tools: ['amalit_log'] } } });
   await adopt(f);
   const run = await f.run();
   const effect = vi.fn();
   f.deps.llmTools = async (_run, _resolved, _request, _tools, opts) => {
     await db.node.update({ where: { id: f.next.id }, data: { content: 'tool-time edit' } });
-    try { await opts.onToolCall('tool.hadron_log', 0); }
-    catch (cause) { throw new ToolExecutionError('hadron_log', 'gate failed', { cause }); }
+    try { await opts.onToolCall('tool.amalit_log', 0); }
+    catch (cause) { throw new ToolExecutionError('amalit_log', 'gate failed', { cause }); }
     effect();
     throw new Error('unreachable');
   };

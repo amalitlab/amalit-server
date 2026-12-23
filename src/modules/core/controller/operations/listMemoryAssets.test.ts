@@ -248,7 +248,7 @@ describe('listMemoryAssets', () => {
   });
 
   it('lists run-created assets (uploadedBy NULL)', async () => {
-    // hadron_store_file writes uploadedBy: null; the old
+    // amalit_store_file writes uploadedBy: null; the old
     // `uploadedBy = caller` filter made those invisible to everyone.
     await db.asset.create({
       data: {

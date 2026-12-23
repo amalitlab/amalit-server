@@ -116,11 +116,11 @@ describe("the test setup fills platform's slot runTools", () => {
 
   it("with the server's tool list: the always-on tools, a known name's definition, and the unknown names", async () => {
     const { resolveRunTools, ALWAYS_ON_TOOLS } = await import('../lib/runner/tools/index.js');
-    const names = ['hadron_read_node', 'no_such_tool'];
+    const names = ['amalit_read_node', 'no_such_tool'];
     const asked = await platformNeeds.use('runTools')(names);
     const direct = resolveRunTools(names);
     expect(asked.unknown).toEqual(['no_such_tool']);
-    expect(asked.tools.map((t) => t.name)).toEqual([...ALWAYS_ON_TOOLS.map((t) => t.name), 'hadron_read_node']);
+    expect(asked.tools.map((t) => t.name)).toEqual([...ALWAYS_ON_TOOLS.map((t) => t.name), 'amalit_read_node']);
     asked.tools.forEach((t, i) => expect(t).toBe(direct.tools[i]));
   });
 });

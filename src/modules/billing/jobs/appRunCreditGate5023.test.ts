@@ -66,7 +66,7 @@ beforeEach(async () => {
   // a two-hop flow (a -> b) and a flow whose second hop is a script (a -> s)
   const a = await makeNode('flow:a', { content: 'Say hello.' });
   const b = await makeNode('flow:b', { content: 'Say goodbye.' });
-  const s = await makeNode('flow:s', { data: { script: { call: { tool: 'hadron_create_node', args: { urn: `${mem}::tasks:from-script`, name: 'From script', content: 'made', nodeType: 'info' } } } } as never });
+  const s = await makeNode('flow:s', { data: { script: { call: { tool: 'amalit_create_node', args: { urn: `${mem}::tasks:from-script`, name: 'From script', content: 'made', nodeType: 'info' } } } } as never });
   await db.edge.createMany({ data: [
     { id: generateId(), memoryId, sourceId: a, targetId: b, name: 'next', loc: deriveEdgeLoc('flow:a', 'next', 'flow:b') },
   ] });

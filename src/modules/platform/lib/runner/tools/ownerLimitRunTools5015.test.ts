@@ -1,7 +1,7 @@
 /**
  * #5015 (Billing A7b, issue step 12; cor:agt:010:03): a run tool that creates a node hands the owner's `nodes` refusal to
  * the model as the tool's own error, and the run goes on. A handler throw is terminal (`TOOL_FAILED`, D-TL-6), so the
- * tools RETURN the refusal; `hadron_store_file` leaves no Asset row and no object behind.
+ * tools RETURN the refusal; `amalit_store_file` leaves no Asset row and no object behind.
  *
  * RED before the fix: both tools threw, and `admitAndExecuteTool` turned the throw into a `ToolExecutionError` (the run
  * failed TOOL_FAILED).
@@ -71,7 +71,7 @@ beforeEach(async () => {
 afterEach(() => reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: '' }));
 
 describe('#5015 run tools at the owner\'s nodes limit', () => {
-  it('hadron_create_node returns the refusal as the tool\'s result (no throw, so the run goes on) and writes nothing', async () => {
+  it('amalit_create_node returns the refusal as the tool\'s result (no throw, so the run goes on) and writes nothing', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
     const run = await mintRun(writerId);
     const out = await call(amalitCreateNode, run, { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
@@ -84,13 +84,13 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     expect(await db.node.count({ where: { memoryId, loc: 'fresh' } })).toBe(0);
   });
 
-  it('hadron_create_node on behalf of an organization OWNER carries the owner\'s id and the limit', async () => {
+  it('amalit_create_node on behalf of an organization OWNER carries the owner\'s id and the limit', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
     const out = await call(amalitCreateNode, await mintRun(ownerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
     expect(out.error).toMatchObject({ code: 'OWNER_LIMIT_REACHED', callerCanManageOwner: true, ownerId: orgId, limit: '1' });
   });
 
-  it('hadron_create_node in a run with no on-behalf-of user returns the form with no owner and no number', async () => {
+  it('amalit_create_node in a run with no on-behalf-of user returns the form with no owner and no number', async () => {
     // A run with no user writes through a signed `memory.write` grant its App holds (#5404; the #3278 path); an agent's item alone
     // does not admit it. Signed by the org OWNER, who manages the memory.
     await activeMemoryWriteGrant(appId, memoryId, { issuerUserId: ownerId, prefix: 'docs' });
@@ -103,13 +103,13 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     expect(await db.node.count({ where: { memoryId, loc: 'docs:fresh' } })).toBe(0);
   });
 
-  it('hadron_create_node still creates below the limit', async () => {
+  it('amalit_create_node still creates below the limit', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 2 } }) });
     const out = await call(amalitCreateNode, await mintRun(writerId), { urn: `hrn:node:${ORG_URN}:runmem:fresh`, name: 'fresh' });
     expect(out.created).toBe(true);
   });
 
-  it('hadron_store_file returns the refusal and leaves no Asset row and no object', async () => {
+  it('amalit_store_file returns the refusal and leaves no Asset row and no object', async () => {
     reloadOwnerDefaultLimitsForTests({ OWNER_DEFAULT_LIMITS: JSON.stringify({ organization: { nodes: 1 } }) });
     const run = await mintRun(writerId);
     const urn = `${ORG_URN}::runmem::files:report`;
@@ -123,7 +123,7 @@ describe('#5015 run tools at the owner\'s nodes limit', () => {
     expect(await db.node.count({ where: { memoryId, loc: 'files:report' } })).toBe(0);
   });
 
-  it('#5019: hadron_create_node and hadron_update_node return the node-size refusal and write nothing', async () => {
+  it('#5019: amalit_create_node and amalit_update_node return the node-size refusal and write nothing', async () => {
     vi.stubEnv('NODE_CONTENT_MAX_BYTES', '10');
     try {
       const run = await mintRun(writerId);

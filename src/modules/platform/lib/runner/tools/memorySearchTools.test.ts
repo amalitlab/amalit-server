@@ -5,17 +5,17 @@ import { admitAndExecuteTool, ToolDeniedError } from '../toolAdmission.js';
 import { resolveRunTools } from '../../../../../composition/lib/runner/tools/index.js';
 
 function tool() {
-  const found = resolveRunTools(['hadron_find_nodes']).tools.find(t => t.name === 'hadron_find_nodes');
+  const found = resolveRunTools(['amalit_find_nodes']).tools.find(t => t.name === 'amalit_find_nodes');
   expect(found, '#632 must register a distinct memory-search run tool').toBeDefined();
   return found!;
 }
 
 describe('#632 run memory search registry and model surface', () => {
   it('resolves explicitly at zero action cost, with its own policy handle', () => {
-    expect(resolveRunTools(['hadron_find_nodes']).unknown).toEqual([]);
+    expect(resolveRunTools(['amalit_find_nodes']).unknown).toEqual([]);
     expect(tool().cost).toBe(0);
-    expect(tool().policyAction).toBe('tool.hadron_find_nodes');
-    expect(resolveRunTools([]).tools.map(t => t.name)).not.toContain('hadron_find_nodes');
+    expect(tool().policyAction).toBe('tool.amalit_find_nodes');
+    expect(resolveRunTools([]).tools.map(t => t.name)).not.toContain('amalit_find_nodes');
     expect(resolveRunTools(['web_search']).tools.map(t => t.name)).toContain('web_search');
   });
   it('keeps a closed keyword-only parameter surface and bounds requested hits', () => {
@@ -38,7 +38,7 @@ describe('#632 defensive argument/principal validation', () => {
     { query: 'x', limit: 1.5 }, { query: 'x', limit: '2' }, { query: 'x', memoryUrn: '' },
     { query: 'x', mode: 'vector' }, { query: 'x', mode: 'hybrid' }, { query: 'x', orgId: 'foreign' },
   ])('refuses malformed or unsupported input before touching the database: %j', async args => {
-    await expect(tool().execute(stub(), args)).rejects.toThrow(/hadron_find_nodes: expected/);
+    await expect(tool().execute(stub(), args)).rejects.toThrow(/amalit_find_nodes: expected/);
   });
   it('refuses a context that is not this run’s principal before touching the database', async () => {
     for (const patch of [{ clientId: 'run:other' }, { clientId: 'app:a' }, { appId: 'other' },
@@ -55,7 +55,7 @@ it('cost-zero search is still denied by the real per-call policy gate before exe
   const record = vi.fn();
   await expect(admitAndExecuteTool(tool(), { query: 'must not search' }, { toolCtx: stub(), onToolCall: gate, record }))
     .rejects.toBeInstanceOf(ToolDeniedError);
-  expect(gate).toHaveBeenCalledWith('tool.hadron_find_nodes', 0);
-  expect(record).toHaveBeenCalledWith(expect.objectContaining({ name: 'hadron_find_nodes', ok: false }));
-  expect(evaluatePolicyChain('tool.hadron_find_nodes', [parsePolicyLink({ allow: ['tool.hadron_find_nodes'] })])).toBe(true);
+  expect(gate).toHaveBeenCalledWith('tool.amalit_find_nodes', 0);
+  expect(record).toHaveBeenCalledWith(expect.objectContaining({ name: 'amalit_find_nodes', ok: false }));
+  expect(evaluatePolicyChain('tool.amalit_find_nodes', [parsePolicyLink({ allow: ['tool.amalit_find_nodes'] })])).toBe(true);
 });

@@ -4,7 +4,7 @@
  *
  * The run arm (`withReadableApp(…, allowRun)` → `inRunTeamReadTx` → `inAnchoredAppTx`) takes the App's authority anchors
  * SHARED as its first statement. `withRosterAppRead`'s run arm (teamRoster, teamUtilization, teamMetrics and the alarm
- * views) and `hadron_team_snapshot` pass `applyTeamReadStatementBudget` as `beforeAnchors`, so a blocked wait is cancelled
+ * views) and `amalit_team_snapshot` pass `applyTeamReadStatementBudget` as `beforeAnchors`, so a blocked wait is cancelled
  * at the budget (57014) and answered with each read's own refusal: TEAM_READ_BUSY for the roster family,
  * TEAM_SNAPSHOT_SOURCE_FAILED for the snapshot tool.
  *
@@ -134,9 +134,9 @@ const withAnchorHeld = <T>(act: () => Promise<T>, releaseAfterMs?: number) => wi
 
 const Q = resolvers.Query as any;
 function snapshotTool() {
-  const found = resolveRunTools(['hadron_team_snapshot']);
+  const found = resolveRunTools(['amalit_team_snapshot']);
   expect(found.unknown).toEqual([]);
-  return found.tools.find(t => t.name === 'hadron_team_snapshot')!;
+  return found.tools.find(t => t.name === 'amalit_team_snapshot')!;
 }
 /** Each read takes its run, minted before the anchor is held (the mint itself never waits on the anchor). */
 const reads = {
@@ -144,7 +144,7 @@ const reads = {
   teamUtilization: async (run: AppRun) => Q.teamUtilization({}, { appRef: appId }, runContext(db, run)),
   teamMetrics: async (run: AppRun) => Q.teamMetrics({}, { appRef: appId }, runContext(db, run)),
   externalTasksReport: async (run: AppRun) => Q.externalTasksReport({}, { appRef: appId }, runContext(db, run)),
-  hadron_team_snapshot: async (run: AppRun) =>
+  amalit_team_snapshot: async (run: AppRun) =>
     snapshotTool().execute({ db, run, principal: runContext(db, run), log: vi.fn() } as any, { ...WINDOW }),
 } as const;
 type Read = keyof typeof reads;
@@ -187,7 +187,7 @@ describe('#6014: a run\'s roster-family read is bounded while it waits on the Ap
 
 describe('#6014: the run team snapshot is bounded while it waits on the App\'s authority anchors', () => {
   it('an exclusive anchor holder gets the snapshot cancelled at the budget, typed TEAM_SNAPSHOT_SOURCE_FAILED as before', async () => {
-    const thrown = await underHeldLock('hadron_team_snapshot');
+    const thrown = await underHeldLock('amalit_team_snapshot');
     expect(thrown.extensions).toMatchObject({ code: 'TEAM_SNAPSHOT_SOURCE_FAILED' });
     expect(thrown.message).toBe('The required team snapshot source could not be read. Fail the report and save nothing.');
   }, TEST_TIMEOUT_MS);
@@ -254,7 +254,7 @@ describe('#6014: the holder\'s release delay is capped', () => {
 });
 
 describe('#6014: the bound is not tighter than a brief anchor hold', () => {
-  for (const read of ['teamRoster', 'teamUtilization', 'teamMetrics', 'externalTasksReport', 'hadron_team_snapshot'] as const) {
+  for (const read of ['teamRoster', 'teamUtilization', 'teamMetrics', 'externalTasksReport', 'amalit_team_snapshot'] as const) {
     it(`${read}: an anchor held for ${SHORT_HOLD_MS} ms is waited out and the read answers`, async () => {
       const run = await mintRun();
       const { result, heldAtSettle } = await withAnchorHeld(() => reads[read](run), SHORT_HOLD_MS);

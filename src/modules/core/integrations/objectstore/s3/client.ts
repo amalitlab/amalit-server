@@ -156,7 +156,7 @@ export async function mintGetUrl(opts: PresignedGetOptions): Promise<string> {
 
 /**
  * Server-side direct write — for platform-authored bytes (e.g. the
- * hadron_store_file run tool). Browser uploads keep using mintPutUrl;
+ * amalit_store_file run tool). Browser uploads keep using mintPutUrl;
  * this path is for content the server already holds.
  */
 export async function putObject(opts: {

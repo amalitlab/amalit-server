@@ -7,7 +7,7 @@
  * pins the refusal with a sequential pair, and the defect is invisible to it.
  *
  * Three separate things were wrong in `writeNodeCore`, all in the shared path
- * used by the GraphQL API, the runner's hadron_create_node tool, and the
+ * used by the GraphQL API, the runner's amalit_create_node tool, and the
  * importer:
  *
  *   1. the mode gate read `existing` BEFORE the transaction, so two callers

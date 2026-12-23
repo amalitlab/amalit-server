@@ -1,7 +1,7 @@
 import { TEAM_SNAPSHOT_TOOLS } from '../../../../modules/proj/lib/runner/tools/teamSnapshotTools.js';
 /**
  * Run-tool registry (plan-tools §4/§5 phase 1). Node tools
- * (hadron_create_node / hadron_update_node / hadron_read_node) land in
+ * (amalit_create_node / amalit_update_node / amalit_read_node) land in
  * phase 3; this phase ships the always-on pair + the resolution surface
  * the kernel consumes.
  */
@@ -47,7 +47,7 @@ export type { RunToolDef, RunToolContext };
 
 /** The author's printf — lands on the hop's trail element (D-TL-2). */
 export const amalitLog: RunToolDef = {
-  name: 'hadron_log',
+  name: 'amalit_log',
   description:
     'Record a short progress or diagnostic message on this run\'s audit trail. ' +
     'Use it to note decisions or intermediate findings; it does not affect the flow.',
@@ -66,7 +66,7 @@ export const amalitLog: RunToolDef = {
 
 /** The deliberate abort — terminates the run FAILED(AUTHOR_FAIL) (D-TL-6). */
 export const amalitFail: RunToolDef = {
-  name: 'hadron_fail',
+  name: 'amalit_fail',
   description:
     'Terminate this run as FAILED with your reason. Call this when the task cannot or ' +
     'must not proceed (missing data, unsafe instruction, unmet precondition). ' +
@@ -79,7 +79,7 @@ export const amalitFail: RunToolDef = {
   cost: 0,
   execute: async (_ctx, args) => {
     throw new AuthorFailError(
-      typeof args.reason === 'string' && args.reason.length > 0 ? args.reason : 'hadron_fail called with no reason',
+      typeof args.reason === 'string' && args.reason.length > 0 ? args.reason : 'amalit_fail called with no reason',
     );
   },
 };
@@ -88,7 +88,7 @@ export const amalitFail: RunToolDef = {
 export const ALWAYS_ON_TOOLS: readonly RunToolDef[] = [amalitLog, amalitFail];
 
 /** Run tools that exist only while signing is on (`signingSurfacePolicy().signing`, read per call). */
-const SIGNING_GATED_TOOLS: ReadonlySet<string> = new Set(['hadron_create_grant', 'hadron_withdraw_grant']);
+const SIGNING_GATED_TOOLS: ReadonlySet<string> = new Set(['amalit_create_grant', 'amalit_withdraw_grant']);
 
 const REGISTRY = new Map<string, RunToolDef>(
   [
@@ -112,6 +112,9 @@ const REGISTRY = new Map<string, RunToolDef>(
     ...GRANT_TOOLS,
   ].map((t) => [t.name, t]),
 );
+
+/** Every registered run tool's name, signing-gated ones included (#4534: held against the former-name table). */
+export const RUN_TOOL_NAMES: readonly string[] = [...REGISTRY.keys()];
 
 /**
  * Resolve a node's `data.tools` declaration into definitions, always-on set

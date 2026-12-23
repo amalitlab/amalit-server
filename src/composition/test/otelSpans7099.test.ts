@@ -98,7 +98,7 @@ let metricReader: TestReader;
 
 /** Every provider a test made: swapping the sink shuts none down, so afterEach does. */
 const providers: Array<{ shutdown(): Promise<void> }> = [];
-/** Every provider made in this file, with a spy on its shutdown, for the last test to read (a hook is seen only by a later test). */
+/** A spy on the shutdown of every provider the running test made, checked by afterEach after that test. */
 const madeProviders: Array<{ shutdown: ReturnType<typeof vi.fn> }> = [];
 function telemetry(target: SpanExporter | null, dbSpans = EVERY_DB_SPAN) {
   if (!target) return setSpanSink(null);
@@ -127,11 +127,15 @@ afterEach(async () => {
   restoreLog();
   await shutdownSpanSink();
   await Promise.all(providers.splice(0).map((p) => p.shutdown().catch(() => undefined)));
+  // Read before the restore, which drops a spy's calls; asserted last, so a failure leaves nothing unrestored. In the hook,
+  // so it holds whatever the run: one test (`.only`, `-t`) or any order.
+  const leftRunning = madeProviders.splice(0).filter((made) => made.shutdown.mock.calls.length === 0).length;
   vi.restoreAllMocks();
   for (const k of ['MCP_SERVING_MODE', 'WEBFETCH_TOOL_URL', 'AMALIT_ENCRYPTION_KEY', 'SECRET_ROOT_KEY']) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
+  expect(leftRunning, 'providers this test made that were not shut down').toBe(0);
 });
 
 async function graphql(body: unknown, credential?: string, headers: Record<string, string> = {}) {
@@ -359,15 +363,6 @@ describe('#7099 planted markers reach no span and no metric', () => {
       expect(metricsSeen.toLowerCase(), value).not.toContain(value.toLowerCase());
     }
     expect(metricsSeen).not.toContain('mk7099');
-  });
-});
-
-describe('#7490 test hygiene, read by the last test of the file', () => {
-  it('every provider an earlier test made was shut down by the afterEach hook', () => {
-    // Order dependence: this reads the providers made by the tests above it and by beforeEach, so it must stay the last test of the file.
-    expect(madeProviders.length).toBeGreaterThan(0);
-    // The last one is this test's own, made by beforeEach and shut down by the afterEach still to come.
-    for (const made of madeProviders.slice(0, -1)) expect(made.shutdown).toHaveBeenCalled();
   });
 });
 

@@ -11,7 +11,7 @@ import { isSecretUseHeaderName, isSecretUsePrefix } from '../secrets/useBinding.
  * app/memory-owned rows.
  *
  * Both consumption models share this resolver and differ only in whether
- * the value reaches the model: `hadron_read_secret` RETURNS it (general
+ * the value reaches the model: `amalit_read_secret` RETURNS it (general
  * case, author-accepted exposure) while `web_poll_start` INJECTS it into
  * the capability-tool call server-side (mandatory for untrusted-content
  * tools — a model holding a secret while fetching attacker-controlled

@@ -14,7 +14,7 @@ import { publishAutomationVersion as publish, approveAutomationVersion as approv
 let appId: string; let orgId: string; let ownerId: string; let adminId: string; let readerId: string;
 const context = (userId: string): Context => ({ workerCredential: null, db, userId, roles: ['READER'] });
 const object = () => ({ ...structuredClone(fixture.cases[0].value), app: appId }) as CompiledAutomation;
-const live = async () => ({ environment: object().environment, resolvesTool: (name: string) => name === 'hadron_read_node', resolvesCredential: (ref: string) => ref === 'known-ref' });
+const live = async () => ({ environment: object().environment, resolvesTool: (name: string) => name === 'amalit_read_node', resolvesCredential: (ref: string) => ref === 'known-ref' });
 const publishAs = (tier: 'APP' | 'PERSON' = 'APP', runAsUserId?: string) => publish(context(ownerId), { appId, json: object(), tier, runAsUserId }, live);
 
 beforeEach(async () => {
