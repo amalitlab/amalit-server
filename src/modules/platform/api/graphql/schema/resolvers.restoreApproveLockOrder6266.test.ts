@@ -19,6 +19,7 @@ import { ApolloServer } from '@apollo/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { formatGraphQLError } from '../../../../core/api/graphql/formatError.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
@@ -74,11 +75,9 @@ async function waitFor(pred: () => Promise<boolean>, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-/** The backends waiting on `blocker`'s locks (a chain, not a count of every waiter in the database). */
+/** The backends waiting behind `blocker` (its waits-for closure, #8117; not a count of every waiter in the database). */
 async function waitersOn(blocker: number): Promise<number[]> {
-  const rows = await db.$queryRaw<Array<{ pid: number }>>`
-    SELECT pid FROM pg_stat_activity WHERE ${blocker}::int = ANY(pg_blocking_pids(pid))`;
-  return rows.map((r) => r.pid);
+  return [...(await lockWaitersBehind(db, blocker)).keys()];
 }
 
 /** Wait until exactly one backend waits on `blocker`, and return it. */

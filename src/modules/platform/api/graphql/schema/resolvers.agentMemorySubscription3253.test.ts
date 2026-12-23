@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { resolvers } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
@@ -216,12 +217,10 @@ for (const op of ['addMemoryToAgent', 'updateAgentMemoryRole']) for (const chang
       const until = Date.now() + 5000;
       while (!finished && Date.now() < until) {
         // #3290: the waiter is the backend the revoking transaction blocks (blocker ownership), on its FOR SHARE,
-        // not any FOR SHARE anywhere in the database.
-        const rows = await db.$queryRaw<Array<{ n: bigint }>>`
-          SELECT count(*) AS n FROM pg_stat_activity WHERE pid <> ${revoker}::int
-          AND ${revoker}::int = ANY(pg_blocking_pids(pid))
-          AND query ILIKE '%memory_subscriptions%' AND query ILIKE '%FOR SHARE%'`;
-        if (Number(rows[0]?.n ?? 0) > 0) { blocked = true; break; }
+        // not any FOR SHARE anywhere in the database. #8117: behind it directly or queued behind another waiter.
+        const behind = [...(await lockWaitersBehind(db, revoker)).values()]
+          .filter(w => /memory_subscriptions/i.test(w.query) && /FOR SHARE/i.test(w.query));
+        if (behind.length > 0) { blocked = true; break; }
         await new Promise(r => setTimeout(r, 10));
       }
     } finally { release(); await Promise.all([revoke, linking]); }
