@@ -1,0 +1,205 @@
+/**
+ * amalit-server#8083: the P3 follow-ups from the #8021 seats on the merge train's execution boundary (#5976 item 4).
+ * Items 1-2 and 3-4 are from the SECURITY and BLIND seats at 10108db0; items 7-9 from the first BLIND delta. Item 3 is a
+ * line in scripts/merge-train.md and item 4 a moved docblock, so neither has a pin. Synthetic sentinels only.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+// @ts-expect-error plain .mjs module
+import { readBatchFile, testDatabaseUrl, runBuiltSuite, establishBoundary, testCommand, execSuiteCommand } from './merge-train-test.mjs';
+// @ts-expect-error plain .mjs module
+import * as train from './merge-train.mjs';
+
+const SENTINEL = 'SENTINEL-8083';
+const REAL_HOME = homedir();
+let root: string;
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'mt8083-')));
+  vi.stubEnv('COREPACK_HOME', process.env.COREPACK_HOME || join(REAL_HOME, '.cache', 'node', 'corepack'));
+});
+afterEach(() => { vi.unstubAllEnvs(); rmSync(root, { recursive: true, force: true }); });
+
+/** A stand-in bwrap that drops its own arguments and runs the command here, HOME set to the sandbox's; stdin is passed on. */
+const fakeBwrap = (name: string) => {
+  const fake = join(root, name);
+  writeFileSync(fake, '#!/bin/sh\nwhile [ "$1" != "--" ]; do [ "$1" = --chdir ] && cd "$2" && unset OLDPWD; shift; done; shift; HOME=/home/sandbox exec "$@"\n');
+  chmodSync(fake, 0o755);
+  return fake;
+};
+/** A real linked worktree, as the train builds it. */
+const linkedWorktree = (files: Record<string, string> = {}) => {
+  const repo = join(root, 'repo'), worktree = join(root, 'wt');
+  mkdirSync(repo);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text);
+  for (const args of [['-C', repo, 'init', '-q'], ['-C', repo, 'add', '.'], ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'base'],
+    ['-C', repo, 'worktree', 'add', '-q', '--detach', worktree]]) {
+    expect(spawnSync('git', args, { env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' } }).status).toBe(0);
+  }
+  const runDir = join(root, 'run');
+  mkdirSync(runDir);
+  return { repo, worktree, runDir };
+};
+
+describe('#8083 items 1 and 6: readBatchFile reads at most its cap, counted in the bytes it reads', () => {
+  it('item 1: the cap is a parameter; a file over it is refused, one at it is read', () => {
+    const file = join(root, 'report.json');
+    writeFileSync(file, '0123456789abcdefghij'); // 20 bytes
+    expect(readBatchFile(file, 10)).toBeUndefined();
+    expect(readBatchFile(file, 20)).toBe('0123456789abcdefghij');
+    expect(readBatchFile(file)).toBe('0123456789abcdefghij');
+  });
+
+  it('item 6: the read is bounded by what it reads, not by the size fstat reported (a file that grows, or reports 0)', () => {
+    // A procfs file is a regular file whose fstat size is 0, whatever it holds: the same shape as a file the batch grows
+    // between the fstat and the read. Read up to fstat's size, it is empty; read in chunks to the end, it is whole.
+    const status = '/proc/self/status';
+    if (!existsSync(status)) return;
+    expect(readBatchFile(status)).toMatch(/^Name:/);
+    expect(readBatchFile(status, 10)).toBeUndefined();
+  });
+});
+
+describe('#8083 item 2: testDatabaseUrl refuses every libpq way to name another host or a secret', () => {
+  it.each([
+    ['hostaddr', `postgresql://t@localhost/x?hostaddr=10.0.0.${8}`],
+    ['service', `postgresql://t@localhost/x?service=${SENTINEL}`],
+    ['servicefile', `postgresql://t@localhost/x?servicefile=/etc/${SENTINEL}`],
+  ])('%s is refused beside host', (_k, url) => {
+    const r = testDatabaseUrl({ TEST_DATABASE_URL: url });
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/other than this one/) });
+    expect(r.reason).not.toContain(SENTINEL);
+  });
+
+  it.each(['password', 'sslpassword', 'passfile', 'sslkey'])('%s is refused as a secret', (k) => {
+    const r = testDatabaseUrl({ TEST_DATABASE_URL: `postgresql://t@localhost/x?${k}=${SENTINEL}` });
+    expect(r).toEqual({ ok: false, reason: expect.stringMatching(/carries a password or a key/) });
+    expect(r.reason).not.toContain(SENTINEL);
+  });
+});
+
+describe('#8083 item 5: the runner never falls back to the environment for the batch\'s database URL', () => {
+  it('runBuiltSuite with a boundary but no checked database URL runs nothing', async () => {
+    vi.stubEnv('TEST_DATABASE_URL', 'postgresql://t@localhost:5432/from-env');
+    const run = vi.fn(async () => ({ code: 0, report: '', unhandledReport: '' }));
+    const result = await runBuiltSuite({ worktree: root, merged: [] }, ['x.test.ts'], { run, tmpdir: root, reportPath: join(root, 'vitest.json'), workers: 1, isolate: (c: string, a: string[]) => [c, a] });
+    expect(result).toEqual({ status: 'ERROR', failures: [], reason: expect.stringMatching(/no checked test database URL/) });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  /** testCommand on a historical build receipt in a real worktree; the boundary and the command runner are stand-ins. */
+  const runTest = async (fence: Record<string, unknown>) => {
+    const { worktree, runDir } = linkedWorktree();
+    const gitDir = spawnSync('git', ['-C', worktree, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).stdout.trim();
+    const head = spawnSync('git', ['-C', worktree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify({ repo: 'amalitlab/amalit-server', base: head, head, worktree, historical: true, diagnostic: false, merged: [{ number: 1, head }], dropped: [] }));
+    const seen: string[] = [];
+    const commandRunner = vi.fn((_c: string, _a: string[], o: { env: Record<string, string> }) => { seen.push(o.env.DATABASE_URL); return { code: 1, stdout: '', stderr: '' }; });
+    const err = vi.fn();
+    const trainStub = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: train.spawnRunner, checkTmpdir: vi.fn(), list: vi.fn(), build: vi.fn() };
+    const code = await testCommand({ worktree, tmpdir: runDir, train: trainStub, commandRunner, out: vi.fn(), err, boundary: () => fence });
+    return { code, seen, commandRunner, err, state: JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8')) };
+  };
+
+  it('test hands the batch the URL its boundary checked, not TEST_DATABASE_URL', async () => {
+    vi.stubEnv('TEST_DATABASE_URL', `postgresql://t:${SENTINEL}@localhost:5432/from-env`);
+    const { seen } = await runTest({ ok: true, isolate: (c: string, a: string[]) => [c, a], databaseUrl: 'postgresql://t@localhost:5432/checked' });
+    expect(seen).toEqual(['postgresql://t@localhost:5432/checked']);
+  });
+
+  it('a boundary that names no database URL runs none of the batch\'s commands', async () => {
+    vi.stubEnv('TEST_DATABASE_URL', 'postgresql://t@localhost:5432/from-env');
+    const { code, commandRunner, state } = await runTest({ ok: true, isolate: (c: string, a: string[]) => [c, a] });
+    expect(code).toBe(1);
+    expect(commandRunner).not.toHaveBeenCalled();
+    expect(state).toMatchObject({ suite: 'ERROR', reason: expect.stringMatching(/no checked test database URL/) });
+  });
+});
+
+describe('#8083 item 7: the probe takes its lists on stdin, not argv', () => {
+  it('a HOME with more entries than one argument can carry is still probed, and the reason says what it saw', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'home');
+    mkdirSync(home);
+    // One argv string is capped at 128 KiB on Linux (MAX_ARG_STRLEN): 1000 entries of 150 characters exceed it.
+    for (let i = 0; i < 1000; i++) writeFileSync(join(home, `${String(i).padStart(4, '0')}-${'e'.repeat(145)}`), '');
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: fakeBwrap('argv-bwrap') });
+    expect(fence.ok).toBe(false);
+    // The stand-in does not hide HOME, so the probe sees every entry: the list reached it.
+    expect(fence.reason).toMatch(/reach 1000 entries of the operator's home directory/);
+  });
+});
+
+describe('#8083 item 8: HOME and the bound paths are compared as real paths', () => {
+  it('a HOME named through a symbolic link still refuses a bind of a direct entry of it', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(join(home, '.config'), { recursive: true });
+    const linkHome = join(root, 'home-link');
+    symlinkSync(home, linkHome);
+    const fence = establishBoundary({ worktree, runDir, home: linkHome, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: join(home, '.config') } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+
+  it('a bound path that is a symbolic link into HOME is judged by where it leads', () => {
+    const { worktree, runDir } = linkedWorktree();
+    const home = join(root, 'operator-home');
+    mkdirSync(join(home, '.config'), { recursive: true });
+    const link = join(root, 'corepack-link');
+    symlinkSync(join(home, '.config'), link);
+    const fence = establishBoundary({ worktree, runDir, home, bwrap: '/bin/true', from: { ...process.env, COREPACK_HOME: link } });
+    expect(fence).toEqual({ ok: false, reason: expect.stringMatching(/1 bound path is the operator's home directory or a direct entry of it/) });
+  });
+});
+
+describe('#8083 item 9: test, its boundary and the suite composed, through the real sandbox', () => {
+  // A stand-in for each tool the batch runs; pnpm itself is the real one, inside the sandbox. Each records that it ran,
+  // in the run directory (the sandbox's /tmp), never in the worktree, whose clean tree `test` checks after the run.
+  const standIn = (tool: string, body = '') => `#!/bin/sh\necho "${tool} $*" >> /tmp/ran.txt\n${body}\n`;
+  const vitest = standIn('vitest', `out=""; prev=""
+for a in "$@"; do [ "$prev" = "--outputFile" ] && out="$a"; prev="$a"; done
+echo '{"numTotalTests":1,"numFailedTests":0,"numFailedTestSuites":0,"testResults":[{"name":"'"$PWD"'/x.test.ts","status":"passed","assertionResults":[{"status":"passed","fullName":"x"}]}]}' > "$out"
+echo '{"version":1,"unhandledErrors":0}' > "$AMALIT_TRAIN_UNHANDLED_FILE"`);
+
+  it('a batch whose install, generate, typecheck and suite pass gives a PASS result for its head', async (ctx) => {
+    const { worktree, runDir } = linkedWorktree({
+      'package.json': '{"name":"batch-8083","private":true}\n',
+      'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n",
+      '.gitignore': 'node_modules\n',
+    });
+    const fence = establishBoundary({ worktree, runDir });
+    const slot = spawnSync('sh', ['-c', 'command -v tsc-slot']).status === 0;
+    if (!fence.ok || !slot) {
+      // As in merge-train5976-boundary.test.ts: a host without the boundary (or the typecheck slot) skips visibly; a train
+      // host sets AMALIT_REQUIRE_BOUNDARY=1 so that it fails there instead.
+      expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason ?? 'tsc-slot is not on PATH').not.toBe('1');
+      ctx.skip();
+    }
+    const bin = join(worktree, 'node_modules', '.bin');
+    mkdirSync(bin, { recursive: true });
+    for (const [tool, text] of [['prisma', standIn('prisma')], ['tsc', standIn('tsc')], ['vitest', vitest]]) {
+      writeFileSync(join(bin, tool), text);
+      chmodSync(join(bin, tool), 0o755);
+    }
+    const gitDir = spawnSync('git', ['-C', worktree, 'rev-parse', '--absolute-git-dir'], { encoding: 'utf8' }).stdout.trim();
+    const head = spawnSync('git', ['-C', worktree, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(gitDir, 'merge-train-build.json'), JSON.stringify({ repo: 'amalitlab/amalit-server', base: head, head, worktree, historical: true, diagnostic: false, merged: [{ number: 1, head }], dropped: [] }));
+    // The run directory test makes lives under tmpdir; record what ran there before it is removed.
+    const ran: string[] = [];
+    const commandRunner = (command: string, args: string[], opts: Record<string, unknown>) => {
+      const r = execSuiteCommand(command, args, opts);
+      const log = join(String((opts.env as Record<string, string>).TMPDIR), 'ran.txt');
+      if (existsSync(log)) ran.splice(0, ran.length, ...readFileSync(log, 'utf8').trim().split('\n'));
+      return r;
+    };
+    const out = vi.fn(), err = vi.fn();
+    const trainStub = { BUILD_STATE_FILE: 'merge-train-build.json', spawnRunner: train.spawnRunner, checkTmpdir: vi.fn(), list: vi.fn(), build: vi.fn() };
+    const code = await testCommand({ worktree, tmpdir: runDir, train: trainStub, workers: 1, commandRunner, out, err });
+    const state = JSON.parse(readFileSync(join(gitDir, 'merge-train-test.json'), 'utf8'));
+    expect({ code, suite: state.suite, reason: state.reason, err: err.mock.calls }).toEqual({ code: 0, suite: 'PASS', reason: null, err: [] });
+    expect(state).toMatchObject({ batchHead: head, failures: [], flaky: [] });
+    expect(ran).toEqual(['prisma generate', 'tsc --noEmit', expect.stringMatching(/^vitest run --reporter=json /)]);
+  }, 600_000);
+});
