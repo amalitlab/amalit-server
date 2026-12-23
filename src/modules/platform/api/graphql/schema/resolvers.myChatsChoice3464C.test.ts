@@ -160,6 +160,13 @@ async function turnChoice(h: Home) {
 }
 const listed = async (agent: string, userId = member) => (await Q.myChats(null, { agentRef: agent }, ctx(userId))).map((c: { loc: string }) => c.loc).sort();
 
+/**
+ * #8192: the walk is four `myChatsPage` calls, one `myChats` and one ordering query, about 0.9 s on an idle machine (about 170 ms a
+ * call, measured). The 5 s default left 5x headroom, and a loaded shard (test-shard 11 of #8139) went past it. The call count is pinned
+ * in the case, so this budget bounds a fixed amount of work: 30 s is 30x the idle walk.
+ */
+const PAGE_WALK_BUDGET_MS = 30_000;
+
 describe('#3464 slice C: the list and the turn choose the same Agent', () => {
   it('the table: each chat is in exactly the list of the Agent a turn picks, and a chat nobody answers is in none', async () => {
     for (const h of homes) expect(await turnChoice(h), `turn choice of ${h.name}`).toBe(h.expected);
@@ -191,13 +198,18 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     const step = 3; // smaller than the list, and not a divisor of it, so the last page is short
     expect([expected > step, expected % step !== 0]).toEqual([true, true]);
     const walked: string[] = [];
+    let pages = 0;
     for (let offset = 0; ; offset += step) {
       const page = await Q.myChatsPage(null, { agentRef: B, limit: step, offset }, ctx(member));
+      pages += 1;
       expect(page.total).toBe(expected);
       walked.push(...page.items.map((c) => c.loc));
       expect(page.hasMore).toBe(offset + step < expected);
       if (!page.hasMore) break;
     }
+    // The walk's work is fixed: one call per page and then one full list below (#8192). Pinned, so the explicit budget at the end of
+    // this case bounds a known number of round trips and never a loop that runs away.
+    expect(pages).toBe(Math.ceil(expected / step));
     expect(new Set(walked).size).toBe(walked.length);
     expect([...walked].sort()).toEqual(await listed(B));
     // The documented order: newest first by last update, then by id.
@@ -210,7 +222,7 @@ describe('#3464 slice C: the list and the turn choose the same Agent', () => {
     expect(walked).toEqual(ordered);
     // The walk crossed every arm: a recorded Agent, a shared pointer, a personal pointer and a legacy link.
     expect(walked).toEqual(expect.arrayContaining(['chats:recorded', 'chats:shared', 'chats:personal', 'chats:legacy-b']));
-  });
+  }, PAGE_WALK_BUDGET_MS);
 
   it('a chat in a soft-deleted home lists nowhere, whichever arm chose it', async () => {
     // A fresh App: this App and App2 already hold B's one shared pointer each.
