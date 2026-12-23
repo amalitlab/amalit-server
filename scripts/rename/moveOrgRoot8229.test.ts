@@ -141,6 +141,17 @@ describe('#8229 move-org-root', () => {
     expect(await snapshot()).toEqual(before);
   });
 
+  // #8274 BLIND F1 (Axel): the identity step commits first, so a resumed or repeated run sees the memories under the
+  // current root only; a bare `<old root>:<slug>` left in a node (skipped, or the run stopped) must still be found.
+  it('a rerun after the identity step still finds and rewrites a bare old-root ref', async () => {
+    await applyMove(db, countsOf(await planMove(db)));
+    const left = (await createDbNode(db, { memoryId, loc: 'notes:left', name: 'Left', content: `Bare ${OLD}:${ids.slug} here.` })).id;
+    const again = await planMove(db);
+    expect(again.nodes.map((n) => n.id)).toEqual([left]);
+    await applyMove(db, countsOf(again));
+    expect((await db.node.findUniqueOrThrow({ where: { id: left }, select: { content: true } })).content).toBe(`Bare ${NEW}:${ids.slug} here.`);
+  });
+
   it('(1) a rewritten approved node reads SUPERSEDED, never TAMPERED; an untouched one stays APPROVED', async () => {
     await applyMove(db, countsOf(await planMove(db)));
     for (const [id, want] of [[ids.approved, 'SUPERSEDED'], [ids.untouched, 'APPROVED']] as const) {

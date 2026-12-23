@@ -206,11 +206,15 @@ export async function planMove(db: Db): Promise<Plan> {
     }
   }
 
-  // The bare `<root>:<slug>` form is rewritten in text only for the organization's own memories.
+  // The bare `<root>:<slug>` form is rewritten in text only for the organization's own memories. They are read under
+  // either root: the identity step commits first, so a resumed or repeated run finds them under the current root only
+  // (#8274 BLIND F1, Axel). The current root is reserved to the move, so only the moved organization holds it.
   const bare = new Set<string>();
-  for (const { from } of MOVES) {
-    const mems = await db.$queryRaw<{ urn: string }[]>`SELECT urn FROM memories WHERE urn LIKE ${`${from}:%`}`;
-    for (const m of mems) bare.add(m.urn.slice(from.length).replace(/^:+/, '').split(':')[0]!);
+  for (const { from, to } of MOVES) {
+    for (const root of [from, to]) {
+      const mems = await db.$queryRaw<{ urn: string }[]>`SELECT urn FROM memories WHERE urn LIKE ${`${root}:%`}`;
+      for (const m of mems) bare.add(m.urn.slice(root.length).replace(/^:+/, '').split(':')[0]!);
+    }
   }
 
   const bootPromptIds = await bootPromptNodeIds(db);
