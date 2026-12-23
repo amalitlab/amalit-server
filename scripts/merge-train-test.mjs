@@ -100,7 +100,7 @@ export function testDatabaseUrl(from = process.env) {
 }
 
 /** Inside the sandbox: what of the operator's identity can still be seen. Prints one JSON line; names only, never values. */
-const PROBE = `
+export const PROBE = `
 const fs = require('node:fs'), cp = require('node:child_process');
 // The lists come on stdin: a HOME with many entries would not fit in one argument (E2BIG, #8083 item 7).
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));

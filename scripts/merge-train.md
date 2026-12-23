@@ -258,8 +258,9 @@ not a proof; rerun the suspect PR alone before you drop it. The result's `culpri
 
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason (`no
 execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds is the
-operator's HOME or a direct entry of it (such as `~/.local`), which would hand on every sibling there (both are compared
-as real paths, after symbolic links, since bubblewrap binds what a link leads to); the probe does not run (user
+operator's HOME, a direct entry of it (such as `~/.local`), which would hand on every sibling there, or a directory that
+contains HOME (each bound path is judged in both spellings, as written and as its real path after symbolic links, against
+both spellings of HOME, since bubblewrap binds what a link leads to); the probe does not run (user
 namespaces refused) or gives no readable answer; the probe can still see an entry of the operator's HOME (other than the
 directories a bind passes through), an environment variable outside the allow-list, a HOME other than the sandbox's, or
 a git credential setting (a `credential.*` helper, an `http.*.extraheader`, an `http.*.proxy` or `remote.*.proxy`,
