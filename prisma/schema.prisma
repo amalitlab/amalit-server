@@ -4482,7 +4482,7 @@ model App {
 ///   resolves the caller to the App. What the App may then read and write is decided by the access rules
 ///   (src/mcp/access-control.ts).
 /// - A key with `revokedAt` set no longer authenticates. `lastUsedAt` records the last use.
-/// - The CLI keeps the key in the `appKey` field of `.hadron/config.json`.
+/// - The CLI keeps the key in the `appKey` field of `.amalit/config.json` (or `.hadron/config.json`, which is still read).
 ///
 /// Entity spec: hrn:node:hadronmemory.com:specs:cor:dmo:050:05.
 model AppKey {
