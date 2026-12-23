@@ -149,14 +149,16 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
     return /\.ts$/.test(e.name) && !/\.(test|fixture)\.ts$/.test(e.name) ? [path] : [];
   });
   const CALL = /\b(resolveCredentialContextWithStatus|resolveAuthContextWithStatus|resolveAuthContext)\(/g;
-  /** Where each call sits: in server.ts the route it serves (the nearest route registration above it), elsewhere its function. */
+  /** Where each call sits: in a file that registers routes (server.ts, and the frame files #6899 PR 2 moved the GraphQL
+   * route into) the route it serves (the nearest route registration above it), elsewhere its function. */
+  const ROUTE_FILES = new Set(['composition/server.ts', 'composition/frame/graphqlEndpoint.ts', 'composition/frame/requestFrame.ts', 'composition/frame/faultTail.ts']);
   const doors = () => sources(SRC).flatMap((file) => {
     const text = readFileSync(file, 'utf8');
     const rel = file.slice(SRC.length + 1);
     // Only a declaration is left out (blind P3 at 98212232): a call after `{` (`=> { resolveAuthContext(req) }`) is a door.
     return [...text.matchAll(CALL)].filter((m) => !/\bfunction\s*$/.test(text.slice(Math.max(0, m.index! - 30), m.index))).map((m) => {
       const before = text.slice(0, m.index);
-      if (rel === 'composition/server.ts') {
+      if (ROUTE_FILES.has(rel)) {
         const route = [...before.matchAll(/app\.(get|post|use|all|put|delete)\(\s*([^,]+),/g)].pop();
         return `${rel} ${route![1]} ${route![2]!.trim()}`;
       }
@@ -173,13 +175,14 @@ describe('#7701 item 7: the routes that resolve a credential', () => {
   it('are the known ones', () => {
     expect(doors()).toEqual([
       // /mcp: a bound session's request, the sessionless mode, and the initialize that opens a session.
+      // GET /graphql/schema and /graphql: moved, unchanged, from server.ts to the frame (#6899 PR 2, #7992).
+      'composition/frame/graphqlEndpoint.ts get `${path}/schema`',
+      'composition/frame/graphqlEndpoint.ts use path', // /graphql
       'composition/mcp/transportRegistry.ts authenticateBoundMcpSession',
       'composition/mcp/transportRegistry.ts dispatchMcpSessionlessRequest',
       'composition/mcp/transportRegistry.ts openOrRejectMcpSession',
-      'composition/server.ts get `${path}/schema`',
       'composition/server.ts post \'/reload\'',
       'composition/server.ts post \'/sessions/:id/outcome\'',
-      'composition/server.ts use path', // /graphql
       // The credential step and then the session binding, for the transports above (no route of their own).
       'modules/platform/lib/requestSessionBinding.ts resolveAuthContext',
       'modules/platform/lib/requestSessionBinding.ts resolveAuthContextWithStatus',
