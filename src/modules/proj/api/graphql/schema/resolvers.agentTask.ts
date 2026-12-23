@@ -27,8 +27,8 @@ export {
   type TaskApp, type TaskActor, type ManagerInstruction,
 };
 // #7497: the task write transaction lives in platform; the names proj's own callers import from here keep their path.
-import { inTaskWriteTx, type RunCreator, type KeyCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
-export { inTaskWriteTx, type RunCreator, type KeyCreator };
+import { inTaskWriteTx, type RunCreator } from '../../../../platform/api/graphql/schema/taskWriteTx.js';
+export { inTaskWriteTx, type RunCreator };
 // Agent tasks — #1705 (Task Management slice T1, epic #1704).
 //
 // A team App assigns its work as AgentTasks (cor:agt:050). Each task has one
