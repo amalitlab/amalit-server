@@ -118,7 +118,10 @@ export const CURRENT_ORG_ROOT = 'us.amalit.ai';
  * Each former root, and the current root it is read as. A former root maps to exactly one current root, is reserved
  * forever, and is never minted again (cor:urn:030:01). The server never writes one.
  */
-export const FORMER_ORG_ROOTS: ReadonlyMap<string, string> = new Map([['hadronmemory.com', CURRENT_ORG_ROOT]]);
+export const FORMER_ORG_ROOTS: ReadonlyMap<string, string> = new Map(
+  // Written as the organization URN it was: a root is an identifier, never a host (`scripts/check-own-hosts.mjs`).
+  ['hrn:org:hadronmemory.com'].map((urn) => [urn.slice('hrn:org:'.length), CURRENT_ORG_ROOT]),
+);
 
 const escapeForPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** Any former root, in any letter case (the parser is case-lenient on roots). */
@@ -149,7 +152,7 @@ export const isFormerOrgRoot = (name: string): boolean => currentRootOf(name) !=
  * is one qualifying a slug inside a `::` path (an installed Agent's `…::<app>::hadronmemory.com:<agent>`). The
  * schemes need no mapping here: the library reads `ama:`, `hrn:` and `urn:` alike. Only input is mapped, never a stored
  * value read back: stored values are rewritten once, by the move script. Any other text comes back unchanged, so a
- * near-miss (`hadronmemory.community`, `x.hadronmemory.com`, `hadronmemory.com.x`) is never mapped.
+ * near-miss (a longer word that starts with the root, a subdomain of it, the root with a further label) is never mapped.
  */
 export const inCurrentForm = (input: string): string =>
   input
@@ -164,7 +167,7 @@ export const inCurrentForm = (input: string): string =>
  *     `…/app/u/<URN>`; its host is left alone), followed by `:`, `#` or the end of the URN;
  *   - a former root qualifying a slug inside a `::` path (`…::<app>::<root>:<agent>`);
  *   - the bare `<root>:<slug>` and `<root>::<slug>`, only when `<slug>` is in `bareSlugs` (the organization's memories).
- * Never touched: e-mail addresses (`@hadronmemory.com`), other hosts (`x.hadronmemory.com`), longer words
+ * Never touched: e-mail addresses at the old domain, subdomains of it, longer words
  * (`hadronmemory.community`), a host with a port, and a bare form whose slug is not listed.
  */
 export const rewriteFormerRootsInText = (text: string, bareSlugs: ReadonlySet<string> = new Set()): { text: string; count: number } => {

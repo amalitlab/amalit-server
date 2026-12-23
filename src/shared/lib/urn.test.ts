@@ -346,7 +346,7 @@ describe('parseUrn — golden-set parity', () => {
       }
       const result = parseUrn(c.input);
       expect(result.type).toBe(c.expectedType);
-      expect(result.parserCanonical).toBe(inCurrentForm(c.expectedParserCanonical)); // #8229: the corpus's former root is read as the current one;
+      expect(result.parserCanonical).toBe(inCurrentForm(c.expectedParserCanonical!)); // #8229: the corpus's former root is read as the current one
       // Rewrites: compare as sorted arrays (order within parserRewrites
       // is implementation-defined; the contract is that each fired
       // category appears once).
