@@ -12978,8 +12978,9 @@ const restTypeDefs = `#graphql
     they complete that page with their own passkey, and nothing else changes. A person with no registered passkey is
     refused PASSKEY_REGISTRATION_REQUIRED, and a worker session, an App key or a run is refused
     PASSKEY_CONFIRMATION_UNAVAILABLE with extensions.reason WORKER_SESSION, APP_KEY or RUN (one reason, judged in the order RUN,
-    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session never reaches this answer here: this door
-    refuses it FORBIDDEN first, whether or not passkey confirmation is on. More than five open requests of one person
+    WORKER_SESSION, APP_KEY) and no request; neither stages anything. An impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an
+    impersonated session is, before this door runs (this door's own FORBIDDEN for it is not reached today), whether or not passkey
+    confirmation is on. More than five open requests of one person
     are refused ACT_CONFIRMATION_LIMIT.
     """
     createUserApiKey(label: String): UserApiKeyCreateResult!
@@ -15055,7 +15056,7 @@ const restTypeDefs = `#graphql
   workdir is the name the host knows the worker's working directory by (an Orca worktree name, or a plain directory
   name for a worker without Git); like every argument a host acts on it is a name token, never a path, a command or a
   credential (hrn:node:hadronmemory.com:specs:cor:agt:070:03). #4230: family, model, effort and accountProfile are its
-  typed launcher profile, never a command (decision G1); while the App's hostSetupSource is SERVER a worker.start
+  typed launcher profile, never a command; while the App's hostSetupSource is SERVER a worker.start
   carries the set ones, and the host builds the command from a fixed template for the family.
   """
   type HostWorkerAssignment {
