@@ -298,7 +298,7 @@ value. A host without a working bubblewrap therefore stops testing until it has 
   variable, no `.pgpass`, no unix socket in the sandbox). On orca1 today `holger`, a superuser, is admitted from
   loopback by `trust` (SECURITY F1 on #8218), so a batch can still reach every database and run programs as the
   cluster's OS user through it. Closing that is a host change (no role but the train's admitted from loopback without a
-  password) followed by a check that refuses while one is; see hadron-server#8028's follow-up.
+  password) followed by a check that refuses while one is: hadron-server#8236. Until then #8028 stays open.
 - **`/etc` and `/usr`**, read-only, whole, with whatever the operator's uid can read there. On a host whose
   `/etc/resolv.conf` points into `/run` (systemd-resolved), name resolution fails inside the sandbox and the install
   fails as `pnpm install failed`; orca1's is a plain file.
