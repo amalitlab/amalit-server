@@ -7568,9 +7568,13 @@ const restTypeDefs = `#graphql
     #7987 (account usage S2) — where an App's use went: the App's usage events in [from, to), grouped by account, worker
     and task, per the draft account-use attribution rule (Proposed, not yet in the corpus). A use is the worker's whose session made
     it, under the account label that session recorded at its start (SessionInput.accountLabel), and the task's that worker
-    held when it held exactly one started task of the App ([startedAt, the first of finishedAt and cancelledAt)). With
-    none the row has no task; with several it has no task and counts the use in taskAmbiguousEvents, never giving it to one
-    of them. Nothing is dropped: a session with no worker, a deleted session and a session that recorded no account are
+    held when it held exactly one started task of the App (from the later of its start and its assignment to that worker,
+    up to the first of its finish and cancellation). With none the row has no task; with several it has no task and counts
+    the use in taskAmbiguousEvents, never giving it to one of them. Two limits under-attribute, never misattribute (the
+    draft's S9 and S10): a task names only its current holder, so an earlier holder's use of a task that has since moved to
+    another worker has no task; and a use has no task when the task's history shows the worker holding another task then
+    that has left it since (handed back, rejected, released, parked, moved away or cancelled), or cannot prove who held a
+    task when. Nothing is dropped: a session with no worker, a deleted session and a session that recorded no account are
     reported with no worker or no account. An event the App stamped from a session that is gone or is another App's is
     reported with neither, so another App's worker or account is never named, and a session's worker that is not this App's
     own is never named either. One exception, per the draft's S8 (what an erasure takes with it): two paths remove sessions
@@ -16335,7 +16339,7 @@ const restTypeDefs = `#graphql
     account: String
     "Null when the session had no worker, was deleted, is gone or is another App's, or its worker is not this App's."
     worker: AccountUseWorker
-    "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents)."
+    "Null when the worker held no started task of the App at the use, or several (see taskAmbiguousEvents), or when the task could not be proven: an earlier holder's use of a task that moved to another worker, or a use beside a task that has since left the worker or whose history proves nothing (the draft's S9 and S10)."
     task: AccountUseTask
     "The usage events in the group."
     events: Int!
