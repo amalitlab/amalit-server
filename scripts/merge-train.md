@@ -245,13 +245,16 @@ the slot wrappers (`tsc-slot`, `test-slot`) stay outside and start the sandbox. 
 check after each run, the diagnostic rebuilds and their cleanup, and `push`. A batch that could rewrite it would point
 them at a git directory of its own, with a `core.fsmonitor` or `core.sshCommand` that then runs as the operator, or
 with a forged result file. Every git the train itself runs also carries `core.fsmonitor=false` and
-`core.untrackedCache=false` as command-line configuration, which outranks every file, and the clean-tree check does not
-enter submodules.
+`core.untrackedCache=false` as command-line configuration, which outranks every file (the boundary's own `git rev-parse`
+of the git directory included), and the clean-tree check does not enter submodules, so it refuses a tree that has a
+`.gitmodules` (the repository uses none).
 
 **The pnpm store is the run's own** (`<run directory>/pnpm-store`): a store the batch can write must never be one an
 install outside the sandbox links from, or a lifecycle script could plant code that a later install runs as the
 operator. The cost is a cold install from the registry on every run. Within one run the batch and its diagnostic
-subsets share the store; those subsets are the same batch's PRs.
+subsets share the store; those subsets are the same batch's PRs. The consequence is that a subset's result can be
+skewed by what an earlier subset of the same run left in that store, so a bisect's attribution to one PR is a hint,
+not a proof; rerun the suspect PR alone before you drop it.
 
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason
 (`no execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds
@@ -345,7 +348,10 @@ lock removed from under a live run lets two runs write into one worktree, and a 
   left in its `/tmp`, so `rmdir` refuses it and its contents cannot be listed in advance. Remove it only when it is a
   direct child of your own `TMPDIR`, named `mtr-` and six characters, owned by you (`stat -c %U`) and created during the
   run you are cleaning up after (quiescence above), with `rm -rf -- <dir>`; a directory that fails any of these is not
-  the train's, so leave it. A
+  the train's, so leave it. The batch may have left entries `rm` cannot remove (a directory without write permission,
+  as pnpm's content-addressed store has): when `rm -rf` reports `Permission denied`, run `chmod -R u+rwX -- <dir>` on
+  that same directory, which you have just checked is yours, and remove it again; never `sudo`, and never `chmod` or
+  remove anything outside it. A
   bisect worktree (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is
   removed with `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked
   files, and `--force` is for a worktree you have looked at.
