@@ -6,13 +6,14 @@
  *     and never a refused credential.
  */
 import { GraphQLError } from 'graphql';
+import pg from 'pg';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../../generated/prisma/index.js';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { isAuthStoreBusyError } from '../../auth/lib/authStoreBusy.js';
 import * as credential from './workerSessionCredential.js';
-import { respondSessionRefused } from './sessionSuperseded.js';
+import { CredentialBindingRefusal, respondSessionRefused } from './sessionSuperseded.js';
 
 const SWITCH = 'WORKER_SESSION_CREDENTIAL_ENABLED';
 const saved = process.env[SWITCH];
@@ -44,13 +45,29 @@ describe('#7702 item 1: only the credential binding\'s own refusal is a refused 
   });
 });
 
+describe('#8088 item 2: the credential binding\'s own refusal', () => {
+  const refusals = [['another session', 'WORKER_CREDENTIAL_OTHER_SESSION', 403], ['Authentication required', 'UNAUTHENTICATED', 401]] as const;
+
+  it.each(refusals)('answers "%s" with its status and body', (message, code, status) => {
+    const res = fakeRes();
+    expect(respondSessionRefused(res as never, new CredentialBindingRefusal(message, code, status))).toBe(true);
+    expect([res.statusCode, res.body]).toEqual([status, { error: message, code }]);
+  });
+
+  it.each(refusals)('leaves a response already started alone ("%s")', (message, code, status) => {
+    const res = Object.assign(fakeRes(), { headersSent: true });
+    expect(respondSessionRefused(res as never, new CredentialBindingRefusal(message, code, status))).toBe(false);
+    expect([res.statusCode, res.body]).toEqual([0, undefined]);
+  });
+});
+
 describe('#7702 item 3: the switch-on row is read once per process', () => {
   it('reads the row on the first presentation and not again', async () => {
     const read = vi.spyOn(db.workerSessionCredentialSwitchOn, 'findUnique');
     await credential.recordCredentialSwitchOn(db);
     await credential.recordCredentialSwitchOn(db);
     await credential.recordCredentialSwitchOn(db);
-    expect(read.mock.calls.length).toBeLessThanOrEqual(1);
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('a reset makes the next call read it again (for tests)', async () => {
@@ -90,6 +107,51 @@ describe('#7702 item 5: a switch-on that times out waiting for the table lock', 
     expect(await credential.recordCredentialSwitchOn(db)).toEqual({ ended: 0 });
     expect(await db.workerSessionCredentialSwitchOn.count()).toBe(1);
   });
+
+  const rawFault = (sqlstate: string) =>
+    new Prisma.PrismaClientKnownRequestError('Raw query failed', { code: 'P2010', clientVersion: 'test', meta: { code: sqlstate } });
+
+  it('a lock timeout is the same retryable answer (#8088)', async () => {
+    vi.spyOn(db, '$transaction').mockRejectedValueOnce(rawFault('55P03') as never);
+    const error = await credential.recordCredentialSwitchOn(db).then(() => null, (e: unknown) => e);
+    expect(isAuthStoreBusyError(error)).toBe(true);
+    expect((error as GraphQLError).extensions.reason).toBe('POOL_WAIT');
+  });
+
+  it('a raw query fault that is not a lock timeout keeps its own error (#8088)', async () => {
+    const other = rawFault('42601');
+    vi.spyOn(db, '$transaction').mockRejectedValueOnce(other as never);
+    await expect(credential.recordCredentialSwitchOn(db)).rejects.toBe(other);
+  });
+
+  it('answers while the lock is still held, not when the holder lets go (#8088 item 1)', async () => {
+    const holder = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    let released = false;
+    const release = async () => {
+      if (released) return;
+      released = true;
+      await holder.query('ROLLBACK');
+    };
+    // A safety release, so that an unbounded wait fails the assertions below instead of hanging.
+    const safety = setTimeout(() => void release(), 12_000);
+    try {
+      await holder.query('BEGIN');
+      await holder.query('LOCK TABLE worker_session_credentials IN ROW EXCLUSIVE MODE');
+      const started = Date.now();
+      const error = await credential.recordCredentialSwitchOn(db).then(() => null, (e: unknown) => e);
+      expect({ held: !released, bounded: Date.now() - started < 9_000 }).toEqual({ held: true, bounded: true });
+      // The ordering: `lock_timeout` sits below Prisma's transaction timeout, so Postgres's cancel arrives, as itself.
+      const cause = (error as { cause?: { code?: string; meta?: { code?: string } } }).cause;
+      expect([cause?.code, cause?.meta?.code]).toEqual(['P2010', '55P03']);
+      expect((error as GraphQLError).extensions.code).toBe('AUTH_STORE_BUSY');
+      expect(await db.workerSessionCredentialSwitchOn.count()).toBe(0);
+    } finally {
+      clearTimeout(safety);
+      await release();
+      await holder.end();
+    }
+  }, 30_000);
 
   it('another fault of the transaction keeps its own error', async () => {
     const other = new Error('syntax');

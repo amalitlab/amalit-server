@@ -18,6 +18,7 @@ import { serveAgentBootPrompt } from '../../modules/platform/test/servedBootProm
 import { ensureChannelWithRoot } from '../../modules/platform/lib/channels.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import { filterReadableMemoryRecords, MEMORY_RECORD_GATE_SELECT, requireMemoryManageAccess } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { recordCredentialSwitchOn, resetCredentialSwitchOnMemo } from '../../modules/platform/lib/workerSessionCredential.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../modules/platform/lib/workerSignature.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { provideAuthNeeds } from '../hooks.js';
@@ -72,7 +73,7 @@ beforeEach(async () => {
   connections.clear();
   process.env[SWITCH] = 'true';
   await cleanDb(db);
-  (await import('../../modules/platform/lib/workerSessionCredential.js')).resetCredentialSwitchOnMemo();
+  resetCredentialSwitchOnMemo();
   s = generateId().slice(-8);
   holder = (await db.user.create({ data: { handle: `leo-${s}`, roles: ['READER'] } })).id;
   const org = async (name: string, role: 'ADMIN' | null) => {
@@ -107,7 +108,6 @@ beforeEach(async () => {
   strangerChat = (await teamChat(strangerOrg, 'strangerteam')).channelId;
 
   key = (await mintUserApiKey(db, { userId: holder, label: 't', createdBy: holder, issuedVia: 'portal' })).rawKey;
-  const { recordCredentialSwitchOn } = await import('../../modules/platform/lib/workerSessionCredential.js');
   await recordCredentialSwitchOn(db);
   // Two workers of the App, each with its own working memory; Leo holds both.
   annMemory = await memory('ann-wm', { organizationId: homeOrg, class: 'app', appId });
