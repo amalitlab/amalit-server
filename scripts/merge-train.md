@@ -247,7 +247,7 @@ them at a git directory of its own, with a `core.fsmonitor` or `core.sshCommand`
 with a forged result file. Every git the train itself runs also carries `core.fsmonitor=false` and
 `core.untrackedCache=false` as command-line configuration, which outranks every file (the boundary's own `git rev-parse`
 of the git directory included), and the clean-tree check does not enter submodules, so it refuses a tree that has a
-`.gitmodules` (the repository uses none).
+gitlink or a `.gitmodules` (the repository uses none).
 
 **The pnpm store is the run's own** (`<run directory>/pnpm-store`): a store the batch can write must never be one an
 install outside the sandbox links from, or a lifecycle script could plant code that a later install runs as the
@@ -350,8 +350,9 @@ lock removed from under a live run lets two runs write into one worktree, and a 
   run you are cleaning up after (quiescence above), with `rm -rf -- <dir>`; a directory that fails any of these is not
   the train's, so leave it. The batch may have left entries `rm` cannot remove (a directory without write permission,
   as pnpm's content-addressed store has): when `rm -rf` reports `Permission denied`, run `chmod -R u+rwX -- <dir>` on
-  that same directory, which you have just checked is yours, and remove it again; never `sudo`, and never `chmod` or
-  remove anything outside it. A
+  that same directory, which you have just checked is yours (a directory itself, not a symlink: `stat -c %U` without
+  `-L`, and `[ ! -L <dir> ]`; `chmod -R` does not follow symlinks while it walks), and remove it again; never `sudo`,
+  and never `chmod` or remove anything outside it. A
   bisect worktree (`git worktree list` shows `mt-XXXXXX` entries whose `merge-train-build.json` says `diagnostic: true`) is
   removed with `git -C <checkout> worktree remove <path>` without `--force`; git refuses one with modified or untracked
   files, and `--force` is for a worktree you have looked at.

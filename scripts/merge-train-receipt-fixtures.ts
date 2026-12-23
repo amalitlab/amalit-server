@@ -62,7 +62,7 @@ export function makeWorld(): World {
       if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(dir);
       if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(HEAD);
       if (a[0] === 'rev-parse') return ok(k.main);
-      if (a[0] === 'status') return ok();
+      if (a[0] === 'status' || a[0] === 'ls-tree') return ok();
       if (a[0] === 'remote' && a[1] === 'get-url') return ok(`https://github.com/${REPO}.git\n`);
       if (a[0] === 'fetch') return k.fetchFails ? { code: 128, stdout: '', stderr: 'could not read from remote' } : ok();
       if (a[0] === 'merge-base') { // `--is-ancestor <a[2]> <a[3]>`: only the question "is the tested head on the remote?" can fail

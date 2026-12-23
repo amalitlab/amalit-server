@@ -257,11 +257,12 @@ describe('#5976 item 4: the execution boundary', () => {
   // the operator's credentials live, and asks from inside the sandbox. Its reach: it pins that nothing under the operator's
   // real /home is visible to the batch. It does not by itself pin `--tmpfs /home` (the sandbox mounts only an allow-list,
   // so /home is empty without it too); that argument is pinned by position in the layout case above.
-  it('a sentinel under the real /home is invisible from inside the sandbox, and visible outside it', (ctx) => {
+  it('a sentinel under the operator\'s real /home is invisible from inside the sandbox, and visible outside it (does not pin --tmpfs /home itself)', (ctx) => {
     if (!REAL_HOME.startsWith('/home/')) ctx.skip();
     const fence = establishBoundary({ worktree, runDir, home });
     if (!fence.ok) { expect(process.env.AMALIT_REQUIRE_BOUNDARY, fence.reason).not.toBe('1'); ctx.skip(); }
     const sentinel = join(REAL_HOME, `.mt8107-sentinel-${process.pid}`);
+    // A file in the real HOME, removed in the finally; a killed run leaves one `.mt8107-sentinel-<pid>` for the operator to delete.
     writeFileSync(sentinel, SENTINELS.store);
     try {
       const probe = `if [ -e '${sentinel}' ]; then echo VISIBLE; else echo HIDDEN; fi`;

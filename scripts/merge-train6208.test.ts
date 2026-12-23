@@ -293,7 +293,7 @@ describe('#6208 push: origin must name the batch repository before the push', ()
         if (a[0] === 'rev-parse' && a[1] === '--absolute-git-dir') return ok(dir);
         if (a[0] === 'rev-parse' && a[1] === 'HEAD') return ok(head);
         if (a[0] === 'rev-parse') return ok(main);
-        if (a[0] === 'status') return ok('');
+        if (a[0] === 'status' || a[0] === 'ls-tree') return ok('');
         if (a[0] === 'fetch') return ok();
         if (a[0] === 'merge-base') return a[2] === head && a[3] === base ? { code: 1, stdout: '', stderr: '' } : ok();
         if (a[0] === 'push') { main = head; return ok(); }
