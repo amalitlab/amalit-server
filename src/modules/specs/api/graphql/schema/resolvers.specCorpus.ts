@@ -21,6 +21,7 @@ import {
   withoutRequestCaches,
 } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveMemoryRef, resolveReadableMemoryRef } from '../../../../core/lib/entityRef/memoryRef.js';
+import { readContextMemoryFacts } from '../../../../core/lib/entityRef/nodeRef.js';
 import { legacyMemoryUrnToCanonical, normalizeUrnForLookup, parseUrnInput, UrnNotQualifiedError } from '../../../../../shared/lib/urn.js';
 import { emitNodeUrnV2, safeNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { urnPrefix } from '../../../../../shared/lib/urnScheme.js';
@@ -798,19 +799,50 @@ function scanReferences(nodes: ScannedNode[], pattern: RegExp): ScannedReference
   return out;
 }
 
+/**
+ * #6794: how many bare wikilink targets that miss the corpus are resolved at once. Each distinct miss costs a handful of reads
+ * (measured: 4 for a short loc, 8 for a colon-qualified one, on the shared resolver), so one at a time a large corpus of dangling
+ * links is that many serial round trips on every page. One scan holds at most this many connections at once: with a small
+ * `DB_POOL_CONNECTION_LIMIT` that is most of the pool for the length of the scan, and the limit is per scan, not per process.
+ */
+export const WIKILINK_FALLBACK_CONCURRENCY = 4;
+
+/**
+ * `fn` over `items`, at most `limit` at a time, results in the order of `items`. After a failure no further item is started: the
+ * in-flight ones finish, and then an error is thrown (the failure of the first worker to fail, by position). The sequential loop
+ * this replaced stopped at its first failure, and so does this: a struggling database is not asked for the rest of the scan.
+ */
+async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try { out[i] = await fn(items[i]!); } catch (error) { failed = true; throw error; }
+    }
+  };
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+  const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (rejected) throw rejected.reason;
+  return out;
+}
+
 /** Read-side wikilinks. Renumber intentionally continues to call scanReferences alone. */
 async function scanReadReferences(ctx: Context, corpus: ScannableCorpus, nodes: ScannedNode[]): Promise<ScannedReference[]> {
   const urns = scanReferences(nodes, corpus.pattern);
   const links: ScannedReference[] = [];
   const covered = new Map<string, Array<{ start: number; end: number }>>();
   const localLocs = new Set(nodes.map((n) => n.loc));
-  const fallback = new Map<string, { memoryId: string; loc: string } | null>();
   const mark = (n: ScannedNode, field: ScannedField, link: { start: number; text: string }) => {
     const key = `${n.id}\0${field}`;
     const separator = link.text.indexOf('|');
     const end = link.start + (separator < 0 ? link.text.length - 2 : separator);
     covered.set(key, [...(covered.get(key) ?? []), { start: link.start + 2, end }]);
   };
+  // First pass: what needs no lookup is answered here; a bare target that misses the corpus waits for the lookups below, so
+  // they run once per distinct target and together (#6794). The rows are ordered at the end, so the order of this pass is free.
+  const pending: Array<{ n: ScannedNode; field: ScannedField; link: ReturnType<typeof findWikilinks>[number]; target: string }> = [];
   for (const n of nodes) for (const field of SCANNED_FIELDS) for (const link of findWikilinks(n.fields[field])) {
     const target = link.target;
     const explicit = NODE_URN_PREFIX.test(target);
@@ -830,24 +862,32 @@ async function scanReadReferences(ctx: Context, corpus: ScannableCorpus, nodes: 
       continue;
     }
     if (explicit || !validLoc) continue;
-    if (!fallback.has(target)) {
-      let found: { memoryId: string; loc: string } | null = null;
-      try {
-        // On a direct bare-loc miss, follow the same node aliases and qualified
-        // fallback as a contextual wikilink lookup.
-        const node = await resolveNodeRefForCaller(ctx, target, corpus.id);
-        const candidate = await ctx.db.node.findUnique({ where: { id: node.id }, select: { memoryId: true, loc: true } });
-        // A hidden foreign target must not change this report based on its existence.
-        if (candidate && (candidate.memoryId === corpus.id || await isMemoryReadableCached(ctx, candidate.memoryId))) found = candidate;
-      } catch (error) {
-        if (!(error instanceof NodeNotFoundError) && !(error instanceof UrnNotQualifiedError) && !(error instanceof AmbiguousLegacyUrnError)) throw error;
-      }
-      fallback.set(target, found);
+    pending.push({ n, field, link, target });
+  }
+  // On a direct bare-loc miss, follow the same node aliases and qualified fallback as a contextual wikilink lookup, through the
+  // caller's own resolver (its concealment of an ambiguous claimant the caller cannot read included). What it reads about the
+  // corpus itself is the same for every target, so it is read once.
+  const fallback = new Map<string, { memoryId: string; loc: string } | null>();
+  const distinct = [...new Set(pending.map((p) => p.target))];
+  const contextFacts = distinct.length > 0 ? await readContextMemoryFacts(ctx.db, corpus.id) : undefined;
+  const resolved = await mapBounded(distinct, WIKILINK_FALLBACK_CONCURRENCY, async (target) => {
+    let found: { memoryId: string; loc: string } | null = null;
+    try {
+      const node = await resolveNodeRefForCaller(ctx, target, corpus.id, { contextFacts });
+      const candidate = await ctx.db.node.findUnique({ where: { id: node.id }, select: { memoryId: true, loc: true } });
+      // A hidden foreign target must not change this report based on its existence.
+      if (candidate && (candidate.memoryId === corpus.id || await isMemoryReadableCached(ctx, candidate.memoryId))) found = candidate;
+    } catch (error) {
+      if (!(error instanceof NodeNotFoundError) && !(error instanceof UrnNotQualifiedError) && !(error instanceof AmbiguousLegacyUrnError)) throw error;
     }
-    const resolved = fallback.get(target);
-    if (resolved && resolved.memoryId !== corpus.id) continue;
+    return found;
+  });
+  distinct.forEach((target, i) => fallback.set(target, resolved[i]!));
+  for (const { n, field, link, target } of pending) {
+    const found = fallback.get(target);
+    if (found && found.memoryId !== corpus.id) continue;
     mark(n, field, link);
-    links.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: resolved?.loc ?? target, urn: link.text, memoryUrn: corpus.urn, kind: 'WIKILINK', bareLocal: true, start: link.start });
+    links.push({ sourceNodeId: n.id, sourceLoc: n.loc, field, targetLoc: found?.loc ?? target, urn: link.text, memoryUrn: corpus.urn, kind: 'WIKILINK', bareLocal: true, start: link.start });
   }
   const nodeOrder = new Map(nodes.map((node, i) => [node.id, i]));
   return [...urns.filter((r) => !(covered.get(`${r.sourceNodeId}\0${r.field}`) ?? []).some((span) => r.start! >= span.start && r.start! + r.urn.length <= span.end)), ...links]

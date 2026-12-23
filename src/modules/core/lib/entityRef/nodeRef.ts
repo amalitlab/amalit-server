@@ -142,11 +142,34 @@ export async function isConcealedNodeRefAmbiguity(
   return true;
 }
 
+/**
+ * What a short-loc miss reads about its context memory, the same for every ref resolved against that memory: the memory's own
+ * URNs and the former URNs that point at it. `resolveNodeRef` reads it once per call; a caller resolving many refs against one
+ * memory (the spec corpus scan, #6794) reads it once with {@link readContextMemoryFacts} and passes it as `contextFacts`.
+ * The facts name their memory, and a call for another memory ignores them.
+ */
+export interface ContextMemoryFacts {
+  memoryId: string;
+  memory: { urn: string; legacyUrn: string | null; deletedAt: Date | null } | null;
+  oldPrefixes: string[];
+}
+
+export async function readContextMemoryFacts(
+  db: Pick<PrismaClient, 'memory' | 'urnAlias'>,
+  memoryId: string,
+): Promise<ContextMemoryFacts> {
+  const memory = await db.memory.findUnique({ where: { id: memoryId }, select: { urn: true, legacyUrn: true, deletedAt: true } });
+  const oldPrefixes = memory
+    ? (await db.urnAlias.findMany({ where: { entityType: 'MEMORY', entityId: memoryId }, select: { urn: true } })).map((a) => a.urn)
+    : [];
+  return { memoryId, memory, oldPrefixes };
+}
+
 export async function resolveNodeRef(
   db: Pick<PrismaClient, 'node' | 'memory' | 'urnAlias'>,
   ref: string,
   contextMemoryId?: string,
-  options?: { includeDeleted?: boolean; projection?: NodeRefProjection },
+  options?: { includeDeleted?: boolean; projection?: NodeRefProjection; contextFacts?: ContextMemoryFacts },
 ): Promise<{ id: string }> {
   // #4971 (follow-up of #4893/#4948): a NUL or lone surrogate names no stored node, and Postgres rejects it as a
   // query parameter, so it would surface as a driver fault on every door that narrowed its catch. Reject it
@@ -335,20 +358,17 @@ export async function resolveNodeRef(
   // current and historical URNs and consult the same NODE aliases as a full
   // reference. A short loc stays scoped to the current memory even if the
   // aliased node has since moved to a different memory.
-  const contextMemory = await db.memory.findUnique({
-    where: { id: contextMemoryId }, select: { urn: true, legacyUrn: true, deletedAt: true },
-  });
+  // #6794: the facts of this context memory are the same for every ref a caller resolves against it; a caller that passes them
+  // (naming this memory) spares the two reads per ref, and the answer is the one the reads would give.
+  const facts = options?.contextFacts?.memoryId === contextMemoryId ? options.contextFacts : await readContextMemoryFacts(db, contextMemoryId);
+  const contextMemory = facts.memory;
   if (!contextMemory || (!options?.includeDeleted && contextMemory.deletedAt)) {
     throw new NodeNotFoundError(ref);
   }
-  const oldPrefixes = await db.urnAlias.findMany({
-    where: { entityType: 'MEMORY', entityId: contextMemoryId },
-    select: { urn: true },
-  });
   const moved = (await findMovedNodes(db, [
     `${contextMemory.urn}:${normalized}`,
     ...(contextMemory.legacyUrn ? [`${contextMemory.legacyUrn}:${normalized}`] : []),
-    ...oldPrefixes.map((a) => `${a.urn}:${normalized}`),
+    ...facts.oldPrefixes.map((urn) => `${urn}:${normalized}`),
   ], options?.includeDeleted, projection)).filter((candidate) => candidate.memoryId === contextMemoryId);
   if (moved.length > 1) throw new AmbiguousLegacyUrnError(ref, moved.map((n) => n.id));
   if (moved.length === 1) return { id: moved[0]!.id };

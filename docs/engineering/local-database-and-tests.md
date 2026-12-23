@@ -55,10 +55,11 @@ that drift is what the deprecated `hadron_dev` row above warns about).
 > `hadron_test_s<fingerprint>`, which globalSetup builds from `template0`. The
 > fingerprint (`src/shared/test/schemaTemplate.ts`) covers `schema.prisma`, every
 > `prisma/*.sql` and the Prisma version. It is built once per fingerprint
-> (about 5s), reused after that, and dropped after 2 idle days (a template one connection holds is never dropped; a dropped one is rebuilt on the next run with its fingerprint). `pnpm
-> db:test-setup` is only for serial mode: it empties `public`, rebuilds, and
-> stamps the fingerprint, and a serial run refuses a base stamped for another
-> schema. Never push into a test template by hand.
+> (about 5s), reused after that, and dropped after 2 idle days. A template with an
+> open connection is never dropped, and a dropped one is rebuilt on the next run
+> with its fingerprint. `pnpm db:test-setup` is only for serial mode: it empties
+> `public`, rebuilds, and stamps the fingerprint, and a serial run refuses a base
+> stamped for another schema. Never push into a test template by hand.
 
 **Test-database collation prerequisite (#3872).** The byte-exact golden hashes in
 `src/modules/core/mcp/server.batchAllocation2774.test.ts` (the `Referenced by` order) hold only where the

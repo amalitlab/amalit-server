@@ -706,12 +706,17 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
 // before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
 // later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
-// 0.123.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
+// 0.123.0 — ADDITIVE (GraphQL and MCP) (#1777 D1777-fence): a node writer takes the memory row before its node rows, so the cycle with a
+// subtree move is gone. A deadlock victim answers the retryable `MEMORY_WRITE_CONFLICT` on `mergeMemories` (with `partialMerge` when batches
+// had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `amalit_create_parent_node`,
+// `amalit_create_node`, `amalit_update_node` and `amalit_move_node` (create and move still re-run a lost deadlock first). Tool and field
+// descriptions say so. No migration.
+// 0.124.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
 // impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an impersonated session is, before the door runs; it never gets the
 // PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
 // and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
 // gates and every answer are unchanged. No migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.123.0';
+export const HADRON_SERVER_VERSION = '0.124.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

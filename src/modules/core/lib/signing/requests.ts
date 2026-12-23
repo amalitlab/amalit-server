@@ -245,6 +245,10 @@ async function requireSigner(
   await memoryAccessRules().writeAuthorityLocks.first({
     tx, ctx: { db: tx, userId: opts.signerId, roles: [] } as unknown as Context, memoryId: opts.memoryId,
   });
+  // #1777 D1777-fence (LOCAL F1, Booker): the memory row FOR SHARE before the node row, the order every node writer takes
+  // now. A subtree move holds the memory row FOR NO KEY UPDATE and then waits on node rows, so completion taking the
+  // node row first and the memory row second (lockedEncrypted) was a cycle.
+  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${opts.memoryId} FOR SHARE`;
   const { row, lockedMemoryId } = await lockRequest(tx, requestId, opts.memoryId);
   requireOpen(row);
   if (row.namedSignerId && row.namedSignerId !== opts.signerId) {

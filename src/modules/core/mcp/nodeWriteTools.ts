@@ -17,6 +17,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { CHAT_SEQ_CONFLICT_MESSAGE, isChatSeqUniqueViolation } from '../../../shared/lib/prismaErrors.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { retryOnDeadlock } from '../../../shared/lib/serializableRetry.js';
+import { MemoryWriteConflictError, mapDeadlockToMemoryWriteConflictError } from '../lib/memoryLockConflict.js';
 import { edgeTextFields } from '../../../shared/lib/unstorableTextInput.js';
 import { UrnNotQualifiedError, assertFullyQualifiedUrn, splitNodeUrn } from '../../../shared/lib/urn.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
@@ -70,7 +71,7 @@ import { EXPLICIT_REF, canWriteToMemory, explainWriteRefusal } from './access-co
 import { mcpDoorCtx, mcpObjectCtx, mcpRecoveryCtx, mcpScopeCtx } from './callContext.js';
 import { SHAPE_HADRON_CREATE_NODE, SHAPE_HADRON_UPDATE_NODE } from './coreToolShapes.js';
 import {
-  EdgeLocConflictError, InlineEdgeEndpointError, MemoryEncryptionChangedDuringWriteError, MemoryWriteAccessChangedDuringWriteError, NodeMovedDuringWriteError, addOutgoingEdgesInTransaction, applyIncludesInTransaction, assertMemoryEncryptionStateForWrite, liveOutgoingLinks, lockOutgoingEdgeMemories, mcpReverseEdgeWarnings, replaceOutgoingEdgesInTransaction, resolveEdgeRefs, type ResolvedEdge,
+  EdgeLocConflictError, InlineEdgeEndpointError, MemoryEncryptionChangedDuringWriteError, MemoryWriteAccessChangedDuringWriteError, NodeMovedDuringWriteError, addOutgoingEdgesInTransaction, applyIncludesInTransaction, assertLockedMemoryWriteAccess, assertMemoryEncryptionStateForWrite, liveOutgoingLinks, lockOutgoingEdgeMemories, mcpReverseEdgeWarnings, replaceOutgoingEdgesInTransaction, resolveEdgeRefs, type ResolvedEdge,
 } from './edgeWriters.js';
 import { mcpDoorCanReplay } from './governedDoorTools.js';
 import {
@@ -140,7 +141,7 @@ export function registerNodeWriteTools(
 
   server.tool(
     'amalit_create_node',
-    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use amalit_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored.',
+    'Add a NEW node to the memory graph. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Requires write access to the memory. CREATE-ONLY: a loc that already holds a live node is REFUSED, not overwritten — use amalit_update_node to edit an existing node (#1181; same contract as the GraphQL createNode mutation). A loc holding a SOFT-DELETED node is the one exception: that row is resurrected and rewritten, so an omitted `description`, `abstract`, `content` or `tags` is CLEARED rather than carried over from the tombstone (the other fields — nodeType, objectType, isRunnable, seq, properties, data, llmModel, aiAgent — are kept when omitted). Resurrection snapshots the prior state to revision history first (#976), and encryption is honored. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_CREATE_NODE,
     async ({ urn: rawUrn, authoredWith, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, install }) => {
       // #2044: an App's install memory is written through the GraphQL operation (one write path
@@ -566,8 +567,8 @@ export function registerNodeWriteTools(
         // memories` can deadlock with another share holder of the row this transaction holds FOR SHARE
         // (assertMemoryEncryptionStateForWrite). A 40P01 aborts the whole transaction, so the whole transaction is re-run,
         // as amalit_delete_node does (#5798): every gate and lock below is taken again, and nothing in it writes outside
-        // the database. Past DEADLOCK_RETRIES the 40P01 surfaces unchanged, as the internal error it was before.
-        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
+        // the database. Past DEADLOCK_RETRIES the 40P01 answers the typed [memory_write_conflict] (#1777).
+        upserted = await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memoryId, () => retryOnDeadlock(() => db.$transaction(async (tx) => {
           // #443: a second root allocation in one transaction is refused before ANY lock of its own is taken.
           if (seq === undefined && !loc.includes(':')) await assertRootAllocationAllowed(tx, memoryId);
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
@@ -597,10 +598,13 @@ export function registerNodeWriteTools(
           });
           if (authoritative && !authoritative.deletedAt) throw LIVE_LOC_CONFLICT;
 
+          // #1777 D1777-fence: the memory row (FOR SHARE, with the live write-access recheck) before the tombstone's node row.
+          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
           if (authoritative) {
             await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${authoritative.id} FOR UPDATE`;
+            // #1777 D1777-fence (LOCAL F1): access revoked while this write waited on the tombstone's row still refuses.
+            await assertLockedMemoryWriteAccess(tx, auth, memoryId);
           }
-          const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memoryId, memEncRow?.isEncrypted ?? false, auth);
 
           const pre = await snapshotOverwrittenNode(tx);
           // #2987 — re-judged on the locked tombstone, before anything is written.
@@ -710,8 +714,9 @@ export function registerNodeWriteTools(
           await applyIncludesInTransaction(tx, written, content ?? null, auth, null);
           written.embeddingWorkToken = await stampEmbeddingObligation(tx, written.id, written.memoryId);
           return written;
-        })));
+        }))));
       } catch (e) {
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
         // #2622: this tool writes through its own inline Prisma calls (not
         // writeNodeCore), so the #992 per-chat seq conflict must be typed HERE
         // or the caller sees a raw internal error instead of the named refusal.
@@ -788,7 +793,7 @@ export function registerNodeWriteTools(
 
   server.tool(
     'amalit_update_node',
-    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from amalit_get_node to refuse atomically if the node changed since you read it.',
+    'Partially update an existing node. Only the fields you provide are changed — everything else is preserved. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). Pass expectedRevision from amalit_get_node to refuse atomically if the node changed since you read it. A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_UPDATE_NODE,
     async (mcpArgs) => {
       const { urn: rawUrn, authoredWith, expectedRevision, name, nodeType, objectType, isRunnable, role: rawRole, description, abstract, content, appendContent, prependContent, separator, abstractStillAccurate, seq, tags, properties, data: nodeData, llmModel, aiAgent, edges, addEdges: rawAddEdges, removeEdges: rawRemoveEdges, reason, install } = mcpArgs;
@@ -1114,19 +1119,24 @@ export function registerNodeWriteTools(
         // under it — the check above is the fast refusal, this the
         // authoritative one (Copilot on PR #1165).
         try {
-          await withTaskUsed(recoveryCtx(), authoredWith, null, () => db.$transaction(async (tx) => {
-            // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST locks in deleteEdge's order: the
-            // install authority, or for an Agent's own system memory the Agent-definition authority (lockInstallAuthorityFirst takes
-            // it itself, so #2206's 'authority before any memory lock' holds), then the memory row FOR SHARE, before any node or
-            // loc lock. The call just below re-enters the Agent-definition authority already held in this transaction.
+          await withTaskUsed(recoveryCtx(), authoredWith, null, () => mapDeadlockToMemoryWriteConflictError(memory.id, () => db.$transaction(async (tx) => {
+            // #860: removeEdges is deleteEdge's door per item, so it takes deleteEdge's FIRST lock: the install authority
+            // (or, for an Agent's own system memory, the Agent-definition authority, which lockInstallAuthorityFirst takes
+            // itself, so #2206's 'authority before any memory lock' holds).
             if (removeTargets !== null) {
               await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx: objectCtx(), memoryIds: [existing.memoryId] });
-              await tx.$queryRaw`SELECT id FROM memories WHERE id = ${existing.memoryId} FOR SHARE`;
             }
             // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
             await memoryAccessRules().writeAuthorityLocks.definition({ tx, actorUserId: auth.userId ?? null, memoryId: existing.memoryId });
             if (resolvedEdges !== null || resolvedAdds !== null) {
               await lockOutgoingEdgeMemories(tx, existing.memoryId, [...(resolvedEdges ?? []), ...(resolvedAdds ?? [])]);
+            }
+            // #1777 D1777-fence: the per-memory structure lock (C) comes before the memory row, also when removeEdges
+            // holds the row FOR SHARE: a subtree move holds C and then waits for the row FOR NO KEY UPDATE, so the old
+            // order (row, then C) was a cycle.
+            // removeEdges: the memory row FOR SHARE before any node or loc lock, deleteEdge's order.
+            if (removeTargets !== null) {
+              await tx.$queryRaw`SELECT id FROM memories WHERE id = ${existing.memoryId} FOR SHARE`;
             }
             await lockLocForWrite(tx, memory.id, loc);
             // #1072/#1185/#1323 — read and snapshot only after the address
@@ -1139,8 +1149,12 @@ export function registerNodeWriteTools(
             // this a non-participating writer could commit between this read
             // and the update, and the refreshed fingerprint would then hide it.
             // Same order as the GraphQL update path.
-            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
+            // #1777 D1777-fence: the memory row (FOR SHARE, then the live write-access recheck) before the node row.
             const { memoryClass } = await assertMemoryEncryptionStateForWrite(tx, memory.id, updMemEnc?.isEncrypted ?? false, auth);
+            await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
+            // #1777 D1777-fence (LOCAL F1): the node row can be waited on for a while; access revoked during that wait
+            // must still refuse, as before the reorder (the check above ran before the wait).
+            await assertLockedMemoryWriteAccess(tx, auth, memory.id);
             // Read the locked row before validation and drift reconciliation.
             let current = await tx.node.findUnique({
               where: { id: existing.id },
@@ -1315,8 +1329,9 @@ export function registerNodeWriteTools(
             const embeddedPlaintext = updKey ? decryptNodeFieldsWithKey({ ...updated }, updKey) : updated;
             existing.content = embeddedPlaintext.content;
             existing.abstract = embeddedPlaintext.abstract;
-          }));
+          })));
         } catch (e) {
+          if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
           // #2622: same as amalit_create_node — an inline writer needs its own
           // typed branch for the #992 per-chat seq conflict.
           if (isChatSeqUniqueViolation(e)) {

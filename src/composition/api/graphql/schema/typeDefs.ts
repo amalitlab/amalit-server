@@ -10336,7 +10336,7 @@ const restTypeDefs = `#graphql
     """
     renumberSpec(memoryRef: ID!, fromLoc: String!, toLoc: String!, dryRun: Boolean): SpecRenumberResult!
 
-    "Governed bulk replacement inside one spec corpus, with exact preview binding."
+    "Governed bulk replacement inside one spec corpus, with exact preview binding. A deadlock this call loses answers the retryable MEMORY_WRITE_CONFLICT (re-run the same call)."
     searchReplaceInSpecNodes(input: SpecSearchReplaceInput!): SearchReplaceResult!
     """
     #1591 — approve the node's CURRENT revision: record who, when, and the
