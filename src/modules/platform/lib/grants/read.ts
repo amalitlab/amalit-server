@@ -22,6 +22,7 @@ import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
 import { roleAgentReachedBy } from './reach.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
+import { mergeLinksFrom } from '../../../auth/lib/userMerges.js';
 import { REASON_NOT_RECORDED, type DepartureReason } from './departure.js';
 
 import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
@@ -208,6 +209,19 @@ const useReaderAudience = new WeakSet<object>();
 export function markUseReader<T extends object>(row: T): T { useReaderAudience.add(row); return row; }
 export function isUseReader(row: object): boolean { return useReaderAudience.has(row); }
 
+/** #7806: where `id`'s merge chain ends in `links`, or null when the chain loops (it never ends). */
+function mergeEndOrNull(links: readonly { sourceUserId: string; targetUserId: string }[], id: string): string | null {
+  const next = new Map(links.map((l) => [l.sourceUserId, l.targetUserId]));
+  const seen = new Set<string>();
+  let current = id;
+  while (next.has(current)) {
+    if (seen.has(current)) return null;
+    seen.add(current);
+    current = next.get(current)!;
+  }
+  return current;
+}
+
 /** #6518: one recorded use of a grant, scalars only. `detailBlankedByUserId` is carried for the field resolver, which shows it to a manager only. */
 export interface GrantUseView {
   id: string;
@@ -233,13 +247,19 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
     where, orderBy: [{ at: 'desc' }, { id: 'desc' }], take: page.take, skip: page.skip,
     select: { id: true, at: true, workerId: true, sessionId: true, runId: true, detail: true, detailBlankedAt: true, detailBlankedByUserId: true },
   });
-  // An erased blanker reads null, as an erased revoker does (cor:acl:140:08); the sealed id is never echoed.
-  // Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
+  // #7806 (ruling QVN = A, cor:api:010:02): a manager reads the account the blanker now is, the end of their merge chain; the sealed id in
+  // the row is never rewritten. An erased account reads null, as an erased revoker does (cor:acl:140:08): the end of the chain must be a live
+  // user, so a merged-away source (soft-deleted too) is followed, not read as erased. A loop (corrupt data: a merge refuses a deleted target)
+  // reads null. Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
   const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
-  const live = new Set(blankers.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: blankers }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
+  const links = await mergeLinksFrom(db, blankers);
+  const survivor = new Map(blankers.map((b) => [b, mergeEndOrNull(links, b)]));
+  const ends = [...new Set([...survivor.values()].filter((u): u is string => u !== null))];
+  const live = new Set(ends.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: ends }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
     items: rows.map((r) => {
-      const item = { ...r, detailBlankedByUserId: r.detailBlankedByUserId !== null && live.has(r.detailBlankedByUserId) ? r.detailBlankedByUserId : null };
+      const end = r.detailBlankedByUserId === null ? null : survivor.get(r.detailBlankedByUserId) ?? null;
+      const item = { ...r, detailBlankedByUserId: end !== null && live.has(end) ? end : null };
       return asManager ? markManagerAudience(item) : item;
     }),
     total,
