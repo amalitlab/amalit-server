@@ -37,7 +37,8 @@
  * through the classifier below.
  */
 import { GraphQLError } from 'graphql';
-import { Prisma } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import { isPrismaPoolWaitFault } from '../../../auth/lib/authStoreBusy.js';
 
 /** The interactive team-read transaction's total budget (ms). #4455: 5 s; every client's own timeout is longer. */
@@ -168,13 +169,13 @@ export function busyReason(error: unknown): TeamReadBusyReason {
  * budget; `.cause` keeps the true cause inspectable.
  */
 export function isPrismaBusyExhaustion(error: unknown): error is Prisma.PrismaClientKnownRequestError | Prisma.PrismaClientUnknownRequestError {
-  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+  if (error instanceof prismaRuntime.PrismaClientKnownRequestError) {
     return error.code === 'P2028' || error.code === 'P2024' || isRawStatementCancel(error);
   }
   // A cancelled MODEL statement (findMany and friends) is the other cancel shape: Prisma 6.x
   // surfaces it as an UnknownRequestError with NO structured fields — the SQLSTATE exists only in
   // the engine's machine-rendered Debug of the Postgres error (probed live, #4482 BLIND P2-2).
-  return error instanceof Prisma.PrismaClientUnknownRequestError && isModelStatementCancel(error);
+  return error instanceof prismaRuntime.PrismaClientUnknownRequestError && isModelStatementCancel(error);
 }
 
 /** #4476: the driver's own SQLSTATEs for a cancel at the read's budget: 57014 is
