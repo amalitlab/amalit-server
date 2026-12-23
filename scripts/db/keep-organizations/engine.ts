@@ -93,6 +93,12 @@ export interface Plan {
    * they are written, and no command prints them.
    */
   removed: Removed;
+  /**
+   * {@link removedDigest} of `removed` (#8000 item 2). It lets `check` refuse a plan file whose `removed` was changed
+   * by accident (a hand edit, a stale or half-written file). It does not stop tampering: whoever can edit the file can
+   * write the matching hash too.
+   */
+  removedHash: string;
 }
 /**
  * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now
@@ -106,6 +112,9 @@ export interface Removed {
   urns: string[];
   handles: string[];
 }
+/** A hash of what went, in the plan's order: a term dropped, added or changed is another hash (#8000 item 2). */
+export const removedDigest = (r: Removed): string =>
+  createHash('sha256').update(JSON.stringify([r.ids, r.urns, r.handles])).digest('hex');
 
 export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
 export const quoteLiteral = (s: string) => `'${s.replaceAll("'", "''")}'`;
@@ -666,6 +675,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     alsoOpensTheSource,
     droppedHoldings,
     removed,
+    removedHash: removedDigest(removed),
   };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that

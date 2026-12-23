@@ -17,7 +17,7 @@ const SRC = join(import.meta.dirname, '..', '..');
 
 /**
  * Every object key reachable in a Zod schema, through every wrapper: object shapes, arrays, tuples, optional, nullable,
- * default, pipes, unions, intersections, records, maps and lazy schemas. No depth cap: a visited set stops a cycle.
+ * default, pipes, unions, intersections, records, maps, catchalls and lazy schemas. No depth cap: a visited set stops a cycle.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function argumentNames(schema: any, out = new Set<string>(), seen = new Set<unknown>()): Set<string> {
@@ -29,7 +29,7 @@ function argumentNames(schema: any, out = new Set<string>(), seen = new Set<unkn
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   if (shape) for (const [k, v] of Object.entries<any>(shape)) { out.add(k); argumentNames(v, out, seen); }
   const children = [
-    def.element, def.innerType, def.schema, def.in, def.out, def.left, def.right, def.keyType, def.valueType, def.rest,
+    def.element, def.innerType, def.schema, def.in, def.out, def.left, def.right, def.keyType, def.valueType, def.rest, def.catchall,
     typeof def.getter === 'function' ? def.getter() : undefined,
     ...(Array.isArray(def.options) ? def.options : []),
     ...(Array.isArray(def.items) ? def.items : []),
@@ -81,11 +81,14 @@ describe('#7385 F13: the internal findNodes arguments reach no outside surface',
       union: z.union([z.string(), hidden('inUnion')]),
       intersection: z.intersection(hidden('inLeft'), hidden('inRight')),
       record: z.record(z.string(), hidden('inRecord')),
-      pipe: z.string().pipe(z.transform((v) => v)).or(hidden('inPipeOr')),
+      pipeIn: hidden('inPipeIn').pipe(z.transform((v) => v)),
+      pipeOut: z.string().pipe(hidden('inPipeOut') as never), // the types do not allow an object after a string; only the walk matters here
+      map: z.map(hidden('inMapKey'), hidden('inMapValue')),
+      catchall: z.object({}).catchall(hidden('inCatchall')),
       lazy: z.lazy(() => hidden('inLazy')),
     });
     const found = argumentNames(schema);
-    for (const name of ['inArray', 'inTuple', 'inOptional', 'inNullable', 'inDefault', 'inUnion', 'inLeft', 'inRight', 'inRecord', 'inPipeOr', 'inLazy']) {
+    for (const name of ['inArray', 'inTuple', 'inOptional', 'inNullable', 'inDefault', 'inUnion', 'inLeft', 'inRight', 'inRecord', 'inPipeIn', 'inPipeOut', 'inMapKey', 'inMapValue', 'inCatchall', 'inLazy']) {
       expect([...found], name).toContain(name);
     }
   });

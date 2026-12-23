@@ -36,7 +36,7 @@ import {
   type BootPromptPointerTarget,
 } from '../../../lib/bootPromptPointer.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import { isMemoryReadableFresh, type Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { isMemoryReadableFresh, type Context, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { resolveReadableAgentRef } from '../../../lib/auth/readableAgentRef.js';
 import { resolveReadableWorkerRef, workerNotFound } from './resolvers.worker.js';
@@ -91,7 +91,7 @@ async function writePointer<T = void>(
         ctx,
         [base, ...ownerAnchors(expected)],
         async () => {},
-        async (tx: Prisma.TransactionClient, txCtx: Context) => {
+        async (tx: Prisma.TransactionClient, txCtx: ContextBase) => {
           const owner = await loadBootPromptPointerOwner(tx, target, { lockForWrite: true });
           if (!owner) throw notFound();
           const tenant = ownerTenant(owner);

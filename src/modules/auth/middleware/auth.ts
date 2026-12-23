@@ -12,6 +12,7 @@ import { canImpersonate, type ImpersonationContext } from '../lib/auth/impersona
 import { LIVE_ORG_MEMBERSHIP } from '../lib/auth/liveOrgMembership.js';
 import { oauthClientIdFromIssuedVia } from '../auth/oauthIssuedVia.js';
 import { trackUsageWrite } from '../../../shared/lib/pendingUsageWrites.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { authNeeds } from '../needs.js';
 import { carriesNoPlatformRole } from '../lib/auth/platformRole.js';
 
@@ -307,7 +308,13 @@ async function resolveAuthContextInner(
  */
 async function resolveWorkerSessionCredential(raw: string, db: PrismaClient): Promise<AuthContext> {
   const check = await authNeeds.use('checkWorkerSessionCredential')(db, raw);
-  if (!check.live) return {};
+  if (!check.live) {
+    // #7701 item 10 (the #1880 gate's condition 6): why a credential is not live is logged, for the operator; the caller's
+    // answer stays the same for every reason. The reason is a closed word; the credential itself is never logged. A value
+    // no credential has (`unknown`) is not logged: anyone can present one, as often as they like (blind P3 at 98212232).
+    if (check.reason !== 'unknown') console.info('worker-session-credential.refused', { reason: check.reason });
+    return {};
+  }
   const { id, sessionId, workerId, appId, organizationId, holderUserId } = check.credential;
   return {
     userId: holderUserId,
@@ -380,7 +387,7 @@ function validatedUserRoles(roles: readonly string[]): NonNullable<AuthContext['
  * through its holder's (#1880).
  */
 export async function getCurrentUserRoles(
-  db: PrismaClient,
+  db: DbClient,
   auth: Pick<AuthContext, 'userId' | 'impersonation' | 'workerCredential'>,
 ): Promise<NonNullable<AuthContext['roles']> | null> {
   if (!auth.userId || auth.impersonation) return [];

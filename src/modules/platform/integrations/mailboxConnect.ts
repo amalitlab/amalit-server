@@ -799,7 +799,7 @@ export function mountMailboxConnectRoutes(app: Express, cfg: MailboxConnectConfi
         // so one documented cast here, at the boundary (Gaia P3 on the #5590 delta). The alternative,
         // narrowing the gates' own signatures to `Pick<Prisma.TransactionClient, …>` workerName-style,
         // is a production change in the gates' files, outside this delta.
-        const txDb = tx as unknown as PrismaClient;
+        const txDb = tx;
         const freshRoles = await getCurrentUserRoles(txDb, { userId: pending.userId });
         if (freshRoles === null) throw authorizationDenied();
         await requireOrgRole(

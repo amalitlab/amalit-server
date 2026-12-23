@@ -175,13 +175,13 @@ export async function retrieveForTurn(
 
 /**
  * Blind delta F4 on #7373: node search decrypts a hit only when its memory's key is in the session key cache, and
- * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must not reach the provider (a stored envelope is refused; see below for the one case judged plaintext), so a hit from an
+ * otherwise hands it back as stored (`decryptNodesBatch`). Ciphertext must not reach the provider, so a hit from an
  * encrypted memory with no cached key fails the turn with the `SESSION_EXPIRED` the turn's history path raises for the
  * same state (`translateSessionExpired`), before anything of the turn is written.
  *
  * Blind N1 on #7373: the cache is read here after the search, so a key cached between the two would pass the check above
- * while the hit is still the stored envelope. A hit whose own fields are still the envelope under that key (the tag
- * authenticates, so a plaintext lookalike is not one) is refused the same way: the retry finds the key and the search
+ * while the hit is still the stored envelope. A hit whose own fields are still an envelope that authenticates under that key
+ * (so a plaintext lookalike is not one) is refused the same way: the retry finds the key and the search
  * decrypts it. What this check can and cannot see: a field that does NOT authenticate under the cached key (another key,
  * damage) is not refused here, by the coordinator's ruling on #7551, and a plaintext that merely looks sealed passes as
  * text. When the key was already cached at the search, `decryptNodesBatch` has decrypted every hit and thrown on such a

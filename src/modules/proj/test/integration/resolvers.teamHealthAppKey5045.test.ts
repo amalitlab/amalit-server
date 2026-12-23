@@ -43,6 +43,7 @@ import { Prisma } from '../../../../generated/prisma/index.js';
 import { withReadableApp } from '../../api/graphql/schema/resolvers.agentTask.js';
 import { applyTeamReadStatementBudget } from '../../lib/agentTasks/teamReadBudget.js';
 import { resolvers, type Context } from '../../../../composition/api/graphql/schema/resolvers.js';
+import type { ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { joinHostForKey } from '../../../team/test/agentTeamHost.js';
 
 const Q = resolvers.Query as any;
@@ -273,7 +274,7 @@ describe('#5045 — the own key\'s read is bounded while it waits on the App\'s 
  * that passes the hook gets the budget.
  */
 describe('#5045 — withReadableApp\'s beforeAnchors changes no caller that does not pass it', () => {
-  const timeoutIn = (c: Context) => c.db.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`.then((r) => r[0]!.t);
+  const timeoutIn = (c: ContextBase) => c.db.$queryRaw<Array<{ t: string }>>`SELECT current_setting('statement_timeout') AS t`.then((r) => r[0]!.t);
   let baseline: string;
   beforeEach(async () => { baseline = await db.$transaction((tx) => timeoutIn({ db: tx } as never)); });
 

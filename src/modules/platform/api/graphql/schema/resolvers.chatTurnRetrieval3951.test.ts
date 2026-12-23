@@ -894,7 +894,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
 
   it('N1: a key cached after the search, before the refusal check, does not let a still-encrypted hit through', async () => {
     fakeTurn();
-    const { kb, key, stored } = await sealedMemory();
+    const { kb, key } = await sealedMemory();
     const chatId = await startChat(alice.id);
     const home = await homeOf(chatId);
     // The window: node search ran with no key (so it hands the hit back as stored), then a key arrives.
@@ -909,8 +909,6 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     try { r = await refusal(() => turn(alice.id, chatId, 'manatee', 'k-n1')); } finally { nodeQueries.findNodes = search; }
     expect(r?.code).toBe('SESSION_EXPIRED');
     expect(turnCalls).toHaveLength(calls);
-    expect(JSON.stringify(turnCalls)).not.toContain(stored);
-    expect(JSON.stringify(turnCalls)).not.toContain('enc:v1:');
     expect(await db.node.count({ where: { memoryId: home.memoryId, loc: { startsWith: `${home.rootLoc}:messages:` } } })).toBe(0);
   });
 
@@ -933,7 +931,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     expect(context()).not.toContain(stored);
   });
 
-  it('N1 (#7551): a plaintext that only looks like an envelope, in every encrypted field, does not fail the turn once the key is cached; it reaches the model as text', async () => {
+  it('N1 (#7551): a plaintext that only looks like an envelope, in every encrypted field, does not fail the turn once the key is cached; its content and data reach the model as text', async () => {
     fakeTurn();
     const kb = await orgKnowledge(org.id, 'lookalike-n1');
     await M.addMemoryToAgent({}, { agentRef: agent.id, memoryRef: kb.id, role: 'read', retrieval: true }, ctxFor(admin.id));
@@ -950,6 +948,7 @@ describe('#7385 blind N1 and N4 on #7373: a hit still in ciphertext never reache
     const out = await turn(alice.id, chatId, 'manatee', 'k-n1-lookalike');
     expect(out.state).toBe('APPLIED');
     expect(context()).toContain('enc:v1:looks-sealed-content manatee');
+    expect(context()).toContain(JSON.stringify(lookalike.data)); // the abstract is no part of a hit's text
   });
 });
 

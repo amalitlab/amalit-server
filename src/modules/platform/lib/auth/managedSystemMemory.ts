@@ -7,9 +7,10 @@ import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js
 import { isOrgManagerRole, liveMembershipsOf, type MembershipReads } from '../../../auth/lib/auth/liveMemberships.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { memoryIdFilter, type OnlyMemoryIds } from '../../../core/lib/auth/memoryIdScope.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function getManagedSystemMemoryIds(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   onlyMemoryId?: OnlyMemoryIds,
   restrictToOrgId?: string,
@@ -48,7 +49,7 @@ export async function getManagedSystemMemoryIds(
  * role's shortcut skips it: the narrower answer). A `system` row no live Agent points at is nobody's instructions.
  * An App's install memory is never an Agent's `systemMemoryId`, so it is never named here.
  */
-export async function liveAgentDefinitionIds(db: PrismaClient, memoryIds: readonly string[]): Promise<string[]> {
+export async function liveAgentDefinitionIds(db: DbClient, memoryIds: readonly string[]): Promise<string[]> {
   if (memoryIds.length === 0) return [];
   const agents = await db.agent.findMany({
     where: { systemMemoryId: { in: [...new Set(memoryIds)] }, deletedAt: null },
@@ -70,7 +71,7 @@ export async function liveAgentDefinitionIds(db: PrismaClient, memoryIds: readon
  * arm. An App's install memory is never an Agent's `systemMemoryId`, so it is out of reach here by construction.
  */
 export async function canManageAgentSystemMemory(
-  db: PrismaClient,
+  db: DbClient,
   principal: { userId?: string | null; roles?: readonly string[] | null; impersonation?: unknown; clientId?: string | null },
   memoryId: string,
 ): Promise<boolean> {

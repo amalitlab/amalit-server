@@ -13,9 +13,8 @@
  * after it would invert the order of writers that lock a worker and then its tasks (a retirement). A recast that
  * committed before this statement is seen; one that commits after it is ordered after the act.
  */
-import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function workerHasRole(db: Db, appId: string, workerId: string, roles: readonly string[]): Promise<boolean> {
   const worker = await db.worker.findFirst({ where: { id: workerId, appId, retiredAt: null }, select: { role: true } });

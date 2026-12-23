@@ -20,6 +20,8 @@ import * as reject from './merge-train-operator-reject-invalid-tasks.mjs';
 const REPO = 'amalitlab/amalit-server';
 const HEAD = '7e25dab02fbdcac6f207b2cc62ea6ea45ea46581';
 const COMMENT_URL = `https://github.com/${REPO}/pull/5999#issuecomment-1`;
+/** The GitHub login `gh` runs as in the fake (#8070): the author of every comment the script posts. */
+const OWN_LOGIN = 'maren-gh';
 
 type Task = { handle: string; title: string; status: string; assignee?: string | null; handBack?: { handedBackAt: string; text?: string } | null };
 interface World {
@@ -76,8 +78,11 @@ function fake(w: World) {
   const tasks = new Map(w.mine.map((t) => [`id-${t.handle}`, { ...t, id: `id-${t.handle}`, assignee: t.assignee === undefined ? 'Maren' : t.assignee, handBack: t.handBack ?? null }]));
   const shown = (t: { assignee: string | null }) => ({ ...t, assignee: t.assignee ? { name: t.assignee } : null });
   const byHandle = (h: string) => [...tasks.values()].find((t) => t.handle === h)!;
-  /** the PR comments posted so far */
-  const comments: Record<number, string[]> = {};
+  /**
+   * The PR comments posted so far: a bare string is a comment by the run's own GitHub login (OWN_LOGIN), as `gh pr
+   * comment` posts it; `{ body, login }` is one by another account (#8070).
+   */
+  const comments: Record<number, (string | { body: string; login: string })[]> = {};
   let handBacks = 0;
   const run = (cmd: string, args: string[]): string => {
     calls.push([cmd, ...args]);
@@ -85,10 +90,14 @@ function fake(w: World) {
     if (cmd === 'amalit' && a === 'team task mine --json') return JSON.stringify([...tasks.values()].filter((t) => t.assignee === 'Maren').map(shown));
     if (cmd === 'amalit' && a.startsWith('team task get ')) { const t = tasks.get(args[3]); if (!t) throw new Error('not found'); return JSON.stringify(shown(t)); }
     if (cmd === 'gh' && args[0] === 'api' && args[1].endsWith('/comments')) {
-      const bodies = comments[Number(/issues\/(\d+)/.exec(args[1])?.[1])] ?? [];
-      // as gh's --jq answers: `.[].body` prints each body raw, `.[].body | @json` one JSON string per line (#7750)
-      return (args[args.indexOf('--jq') + 1].endsWith('@json') ? bodies.map((b) => JSON.stringify(b)) : bodies).join('\n');
+      const all = (comments[Number(/issues\/(\d+)/.exec(args[1])?.[1])] ?? []).map((c) => (typeof c === 'string' ? { body: c, login: OWN_LOGIN } : c));
+      const jq = args[args.indexOf('--jq') + 1];
+      // as gh's --jq answers: `.[].body` prints each body raw, `.[].body | @json` one JSON string per line (#7750), and
+      // `.[] | {login: .user.login, body} | @json` one object per line (#8070)
+      if (jq.includes('.user.login')) return all.map((c) => JSON.stringify({ login: c.login, body: c.body })).join('\n');
+      return (jq.endsWith('@json') ? all.map((c) => JSON.stringify(c.body)) : all.map((c) => c.body)).join('\n');
     }
+    if (cmd === 'gh' && a === 'api user --jq .login') return `${OWN_LOGIN}\n`;
     if (cmd === 'gh' && args[0] === 'api') {
       const n = Number(/pulls\/(\d+)$/.exec(args[1])?.[1]);
       const p = w.prs[n];
@@ -539,6 +548,15 @@ describe('#7672 reject-invalid-tasks: a reject that broke off is settled by the 
     expect(o.entries()).toEqual(['id-AT0.7.3.1']);
   });
 
+  it('#8070: the run\'s own GitHub login unreadable: nothing is posted, the entry is kept', () => {
+    const o = operator(world());
+    o.runOnce({ fail: on(TELL, 'before') });
+    const second = o.runOnce({ fail: on('gh api user --jq .login', 'before') });
+    expect(second.writes).toEqual([]);
+    expect(second.thrown?.exitCode).toBe(6);
+    expect(o.entries()).toEqual(['id-AT0.7.3.1']);
+  });
+
   it('handed back, but the PR closed before it was told: nothing is posted, the entry is forgotten', () => {
     const w = world(); const o = operator(w);
     o.runOnce({ fail: on(TELL, 'before') });
@@ -838,6 +856,16 @@ describe('#7750 reject-invalid-tasks: F7, the state file and its lock', () => {
     expect(reject.pidRuns(2 ** 31)).toBe(null); // out of range: process.kill refuses the argument, not ESRCH
   });
 
+  it('#8070 (8062 LOCAL delta F2): pidRuns reads EPERM as a process that runs, as someone else', () => {
+    const throwing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    expect(reject.pidRuns(4242, throwing('EPERM'))).toBe(true);
+    expect(reject.pidRuns(4242, throwing('ESRCH'))).toBe(false);
+    expect(reject.pidRuns(4242, throwing('EINVAL'))).toBe(null);
+    const asked: unknown[][] = [];
+    expect(reject.pidRuns(4242, (...a: unknown[]) => { asked.push(a); return true; })).toBe(true);
+    expect(asked).toEqual([[4242, 0]]);
+  });
+
   it('a directory flush that fails after the rename says the file was replaced, and still refuses before the start (8062 BLIND P3)', () => {
     const d = disk(); const f = fake(world());
     const sync = d.fs.sync;
@@ -898,6 +926,17 @@ describe('#7750 reject-invalid-tasks: F8, telling the PR after a broken-off reje
 
   it('a comment that opens with the marker but lacks the script\'s signature is not the reject\'s own', () => {
     const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: why? It reads READY now.\n\n— Byron']; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+  });
+
+  it('#8070: a comment with the marker and the signature from another login is not the reject\'s own', () => {
+    const { f, second } = twoRuns((w) => { w.comments[5999] = [{ body: 'Merge task AT0.7.3.1 rejected: earlier text\n\n— Maren, merge-train-operator', login: 'byron-gh' }]; });
+    expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
+    expect(f.comments[5999].at(-1)).toMatch(/^Merge task AT0\.7\.3\.1 rejected: /);
+  });
+
+  it('#8070 (8062 LOCAL delta F1): a comment that starts with the marker and quotes the signature mid-line is not the reject\'s own', () => {
+    const { second } = twoRuns((w) => { w.comments[5999] = ['Merge task AT0.7.3.1 rejected: as "— Maren, merge-train-operator" wrote, but why?']; });
     expect(second.filter((c) => c.slice(0, 4).join(' ') === TELL)).toHaveLength(1);
   });
 

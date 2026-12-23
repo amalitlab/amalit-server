@@ -17,6 +17,8 @@ import { execSuiteCommand, readBuildState, runBuiltSuite, verifyBuiltHead } from
 import { HELP } from './merge-train.mjs';
 
 const GUIDE = readFileSync(new URL('./merge-train.md', import.meta.url), 'utf8');
+/** #5976 item 4: these pins test the runner and the guide, not the execution boundary, so each command runs as given. */
+const passThrough = (command: string, args: string[]) => [command, args];
 
 describe('#5976 C safeDiagnostic: one definition for push and test', () => {
   it('is the same function in both places, so neither can drift', () => {
@@ -305,7 +307,7 @@ describe('#5976 C a failed preparation step says why, without a secret', () => {
   };
   const prepare = (failing: number, answer: Record<string, unknown>) => {
     const run = runnerFailingAt(failing, answer);
-    return runBuiltSuite(batch, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
+    return runBuiltSuite(batch, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/report.json' }).then((result: { status: string; reason: string }) => ({ result, run }));
   };
 
   // Kills: a reason that drops the diagnostic (the old `${command} ${args[0]} failed`); one that keeps the stderr's start; one that is unbounded.
@@ -445,7 +447,8 @@ describe('#5976 C the untracked-file integrity guard', () => {
   it('asks git for untracked files, in porcelain form', async () => {
     const run = runner({ code: 0, stdout: '' });
     await verifyBuiltHead(batch, run);
-    expect(run).toHaveBeenCalledWith('git', ['-C', '/disk/train', 'status', '--porcelain', '--untracked-files=normal']);
+    // #5976 item 4 adds --ignore-submodules=all: the check never enters a submodule a batch could have planted.
+    expect(run).toHaveBeenCalledWith('git', ['-C', '/disk/train', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=all']);
   });
 });
 
@@ -477,12 +480,12 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(stated).toBeTruthy();
     await withTestDatabase(undefined, async () => {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
       for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe(stated);
     });
     await withTestDatabase('postgresql://synthetic@example.test:5999/other', async () => {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts });
       for (const [, , options] of calls(run)) expect(options.env.DATABASE_URL).toBe('postgresql://synthetic@example.test:5999/other');
     });
     expect(row('Test database')).toContain('TEST_DATABASE_URL');
@@ -493,14 +496,14 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`tsc-slot`')).toContain(stated);
     for (const useTestSlot of [false, true]) {
       const run = okRun();
-      await runBuiltSuite(batch, null, { run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
+      await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot, workers: useTestSlot ? 4 : 12 });
       const names = calls(run).map(([command]) => command);
       expect(names).toEqual(['pnpm', 'pnpm', 'tsc-slot', useTestSlot ? 'test-slot' : 'pnpm']);
       expect(calls(run)[2][1].join(' ')).toBe('run -- pnpm tsc --noEmit');
       expect(calls(run)[2][2].env.NODE_OPTIONS).toContain('--max-old-space-size=8192');
     }
     const rerun = okRun();
-    await runBuiltSuite(batch, ['src/a.test.ts'], { run: rerun, ...reportOpts });
+    await runBuiltSuite(batch, ['src/a.test.ts'], { isolate: passThrough, run: rerun, ...reportOpts });
     expect(calls(rerun).map(([command]) => command)).toEqual(['pnpm']);
   });
   // Kills: the 4-fork cap under --test-slot or the 12-fork cap removed; a changed message.
@@ -509,7 +512,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
     expect(row('`--test-slot`')).toContain(message);
     for (const [workers, useTestSlot, ok] of [[12, false, true], [13, false, false], [0, false, false], [4, true, true], [5, true, false]] as const) {
       const run = okRun();
-      const result = await runBuiltSuite(batch, null, { run, ...reportOpts, workers, useTestSlot });
+      const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers, useTestSlot });
       expect(result.status === 'ERROR' && result.reason === message, `${workers} ${useTestSlot}`).toBe(!ok);
       expect(run.mock.calls.length > 0, `${workers} ${useTestSlot}`).toBe(ok);
     }
@@ -517,7 +520,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: AMALIT_TEST_MAX_WORKERS, AMALIT_TEST_PARALLEL or AMALIT_TEST_SLOW not set.
   it('sets the fork count, parallel mode and the slow tests for every step', async () => {
     const run = okRun();
-    await runBuiltSuite(batch, null, { run, ...reportOpts, workers: 7 });
+    await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, workers: 7 });
     for (const [, , options] of calls(run)) {
       expect(options.env.AMALIT_TEST_MAX_WORKERS).toBe('7');
       expect(options.env.AMALIT_TEST_PARALLEL).toBe('1');
@@ -529,7 +532,7 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
   // Kills: the timeout message changed without the guide.
   it('test-slot exit 75 with no report is "test-slot timed out; no suite ran", as the guide says', async () => {
     const run = vi.fn(async (command: string) => (command === 'test-slot' ? { code: 75 } : { code: 0 }));
-    const result = await runBuiltSuite(batch, null, { run, ...reportOpts, useTestSlot: true, workers: 4 });
+    const result = await runBuiltSuite(batch, null, { isolate: passThrough, run, ...reportOpts, useTestSlot: true, workers: 4 });
     expect(result).toEqual({ status: 'ERROR', failures: [], reason: 'test-slot timed out; no suite ran' });
     expect(row('`--test-slot`')).toContain('test-slot timed out; no suite ran');
   });
@@ -542,16 +545,18 @@ describe('#5976 C the host-setup facts in scripts/merge-train.md are what the co
 
 describe('#5976 C the recovery text in scripts/merge-train.md names what the code leaves behind', () => {
   const source = readFileSync(new URL('./merge-train-test.mjs', import.meta.url), 'utf8');
-  // Kills: the report directory renamed or given a third file without the guide.
-  it('the report directory holds vitest.json and vitest.json.unhandled, and the guide says rmdir alone refuses it', async () => {
+  // Kills: the report directory renamed or given another file without the guide. Since #5976 item 4 it is also the
+  // sandbox's /tmp and holds the run's own pnpm store, so the guide removes it by ownership, not by its contents.
+  it('the report directory holds vitest.json, vitest.json.unhandled and the run\'s pnpm store, and the guide says rmdir alone refuses it', async () => {
+    expect(source).toContain("join(runDir, 'pnpm-store')");
     expect(source).toContain("join(reportDir, 'vitest.json')");
     expect(source).toContain("mkdtempSync(join(tmpdir, 'mtr-'))");
     const run = vi.fn(async () => ({ code: 0 }));
-    await runBuiltSuite({ worktree: '/disk/train' }, null, { run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
+    await runBuiltSuite({ worktree: '/disk/train' }, null, { isolate: passThrough, run, tmpdir: '/disk/tmp', reportPath: '/disk/tmp/mtr-X/vitest.json' });
     const options = run.mock.calls.at(-1)?.[2] as { report?: string; unhandledReportPath?: string };
     expect(options.unhandledReportPath).toBe(`${options.report}.unhandled`);
-    expect(GUIDE).toMatch(/holds `vitest\.json` and `vitest\.json\.unhandled`, so\s+`rmdir` refuses it/);
-    expect(GUIDE).toMatch(/only if it holds nothing but those two files/);
+    expect(GUIDE).toMatch(/holds `vitest\.json`, `vitest\.json\.unhandled`, the run's own `pnpm-store\/` and whatever the batch\s+left in its `\/tmp`, so `rmdir` refuses it/);
+    expect(GUIDE).toMatch(/a directory that fails any of these is not\s+the train's, so leave it/);
   });
   // Kills: the quiescence rule reverting to "skipped must be 0", which a shared host can never meet, or losing its second part.
   it('states one quiescence rule: what you can see is empty, and the worktree is closed to other users', () => {
@@ -563,12 +568,312 @@ describe('#5976 C the recovery text in scripts/merge-train.md names what the cod
     expect(GUIDE).toMatch(/hidepid/);
     expect(GUIDE).not.toMatch(/skipped: 0|`skipped: 0`|counts as running/);
   });
-  it('removes the two report files with rm -f, since the second may be missing', () => {
-    expect(GUIDE).toContain('rm -f -- <dir>/vitest.json <dir>/vitest.json.unhandled');
+  it('removes the report directory only when it is the train\'s: under your own TMPDIR, named mtr-, yours, from your run', () => {
+    expect(GUIDE).toMatch(/direct child of your own `TMPDIR`, named `mtr-` and six characters, owned by you \(`stat -c %U`\)/);
+    expect(GUIDE).toContain('rm -rf -- <dir>');
   });
   it('gives the birth-time command for both stat flavours and says what to do when it prints 0 or -', () => {
     expect(GUIDE).toContain("stat -c '%U %w' <lock>");
     expect(GUIDE).toContain("stat -f '%Su %SB' <lock>");
     expect(GUIDE).toMatch(/prints `0` or `-`, use the modification time/);
+  });
+});
+
+describe('#8025 the four pin gaps the reviews of #7998 found', () => {
+  // Kills: the bare Basic rule's length bound moved from 8 to 9 (or 7).
+  it('a bare Basic value of exactly eight base64 characters is redacted, seven are not', () => {
+    expect(safeDiagnostic('sent Basic abcd1234 back')).toBe('sent Basic [REDACTED] back');
+    expect(safeDiagnostic('sent Basic abcd123 back')).toBe('sent Basic abcd123 back');
+  });
+  // Kills: the JWT's third segment required to be non-empty (`*` turned into `+`).
+  it('a JWT with an empty signature (an unsigned token) is redacted whole', () => {
+    const out = safeDiagnostic('t eyJhbGciOiJub25lIn0.eyJzdWIiOiJTWU5USEpXVCJ9. ok');
+    expect(out).not.toContain('SYNTHJWT');
+    expect(out).not.toContain('eyJzdWIi');
+    expect(out).toBe('t [REDACTED] ok');
+  });
+  // Kills: `passwd` taken out of the word list.
+  it.each([['passwd=SYNTHPASSWD1', 'SYNTHPASSWD1'], ['DB_PASSWD: SYNTHPASSWD2', 'SYNTHPASSWD2'], ['--passwd SYNTHPASSWD3', 'SYNTHPASSWD3']])('redacts the value of %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: `x-amz-credential` taken out of the signed-URL list.
+  it('redacts an X-Amz-Credential value as well as the signature', () => {
+    const out = safeDiagnostic('https://s3.example.test/x?X-Amz-Credential=SYNTHCRED1%2F20261222&X-Amz-Date=20261222');
+    expect(out).not.toContain('SYNTHCRED1');
+    expect(out).toContain('X-Amz-Date=20261222');
+  });
+});
+
+describe('#8025 the further forms named in the issue', () => {
+  // Kills: a quoted value that ends at an escaped quote.
+  it.each([
+    ['{"secret":"a\\"SYNTHESC1 b c"}', 'SYNTHESC1'],
+    ['{"password": "x\\\\\\"SYNTHESC2 tail"}', 'SYNTHESC2'],
+    ["token='it\\'s SYNTHESC3 x'", 'SYNTHESC3'],
+    ['--password "two \\"SYNTHESC4 words"', 'SYNTHESC4'],
+  ])('redacts a quoted value with an escaped quote in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toMatch(/b c"|tail"|words"|x b/);
+  });
+  it('still stops a quoted value at its closing quote', () => {
+    expect(safeDiagnostic('password="a b" user=bob')).toBe('password=[REDACTED] user=bob');
+    expect(safeDiagnostic('{"password":"a\\"b","user":"bob"}')).toContain('"user":"bob"');
+  });
+  // Kills: no pass/pwd/_auth names; a name test that matches inside a longer word.
+  it.each([
+    ['pass=SYNTHPASS1 next', 'SYNTHPASS1'],
+    ['PWD: SYNTHPASS2', 'SYNTHPASS2'],
+    ['pwd=SYNTHPASS3', 'SYNTHPASS3'],
+    ['_auth=SYNTHPASS4', 'SYNTHPASS4'],
+    ['npm_config__auth: SYNTHPASS5', 'SYNTHPASS5'],
+    ['db_pass = "SYNTHPASS6 x"', 'SYNTHPASS6'],
+    ['{"pass":"SYNTHPASS7"}', 'SYNTHPASS7'],
+  ])('redacts the value of the name in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('does not mistake a longer word for pass, pwd or _auth', () => {
+    for (const text of ['passed=3 failed=0', 'bypass: enabled', 'compass=north', 'cwd=/home/x', 'author: Ann', 'pass the test']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  // Kills: no -p rule; the port exemption removed; a quoted value cut at its first space.
+  it.each([
+    ['mysql -p SYNTHDASHP1 db', 'SYNTHDASHP1'],
+    ['cmd -p "two SYNTHDASHP2 words" x', 'SYNTHDASHP2'],
+  ])('redacts the value of -p in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('leaves -p with a port number, or followed by another flag, alone', () => {
+    expect(safeDiagnostic('ssh -p 2222 host')).toBe('ssh -p 2222 host');
+    expect(safeDiagnostic('mkdir -p --verbose dir')).toBe('mkdir -p --verbose dir');
+  });
+  // Kills: a flag value read as one word (a quote does not hide the rest); no `=` form for --user.
+  it.each([
+    ['curl --user=admin:SYNTHUSER1 x', 'SYNTHUSER1'],
+    ['curl --proxy-user=p:SYNTHUSER2 x', 'SYNTHUSER2'],
+    ['curl -u "admin:SYNTHUSER3 two" x', 'SYNTHUSER3'],
+    ['curl --user "a b:SYNTHUSER4" x', 'SYNTHUSER4'],
+    ["cmd --token 'SYNTHUSER5 and more' x", 'SYNTHUSER5'],
+    ['cmd --registry-password "SYNTHUSER6 and more"', 'SYNTHUSER6'],
+  ])('redacts the credential of the flag in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toMatch(/two"|more|b:/);
+  });
+  // Kills: a signed-URL parameter redacted only after `?` or `&`.
+  it.each([
+    ['X-Amz-Signature=SYNTHSIGN1 in a header', 'SYNTHSIGN1'],
+    ['{"sig":"x","signature=SYNTHSIGN2"}', 'SYNTHSIGN2'],
+    ['param x-amz-security-token=SYNTHSIGN3', 'SYNTHSIGN3'],
+  ])('redacts a signed-URL parameter outside a query string in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('does not touch a word that ends in sig or signature', () => {
+    for (const text of ['design=flat', 'unsigned=true', 'assignature=none']) expect(safeDiagnostic(text), text).toBe(text);
+  });
+  // Kills: the PEM rule limited to `PRIVATE KEY-----` (a PGP block says `PRIVATE KEY BLOCK-----`).
+  it('redacts a PGP private key block, to its end line or to the end of the text', () => {
+    const block = safeDiagnostic('a -----BEGIN PGP PRIVATE KEY BLOCK-----\nlQdGBF\nSYNTHPGP1\n-----END PGP PRIVATE KEY BLOCK----- b');
+    expect(block).toBe('a [REDACTED] b');
+    expect(safeDiagnostic('-----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHPGP2 and no end')).toBe('[REDACTED]');
+    expect(safeDiagnostic('-----BEGIN PGP PUBLIC KEY BLOCK-----\nkeep\n-----END PGP PUBLIC KEY BLOCK-----')).toContain('keep');
+  });
+  // Kills: Bearer followed only by whitespace.
+  it.each([
+    ['Bearer: SYNTHBEAR1 x', 'SYNTHBEAR1'],
+    ['bearer = SYNTHBEAR2', 'SYNTHBEAR2'],
+    ['Bearer:SYNTHBEAR3', 'SYNTHBEAR3'],
+  ])('redacts the value after a colon or equals in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: no digit-less base64 rule; a bound that redacts ordinary prose.
+  it('redacts a digit-less base64 value after Basic when it is mixed-case and long, and keeps prose', () => {
+    expect(safeDiagnostic('sent Basic dXNlcjptamFsbmZlaWNranQ back')).toBe('sent Basic [REDACTED] back');
+    expect(safeDiagnostic('sent Basic dXNlcjpwaWpwbWVkbXJmdXA= back')).not.toContain('dXNlcjpwaWpwbWVkbXJmdXA');
+    expect(safeDiagnostic('sent Basic AbcDefGhijklmnop back')).toBe('sent Basic [REDACTED] back');
+    for (const text of ['Basic installation finished', 'Basic usage notes', 'See Basic Installation', 'a Basic configuration here', 'Basic abcdefghijklmnopqrst', 'Basic Configuration', 'Basic Configurationfinished', 'Basic InstallationNotes', 'Basic HTTPServer', 'Basic AbcDefGhijklmno']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  // Kills: any one of the six prefixes dropped from the token list.
+  it.each([
+    ['sk_live_SYNTHSTRIPE0123456789', 'SYNTHSTRIPE'],
+    ['sk_test_SYNTHSTRIPE0123456789', 'SYNTHSTRIPE'],
+    ['shpat_SYNTHSHOP0123456789abcdef', 'SYNTHSHOP'],
+    ['shpss_SYNTHSHOP0123456789abcdef', 'SYNTHSHOP'],
+    ['sq0atp-SYNTHSQUARE0123456789', 'SYNTHSQUARE'],
+    ['AIzaSyNTHETICKEY0123456789abcdef', 'NTHETICKEY'],
+    ['SG.SYNTHSENDGRID0123456.SYNTHSENDGRID0123456', 'SYNTHSENDGRID'],
+    ['ya29.SYNTHGOOGLE0123456789', 'SYNTHGOOGLE'],
+  ])('redacts the token shape in %s', (input, secret) => {
+    const out = safeDiagnostic(`value ${input} end`);
+    expect(out).not.toContain(secret);
+    expect(out.startsWith('value ') && out.endsWith(' end')).toBe(true);
+  });
+  it('does not mistake a longer word for one of these prefixes', () => {
+    for (const text of ['task_live_run ok', 'esk_test_x', 'MySG.thing is fine', 'NYAIza tag', 'riya29.5 version']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+});
+
+describe('#8025 bypass probes: quoting, case and ordering', () => {
+  it.each([
+    ['PASSWORD=SYNTHBYP1', 'SYNTHBYP1'],
+    ['PaSsWoRd: SYNTHBYP2', 'SYNTHBYP2'],
+    ['"PASSWORD" : "SYNTHBYP3"', 'SYNTHBYP3'],
+    ["'api_key'='SYNTHBYP4'", 'SYNTHBYP4'],
+    ['AUTHORIZATION: token SYNTHBYP5', 'SYNTHBYP5'],
+    ['--PASSWORD SYNTHBYP6', 'SYNTHBYP6'],
+    ['  \t  token\t=\tSYNTHBYP7', 'SYNTHBYP7'],
+    ['ghp_SYN\x1b[0mTHBYP8abc', 'THBYP8'],
+    ['BEARER SYNTHBYP9', 'SYNTHBYP9'],
+    ['x=1;password=SYNTHBYP10;y=2', 'SYNTHBYP10'],
+    ['{"a":{"b":{"password":"SYNTHBYP11 z"}}}', 'SYNTHBYP11'],
+  ])('redacts %s whatever the case, spacing or nesting', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+});
+
+describe('#8025 the cost of a long line is linear in its length', () => {
+  // The input is a tool's whole output (up to a 128 MB buffer) and the bound is applied after redaction, so a rule that rescans
+  // a long run from every position costs the square of its length: 200k characters of `a-` took half a minute. Each shape below
+  // was quadratic; the bound is generous (linear is a few milliseconds) so a slow host does not flake it. A synchronous regex cannot be
+  // interrupted, so a regression fails these only after the call returns (a slow run, not a hang); that is the cost of a timing pin.
+  const N = 200_000;
+  const shapes: Array<[string, string]> = [
+    ['name pairs with a hyphen', 'a-'.repeat(N / 2)],
+    ['name pairs with an underscore', 'x_'.repeat(N / 2)],
+    ['a run of hyphens', '-'.repeat(N)],
+    ['a run of underscores', '_'.repeat(N)],
+    ['pass- repeated', 'pass-'.repeat(N / 5)],
+    ['scheme-like pairs with a plus', 'a+'.repeat(N / 2)],
+    ['scheme-like pairs with a dot', 'a.'.repeat(N / 2)],
+    ['scheme:// repeated and no at sign', 'x://'.repeat(N / 4)],
+    ['flag-like words', '-p '.repeat(N / 3)],
+    ['a secret word repeated with a hyphen', 'token-'.repeat(N / 6)],
+    ['a flag of repeated secret words', `--${'token-'.repeat(N / 6)}`],
+    ['a secret word repeated with no separator', 'password'.repeat(N / 8)],
+    ['a secret word repeated with an underscore', 'secret_'.repeat(N / 7)],
+    ['a secret name and colon repeated', 'token: '.repeat(N / 7)],
+    ['a pass flag and its value repeated', '--pass x '.repeat(N / 9)],
+    ['a private key header with no body repeated', '-----BEGIN A '.repeat(N / 13)],
+  ];
+  it.each(shapes)('%s', (_name, text) => {
+    const started = Date.now();
+    safeDiagnostic(text);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+  it('still redacts a credential on a long line (the end of it, with the tail kept)', () => {
+    const out = safeDiagnostic(`${'a-'.repeat(50_000)} password=SYNTHLONG1`, { tail: true });
+    expect(out).not.toContain('SYNTHLONG1');
+    expect(out).toContain('password=[REDACTED]');
+  });
+  it('still redacts the userinfo of a URL before a long run and keeps the host', () => {
+    const out = safeDiagnostic(`https://u:SYNTHLONG2@host/x ${'a+'.repeat(20_000)}`);
+    expect(out).not.toContain('SYNTHLONG2');
+    expect(out).toContain('https://[REDACTED]@host/x');
+  });
+});
+
+describe('#8025 the forms the security read found', () => {
+  // Kills: FLAG_VALUE without its unterminated branch (a quote that never closes hid everything after the first space).
+  it.each([
+    ['--password "two SYNTHUQ1 words never closed', 'SYNTHUQ1'],
+    ['curl -u "admin:SYNTHUQ2 never closed', 'SYNTHUQ2'],
+    ["cmd --token 'SYNTHUQ3 and more", 'SYNTHUQ3'],
+    ['mysql -p "SYNTHUQ4 and more', 'SYNTHUQ4'],
+    ['curl --user "a b:SYNTHUQ5 and more', 'SYNTHUQ5'],
+  ])('redacts a flag value whose quote never closes in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toMatch(/more|never closed|words/);
+  });
+  it('still stops a closed quote at its closing quote', () => {
+    expect(safeDiagnostic('--password "a b" --verbose')).toBe('--password [REDACTED] --verbose');
+  });
+  // Kills: the private key rule moved after the name and flag rules (the key then keeps its body past the first word).
+  it.each([
+    ['password=-----BEGIN PRIVATE KEY-----\nSYNTHKEY1 body\n-----END PRIVATE KEY----- tail', 'SYNTHKEY1'],
+    ['--password -----BEGIN RSA PRIVATE KEY-----\nSYNTHKEY2 body\n-----END RSA PRIVATE KEY-----', 'SYNTHKEY2'],
+    ['token: "-----BEGIN OPENSSH PRIVATE KEY-----\nSYNTHKEY3 body\n-----END OPENSSH PRIVATE KEY-----"', 'SYNTHKEY3'],
+    ['-u -----BEGIN PGP PRIVATE KEY BLOCK-----\nSYNTHKEY4 body\n-----END PGP PRIVATE KEY BLOCK-----', 'SYNTHKEY4'],
+    ['api_key=\'-----BEGIN PRIVATE KEY-----\nSYNTHKEY5 body', 'SYNTHKEY5'],
+  ])('redacts a private key given as the value of a name or flag in %s', (input, secret) => {
+    const out = safeDiagnostic(input);
+    expect(out).not.toContain(secret);
+    expect(out).not.toContain('body');
+  });
+  // Kills: no --pass/--pwd flag rule; the whole-flag boundary removed.
+  it.each([
+    ['--pass SYNTHPF1', 'SYNTHPF1'],
+    ['--db-pwd SYNTHPF2', 'SYNTHPF2'],
+    ['--PASS "a SYNTHPF3 b"', 'SYNTHPF3'],
+    ['--admin-db-pass SYNTHPF4 next', 'SYNTHPF4'],
+  ])('redacts the value of the flag in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('does not mistake --bypass, --compass or --parents for a pass flag', () => {
+    for (const text of ['--bypass dir', '--compass north', 'mkdir --parents x', '--pass-through value']) {
+      expect(safeDiagnostic(text), text).toBe(text);
+    }
+  });
+  // The signed-URL list names x-amz-security-token no more: the `token` name rule covers it, in a query string or not.
+  it('redacts an X-Amz-Security-Token value through the name rule', () => {
+    expect(safeDiagnostic('https://s3.example.test/x?x-amz-security-token=SYNTHTOK1&a=1')).not.toContain('SYNTHTOK1');
+    expect(safeDiagnostic('header x-amz-security-token: SYNTHTOK2')).not.toContain('SYNTHTOK2');
+  });
+});
+
+describe('#8025 the forms the second reads found', () => {
+  // Kills: a name test that needs whitespace (the `=` forms of --pass, --pwd and -pass were a regression of the lookbehind).
+  it.each([
+    ['--pass=SYNTHEQ1', 'SYNTHEQ1'],
+    ['--pwd=SYNTHEQ2', 'SYNTHEQ2'],
+    ['-pass=SYNTHEQ3', 'SYNTHEQ3'],
+    ['--db-pass=SYNTHEQ4 next', 'SYNTHEQ4'],
+    ['--db_pass SYNTHEQ5', 'SYNTHEQ5'],
+    ['--db_pwd=SYNTHEQ6', 'SYNTHEQ6'],
+    ['--db--pass SYNTHEQ7', 'SYNTHEQ7'],
+    ['my--pass=SYNTHEQ8', 'SYNTHEQ8'],
+    ['a__pwd=SYNTHEQ9', 'SYNTHEQ9'],
+    ['x__y--pass: SYNTHEQ10', 'SYNTHEQ10'],
+  ])('redacts the value of the pass flag in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: no `]` allowed after a name.
+  it.each([
+    ['env[password]=SYNTHBR1', 'SYNTHBR1'],
+    ['x["api_key"]: SYNTHBR2', 'SYNTHBR2'],
+    ["cfg['token'] = 'SYNTHBR3 b'", 'SYNTHBR3'],
+  ])('redacts the value of a name closed by a bracket in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a private key header that must sit on one line.
+  it.each([
+    ['-----BEGIN\nPRIVATE KEY-----\nSYNTHSPLIT1\n-----END PRIVATE KEY-----', 'SYNTHSPLIT1'],
+    ['-----BEGIN PRIVATE\nKEY-----\nSYNTHSPLIT2\n-----END PRIVATE\nKEY-----', 'SYNTHSPLIT2'],
+    ['-----BEGIN RSA\n PRIVATE KEY-----\nSYNTHSPLIT3', 'SYNTHSPLIT3'],
+  ])('redacts a private key whose header is split by a newline in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  // Kills: a footer that must sit on one line (an unmatched footer redacts to the end of the text, so only text AFTER the key shows it).
+  it('stops a split private key at its split footer and keeps the text after it', () => {
+    const out = safeDiagnostic('a -----BEGIN PRIVATE\nKEY-----\nSYNTHSPLIT4\n-----END PRIVATE\nKEY----- after');
+    expect(out).toBe('a [REDACTED] after');
+  });
+  // Kills: a name that is not a secret's swallowing its value (a secret inside it must still be found).
+  it.each([
+    ['foo=bar password=SYNTHIN1', 'SYNTHIN1'],
+    ['a=b=password=SYNTHIN2', 'SYNTHIN2'],
+    ['{"x":"y","token":"SYNTHIN3"}', 'SYNTHIN3'],
+    ['name: item token: SYNTHIN4', 'SYNTHIN4'],
+  ])('finds a secret after a name that is not one in %s', (input, secret) => {
+    expect(safeDiagnostic(input)).not.toContain(secret);
+  });
+  it('keeps what a non-secret name says', () => {
+    expect(safeDiagnostic('user=bob host=db1 mode=fast')).toBe('user=bob host=db1 mode=fast');
+    expect(safeDiagnostic('x_auth=ok author=ann')).toBe('x_auth=ok author=ann');
   });
 });

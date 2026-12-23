@@ -19,7 +19,8 @@
  * {@link endCredentialsHolderMayNotHold} and {@link endCredentialsOfApp}.
  */
 import { createHash, randomBytes } from 'crypto';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { AuthStoreBusyError } from '../../auth/lib/authStoreBusy.js';
 import { AuthoritySnapshotStale } from '../../auth/lib/auth/authorityAnchors.js';
 import { withoutPlatformRole } from '../../auth/lib/auth/platformRole.js';
 import { WORKER_SESSION_CREDENTIAL_PREFIX } from '../../auth/middleware/auth.js';
@@ -32,7 +33,7 @@ import { DEFAULT_SESSION_DORMANCY_DAYS, isSessionDormant, loadLastEventBySession
 
 const RAW_PATTERN = /^hdr_wsc_[0-9a-f]{64}$/;
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** What the person's own credential on the bind was, so that "withdrawn" can be told apart from "expired" (QMH). */
 export type WorkerSessionCredentialLineage =
@@ -59,9 +60,10 @@ export function hashWorkerSessionCredential(raw: string): string {
  * that person binding by hand). Null means the bind issues no credential.
  */
 export function bindLineageOf(
-  ctx: Pick<Context, 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'apiKeyId' | 'signInId'>,
+  ctx: Pick<Context, 'userId' | 'impersonation' | 'appKeyId' | 'clientId' | 'apiKeyId' | 'signInId' | 'workerCredential'>,
 ): WorkerSessionCredentialLineage | null {
-  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || isRunPrincipal(ctx)) return null;
+  // #7701 item 11: a worker session's credential is no person binding by hand either; it never earns a lineage (QMF).
+  if (!ctx.userId || ctx.impersonation || ctx.appKeyId || ctx.workerCredential || isRunPrincipal(ctx)) return null;
   if (ctx.apiKeyId) return { kind: 'user-api-key', userApiKeyId: ctx.apiKeyId, signInId: ctx.signInId ?? null };
   if (ctx.signInId) return { kind: 'sign-in', signInId: ctx.signInId };
   return { kind: 'token' };
@@ -271,9 +273,49 @@ const SWITCH_ON_ID = 'platform';
  */
 export async function recordCredentialSwitchOn(db: PrismaClient): Promise<{ ended: number } | null> {
   if (!workerSessionCredentialEnabled()) return null;
-  if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) return { ended: 0 };
+  if (switchOnRecorded) return { ended: 0 };
+  if (await db.workerSessionCredentialSwitchOn.findUnique({ where: { id: SWITCH_ON_ID }, select: { id: true } })) {
+    switchOnRecorded = true;
+    return { ended: 0 };
+  }
+  const result = await runSwitchOnTransaction(db);
+  switchOnRecorded = true;
+  return result;
+}
+
+/**
+ * The record only ever goes from absent to present (the row is written once and kept), so once this process has seen it, a
+ * presentation need not read it again (#7702 item 3). Only a recording that committed, or a row found, is remembered; a fault
+ * leaves it unset. Per process, never per platform: a second replica reads the row once itself.
+ */
+let switchOnRecorded = false;
+
+/** Forget that the switch-on was seen, so the next call reads the row again. For tests that empty the table. */
+export function resetCredentialSwitchOnMemo(): void {
+  switchOnRecorded = false;
+}
+
+/**
+ * The transaction that waits for the table lock. One that outlasts its timeout while it waits (Prisma's P2028, the
+ * transaction expired) holds nothing and is safe to send again, so it is the retryable AUTH_STORE_BUSY like a busy store,
+ * never a server error and never a refused credential (#7702 item 5). Any other fault keeps its own error.
+ */
+async function runSwitchOnTransaction(db: PrismaClient): Promise<{ ended: number }> {
+  try {
+    return await switchOnTransaction(db);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2028') throw new AuthStoreBusyError(error, 'POOL_WAIT');
+    throw error;
+  }
+}
+
+async function switchOnTransaction(db: PrismaClient): Promise<{ ended: number }> {
   return db.$transaction(async (tx) => {
-    await tx.$executeRaw`LOCK TABLE worker_session_credentials IN SHARE ROW EXCLUSIVE MODE`;
+    // #7701 item 9: EXCLUSIVE, not SHARE ROW EXCLUSIVE. SHARE ROW EXCLUSIVE does not conflict with the ROW SHARE a
+    // `SELECT … FOR UPDATE` takes, so a door holding a credential row FOR UPDATE could get in first and then wait on this
+    // transaction's update of that row while this one waits on it. EXCLUSIVE conflicts with ROW SHARE (and admits only
+    // plain reads), so such a door waits here instead.
+    await tx.$executeRaw`LOCK TABLE worker_session_credentials IN EXCLUSIVE MODE`;
     const at = new Date();
     const { count: first } = await tx.workerSessionCredentialSwitchOn.createMany({ data: [{ id: SWITCH_ON_ID, firstOnAt: at }], skipDuplicates: true });
     if (first === 0) return { ended: 0 };
@@ -300,9 +342,59 @@ export async function acceptWorkerSessionCredential(db: PrismaClient, raw: strin
     select: { startedAt: true, updatedAt: true, autoExpiredAt: true, endedAt: true, app: { select: { organizationId: true, sessionDormancyDays: true } } },
   });
   if (!session?.app) return { live: false, reason: 'session-deleted' };
-  const lastEvent = (await loadLastEventBySession(db as never, [check.credential.sessionId])).get(check.credential.sessionId);
+  const lastEvent = (await loadLastEventBySession(db, [check.credential.sessionId])).get(check.credential.sessionId);
   if (isSessionDormant(session, lastEvent, session.app.sessionDormancyDays ?? DEFAULT_SESSION_DORMANCY_DAYS, now)) return { live: false, reason: 'session-dormant' };
   return { live: true, credential: { ...check.credential, organizationId: session.app.organizationId } };
+}
+
+/**
+ * `auth`'s slot `workerSessionCredentialLiveInTx` (`auth/needs.ts`, #7701 item 2): the credential the token step accepted,
+ * judged again inside an authorized transaction, after the caller's anchors are held (`liveTxContext`). Every end the token
+ * step judges is judged here ({@link findEndReason}), plus a stamp and the switch, so a credential that ended while the
+ * request waited on a lock commits nothing. Writes nothing: a stamp here would roll back with the refusal, and the next
+ * presentation stamps it. Dormancy is not judged: it does not end the session, and the token step has just found the session
+ * awake.
+ *
+ * With `lock`, every row an end is decided by is locked before it is judged (`FOR SHARE`; the worker `FOR NO KEY UPDATE`), not only the credential's: most ends
+ * do not stamp the credential when they happen (a hold change writes the worker, a withdrawn key or sign-in writes its own
+ * row), so a lock on the credential alone would order nothing against them. An end that writes one of these rows either
+ * commits first (and is judged here, or a SERIALIZABLE snapshot that predates it fails the locking read and retries) or waits
+ * for this transaction. The order is the one a revoker writes in, the cause before the credential (an ended sign-in, then a
+ * key, then the worker, then the session, whose end the trigger stamps on the credential; `stampMayNotHold` takes the
+ * credential last), so the two cannot wait on each other. A person's deletion deletes their sessions in its own transaction,
+ * so the session's lock orders it. The ends that write none of these rows (the holder's loss of the App, an uninstall) stamp
+ * the credential in their own transaction (`stampMayNotHold`), so the credential's lock orders them. The credential's ids are
+ * immutable (`worker_session_credential_immutable`), and so is a key's `originSignInId` (`user_api_keys_sign_in_root`,
+ * `prisma/signin-invariants.sql`), so the unlocked reads that find them are safe.
+ */
+export async function workerSessionCredentialLiveInTx(tx: Prisma.TransactionClient, credentialId: string, lock: boolean): Promise<boolean> {
+  // Why it is refused here is logged as the token step logs it (#7701 item 10; blind P3 at 98212232): a closed word, never
+  // the credential. The caller's answer is the same for every reason.
+  const refused = (reason: string) => { console.info('worker-session-credential.refused-in-tx', { reason }); return false; };
+  if (!workerSessionCredentialEnabled()) return refused('switch-off');
+  const row = await tx.workerSessionCredential.findUnique({ where: { id: credentialId } });
+  if (!row) return refused('unknown');
+  if (row.revokedAt) return refused(row.revokedReason ?? 'revoked');
+  if (lock) {
+    const originSignInId = row.lineageUserApiKeyId
+      ? (await tx.userApiKey.findUnique({ where: { id: row.lineageUserApiKeyId }, select: { originSignInId: true } }))?.originSignInId ?? null
+      : null;
+    const signIns = [originSignInId, row.lineageSignInId].filter((id): id is string => id !== null).sort();
+    if (signIns.length > 0) await tx.$queryRaw`SELECT id FROM sign_ins WHERE id = ANY(${signIns}) ORDER BY id FOR SHARE`;
+    if (row.lineageUserApiKeyId) await tx.$queryRaw`SELECT id FROM user_api_keys WHERE id = ${row.lineageUserApiKeyId} FOR SHARE`;
+    // The worker row is taken FOR NO KEY UPDATE, not FOR SHARE (blind delta P3-3 at 56e69703): a door that goes on to lock
+    // its worker FOR UPDATE (the lapsed-session resume, `resumeOwnLapsedSessionInTx`) would otherwise upgrade a share lock
+    // that a second request of the same credential also holds, and the two deadlock. Credential writes of one worker queue
+    // here instead; a foreign key to the worker (KEY SHARE) does not wait.
+    await tx.$queryRaw`SELECT id FROM workers WHERE id = ${row.workerId} FOR NO KEY UPDATE`;
+    await tx.$queryRaw`SELECT id FROM sessions WHERE id = ${row.sessionId} FOR SHARE`;
+  }
+  const held = lock
+    ? await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL FOR SHARE`
+    : await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM worker_session_credentials WHERE id = ${credentialId} AND revoked_at IS NULL`;
+  if (held.length !== 1) return refused('revoked');
+  const ended = await findEndReason(tx, row, new Date());
+  return ended === null ? true : refused(ended);
 }
 
 type CredentialRow = {

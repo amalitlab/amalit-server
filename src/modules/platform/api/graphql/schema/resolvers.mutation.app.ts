@@ -9,10 +9,11 @@ import { clearInstallGrantReport, collectInstallGrantReport, writeInstallGrantRe
 import { requireInstructedAct, sameActPrincipal, type StaffActAdmission } from '../../../lib/auth/instructedAct.js';
 import type { ActInstruction, ActAdmission } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction } from './resolvers.instruction.js';
+import { refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import { lockStaffingAct } from '../../../lib/auth/staffingAct.js';
 import { assertPositiveSessionTimeout } from '../../../lib/sessionTimeout.js';
 import { appendMemberRemovedEvent, appendMemberSetEvent, appendStaffingInstructionClaim, staffingActActor, staffingInstruction, eventActor } from '../../../lib/agentTasks/events.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
 // `team`'s record of an App key's call, asked through `platform`'s slot `hostKeys` (`platform/needs.ts`).
 import { recordedKeyCall } from '../../../lib/hostKeyNeeds.js';
@@ -74,15 +75,13 @@ import { assertTeamDarkWindow } from '../../../lib/appTeamDarkWindow.js';
 import {
   type AppType,
 } from '../../../../../generated/prisma/index.js';
-import {
-  type Context,
+import { type Context,
   requireOrgRole,
   requireOwnerOrOrgRole,
   resolveRequiredUserRef,
   APP_INCLUDE,
   requireReadableAgent,
-  assertNameNotBlank,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  assertNameNotBlank, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockAiConfigAppOwnerInstalled, rethrowAiConfigTyped } from './resolvers.helpers.aiConfig.js';
 import { resolveRequiredAppRef, assertAppNotUninstalled, appAsItsOwnReadAnswers } from './resolvers.helpers.app.js';
 import { installAgentIntoAppCore, uninstallAgentFromAppCore, requirePersonalAppAgentInstall } from './resolvers.helpers.agentInstall.js';
@@ -97,7 +96,7 @@ import { managesApp, managesOnlyByPlatformRole } from '../../../lib/auth/appMana
 import { isRefusedPrincipal } from './resolvers.appViewerManages.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { createUserApiKeyDoor } from '../../../../auth/api/graphql/schema/createUserApiKey.js';
-import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession } from './resolvers.instruction.js';
+import { admitAppManagement, lockInstructedActRows, callerIsWorkerSession, credentialReachesManagedApp } from './resolvers.instruction.js';
 import { appendCredentialInstructionEvent } from '../../../lib/agentTasks/events.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -222,7 +221,7 @@ async function assertNoInstallMemories(
  * can't turn user-ref resolution into an existence oracle (#816 review).
  */
 export async function callerManagesAppMembers(
-  ctx: Context,
+  ctx: ContextBase,
   app: { ownerUserId: string | null; organizationId: string | null },
   resolvedAppId: string,
 ): Promise<boolean> {
@@ -232,7 +231,7 @@ export async function callerManagesAppMembers(
 
 /** #3308: mechanism before user lookup; the original manager/self-leave predicate remains separate. */
 async function admitMemberAct(
-  ctx: Context,
+  ctx: ContextBase,
   scope: { id: string; organizationId: string | null; ownerUserId: string | null },
   instruction: ActInstruction | null | undefined,
   refuse: () => Error,
@@ -243,6 +242,8 @@ async function admitMemberAct(
   if (app.organizationId !== scope.organizationId || app.ownerUserId !== scope.ownerUserId) {
     throw new Error('App ownership changed; retry member management');
   }
+  // #7970: another owner's App answers a credential as an unknown App does (`resolveRequiredAppRef`), before any refusal.
+  if (!(await credentialReachesManagedApp(ctx, app))) throw refArgNotFoundError('app', app.id);
   const admission = await requireInstructedAct(ctx, app.id, instruction, async () => true, readActInstruction, refuse,
     { name: 'app.members', lock });
   if (expected && !sameActPrincipal(expected, admission)) throw refuse();
@@ -1023,7 +1024,7 @@ export const appMutations = {
       // #5817 pins rule out by asserting every key call is refused.
       const key = appKeyCaller(ctx);
       const app = key
-        ? await recordedKeyCall(ctx.db as PrismaClient, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
+        ? await recordedKeyCall(ctx.db, key, 'app_write', () => requireUpdateAppTarget(ctx, ref), null)
         : await requireUpdateAppTarget(ctx, ref);
       const resolvedId = app.id;
       // #3982: only an admitted caller learns the retained row's deleted state.
@@ -1452,7 +1453,7 @@ export const appMutations = {
       // #1734, #7044: a platform admin manages an App but does not let themselves in, nor change their own role; whoever
       // manages it in their own right (its owner, an owner-role member, an ADMIN of its organization) is judged as before.
       // Re-asked under the locks below.
-      const refuseSelfAdmission = async (c: Context): Promise<void> => {
+      const refuseSelfAdmission = async (c: ContextBase): Promise<void> => {
         if (resolvedUserId === c.userId && (await managesOnlyByPlatformRole(c, app))) throw refuse();
       };
       await refuseSelfAdmission(ctx);
@@ -1618,6 +1619,11 @@ export const appMutations = {
         });
       }
       const { id: resolvedAppId } = await resolveAppRef(ctx.db, appRef);
+      // #7970: another owner's App answers a credential as an unknown App does (`resolveAppRef`), before any refusal.
+      if (ctx.workerCredential) {
+        const owner = await ctx.db.app.findUniqueOrThrow({ where: { id: resolvedAppId }, select: { organizationId: true, ownerUserId: true } });
+        if (!(await credentialReachesManagedApp(ctx, owner))) throw new AppNotFoundError(appRef);
+      }
       // Preserve legacy person cleanup: reference resolution already identified the App; no second existence probe.
       // Worker admission is carried into the locked member-removal implementation below.
       const admission = await requireInstructedAct(ctx, resolvedAppId, instruction, async () => true,
