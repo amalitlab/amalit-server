@@ -1,9 +1,9 @@
 /**
  * hadron-server#7194: `admin:first-admin`, the operator script that makes the first platform administrator
- * (QQQ ruled `script`, 2026-12-19). The testable core is `promoteFirstAdmin`; the thin CLI is
+ * (the `script` option, ruled 2026-12-19). The testable core is `promoteFirstAdmin`; the thin CLI is
  * `scripts/admin-first-admin.ts`.
  *
- * Contract (Logan's delta, Xabat's CHECKED comment): grants `[ADMIN]` only, to the one user with the given email
+ * Contract (the CHECKED scope on #7194): grants `[ADMIN]` only, to the one user with the given email
  * (case-insensitive); refuses when a NOT soft-deleted OWNER or ADMIN exists, for an unknown or soft-deleted email,
  * and for a BILLING user, writing nothing; one transaction under an advisory lock; one
  * `user.roles.changed actor=host-script` line after commit and none on a refusal; `users.updated_by = 'host-script'`.
@@ -12,6 +12,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
+import { authorityAnchorDomain } from '../lib/auth/authorityAnchors.js';
 import {
   FirstAdminError, FIRST_ADMIN_LOCK_KEY, parseFirstAdminArgs, promoteFirstAdmin,
 } from './firstAdmin.js';
@@ -61,7 +62,7 @@ describe('promotes', () => {
     expect(await db.orgMember.count()).toBe(0);
   });
 
-  it('succeeds when the only ADMIN is soft-deleted (Vera\'s reading of cor:dmo:010:01, not a ruling)', async () => {
+  it('succeeds when the only ADMIN is soft-deleted (a reading of cor:dmo:010:01, not a ruling)', async () => {
     await mkUser('gone@example.com', { roles: ['ADMIN'], deletedAt: new Date() });
     const u = await mkUser('first@example.com');
     await promoteFirstAdmin(db, { email: 'first@example.com' });
@@ -87,6 +88,24 @@ describe('refusals write nothing', () => {
 
   it('an active OWNER exists', async () => {
     await mkUser('boss@example.com', { roles: ['OWNER'] });
+    await mkUser('first@example.com');
+    await refused('first@example.com', /administrator already exists/);
+  });
+
+  it('finds a user whose stored email is mixed-case', async () => {
+    const u = await mkUser('Mixed.Case@Example.com');
+    await promoteFirstAdmin(db, { email: 'mixed.case@example.com' });
+    expect(await rolesOf(u.id)).toEqual(['ADMIN']);
+  });
+
+  it('refuses when two users differ only by the case of the email', async () => {
+    await mkUser('Twin@example.com');
+    await mkUser('twin@example.com');
+    await refused('twin@example.com', /more than one user/i);
+  });
+
+  it('an OWNER who also holds other roles blocks the script', async () => {
+    await mkUser('boss@example.com', { roles: ['OWNER', 'READER'] });
     await mkUser('first@example.com');
     await refused('first@example.com', /administrator already exists/);
   });
@@ -151,6 +170,57 @@ describe('concurrency', () => {
     await run;
     const first = await db.user.findFirstOrThrow({ where: { email: 'first@example.com' } });
     expect(first.roles).toEqual(['READER']);
+    expect(roleLines()).toEqual([]);
+  });
+  /** Start a run, give it 400ms, and report whether it is still waiting (the lock under test is held by the caller). */
+  async function stillWaiting(email: string) {
+    let settled = false;
+    const run = promoteFirstAdmin(db, { email }).then(() => { settled = true; }, () => { settled = true; });
+    await new Promise((r) => setTimeout(r, 400));
+    return { waiting: !settled, run };
+  }
+
+  it('the target\'s authority anchor is taken: a run waits while another writer holds it', async () => {
+    const u = await mkUser('first@example.com');
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const other = db.$transaction(async (tx) => {
+      // The exact key updateUserRoles (and every other revoker of this user's authority) takes.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${authorityAnchorDomain('user')}), hashtext(${u.id}))`;
+      locked();
+      await held;
+    }, { timeout: 20000 });
+    await lockTaken;
+    const { waiting, run } = await stillWaiting('first@example.com');
+    expect(waiting, 'the run waits for the user anchor').toBe(true);
+    release();
+    await other;
+    await run;
+    expect(await rolesOf(u.id)).toEqual(['ADMIN']);
+  });
+
+  it('the row is locked FOR UPDATE and judged after the lock: a role change committed meanwhile is not overwritten', async () => {
+    const u = await mkUser('first@example.com');
+    let release!: () => void;
+    const held = new Promise<void>((r) => { release = r; });
+    let locked!: () => void;
+    const lockTaken = new Promise<void>((r) => { locked = r; });
+    const other = db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${u.id} FOR UPDATE`;
+      locked();
+      await held;
+      // Committed while the run waits for the row: the user became a BILLING service user.
+      await tx.user.update({ where: { id: u.id }, data: { roles: ['BILLING'] } });
+    }, { timeout: 20000 });
+    await lockTaken;
+    const { waiting, run } = await stillWaiting('first@example.com');
+    expect(waiting, 'the run waits for the row lock').toBe(true);
+    release();
+    await other;
+    await run;
+    expect(await rolesOf(u.id), 'the row it replaces is the one read under the lock').toEqual(['BILLING']);
     expect(roleLines()).toEqual([]);
   });
 });

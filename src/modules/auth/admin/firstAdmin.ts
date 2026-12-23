@@ -1,5 +1,5 @@
 /**
- * Host-side first platform administrator (issue #7194; QQQ ruled `script`, 2026-12-19).
+ * Host-side first platform administrator (issue #7194; the `script` option, ruled 2026-12-19).
  *
  * A fresh `hadron-server` has users with the default platform role `[READER]`, and `updateUserRoles` needs an ADMIN,
  * so nobody can make the first one through the API. This is the operator's way in: run on the host, as the database
@@ -15,15 +15,16 @@
  * sign in once first); the user is soft-deleted; the user is a BILLING service user (BILLING stands alone, #5012 ruling
  * 10.1, and a service user is not a person).
  *
- * **A soft-deleted administrator does not count.** That is Vera's reading of cor:dmo:010:01 (a removed record is
- * hidden), NOT a ruling: on a server whose every administrator was deleted the script works again. If a deleted
+ * **A soft-deleted administrator does not count.** That is a reading of cor:dmo:010:01 (a removed record is
+ * hidden), NOT a ruling (stated in #7194): on a server whose every administrator was deleted the script works again. If a deleted
  * administrator should block it, that is Holger's decision and the change is the `deletedAt: null` in the count below.
  *
  * **One transaction, under a lock.** The check and the write are one transaction. It takes a transaction-scoped advisory
  * lock on a constant key FIRST, counts the administrators under it, then takes the target user's authority anchor
  * (`updateUserRoles` takes the same one) and its row `FOR UPDATE`, and judges the row it will replace under those locks.
- * Two concurrent runs therefore cannot make two first administrators. `updateUserRoles` never takes the constant key, so
- * the two cannot cycle.
+ * Two concurrent runs therefore cannot make two first administrators. The lock serializes runs of this script only;
+ * no other path grants the first administrator (`updateUserRoles` needs an existing one, which this script refuses on), and
+ * it never takes the constant key, so the two cannot cycle.
  *
  * **Audit.** The existing `user.roles.changed` line (`logUserRolesChanged`) with `actor=host-script`, written once
  * after the commit, so a refusal or a rollback writes none. `users.updated_by` is `host-script` too: a script run has no
@@ -100,10 +101,20 @@ export async function promoteFirstAdmin(db: PrismaClient, input: { email: string
         );
       }
 
-      const found = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      // The unique index on users.email is case-sensitive and sign-in stores it lowercased, but a seeded or older row may
+      // not be: match insensitively, and refuse when two rows differ only by case (it is not clear which is the person).
+      const matches = await tx.user.findMany({
+        where: { email: { equals: email, mode: 'insensitive' } },
+        select: { id: true },
+        take: 2,
+      });
       const unknown = () =>
         new FirstAdminError('No user has this email. They must sign in once first; this script never creates a user.');
-      if (!found) throw unknown();
+      if (matches.length === 0) throw unknown();
+      if (matches.length > 1) {
+        throw new FirstAdminError('More than one user has this email, differing only by letter case; refusing to choose one.');
+      }
+      const found = matches[0];
 
       // The target's authority anchor (the one updateUserRoles takes), then its row, then judge the row we replace.
       await lockAuthorityAnchors(tx, [{ kind: 'user', id: found.id }], 'exclusive');
@@ -117,7 +128,8 @@ export async function promoteFirstAdmin(db: PrismaClient, input: { email: string
       await tx.user.update({ where: { id: user.id }, data: { roles: ['ADMIN'], updatedBy: FIRST_ADMIN_ACTOR } });
       return { user: { id: user.id }, before: user.roles as string[], after: ['ADMIN'] };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    // The lock wait is part of the transaction: a rival run holds the lock for a moment, so allow a wait well past the 5s default.
+    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 15_000, timeout: 60_000 },
   );
 
   // After the commit, so a refusal or a rollback writes no line.
