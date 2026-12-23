@@ -9,11 +9,11 @@
  * handler alone.
  */
 import type { ErrorRequestHandler } from 'express';
-import { respondSessionSuperseded } from '../../modules/platform/lib/sessionSuperseded.js';
+import { respondSessionRefused } from '../../modules/platform/lib/sessionSuperseded.js';
 import { faultErrorHandler, type FaultResponder } from '../frame/faultTail.js';
 
 /** The responders the full server answers before `auth`'s store-busy fault, in order. */
-export const FULL_SERVER_FAULT_RESPONDERS: readonly FaultResponder[] = [respondSessionSuperseded];
+export const FULL_SERVER_FAULT_RESPONDERS: readonly FaultResponder[] = [respondSessionRefused];
 
 /** Express's final error handler of the full server. */
 export const internalFaultErrorHandler: ErrorRequestHandler = faultErrorHandler(FULL_SERVER_FAULT_RESPONDERS);

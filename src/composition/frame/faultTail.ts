@@ -25,7 +25,7 @@ export function faultErrorHandler(responders: readonly FaultResponder[]): ErrorR
     for (const respond of responders) if (respond(res, err)) return;
     // #4471: a typed retryable store-busy fault from the auth middleware is not genericized — the
     // caller must see AUTH_STORE_BUSY to back off and resend the same key, not read the generic
-    // envelope as "bad key". The same carve-out shape respondSessionSuperseded established.
+    // envelope as "bad key". The same carve-out shape respondSessionRefused established.
     if (respondAuthStoreBusy(res, err)) return;
     const e = err as { status?: unknown; statusCode?: unknown } | null;
     const status = e?.status ?? e?.statusCode;

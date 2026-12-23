@@ -1,4 +1,4 @@
-import { isSessionSupersededError, respondSessionSuperseded } from '../modules/platform/lib/sessionSuperseded.js';
+import { isSessionSupersededError, respondSessionRefused } from '../modules/platform/lib/sessionSuperseded.js';
 import { assertRateReadiness, checkRateConfiguration } from '../modules/auth/lib/rateLimit/index.js';
 import { assertEventKeysLocal } from '../modules/proj/lib/agentTasks/eventKeyRebase.js';
 import { deliveryPendingPlugin } from '../modules/team/api/graphql/deliveryPendingPlugin.js';
@@ -330,7 +330,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
     } catch (err) {
       // A database fault is a 500, never "Session not found": reporting a connection-pool blip as a missing session
       // would send the caller chasing a session id that is perfectly fine.
-      if (respondSessionSuperseded(res, err)) return;
+      if (respondSessionRefused(res, err)) return;
       Sentry.captureException(err);
       respondInternalFault(res, 'sessions/outcome', err);
     }
@@ -435,7 +435,7 @@ export async function createServer({ readiness }: { readiness?: ReadinessSource 
       }
       res.json({ ok: true });
     } catch (err) {
-      if (respondSessionSuperseded(res, err)) return;
+      if (respondSessionRefused(res, err)) return;
       Sentry.captureException(err);
       respondInternalFault(res, 'reload', err);
     }
