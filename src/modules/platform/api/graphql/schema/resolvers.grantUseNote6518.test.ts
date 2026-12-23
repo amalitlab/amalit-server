@@ -16,6 +16,7 @@ import { generateId } from '../../../../../shared/lib/id.js';
 import { USER_API_KEY_PREFIX, hashUserApiKey } from '../../../../auth/middleware/auth.js';
 import { upsertPlatformActions } from '../../../lib/grants/actions.js';
 import { DB_NOW, dropTestActions, insertEvent, insertGrantUnguarded, raw, seedWorld, type World } from '../../../lib/grants/grantFixtures3668.js';
+import { mergeUsers } from '../../../../auth/test/mergeConsent.js';
 import { closeServerIfStarted, createServerOnCleanDb } from '../../../../../composition/test/startServerFixture.js';
 import { grantManageMutations } from './resolvers.grantManage.js';
 
@@ -652,5 +653,94 @@ describe('#6518 and #4167: who may revoke may blank, on an UNINSTALLED App', () 
     // The same manager as a person blanks it.
     expect((await post(managerKey, null, BLANK, { e: b.second })).errors).toBeUndefined();
     expect(await eventRow(b.g, b.second)).toMatchObject({ detail: null, detail_blanked_by_user_id: managerId });
+  });
+});
+
+// #7806 (cor:acl:140:03, cor:api:010:02, ruling QVN = A): the id a manager reads for who blanked a note follows the blanker's merges to the
+// surviving account, and reads null only once the account behind it is erased. The sealed id in the row is never rewritten.
+describe('#7806: a merged blanker reads as the account they became', () => {
+  const user = async (tag: string) => (await db.user.create({ data: { handle: `${tag}-${generateId().slice(-6)}` } })).id;
+  /** A grant with two uses, the second blanked by a fresh org admin; returns the grant, the use and the blanker. */
+  async function blankedBy(): Promise<{ g: string; second: string; helper: string }> {
+    const { g, second } = await grantWithTwoUses();
+    const helper = await user('h');
+    await db.orgMember.create({ data: { organizationId: w.orgId, userId: helper, role: 'ADMIN' } });
+    expect((await post(await keyFor(helper), null, BLANK, { e: second })).errors).toBeUndefined();
+    return { g, second, helper };
+  }
+  const blankerAsManager = async (g: string, second: string) =>
+    (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.items.find((i: any) => i.id === second).detailBlankedByUserId;
+
+  it('a blanker merged into another account reads as that account\'s id, and the row keeps the sealed id', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    expect(await blankerAsManager(g, second)).toBe(target);
+    expect((await eventRow(g, second)).detail_blanked_by_user_id).toBe(helper);
+  });
+
+  it('a merge chain is followed to the end: A into B, then B into C reads C', async () => {
+    const { g, second, helper } = await blankedBy();
+    const b = await user('b');
+    const c = await user('c');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: b });
+    await mergeUsers(db, { sourceUserId: b, targetUserId: c });
+    expect(await blankerAsManager(g, second)).toBe(c);
+  });
+
+  it('a blanker who was never merged reads their own id, and an erased one reads null, as before', async () => {
+    const { g, second, helper } = await blankedBy();
+    expect(await blankerAsManager(g, second)).toBe(helper);
+    await db.user.update({ where: { id: helper }, data: { deletedAt: new Date() } });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a blanker merged into an account that is then erased reads null: the account behind the id is gone', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    await db.user.update({ where: { id: target }, data: { deletedAt: new Date() } });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a merge loop reads null and ends: the chain is refused, never followed round', async () => {
+    const { g, second, helper } = await blankedBy();
+    const other = await user('o');
+    // A loop cannot be made through mergeUsers (a merge refuses a deleted target); a corrupt table is the only way to have one.
+    await db.userMerge.createMany({ data: [{ sourceUserId: helper, targetUserId: other }, { sourceUserId: other, targetUserId: helper }] });
+    expect(await blankerAsManager(g, second)).toBeNull();
+  });
+
+  it('a merged-away blanker is soft-deleted, which is why the read follows the merge instead of reading deletedAt', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    expect((await db.user.findUniqueOrThrow({ where: { id: helper } })).deletedAt).not.toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: target } })).deletedAt).toBeNull();
+    expect(await blankerAsManager(g, second)).toBe(target);
+  });
+
+  it('one page with a merged, a never-merged and an erased blanker reads each as its own case', async () => {
+    const { g, first, second } = await grantWithTwoUses();
+    const third = await insertEvent(w, g, { action: 'USE', detail: 'third note' });
+    const [merged, plain, erased] = [await user('m'), await user('p'), await user('e')];
+    for (const u of [merged, plain, erased]) await db.orgMember.create({ data: { organizationId: w.orgId, userId: u, role: 'ADMIN' } });
+    for (const [u, e] of [[merged, first], [plain, second], [erased, third]] as const) expect((await post(await keyFor(u), null, BLANK, { e })).errors).toBeUndefined();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: merged, targetUserId: target });
+    await db.user.update({ where: { id: erased }, data: { deletedAt: new Date() } });
+    const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.items;
+    const read = (id: string) => page.find((i: any) => i.id === id).detailBlankedByUserId;
+    expect([read(first), read(second), read(third)]).toEqual([target, plain, null]);
+  });
+
+  it('only a manager reads it: the holder worker\'s page still reads null after the merge, and shows no surviving id', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    const r = await post(memberKey, workerSession, GRANT_PAGE, { r: g, l: 10, o: 0 });
+    expect(r.errors, JSON.stringify(r.errors)).toBeUndefined();
+    expect(r.data.grant.uses.items.find((i: any) => i.id === second).detailBlankedByUserId).toBeNull();
+    expect(JSON.stringify(r)).not.toContain(target);
   });
 });
