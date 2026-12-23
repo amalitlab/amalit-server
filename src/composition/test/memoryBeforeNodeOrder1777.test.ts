@@ -20,6 +20,7 @@ import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
 import { generateId } from '../../shared/lib/id.js';
 import { mergeMemoryGraph } from '../../modules/core/controller/operations/mergeMemories.js';
+import { createSigningRequestInTransaction, declineSigningRequestInTransaction } from '../../modules/core/lib/signing/requests.js';
 import { createTestableMcpServer } from '../mcp/server.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import type { AuthContext } from '../../modules/auth/middleware/auth.js';
@@ -417,5 +418,20 @@ describe('deadlock-victim answer of a merge with committed batches (#1777 D1777-
     }).then(() => null, (e) => e);
     expect(err?.extensions?.code).toBe('MEMORY_WRITE_CONFLICT');
     expect(err?.extensions?.partialMerge).toMatchObject({ applied: true });
+  });
+
+  // LOCAL F1 (Booker): requireSigner locked the node, then took the memory row FOR SHARE (lockedEncrypted), the reverse of
+  // every other writer. Decline and complete both go through it.
+  it('a signing decline takes the memory row before the request node', async () => {
+    const n = await node(mem.id, 'signed');
+    const signerId = (await db.user.create({ data: { handle: 'signer1777', email: 'signer1777@example.test' } })).id;
+    const req = await db.$transaction((tx) => createSigningRequestInTransaction(tx, n.id, {
+      memoryId: mem.id, requester: { userId, appId: null, workerId: null, sessionId: null }, mayWrite: async () => true,
+    }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [n.id], () => db.$transaction((tx) => declineSigningRequestInTransaction(tx, req.id, {
+      memoryId: mem.id, signerId, mayWrite: async () => true,
+    })));
+    expect(answer).toBe('ok');
+    expect((await db.signingRequest.findUniqueOrThrow({ where: { id: req.id } })).state).toBe('declined');
   });
 });
