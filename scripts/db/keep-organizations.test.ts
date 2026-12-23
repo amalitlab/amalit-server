@@ -35,7 +35,7 @@ import {
   type Safety,
   type ScanTiming,
 } from './keep-organizations/apply.js';
-import { inputDigest, type KeepInput, readCatalog, removedDigest } from './keep-organizations/engine.js';
+import { inputDigest, type KeepInput, movedDigest, readCatalog, removedDigest } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
 import { scannable } from './keep-organizations/rename.js';
 import { RULES } from './keep-organizations/rules.js';
@@ -1379,7 +1379,7 @@ describe('keep-organizations: the guards', () => {
       expect(
         command(url, 'check', good, safe, file('noMovedHash.json', { ...p, movedHash: undefined })).stderr,
       ).toContain('the plan has no movedHash: make the plan again');
-      expect(p.movedHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(p.movedHash).toBe(movedDigest([]));
       const sharing = file('sharing.json', { ...INPUT, keepAgents: ['gone.test:agent'] });
       const sharingPlan = { ...p, input: inputDigest({ ...INPUT, keepAgents: ['gone.test:agent'] }), moved: undefined };
       expect(command(url, 'check', sharing, safe, file('unrenamed2.json', sharingPlan)).stderr).toContain(

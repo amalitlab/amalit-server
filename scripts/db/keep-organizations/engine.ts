@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { Client } from 'pg';
 import { LOOKS_LIKE_A_REFERENCE, looseTarget, SAFE_TO_CLEAR } from './references.js';
-import { planRename, type RenamePlan } from './rename.js';
+import { type Moved, planRename, type RenamePlan } from './rename.js';
 import { RULES, SEEDED } from './rules.js';
 
 export interface KeepInput {
@@ -106,6 +106,11 @@ export interface Plan extends RenamePlan {
    * write the matching hash too.
    */
   removedHash: string;
+  /**
+   * {@link movedDigest} of `moved` (#8135 item 2): `check` refuses a plan file whose renames were changed, since a lost
+   * entry is an old URN the check no longer looks for. Like `removedHash`, a guard against mistakes, not tampering.
+   */
+  movedHash: string;
 }
 /**
  * What names an organization or a person that goes: an organization's id (matched as a whole value) and its URNs, now
@@ -123,6 +128,12 @@ export interface Removed {
 export const removedDigest = (r: Removed): string =>
   createHash('sha256')
     .update(JSON.stringify([r.ids, r.urns, r.handles]))
+    .digest('hex');
+
+/** A hash of the renames, in the plan's order: an entry dropped, added or changed is another hash (#8135 item 2). */
+export const movedDigest = (moved: readonly Moved[]): string =>
+  createHash('sha256')
+    .update(JSON.stringify(moved.map((m) => [m.kind, m.old, m.new])))
     .digest('hex');
 
 export const quoteIdent = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -753,6 +764,7 @@ export async function makePlan(c: Client, cat: Catalog, input: KeepInput, identi
     removed,
     removedHash: removedDigest(removed),
     ...rename,
+    movedHash: movedDigest(rename.moved),
   };
   const digest = createHash('sha256').update(JSON.stringify({ input: inputDigest(input), rules: RULES, body }));
   // The keep set of EVERY table the plan filled, not the counts and five sets only: an edit between plan and apply that
