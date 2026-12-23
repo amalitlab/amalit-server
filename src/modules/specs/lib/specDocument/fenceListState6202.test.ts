@@ -322,8 +322,15 @@ describe('#6204 hash line between list and fence', () => {
     expect(neutraliseBodyEnd(body)).toBe(`${body}\n~~~`);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
   });
-  // Each holds one guard of the hash-line escape: a real heading, and a line above the hash line that is no list item.
-  it.each(['- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~'])('leaves %j byte for byte', body => {
+  // Each holds one guard of the hash-line escape: a real heading (the first body), and a line between the item and the hash line that is neither the
+  // item's marker nor a continuation of it (the other three: a quote, a thematic break, and one under an earlier closed fence). #7593 moved the body that
+  // held the second guard to the test below, where the closer now fits it; #7779 gave the guard its own bodies back. Without the guard each is escaped.
+  it.each([
+    '- z\n  ```\n  c\n  ```\n- a\n##\n  ~~~',
+    '- a\n> q\n#x\n  ~~~',
+    '- a\n***\n#x\n  ~~~',
+    '- z\n  ```\n  c\n  ```\n- a\n> q\n#x\n  ~~~',
+  ])('leaves %j byte for byte', body => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
   // #7593: the item's fence on a continuation line ends with the item, so the bare run after it opens a fence the closer then ends; it lost the anchor in all three readers before.
@@ -331,6 +338,24 @@ describe('#6204 hash line between list and fence', () => {
     const body = '- z\n  ```\n  c\n- a\n```\n#x\n  ~~~';
     expect(neutraliseBodyEnd(body)).toBe(`${body}\n\`\`\``);
     expect(losers(neutraliseBodyEnd(body))).toEqual([]);
+  });
+  // #7779: what the closer rests on, in every reader, and the stability the two-pass check asks of it (a second pass leaves the closed text as it is).
+  // The bare run sits at column 0, left of the item's content column, so it is no part of the item: with the item's own fence read as the item's,
+  // the run opens a fence of its own. The item's content column is the marker's width, so `10. ` (four columns) holds it too, and a CRLF text is read the same.
+  // The walk's other conditions for reading a fence as the item's (a quote on the line, a list inside a quote, a fence on a marker line, no item open)
+  // changed no output of this pass in a search of 20,000 generated bodies; see the note at `inItem` in unterminatedHtml.ts. The two that do (the flag, the column) are
+  // held by this test and by the plain-walk pins of bodyEndLookups153.test.ts, unterminatedHtml6416.test.ts and unterminatedHtml6580.test.ts.
+  it.each([
+    ['- z\n  ```\n  c\n- a\n```\n#x\n  ~~~', '```'],
+    ['- z\r\n  ```\r\n  c\r\n- a\r\n```\r\n#x\r\n  ~~~', '```'],
+    ['10. z\n    ```\n    c\n10. a\n```\n#x\n  ~~~', '```'],
+    ['10. z\r\n    ```\r\n    c\r\n10. a\r\n```\r\n#x\r\n  ~~~', '```'],
+    ['- z\n  ~~~\n  c\n- a\n~~~\n#x\n  ```', '~~~'],
+  ])('closes the run an item\'s fence leaves bare, in every reader, and a second pass leaves it: %j', (body, run) => {
+    const once = neutraliseBodyEnd(body);
+    expect(once).toBe(`${body}\n${run}`);
+    expect(losers(once)).toEqual([]);
+    expect(neutraliseBodyEnd(once)).toBe(once);
   });
   // What the reader shows, not only what the pass wrote: the content stays a code block and no fence line or entity shows as text.
   it.each(['- a\n## heading\n  ~~~\nlet x = 1', '- a\n###### h\n  ```\nlet x = 1', '100. a\n#x\n  ~~~\nlet x = 1', '1. a\n#x\n  ~~~\nlet x = 1'])(
