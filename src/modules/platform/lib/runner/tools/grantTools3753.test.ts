@@ -1,6 +1,6 @@
 /**
  * #3753 (Grants S2c; cor:acl:140:05 S5 and S9, rulings 0253 item 4, 0255 items 6, 20b and 21, gate conditions on #3753): the run tool
- * `hadron_create_grant`. A headless run naming the agent asks for a PENDING grant held by ITS OWN agent in ITS OWN App; the row records the
+ * `amalit_create_grant`. A headless run naming the agent asks for a PENDING grant held by ITS OWN agent in ITS OWN App; the row records the
  * RUN (`requested_by_run_id`, B18) and no person, worker or session. Pins B1-B18 of the plan, named in each title. Resolver-level pins call the
  * tool through the real run principal (`runContext`); policy pins go through `admitAndExecuteTool`; the races hold a lock on a second connection.
  */
@@ -49,7 +49,7 @@ async function refused(p: Promise<unknown>): Promise<string | undefined> {
 }
 const newAgent = (name: string) => db.agent.create({ data: { organizationId: w.orgId, name, urn: `${w.orgUrn}:${name}-${generateId().slice(0, 6)}` } });
 
-describe('hadron_create_grant (#3753)', () => {
+describe('amalit_create_grant (#3753)', () => {
   it('B1 + B18 (S5): a RUNNING run in an App with no team creates ONE pending row held by (its agent, its App), recording the run and no person, worker or session; no event', async () => {
     const run = await mintRun(w.appId, w.agentId, { userId: w.user2Id });
     const out = await ask(run);
@@ -188,14 +188,14 @@ describe('hadron_create_grant (#3753)', () => {
     expect(await rows()).toHaveLength(0);
   });
 
-  it('B12: the policy chain gates tool.hadron_create_grant at cost 1; a denial writes nothing', async () => {
-    expect(amalitCreateGrant.policyAction ?? `tool.${amalitCreateGrant.name}`).toBe('tool.hadron_create_grant');
+  it('B12: the policy chain gates tool.amalit_create_grant at cost 1; a denial writes nothing', async () => {
+    expect(amalitCreateGrant.policyAction ?? `tool.${amalitCreateGrant.name}`).toBe('tool.amalit_create_grant');
     expect(amalitCreateGrant.policyAction ?? `tool.${amalitCreateGrant.name}`).not.toBe(amalitListGrants.policyAction ?? `tool.${amalitListGrants.name}`);
     expect(amalitCreateGrant.cost).toBe(1);
     const run = await mintRun(w.appId, w.agentId);
     const seen: Array<[string, number]> = [];
     await expect(admitAndExecuteTool(amalitCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async (a, c) => { seen.push([a, c]); return false; } })).rejects.toBeInstanceOf(ToolDeniedError);
-    expect(seen).toEqual([['tool.hadron_create_grant', 1]]);
+    expect(seen).toEqual([['tool.amalit_create_grant', 1]]);
     expect(await rows()).toHaveLength(0);
     await admitAndExecuteTool(amalitCreateGrant, { action: 'schedule.create', values: entry(), reason: 'x' }, { toolCtx: ctxOf(run), onToolCall: async () => true });
     expect(await rows()).toHaveLength(1);
@@ -218,11 +218,11 @@ describe('hadron_create_grant (#3753)', () => {
   });
 
   it('signing gate: the tool exists only where signing is on (resolveRunTools)', () => {
-    expect(resolveRunTools(['hadron_create_grant']).unknown).toEqual([]);
+    expect(resolveRunTools(['amalit_create_grant']).unknown).toEqual([]);
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'false');
-    const off = resolveRunTools(['hadron_create_grant', 'hadron_list_grants']);
-    expect(off.unknown).toEqual(['hadron_create_grant']);
-    expect(off.tools.map((t) => t.name)).not.toContain('hadron_create_grant');
+    const off = resolveRunTools(['amalit_create_grant', 'amalit_list_grants']);
+    expect(off.unknown).toEqual(['amalit_create_grant']);
+    expect(off.tools.map((t) => t.name)).not.toContain('amalit_create_grant');
     vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
   });
 

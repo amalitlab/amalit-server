@@ -2,7 +2,7 @@ import { assertPinnedToolIdentity } from '../../automation/pins.js';
 /**
  * Dynamic run tools backed by REGISTERED HOME ASSISTANT INSTANCES (the
  * hadrontool-home-assistant tool). The static registry in index.ts covers
- * built-in `hadron_*` tools; anything named `ha__<slug>__<op>` resolves
+ * built-in `amalit_*` tools; anything named `ha__<slug>__<op>` resolves
  * here instead — against the run org's HomeAssistantInstance rows and the
  * CLOSED op catalog in src/lib/homeAssistant.ts (no live tools/list; the
  * defs are static, which is the whole point: deterministic passthroughs,
@@ -28,6 +28,7 @@ import {
 import type { RunToolDef } from './types.js';
 import { type OwnerRef, orgIdOf, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 import { orgOnlyToolsMessage, orgOnlyToolsRefused } from './orgOnly.js';
+import { SERVICE_NAME } from '../../../../../shared/lib/serviceName.js';
 
 /** Cap on the serialized result handed to the LLM — core's own ceiling on
  *  top of the tool's per-op bounding (a 500-entity states payload is
@@ -137,7 +138,7 @@ export async function materializeHaRunTools(
           return {
             result:
               text.length > MAX_RESULT_LENGTH
-                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by hadron-server]`
+                ? `${text.slice(0, MAX_RESULT_LENGTH)}…[truncated by ${SERVICE_NAME}]`
                 : text,
           };
         } catch (err) {

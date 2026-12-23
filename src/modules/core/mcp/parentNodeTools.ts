@@ -178,7 +178,7 @@ export function registerParentNodeTools(
           // #2206 (Xan's parity ruling on #2233): an Agent definition's authority before any memory/node/loc lock.
           await memoryAccessRules().writeAuthorityLocks.definition({ tx, actorUserId: auth.userId ?? null, memoryId });
           // #1777 D1777-fence: declare the complete address set (the ancestors and the section's own loc) first, as
-          // hadron_create_node does, then take the memory row FOR SHARE before any node row (A -> P -> M -> N).
+          // amalit_create_node does, then take the memory row FOR SHARE before any node row (A -> P -> M -> N).
           await acquireLockSet(tx, [...ancestorLocs(loc), loc].map(l => ({ memoryId, loc: l })));
           await lockAncestorsForCreate(tx, memoryId, loc); // subset; no-op at a root-level loc
           await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);

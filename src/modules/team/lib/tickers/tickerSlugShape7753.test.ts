@@ -39,7 +39,10 @@ describe('nextFreeTickerSlug maps a character the shape check refuses (#7753)', 
     expect(first).toMatch(SHAPE);
     const second = await nextFreeTickerSlug(db([first]), 'app', name);
     const third = await nextFreeTickerSlug(db([first, second]), 'app', name);
-    for (const slug of [second, third]) expect(slug).toMatch(SHAPE);
+    for (const slug of [second, third]) {
+      expect(slug).toMatch(SHAPE);
+      expect(slug.length).toBeLessThanOrEqual(64); // #7794: the suffix is trimmed to the atom cap
+    }
     expect(new Set([first, second, third]).size).toBe(3);
   });
 });

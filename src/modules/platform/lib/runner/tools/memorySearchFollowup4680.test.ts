@@ -280,7 +280,7 @@ describe('#4680 F10 the fence read stays cheap in a large organization', () => {
 });
 
 describe('#4680 F3 run-search query bound (cor:agt:010:05)', () => {
-  const refusal = 'hadron_find_nodes: query must be at most 200 Unicode code points.';
+  const refusal = 'amalit_find_nodes: query must be at most 200 Unicode code points.';
 
   it('advertises the 200-code-point bound in the input schema', () => {
     const schema = amalitFindNodes.inputSchema as { properties: { query: Record<string, unknown> } };
@@ -326,6 +326,6 @@ describe('#4680 F3 run-search query bound (cor:agt:010:05)', () => {
 
   it('keeps the existing empty-query refusal even when whitespace alone exceeds the bound', async () => {
     const ctx = await context();
-    await expect(call(ctx, { query: ' '.repeat(201) })).rejects.toThrow('hadron_find_nodes: expected a non-empty query');
+    await expect(call(ctx, { query: ' '.repeat(201) })).rejects.toThrow('amalit_find_nodes: expected a non-empty query');
   });
 });

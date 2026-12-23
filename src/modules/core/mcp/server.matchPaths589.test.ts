@@ -14,6 +14,7 @@ import { resolvers, type Context } from '../../../composition/api/graphql/schema
 import { formatGraphQLError } from '../api/graphql/formatError.js';
 import { coreNeeds, type NodeUse } from '../needs.js';
 import { assertRateReadiness } from '../../auth/lib/rateLimit/index.js';
+import { atRateBoundary, RATE_BOUNDARY_CROSS_MS, RATE_WINDOW_TEST_TIMEOUT_MS, withinOneRateWindow } from '../../../shared/test/rateWindow.js';
 
 const server = new ApolloServer<Context>({ typeDefs, resolvers, formatError: formatGraphQLError });
 const QUERY = `query($m: ID!, $p: [String!]!, $r: String) {
@@ -43,9 +44,9 @@ const text = async (args: Record<string, unknown>, userId = readerId) => (await 
  * The shared client, naming each memory, node or alias model it is asked for. It sees top-level model access only: a
  * lookup through a transaction client or raw SQL is not recorded, so an empty list speaks for the model calls alone.
  */
-function watchedDb() {
+function watchedDb(base: typeof db = db) {
   const touched: string[] = [];
-  const client = new Proxy(db, {
+  const client = new Proxy(base, {
     get(target, prop) {
       if (prop === 'memory' || prop === 'node' || prop === 'urnAlias') touched.push(prop);
       const value = Reflect.get(target, prop, target) as unknown;
@@ -439,20 +440,31 @@ describe('#7005 what a successful call leaves behind', () => {
     expect(seen).toEqual([{ use: 'read', locs: [] }]);
   });
 
-  it('is admitted against the FAN_OUT_READS rate limit, and refused once the limit is spent', async () => {
+  // #8172: the limiter counts in fixed 60 s windows on the database clock, so two calls that straddle a window boundary
+  // land in two buckets and the second is admitted. The 'controlled boundary' case puts the clock 1.5 s before a boundary
+  // (atRateBoundary, #6605) and holds the second call until past it; withinOneRateWindow (#3074) starts the sequence with
+  // enough of a window left that both calls share it.
+  it.each([['ordinary', false], ['controlled boundary', true]] as const)('is admitted against the FAN_OUT_READS rate limit, and refused once the limit is spent (%s)', async (_label, forceBoundary) => {
     await assertRateReadiness(db);
     await db.rateLimitPolicy.update({
       where: { fieldClass: 'FAN_OUT_READS' },
       data: { principalLimit: 1, keyLimit: 100, ipLimit: 100, enforcementMode: 'ENFORCING' },
     });
-    const admitted = watchedDb();
+    const clock = forceBoundary ? await atRateBoundary(db, 60) : undefined;
+    const base = clock?.db ?? db;
+    await withinOneRateWindow(base, 'FAN_OUT_READS');
+    const admitted = watchedDb(base);
     const first = await gql({ p: ['lib/a.dart'] }, readerId, admitted.client);
     expect(first.errors).toBeUndefined();
     expect(admitted.touched).toContain('memory');
-    const refused = watchedDb();
+    if (clock) await new Promise((r) => setTimeout(r, RATE_BOUNDARY_CROSS_MS));
+    const refused = watchedDb(base);
     const second = await gql({ p: ['lib/a.dart'] }, readerId, refused.client);
     expect(second.errors?.[0]?.extensions?.code).toBe('RATE_LIMITED');
     // The refusal comes before any memory is looked up: it says nothing about which memory was asked for.
     expect(refused.touched).toEqual([]);
-  });
+    const buckets = await db.rateLimitBucket.findMany({ where: { fieldClass: 'FAN_OUT_READS', dimension: 'principal' } });
+    expect(buckets.map((b) => b.used)).toEqual([1n]);
+    if (clock) expect(buckets[0]!.windowStart.getTime()).toBe(clock.boundary);
+  }, RATE_WINDOW_TEST_TIMEOUT_MS);
 });

@@ -75,6 +75,14 @@ const REMOVED_6253 = [
 
 /** Coordinates later issues removed from the schema, each under its issue number. */
 const LATER_REMOVALS: Record<string, readonly string[]> = {
+  // #7896 (remove the AppMembershipRole enum): no field, argument or return type used it after #7791 (#4574 stage 2).
+  '#7896': [
+    'AppMembershipRole',
+    'AppMembershipRole.ADMIN',
+    'AppMembershipRole.CONTRIBUTOR',
+    'AppMembershipRole.OWNER',
+    'AppMembershipRole.READER',
+  ],
   '#6388': [
     'Agent.memoryProvisioning',
     'AppMemoryKind',

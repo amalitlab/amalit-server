@@ -64,7 +64,7 @@ function expectSameMembers(record: object, teamOwn: object) {
 const EXPECTED_PROVIDERS = {
   matcherTickSteps: ['team'], stallTickSteps: ['team'], stoppedAndHeld: ['team'], alarmDoors: ['team'], registerAnswers: ['team'],
   // hadron-server#6890: the task doors' slots; their members are held in `projTaskWriteSlots6890.test.ts`.
-  assigneeStops: ['team'], wakeBudget: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
+  assigneeStops: ['team'], assignmentLaunch: ['team'], sessionEnds: ['team'], contextResets: ['team'],
   hostKeyDoors: ['team'], eventPayloads: ['team'],
 };
 

@@ -1,5 +1,5 @@
 /**
- * hadron_store_file (#631 P2 first slice) — DB-backed handler tests over a
+ * amalit_store_file (#631 P2 first slice) — DB-backed handler tests over a
  * MOCKED object-store client (same posture as janitorAssets.test.ts: the
  * S3 seam is integrations/objectstore (the scaffold), everything else is real).
  *
@@ -89,11 +89,11 @@ beforeEach(async () => {
   });
 });
 
-describe('hadron_store_file', () => {
+describe('amalit_store_file', () => {
   it('is resolvable from the run-tool registry at cost 1', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_store_file']);
+    const { tools, unknown } = resolveRunTools(['amalit_store_file']);
     expect(unknown).toEqual([]);
-    const def = tools.find((t) => t.name === 'hadron_store_file');
+    const def = tools.find((t) => t.name === 'amalit_store_file');
     expect(def?.cost).toBe(1);
   });
 

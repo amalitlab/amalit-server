@@ -16,6 +16,7 @@ import { cleanDb } from '../../../../shared/test/helpers.js';
 import { insertSoftPasskey, softPasskey, type SoftPasskey } from '../../../auth/test/softPasskey.js';
 import { restorePasskeyClockOffset, setPasskeyClockOffset } from '../../../auth/test/passkeyClockOffsetSeam.js';
 import { generateId } from '../../../../shared/lib/id.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import { createSignIn } from '../../../auth/auth/signIn.js';
 import { lockAuthorityAnchors } from '../../../auth/lib/auth/authorityAnchors.js';
 import { deriveSignatureState } from '../../lib/signing/state.js';
@@ -94,8 +95,7 @@ const holdSignIn = (signInId: string) => holder(async (tx) => { await tx.$queryR
 async function blockedBy(pid: number, n: number): Promise<number> {
   let seen = 0;
   for (let i = 0; i < 300 && seen < n; i++) {
-    const [{ c }] = await db.$queryRaw<Array<{ c: bigint }>>`SELECT count(*) AS c FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`;
-    seen = Number(c);
+    seen = (await lockWaitersBehind(db, pid)).size; // #8117: directly or queued behind another waiter
     if (seen < n) await sleep(20);
   }
   return seen;

@@ -198,15 +198,31 @@ describe('#2766 a refused act records nothing, with the refusal unchanged', () =
 });
 
 describe('#6159 grant use is transactional', () => {
+  const grantOf = () => db.grant.findFirstOrThrow({ where: { appId: app.id, workerId: caster.id, action: 'workers.staff' } });
+  const useEvents = (grantId: string) => db.grantEvent.count({ where: { grantId, action: 'USE' } });
+
+  // #6597: the control. The rollback test below is only worth anything if this same setup, uninjected, is admitted and spends the grant:
+  // otherwise an admission refusal before the spend would leave the very same rows and pass it.
+  it('the same cast, with no failure injected, is admitted and spends the grant once', async () => {
+    const grant = await grantOf();
+    const uses = await useEvents(grant.id);
+    const worker = await asWorker(() => cast(ctxOf(admin.id), 'RollbackTarget'));
+    expect(await db.worker.count({ where: { id: worker.id, name: 'RollbackTarget' } })).toBe(1);
+    expect(await events('worker.cast')).toHaveLength(1);
+    expect((await db.grant.findUniqueOrThrow({ where: { id: grant.id } })).useCount).toBe(grant.useCount + 1);
+    expect(await useEvents(grant.id)).toBe(uses + 1);
+  });
+
   it('rolls back the grant spend when the admitted worker cast fails at commit', async () => {
-    const grant = await db.grant.findFirstOrThrow({ where: { appId: app.id, workerId: caster.id, action: 'workers.staff' } });
-    const uses = await db.grantEvent.count({ where: { grantId: grant.id, action: 'USE' } });
+    const grant = await grantOf();
+    const uses = await useEvents(grant.id);
     await failCommitOn('workers', 'INSERT');
-    await expect(asWorker(() => cast(ctxOf(admin.id), 'RollbackTarget'))).rejects.toThrow();
+    // The injected commit failure itself (sa_fail_commit), not any error: a refusal before the spend would throw something else.
+    await expect(asWorker(() => cast(ctxOf(admin.id), 'RollbackTarget'))).rejects.toThrow(/forced commit failure/);
     expect(await db.worker.count({ where: { appId: app.id, name: 'RollbackTarget' } })).toBe(0);
     expect(await events('worker.cast')).toHaveLength(0);
     expect((await db.grant.findUniqueOrThrow({ where: { id: grant.id } })).useCount).toBe(grant.useCount);
-    expect(await db.grantEvent.count({ where: { grantId: grant.id, action: 'USE' } })).toBe(uses);
+    expect(await useEvents(grant.id)).toBe(uses);
   });
 });
 

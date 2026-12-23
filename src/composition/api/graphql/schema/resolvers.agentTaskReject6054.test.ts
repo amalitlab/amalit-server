@@ -15,6 +15,7 @@ import { typeDefs } from './typeDefs.js';
 import { ensureProjectZero } from '../../../../modules/proj/lib/agentTasks/projectZero.js';
 import { MAX_OWNER_WALK_DEPTH } from '../../../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
 import { settleTeamEventHorizon, useTeamEventHorizonTimeout } from '../../../../shared/test/teamEventHorizon.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 
 // The change-feed test waits on the instance-wide event horizon, so no known long transaction may run beside this file.
 useTeamEventHorizonTimeout();
@@ -39,6 +40,8 @@ let mia: { id: string };
 let anne: { id: string };
 let liam: { id: string };
 let rook: { id: string };
+/** Keeps org URNs and GitHub ids distinct from one test to the next without chance. */
+let fixtureSeq = 0;
 
 const asWorker = <T>(w: { id: string }, fn: () => Promise<T>): Promise<T> => runAsActor({ workerId: w.id, agentId: teamAgent.id }, fn);
 const events = (taskId: string) => db.agentTeamEvent.findMany({ where: { taskId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
@@ -46,7 +49,7 @@ const row = (id: string) => db.agentTask.findUniqueOrThrow({ where: { id } });
 
 beforeEach(async () => {
   await cleanDb(db);
-  const n = Math.floor(Math.random() * 1_000_000);
+  const n = (fixtureSeq += 1);
   const org = await db.organization.create({ data: { name: 'HandBack', urn: `hb-${n}.example` } });
   const admin = await db.user.create({ data: { githubId: 2_651_000 + n, githubUsername: `hb-admin-${n}`, roles: ['READER'] } });
   mia = await db.user.create({ data: { githubId: 2_652_000 + n, githubUsername: `hb-mia-${n}`, roles: ['READER'] } });
@@ -229,6 +232,8 @@ describe('#6054 reject task', () => {
     expect(typeDefs).toMatch(/rejectAgentTask\(taskRef: ID!, reason: AgentTaskHandBackInput!\): AgentTask!/);
     expect(typeDefs).toMatch(/rejectionCode: String/);
     expect(typeDefs).not.toMatch(/rejectionText: String/);
+    // The description states the walk's bound as a number; this keeps it the code's number.
+    expect(typeDefs).toContain(`is more than ${MAX_OWNER_WALK_DEPTH} levels deep`);
   });
 
   it('rejects through the GraphQL door', async () => {
@@ -344,8 +349,20 @@ describe('#6054 reject task', () => {
     }, { timeout: 60_000 });
   const rejectedEvents = async (taskId: string) => (await events(taskId)).filter(e => e.type === 'task.rejected');
 
-  const refuseAncestry = (taskId: string) =>
-    expectCode(asWorker(anne, () => M.rejectAgentTask({}, { taskRef: taskId, reason: { code: 'REFUSED' } }, ctx(mia.id))), 'TASK_ANCESTRY_INVALID');
+  /** The message is asserted whole: a loop and too many levels share the code, so only `why` tells which guard refused. */
+  async function refuseAncestry(taskId: string, why: string) {
+    const error = await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: taskId, reason: { code: 'REFUSED' } }, ctx(mia.id))).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(GraphQLError);
+    expect((error as GraphQLError).extensions?.code).toBe('TASK_ANCESTRY_INVALID');
+    expect((error as GraphQLError).message).toBe(
+      `This task cannot be rejected: its chain of parent tasks ${why}. No API changes a task's parent, so the links need repair in the database by the server operator; nothing was changed.`,
+    );
+  }
+  const LOOPS = 'loops back to itself';
+  const TOO_DEEP = `is more than ${MAX_OWNER_WALK_DEPTH} levels deep`;
   /** Asserts a refused rejection wrote nothing: no change to the row or its events, no delivery to any worker. */
   async function expectNothingWritten(taskId: string, before: Awaited<ReturnType<typeof snapshot>>) {
     expect(await snapshot(taskId)).toEqual(before);
@@ -377,7 +394,7 @@ describe('#6054 reject task', () => {
     const child = await db.agentTask.create({ data: { appId: app.id, parentTaskId: t.id, title: 'Child', ownerWorkerId: liam.id } });
     await withParentageEditable(async tx => { await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: child.id } }); });
     const before = await snapshot(t.id);
-    await refuseAncestry(t.id);
+    await refuseAncestry(t.id, LOOPS);
     await expectNothingWritten(t.id, before);
   });
 
@@ -395,33 +412,24 @@ describe('#6054 reject task', () => {
       await tx.agentTask.update({ where: { id: d.id }, data: { parentTaskId: c.id } });
     });
     const before = await snapshot(t.id);
-    await refuseAncestry(t.id);
+    await refuseAncestry(t.id, LOOPS);
     await expectNothingWritten(t.id, before);
   });
 
   it('refuses, coded, a task whose parent is not in its App', async () => {
     const t = await anneTask();
-    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: `other-${Math.floor(Math.random() * 1_000_000)}.example` } });
+    const otherOrg = await db.organization.create({ data: { name: 'Other', urn: 'other.example' } });
     const otherApp = await db.app.create({ data: { organizationId: otherOrg.id, name: 'Other', urn: `${otherOrg.urn}:team` }, select: { id: true } });
     await db.appMember.create({ data: { appId: otherApp.id, userId: mia.id, role: 'member' } });
     const stranger = await M.createAgentTask({}, { input: { appRef: otherApp.id, title: 'Elsewhere' } }, ctx(mia.id));
     await withParentageEditable(async tx => { await tx.agentTask.update({ where: { id: t.id }, data: { parentTaskId: stranger.id } }); });
     const before = await snapshot(t.id);
-    await refuseAncestry(t.id);
+    await refuseAncestry(t.id, 'names a parent task that is not in this App');
     await expectNothingWritten(t.id, before);
   });
 
-  it.each([
-    { ancestors: MAX_OWNER_WALK_DEPTH, outcome: 'rejects' },
-    { ancestors: MAX_OWNER_WALK_DEPTH + 1, outcome: 'is refused' },
-  ])(`a chain of $ancestors ancestors under project zero $outcome (the bound is ${MAX_OWNER_WALK_DEPTH})`, async ({ ancestors, outcome }) => {
-    const { leaf } = await chainWithAncestors(ancestors);
-    const before = await snapshot(leaf.id);
-    if (outcome === 'is refused') {
-      await refuseAncestry(leaf.id);
-      await expectNothingWritten(leaf.id, before);
-      return;
-    }
+  it(`rejects through a chain of exactly ${MAX_OWNER_WALK_DEPTH} ancestors under project zero`, async () => {
+    const { leaf } = await chainWithAncestors(MAX_OWNER_WALK_DEPTH);
     await asWorker(anne, () => M.rejectAgentTask({}, { taskRef: leaf.id, reason: { code: 'REFUSED' } }, ctx(mia.id)));
     expect((await row(leaf.id)).status).toBe('backlog');
     // The longest chain still finds its root owner: the topmost task under project zero.
@@ -429,10 +437,10 @@ describe('#6054 reject task', () => {
     expect((wakes.get(rook.id) ?? []).filter(e => e.taskId === leaf.id && e.event === 'REJECTED')).toHaveLength(1);
   }, 120_000);
 
-  it(`refuses an ancestry far deeper than ${MAX_OWNER_WALK_DEPTH} (35 links) and writes nothing`, async () => {
-    const { leaf } = await chainWithAncestors(35);
+  it.each([MAX_OWNER_WALK_DEPTH + 1, 35])('refuses a chain of %i ancestors under project zero and writes nothing', async (ancestors) => {
+    const { leaf } = await chainWithAncestors(ancestors);
     const before = await snapshot(leaf.id);
-    await refuseAncestry(leaf.id);
+    await refuseAncestry(leaf.id, TOO_DEEP);
     await expectNothingWritten(leaf.id, before);
   }, 120_000);
 
@@ -450,7 +458,7 @@ describe('#6054 reject task', () => {
 
   it('creates no delivery for a legacy creator stamp that names a worker of another App', async () => {
     const organizationId = (await db.app.findUniqueOrThrow({ where: { id: app.id } })).organizationId;
-    const other = await db.app.create({ data: { organizationId, name: 'Other', urn: `hb-other-${Math.floor(Math.random() * 1_000_000)}.example:other` }, select: { id: true } });
+    const other = await db.app.create({ data: { organizationId, name: 'Other', urn: 'hb-other.example:other' }, select: { id: true } });
     const outsider = await db.worker.create({
       data: { ...WORKER_SIGNATURE_DEFAULTS, appId: other.id, agentId: teamAgent.id, name: 'Outsider', slug: 'outsider', role: 'engineer', heldByUserId: mia.id },
       select: { id: true },
@@ -480,9 +488,10 @@ describe('#6054 reject task', () => {
     const t = await anneTask();
     await asWorker(anne, () => M.setAgentTaskWaiting({}, { taskRef: t.id, reason: 'Waiting on a gate' }, ctx(mia.id)));
     // The trigger (agent_tasks_waiting_mark_end) clears a mark too, but stamps it with the database clock. With the
-    // application clock set an hour ahead (inside the mark's own day, which would clamp the end) the two stamps differ, so only the application's own write can produce this
-    // exact instant: removing the `waitingEndData` call from the reject write turns this red. Ahead, not behind, so the
-    // stamps stay after `createdAt` and the rows keep their time order (#7695).
+    // application clock set an hour ahead the two stamps differ, so only the application's own write can produce this
+    // exact instant: removing the `waitingEndData` call from the reject write turns this red. An hour is well inside the
+    // mark's default 24 hours (past its own end, the stamp would be that end). Ahead, not behind, so the stamps stay
+    // after `createdAt` and the rows keep their time order (#7695).
     const at = new Date(Math.floor(Date.now() / 1000) * 1000 + 3_600_000 + 678);
     vi.useFakeTimers({ toFake: ['Date'], now: at });
     try {
@@ -519,16 +528,8 @@ async function holdTaskRow(taskId: string, after?: (tx: Prisma.TransactionClient
  */
 async function waitForWaitersOn(holderPid: number, n: number) {
   for (let i = 0; i < 200; i += 1) {
-    const [{ waiting }] = await db.$queryRaw<{ waiting: bigint }[]>`
-      WITH RECURSIVE blocked(pid) AS (
-        SELECT a.pid FROM pg_stat_activity a
-        WHERE a.datname = current_database() AND ${holderPid}::int = ANY (pg_blocking_pids(a.pid))
-        UNION
-        SELECT a.pid FROM pg_stat_activity a JOIN blocked b ON b.pid = ANY (pg_blocking_pids(a.pid))
-        WHERE a.datname = current_database()
-      )
-      SELECT count(*)::bigint AS waiting FROM blocked`;
-    if (Number(waiting) >= n) return;
+    const waiting = (await lockWaitersBehind(db, holderPid)).size; // #8117: the shared waits-for closure
+    if (waiting >= n) return;
     await new Promise(r => setTimeout(r, 25));
   }
   throw new Error(`timed out waiting for ${n} waiters on backend ${holderPid}`);

@@ -6,6 +6,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from 'pg';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { lockWaitersBehind } from '../../../../shared/test/lockWait.js';
 import type { Prisma } from '../../../../generated/prisma/index.js';
 import { DB_NOW, TEST_ACTION, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
 import { PLATFORM_ACTIONS, upsertPlatformActions, type ActionDefinition } from './actions.js';
@@ -104,8 +105,7 @@ describe('a revocation and a use of the same one-use grant: the first to take th
       let waited = false;
       for (let i = 0; i < 400 && !waited; i++) {
         await new Promise((r) => setTimeout(r, 25));
-        const [{ n }] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND ${pid}::int = ANY(pg_blocking_pids(pid))`;
-        waited = n > 0;
+        waited = (await lockWaitersBehind(db, pid)).size > 0; // #8117: the waits-for closure, not one hop
       }
       expect(waited, 'the second act waited on the first').toBe(true);
       commit();

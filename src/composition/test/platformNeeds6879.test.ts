@@ -36,8 +36,8 @@ describe("platform's register (hadron-server#6879)", () => {
       providePlatformNeeds();
       for (const names of [
         [],
-        ['hadron_read_node'],
-        ['hadron_read_node', 'no_such_tool', 'hadron_read_node', 'hadron_log'],
+        ['amalit_read_node'],
+        ['amalit_read_node', 'no_such_tool', 'amalit_read_node', 'amalit_log'],
         ['no_such_tool', 'another_unknown'],
       ]) {
         const direct = resolveRunTools(names);
@@ -47,7 +47,7 @@ describe("platform's register (hadron-server#6879)", () => {
         expect(asked.tools.map((t) => t.name)).toEqual(direct.tools.map((t) => t.name));
         asked.tools.forEach((t, i) => expect(t).toBe(direct.tools[i]));
       }
-      expect((await platformNeeds.use('runTools')(['hadron_read_node'])).tools.map((t) => t.name)).toContain('hadron_read_node');
+      expect((await platformNeeds.use('runTools')(['amalit_read_node'])).tools.map((t) => t.name)).toContain('amalit_read_node');
       expect((await platformNeeds.use('runTools')(['no_such_tool'])).unknown).toEqual(['no_such_tool']);
     } finally {
       restore();

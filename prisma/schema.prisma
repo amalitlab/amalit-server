@@ -1288,7 +1288,7 @@ model Asset {
   uploadedAt    DateTime        @default(now()) @map("uploaded_at")
   /// fk to User.id — who uploaded. NULL when the asset was created
   /// server-side by an app run with no on-behalf-of user
-  /// (hadron_store_file); the run id is recorded on the asset's
+  /// (amalit_store_file); the run id is recorded on the asset's
   /// reference node and in the audit log.
   uploadedBy    String?         @map("uploaded_by")
   /// Soft-delete marker. Janitor sweeps R2 object + hard-deletes
@@ -6398,7 +6398,7 @@ enum AppRunTriggerKind {
   WEBHOOK
   MANUAL
   INTEGRATION
-  /// Fan-out (plan-spawn): child + callback runs minted by hadron_spawn;
+  /// Fan-out (plan-spawn): child + callback runs minted by amalit_spawn;
   /// triggerId carries the parent run id.
   SPAWN
 }
@@ -6484,7 +6484,7 @@ model AppRun {
   /// aborted (it gets no `hops` element) still shows what it saw. The blocks seen by hop n are the last entry with
   /// hop <= n. Run progress, readable by the run read gate; deliberately NOT part of the immutable boot record.
   derivedLog           Json?             @map("derived_log")
-  /// PARENT-side fan-out state (plan-spawn D-SP-1): set by hadron_spawn —
+  /// PARENT-side fan-out state (plan-spawn D-SP-1): set by amalit_spawn —
   /// {processItem, itemKey, callback?, itemCallback?, total, dispatching?,
   /// callbackFiredAt?}. Its own column, NOT `data`: the parent's envelope
   /// checkpoint would clobber a mid-hop write there. callbackFiredAt is the

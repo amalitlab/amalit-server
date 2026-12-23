@@ -10,7 +10,7 @@ const fixture = () => ({
     tools: [], policy: { allow: [] }, budgets: { tokens: 100, actions: 5, timeoutMs: 1000 },
   },
 });
-const options = { appId: 'app-id', limits: SPEC_LIMITS, resolvesTool: (name: string) => ['hadron_read_node', 'mcp__crm__lookup'].includes(name), resolvesCredential: (ref: string) => ref === 'known-secret-ref' };
+const options = { appId: 'app-id', limits: SPEC_LIMITS, resolvesTool: (name: string) => ['amalit_read_node', 'mcp__crm__lookup'].includes(name), resolvesCredential: (ref: string) => ref === 'known-secret-ref' };
 const validate = (obj: unknown) => validateCompiledAutomation(obj, options);
 describe('RFC 8785 canonical bytes and automation hash', () => {
   it('matches the portable independently derived conformance vector', () => {
@@ -113,10 +113,10 @@ describe('strict compiled format', () => {
     const f = fixture(); f.nodes.entry.flow = { tools: [], extractionSpec: [] }; expect(() => validate(f)).toThrow('TOOLS_AND_EXTRACTION');
   });
   it('accepts a script node and holds its tool to the same checks; script excludes tools and extraction (#670)', () => {
-    const ok = fixture(); ok.nodes.entry.flow = { script: { call: { tool: 'hadron_read_node', args: { urn: 'x' } } } };
+    const ok = fixture(); ok.nodes.entry.flow = { script: { call: { tool: 'amalit_read_node', args: { urn: 'x' } } } };
     expect(() => validate(ok)).not.toThrow();
-    for (const extra of [{ tools: ['hadron_read_node'] }, { extractionSpec: [{ field: 'a' }] }]) {
-      const f = fixture(); f.nodes.entry.flow = { script: { call: { tool: 'hadron_read_node' } }, ...extra };
+    for (const extra of [{ tools: ['amalit_read_node'] }, { extractionSpec: [{ field: 'a' }] }]) {
+      const f = fixture(); f.nodes.entry.flow = { script: { call: { tool: 'amalit_read_node' } }, ...extra };
       expect(() => validate(f)).toThrow('SCRIPT_AND_TOOLS_OR_EXTRACTION');
     }
     const reg = fixture(); reg.nodes.entry.flow = { script: { call: { tool: 'mcp__crm__lookup' } } };
@@ -129,7 +129,7 @@ describe('strict compiled format', () => {
     expect(() => validateCompiledAutomation({ ...f, nodes: { ...f.nodes, second: f.nodes.entry } }, { ...options, limits: { ...SPEC_LIMITS, NODES: 1 } })).toThrow('LIMIT_EXCEEDED:AUTOMATION_MAX_NODES');
     const edge = { from: 'entry', to: 'entry', name: 'next', order: 0, condition: null };
     expect(() => validateCompiledAutomation({ ...f, edges: [edge, { ...edge, order: 1 }] }, { ...options, limits: { ...SPEC_LIMITS, EDGES: 1 } })).toThrow('LIMIT_EXCEEDED:AUTOMATION_MAX_EDGES');
-    f.nodes.entry.flow = { tools: ['hadron_read_node', 'mcp__crm__lookup'] };
+    f.nodes.entry.flow = { tools: ['amalit_read_node', 'mcp__crm__lookup'] };
     expect(() => validateCompiledAutomation(f, { ...options, limits: { ...SPEC_LIMITS, TOOLS_PER_NODE: 1 } })).toThrow('LIMIT_EXCEEDED:AUTOMATION_MAX_TOOLS_PER_NODE');
   });
 });

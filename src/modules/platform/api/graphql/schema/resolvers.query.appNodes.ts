@@ -130,7 +130,7 @@ async function appNodesRead(ctx: Context, appRef: string, filter: AppNodesFilter
         }
       : {}),
     ...(f.tags?.length ? tagsFilter(f.tags) : {}),
-    ...(f.locPrefix ? { loc: { startsWith: f.locPrefix } } : {}),
+    ...(f.locPrefix ? { loc: { startsWith: escapePrismaLikePattern(f.locPrefix) } } : {}),
     ...(f.createdBy ? { createdBy: f.createdBy } : {}),
     ...((f.updatedAfter || f.updatedBefore)
       ? { updatedAt: {

@@ -7,6 +7,7 @@ import { Client } from 'pg';
 import { beforeEach, afterAll, describe, expect, it } from 'vitest';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
+import { isWaitingBehind } from '../../../../shared/test/lockWait.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from './grantFixtures3668.js';
 import { grantLiveSql, isGrantLive, readGrantForUpdate, type GrantLiveFields } from './live.js';
 
@@ -122,9 +123,8 @@ describe('readGrantForUpdate across a real lock wait (a second connection holds 
       const deadline = Date.now() + 5000;
       for (;;) {
         await observer.query('SELECT pg_stat_clear_snapshot()');
-        const r = await observer.query(
-          `SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $2 AND wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))`, [holderPid, readerPid]);
-        if (r.rows[0].n > 0) break;
+        // #8117: behind the holder directly or queued behind another waiter (the waits-for closure).
+        if (await isWaitingBehind(observer, holderPid, readerPid)) break;
         if (Date.now() > deadline) throw new Error('the read never blocked on the row lock');
         await new Promise((res) => setTimeout(res, 25));
       }

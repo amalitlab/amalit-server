@@ -38,6 +38,7 @@ import { writeNodeCore, nodeMutations } from '../../../../core/api/graphql/schem
 import { authoringFromRequest } from '../../../../core/lib/authoringAttestation.js';
 import { type Context, requireMemoryWriteAccess, requireAgentAccess, requireOwnerOrOrgRole } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
+import { escapePrismaLikePattern } from '../../../../../shared/integrations/db/likePattern.js';
 
 type WorkerRosterRow = Record<string, unknown> & { id: string; name: string };
 
@@ -520,7 +521,7 @@ async function deleteTeamRoleImpl(
         where: {
           memoryId: systemMemoryId,
           deletedAt: null,
-          OR: [{ loc }, { loc: { startsWith: `${loc}:` } }],
+          OR: [{ loc }, { loc: { startsWith: escapePrismaLikePattern(`${loc}:`) } }],
         },
         select: { id: true },
       })

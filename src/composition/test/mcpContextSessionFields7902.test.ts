@@ -1,13 +1,15 @@
 /**
- * #7902 (#7927 P3 1, LOCAL Bronwyn issuecomment-7962548489, SECURITY Riana issuecomment-7964636372): every MCP tool context
+ * #7902 (#7927): every MCP tool context
  * takes its session through `mcpContextSessionFields(auth)` (auth/mcp/requestSession.ts), which keeps a pure App key's
  * refused binding and its `initialize` session. A context that copies `sessionId: auth.sessionId ?? undefined` by hand
  * drops `sessionBindingRefused`, so a refused key's call would read as unbound.
  *
- * One table over the files that build tool contexts, read as source (the change-manager scope: a pin, not a runtime test
- * per tool). Mutant: any one spread below turned back into the raw copy turns this red twice (the count and the scan).
+ * One table over the files that build tool contexts, read as source (a pin, not a runtime test per tool). Mutant: any one
+ * spread below turned back into a raw copy turns this red twice (the count and the scan). #8164 item 7: the scan reads
+ * every subdirectory of an `mcp/` directory, reads each file whole (a wrapped copy is found), and catches the copy spelled
+ * `?? null` or by destructuring too; a line that is none of the contexts says so in `NOT_A_CONTEXT`.
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -31,17 +33,45 @@ const SPREADS: Array<[file: string, count: number]> = [
 ];
 
 const SPREAD = /\.\.\.mcpContextSessionFields\(auth\)/g;
-/** The hand copy the helper replaced (a bare `sessionId: auth.sessionId` elsewhere feeds a gate's ask, not a context). */
-const RAW_COPY = /\bsessionId:\s*auth\.sessionId\s*\?\?\s*undefined\b/;
+/**
+ * The hand copies of the session a tool context takes from `auth`: the one the helper replaced (`sessionId: auth.sessionId
+ * ?? undefined`), the same with `?? null`, and a destructuring of `sessionId` out of `auth`. A bare `sessionId:
+ * auth.sessionId` elsewhere feeds a gate's ask, not a context, and is not matched.
+ */
+const RAW_COPY = new RegExp([
+  String.raw`\bsessionId:\s*auth\.sessionId\s*\?\?\s*(?:undefined|null)\b`,
+  String.raw`\{[^}]*\bsessionId\b[^}]*\}\s*=\s*auth\b`,
+].join('|'));
 
-/** Every source file of an MCP tool directory: the composition's and each module's. */
+/**
+ * A match of RAW_COPY that is not an MCP tool context, with the reason. Each line is the file and the exact text, so a
+ * second copy in the same file is still found.
+ */
+const NOT_A_CONTEXT: Array<[file: string, line: string, why: string]> = [
+  ['composition/mcp/runTools.ts', 'sessionId: auth.sessionId ?? null,', 'the `sessionId` column of the action-run usage event, not a tool context'],
+];
+
+/** Every source file under an MCP tool directory, subdirectories included: the composition's and each module's. */
 function mcpSourceFiles(): string[] {
-  const dirs = ['composition/mcp', ...readdirSync(join(root, 'modules')).map((m) => `modules/${m}/mcp`)];
-  return dirs.flatMap((dir) => {
-    let names: string[];
-    try { names = readdirSync(join(root, dir)); } catch { return []; }
-    return names.filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts')).map((n) => `${dir}/${n}`);
-  });
+  const walk = (dir: string): string[] => {
+    let entries: Dirent[];
+    try { entries = readdirSync(join(root, dir), { withFileTypes: true }); } catch { return []; }
+    return entries.flatMap((e) => (e.isDirectory() ? walk(`${dir}/${e.name}`) : e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [`${dir}/${e.name}`] : []));
+  };
+  return ['composition/mcp', ...readdirSync(join(root, 'modules')).map((m) => `modules/${m}/mcp`)].flatMap(walk);
+}
+
+const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * The hand copies of the session in `file`, less those `NOT_A_CONTEXT` names. The whole text is scanned, not line by line,
+ * so a copy a formatter wraps over several lines (`sessionId: auth.sessionId` then `?? undefined` on the next, or a
+ * destructuring spread over lines) is found as before; a hit is compared to the allowlist with its whitespace squashed.
+ */
+function rawCopies(file: string): string[] {
+  const allowed = NOT_A_CONTEXT.filter(([f]) => f === file).map(([, line]) => squash(line));
+  const hits = [...read(file).matchAll(new RegExp(RAW_COPY.source, 'g'))].map((m) => squash(m[0]));
+  return hits.filter((hit) => !allowed.some((line) => line.includes(hit)));
 }
 
 describe('#7902: MCP tool contexts take the session through mcpContextSessionFields(auth)', () => {
@@ -55,7 +85,28 @@ describe('#7902: MCP tool contexts take the session through mcpContextSessionFie
   });
 
   it('no MCP source file copies the session by hand, outside the helper itself', () => {
-    const copying = mcpSourceFiles().filter((f) => f !== 'modules/auth/mcp/requestSession.ts' && RAW_COPY.test(read(f)));
+    const copying = mcpSourceFiles().filter((f) => f !== 'modules/auth/mcp/requestSession.ts' && rawCopies(f).length > 0);
     expect(copying).toEqual([]);
+  });
+
+  it('the scan sees what it is for: each spelling of a hand copy matches, a gate\'s bare ask does not', () => {
+    for (const copy of [
+      'sessionId: auth.sessionId ?? undefined', 'sessionId: auth.sessionId ?? null,', 'const { sessionId } = auth;', 'const { userId, sessionId, appId } = auth',
+      'sessionId: auth.sessionId\n  ?? undefined', 'const {\n  userId,\n  sessionId,\n} = auth;',
+    ]) {
+      expect(RAW_COPY.test(copy), copy).toBe(true);
+    }
+    for (const fine of ['sessionId: auth.sessionId', '...mcpContextSessionFields(auth)', 'const { userId } = auth;']) {
+      expect(RAW_COPY.test(fine), fine).toBe(false);
+    }
+  });
+
+  it('rawCopies finds a wrapped copy, and clears an allowlisted one with its whitespace squashed', () => {
+    const wrapped = 'ctx = {\n  sessionId: auth.sessionId\n    ?? undefined,\n};';
+    expect([...wrapped.matchAll(new RegExp(RAW_COPY.source, 'g'))].map((m) => squash(m[0]))).toEqual(['sessionId: auth.sessionId ?? undefined']);
+  });
+
+  it('every NOT_A_CONTEXT line still exists in its file (a stale entry is removed)', () => {
+    for (const [file, line] of NOT_A_CONTEXT) expect(read(file).split('\n').map((l) => l.trim()), `${file}: ${line}`).toContain(line);
   });
 });

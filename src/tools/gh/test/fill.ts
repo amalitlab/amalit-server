@@ -30,7 +30,7 @@ export function fillGhForTests(): void {
   coreNeeds.provide('nodesMoved', 'tools/gh', (db, move) => {
     if (mirrorMovedNodes === null) {
       throw new Error(
-        "core's slot nodesMoved was called before the test setup loaded the mirror (src/composition/test/fillAboveCore.ts " +
+        "core's slot nodesMoved was called before the test setup loaded the mirror (src/tools/gh/test/fill.ts " +
           'loads it before the first test of a file). Call the door from a test or a hook, not while the file is collected.',
       );
     }
