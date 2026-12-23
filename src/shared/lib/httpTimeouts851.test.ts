@@ -250,10 +250,10 @@ describe('#851 port file (what the probe reads)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it('defaults to /tmp/hadron-server.port unless AMALIT_PORT_FILE is set (the probe uses the same default)', () => {
-    expect(DEFAULT_PORT_FILE).toBe('/tmp/hadron-server.port');
+  it('defaults to /tmp/amalit-server.port unless AMALIT_PORT_FILE is set (the probe reads the same default first; #8230)', () => {
+    expect(DEFAULT_PORT_FILE).toBe('/tmp/amalit-server.port');
     expect(portFilePath({} as NodeJS.ProcessEnv)).toBe(DEFAULT_PORT_FILE);
     const dockerfile = readFileSync(new URL('../../../Dockerfile', import.meta.url), 'utf8');
-    expect(dockerfile).toContain("[process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim())||'/tmp/hadron-server.port'");
+    expect(dockerfile).toContain("[process.env.AMALIT_PORT_FILE,process.env.HADRON_PORT_FILE].find(v=>v&&v.trim());for(const f of e?[e]:['/tmp/amalit-server.port','/tmp/hadron-server.port'])");
   });
 });

@@ -23,6 +23,7 @@
  */
 import { buildPrismaMemoryLayer } from '../../core/lib/edge-conditions/prisma-memory-layer.js';
 import type { MemoryLayerHandle } from '../../core/lib/edge-conditions/scope-resolver.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The snapshot format that carries edge `condition`/`priority` and node `seq` (plan D3). */
@@ -114,7 +115,7 @@ export async function loadChatScript(
 
   const liveNodesByPrefix = async (prefix: string): Promise<ScriptNode[]> =>
     (await db.node.findMany({
-      where: { memoryId: systemMemoryId, loc: { startsWith: prefix }, deletedAt: null },
+      where: { memoryId: systemMemoryId, loc: { startsWith: escapePrismaLikePattern(prefix) }, deletedAt: null },
       select: NODE_SELECT,
     })) as ScriptNode[];
 

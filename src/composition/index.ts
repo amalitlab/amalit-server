@@ -14,6 +14,7 @@ import { recordCredentialSwitchOn } from '../modules/platform/lib/workerSessionC
 import { assertCredentialSwitchSafe } from './credentialSwitchGuard.js';
 import { stopProcessMinuteLine } from '../shared/lib/telemetry/processLine.js';
 import { shutdownSpanSink } from '../shared/lib/telemetry/spans.js';
+import { SERVICE_NAME } from '../shared/lib/serviceName.js';
 
 const port = Number(process.env.PORT ?? 4000);
 
@@ -39,7 +40,7 @@ const httpServer = app.listen(port, () => {
   // #851: the HEALTHCHECK reads the bound port from here, not from its own PORT. A failed write is loud: without the file the
   // probe falls back to PORT, then 4000, which is wrong when PORT is a Doppler secret, and the replica would read unhealthy.
   if (!writePortFile(httpServer)) console.warn(`could not write the bound port to ${portFilePath()}: the HEALTHCHECK will fall back to PORT, then 4000`);
-  console.log(`hadron-server listening on http://localhost:${port}`);
+  console.log(`${SERVICE_NAME} listening on http://localhost:${port}`);
   console.log(`GraphQL: http://localhost:${port}/graphql`);
   console.log(`MCP:     http://localhost:${port}/mcp`);
 

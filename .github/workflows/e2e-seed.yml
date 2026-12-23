@@ -6,6 +6,9 @@ name: E2E Seed
 # loopback server; /capabilities is read live, never mocked. Controls expect the passkey-registration token ABSENT
 # (cor:api:020:01), which the seed's requested-vs-actual assert enforces. The last row is the red control: it mutates the
 # checkout so the server drops the registration switch (the #4058 shape) and requires the seed to refuse that stack.
+# #7697: the seed's server is createServer, so it starts auth's jobs (`src/modules/auth/jobs/**`: a job that refuses its start
+# refuses the seed's stack) and the seed reads /graphql with the session it provisions (`src/modules/auth/api/graphql/**`:
+# auth's plugins stand on that path), so a change to either runs the rows.
 on:
   pull_request:
     paths:
@@ -16,6 +19,8 @@ on:
       - 'src/modules/platform/lib/signing/**'
       - 'src/modules/auth/auth/**'
       - 'src/modules/auth/api/*.ts'
+      - 'src/modules/auth/jobs/**'
+      - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
       - 'prisma/schema.prisma'
@@ -30,6 +35,8 @@ on:
       - 'src/modules/platform/lib/signing/**'
       - 'src/modules/auth/auth/**'
       - 'src/modules/auth/api/*.ts'
+      - 'src/modules/auth/jobs/**'
+      - 'src/modules/auth/api/graphql/**'
       - 'src/modules/auth/module.ts'
       - 'src/composition/server.ts'
       - 'prisma/schema.prisma'

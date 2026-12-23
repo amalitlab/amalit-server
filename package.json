@@ -1,7 +1,8 @@
 {
-  "name": "@hadron/controller",
+  "name": "amalit-server",
+  "private": true,
   "version": "0.1.0",
-  "description": "Hadron Controller — GraphQL API, usage DB, and node collection",
+  "description": "Amalit server — GraphQL API, usage DB, and node collection",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "dist/composition/index.js",

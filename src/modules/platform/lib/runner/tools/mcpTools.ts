@@ -30,6 +30,7 @@ import {
 import type { RunToolDef } from './types.js';
 import { type OwnerRef, orgIdOf, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 import { orgOnlyToolsMessage, orgOnlyToolsRefused } from './orgOnly.js';
+import { SERVICE_NAME } from '../../../../../shared/lib/serviceName.js';
 
 /** Cap on the total flattened result text handed to the LLM. The conduit
  *  bounds per-block (200k) and per-count (100); this is core's own ceiling
@@ -102,7 +103,7 @@ function flattenContent(content: Array<Record<string, unknown>>): string {
   });
   const text = parts.join('\n');
   return text.length > MAX_FLATTENED_RESULT_LENGTH
-    ? `${text.slice(0, MAX_FLATTENED_RESULT_LENGTH)}\n[truncated by hadron-server]`
+    ? `${text.slice(0, MAX_FLATTENED_RESULT_LENGTH)}\n[truncated by ${SERVICE_NAME}]`
     : text;
 }
 

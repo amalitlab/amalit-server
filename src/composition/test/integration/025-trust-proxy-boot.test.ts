@@ -102,7 +102,7 @@ describe('#7110: a production server without its own addresses', () => {
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain('Production refuses to boot without its own addresses; not set: FRONTEND_URL, EMAIL_FROM, CONTACT_EMAIL.');
     expect(result.stderr).not.toMatch(/Cloudflare IP ranges/);
-    expect(result.stdout).not.toMatch(/hadron-server listening/);
+    expect(result.stdout).not.toMatch(/amalit-server listening/);
   }, 30_000);
 });
 
@@ -136,7 +136,7 @@ describe('spec 025 FR-006: trust-proxy boot policy', () => {
 
         // The "ready" log line MUST NOT appear — if app.listen had
         // run, this would be in stdout.
-        expect(result.stdout).not.toMatch(/hadron-server listening/);
+        expect(result.stdout).not.toMatch(/amalit-server listening/);
       } finally {
         rmSync(emptyCacheDir, { recursive: true, force: true });
       }
