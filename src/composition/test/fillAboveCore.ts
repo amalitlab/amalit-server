@@ -19,11 +19,11 @@ import { analyticsNeeds } from '../../modules/analytics/needs.js';
 import { isUsageActivityBucketSize } from '../../modules/analytics/lib/usageActivity.js';
 import { APP_ROW_ACTS_PROVIDER, fullAppRowActs } from '../appRowActs.js';
 import { gitHubMemoryGitFields } from '../../tools/gh/lib/memoryGitFields.js';
-import { chatbotContainerParents } from '../../modules/chatbot/lib/containerParents.js';
 import { fillPlatformForTests } from '../../modules/platform/test/fill.js';
 import { fillProjForTests } from '../../modules/proj/test/fill.js';
 import { fillTeamForTests } from '../../modules/team/test/fill.js';
 import { fillBillingForTests } from '../../modules/billing/test/fill.js';
+import { fillChatbotForTests } from '../../modules/chatbot/test/fill.js';
 
 // `platform`'s own fillers first, as they were registered first in this file: the order of a register's providers
 // is the order they are filled in (`core`'s `urnKinds` lists `platform`, then `proj`). Platform's are in `platform/test/fill.ts`.
@@ -34,6 +34,8 @@ fillProjForTests();
 fillTeamForTests();
 // `billing`'s own fillers next, in `billing/test/fill.ts`: it provides to `auth` and `core` and to the cleanup register.
 fillBillingForTests();
+// `chatbot`'s own filler next, in `chatbot/test/fill.ts`: it provides `core`'s `containerParents`.
+fillChatbotForTests();
 
 // What `cleanDb` asks of the modules above `shared` (`shared/test/cleanupSteps.ts`), a register only this file fills.
 // Each filler is a loader that `shared/test/helpers.ts` calls when it is loaded, so a step acts on the module instance
@@ -92,11 +94,6 @@ coreNeeds.provide('appRowActs', APP_ROW_ACTS_PROVIDER, fullAppRowActs);
 // cannot load its module on the call; the file and the two it imports (`gitSource.ts`, `gitRef.ts`) import nothing
 // else at run time, and no test mocks any of the three.
 coreNeeds.provide('memoryGitFields', 'tools/gh', gitHubMemoryGitFields);
-
-// `core`'s answer slot `containerParents`, `chatbot`'s record under the composition's name. The record imports only types
-// at load and loads `chatbot/lib/chatbotAncestors.ts` when a member is asked, so importing it here loads none of
-// `platform`'s Agent reads, and a test's `vi.mock` of anything they import still applies.
-coreNeeds.provide('containerParents', 'chatbot', () => chatbotContainerParents);
 
 // `core`'s answer slots `clientErrorMappings` and `toolRefusal` (#6871), under the composition's names. Both are read on every
 // error and answer at once, so neither can load its module on the call; and their files name the error classes of every
