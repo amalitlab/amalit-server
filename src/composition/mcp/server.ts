@@ -18,7 +18,7 @@ import { boundSessionPrivacyFilter } from '../../modules/platform/lib/auth/sessi
 import { whoamiSessionFilter } from '../../modules/platform/mcp/whoamiSessionFilter.js';
 import { appPrincipalSessionWriteAllowed } from '../../modules/platform/lib/sessionOwnership.js';
 import { createHmac } from 'crypto';
-// Spec 049 S4 — the protected-loc gate on hadron_update_node (no lock on that path).
+// Spec 049 S4 — the protected-loc gate on amalit_update_node (no lock on that path).
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerLegacyTool, type AmalitMcpServer } from '../../shared/mcp/amalitMcpServer.js';
 import { currentToolName, listedTools } from '../../shared/mcp/renamedToolNames.js';
@@ -2327,7 +2327,7 @@ export function createMcpServerInstance(
     return { kind: 'transport', holder: `mcp:${sid}` };
   };
 
-  coreTools.memoryKeys(coreMcpHost); // hadron_unlock_memory, hadron_lock_memory (#7499)
+  coreTools.memoryKeys(coreMcpHost); // amalit_unlock_memory, amalit_lock_memory (#7499)
 
   // amalit_create_node, amalit_update_node, amalit_create_task, amalit_update_task, amalit_create_review,
   // amalit_update_review (#7499).
@@ -2351,7 +2351,7 @@ export function createMcpServerInstance(
 
   coreTools.edges(coreMcpHost);
 
-  coreTools.deleteAndMove(coreMcpHost); // hadron_delete_node, hadron_move_node (#7499)
+  coreTools.deleteAndMove(coreMcpHost); // amalit_delete_node, amalit_move_node (#7499)
 
   // chatCtx is defined further down this function: handed over as a call, resolved when a tool runs.
   registerRunTools(server, { auth, sessionless, isReconnect, getActiveMemoryUrn: () => activeMemoryUrn, scopeCtx, chatCtx: () => chatCtx(), EVENT_CODE_REF_RE, RETIRED_ACTION_REF_RE, resolveEventCodeEntryRef });

@@ -374,17 +374,17 @@ const GATE_CALLS: Record<string, number> = {
   'src/modules/core/mcp/access-control.ts': 1,
   // hadron-server#46 moved some of server.ts's fourteen calls, unchanged, into its seam-A modules; the total is still 14.
   'src/modules/core/mcp/edgeWriters.ts': 3, // addEdge (twice), assertLockedMemoryWriteAccess
-  // #6352: hadron_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
-  // gate is the one that carries the bound); #6715: hadron_list_memories asks filterWritableMemoryIds (the batch write gate)
-  // for the access labels of read-only rows. #7499 PR 2 moved hadron_list_memories, unchanged, to core: its three calls
-  // left server.ts (11 -> 8) for memoryListTools.ts; the total is unchanged. #7499 PR 3 moved hadron_create_parent_node,
-  // hadron_create_node and hadron_update_node, unchanged: three more left (8 -> 5), same total. #7499 PR 4 moved
-  // hadron_delete_node and hadron_move_node, unchanged: the last five left (5 -> 0) for nodeDeleteMoveTools.ts.
+  // #6352: amalit_list_memories' MemoryShare fold asks the write gate for a shared memory's level (read-only listing; the
+  // gate is the one that carries the bound); #6715: amalit_list_memories asks filterWritableMemoryIds (the batch write gate)
+  // for the access labels of read-only rows. #7499 PR 2 moved amalit_list_memories, unchanged, to core: its three calls
+  // left server.ts (11 -> 8) for memoryListTools.ts; the total is unchanged. #7499 PR 3 moved amalit_create_parent_node,
+  // amalit_create_node and amalit_update_node, unchanged: three more left (8 -> 5), same total. #7499 PR 4 moved
+  // amalit_delete_node and amalit_move_node, unchanged: the last five left (5 -> 0) for nodeDeleteMoveTools.ts.
   'src/modules/core/mcp/nodeDeleteMoveTools.ts': 5, // #7499 PR 4: delete 2, move 3, as above
-  'src/modules/core/mcp/memoryListTools.ts': 3, // #6352, #6715: hadron_list_memories, as above
-  'src/modules/core/mcp/nodeWriteTools.ts': 2, // #7499 PR 3: hadron_create_node and hadron_update_node, one each
-  'src/modules/core/mcp/parentNodeTools.ts': 1, // #7499 PR 3: hadron_create_parent_node, as above
-  'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: hadron_sync_graph's canWriteToMemory moved with the tool
+  'src/modules/core/mcp/memoryListTools.ts': 3, // #6352, #6715: amalit_list_memories, as above
+  'src/modules/core/mcp/nodeWriteTools.ts': 2, // #7499 PR 3: amalit_create_node and amalit_update_node, one each
+  'src/modules/core/mcp/parentNodeTools.ts': 1, // #7499 PR 3: amalit_create_parent_node, as above
+  'src/composition/mcp/syncGraphTool.ts': 1, // #46 seam B, #7499: amalit_sync_graph's canWriteToMemory moved with the tool
   'src/modules/core/mcp/urnResolution.ts': 1, // isMemoryHiddenFrom
 };
 // #6715: filterWritableMemoryIds is the batch form of canWriteToMemory (the same row gate), so its callers are listed too.

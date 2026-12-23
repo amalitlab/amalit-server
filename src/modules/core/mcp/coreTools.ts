@@ -107,10 +107,10 @@ export const coreMcpTools = {
     registerNodeWriteTools(server, { auth, writeLint });
     registerGovernedDoorTools(server, { auth });
   },
-  /** `hadron_unlock_memory`, `hadron_lock_memory`, in that order. */
+  /** `amalit_unlock_memory`, `amalit_lock_memory`, in that order. */
   memoryKeys: ({ server, auth, keyHolderOf, holdKeyOnNamedSession, namedSessionRefusal }: CoreMcpHost) =>
     registerMemoryKeyTools(server, { auth, keyHolderOf, holdKeyOnNamedSession, namedSessionRefusal }),
-  /** `hadron_update_node_data`. */
+  /** `amalit_update_node_data`. */
   nodeData: ({ server, auth, writeLint }: CoreMcpHost) => registerNodeDataTools(server, { auth, writeLint }),
   /** `amalit_replace_text`, `amalit_update_nodes`. */
   bulkWrites: ({ server, auth, writeLint }: CoreMcpHost) => registerBulkWriteTools(server, { auth, writeLint }),
@@ -124,7 +124,7 @@ export const coreMcpTools = {
   matchPaths: ({ server, auth }: CoreMcpHost) => registerMatchPathsTools(server, { db, auth, matchPathsCtx: () => mcpScopeCtx(auth) }),
   objects: ({ server, auth }: CoreMcpHost) => registerObjectTools(server, { objectCtx: () => mcpObjectCtx(auth) }),
   edges: ({ server, auth }: CoreMcpHost) => registerEdgeTools(server, { auth, objectCtx: () => mcpObjectCtx(auth) }),
-  /** `hadron_delete_node`, `hadron_move_node`, in that order. */
+  /** `amalit_delete_node`, `amalit_move_node`, in that order. */
   deleteAndMove: ({ server, auth }: CoreMcpHost) => registerNodeDeleteMoveTools(server, { auth }),
   validation: ({ server, auth }: CoreMcpHost) => registerValidateTools(server, { auth, scopeCtx: () => mcpScopeCtx(auth) }),
 } as const;

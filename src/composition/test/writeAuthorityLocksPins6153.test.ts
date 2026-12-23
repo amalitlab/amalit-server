@@ -257,17 +257,17 @@ describe('core\'s MCP node writes ask the fence where the composition\'s tools t
   });
 
   // #7499 PR 4: the move took the Agent definition's authority of both its ends in one call, before any loc or row lock.
-  it('hadron_move_node asks `definition` once, as the caller, with its source and destination memories in one ask', async () => {
+  it('amalit_move_node asks `definition` once, as the caller, with its source and destination memories in one ask', async () => {
     await node('mcp-move-a');
     swap(recording());
-    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-a'), targetUrn: urn('mcp-move-b') })).toMatch(/^Moved /);
+    expect(await mcp('amalit_move_node', { urn: urn('mcp-move-a'), targetUrn: urn('mcp-move-b') })).toMatch(/^Moved /);
     expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${w.memory}:${w.writer}`]);
 
     const other = (await db.memory.create({ data: {
       id: generateId(), organizationId: w.org!, class: 'knowledge', visibility: 'ORGANIZATION', name: 'move-dest', urn: `${tag}-o:move-dest`,
     } })).id;
     calls = [];
-    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-b'), targetUrn: `${tag}-o::move-dest::mcp-move-c` })).toMatch(/^Moved /);
+    expect(await mcp('amalit_move_node', { urn: urn('mcp-move-b'), targetUrn: `${tag}-o::move-dest::mcp-move-c` })).toMatch(/^Moved /);
     expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${other}:${w.writer}`]);
   });
 });
