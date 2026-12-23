@@ -132,7 +132,8 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
   });
 
   // #7952: the batch costs a constant number of statements for App-class rows too, whoever asks and whatever the row's shape: an
-  // organization App's team-space rows, a worker's working memory, a person-owned App's team space. Counted with the batch alone.
+  // organization App's team-space rows and a person-owned App's team space. Counted with the batch alone. Not covered here: a
+  // worker's working memory and a narrowed worker credential (follow-up #8100), and an Agent's `system` row, which costs per row.
   describe('the write-gate batch is constant for App-class rows (#7952)', () => {
     const appRows = async (n: number, shape: 'team' | 'owned') => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
       id: generateId(), class: 'app', name: `a${i}`, urn: `${acme.id.toLowerCase()}:a-${generateId().toLowerCase()}`,
