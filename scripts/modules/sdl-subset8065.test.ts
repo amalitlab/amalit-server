@@ -14,10 +14,10 @@ const whole = buildSchema(`
   interface Named { name: String }
   type A implements Named { name: String f(a: Int, b: String!): [String!]! }
   type B { g: Int }
-  type Query { a: A thing: Thing color: Color }
+  type Query { ok: Int a: A thing: Thing color: Color }
 `);
 
-const problems = (core: string) => notPartOf(buildSchema(`type Query { a: A } ${core}`), whole);
+const problems = (core: string) => notPartOf(buildSchema(`type Query { ok: Int } ${core}`), whole);
 
 describe('#8065 a schema that is part of another', () => {
   it('has no problem when every type, field, argument, value and member is the whole schema\'s', () => {
@@ -32,11 +32,11 @@ describe('#8065 a schema that is part of another', () => {
   });
   it('names an enum value, a union member and an input field the whole schema lacks', () => {
     expect(problems('enum Color { BLUE }')).toEqual(['Color.BLUE: not a value in the whole schema']);
-    expect(problems('union Thing = A | C type C { z: Int }')).toEqual(['Thing: member C is not a member in the whole schema', 'C: not a type in the whole schema']);
+    expect(problems('union Thing = A | C type A { name: String } type C { z: Int }').sort()).toEqual(['C: not a type in the whole schema', 'Thing: member C is not a member in the whole schema']);
     expect(problems('input In { y: Int }')).toEqual(['In.y: not a field in the whole schema']);
   });
   it('names a type of another kind and a scalar the whole schema lacks', () => {
-    expect(problems('enum A { X }')).toEqual(['A: an enum, the whole schema has an object type', 'A.X: not a value in the whole schema'].slice(0, 1));
+    expect(problems('enum A { X }')).toEqual(['A: an enum, the whole schema has an object type']);
     expect(problems('scalar Nope')).toEqual(['Nope: not a type in the whole schema']);
   });
 });

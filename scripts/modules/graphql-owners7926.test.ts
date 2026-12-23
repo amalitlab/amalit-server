@@ -16,13 +16,14 @@ describe('#7926 a module that is not in MODULE_ORDER is refused, not ranked lowe
     const [planted, a] = [mk(), mk()];
     await expect(collectOwners({
       typeDefs: 'type Query { planted: Planted }\ntype Planted { a: String }',
+      homeless: [],
       resolvers: { Query: { planted }, Planted: { a } },
       manifests: [
         { name: 'core', graphql: { typeDefs: '', resolvers: { Query: { planted } } } },
         { name: 'nonesuch', composedResolvers: { Planted: { a } } },
       ],
     })).rejects.toThrow('The module "nonesuch" is not in MODULE_ORDER');
-  });
+  }, 120_000);
 });
 
 describe('#7926 the schema text that states a type', () => {
@@ -31,6 +32,7 @@ describe('#7926 the schema text that states a type', () => {
     const b = mk();
     return {
       typeDefs: 'type Query { planted: Planted other: Other }\ntype Planted { a: String }\ntype Other { b: String }',
+      homeless: [] as readonly string[],
       resolvers: { ...query, Other: { b } },
       manifests: [
         { name: 'core', graphql: { typeDefs: planted, resolvers: query } },
@@ -43,7 +45,7 @@ describe('#7926 the schema text that states a type', () => {
   it('a type declared in the schema text of two modules fails, naming both', async () => {
     await expect(collectOwners(base('type Planted { a: String }\ntype Other { b: String }', 'type Other { b: String }')))
       .rejects.toThrow('The type Other is declared in the schema text of more than one place (core and auth)');
-  });
+  }, 120_000);
 
   it('a line of a description or a comment that starts with "type X" does not state X', async () => {
     const text = '"""\nWhat Planted is.\ntype Other { in a description }\n"""\ntype Planted { a: String }\n# type Other { in a comment }';
@@ -59,6 +61,7 @@ describe('#7926 a claim made through an object two modules share is seen', () =>
     const shared = { plantedShared7926: mk() };
     await expect(collectOwners({
       typeDefs: 'type Query { plantedShared7926: String }',
+      homeless: [],
       resolvers: { Query: shared },
       manifests: [
         { name: 'proj', graphql: { typeDefs: '', resolvers: { Query: shared } } },

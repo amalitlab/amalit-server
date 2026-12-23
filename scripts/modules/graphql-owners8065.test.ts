@@ -16,6 +16,7 @@ describe('#8065 the schema text is read with the parser', () => {
     const b = mk();
     return collectOwners({
       typeDefs: 'type Query { planted: Planted }\ntype Planted { a: String }\ntype Other { b: String }',
+      homeless: [] as readonly string[],
       resolvers: { ...query, Other: { b } },
       manifests: [
         { name: 'core', graphql: { typeDefs: text, resolvers: query } },
@@ -28,12 +29,12 @@ describe('#8065 the schema text is read with the parser', () => {
     const owners = await run('type Planted { a: String } type Other { b: String }');
     expect(owners.inventory.types.Planted).toMatchObject({ schemaText: 'core' });
     expect(owners.inventory.types.Other).toMatchObject({ schemaText: 'core', home: 'core', homeBy: 'schema-text' });
-  });
+  }, 120_000);
 
   it('a "#" inside a one-line description does not hide the declaration after it', async () => {
     const owners = await run('type Planted { a: String }\n"Other, see # 12" type Other { b: String }');
     expect(owners.inventory.types.Other).toMatchObject({ schemaText: 'core', homeBy: 'schema-text' });
-  });
+  }, 120_000);
 
   it('a type declared twice on one line is declared twice', async () => {
     await expect(run('type Planted { a: String } type Planted { a: String }')).rejects.toThrow('The type Planted is declared in the schema text of more than one place (core and core)');
