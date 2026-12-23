@@ -4,8 +4,11 @@
 --
 -- Contract: depends on #6241 (merged as 2af2f237e4, served since 0.121.0 = 41d9527b63) having shipped. The previous image (0.121.0)
 -- still accepts both names in grantApp; against this schema its insert of either fails at the CHECK, which is the refusal of an
--- older client that Holger approved (no cut-off date). It reads no row carrying either name, because this migration refuses if
--- one exists. Expand-safe for everything else: no column, no index and no other table changes.
+-- older client that Holger approved (no cut-off date). Expand-safe for everything else: no column, no index and no other table
+-- changes. If this migration refuses, boot serves THIS release's code against the old CHECK: that code no longer maps the two
+-- names, so revokeAppGrant(name: either) is refused as an unknown enum value, and an unfiltered appWorkerGrants fails on a row
+-- that carries one (the non-null AppGrant.name); filtered to ticker.subscribe-workers it works. Later migrations wait too (the
+-- general HDPRF behaviour). So the production count must be recorded as zero live and zero ended rows before this ships.
 --
 -- Preflight: refuses with HDPRF (boot then serves the schema that exists and logs db.migration.refused_preflight) when ANY
 -- app_grants row carries either name, live or ended (revoked). It deletes nothing and rewrites nothing: an ended row is history
@@ -22,7 +25,7 @@ BEGIN
     RAISE EXCEPTION 'app_grants: % live and % ended row(s) carry workers.staff or app.members; none may before the names leave the list', live, ended
       USING ERRCODE = 'HDPRF',
             DETAIL = 'live rows: ' || live || ', ended (revoked) rows: ' || ended,
-            HINT = 'A live row is revoked by the manager (revokeAppGrant). An ended row is history and is not deleted by this migration: ask Holger how to keep it before choosing a remedy.';
+            HINT = 'Revoking a live row does not clear this refusal (an ended row is refused too), and this release has no call that removes or reads such a row. Nothing is deleted here. Ask Holger which remedy to use (relax the CHECK for ended rows, or keep the names readable for old rows only).';
   END IF;
 END $$;
 

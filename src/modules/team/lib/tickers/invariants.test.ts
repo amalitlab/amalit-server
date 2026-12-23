@@ -19,6 +19,7 @@ describe('ticker-invariants.sql (#1747)', () => {
     // Applied migrations stay immutable. #3308 expanded the closed grant-name list in its own migration and #6242 (20261223230000)
     // contracted it back to the original one name, so this file equals the original again; the replay and the resulting DB
     // constraint are exercised in resolvers.staffGrantNames3308.test.ts and appGrantNamesContract6242.test.ts.
+    // A later legitimate change to ticker-invariants.sql must come with its own migration and relax this equality on purpose.
     expect(migration.endsWith(source)).toBe(true);
   });
 

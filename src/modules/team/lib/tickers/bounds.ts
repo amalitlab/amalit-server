@@ -36,7 +36,8 @@ export const SUBSCRIPTION_END_REASONS = ['UNSUBSCRIBED', 'WORKER_RETIRED', 'TICK
  *   They stay as signed Grant ACTIONS (grants/actions.ts); only the AppGrant names went. The migration refuses with HDPRF
  *   if any `app_grants` row, live or ended, carries either name, and deletes nothing. The previous image (0.121.0) still
  *   accepts the names in `grantApp`; against this schema its insert of either fails at the CHECK (the approved refusal of an
- *   older client, QWV 2026-12-22), and it reads no row that carries one, since the migration would have refused.
+ *   older client, QWV 2026-12-22). After a refusal this release serves against the old CHECK and no longer maps the names, so
+ *   the production count must be zero live and zero ended before it ships (migration header).
  * - Lock duration: `ADD CONSTRAINT ... CHECK` takes ACCESS EXCLUSIVE on `app_grants` and scans every row to
  *   validate it. The table holds at most one live row per App, worker and name, so it is small and the scan is
  *   short. If it ever grows large, add the CHECK `NOT VALID` and `VALIDATE CONSTRAINT` separately (the second
