@@ -92,13 +92,13 @@ describe('refusals write nothing', () => {
   });
 
   it('an unknown email (the script never creates a user)', async () => {
-    await refused('nobody@example.com', /no user has this email.*sign in once/s);
+    await refused('nobody@example.com', /no user has this email.*sign in once/is);
     expect(await db.user.count()).toBe(0);
   });
 
   it('a soft-deleted user', async () => {
     await mkUser('gone@example.com', { deletedAt: new Date() });
-    await refused('gone@example.com', /no user has this email|deleted/);
+    await refused('gone@example.com', /no user has this email/i);
   });
 
   it('a BILLING user', async () => {
