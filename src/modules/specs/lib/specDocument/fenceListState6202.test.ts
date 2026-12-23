@@ -602,3 +602,29 @@ describe('#6600: bodies no reader loses stay byte for byte', () => {
     expect(neutraliseBodyEnd(body)).toBe(body);
   });
 });
+
+// #6600 (Bradley's F2 at 89183500, deferred here under Bill's ruling, chat #183811): a bare `-` under paragraph text is a setext underline in
+// every reader, so the fence under the heading is at the top level, open, and closed at column 0. The end tag's line holding text, or no end
+// tag at all, is the same shape.
+describe('#6600 (comment 4): a fence under a setext heading', () => {
+  it.each([
+    '</textarea> x\n*\n-\n  ~~~', 'x </textarea>\n*\n-\n  ~~~', '</textarea> x\r\n*\r\n-\r\n  ~~~', 'x\n*\n-\n  ~~~', 'x\n-\n  ~~~', 'x\n-\n\n  ```',
+  ])('keeps the next anchor of %j in every reader', (body) => {
+    expect(losers(body)).toEqual(all);
+    const out = neutraliseBodyEnd(body);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out)).toBe(out);
+  });
+  it.each([
+    // A thematic break ends the paragraph: the `-` under it is an empty item, which holds the fence.
+    '***\n-\n  ~~~',
+    '***\n-\n  b\n  ~~~',
+    // A type 7 block under the heading holds the fence.
+    'x\n-\n  <b>\n  ~~~',
+    // A lone end tag starts a type 7 block, which holds the lines under it.
+    '</textarea>\nx\n*\n-\n  ~~~',
+  ])('leaves %j as it is', (body) => {
+    expect(losers(body)).toEqual([]);
+    expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
+  });
+});
