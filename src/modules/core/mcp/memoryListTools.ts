@@ -85,7 +85,9 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       let scope: string;
       if (auth.appId) {
         // #7902: no registered context kind is a fault (the slot `ownerKinds` is filled at boot), never a line that
-        // names the App by its id; scopeTools.ts answers the same way (#7755).
+        // names the App by its id; scopeTools.ts answers the same way (#7755). A registered kind that finds no row for
+        // the session's own App (`urnOf` is asked with `includeRemoved`, so a row hard-deleted under a live session) falls
+        // back to that id, which is the caller's own, as scopeTools.ts does for an owner it cannot name (#8164 item 1).
         const contextKind = contextOwnerKind();
         if (!contextKind) throw new OwnerKindMissingError(CONTEXT_COLUMN);
         const appUrn = (await contextKind.urnOf({ db, id: auth.appId, includeRemoved: true })) ?? null;
