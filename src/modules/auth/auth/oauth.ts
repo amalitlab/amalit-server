@@ -186,16 +186,15 @@ export function validateBaseUrl(raw: string | undefined): string | null {
 // test-environment-specific tooling artifact; we treat it as one.
 //
 // #7697: the value is judged when the OAuth routes are mounted (`buildOAuthRouter`, which the server's start runs), not
-// when this file loads. Loading it throwing meant every entry file that imports `src/composition/hooks.ts` (a hand-run
+// when this file loads. Loading it throwing meant every entry file that imports auth's manifest (so a hand-run
 // script in `scripts/jobs/`) failed on a malformed `BASE_URL` it never uses. A server with a malformed value still
 // refuses to start: the mount throws.
+// The raw value (and the test-mode carve-out above) is read at load, as before; only the judging moves.
+const RAW_BASE_URL =
+  process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/' ? undefined : process.env.BASE_URL;
 let baseUrlOverride: { value: string | null } | undefined;
 function resolveBaseUrlOverride(): string | null {
-  if (baseUrlOverride === undefined) {
-    const raw =
-      process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/' ? undefined : process.env.BASE_URL;
-    baseUrlOverride = { value: validateBaseUrl(raw) };
-  }
+  baseUrlOverride ??= { value: validateBaseUrl(RAW_BASE_URL) };
   return baseUrlOverride.value;
 }
 

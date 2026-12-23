@@ -4,6 +4,9 @@
  * start still refuses, because it mounts the routes.
  */
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const NO_URL_ENV = { NODE_ENV: 'production', JWT_SECRET: 'Fx32-' + 'q'.repeat(27) };
@@ -42,18 +45,30 @@ describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
   }, 60_000);
 
   it('the server still refuses to start on a malformed BASE_URL', () => {
-    // The start reads the database before it mounts routes, so the child uses the worker's own test database (process.env.DATABASE_URL).
-    const r = spawnSync(`${process.cwd()}/node_modules/.bin/tsx`, ['src/composition/index.ts'], {
-      cwd: process.cwd(), encoding: 'utf8', timeout: 90_000,
-      env: {
-        ...process.env, ...NO_URL_ENV, BASE_URL: 'https://x.test/path', PORT: '0',
-        FRONTEND_URL: 'http://127.0.0.1:5173',
-        RESEND_API_KEY: '', CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
-      },
-    });
-    if (r.error) throw new Error(`the boot child did not exit within its 90000 ms timeout: ${r.error.message}`);
-    expect(r.status).not.toBe(0);
-    expect(r.stderr).toMatch(/BASE_URL must be of the form/);
-    expect(r.stdout).not.toMatch(/hadron-server listening/);
+    // A cached Cloudflare list, so the start gets past that init (it refuses before the routes without one).
+    const cacheDir = mkdtempSync(join(tmpdir(), '7697-boot-'));
+    const cachePath = join(cacheDir, 'cloudflare-ips.json');
+    writeFileSync(cachePath, JSON.stringify({ ipv4_cidrs: ['173.245.48.0/20'], ipv6_cidrs: ['2400:cb00::/32'], fetched_at: '2026-05-19T00:00:00.000Z' }));
+    try {
+      expectRefusal(cachePath);
+    } finally {
+      rmSync(cacheDir, { recursive: true, force: true });
+    }
   }, 120_000);
 });
+
+function expectRefusal(cachePath: string): void {
+  // The start reads the database before it mounts routes, so the child uses the worker's own test database (process.env.DATABASE_URL).
+  const r = spawnSync(`${process.cwd()}/node_modules/.bin/tsx`, ['src/composition/index.ts'], {
+    cwd: process.cwd(), encoding: 'utf8', timeout: 90_000,
+    env: {
+      ...process.env, ...NO_URL_ENV, BASE_URL: 'https://x.test/path', PORT: '0',
+      FRONTEND_URL: 'http://127.0.0.1:5173',
+      RESEND_API_KEY: '', CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects', CLOUDFLARE_IPS_CACHE_PATH: cachePath,
+    },
+  });
+  if (r.error) throw new Error(`the boot child did not exit within its 90000 ms timeout: ${r.error.message}`);
+  expect(r.status).not.toBe(0);
+  expect(r.stderr).toMatch(/BASE_URL must be of the form/);
+  expect(r.stdout).not.toMatch(/hadron-server listening/);
+}
