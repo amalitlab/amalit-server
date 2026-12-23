@@ -980,12 +980,14 @@ describe('#1715 — merge-aware identity: stored ids follow mergeUsers, and no r
     const d = await ask(log.row.id);
     const survivor = await fresh(8);
     await merge(holger.id, survivor.id);
-    const view = await Q.question(null, { ref: d.row.id }, as(survivor.id));
-    const shown = await D.identityMerges(view, {}, as(survivor.id));
+    // hadron-internal#199: a link goes to a caller who may see both ends' personal fields (here a platform admin).
+    const reader = as(platformAdmin.id, { roles: ['ADMIN'] });
+    const view = await Q.question(null, { ref: d.row.id }, reader);
+    const shown = await D.identityMerges(view, {}, reader);
     expect(shown).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
     expect(shown[0].to).toMatchObject({ id: survivor.id });
-    const logView = await Q.questionLog(null, { ref: log.row.id }, as(survivor.id));
-    expect(await L.identityMerges(logView, {}, as(survivor.id))).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
+    const logView = await Q.questionLog(null, { ref: log.row.id }, reader);
+    expect(await L.identityMerges(logView, {}, reader)).toEqual([expect.objectContaining({ fromUserId: holger.id, toUserId: survivor.id })]);
     // A question naming no merged account shows none.
     const other = await M.createQuestionLog(null, { memoryRef: memory.id, loc: 'other', defaultDeciders: [admin.id] }, as());
     const untouched = await ask(other.row.id);

@@ -48,6 +48,7 @@ import { resolveNodeRefForCaller } from '../../../../core/api/graphql/schema/res
 import { resolveNodeUrnField } from '../../../../core/api/graphql/schema/resolvers.typeFields.js';
 import { withAuthorizedMemoryTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
 import { identitiesOf, mergeLinksFrom, survivorOf, survivorsOf } from '../../../../auth/lib/userMerges.js';
+import { canSeeUserPersonalFieldsMany } from '../../../../auth/lib/auth/userVisibility.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { writeNodeCore } from '../../../../core/api/graphql/schema/resolvers.mutation.node.js';
 import { loadCommentActor, type CommentActorRef } from '../../../../core/api/graphql/schema/resolvers.comments.js';
@@ -2041,7 +2042,10 @@ function userIdsNamedIn(value: unknown, out = new Set<string>()): Set<string> {
  */
 async function identityMergesOf(ctx: Context, payload: unknown) {
   const links = await mergeLinksFrom(ctx.db, [...userIdsNamedIn(payload)]);
-  return Promise.all(links.map(async (l) => ({
+  // A link states that two accounts are one person: it goes only to a caller who may see the personal fields of BOTH ends
+  // (the shared predicate, batched over every end); otherwise the link is left out.
+  const visible = await canSeeUserPersonalFieldsMany(ctx, links.flatMap((l) => [l.sourceUserId, l.targetUserId]));
+  return Promise.all(links.filter((l) => visible.has(l.sourceUserId) && visible.has(l.targetUserId)).map(async (l) => ({
     fromUserId: l.sourceUserId, from: await loadCommentActor(ctx, 'user', l.sourceUserId),
     toUserId: l.targetUserId, to: await loadCommentActor(ctx, 'user', l.targetUserId),
     mergedAt: l.mergedAt,
