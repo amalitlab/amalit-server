@@ -34,6 +34,8 @@ import { WORKER_CREDENTIAL_SURFACE } from '../workerCredentialSurface.js';
 import { admitAppManagement } from '../../modules/platform/api/graphql/schema/resolvers.instruction.js';
 import { managedApps } from '../../modules/platform/lib/secrets/access.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
+import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
+import { chatServedPromptsById } from '../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -449,4 +451,140 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // tool on the surface is sorted by reading its gate, not by this line.
     expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps']);
   });
+
+  it('every query of the credential\'s surface is a manager read or is judged without the manager right (hadron-internal#190)', () => {
+    const words = (text: string) => text.trim().split(/\s+/);
+    // The reads whose own gate is the manager right on some path, each pinned by behaviour in this file.
+    const pinnedReads = [...READS.map((x) => x.name), 'appRun', 'latestAppRun', 'automationTeamSnapshotGrants', 'automationTeamSnapshotGrant'];
+    // The other reads that ask the manager right on some path. They ask it through managesApp or managesAppBatch, which
+    // hold the bound since hadron-internal#190: the predicate pins below cover them, not one pin per read.
+    const byPredicate = words(`
+      appGrants appWorkerGrants grantSigningRequest grantSigningSelection registerRolePick previewAgentTaskMatch castWorkerPreview
+      deleteWorkerPreview dueWakes installMemory resolveUrn
+    `);
+    // Judged by participation, the memory and task gates, an organization role or the caller's own session; where a
+    // memory gate reaches the manager right, it is through an install memory's audience, which asks managesApp.
+    const notManagement = words(`
+      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess node findNodes object findObjects
+      globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport nodeUsage nodeRevisions nodeRevisionsPage nodeRevision
+      nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode validateMemory checkNodeSchema specBacklinksPage specDocument
+      specUnresolvedReferencesPage teamSpecSchema memory memories memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig
+      memoryUsageSummary usageActivity recoveryNode recoveryNodes recoveryEdges commentThreads comment question questions questionLog
+      questionLogs verifyQuestion signingRequest app apps myApp appNodes appNodesPage appMemoryScope appKeyScopeCatalogue agent agents
+      agentTaskList agentTaskLint agentInstructions agentProcessList agentServedBootPrompt agentRevisions skillPlan selectedSkillFilePlan
+      scope scopes scopeExplain channel channels channelMessages channelMessageSearch channelReadState teamChatMessages teamChatSearch
+      registerEntry registerEntries attendeeRegister registerRoleCandidates actionRegisterIndex agentTask agentTasks agentTasksPage
+      agentTaskTree agentTeamEvents agentTeamEventsPage agentTaskExternalIdChanges agentTaskStallSchedule saturationAlarmWakeRoles
+      externalTasksReport appRoleLists pullRequestReadiness reviewQualityReport teamHealth teamAvailability teamRoster teamWorkerLoad
+      teamMetrics teamUtilization teamComposition teamStopSignals accountUsageProjection teamWorkItems worker workers heldWorkers
+      teamRoles workerHistoryCounts agentTickerTemplates agentTickerSubscriptions agentModelGroups effectiveModelGroups tickers
+      tickersPage ticker appTickerSettings appDeliverySettings workerWakeSettings deliveryBatches agentTeamHosts agentTeamHost
+      contextReset session sessions sessionsPage sessionBootPrompt agentAssets memoryAssets assets assetDownloadUrl appRuns
+      previewAutomation grant grants grantActions action
+    `);
+    const sorted = (names: string[]) => [...names].sort();
+    expect(sorted(Object.keys(WORKER_CREDENTIAL_SURFACE.query))).toEqual(sorted([...pinnedReads, ...byPredicate, ...notManagement]));
+  });
+});
+
+/**
+ * hadron-internal#190 (cor:dmo:050:12, QWK A): the manager predicate itself, `managesApp` and `managesAppBatch`, holds
+ * the bound, so a door that asks it is bounded without a check of its own. #7970's per-door bounds stay as well.
+ */
+describe('hadron-internal#190: the manager predicate asks the credential\'s owner bound', () => {
+  const credentialCtx = async (session = sessionId) => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session }, select: { id: true, workerId: true } });
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id: credential.id, sessionId: session, workerId: credential.workerId } } as unknown as Context;
+  };
+  const holderCtx = () => ({ db, userId: holder, roles: ['READER'] }) as unknown as Context;
+  const row = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true } });
+  /** A sibling of the Team App in "home", and two person Apps: Leo's own, and Pia's with Leo an owner-role member. */
+  const moreApps = async () => {
+    const home = (await row(team.appId)).organizationId!;
+    const sibling = await db.app.create({ data: { organizationId: home, name: 'sibling', urn: `m7970-${s}.test:sibling` } });
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo190-${s}:app`, ownerUserId: holder } });
+    const pia = await personalApp(db, `pia190-${s}`);
+    await db.appMember.create({ data: { appId: pia.app.id, userId: holder, role: 'owner' } });
+    return { sibling: await row(sibling.id), leos: await row(leos.id), pia: { ...pia, row: await row(pia.app.id) } };
+  };
+  /** A credential of Leo's worker on his own person App (the row the bound reads; nothing else of the session is asked). */
+  const personCredentialCtx = async (appId: string) => {
+    const worker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: team.agentId, name: 'Pat', slug: 'pat', role: 'engineer', heldByUserId: holder },
+    });
+    const session = await db.session.create({ data: { id: generateId(), appId, agentId: team.agentId, workerId: worker.id, type: 'DEVELOPER' } as never });
+    const id = (await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId: worker.id, appId, holderUserId: holder, keyHash: `h190-${generateId()}`, keyPreview: 'x190',
+        issuedVia: 'test', lineageKind: 'test',
+      } as never,
+    })).id;
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id, sessionId: session.id, workerId: worker.id } } as unknown as Context;
+  };
+
+  it('managesApp and managesAppBatch: the credential manages its own App\'s owner\'s Apps only, its holder every App he manages', async () => {
+    const { sibling, leos, pia } = await moreApps();
+    const apps = [await row(team.appId), sibling, await row(away.appId), leos, pia.row];
+    const one = async (ctx: Context) => Object.fromEntries(await Promise.all(apps.map(async (a) => [a.id, await managesApp(ctx, a, 'manage')])));
+    const batch = async (ctx: Context) => Object.fromEntries(await managesAppBatch(ctx, apps, 'manage'));
+    const credential = await credentialCtx();
+    const expected = { [team.appId]: true, [sibling.id]: true, [away.appId]: false, [leos.id]: false, [pia.row.id]: false };
+    expect(await one(credential)).toEqual(expected);
+    expect(await batch(credential)).toEqual(expected);
+    const all = Object.fromEntries(apps.map((a) => [a.id, true]));
+    expect(await one(holderCtx())).toEqual(all);
+    expect(await batch(holderCtx())).toEqual(all);
+    // A credential for Leo's own person App manages that App only: not Pia's, which Leo co-owns, nor an organization's.
+    const own = await personCredentialCtx(leos.id);
+    const ownExpected = { [team.appId]: false, [sibling.id]: false, [away.appId]: false, [leos.id]: true, [pia.row.id]: false };
+    expect(await one(own)).toEqual(ownExpected);
+    expect(await batch(own)).toEqual(ownExpected);
+  }, 60_000);
+
+  it('a door outside #7970\'s: a chat\'s served prompts answer the credential on another owner\'s App as none; the holder reads them', async () => {
+    const { sibling } = await moreApps();
+    const chatOf = async (appId: string) => {
+      const app = await row(appId);
+      const memory = await db.memory.create({
+        data: { id: generateId(), organizationId: app.organizationId, urn: `m190-${generateId()}.test:chat`, name: 'chat', class: 'knowledge', visibility: 'ORGANIZATION' },
+      });
+      const chatId = (await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'chats:one', name: 'chat', ownerRepo: 'r' } as never })).id;
+      await db.servedPrompt.create({
+        data: {
+          id: generateId(), kind: 'CHAT', chatId, appId, agentId: team.agentId, pointerLevel: 'AGENT', compiledNodeId: generateId(),
+          servedRevSeq: 3, provenanceRevSeq: 2, compiledContentHash: 'h',
+        } as never,
+      });
+      return chatId;
+    };
+    const total = async (ctx: Context, chatId: string) => (await chatServedPromptsById(chatId, {}, ctx)).total;
+    const credential = await credentialCtx();
+    const awayChat = await chatOf(away.appId);
+    expect(await total(credential, awayChat)).toBe(0);
+    expect(await total(holderCtx(), awayChat)).toBe(1);
+    // On its own App, and on a sibling App of its own App's organization, the credential reads them.
+    expect(await total(credential, await chatOf(team.appId))).toBe(1);
+    expect(await total(credential, await chatOf(sibling.id))).toBe(1);
+  }, 60_000);
+
+  it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
+    const { leos, pia } = await moreApps();
+    const attempt = async (ctx: Context, ref: string) => {
+      try {
+        await M.cancelAppRun({}, { ref }, ctx);
+        return 'OK';
+      } catch (e) {
+        return `${(e as { extensions?: { code?: string } }).extensions?.code}: ${(e as Error).message}`;
+      }
+    };
+    const credential = await credentialCtx();
+    for (const [appId, owner] of [[leos.id, holder], [pia.row.id, pia.user.id]] as const) {
+      const run = await db.appRun.create({
+        data: { id: generateId(), ownerUserId: owner, appId, agentId: pia.agent.id, triggerKind: 'MANUAL', entryNodeUrn: pia.entryUrn, status: 'RUNNING' },
+      });
+      expect(await attempt(credential, run.id), `credential on ${appId}`).toBe(await attempt(credential, generateId()));
+      expect((await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe('RUNNING');
+      expect(await attempt(holderCtx(), run.id), `holder on ${appId}`).toBe('OK');
+    }
+  }, 60_000);
 });
