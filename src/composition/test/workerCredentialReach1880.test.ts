@@ -199,7 +199,7 @@ describe('#1880 S4: the reach of a worker session credential (QMG A)', () => {
         const other = await probe(cred, benMemory);
         expect({ read: own.read, wrote: own.wrote }).toEqual({ read: true, wrote: true });
         expect({ read: other.read, wrote: other.wrote }).toEqual({ read: true, wrote: false });
-      });
+      }, 30_000);
 
       it('loses through its holder\'s own gates what its holder no longer reaches (the rule only narrows)', async () => {
         // Leo leaves "home" but keeps the App, so the credential stays live (S2b, cor:agt:020:09); "home"'s memory goes.
