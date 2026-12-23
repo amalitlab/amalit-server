@@ -17,10 +17,10 @@ requireImportMetaMain(import.meta.main);   // first, before anything else runs
 // #4448: the held workload also probes request latency on a held session (tools/list round trips),
 // and the load line carries startAt/endAt epoch ms so the runner can align sample windows per session.
 // #5841: the active workload. Each client opens ONE session and calls tools at a fixed rate. The mix is a fixed
-// 20-slot cycle (60% hadron_get_node, 25% hadron_find_nodes, 15% hadron_update_node), so any count of calls is
+// 20-slot cycle (60% amalit_get_node, 25% amalit_find_nodes, 15% amalit_update_node), so any count of calls is
 // reproducible with no randomness. Targets are the scale fixture's synthetic memory (scripts/e2e/scale-fixture.mjs:
 // memory urn <org>:<seed>-<count>, folder locs g0000..g0999); nothing else is ever addressed.
-export const ACTIVE_MIX = [...Array(12).fill('hadron_get_node'), ...Array(5).fill('hadron_find_nodes'), ...Array(3).fill('hadron_update_node')];
+export const ACTIVE_MIX = [...Array(12).fill('amalit_get_node'), ...Array(5).fill('amalit_find_nodes'), ...Array(3).fill('amalit_update_node')];
 export const DEFAULT_ACTIVE_RATE_PER_MIN = 6;
 export function activeToolCall(client, n, memory) {
   const name = ACTIVE_MIX[(client + n) % ACTIVE_MIX.length];
@@ -28,8 +28,8 @@ export function activeToolCall(client, n, memory) {
   // g0000..g0989 exist at every admitted fixture size (>= 1000 rows: the last ten rows are the deep path, not folders)
   const loc = `g${String((client * 7 + n) % 990).padStart(4, '0')}`;
   const urn = `hrn:node:${root}:${mem}:${loc}`;
-  if (name === 'hadron_get_node') return { name, arguments: { urn } };
-  if (name === 'hadron_find_nodes') return { name, arguments: { query: 'Synthetic', memoryUrn: `hrn:mem:${root}:${mem}`, limit: 10 } };
+  if (name === 'amalit_get_node') return { name, arguments: { urn } };
+  if (name === 'amalit_find_nodes') return { name, arguments: { query: 'Synthetic', memoryUrn: `hrn:mem:${root}:${mem}`, limit: 10 } };
   return { name, arguments: { urn, description: `active load ${client}:${n}` } };
 }
 

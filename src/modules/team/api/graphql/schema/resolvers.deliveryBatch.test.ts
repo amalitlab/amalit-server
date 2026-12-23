@@ -207,7 +207,7 @@ describe('acknowledging a batch', () => {
   });
 });
 
-// #3082: 'the MCP twin' (hadron_team_chat_inbox / _ack) is removed with the disabled tools. Its rules stay pinned through the
+// #3082: 'the MCP twin' (amalit_team_chat_inbox / _ack) is removed with the disabled tools. Its rules stay pinned through the
 // resolver above: the batch text (read), acknowledgement, and the bare key refusal (line ~117, APP_KEY_SCOPE_REQUIRED).
 
 // #2102 review regressions: commit the revocation just before the deciding

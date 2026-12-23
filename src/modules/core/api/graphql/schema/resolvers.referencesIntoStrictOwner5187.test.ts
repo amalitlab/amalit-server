@@ -118,38 +118,38 @@ for (const shapeName of SHAPES) {
 
     describe('an edge listing never carries a far end in a memory the reader cannot read (cor:api:140:03)', () => {
       for (const cls of ['personal', 'private'] as const) {
-        it(`MCP hadron_get_node, hadron_get_nodes (refs and prefix forms) and hadron_get_next_node: ${cls}`, async () => {
+        it(`MCP amalit_get_node, amalit_get_nodes (refs and prefix forms) and amalit_get_next_node: ${cls}`, async () => {
           const t = targets.find((x) => x.cls === cls)!;
           const kid = `hrn:node:${holderUrn}:src:kid`;
           // Owner control: the owner of the target sees the edge's far end, so a surface that stopped listing edges
           // cannot pass the readers' absence checks below.
           const ownSrv = mcp(alice);
-          const own = await ownSrv.callToolText('hadron_get_node', { urn: kid });
+          const own = await ownSrv.callToolText('amalit_get_node', { urn: kid });
           expect(own, 'owner').toContain(t.name);
           expect(own, 'owner sees the edge').toContain(`into-${cls}`);
           expect(own, 'owner sees the incoming edge').toContain(`back-${cls}`);
           for (const [form, text] of [
-            ['get_nodes refs', await ownSrv.callToolText('hadron_get_nodes', { refs: [kid] })],
-            ['get_nodes prefix', await ownSrv.callToolText('hadron_get_nodes', { memoryUrn: holderUrn, locPrefix: 'src' })],
-            ['get_next_node', await ownSrv.callToolText('hadron_get_next_node', { parent: `hrn:node:${holderUrn}:src` })],
+            ['get_nodes refs', await ownSrv.callToolText('amalit_get_nodes', { refs: [kid] })],
+            ['get_nodes prefix', await ownSrv.callToolText('amalit_get_nodes', { memoryUrn: holderUrn, locPrefix: 'src' })],
+            ['get_next_node', await ownSrv.callToolText('amalit_get_next_node', { parent: `hrn:node:${holderUrn}:src` })],
           ] as const) {
             expect(text, `owner ${form}`).toContain(t.name);
           }
           for (const { label, user } of readers) {
             const s = mcp(user);
-            const one = await s.callToolText('hadron_get_node', { urn: kid });
+            const one = await s.callToolText('amalit_get_node', { urn: kid });
             expect(one, label).toContain('Holder Kid');
             expect(one, `${label} sees the ordinary edge`).toContain('ordinary-link');
             expect(leaks(one, t), `${label} get_node`).toEqual([]);
             expect(one, `${label} edge not listed`).not.toContain(`into-${cls}`);
             expect(one, `${label} incoming edge not listed`).not.toContain(`back-${cls}`);
-            const batch = await s.callToolText('hadron_get_nodes', { refs: [kid] });
+            const batch = await s.callToolText('amalit_get_nodes', { refs: [kid] });
             expect(batch, label).toContain('Holder Kid');
             expect(leaks(batch, t), `${label} get_nodes refs`).toEqual([]);
-            const prefix = await s.callToolText('hadron_get_nodes', { memoryUrn: holderUrn, locPrefix: 'src' });
+            const prefix = await s.callToolText('amalit_get_nodes', { memoryUrn: holderUrn, locPrefix: 'src' });
             expect(prefix, label).toContain('Holder Kid');
             expect(leaks(prefix, t), `${label} get_nodes prefix`).toEqual([]);
-            const next = await s.callToolText('hadron_get_next_node', { parent: `hrn:node:${holderUrn}:src` });
+            const next = await s.callToolText('amalit_get_next_node', { parent: `hrn:node:${holderUrn}:src` });
             expect(next, label).toContain('Holder Kid');
             expect(leaks(next, t), `${label} get_next_node`).toEqual([]);
           }
@@ -206,12 +206,12 @@ for (const shapeName of SHAPES) {
           const missingId = generateId();
           const NODE = `query($r: ID!) { node(ref: $r) { id name } }`;
           // Owner: the reference resolves.
-          expect(await mcp(alice).callToolText('hadron_get_node', { urn: ref })).toContain(t.name);
+          expect(await mcp(alice).callToolText('amalit_get_node', { urn: ref })).toContain(t.name);
           expect(dataOf(await run(NODE, gctx(alice), { r: t.nodeId }), 'owner').node.name).toBe(t.name);
           for (const { label, user } of readers) {
-            const out = await mcp(user).callToolText('hadron_get_node', { urn: ref });
+            const out = await mcp(user).callToolText('amalit_get_node', { urn: ref });
             expect(leaks(out, t).filter((s) => s !== t.urn), `${label} mcp`).toEqual([]);
-            const ctl = await mcp(user).callToolText('hadron_get_node', { urn: missing });
+            const ctl = await mcp(user).callToolText('amalit_get_node', { urn: missing });
             // The same message modulo the reference the caller named.
             expect(out.replace(ref, '<REF>'), `${label} mcp same as missing`).toBe(ctl.replace(missing, '<REF>'));
             // GraphQL: a reference into the memory answers exactly as a reference to nothing, errors included, so a
@@ -231,7 +231,7 @@ for (const shapeName of SHAPES) {
 
     describe('an include tag into the memory is the one served notice (cor:dmo:150:05)', () => {
       for (const cls of ['personal', 'private'] as const) {
-        it(`GraphQL Node.content and MCP hadron_get_node: ${cls}`, async () => {
+        it(`GraphQL Node.content and MCP amalit_get_node: ${cls}`, async () => {
           const t = targets.find((x) => x.cls === cls)!;
           const inc = await db.node.create({
             data: { id: generateId(), memoryId: holderMemoryId, loc: `inc-${cls}`, name: 'Includer', content: `before {{> hrn:node:${t.urn}:${t.nodeLoc}}} after` },
@@ -245,7 +245,7 @@ for (const shapeName of SHAPES) {
             expect(content, label).toContain(BROKEN_INCLUDE_NOTICE);
             expect(leaks(content, t), `${label} gql content`).toEqual([]);
             expect(dataOf(await run(CONTENT, gctx(user), { r: miss.id }), label).node.content, `${label} same bytes as missing`).toBe(content);
-            const out = await mcp(user).callToolText('hadron_get_node', { urn: `hrn:node:${holderUrn}:inc-${cls}` });
+            const out = await mcp(user).callToolText('amalit_get_node', { urn: `hrn:node:${holderUrn}:inc-${cls}` });
             expect(out, label).toContain(BROKEN_INCLUDE_NOTICE);
             expect(leaks(out, t), `${label} mcp content`).toEqual([]);
           }
@@ -256,14 +256,14 @@ for (const shapeName of SHAPES) {
     });
 
     describe('a write that names a node in the memory does not confirm it exists', () => {
-      it('MCP hadron_create_edge to the memory and to a missing node refuse alike', async () => {
+      it('MCP amalit_create_edge to the memory and to a missing node refuse alike', async () => {
         for (const { label, user } of readers) {
           for (const t of targets) {
             const s = mcp(user);
             const secretUrn = `hrn:node:${t.urn}:${t.nodeLoc}`;
             const missingUrn = `hrn:node:${t.urn}:no-such-node`;
-            const toSecret = await s.callToolText('hadron_create_edge', { sourceUrn: `hrn:node:${holderUrn}:src`, targetUrn: secretUrn, name: `probe-${t.cls}` });
-            const toMissing = await s.callToolText('hadron_create_edge', { sourceUrn: `hrn:node:${holderUrn}:src`, targetUrn: missingUrn, name: `probe-${t.cls}` });
+            const toSecret = await s.callToolText('amalit_create_edge', { sourceUrn: `hrn:node:${holderUrn}:src`, targetUrn: secretUrn, name: `probe-${t.cls}` });
+            const toMissing = await s.callToolText('amalit_create_edge', { sourceUrn: `hrn:node:${holderUrn}:src`, targetUrn: missingUrn, name: `probe-${t.cls}` });
             expect(toSecret.split(secretUrn).join('<REF>'), label).toBe(toMissing.split(missingUrn).join('<REF>'));
             expect(toSecret, label).toContain('not found');
             expect(leaks(toSecret, t).filter((x) => x !== t.urn), label).toEqual([]);
@@ -281,7 +281,7 @@ for (const shapeName of SHAPES) {
         const before = await rows();
         expect(before).toHaveLength(4);
         for (const { label, user } of readers) {
-          const out = await mcp(user).callToolText('hadron_delete_node', {
+          const out = await mcp(user).callToolText('amalit_delete_node', {
             urn: `hrn:node:${holderUrn}:src:kid`, hard: true, cascadeCrossMemoryEdges: true,
           });
           expect(out, `${label} refused`).toContain('Nothing was deleted');

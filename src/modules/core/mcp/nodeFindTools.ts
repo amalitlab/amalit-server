@@ -1,5 +1,5 @@
 /**
- * `hadron_find_nodes` (#7499, PR 2 of 4: moved from the composition's MCP server). It delegates to `core`'s own
+ * `amalit_find_nodes` (#7499, PR 2 of 4: moved from the composition's MCP server). It delegates to `core`'s own
  * `findNodes` resolver (the composed map serves the same function: `moduleResolverMapsMatchComposed.test.ts`), and an
  * inherited hit's edges come from the slot `memoryInheritance` (`inheritedEdges`, whose filler walks the edges the tool
  * walked before, with each other end's identity and name). The search scope is the connection's, from the host.
@@ -40,7 +40,7 @@ import { scopeNoteLine } from './searchScopeNote.js';
 import { refusalResult, toolErrorResult } from './toolError.js';
 import { memoizedMemoryUrnLookup, nodeUrn, nodeUrnResult, resolveParentForRead, resolveReadableMemoryByUrn } from './urnResolution.js';
 
-/** #7217: the largest offset hadron_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
+/** #7217: the largest offset amalit_find_nodes takes, GraphQL's Int maximum (cor:api:090:04, one rule on every transport). */
 const MAX_FIND_NODES_OFFSET = 2147483647;
 
 export function registerNodeFindTools(
@@ -52,24 +52,24 @@ export function registerNodeFindTools(
 ): void {
   const mcpSearchScope = searchScope;
 
-  // ── hadron_find_nodes ─────────────────────────────────────────────────────────
+  // ── amalit_find_nodes ─────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_find_nodes',
-    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `hadron_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; hadron_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
+    'amalit_find_nodes',
+    'Relevance-ranked full-text search across nodes. Keyword mode (default) runs Postgres full-text search: terms are STEMMED (so "running" matches "run"), results are RANKED by field-weighted relevance (name/alias > loc/tags > description/abstract > body/data), and BODY + abstract ARE indexed. Boolean operators are supported — `(banana OR apple) AND shake`, quoted phrases, and `-term` / `NOT term` — operator words are UPPERCASE-ONLY (lowercase and/or/not are plain terms, so natural phrases search literally), and malformed boolean syntax degrades to a literal phrase search instead of erroring. A query is at most 512 characters (longer is refused, never truncated) and at most 64 terms, nested 8 deep (beyond that it runs as a literal phrase); a query that only excludes terms (`-foo`, `a OR -b`) is refused, so put at least one required term in every OR branch (`foo -bar`). A plain multi-word query ANDs its terms; if that matches nothing, the search auto-relaxes to OR (any term) and flags [degraded:and_relaxed_to_or] — so a single off-corpus word doesn\'t dead-end the query. Pass `query: "*"` (or `""`) to list every node (survey mode) — useful as a first pass before adding to a memory. mode:vector / mode:hybrid run semantic search over the memory\'s vector index; mode:regex matches a POSIX regular expression against node text. To browse the tree structure, use `amalit_list_nodes` instead. Scope with `parentRel` (a subtree), `memoryUrn` (one memory), or `memoryUrns` (a set); pass `allMemories: true` to search every memory you can read that you have a tie to (public memories your organization neither owns nor subscribes to, and no App of yours reaches, stay out unless you name them with `memoryUrn` / `memoryUrns`) — the stemmed, ranked org-wide "does anyone know about X?" probe (this is the right tool for cross-memory concept/content questions; amalit_search matches literal substrings only). Each scored hit shows its score as a percentage of the top hit; when many hits sit in a narrow band the result carries a [weak_results] note, meaning the ranking found nothing clearly relevant — treat that as "the answer is probably not here" rather than reading the whole list. Use `minScore` to drop weak hits and `limit` to widen the default 10-hit page. Every page says whether more results follow (#7217, cor:api:120:04): a `[has_more]` note means more results follow and names the `offset` to send for the next page; a `[has_more_unknown]` note means this search does not say (vector, hybrid, any `minScore`, passages), with the next `offset` if you want to look; no paging note means this is the last page. Pass `offset` (default 0) to read a later page. Soft-deleted nodes are excluded. Each hit in the default view carries a `URL:` line — the node\'s portal link; copy it verbatim when citing a source to a human rather than building a link from the URN (`brief: true` omits it, as it omits the abstract).',
     SHAPE_HADRON_FIND_NODES,
     async ({ query, mode, parentRel, memoryUrn, memoryUrns, allMemories, isRunnable, hasOpenThreads, role, objectType, nodeType, nodeTypes, nodeKind, childrenOf, locs, brief, limit, offset, minScore, expand, granularity, where, scope }) => {
       // #3113 — the shape of `nodeTypes` is judged first, before any scope work or
       // early return below, with the one validator the resolver also runs.
       try {
-        checkNodeTypesFilter({ nodeType, nodeTypes }, 'hadron_find_nodes');
+        checkNodeTypesFilter({ nodeType, nodeTypes }, 'amalit_find_nodes');
       } catch (e) {
         if (e instanceof NodeTypesFilterError) return refusalResult(e.message);
         throw e;
       }
       // #5556 — likewise `locs`, with the resolver's own validator, before any scope work or early return.
       try {
-        checkLocsFilter({ locs }, 'hadron_find_nodes');
+        checkLocsFilter({ locs }, 'amalit_find_nodes');
       } catch (e) {
         if (e instanceof LocsFilterError) return refusalResult(e.message);
         throw e;
@@ -153,7 +153,7 @@ export function registerNodeFindTools(
       // active memory — the caller supplies a fully-qualified URN. #188: route
       // through canReadMemory so personal/private memories (FR-016 strict
       // ownership; ADMIN/OWNER do NOT bypass) and non-admin scope gating both
-      // apply. Match hadron_get_node's "not found" phrasing so absence and
+      // apply. Match amalit_get_node's "not found" phrasing so absence and
       // denial are indistinguishable.
       if (memoryUrn) {
         try {
@@ -168,7 +168,7 @@ export function registerNodeFindTools(
           !(await readableOrBranch(mem.id))
         ) {
           return textResult(
-            `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+            `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
           );
         }
         filterMemoryRefs = [mem.id];
@@ -194,7 +194,7 @@ export function registerNodeFindTools(
               !(await readableOrBranch(mem.id))
             ) {
               return {
-                error: `Memory not found or invalid. Use hadron_list_memories to see what is available.`,
+                error: `Memory not found or invalid. Use amalit_list_memories to see what is available.`,
               };
             }
             return { id: mem.id };
@@ -275,7 +275,7 @@ export function registerNodeFindTools(
           try {
             await admitOperationRate(ctx,db,'FAN_OUT_READS',auth.limiterIdentity ?? transportRateIdentity(auth));
           } catch(error) {
-            return toolErrorResult(error,()=>error instanceof Error ? error.message : 'Search failed.','hadron_find_nodes');
+            return toolErrorResult(error,()=>error instanceof Error ? error.message : 'Search failed.','amalit_find_nodes');
           }
           return textResult(`${scopeNoteLine(scopeRes)}\n\nFound 0 node(s) — ${memSelectors.length ? 'the memories you named are outside this scope' : 'this scope lists no memory you can read'}.`);
         }
@@ -365,7 +365,7 @@ export function registerNodeFindTools(
         // cancelled at its budget, goes through the #1695 boundary, so a
         // Prisma message (driver internals, the SQL shape) never reaches the
         // caller.
-        return toolErrorResult(e, () => (e instanceof Error ? e.message : 'Search failed.'), 'hadron_find_nodes');
+        return toolErrorResult(e, () => (e instanceof Error ? e.message : 'Search failed.'), 'amalit_find_nodes');
       }
       const memoryUrnOf = memoizedMemoryUrnLookup();
 

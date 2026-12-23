@@ -125,7 +125,7 @@ function expectRefused(m: { result?: unknown; error?: { code: number; message: s
   expect(m.error?.data?.code, JSON.stringify(m)).toBe(CODE);
   expect(m.error?.message).toBe(REFUSAL_MESSAGE);
 }
-/** hadron_whoami answered for real: a result, not an error, whose text says who signed in. */
+/** amalit_whoami answered for real: a result, not an error, whose text says who signed in. */
 function expectWhoami(m: Awaited<ReturnType<typeof call>>, signedInAs: RegExp) {
   expect(m.error, JSON.stringify(m)).toBeUndefined();
   expect(m.result?.isError, JSON.stringify(m)).toBeUndefined();
@@ -139,9 +139,9 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A1: a live host key is refused a read tool and a write tool, nothing is read or written, one use row each', async () => {
     const m = await open(hostKey.raw);
-    expectRefused(await call(m, hostKey.raw, 'hadron_list_memories'));
+    expectRefused(await call(m, hostKey.raw, 'amalit_list_memories'));
     const before = await db.memory.count();
-    expectRefused(await call(m, hostKey.raw, 'hadron_create_memory', { name: 'leak', slug: 'leak6716' }));
+    expectRefused(await call(m, hostKey.raw, 'amalit_create_memory', { name: 'leak', slug: 'leak6716' }));
     expect(await db.memory.count()).toBe(before);
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null]]);
     expect((await uses(hostKey.id)).every((u) => u.hostId === 'orca1' && u.appId === appId)).toBe(true);
@@ -150,22 +150,22 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
   it('A2: a key whose host:operate was revoked stays refused on MCP', async () => {
     await (resolvers.Mutation as any).revokeAppKeyScope({}, { id: hostKey.id, scope: 'host:operate' }, managerCtx());
     const m = await open(hostKey.raw);
-    expectRefused(await call(m, hostKey.raw, 'hadron_whoami'));
+    expectRefused(await call(m, hostKey.raw, 'amalit_whoami'));
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null]]);
   });
 
   it('A3: an ordinary App key and a user key work as before', async () => {
     const p = await open(plainKey.raw);
-    expectWhoami(await call(p, plainKey.raw, 'hadron_whoami'), /signed in as: App .* via App Key/);
+    expectWhoami(await call(p, plainKey.raw, 'amalit_whoami'), /signed in as: App .* via App Key/);
     const u = await open(userKey);
-    expectWhoami(await call(u, userKey, 'hadron_whoami'), /signed in as: /);
+    expectWhoami(await call(u, userKey, 'amalit_whoami'), /signed in as: /);
     expect(await uses(plainKey.id)).toHaveLength(0);
   });
 
   it('A7: bad arguments, an unknown tool and a disabled tool get the same typed refusal, one row each', async () => {
     expect(DISABLED_TEAM_TOOLS.length).toBeGreaterThan(0);
     const m = await open(hostKey.raw);
-    expectRefused(await call(m, hostKey.raw, 'hadron_get_node', { urn: 12345 }));
+    expectRefused(await call(m, hostKey.raw, 'amalit_get_node', { urn: 12345 }));
     expectRefused(await call(m, hostKey.raw, 'hadron_no_such_tool_6716'));
     expectRefused(await call(m, hostKey.raw, DISABLED_TEAM_TOOLS[0]!));
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null], ['mcp', CODE, null]]);
@@ -173,12 +173,12 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A5 (#6740): the tools moved to runTools.ts and validateTools.ts are refused too, and run for a plain key', async () => {
     const m = await open(hostKey.raw);
-    expectRefused(await call(m, hostKey.raw, 'hadron_run_task', { task: 'hrn:node:nowhere.example:nothing:nope' }));
-    expectRefused(await call(m, hostKey.raw, 'hadron_validate', { urn: 'hrn:node:nowhere.example:nothing:nope' }));
+    expectRefused(await call(m, hostKey.raw, 'amalit_run_task', { task: 'hrn:node:nowhere.example:nothing:nope' }));
+    expectRefused(await call(m, hostKey.raw, 'amalit_validate', { urn: 'hrn:node:nowhere.example:nothing:nope' }));
     expect(await shapes(hostKey.id)).toEqual([['mcp', CODE, null], ['mcp', CODE, null]]);
     // Control: the same two tools reach their own handlers for a key that never held host:operate.
     const p = await open(plainKey.raw);
-    for (const name of ['hadron_run_task', 'hadron_validate']) {
+    for (const name of ['amalit_run_task', 'amalit_validate']) {
       const r = await call(p, plainKey.raw, name, { task: 'hrn:node:nowhere.example:nothing:nope', urn: 'hrn:node:nowhere.example:nothing:nope' });
       expect(r.error?.data?.code, JSON.stringify(r)).not.toBe(CODE);
     }
@@ -187,7 +187,7 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 
   it('A8: in a batch, each call is refused and recorded once; tools/list in the same batch still answers', async () => {
     const m = await open(hostKey.raw);
-    const calls = [toolCall('hadron_whoami'), toolCall('hadron_list_memories'), toolCall('hadron_no_such_tool_6716')];
+    const calls = [toolCall('amalit_whoami'), toolCall('amalit_list_memories'), toolCall('hadron_no_such_tool_6716')];
     const list = { jsonrpc: '2.0', id: rpc++, method: 'tools/list' };
     const res = await post([...calls, list], { key: hostKey.raw, mcpSession: m });
     expect(res.status).toBe(200);
@@ -212,9 +212,9 @@ describe.each([['sessionful'], ['sessionless']])('#6716 a host key gets no MCP t
 describe('#6716 the check is made per call', () => {
   it('A4: a scope granted while a connection is open refuses that connection\'s next call', async () => {
     const m = await open(plainKey.raw);
-    expectWhoami(await call(m, plainKey.raw, 'hadron_whoami'), /signed in as: App .* via App Key/);
+    expectWhoami(await call(m, plainKey.raw, 'amalit_whoami'), /signed in as: App .* via App Key/);
     await grantHost(plainKey.id, 'orca2');
-    expectRefused(await call(m, plainKey.raw, 'hadron_whoami'));
+    expectRefused(await call(m, plainKey.raw, 'amalit_whoami'));
     expect(await shapes(plainKey.id)).toEqual([['mcp', CODE, null]]);
   });
 });

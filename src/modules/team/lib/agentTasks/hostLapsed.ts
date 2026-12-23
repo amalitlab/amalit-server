@@ -35,7 +35,7 @@ import { launchForAssignment, liveRegistrationsFor } from '../hostOperations/lau
 
 export { HOST_LAPSED_EVENT_TYPE };
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The closed set of reasons an episode ends (`chk_host_lapsed_episodes_shape`). */
 export type HostLapsedEndReason = 'task-ended' | 'reassigned' | 'session' | 'launchable' | 'host-returned' | 'app-gone';

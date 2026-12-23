@@ -227,7 +227,14 @@ export async function extractParentNodeGraph(
         // the door refuses the wrong TOOL and never the wrong PRINCIPAL.
         { governed: 'carry' },
       );
-      // A move locks the selected source rows and memory before changing them.
+      // #1777 D1777-fence: the source memory row comes before any source node row (A -> C -> P -> M -> N), on a move
+      // and on a copy that will reconcile a stamped source (that reconcile locks the source node and can write history
+      // on it). A copy with no stamped source takes neither a node nor a memory row, as before.
+      const hasStampedSource = selectedNodes.some((n) => n.authorshipKind);
+      if (args.move || hasStampedSource) {
+        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${args.sourceMemoryId} FOR SHARE`;
+      }
+      // A move locks the selected source rows before changing them.
       if (args.move) {
         const selectedLoc = new Map(selectedNodes.map((n) => [n.id, n.loc]));
         for (const id of [...selectedLoc.keys()].sort()) {
@@ -238,7 +245,6 @@ export async function extractParentNodeGraph(
             throw new Error('extractParentNode: a source node changed during the copy; retry.');
           }
         }
-        await tx.$queryRaw`SELECT id FROM memories WHERE id = ${args.sourceMemoryId} FOR SHARE`;
       }
       // The gate's signal snapshot does not validate authorship. A direct raw
       // edit may leave a stale stamp on a selected source. Reconcile stamped

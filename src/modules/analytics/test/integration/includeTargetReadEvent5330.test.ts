@@ -3,7 +3,7 @@
  * hrn:node:hadronmemory.com:specs:cor:dmo:080:02): resolving an include writes no read event for its target. A read stays one
  * event per RETURNED node, so a node whose text holds an include has one read event of its own and none for what it includes.
  *
- * The pins go through the surfaces that record (`node(ref:) { content }` and `hadron_get_node`), never `Node.content` called
+ * The pins go through the surfaces that record (`node(ref:) { content }` and `amalit_get_node`), never `Node.content` called
  * directly (it records nothing, so such a pin could not fail), read as the person themselves (impersonation suppresses events),
  * and count only after `drainNodeUsage` (the insert is fire-and-forget). The returned node's own event is asserted in the same
  * test as the control that shows the drain worked. The target is matched by loc as well as by node id: an event the recorder
@@ -115,17 +115,17 @@ describe('#5330 GraphQL: node(ref:) { content }', () => {
   });
 });
 
-describe('#5330 MCP: hadron_get_node and hadron_get_nodes', () => {
-  it('hadron_get_node: one event for the returned node, none for a readable same-memory or cross-memory target', async () => {
-    const text = await mcp().callToolText('hadron_get_node', { urn: urnOf(home, 'holder') });
+describe('#5330 MCP: amalit_get_node and amalit_get_nodes', () => {
+  it('amalit_get_node: one event for the returned node, none for a readable same-memory or cross-memory target', async () => {
+    const text = await mcp().callToolText('amalit_get_node', { urn: urnOf(home, 'holder') });
     expect(text).toContain('a SAME-TARGET-TEXT b CROSS-TARGET-TEXT c');
     const events = await readEvents();
     expect(events).toEqual([{ nodeLoc: 'holder', nodeId: ids['holder'], memoryId: home.id }]);
     expectNoTargetEvents(events);
   });
 
-  it('hadron_get_node on a broken include: the notice, one event for the returned node, none for the target', async () => {
-    const text = await mcp().callToolText('hadron_get_node', { urn: urnOf(home, 'broken-holder') });
+  it('amalit_get_node on a broken include: the notice, one event for the returned node, none for the target', async () => {
+    const text = await mcp().callToolText('amalit_get_node', { urn: urnOf(home, 'broken-holder') });
     expect(text).toContain(BROKEN_INCLUDE_NOTICE);
     expect(text).not.toContain('SEALED-TARGET-TEXT');
     const events = await readEvents();
@@ -133,8 +133,8 @@ describe('#5330 MCP: hadron_get_node and hadron_get_nodes', () => {
     expectNoTargetEvents(events);
   });
 
-  it('hadron_get_nodes: one event per returned node, none for the targets', async () => {
-    const text = await mcp().callToolText('hadron_get_nodes', { refs: [urnOf(home, 'holder'), urnOf(home, 'broken-holder')] });
+  it('amalit_get_nodes: one event per returned node, none for the targets', async () => {
+    const text = await mcp().callToolText('amalit_get_nodes', { refs: [urnOf(home, 'holder'), urnOf(home, 'broken-holder')] });
     expect(text).toContain('CROSS-TARGET-TEXT');
     const events = await readEvents();
     expect(events.map((e) => e.nodeLoc).sort()).toEqual(['broken-holder', 'holder']);
@@ -142,7 +142,7 @@ describe('#5330 MCP: hadron_get_node and hadron_get_nodes', () => {
   });
 
   it('control: reading a target as a node of its own does record its event (the pin can see a target event when there is one)', async () => {
-    await mcp().callToolText('hadron_get_node', { urn: urnOf(shared, 'cross-target') });
+    await mcp().callToolText('amalit_get_node', { urn: urnOf(shared, 'cross-target') });
     const events = await readEvents();
     expect(events).toEqual([{ nodeLoc: 'cross-target', nodeId: ids['cross-target'], memoryId: shared.id }]);
   });

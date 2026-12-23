@@ -91,8 +91,7 @@ import {
   deserializeTags,
   tagsFilter,
 } from '../../../../../shared/integrations/db/provider.js';
-import {
-  type Context,
+import { type Context,
   requireRole,
   isOwnerOrOrgMember,
   canReadMemoryRecord,
@@ -105,8 +104,7 @@ import {
   safeCanonicalUrn,
   CONTENT_RAW_DEFAULT,
   nonNegativeTake,
-  nodeBranchScopes,
-} from './resolvers.helpers.js';
+  nodeBranchScopes, type ContextBase } from './resolvers.helpers.js';
 import { getMemberOrgIds } from '../../../../auth/lib/auth/memberOrgIds.js';
 import { nodesUsed, toNodeRef, toNodeRefs } from '../../../lib/nodeUse.js';
 import { approvalStatePrismaWhere, type NodeApprovalState } from '../../../lib/nodeApproval.js';
@@ -222,7 +220,7 @@ export interface FindNodesArgs {
  * which also uses that helper, never sees a branch-only memory.
  */
 async function findNodesBranchScope(
-  ctx: Context,
+  ctx: ContextBase,
   f: { memoryRefs?: string[] | null; memoryClasses?: string[] | null; isRunnable?: boolean | null; childrenOf?: string | null },
   orgScopeId: string | null,
 ): Promise<BranchScopes> {
@@ -259,7 +257,7 @@ async function findNodesBranchScope(
  * each caller applies itself. An empty list is the one answer for an unreadable, missing or empty scope.
  */
 export async function resolveNodeReadScopeIds(
-  ctx: Context,
+  ctx: ContextBase,
   f: { memoryRefs?: string[] | null; memoryClasses?: string[] | null; isRunnable?: boolean | null },
   orgScopeId: string | null,
 ): Promise<string[]> {
@@ -332,7 +330,7 @@ export async function resolveNodeReadScopeIds(
  * empty answer. `canRead` is the per-snapshot memory gate; `accessible` (a materialised list, #3921) is the set
  * it tests, for callers that push it into SQL.
  */
-export async function nodeRevisionsScope(ctx: Context, nodeRef: string) {
+export async function nodeRevisionsScope(ctx: ContextBase, nodeRef: string) {
   requireRole(ctx, 'READER');
   // cor:api:140 / 007-entity-id-or-urn: nodeRef may be an ID or a fully-
   // qualified node URN. A genuine miss collapses to [] (no existence
@@ -449,7 +447,7 @@ async function nodeReadMemoryAllowed(
 export const nodeQueries = {
     /**
      * #817 — the next sibling under a parent, by `seq`. The GraphQL twin of
-     * `hadron_get_next_node`, which was MCP-only, locking the CLI and portal
+     * `amalit_get_next_node`, which was MCP-only, locking the CLI and portal
      * out of ordered traversal.
      *
      * A client cannot compose this today: `NodeFilter` has no parent
@@ -851,7 +849,7 @@ export const nodeQueries = {
       const value = parsed.value;
       // #1885 (cor:dmo:050:14) — a node URN in an Agent's system memory whose
       // loc has no node of its own (and none moved from it) reads through to
-      // the nearest base that passes one down, as MCP hadron_get_node does.
+      // the nearest base that passes one down, as MCP amalit_get_node does.
       // Gated on the URN's own memory; the node keeps the base's address.
       const inheritedUrnRead = async () => {
         let parts: { memoryUrn: string; loc: string };
@@ -887,7 +885,7 @@ export const nodeQueries = {
       // masking as not-found).
       if (parsed.type === 'node') {
         // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
-        // below applies), so an ambiguous memory address answers as MCP hadron_get_node does and not as a quiet null.
+        // below applies), so an ambiguous memory address answers as MCP amalit_get_node does and not as a quiet null.
         let addressUrn: string | null = null;
         try {
           addressUrn = splitNodeUrn(ref).memoryUrn;
@@ -2341,7 +2339,7 @@ export const nodeQueries = {
         // 200 ids straight off a findNodes page) at exactly one query, and
         // makes the added round trips proportional to the URNs actually passed.
         // The door's own predicate for one memory (the access filter's), in the async shape the fold takes.
-        // #6509: and it is the single read's predicate (node(ref:) and MCP hadron_get_node): the memory read whole, PUBLIC
+        // #6509: and it is the single read's predicate (node(ref:) and MCP amalit_get_node): the memory read whole, PUBLIC
         // included, or a `branch` grant. The access filter alone leaves out a branch-only memory and a PUBLIC one.
         // The branch map is asked only when an address is actually judged (an id-only batch stays at its one query).
         const readsMemory = async (id: string) => (await nodeBranchScopes(ctx)).has(id) || nodeReadMemoryAllowed(ctx, await gate.everything(), id);
@@ -2447,7 +2445,7 @@ export const nodeQueries = {
         // Count cap: take MAX+1 to detect overflow, then fail loud rather than
         // silently returning a truncated subtree.
         // #1885 (cor:dmo:050:14) — the subtree of an Agent's system memory
-        // reads as its effective memory, as MCP hadron_get_nodes does.
+        // reads as its effective memory, as MCP amalit_get_nodes does.
         readViaMemoryId = memId;
         // #7037: a branch-only memory never reads through to a base (as on the single read), and only the branch's rows are selected, inside
         // the statement and before the cap, so neither the rows nor the cap's count say anything of a node outside the branch.

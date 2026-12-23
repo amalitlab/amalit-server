@@ -99,7 +99,7 @@ export function registerScopeTools(
   const renderScope = async (ctx: Context, s: ScopeRow): Promise<string> => (await renderScopes(ctx, [s]))[0];
 
   server.tool(
-    'hadron_list_scopes',
+    'amalit_list_scopes',
     'List the named search scopes ("lenses", spec 049) you may read — an ORDERED memory list with exactly one owner (organization | Agent | App). With no filter, lists the active App\'s resolution CONTEXT: the App\'s own scopes, its installed Agents\', and its organization\'s — what a bare scope name resolves against there (App › Agent › organization, never unioned). A scope never grants: each shows only the memories YOU may read, plus a count of the rest. Names `global` and `app` are the ladder\'s built-in views, not scopes.',
     SHAPE_HADRON_LIST_SCOPES,
     async ({ app, ownerType, ownerRef, name, limit, offset }) => {
@@ -111,7 +111,7 @@ export function registerScopeTools(
         if (page.items.length === 0) {
           return textResult(
             page.total === 0
-              ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with hadron_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
+              ? `No scopes${appRef ? ' in this App\'s context' : ''}. Create one with amalit_create_scope; \`app\` and \`global\` are always available as the ladder\'s built-in views.`
               : `${page.total} scope(s), none on this page.`,
           );
         }
@@ -124,7 +124,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_create_scope',
+    'amalit_create_scope',
     'Create a named search scope (spec 049): an ORDERED list of memories owned by exactly one of an organization, an Agent, or an App. Pass one owner ref, or none to own it by the active App. Every memory must be one you can read (an unreadable one reads as "no match"). Names: 1–64 of [a-z0-9_-], unique per owner; `global` and `app` are reserved. Auth: organization CONTRIBUTOR+; App / Agent ADMIN of the owning org or the owner of a user-owned one.',
     SHAPE_HADRON_CREATE_SCOPE,
     async ({ name, memoryUrns, description, organizationRef, agentRef, appRef }) => {
@@ -133,11 +133,11 @@ export function registerScopeTools(
         const ctx = scopeCtx();
         const owner = { organizationRef, agentRef, appRef: appRef ?? (organizationRef || agentRef ? undefined : auth.appId) };
         if (!owner.organizationRef && !owner.agentRef && !owner.appRef) {
-          return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with hadron_set_active_app first.');
+          return refusalResult('[bad_user_input] No owner: pass organizationRef, agentRef or appRef, or select an App with amalit_set_active_app first.');
         }
         const scope = await scopeMutations.createScope({}, { input: { name, description, ...owner, memoryRefs: memoryUrns } }, ctx);
         try {
-          return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with hadron_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
+          return textResult(`Created.\n\n${await renderScope(ctx, scope)}\n\nSelect it for searches with amalit_set_active_scope (spec 049 Phase 3) or name it per call once that lands.`);
         } catch {
           return textResult(`Created. Scope id ${scope.id}.`);
         }
@@ -148,8 +148,8 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_update_scope',
-    'Update a scope you may write (auth as hadron_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
+    'amalit_update_scope',
+    'Update a scope you may write (auth as amalit_create_scope): rename, re-describe, or REPLACE its ordered memory list.',
     SHAPE_HADRON_UPDATE_SCOPE,
     async ({ scope, name, description, memoryUrns }) => {
       if (!auth.userId) return refusalResult('Not authenticated.');
@@ -168,7 +168,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_delete_scope',
+    'amalit_delete_scope',
     'Soft-delete a scope you may write; its name is free again at once. Deleting a scope attaches or detaches nothing — it was only ever a lens.',
     SHAPE_HADRON_DELETE_SCOPE,
     async ({ scope }) => {
@@ -183,7 +183,7 @@ export function registerScopeTools(
   );
 
   server.tool(
-    'hadron_scope_explain',
+    'amalit_scope_explain',
     'Explain what a scope resolves to FOR YOU (spec 049): the readable memories in scope order, how many were dropped for access (a count — a lens never grants and never names what you cannot read), which owner tier won when resolved by NAME in an App\'s context (App › Agent › organization, never unioned; two installed Agents each owning the name is ambiguous and you choose by id), the scopes it shadowed, and — with `loc` — which memory would win for that address.',
     SHAPE_HADRON_SCOPE_EXPLAIN,
     async ({ scope, name, app, loc }) => {

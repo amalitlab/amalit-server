@@ -60,14 +60,14 @@ const ANSWERS: Record<string, Record<Case['key'], string>> = {
   'GraphQL createNode': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
   'GraphQL createNode over a tombstone with no role': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
   'GraphQL updateNode role onto a plain node': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
-  'MCP hadron_create_node': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
-  'MCP hadron_update_node role onto a plain node': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
-  'MCP hadron_create_parent_node over a row with the role': { 'prompt.boot.source@knowledge': 'ADMITTED', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
+  'MCP amalit_create_node': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
+  'MCP amalit_update_node role onto a plain node': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
+  'MCP amalit_create_parent_node over a row with the role': { 'prompt.boot.source@knowledge': 'ADMITTED', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
   'GraphQL moveNode into the memory from the other class': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
-  'MCP hadron_move_node into the memory from the other class': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
+  'MCP amalit_move_node into the memory from the other class': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
   'GraphQL restoreNodeRevision bringing the role back': { 'prompt.boot.source@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'chatbot.prompt@knowledge': 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', 'prompt.other@system': 'INSTRUCTION_ROLE_INVALID' },
   'GraphQL restoreNode (undelete) of a row with the role': { 'prompt.boot.source@knowledge': 'ADMITTED', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
-  'MCP hadron_restore_node (undelete) of a row with the role': { 'prompt.boot.source@knowledge': 'ADMITTED', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
+  'MCP amalit_restore_node (undelete) of a row with the role': { 'prompt.boot.source@knowledge': 'ADMITTED', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
   "core's internal create naming the role": { 'prompt.boot.source@knowledge': 'BOOT_PROMPT_COMPILED_WRITE', 'prompt@knowledge': 'ADMITTED', 'chatbot.prompt@knowledge': 'ADMITTED', 'prompt.other@system': 'ADMITTED' },
 };
 
@@ -154,17 +154,17 @@ describe('#6153 what each door answers for an instruction role, by the memory it
     return gqlAnswer(M.updateNode(null, { input: { ref: n.id, role: c.role } }, ctx()));
   }));
 
-  it('MCP hadron_create_node', () => door('MCP hadron_create_node', async (c) =>
-    mcpAnswer('hadron_create_node', { urn: nodeUrn(memOf(c), `m:${slug(c)}`), name: 'n', content: 'x', role: c.role })));
+  it('MCP amalit_create_node', () => door('MCP amalit_create_node', async (c) =>
+    mcpAnswer('amalit_create_node', { urn: nodeUrn(memOf(c), `m:${slug(c)}`), name: 'n', content: 'x', role: c.role })));
 
-  it('MCP hadron_update_node role onto a plain node', () => door('MCP hadron_update_node role onto a plain node', async (c) => {
+  it('MCP amalit_update_node role onto a plain node', () => door('MCP amalit_update_node role onto a plain node', async (c) => {
     await seed(memOf(c), `mu:${slug(c)}`);
-    return mcpAnswer('hadron_update_node', { urn: nodeUrn(memOf(c), `mu:${slug(c)}`), role: c.role });
+    return mcpAnswer('amalit_update_node', { urn: nodeUrn(memOf(c), `mu:${slug(c)}`), role: c.role });
   }));
 
-  it('MCP hadron_create_parent_node over a row with the role', () => door('MCP hadron_create_parent_node over a row with the role', async (c) => {
+  it('MCP amalit_create_parent_node over a row with the role', () => door('MCP amalit_create_parent_node over a row with the role', async (c) => {
     await seed(memOf(c), `p:${slug(c)}`, { role: c.role, nodeType: 'system' });
-    const answer = await mcpAnswer('hadron_create_parent_node', { urn: nodeUrn(memOf(c), `p:${slug(c)}`), name: 'Section', description: 'resaved' });
+    const answer = await mcpAnswer('amalit_create_parent_node', { urn: nodeUrn(memOf(c), `p:${slug(c)}`), name: 'Section', description: 'resaved' });
     // The door never writes a role: the row keeps the one it had.
     expect((await stored(memOf(c), `p:${slug(c)}`))?.role).toBe(c.role);
     return answer;
@@ -175,9 +175,9 @@ describe('#6153 what each door answers for an instruction role, by the memory it
     return gqlAnswer(M.moveNode(null, { sourceRef: n.id, targetUrn: nodeUrn(memOf(c), `mv:${slug(c)}`) }, ctx()));
   }));
 
-  it('MCP hadron_move_node into the memory from the other class', () => door('MCP hadron_move_node into the memory from the other class', async (c) => {
+  it('MCP amalit_move_node into the memory from the other class', () => door('MCP amalit_move_node into the memory from the other class', async (c) => {
     await seed(otherClassOf(c), `mm:${slug(c)}`, { role: c.role, nodeType: 'system' });
-    return mcpAnswer('hadron_move_node', { urn: nodeUrn(otherClassOf(c), `mm:${slug(c)}`), targetUrn: nodeUrn(memOf(c), `mm:${slug(c)}`) });
+    return mcpAnswer('amalit_move_node', { urn: nodeUrn(otherClassOf(c), `mm:${slug(c)}`), targetUrn: nodeUrn(memOf(c), `mm:${slug(c)}`) });
   }));
 
   it('GraphQL restoreNodeRevision bringing the role back', () => door('GraphQL restoreNodeRevision bringing the role back', async (c) => {
@@ -194,9 +194,9 @@ describe('#6153 what each door answers for an instruction role, by the memory it
     return gqlAnswer(M.restoreNode(null, { nodeRef: n.id }, ctx()));
   }));
 
-  it('MCP hadron_restore_node (undelete) of a row with the role', () => door('MCP hadron_restore_node (undelete) of a row with the role', async (c) => {
+  it('MCP amalit_restore_node (undelete) of a row with the role', () => door('MCP amalit_restore_node (undelete) of a row with the role', async (c) => {
     const n = await seed(memOf(c), `md:${slug(c)}`, { role: c.role, nodeType: 'system', deletedAt: new Date(), deletedBy: adminId });
-    return mcpAnswer('hadron_restore_node', { nodeRef: n.id });
+    return mcpAnswer('amalit_restore_node', { nodeRef: n.id });
   }));
 
   it("core's internal create naming the role", () => door("core's internal create naming the role", async (c) => {
@@ -230,10 +230,10 @@ describe('#6153 GraphQL and MCP give the same answer, in the same words', () => 
       const s = slug({ role } as Case);
       const mcpWords = `ERROR [${code.toLowerCase()}] ${GQL_TEXT[code]}`;
       expect(await gqlRefusal(M.createNode(null, { input: { memoryRef: m.id, loc: `pc:${s}`, name: 'n', role } }, ctx()))).toEqual({ code, message: GQL_TEXT[code] });
-      expect(await mcpText('hadron_create_node', { urn: nodeUrn(m, `pm:${s}`), name: 'n', content: 'x', role })).toBe(mcpWords);
+      expect(await mcpText('amalit_create_node', { urn: nodeUrn(m, `pm:${s}`), name: 'n', content: 'x', role })).toBe(mcpWords);
       const plain = await seed(m, `pu:${s}`);
       expect(await gqlRefusal(M.updateNode(null, { input: { ref: plain.id, role } }, ctx()))).toEqual({ code, message: GQL_TEXT[code] });
-      expect(await mcpText('hadron_update_node', { urn: nodeUrn(m, `pu:${s}`), role })).toBe(mcpWords);
+      expect(await mcpText('amalit_update_node', { urn: nodeUrn(m, `pu:${s}`), role })).toBe(mcpWords);
       expect((await stored(m, `pu:${s}`))?.role).toBeNull();
       expect(await stored(m, `pc:${s}`)).toBeNull();
       expect(await stored(m, `pm:${s}`)).toBeNull();
@@ -242,12 +242,12 @@ describe('#6153 GraphQL and MCP give the same answer, in the same words', () => 
     const src = await seed(system, 'mv:src', { role: 'prompt.boot.source', nodeType: 'system' });
     expect(await gqlRefusal(M.moveNode(null, { sourceRef: src.id, targetUrn: nodeUrn(knowledge, 'mv:dst') }, ctx())))
       .toEqual({ code: 'INSTRUCTION_NOT_IN_SYSTEM_MEMORY', message: INSTRUCTION_NOT_IN_SYSTEM_MEMORY_MESSAGE });
-    expect(await mcpText('hadron_move_node', { urn: nodeUrn(system, 'mv:src'), targetUrn: nodeUrn(knowledge, 'mv:dst') }))
+    expect(await mcpText('amalit_move_node', { urn: nodeUrn(system, 'mv:src'), targetUrn: nodeUrn(knowledge, 'mv:dst') }))
       .toBe(`ERROR [instruction_not_in_system_memory] ${INSTRUCTION_NOT_IN_SYSTEM_MEMORY_MESSAGE}`);
     const odd = await seed(system, 'mv:odd', { role: 'prompt.other', nodeType: 'system' });
     expect(await gqlRefusal(M.moveNode(null, { sourceRef: odd.id, targetUrn: nodeUrn(otherSystem, 'mv:odd') }, ctx())))
       .toEqual({ code: 'INSTRUCTION_ROLE_INVALID', message: INSTRUCTION_ROLE_INVALID_MESSAGE });
-    expect(await mcpText('hadron_move_node', { urn: nodeUrn(system, 'mv:odd'), targetUrn: nodeUrn(otherSystem, 'mv:odd') }))
+    expect(await mcpText('amalit_move_node', { urn: nodeUrn(system, 'mv:odd'), targetUrn: nodeUrn(otherSystem, 'mv:odd') }))
       .toBe(`ERROR [instruction_role_invalid] ${INSTRUCTION_ROLE_INVALID_MESSAGE}`);
     expect((await db.node.findUniqueOrThrow({ where: { id: src.id } })).memoryId).toBe(system.id);
     expect((await db.node.findUniqueOrThrow({ where: { id: odd.id } })).memoryId).toBe(system.id);
@@ -267,7 +267,7 @@ describe('#6153 GraphQL and MCP give the same answer, in the same words', () => 
     for (const role of ['prompt', 'prompt.boot.source', 'prompt.boot.rule.house', 'chatbot.conversation', 'chatbot.stage', 'chatbot.prompt']) {
       const s = role.replace(/[^a-z]/g, '');
       await M.createNode(null, { input: { memoryRef: system.id, loc: `ok:${s}`, name: 'n', role } }, ctx());
-      expect(await mcpText('hadron_create_node', { urn: nodeUrn(system, `okm:${s}`), name: 'n', content: 'x', role })).not.toMatch(/^ERROR/);
+      expect(await mcpText('amalit_create_node', { urn: nodeUrn(system, `okm:${s}`), name: 'n', content: 'x', role })).not.toMatch(/^ERROR/);
       expect([(await stored(system, `ok:${s}`))?.role, (await stored(system, `okm:${s}`))?.role]).toEqual([role, role]);
     }
   });
@@ -277,7 +277,7 @@ describe('#6153 the existing-row promise, door by door: a row that breaks the ru
   // A boot-prompt source in a knowledge memory, as a row written before the rule (or by the #5453 backfill) is.
   const existing = (loc: string, extra: Record<string, unknown> = {}) => seed(knowledge, loc, { role: 'prompt.boot.source', nodeType: 'system', ...extra });
 
-  it('an edit in place is admitted: GraphQL updateNode, MCP hadron_update_node, hadron_create_parent_node, a revision restore', async () => {
+  it('an edit in place is admitted: GraphQL updateNode, MCP amalit_update_node, amalit_create_parent_node, a revision restore', async () => {
     const a = await existing('e:gql');
     await M.updateNode(null, { input: { ref: a.id, content: 'edited', tags: ['t'] } }, ctx());
     expect(await stored(knowledge, 'e:gql')).toMatchObject({ role: 'prompt.boot.source', content: 'edited' });
@@ -286,11 +286,11 @@ describe('#6153 the existing-row promise, door by door: a row that breaks the ru
     expect((await stored(knowledge, 'e:gql'))?.content).toBe('edited twice');
 
     await existing('e:mcp');
-    expect(await mcpText('hadron_update_node', { urn: nodeUrn(knowledge, 'e:mcp'), content: 'edited' })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_update_node', { urn: nodeUrn(knowledge, 'e:mcp'), content: 'edited' })).not.toMatch(/^ERROR/);
     expect(await stored(knowledge, 'e:mcp')).toMatchObject({ role: 'prompt.boot.source', content: 'edited' });
 
     await existing('e:parent');
-    expect(await mcpText('hadron_create_parent_node', { urn: nodeUrn(knowledge, 'e:parent'), name: 'Section', description: 'resaved' })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_create_parent_node', { urn: nodeUrn(knowledge, 'e:parent'), name: 'Section', description: 'resaved' })).not.toMatch(/^ERROR/);
     expect(await stored(knowledge, 'e:parent')).toMatchObject({ role: 'prompt.boot.source', content: 'resaved' });
 
     // A revision restore whose role is the row's own.
@@ -301,34 +301,34 @@ describe('#6153 the existing-row promise, door by door: a row that breaks the ru
     expect(await stored(knowledge, 'e:rev')).toMatchObject({ role: 'prompt.boot.source', content: 'body of e:rev' });
   });
 
-  it('a move inside its memory is admitted: GraphQL moveNode and MCP hadron_move_node', async () => {
+  it('a move inside its memory is admitted: GraphQL moveNode and MCP amalit_move_node', async () => {
     const a = await existing('w:gql');
     await M.moveNode(null, { sourceRef: a.id, targetUrn: nodeUrn(knowledge, 'w:gql2') }, ctx());
     await existing('w:mcp');
-    expect(await mcpText('hadron_move_node', { urn: nodeUrn(knowledge, 'w:mcp'), targetUrn: nodeUrn(knowledge, 'w:mcp2') })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_move_node', { urn: nodeUrn(knowledge, 'w:mcp'), targetUrn: nodeUrn(knowledge, 'w:mcp2') })).not.toMatch(/^ERROR/);
     expect([(await stored(knowledge, 'w:gql2'))?.role, (await stored(knowledge, 'w:mcp2'))?.role]).toEqual(['prompt.boot.source', 'prompt.boot.source']);
   });
 
-  it('an undelete as it was is admitted: GraphQL restoreNode, MCP hadron_restore_node, and a create over the tombstone that names no role', async () => {
+  it('an undelete as it was is admitted: GraphQL restoreNode, MCP amalit_restore_node, and a create over the tombstone that names no role', async () => {
     const gone = { deletedAt: new Date(), deletedBy: adminId };
     const a = await existing('u:gql', gone);
     await M.restoreNode(null, { nodeRef: a.id }, ctx());
     const b = await existing('u:mcp', gone);
-    expect(await mcpText('hadron_restore_node', { nodeRef: b.id })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_restore_node', { nodeRef: b.id })).not.toMatch(/^ERROR/);
     await existing('u:create', gone);
     await M.createNode(null, { input: { memoryRef: knowledge.id, loc: 'u:create', name: 'n', content: 'again' } }, ctx());
     await existing('u:mcpcreate', gone);
-    expect(await mcpText('hadron_create_node', { urn: nodeUrn(knowledge, 'u:mcpcreate'), name: 'n', content: 'again' })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_create_node', { urn: nodeUrn(knowledge, 'u:mcpcreate'), name: 'n', content: 'again' })).not.toMatch(/^ERROR/);
     for (const loc of ['u:gql', 'u:mcp', 'u:create', 'u:mcpcreate']) {
       expect([loc, await stored(knowledge, loc)]).toEqual([loc, expect.objectContaining({ role: 'prompt.boot.source', deletedAt: null })]);
     }
   });
 
-  it('clearing the role is admitted: GraphQL updateNode and MCP hadron_update_node', async () => {
+  it('clearing the role is admitted: GraphQL updateNode and MCP amalit_update_node', async () => {
     const a = await existing('c:gql');
     await M.updateNode(null, { input: { ref: a.id, role: null } }, ctx());
     await existing('c:mcp');
-    expect(await mcpText('hadron_update_node', { urn: nodeUrn(knowledge, 'c:mcp'), role: '' })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_update_node', { urn: nodeUrn(knowledge, 'c:mcp'), role: '' })).not.toMatch(/^ERROR/);
     expect([(await stored(knowledge, 'c:gql'))?.role, (await stored(knowledge, 'c:mcp'))?.role]).toEqual([null, null]);
   });
 
@@ -336,22 +336,22 @@ describe('#6153 the existing-row promise, door by door: a row that breaks the ru
     const a = await existing('s:gql');
     await M.moveNode(null, { sourceRef: a.id, targetUrn: nodeUrn(system, 's:gql') }, ctx());
     await existing('s:mcp');
-    expect(await mcpText('hadron_move_node', { urn: nodeUrn(knowledge, 's:mcp'), targetUrn: nodeUrn(system, 's:mcp') })).not.toMatch(/^ERROR/);
+    expect(await mcpText('amalit_move_node', { urn: nodeUrn(knowledge, 's:mcp'), targetUrn: nodeUrn(system, 's:mcp') })).not.toMatch(/^ERROR/);
     expect([(await stored(system, 's:gql'))?.role, (await stored(system, 's:mcp'))?.role]).toEqual(['prompt.boot.source', 'prompt.boot.source']);
 
     const b = await existing('o:gql');
     expect((await gqlRefusal(M.moveNode(null, { sourceRef: b.id, targetUrn: nodeUrn(otherKnowledge, 'o:gql') }, ctx()))).code).toBe('INSTRUCTION_NOT_IN_SYSTEM_MEMORY');
     await existing('o:mcp');
-    expect(await mcpText('hadron_move_node', { urn: nodeUrn(knowledge, 'o:mcp'), targetUrn: nodeUrn(otherKnowledge, 'o:mcp') }))
+    expect(await mcpText('amalit_move_node', { urn: nodeUrn(knowledge, 'o:mcp'), targetUrn: nodeUrn(otherKnowledge, 'o:mcp') }))
       .toBe(`ERROR [instruction_not_in_system_memory] ${INSTRUCTION_NOT_IN_SYSTEM_MEMORY_MESSAGE}`);
     expect([(await stored(knowledge, 'o:gql'))?.role, (await stored(knowledge, 'o:mcp'))?.role]).toEqual(['prompt.boot.source', 'prompt.boot.source']);
   });
 
-  it('a role changed in place to another bound role is refused: GraphQL updateNode, MCP hadron_update_node, a revision restore', async () => {
+  it('a role changed in place to another bound role is refused: GraphQL updateNode, MCP amalit_update_node, a revision restore', async () => {
     const a = await existing('r:gql');
     expect((await gqlRefusal(M.updateNode(null, { input: { ref: a.id, role: 'prompt.boot.rule' } }, ctx()))).code).toBe('INSTRUCTION_NOT_IN_SYSTEM_MEMORY');
     await existing('r:mcp');
-    expect(await mcpText('hadron_update_node', { urn: nodeUrn(knowledge, 'r:mcp'), role: 'prompt.boot.rule' }))
+    expect(await mcpText('amalit_update_node', { urn: nodeUrn(knowledge, 'r:mcp'), role: 'prompt.boot.rule' }))
       .toBe(`ERROR [instruction_not_in_system_memory] ${INSTRUCTION_NOT_IN_SYSTEM_MEMORY_MESSAGE}`);
     // A revision captured with another bound role.
     const r = await existing('r:rev');
@@ -439,7 +439,7 @@ describe('#6153 a caller the write gate refuses gets the write gate\'s answer, n
       seen[`${name} createNode`] = (await gqlRefusal(M.createNode(null, { input: { memoryRef: knowledge.id, loc: 'g:new', name: 'n', role: 'prompt.other' } }, as))).code;
       seen[`${name} updateNode`] = (await gqlRefusal(M.updateNode(null, { input: { ref: plain.id, role: 'prompt.other' } }, as))).code;
       const text = await createTestableMcpServer({ userId: who, roles: [], clientId: `user:${who}` })
-        .callToolText('hadron_create_node', { urn: nodeUrn(knowledge, 'g:mcp'), name: 'n', content: 'x', role: 'prompt.other' });
+        .callToolText('amalit_create_node', { urn: nodeUrn(knowledge, 'g:mcp'), name: 'n', content: 'x', role: 'prompt.other' });
       expect(text).not.toContain('instruction_');
       expect(text).toMatch(/not found|denied|access/i);
     }

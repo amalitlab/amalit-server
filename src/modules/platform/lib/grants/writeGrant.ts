@@ -22,7 +22,7 @@
  * management serializes with the write. The node write door re-runs its gate on the writing transaction
  * (`assertMemoryWriteStateStable`), which is where these locks are taken for real; outside a transaction they are plain reads.
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import type { AuthContext } from '../../../auth/middleware/auth.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { isAppTenantRow } from '../../../core/lib/auth/appIdTenant.js';
@@ -31,6 +31,7 @@ import { grantLiveSql } from './live.js';
 import { prefixCoversLoc } from '../../../core/lib/auth/locPrefix.js';
 import type { WriteDestination } from '../../../core/lib/auth/writeDestination.js';
 import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const MEMORY_WRITE_ACTION = 'memory.write';
 /** The `prefix` value that opens the whole of every named memory. */
@@ -125,7 +126,7 @@ interface WriteGrantRow { id: string; action_values: unknown; issuer_user_id: st
  *  5. the giver of one such grant still counts: erased (cor:acl:140:08), or still manages the memory.
  */
 export async function userlessRunHoldsMemoryWriteGrant(
-  db: PrismaClient,
+  db: DbClient,
   auth: AuthContext,
   memoryId: string,
   destination: WriteDestination,
@@ -165,7 +166,7 @@ export async function userlessRunHoldsMemoryWriteGrant(
 }
 
 /** Erased (no row, or soft-deleted) counts (cor:acl:140:08); otherwise the giver must still manage the memory, rows held FOR SHARE. */
-async function giverStillCounts(db: PrismaClient, issuerUserId: string | null, memoryId: string): Promise<boolean> {
+async function giverStillCounts(db: DbClient, issuerUserId: string | null, memoryId: string): Promise<boolean> {
   if (issuerUserId === null) return true;
   await db.$queryRaw`SELECT id FROM users WHERE id = ${issuerUserId} FOR SHARE`;
   await db.$queryRaw`SELECT user_id FROM org_members WHERE user_id = ${issuerUserId} FOR SHARE`;

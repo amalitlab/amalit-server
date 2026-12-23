@@ -7,9 +7,9 @@
  *   - HADRON_SERVER_VERSION is exposed unchanged through both surfaces
  *     (no copy in the McpServer constructor — verified by grep so the
  *     hardcoded literal can't drift back in).
- *   - hadron_set_active_memory's success message includes the bound server
+ *   - amalit_set_active_memory's success message includes the bound server
  *     URL + version inline.
- *   - hadron_server_info returns server + version, requires no auth context
+ *   - amalit_server_info returns server + version, requires no auth context
  *     beyond the basic AuthContext shape, and does not expose
  *     DATABASE_URL (or any other credential-bearing value).
  */
@@ -128,7 +128,7 @@ describe('source audit — no hardcoded version literal in createMcpServerInstan
   });
 });
 
-describe('hadron_set_active_memory — includes deployment info in success message (#187 / #190)', () => {
+describe('amalit_set_active_memory — includes deployment info in success message (#187 / #190)', () => {
   let admin: { id: string };
   let memory: { id: string; urn: string };
 
@@ -162,7 +162,7 @@ describe('hadron_set_active_memory — includes deployment info in success messa
       clientId: `user:${admin.id}`,
     };
     const srv = createTestableMcpServer(auth);
-    const text = await srv.callToolText('hadron_set_active_memory', {
+    const text = await srv.callToolText('amalit_set_active_memory', {
       memoryUrn: memory.urn,
     });
 
@@ -172,7 +172,7 @@ describe('hadron_set_active_memory — includes deployment info in success messa
   });
 });
 
-describe('hadron_server_info — returns server identity (#187 / #190)', () => {
+describe('amalit_server_info — returns server identity (#187 / #190)', () => {
   let admin: { id: string };
 
   beforeEach(async () => {
@@ -194,7 +194,7 @@ describe('hadron_server_info — returns server identity (#187 / #190)', () => {
       clientId: `user:${admin.id}`,
     };
     const srv = createTestableMcpServer(auth);
-    const text = await srv.callToolText('hadron_server_info', {});
+    const text = await srv.callToolText('amalit_server_info', {});
 
     expect(text).toMatch(/^server: https:\/\/gamma\.hadronmemory\.com$/m);
     expect(text).toMatch(new RegExp(`^version: ${HADRON_SERVER_VERSION}$`, 'm'));
@@ -214,7 +214,7 @@ describe('hadron_server_info — returns server identity (#187 / #190)', () => {
       clientId: `user:${admin.id}`,
     };
     const srv = createTestableMcpServer(auth);
-    const text = await srv.callToolText('hadron_server_info', {});
+    const text = await srv.callToolText('amalit_server_info', {});
 
     expect(text).not.toContain('my-secret-pass');
     expect(text).not.toContain('my-secret-user');
@@ -235,7 +235,7 @@ describe('hadron_server_info — returns server identity (#187 / #190)', () => {
       clientId: 'anonymous',
     };
     const srv = createTestableMcpServer(auth);
-    const text = await srv.callToolText('hadron_server_info', {});
+    const text = await srv.callToolText('amalit_server_info', {});
 
     expect(text).toMatch(/server:/);
     expect(text).toMatch(/version:/);

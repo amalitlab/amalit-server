@@ -58,7 +58,7 @@ async function mcp(id: string, c: Context) {
   registerAutomationTeamSnapshotGrantTools(s, { db: c.db, auth: c as never });
   const client = new Client({ name: '3381', version: '1' });
   const [a, b] = InMemoryTransport.createLinkedPair(); await s.connect(b); await client.connect(a);
-  try { return await client.callTool({ name: 'hadron_get_automation_team_snapshot_grant', arguments: { id } }) as { isError?: boolean; content: Array<{ text: string }> }; }
+  try { return await client.callTool({ name: 'amalit_get_automation_team_snapshot_grant', arguments: { id } }) as { isError?: boolean; content: Array<{ text: string }> }; }
   finally { await client.close(); await s.close(); }
 }
 const json = (value: unknown) => JSON.parse(JSON.stringify(value));
@@ -167,7 +167,7 @@ for (const surface of ['graphql', 'production MCP'] as const) it('keeps an insid
       const [a, b] = InMemoryTransport.createLinkedPair();
       try {
         await prod.connect(b); await client.connect(a);
-        const out: any = await client.callTool({ name: 'hadron_get_automation_team_snapshot_grant', arguments: { id: f.live.id } });
+        const out: any = await client.callTool({ name: 'amalit_get_automation_team_snapshot_grant', arguments: { id: f.live.id } });
         expect(out.structuredContent?.error?.code).toBe('INTERNAL_SERVER_ERROR');
         expect(out.structuredContent.error.message).toBe('Internal server error.');
         expect(out.structuredContent.error.requestId).toEqual(expect.any(String));

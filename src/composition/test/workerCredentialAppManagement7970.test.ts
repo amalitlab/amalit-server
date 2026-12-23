@@ -13,10 +13,12 @@
  * member doors, whose answer #7970 changes for the credential only).
  *
  * MCP: the team tools are switched off (#3082), so the App-management tools on the credential's surface are
- * `hadron_revoke_automation_team_snapshot_grant` and the two App secret reads, `hadron_list_secrets` and
- * `hadron_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
+ * `amalit_revoke_automation_team_snapshot_grant` and the two App secret reads, `amalit_list_secrets` and
+ * `amalit_get_secret`; each is pinned below. The last test sorts every mutation and tool of the surface into a family
  * pinned here or a list of what is not App management, so a new field is not left out silently.
  */
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -34,6 +36,8 @@ import { WORKER_CREDENTIAL_SURFACE } from '../workerCredentialSurface.js';
 import { admitAppManagement } from '../../modules/platform/api/graphql/schema/resolvers.instruction.js';
 import { managedApps } from '../../modules/platform/lib/secrets/access.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
+import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
+import { chatServedPromptsById } from '../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -291,7 +295,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     expect((await db.appKey.findUniqueOrThrow({ where: { id: team.keyId } })).revokedAt).not.toBeNull();
   }, 60_000);
 
-  it('MCP: hadron_revoke_automation_team_snapshot_grant on another owner\'s App answers as for a missing grant', async () => {
+  it('MCP: amalit_revoke_automation_team_snapshot_grant on another owner\'s App answers as for a missing grant', async () => {
     delete process.env.MCP_SERVING_MODE;
     const open = async () => {
       const r = await fetch(baseUrl + '/mcp', {
@@ -303,7 +307,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       return r.headers.get('mcp-session-id')!;
     };
     const tool = async (id: string) => {
-      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_revoke_automation_team_snapshot_grant', arguments: { id, instruction: INSTRUCTION } } }, { 'mcp-session-id': await open() });
+      const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_revoke_automation_team_snapshot_grant', arguments: { id, instruction: INSTRUCTION } } }, { 'mcp-session-id': await open() });
       const result = r?.result;
       return { text: result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error), isError: result?.isError === true || !result };
     };
@@ -318,7 +322,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
 
   it('MCP: the snapshot grant reads on another owner\'s App answer as for a missing grant or App (blind delta N1)', async () => {
     delete process.env.MCP_SERVING_MODE;
-    // hadron_get_automation_team_snapshot_grant is person-only (requirePersonAsThemselves); the list is a manager read
+    // amalit_get_automation_team_snapshot_grant is person-only (requirePersonAsThemselves); the list is a manager read
     // behind the instructed admission. Neither is a participant read.
     const tool = async (name: string, args: Record<string, unknown>) => {
       const init = await fetch(baseUrl + '/mcp', {
@@ -330,14 +334,14 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
-    const GET = 'hadron_get_automation_team_snapshot_grant', LIST = 'hadron_list_automation_team_snapshot_grants';
+    const GET = 'amalit_get_automation_team_snapshot_grant', LIST = 'amalit_list_automation_team_snapshot_grants';
     expect(await tool(GET, { id: away.snapshotId })).toEqual(await tool(GET, { id: generateId() }));
     expect(await tool(LIST, { app: away.appId, instruction: INSTRUCTION })).toEqual(await tool(LIST, { app: generateId(), instruction: INSTRUCTION }));
     // On its own App the credential lists the grant, as before.
     expect(await tool(LIST, { app: team.appId, instruction: INSTRUCTION })).toContain(team.snapshotId);
   }, 60_000);
 
-  it('MCP: hadron_list_secrets and hadron_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
+  it('MCP: amalit_list_secrets and amalit_get_secret on another owner\'s App answer as for a missing App or secret', async () => {
     delete process.env.MCP_SERVING_MODE;
     const tool = async (name: string, args: Record<string, unknown>) => {
       const init = await fetch(baseUrl + '/mcp', {
@@ -349,11 +353,11 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const r = await http('/mcp', cred, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
-    expect(await tool('hadron_list_secrets', { app: away.appId })).toEqual(await tool('hadron_list_secrets', { app: generateId() }));
-    expect(await tool('hadron_get_secret', { ref: away.secretId })).toEqual(await tool('hadron_get_secret', { ref: generateId() }));
+    expect(await tool('amalit_list_secrets', { app: away.appId })).toEqual(await tool('amalit_list_secrets', { app: generateId() }));
+    expect(await tool('amalit_get_secret', { ref: away.secretId })).toEqual(await tool('amalit_get_secret', { ref: generateId() }));
     // On its own App the credential reads the secret's metadata, as before.
-    expect(await tool('hadron_list_secrets', { app: team.appId })).toContain(team.secretId);
-    expect(await tool('hadron_get_secret', { ref: team.secretId })).toContain(team.secretId);
+    expect(await tool('amalit_list_secrets', { app: team.appId })).toContain(team.secretId);
+    expect(await tool('amalit_get_secret', { ref: team.secretId })).toContain(team.secretId);
   }, 60_000);
 
   it('run reads of a person\'s App (security F4): the credential answers as for an unknown run or App; the holder\'s key reads the run', async () => {
@@ -377,7 +381,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
         headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
       });
       await init.text();
-      const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'hadron_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+      const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
       return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
     };
     const RUN = 'query($r:ID!){appRun(ref:$r){id data}}';
@@ -387,7 +391,7 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
       const none = generateId();
       expect(await graphql(cred, RUN, { r: run.id }), `appRun on ${appId}`).toBe(await graphql(cred, RUN, { r: none }));
       expect(await graphql(cred, LATEST, { a: appId }), `latestAppRun on ${appId}`).toBe(await graphql(cred, LATEST, { a: none }));
-      expect(await mcp(cred, run.id), `hadron_get_run on ${appId}`).toBe(await mcp(cred, none));
+      expect(await mcp(cred, run.id), `amalit_get_run on ${appId}`).toBe(await mcp(cred, none));
       // Leo's own key reads the run and its content: the refusal is the bound's, not a missing right.
       expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${appId}`);
       expect(await graphql(key, LATEST, { a: appId })).toContain(`run-of-${appId}`);
@@ -418,8 +422,8 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
   it('every mutation and tool of the credential\'s surface is in a family pinned here, or is not App management', () => {
     const pinned = [...WORKERS, ...MEMBERS, ...KEYS_AND_GRANTS, ...SETTINGS, ...HOST_AND_TEAM, ...TEAM_SETTINGS, ...LEAVE].map((x) => x.name);
     const pinnedTools = [
-      'hadron_revoke_automation_team_snapshot_grant', 'hadron_list_secrets', 'hadron_get_secret',
-      'hadron_get_automation_team_snapshot_grant', 'hadron_list_automation_team_snapshot_grants',
+      'amalit_revoke_automation_team_snapshot_grant', 'amalit_list_secrets', 'amalit_get_secret',
+      'amalit_get_automation_team_snapshot_grant', 'amalit_list_automation_team_snapshot_grants',
     ];
     const words = (text: string) => text.trim().split(/\s+/);
     // Judged per task, node, comment, question, register entry, asset, session or chat message, not by managing the App.
@@ -447,6 +451,178 @@ describe('#7970: a worker session credential manages only Apps of its own App\'s
     // Every tool left is a read or write of nodes, objects, comments, questions, runs, tasks or the caller's own session.
     // A screen by name only: an App-management tool whose name matches none of these words passes it unnoticed, so a new
     // tool on the surface is sorted by reading its gate, not by this line.
-    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['hadron_list_apps']);
+    expect(notManagementTools.filter((t) => /secret|grant|_app|worker|host|member/.test(t))).toEqual(['amalit_list_apps']);
   });
+
+  it('every query of the credential\'s surface is a manager read or is judged without the manager right (hadron-internal#190)', () => {
+    const words = (text: string) => text.trim().split(/\s+/);
+    // The reads whose own gate is the manager right on some path, each pinned by behaviour in this file.
+    const pinnedReads = [...READS.map((x) => x.name), 'appRun', 'latestAppRun', 'automationTeamSnapshotGrants', 'automationTeamSnapshotGrant'];
+    // The other reads that ask the manager right on some path. They ask it through managesApp or managesAppBatch, which
+    // hold the bound: the predicate pins below cover them, and the call-site scan below holds that each passes the caller's
+    // credential on, not one pin per read.
+    const byPredicate = words(`
+      appGrants appWorkerGrants grantSigningRequest grantSigningSelection registerRolePick previewAgentTaskMatch castWorkerPreview
+      deleteWorkerPreview dueWakes installMemory resolveUrn
+    `);
+    // Judged by participation, the memory and task gates, an organization role or the caller's own session; where a
+    // memory gate reaches the manager right, it is through an install memory's audience, which asks managesApp.
+    const notManagement = words(`
+      __typename __schema __type authContext authenticationStatus serverInfo me effectiveAccess node findNodes object findObjects
+      globalSearch edge edges nodeBatch nodeAuthoringCheck nodeExport nodeUsage nodeRevisions nodeRevisionsPage nodeRevision
+      nodeEdgeRemovals verifyNode verifyMemoryNodes nextNode renderRunNode validateMemory checkNodeSchema specBacklinksPage specDocument
+      specUnresolvedReferencesPage teamSpecSchema memory memories memoryNodes memoryEdges memoryLocSegments matchPaths memoryConfig
+      memoryUsageSummary usageActivity recoveryNode recoveryNodes recoveryEdges commentThreads comment question questions questionLog
+      questionLogs verifyQuestion signingRequest app apps myApp appNodes appNodesPage appMemoryScope appKeyScopeCatalogue agent agents
+      agentTaskList agentTaskLint agentInstructions agentProcessList agentServedBootPrompt agentRevisions skillPlan selectedSkillFilePlan
+      scope scopes scopeExplain channel channels channelMessages channelMessageSearch channelReadState teamChatMessages teamChatSearch
+      registerEntry registerEntries attendeeRegister registerRoleCandidates actionRegisterIndex agentTask agentTasks agentTasksPage
+      agentTaskTree agentTeamEvents agentTeamEventsPage agentTaskExternalIdChanges agentTaskStallSchedule saturationAlarmWakeRoles
+      externalTasksReport appRoleLists pullRequestReadiness reviewQualityReport teamHealth teamAvailability teamRoster teamWorkerLoad
+      teamMetrics teamUtilization teamComposition teamStopSignals accountUsageProjection teamWorkItems worker workers heldWorkers
+      teamRoles workerHistoryCounts agentTickerTemplates agentTickerSubscriptions agentModelGroups effectiveModelGroups tickers
+      tickersPage ticker appTickerSettings appDeliverySettings workerWakeSettings deliveryBatches agentTeamHosts agentTeamHost
+      contextReset session sessions sessionsPage sessionBootPrompt agentAssets memoryAssets assets assetDownloadUrl appRuns
+      previewAutomation grant grants grantActions action
+    `);
+    const sorted = (names: string[]) => [...names].sort();
+    expect(sorted(Object.keys(WORKER_CREDENTIAL_SURFACE.query))).toEqual(sorted([...pinnedReads, ...byPredicate, ...notManagement]));
+  });
+});
+
+/**
+ * hadron-internal#190 (cor:dmo:050:12, QWK A): the manager predicate itself, `managesApp` and `managesAppBatch`, holds
+ * the bound, so a door that asks it is bounded without a check of its own. #7970's per-door bounds stay as well.
+ */
+describe('hadron-internal#190: the manager predicate asks the credential\'s owner bound', () => {
+  const credentialCtx = async (session = sessionId) => {
+    const credential = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session }, select: { id: true, workerId: true } });
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id: credential.id, sessionId: session, workerId: credential.workerId } } as unknown as Context;
+  };
+  const holderCtx = () => ({ db, userId: holder, roles: ['READER'] }) as unknown as Context;
+  const row = (id: string) => db.app.findUniqueOrThrow({ where: { id }, select: { id: true, organizationId: true, ownerUserId: true } });
+  /** A sibling of the Team App in "home", and two person Apps: Leo's own, and Pia's with Leo an owner-role member. */
+  const moreApps = async () => {
+    const home = (await row(team.appId)).organizationId!;
+    const sibling = await db.app.create({ data: { organizationId: home, name: 'sibling', urn: `m7970-${s}.test:sibling` } });
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo190-${s}:app`, ownerUserId: holder } });
+    const pia = await personalApp(db, `pia190-${s}`);
+    await db.appMember.create({ data: { appId: pia.app.id, userId: holder, role: 'owner' } });
+    return { sibling: await row(sibling.id), leos: await row(leos.id), pia: { ...pia, row: await row(pia.app.id) } };
+  };
+  /** A credential of Leo's worker on his own person App (the row the bound reads; nothing else of the session is asked). */
+  const personCredentialCtx = async (appId: string) => {
+    const worker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId, agentId: team.agentId, name: 'Pat', slug: 'pat', role: 'engineer', heldByUserId: holder },
+    });
+    const session = await db.session.create({ data: { id: generateId(), appId, agentId: team.agentId, workerId: worker.id, type: 'DEVELOPER' } as never });
+    const id = (await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId: worker.id, appId, holderUserId: holder, keyHash: createHash('sha256').update(generateId()).digest('hex'), keyPreview: 'x190',
+        issuedVia: 'bind', lineageKind: 'token',
+      } as never,
+    })).id;
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id, sessionId: session.id, workerId: worker.id } } as unknown as Context;
+  };
+
+  it('managesApp and managesAppBatch: the credential manages its own App\'s owner\'s Apps only, its holder every App he manages', async () => {
+    const { sibling, leos, pia } = await moreApps();
+    const apps = [await row(team.appId), sibling, await row(away.appId), leos, pia.row];
+    const one = async (ctx: Context) => Object.fromEntries(await Promise.all(apps.map(async (a) => [a.id, await managesApp(ctx, a, 'manage')])));
+    const batch = async (ctx: Context) => Object.fromEntries(await managesAppBatch(ctx, apps, 'manage'));
+    const credential = await credentialCtx();
+    const expected = { [team.appId]: true, [sibling.id]: true, [away.appId]: false, [leos.id]: false, [pia.row.id]: false };
+    expect(await one(credential)).toEqual(expected);
+    expect(await batch(credential)).toEqual(expected);
+    const all = Object.fromEntries(apps.map((a) => [a.id, true]));
+    expect(await one(holderCtx())).toEqual(all);
+    expect(await batch(holderCtx())).toEqual(all);
+    // A credential for Leo's own person App manages that App only: not Pia's, which Leo co-owns, nor an organization's.
+    const own = await personCredentialCtx(leos.id);
+    const ownExpected = { [team.appId]: false, [sibling.id]: false, [away.appId]: false, [leos.id]: true, [pia.row.id]: false };
+    expect(await one(own)).toEqual(ownExpected);
+    expect(await batch(own)).toEqual(ownExpected);
+  }, 60_000);
+
+  it('a manager read with no bound of its own: a chat\'s served prompts answer the credential on another owner\'s App as none; the holder reads them', async () => {
+    const { sibling } = await moreApps();
+    const chatOf = async (appId: string) => {
+      const app = await row(appId);
+      const memory = await db.memory.create({
+        data: { id: generateId(), organizationId: app.organizationId, urn: `m190-${generateId()}.test:chat`, name: 'chat', class: 'knowledge', visibility: 'ORGANIZATION' },
+      });
+      const chatId = (await db.node.create({ data: { id: generateId(), memoryId: memory.id, loc: 'chats:one', name: 'chat', ownerRepo: 'r' } as never })).id;
+      await db.servedPrompt.create({
+        data: {
+          id: generateId(), kind: 'CHAT', chatId, appId, agentId: team.agentId, pointerLevel: 'AGENT', compiledNodeId: generateId(),
+          servedRevSeq: 3, provenanceRevSeq: 2, compiledContentHash: 'h',
+        } as never,
+      });
+      return chatId;
+    };
+    const total = async (ctx: Context, chatId: string) => (await chatServedPromptsById(chatId, {}, ctx)).total;
+    const credential = await credentialCtx();
+    const awayChat = await chatOf(away.appId);
+    expect(await total(credential, awayChat)).toBe(0);
+    expect(await total(holderCtx(), awayChat)).toBe(1);
+    // On its own App, and on a sibling App of its own App's organization, the credential reads them.
+    expect(await total(credential, await chatOf(team.appId))).toBe(1);
+    expect(await total(credential, await chatOf(sibling.id))).toBe(1);
+  }, 60_000);
+
+  it('a credential whose row is gone manages no App, its own included (fails closed)', async () => {
+    const { sibling, leos } = await moreApps();
+    const apps = [await row(team.appId), sibling, await row(away.appId), leos];
+    const gone = { db, userId: holder, roles: [] as string[], workerCredential: { id: generateId(), sessionId, workerId: generateId() } } as unknown as Context;
+    for (const app of apps) expect(await managesApp(gone, app, 'manage'), app.id).toBe(false);
+    expect([...(await managesAppBatch(gone, apps, 'manage')).values()]).toEqual(apps.map(() => false));
+  }, 60_000);
+
+  it('every call of the manager predicate with a context built in place keeps the caller\'s credential, or judges another person', () => {
+    // A context built in the call's own argument list either spreads the caller's (which carries `workerCredential`) or
+    // names `workerCredential`; one that does neither judges someone other than the caller, and is listed here with why.
+    const judgesAnother: Record<string, string> = {
+      'src/modules/platform/lib/auth/instructedAct.ts': 'the grant issuer\'s standing; the caller\'s own right is allowsHolder on ctx',
+    };
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const path = `${dir}/${e.name}`;
+      if (e.isDirectory()) return e.name === 'generated' ? [] : files(path);
+      return e.name.endsWith('.ts') && !e.name.endsWith('.test.ts') ? [path] : [];
+    });
+    const found: Record<string, string[]> = {};
+    for (const file of files('src')) {
+      const text = readFileSync(file, 'utf8');
+      for (const m of text.matchAll(/\b(?:managesApp|managesAppBatch|managesOnlyByPlatformRole|appsManagedOnlyByPlatformRole)\(\s*\{/g)) {
+        let depth = 0, end = m.index! + m[0].length - 1;
+        for (; end < text.length; end++) {
+          if (text[end] === '{') depth++;
+          else if (text[end] === '}' && --depth === 0) break;
+        }
+        const literal = text.slice(m.index! + m[0].length - 1, end + 1);
+        if (!literal.includes('...') && !/\bworkerCredential\b/.test(literal)) (found[file] ??= []).push(literal);
+      }
+    }
+    expect(Object.keys(found).sort()).toEqual(Object.keys(judgesAnother).sort());
+  });
+
+  it('cancelAppRun as the credential on another owner\'s person App answers as for an unknown run; the holder cancels it', async () => {
+    const { leos, pia } = await moreApps();
+    const attempt = async (ctx: Context, ref: string) => {
+      try {
+        await M.cancelAppRun({}, { ref }, ctx);
+        return 'OK';
+      } catch (e) {
+        return `${(e as { extensions?: { code?: string } }).extensions?.code}: ${(e as Error).message}`;
+      }
+    };
+    const credential = await credentialCtx();
+    for (const [appId, owner] of [[leos.id, holder], [pia.row.id, pia.user.id]] as const) {
+      const run = await db.appRun.create({
+        data: { id: generateId(), ownerUserId: owner, appId, agentId: pia.agent.id, triggerKind: 'MANUAL', entryNodeUrn: pia.entryUrn, status: 'RUNNING' },
+      });
+      expect(await attempt(credential, run.id), `credential on ${appId}`).toBe(await attempt(credential, generateId()));
+      expect((await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe('RUNNING');
+      expect(await attempt(holderCtx(), run.id), `holder on ${appId}`).toBe('OK');
+    }
+  }, 60_000);
 });

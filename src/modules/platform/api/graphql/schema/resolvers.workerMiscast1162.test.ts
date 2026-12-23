@@ -184,7 +184,7 @@ describe('#1162 never-referenced repair', () => {
     expect(await db.memory.findUnique({ where: { id: worker.memoryId } })).toBeNull();
   });
 
-  // #3082: 'MCP exposes the same empty-stint repair gate' removed (hadron_delete_worker is disabled on MCP); the gate is the
+  // #3082: 'MCP exposes the same empty-stint repair gate' removed (amalit_delete_worker is disabled on MCP); the gate is the
   // deleteWorker resolver, pinned by the first test above.
 
   it('keeps an open binding in use', async () => {

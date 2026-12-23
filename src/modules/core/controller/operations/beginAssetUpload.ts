@@ -31,6 +31,7 @@ import { mintPutUrl } from '../../integrations/objectstore/index.js';
 // minimum-age threshold from it — an object younger than a presigned
 // PUT's lifetime may still be an upload in flight.
 import { PRESIGN_TTL_SECONDS } from '../../lib/asset/retention.js';
+import { AssetUploadError } from './assetUploadError.js';
 
 export type UploadIntent = 'USER' | 'AGENT_REQUEST';
 
@@ -53,12 +54,8 @@ export interface AssetUploadTicket {
   allowedMimeType: string;
 }
 
-export class AssetUploadError extends Error {
-  constructor(public code: string, message: string) {
-    super(message);
-    this.name = 'AssetUploadError';
-  }
-}
+// The refusal lives in `assetUploadError.ts`, so the error boundary can name it without this file's graph (#8004).
+export { AssetUploadError } from './assetUploadError.js';
 
 // ──────────────────────────────────────────────────────────────────────
 // v2 — memory-addressed surface (spec 006).

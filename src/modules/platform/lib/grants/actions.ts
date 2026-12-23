@@ -52,7 +52,7 @@ export const CLOSED_VALUE_PARAMETER_TYPES: ReadonlyMap<string, readonly string[]
  * definition that names a key the registry does not provide is a compile error, and re-checked at validation because the
  * registry is code and definitions may arrive from anywhere a list can.
  */
-export const ISSUER_RULE_KEYS = ['APP_SCHEDULE_ADMIN', 'APP_WEBHOOK_ADMIN', 'APP_MANAGER', 'SECRET_READ_CLIENT', 'MEMORY_READ_APPROVER', 'MEMORY_WRITE_APPROVER'] as const;
+export const ISSUER_RULE_KEYS = ['APP_SCHEDULE_ADMIN', 'APP_WEBHOOK_ADMIN', 'APP_MANAGER', 'APP_MANAGER_OWN_RIGHT', 'SECRET_READ_CLIENT', 'MEMORY_READ_APPROVER', 'MEMORY_WRITE_APPROVER'] as const;
 export type IssuerRuleKey = (typeof ISSUER_RULE_KEYS)[number];
 
 export interface ActionDefinition {
@@ -120,8 +120,9 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
     reach: 'WORKER_OR_ROLE_AGENT', listParameters: ['entryNode'],
   },
   // #3823 (ruling 0267, cor:agt:040:11 r8): the two boot-prompt grants. The edit names ONE source node (a single value, enforced
-  // where it is spent); the batch names the compiled prompts it covers. The signer must manage the App, and what more the signer must
-  // manage for the named node is judged where the grant is spent (src/lib/grants/bootPromptGrant.ts), on the node itself; for the
+  // where it is spent); the batch names the compiled prompts it covers. The signer must manage the App (for the batch, in their own
+  // right: hadron-internal#162), and what more the signer must manage for the named node is judged where the grant is spent
+  // (src/lib/grants/bootPromptGrant.ts), on the node itself; for the
   // edit's source in an Agent's own system memory, when it is signed too (issuers.ts, hadron-internal#135).
   {
     name: 'bootprompt.source.edit', source: 'PLATFORM', parameters: [{ name: 'sourceNode', type: 'node-ref', refusesWildcard: true }], tool: null,
@@ -131,7 +132,7 @@ export const PLATFORM_ACTIONS: readonly ActionDefinition[] = [
   },
   {
     name: 'bootprompt.compile.approve', source: 'PLATFORM', parameters: [{ name: 'compiledNode', type: 'node-ref', refusesWildcard: true }], tool: null,
-    enforcement: 'SERVER', issuerRule: 'APP_MANAGER', summaryTemplate: 'Compile and approve the boot prompts {compiledNode} in {app}, any number of times within an hour',
+    enforcement: 'SERVER', issuerRule: 'APP_MANAGER_OWN_RIGHT', summaryTemplate: 'Compile and approve the boot prompts {compiledNode} in {app}, any number of times within an hour',
     lifetimeSeconds: BOOT_PROMPT_GRANT_LIFETIME_SECONDS,
     reach: 'WORKER', listParameters: ['compiledNode'],
   },

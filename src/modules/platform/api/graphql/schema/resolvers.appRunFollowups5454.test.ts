@@ -5,7 +5,7 @@
  * - Items 1 and 2 (SDL text): `cancelAppRun`'s description states what a platform admin's masked cancel returns (register is
  *   an empty list, entryNodeUrn the empty string, every other withheld field null) and scopes "FORBIDDEN" to an
  *   organization's run. Red on main: the description says "every other field is null" and "a non-admin keeps FORBIDDEN".
- * - Item 3 (MCP): `hadron_run_task` hands `runTask` the request session `mcpRequestSessionContext` picks: a user transport
+ * - Item 3 (MCP): `amalit_run_task` hands `runTask` the request session `mcpRequestSessionContext` picks: a user transport
  *   keeps its initialization binding, an App-key transport takes the request's own header session.
  * - Item 4: the refused-binding passthrough also carries `sessionId` (the helper's two keys).
  * - Item 7: a subscriber of the App's Agent reads only their own run of a person's App, on GraphQL and MCP.
@@ -107,7 +107,7 @@ describe('#5454 items 1 and 2: cancelAppRun\'s description says what is returned
   });
 });
 
-describe('#5454 item 3: hadron_run_task hands runTask the request session mcpRequestSessionContext picks', () => {
+describe('#5454 item 3: amalit_run_task hands runTask the request session mcpRequestSessionContext picks', () => {
   it('a user transport keeps its initialization binding; an App-key transport takes its request header session, else its initialization binding', async () => {
     const a = await person('rs5454');
     const initSession = (await db.session.create({ data: { id: generateId(), userId: a.user.id }, select: { id: true } })).id;
@@ -123,19 +123,19 @@ describe('#5454 item 3: hadron_run_task hands runTask the request session mcpReq
     // User transport: the initialization binding is the floor; a later request header does not replace it.
     const user = { userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}`, sessionId: initSession };
     expect(await mcpAs({ ...user, requestSession: { sessionId: otherUserSession, refused: false } })
-      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: initSession, sessionBindingRefused: false });
 
     // App-key transport: the request's own header session wins over the initialization's (N5 is request-local, #1749).
     const key = { appId: a.app.id, roles: [], clientId: `app:${a.app.id}`, sessionId: keyInit };
     expect(await mcpAs({ ...key, requestSession: { sessionId: keyRequest, refused: false } })
-      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: keyRequest, sessionBindingRefused: false });
 
     // App-key transport, this request with no header: the initialization's binding is the floor (hadron-internal#122,
     // cor:aut:020:02), as the MCP gates read it; a key bound on `initialize` is never served unbound on a later request.
     expect(await mcpAs({ ...key, requestSession: { sessionId: undefined, refused: false } })
-      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id })).toMatch(/^Run started: /);
     expect(seen()).toEqual({ sessionId: keyInit, sessionBindingRefused: false });
     expect(await db.appRun.count()).toBe(3);
   });
@@ -144,7 +144,7 @@ describe('#5454 item 3: hadron_run_task hands runTask the request session mcpReq
     const a = await person('rs5454');
     const spy = vi.spyOn(resolvers.Mutation as Record<string, (...x: unknown[]) => unknown>, 'runTask');
     const text = await mcpAs({ userId: a.user.id, roles: ['READER'], clientId: `user:${a.user.id}`, sessionBindingRefused: true })
-      .callToolText('hadron_run_task', { urn: a.entryUrn, appRef: a.app.id });
+      .callToolText('amalit_run_task', { urn: a.entryUrn, appRef: a.app.id });
     expect(text).toBe('Could not start run: Forbidden');
     const ctx = spy.mock.calls.at(-1)![2] as Context;
     expect(ctx.sessionBindingRefused).toBe(true);
@@ -161,9 +161,9 @@ describe('#5454 item 7: a subscriber of the App\'s Agent reads only their own ru
     return u;
   }
   const readsOnMcp = (userId: string, runId: string) =>
-    mcpAs({ userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText('hadron_get_run', { ref: runId });
+    mcpAs({ userId, roles: ['READER'], clientId: `user:${userId}` }).callToolText('amalit_get_run', { ref: runId });
 
-  it('reads a run on their behalf and a MANUAL run they started, never another\'s, on appRun(ref:) and hadron_get_run', async () => {
+  it('reads a run on their behalf and a MANUAL run they started, never another\'s, on appRun(ref:) and amalit_get_run', async () => {
     const a = await person('rs5454');
     const s = await subscriber(a, 'sub5454');
     // #5955 F2: a second subscriber's runs, on their behalf and started by them, are as closed to s as the owner's.

@@ -21,10 +21,10 @@
  * Stays live by ruling Q10: the memory-wide-field list (`declaredMemoryWideFields`), read inside the
  * condition layer. A pin states it.
  */
-import type { PrismaClient } from '../../../generated/prisma/index.js';
 import { buildPrismaMemoryLayer } from '../../core/lib/edge-conditions/prisma-memory-layer.js';
 import type { MemoryLayerHandle } from '../../core/lib/edge-conditions/scope-resolver.js';
 import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** The snapshot format that carries edge `condition`/`priority` and node `seq` (plan D3). */
 export const CHAT_SCRIPT_EDGE_FORMAT = 2;
@@ -83,7 +83,7 @@ const NODE_SELECT = {
 } as const;
 
 export async function loadChatScript(
-  db: PrismaClient,
+  db: DbClient,
   systemMemoryId: string,
   revisionLoc: string | null,
 ): Promise<ChatScript> {

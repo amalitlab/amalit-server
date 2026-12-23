@@ -1,10 +1,12 @@
 /**
- * #809 (cor:api:010:02, Holger's ruling QJQ=A): a merge must not strand the source's dashboard on the tombstone.
+ * #809 (cor:api:010:02; Holger's ruling on question QJQ, 2026-12-15): a merge must not strand the source's dashboard on
+ * the tombstone.
  * Tiles: the target keeps its layout and the source's tiles are deleted; a target with no tiles takes the source's
  * with their order. Presets: both survive; a source preset whose (type, name) the target uses becomes "Name (merged)",
  * then "Name (merged 2)", ..., the base sliced so the result stays within the 60-character name cap.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { db } from '../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../shared/test/helpers.js';
 import { mergeUsers } from '../../test/mergeConsent.js';
@@ -50,7 +52,7 @@ describe('#809 mergeUsers dashboard tiles', () => {
 });
 
 describe('#809 mergeUsers dashboard (more tiles)', () => {
-  it('leaves a target-only layout alone and stamps moved tiles', async () => {
+  it('leaves a target-only layout alone when the source has no tiles', async () => {
     const { source, target } = await pair();
     const t = await tile(target.id, 0);
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
@@ -119,13 +121,25 @@ describe('#809 mergeUsers dashboard presets', () => {
 
   it('never splits a surrogate pair when slicing the base', async () => {
     const { source, target } = await pair();
-    const name = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(9)}`; // 60 units; the emoji straddles the cut at 51
+    const name = `${'x'.repeat(50)}\u{1F600}${'y'.repeat(8)}`; // 60 units; the emoji straddles the cut at 51
     await preset(target.id, name);
     await preset(source.id, name);
     await mergeUsers(db, { sourceUserId: source.id, targetUserId: target.id });
     const renamed = (await presetsOf(target.id)).map(p => p.name).find(n => n !== name)!;
     expect(renamed).toBe(`${'x'.repeat(50)} (merged)`);
     expect(renamed).not.toMatch(/[\uD800-\uDFFF]/); // no lone surrogate survives
+  });
+
+  it('Prisma refuses a lone surrogate on a raw statement and on an ORM write (why the cut must not split a pair)', async () => {
+    // #6799, #8111: the comment on collisionFreePresetName states this; the probe keeps it true.
+    const { target } = await pair();
+    const p = await preset(target.id, 'A');
+    const half = 'ab\uD83D (merged)';
+    await expect(db.$executeRaw`UPDATE dashboard_widget_presets SET name = ${half} WHERE id = ${p.id}`)
+      .rejects.toBeInstanceOf(Prisma.PrismaClientValidationError);
+    await expect(db.dashboardWidgetPreset.update({ where: { id: p.id }, data: { name: half } }))
+      .rejects.toMatchObject({ code: 'InvalidArg' });
+    expect((await db.dashboardWidgetPreset.findUniqueOrThrow({ where: { id: p.id } })).name).toBe('A');
   });
 
   it('keeps a long name within 60 characters on a second clash', async () => {

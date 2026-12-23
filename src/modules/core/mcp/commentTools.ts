@@ -13,11 +13,11 @@
  * node's `createdBy*` both come from `currentActor()`, which the request
  * handler fills from the validated session binding — the `X-Amalit-Session`
  * header or, since #1665 (DAC), the connection a worker bound with
- * `hadron_start_session`.
+ * `amalit_start_session`.
  *
  * Moderation (deleting someone else's comment, `deleteCommentThread`) is
  * deliberately not exposed here: it is a memory manager's act, and the issue
- * scopes the agent surface to contributing feedback. `hadron_delete_comment`
+ * scopes the agent surface to contributing feedback. `amalit_delete_comment`
  * is the same deleteComment resolver, so a manager calling it on another's
  * comment is admitted by that resolver's gate, not refused here.
  *
@@ -188,7 +188,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   });
 
   server.tool(
-    'hadron_list_comments',
+    'amalit_list_comments',
     `Read the discussion on a node: its comment threads, newest first, each with its replies (cor:dmo:110). ${COMMENT_FRAMING} Needs read access to the node's memory. A node read's "Feedback:" line says when there are open threads.`,
     SHAPE_HADRON_LIST_COMMENTS,
     async ({ targetRef, state, limit, offset }) => {
@@ -224,8 +224,8 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_get_comment',
-    `Read one comment by its URN or id (cor:dmo:110). ${COMMENT_FRAMING} Read the whole thread with hadron_list_comments on its target.`,
+    'amalit_get_comment',
+    `Read one comment by its URN or id (cor:dmo:110). ${COMMENT_FRAMING} Read the whole thread with amalit_list_comments on its target.`,
     SHAPE_HADRON_GET_COMMENT,
     async ({ commentRef: ref }) => {
       const ctx = ctxOf();
@@ -241,11 +241,11 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_create_comment',
+    'amalit_create_comment',
     'Start a comment thread on a node: feedback beside it, never an edit of it (cor:dmo:110:01–05). The node itself is not touched, re-approved or re-minted. '
       + 'Needs write access to the node\'s memory, in an app, knowledge, personal, group or system memory (never a private one). You hold at most ONE open thread per node: '
       + 'a second is refused [comment_open_thread_exists] with its threadId, so reply there instead. If you started a worker session with '
-      + 'hadron_start_session, the comment is authored by that worker.',
+      + 'amalit_start_session, the comment is authored by that worker.',
     SHAPE_HADRON_CREATE_COMMENT,
     async ({ targetRef, body, quote, anchorRevision }) => {
       const ctx = ctxOf();
@@ -258,9 +258,9 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_reply_to_comment',
+    'amalit_reply_to_comment',
     'Reply in a comment thread (cor:dmo:110:05). `commentRef` may be any comment of the thread. A resolved thread accepts replies and stays resolved; '
-      + 'reopen it with hadron_reopen_comment_thread. Needs write access to the memory.',
+      + 'reopen it with amalit_reopen_comment_thread. Needs write access to the memory.',
     SHAPE_HADRON_REPLY_TO_COMMENT,
     async ({ commentRef: ref, body }) => {
       const ctx = ctxOf();
@@ -273,7 +273,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_edit_comment',
+    'amalit_edit_comment',
     'Edit your own comment\'s body and/or quote (cor:dmo:110:05). Only its author may; the earlier text stays in its revision history.',
     SHAPE_HADRON_EDIT_COMMENT,
     async ({ commentRef: ref, body, quote, expectedRevision: rev }) => {
@@ -287,7 +287,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_delete_comment',
+    'amalit_delete_comment',
     'Delete your own comment (cor:dmo:110:05). A top-level comment with replies stays as a stub showing it was deleted, so the replies keep their context; any other comment is no longer shown at all, and a stub goes with its last reply. Its text is no longer served either way, and it no longer counts as your open comment. Its author may; so may a memory manager.',
     SHAPE_HADRON_DELETE_COMMENT,
     async ({ commentRef: ref, expectedRevision: rev }) => {
@@ -301,7 +301,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_resolve_comment_thread',
+    'amalit_resolve_comment_thread',
     'Mark a comment thread resolved (cor:dmo:110:05): name its top-level comment. Any writer of the memory may, not only its author.',
     SHAPE_HADRON_RESOLVE_COMMENT_THREAD,
     async ({ commentRef: ref, expectedRevision: rev }) => {
@@ -315,7 +315,7 @@ export function registerCommentTools(server: McpServer, deps: { db: PrismaClient
   );
 
   server.tool(
-    'hadron_reopen_comment_thread',
+    'amalit_reopen_comment_thread',
     'Reopen a resolved comment thread (cor:dmo:110:05): name its top-level comment. Any writer of the memory may. Refused [comment_open_thread_exists] when its author already has another open thread on the node.',
     SHAPE_HADRON_REOPEN_COMMENT_THREAD,
     async ({ commentRef: ref, expectedRevision: rev }) => {
@@ -344,7 +344,7 @@ const SHAPE_HADRON_LIST_COMMENTS = {
 const SHAPE_HADRON_GET_COMMENT = { commentRef };
 
 const SHAPE_HADRON_CREATE_COMMENT = {
-  targetRef: z.string().describe('The node to comment on: its URN or id. A comment cannot be a target (use hadron_reply_to_comment).'),
+  targetRef: z.string().describe('The node to comment on: its URN or id. A comment cannot be a target (use amalit_reply_to_comment).'),
   body: z.string().describe('The comment (markdown, up to 20,000 characters).'),
   quote: z.string().optional().describe('Optional plain-text passage of the node the comment is about (up to 2,000 characters).'),
   anchorRevision: z.number().int().optional().describe('The node revision the comment is about. Default: its current revision.'),

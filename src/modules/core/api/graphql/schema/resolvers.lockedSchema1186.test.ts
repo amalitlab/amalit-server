@@ -68,7 +68,7 @@ for (const surface of ['GraphQL', 'MCP'] as const) {
     async function write(mode: 'create' | 'update', fields: Record<string, unknown>) {
       if (surface === 'MCP') {
         return createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` })
-          .callToolText(mode === 'create' ? 'hadron_create_node' : 'hadron_update_node', {
+          .callToolText(mode === 'create' ? 'amalit_create_node' : 'amalit_update_node', {
             urn: emitNodeUrnV2(memoryUrn, 'doc'), ...fields,
           });
       }

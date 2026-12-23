@@ -1,6 +1,6 @@
 /**
  * #1936 — an Agent's base and its tasks/processes index pointers, written over
- * MCP: `hadron_agent_set_base` and `hadron_agent_set_index_refs`, with GraphQL
+ * MCP: `amalit_agent_set_base` and `amalit_agent_set_index_refs`, with GraphQL
  * parity (cor:dmo:050:14, :15, :16).
  *
  * The tools delegate to `setAgentBase` / `setAgentIndexRefs`, so what is pinned
@@ -107,30 +107,30 @@ beforeEach(async () => {
 describe('the tools exist, and write (so they carry the caller-session gate)', () => {
   it('both are registered, each with the session argument every writing tool takes', () => {
     const s = server(adminA);
-    expect(s.toolNames()).toEqual(expect.arrayContaining(['hadron_agent_set_base', 'hadron_agent_set_index_refs']));
-    for (const tool of ['hadron_agent_set_base', 'hadron_agent_set_index_refs']) {
+    expect(s.toolNames()).toEqual(expect.arrayContaining(['amalit_agent_set_base', 'amalit_agent_set_index_refs']));
+    for (const tool of ['amalit_agent_set_base', 'amalit_agent_set_index_refs']) {
       expect(() => s.toolParamSchema(tool, 'session')).not.toThrow();
     }
   });
 });
 
-describe('hadron_agent_set_base — set, change, clear (cor:dmo:050:14)', () => {
+describe('amalit_agent_set_base — set, change, clear (cor:dmo:050:14)', () => {
   it('whoever manages the child sets a base by id, changes it by URN, and clears it with null', async () => {
     const engineer = await orgAgent(orgA, 'engineer');
     const other = await orgAgent(orgA, 'other');
     const backend = await orgAgent(orgA, 'backend-engineer');
 
-    const set = await call(adminA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: engineer.id });
+    const set = await call(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: engineer.id });
     expect(set.isError).toBe(false);
     expect(await baseOf(backend.id)).toBe(engineer.id);
     expect(set.text).toContain(`hrn:agent:${backend.urn}`);
     expect(set.text).toContain(`Base: hrn:agent:${engineer.urn}`);
 
-    const changed = await call(adminA, 'hadron_agent_set_base', { agentRef: `hrn:agent:${backend.urn}`, baseRef: `hrn:agent:${other.urn}` });
+    const changed = await call(adminA, 'amalit_agent_set_base', { agentRef: `hrn:agent:${backend.urn}`, baseRef: `hrn:agent:${other.urn}` });
     expect(changed.isError).toBe(false);
     expect(await baseOf(backend.id)).toBe(other.id);
 
-    const cleared = await call(adminA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: null });
+    const cleared = await call(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: null });
     expect(cleared.isError).toBe(false);
     expect(await baseOf(backend.id)).toBeNull();
     expect(cleared.text).toContain('Base: none');
@@ -139,20 +139,20 @@ describe('hadron_agent_set_base — set, change, clear (cor:dmo:050:14)', () => 
   it('the result is what GraphQL returns: the same base, as the resolver wrote it', async () => {
     const engineer = await orgAgent(orgA, 'engineer');
     const backend = await orgAgent(orgA, 'backend-engineer');
-    await call(adminA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: engineer.id });
+    await call(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: engineer.id });
     const grant = await db.agentOrgGrant.findUnique({ where: { orgId_agentId: { orgId: orgA.id, agentId: engineer.id } } });
     expect(grant?.activatedAt).not.toBeNull();
   });
 
   it('baseRef is required: an omitted base is never read as a clear', () => {
-    const schema = server(adminA).toolParamSchema('hadron_agent_set_base', 'baseRef');
+    const schema = server(adminA).toolParamSchema('amalit_agent_set_base', 'baseRef');
     expect(() => schema.parse(undefined)).toThrow();
     expect(schema.parse(null)).toBeNull();
   });
 });
 
-describe('hadron_agent_set_base — every refusal, as the resolver gives it, in its order', () => {
-  const tool = 'hadron_agent_set_base';
+describe('amalit_agent_set_base — every refusal, as the resolver gives it, in its order', () => {
+  const tool = 'amalit_agent_set_base';
   const viaResolver = (userId: string, ref: string, baseRef: string | null) => () => wireBase(userId, ref, baseRef);
 
   it('a member who does not manage the child', async () => {
@@ -226,7 +226,7 @@ describe('hadron_agent_set_base — every refusal, as the resolver gives it, in 
   });
 });
 
-describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)', () => {
+describe('amalit_agent_set_index_refs — the three states (cor:dmo:050:15, :16)', () => {
   let backend: Awaited<ReturnType<typeof orgAgent>>;
   const ids: Record<string, string> = {};
   const nodeUrn = (loc: string) => `hrn:node:${backend.memUrn}:${loc}`;
@@ -242,7 +242,7 @@ describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)
   it('the schema keeps omitted, null and a value apart for both pointers', () => {
     const s = server(adminA);
     for (const param of ['tasksIndexRef', 'processesIndexRef']) {
-      const schema = s.toolParamSchema('hadron_agent_set_index_refs', param);
+      const schema = s.toolParamSchema('amalit_agent_set_index_refs', param);
       expect(schema.parse(undefined)).toBeUndefined();
       expect(schema.parse(null)).toBeNull();
       expect(schema.parse('x')).toBe('x');
@@ -250,7 +250,7 @@ describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)
   });
 
   it('a value sets one pointer by URN, and the omitted one stays as it was', async () => {
-    const out = await call(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: nodeUrn('tasks-two') });
+    const out = await call(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: nodeUrn('tasks-two') });
     expect(out.isError).toBe(false);
     expect(await refsOf(backend.id)).toEqual({ tasksIndexRef: ids['tasks-two'], processesIndexRef: ids.processes });
     expect(out.text).toContain(`Tasks index: ${nodeUrn('tasks-two')}`);
@@ -258,14 +258,14 @@ describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)
   });
 
   it('null clears one pointer, and the omitted one stays', async () => {
-    const out = await call(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, processesIndexRef: null });
+    const out = await call(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, processesIndexRef: null });
     expect(out.isError).toBe(false);
     expect(await refsOf(backend.id)).toEqual({ tasksIndexRef: ids.tasks, processesIndexRef: null });
     expect(out.text).toContain('Processes index: none');
   });
 
   it('both in one call, one set by id and one cleared', async () => {
-    await call(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: ids['tasks-two'], processesIndexRef: null });
+    await call(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: ids['tasks-two'], processesIndexRef: null });
     expect(await refsOf(backend.id)).toEqual({ tasksIndexRef: ids['tasks-two'], processesIndexRef: null });
   });
 
@@ -274,7 +274,7 @@ describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)
     const theirs = await db.memory.create({ data: { class: 'personal', userId: memberA, ownerUserId: memberA, name: 'm', urn: `${orgA.urn}:m-${n}` } });
     const hidden = (await db.node.create({ data: { memoryId: theirs.id, loc: 'secret-index', name: 'secret', content: 'x' } })).id;
     await db.agent.update({ where: { id: backend.id }, data: { processesIndexRef: hidden } });
-    const out = await call(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: nodeUrn('tasks-two') });
+    const out = await call(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: nodeUrn('tasks-two') });
     expect(out.isError).toBe(false);
     expect(out.text).toContain(`Processes index: ${hidden}`);
     expect(out.text).not.toContain(theirs.urn);
@@ -283,13 +283,13 @@ describe('hadron_agent_set_index_refs — the three states (cor:dmo:050:15, :16)
   });
 
   it('both omitted changes nothing', async () => {
-    const out = await call(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id });
+    const out = await call(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id });
     expect(out.isError).toBe(false);
     expect(await refsOf(backend.id)).toEqual({ tasksIndexRef: ids.tasks, processesIndexRef: ids.processes });
   });
 });
 
-describe('hadron_agent_set_index_refs — refusals, as the resolver gives them', () => {
+describe('amalit_agent_set_index_refs — refusals, as the resolver gives them', () => {
   let backend: Awaited<ReturnType<typeof orgAgent>>;
   let index: string;
 
@@ -302,20 +302,20 @@ describe('hadron_agent_set_index_refs — refusals, as the resolver gives them',
   it('a member who does not manage the Agent', async () => {
     const err = await wireIndex(memberA, { ref: backend.id, tasksIndexRef: null });
     expect(err.startsWith('[FORBIDDEN] '), err).toBe(true); // as the tool description says
-    expect(await call(memberA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null })).toEqual({ isError: true, text: err });
+    expect(await call(memberA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null })).toEqual({ isError: true, text: err });
     expect((await refsOf(backend.id)).tasksIndexRef).toBe(index);
   });
 
   it('NODE_NOT_FOUND: a target the manager can\'t read', async () => {
     const theirs = await db.memory.create({ data: { class: 'personal', userId: memberA, ownerUserId: memberA, name: 'm', urn: `${orgA.urn}:m-${n}` } });
     const hidden = (await db.node.create({ data: { memoryId: theirs.id, loc: 'idx', name: 'idx', content: 'x' } })).id;
-    await expectParity(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: hidden },
+    await expectParity(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: hidden },
       () => wireIndex(adminA, { ref: backend.id, tasksIndexRef: hidden }), 'NODE_NOT_FOUND');
   });
 
   it('AGENT_NOT_FOUND: a retired Agent', async () => {
     await db.agent.update({ where: { id: backend.id }, data: { deletedAt: new Date() } });
-    await expectParity(adminA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null },
+    await expectParity(adminA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null },
       () => wireIndex(adminA, { ref: backend.id, tasksIndexRef: null }), 'AGENT_NOT_FOUND');
   });
 });
@@ -333,23 +333,23 @@ describe('codes the GraphQL formatter assigns reach the tool exactly as on the w
   });
 
   it('URN_NOT_QUALIFIED: a bare slug as the child, both tools', async () => {
-    await expectParity(adminA, 'hadron_agent_set_base', { agentRef: 'backend-engineer', baseRef: null },
+    await expectParity(adminA, 'amalit_agent_set_base', { agentRef: 'backend-engineer', baseRef: null },
       () => wireBase(adminA, 'backend-engineer', null), 'URN_NOT_QUALIFIED');
-    await expectParity(adminA, 'hadron_agent_set_index_refs', { agentRef: 'backend-engineer', tasksIndexRef: null },
+    await expectParity(adminA, 'amalit_agent_set_index_refs', { agentRef: 'backend-engineer', tasksIndexRef: null },
       () => wireIndex(adminA, { ref: 'backend-engineer', tasksIndexRef: null }), 'URN_NOT_QUALIFIED');
   });
 
   it('URN_NOT_QUALIFIED: a bare slug as the base', async () => {
-    await expectParity(adminA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: 'engineer' },
+    await expectParity(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: 'engineer' },
       () => wireBase(adminA, backend.id, 'engineer'), 'URN_NOT_QUALIFIED');
   });
 
   it('the ambiguous legacy alias, as the child (both tools) and as the base', async () => {
-    await expectParity(adminA, 'hadron_agent_set_base', { agentRef: legacy(), baseRef: null },
+    await expectParity(adminA, 'amalit_agent_set_base', { agentRef: legacy(), baseRef: null },
       () => wireBase(adminA, legacy(), null), 'AmbiguousLegacyUrnError');
-    await expectParity(adminA, 'hadron_agent_set_index_refs', { agentRef: legacy(), processesIndexRef: null },
+    await expectParity(adminA, 'amalit_agent_set_index_refs', { agentRef: legacy(), processesIndexRef: null },
       () => wireIndex(adminA, { ref: legacy(), processesIndexRef: null }), 'AmbiguousLegacyUrnError');
-    await expectParity(adminA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: legacy() },
+    await expectParity(adminA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: legacy() },
       () => wireBase(adminA, backend.id, legacy()), 'AmbiguousLegacyUrnError');
   });
 });
@@ -359,8 +359,8 @@ describe('#1944 — an Agent the caller can\'t read answers like an absent one, 
     const secret = await orgAgent(orgA, 'secret');
     const nobody = `hrn:agent:${orgA.urn}:nobody`;
     for (const [tool, args] of [
-      ['hadron_agent_set_base', (ref: string) => ({ agentRef: ref, baseRef: null })],
-      ['hadron_agent_set_index_refs', (ref: string) => ({ agentRef: ref, tasksIndexRef: null })],
+      ['amalit_agent_set_base', (ref: string) => ({ agentRef: ref, baseRef: null })],
+      ['amalit_agent_set_index_refs', (ref: string) => ({ agentRef: ref, tasksIndexRef: null })],
     ] as const) {
       const real = await call(adminB, tool, args(`hrn:agent:${secret.urn}`));
       const guessed = await call(adminB, tool, args(nobody));
@@ -372,7 +372,7 @@ describe('#1944 — an Agent the caller can\'t read answers like an absent one, 
 
   it('a member who can read the child but not manage it still gets FORBIDDEN, as the descriptions say', async () => {
     const backend = await orgAgent(orgA, 'backend-engineer');
-    expect((await call(memberA, 'hadron_agent_set_base', { agentRef: backend.id, baseRef: null })).text).toMatch(/^\[FORBIDDEN\] /);
-    expect((await call(memberA, 'hadron_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null })).text).toMatch(/^\[FORBIDDEN\] /);
+    expect((await call(memberA, 'amalit_agent_set_base', { agentRef: backend.id, baseRef: null })).text).toMatch(/^\[FORBIDDEN\] /);
+    expect((await call(memberA, 'amalit_agent_set_index_refs', { agentRef: backend.id, tasksIndexRef: null })).text).toMatch(/^\[FORBIDDEN\] /);
   });
 });

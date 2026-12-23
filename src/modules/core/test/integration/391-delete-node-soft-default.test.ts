@@ -1,6 +1,6 @@
 /**
  * #391 follow-up: GraphQL deleteNode soft-deletes by default (matching the
- * hadron_delete_node MCP tool), with hard: true for an irreversible row delete.
+ * amalit_delete_node MCP tool), with hard: true for an irreversible row delete.
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
@@ -131,7 +131,7 @@ describe('deleteNode recursive: deletes the whole loc-subtree', () => {
   });
 });
 
-describe('deleteNode: idempotency + hard-delete safeguards (parity with hadron_delete_node)', () => {
+describe('deleteNode: idempotency + hard-delete safeguards (parity with amalit_delete_node)', () => {
   const codeOf = (e: unknown) => (e as { extensions?: { code?: string } }).extensions?.code;
   let memAId: string;
   const idOf: Record<string, string> = {};

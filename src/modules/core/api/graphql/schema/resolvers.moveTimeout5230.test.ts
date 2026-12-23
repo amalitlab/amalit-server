@@ -179,7 +179,7 @@ describe('a move whose transaction expires', () => {
     moveNode: (id: string) => M.moveNode(null, { sourceRef: id, targetUrn: nodeUrn(dest, 'moved') }, ctx()),
     planNodeMove: (id: string) => M.planNodeMove(null, { sourceRef: id, targetUrn: nodeUrn(dest, 'moved') }, ctx()),
   };
-  const mcpMove = (target: string, overwrite = false) => createTestableMcpServer(auth()).callToolText('hadron_move_node', {
+  const mcpMove = (target: string, overwrite = false) => createTestableMcpServer(auth()).callToolText('amalit_move_node', {
     urn: nodeUrn(src, 'big'), targetUrn: nodeUrn(dest, target), overwrite,
   });
 

@@ -2,7 +2,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../../../platform/lib/workerSignature
 /**
  * #1707 — a worker's model family (cor:agt:060:04): the derivation from a
  * session's reported model and tool, the explicit `family` argument on
- * startSession and hadron_start_session, and `Worker.family`, which follows
+ * startSession and amalit_start_session, and `Worker.family`, which follows
  * the binding — set while a session is live, gone once it ends.
  */
 

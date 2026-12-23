@@ -32,17 +32,17 @@ export function registerEdgeTools(
 ): void {
   const { auth, objectCtx } = deps;
 
-  // ── hadron_create_edge ───────────────────────────────────────────────────────────
+  // ── amalit_create_edge ───────────────────────────────────────────────────────────
   //
-  // Issue #183 — hadron_update_node.edges replaces the full outgoing-edge set,
+  // Issue #183 — amalit_update_node.edges replaces the full outgoing-edge set,
   // which means the only way to add a single edge to an existing node
-  // without hadron_create_edge is to re-send EVERY existing edge plus the new
+  // without amalit_create_edge is to re-send EVERY existing edge plus the new
   // one. Easy to drop edges by accident. This tool fills that gap with
   // an idempotent single-edge insert that leaves all other edges alone.
 
   server.tool(
-    'hadron_create_edge',
-    'Add a single outgoing edge from one node to another. Non-destructive — leaves all other edges on the source node intact (unlike hadron_update_node, which replaces the full edge set). Idempotent: re-running the same edge at the same loc is a no-op (loc is the edge identity; omit it and the same source/target/name always derive the same loc). An occupied loc with different endpoints or metadata returns [edge_loc_conflict]. Both endpoints may be given as an ID-shape PK OR a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). Prefer the PK: it is immutable, so an edge created against it survives a later move/rename of the node, whereas a URN does not (#322). Both endpoints must already exist — use hadron_create_node first to create them. Cross-memory edges are supported, but the caller must have read access on the target memory.',
+    'amalit_create_edge',
+    'Add a single outgoing edge from one node to another. Non-destructive — leaves all other edges on the source node intact (unlike amalit_update_node, which replaces the full edge set). Idempotent: re-running the same edge at the same loc is a no-op (loc is the edge identity; omit it and the same source/target/name always derive the same loc). An occupied loc with different endpoints or metadata returns [edge_loc_conflict]. Both endpoints may be given as an ID-shape PK OR a fully-qualified node URN (hrn:node:<root>:<memory>:<loc>). Prefer the PK: it is immutable, so an edge created against it survives a later move/rename of the node, whereas a URN does not (#322). Both endpoints must already exist — use amalit_create_node first to create them. Cross-memory edges are supported, but the caller must have read access on the target memory.',
     SHAPE_HADRON_CREATE_EDGE,
     async ({ sourceUrn, targetUrn, name, loc, description, isRunnable, type }) => {
       const result = await addEdge({ sourceUrn, targetUrn, name, loc, description, isRunnable, type, auth });
@@ -55,11 +55,11 @@ export function registerEdgeTools(
     },
   );
 
-  // ── hadron_update_edge / hadron_delete_edge (#835) ───────────────────────────
+  // ── amalit_update_edge / amalit_delete_edge (#835) ───────────────────────────
   //
   // GraphQL has had full edge CRUD since spec 037; MCP exposed only
-  // hadron_create_edge. So an agent wanting to change ONE edge's name had
-  // exactly one route: hadron_update_node(edges:), which REPLACES the node's
+  // amalit_create_edge. So an agent wanting to change ONE edge's name had
+  // exactly one route: amalit_update_node(edges:), which REPLACES the node's
   // whole outgoing set — a whole-set overwrite to express a single-edge intent.
   // It returns "Node updated" and reports nothing about the edges it dropped.
   //
@@ -69,8 +69,8 @@ export function registerEdgeTools(
   // revision behavior are the resolver's, not a second copy.
 
   server.tool(
-    'hadron_update_edge',
-    'Change ONE existing edge\'s METADATA in place — its name, type, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use hadron_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
+    'amalit_update_edge',
+    'Change ONE existing edge\'s METADATA in place — its name, type, loc, description, runnability, routing priority, routing condition, or data. Non-destructive: every other edge on the source node is left alone. This is the tool to reach for when you want to relabel a single relationship; do NOT use amalit_update_node(edges:) for that, as it replaces the node\'s entire outgoing edge set and silently deletes the edges you did not re-supply. Only the fields you pass are changed; pass null to CLEAR a nullable field. This tool canNOT move an edge to a different source or target — endpoints are fixed at creation, so re-point a relationship by deleting the edge and creating a new one. The edge may be given as an ID-shape PK or a fully-qualified edge URN (hrn:edge:<root>:<memory>:<loc>).',
     SHAPE_HADRON_UPDATE_EDGE,
     async ({ edgeRef, name, loc, description, isRunnable, priority, condition, data, type }) => {
       try {
@@ -84,7 +84,7 @@ export function registerEdgeTools(
         );
         const e = edge as EdgeUpdateReadback & { memoryId: string };
         // #6948: the resolver judged the rename's advice behind the GraphQL gate. MCP adds the explicit-ref memory read
-        // (as hadron_create_edge does), which is only stricter: so when the resolver found any, look again behind it.
+        // (as amalit_create_edge does), which is only stricter: so when the resolver found any, look again behind it.
         const advice = takeReverseEdgeWarnings(edge as object).length
           ? await mcpReverseEdgeWarnings(auth, [edge as { sourceId: string; targetId: string; name: string | null; memoryId: string; loc: string }])
           : [];
@@ -100,14 +100,14 @@ export function registerEdgeTools(
             + renderReverseEdgeAdvice(advice),
         );
       } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'hadron_update_edge');
+        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => unstorableTextText(err) ?? String((err as Error)?.message ?? err), 'amalit_update_edge');
       }
     },
   );
 
   server.tool(
-    'hadron_delete_edge',
-    'Delete ONE edge. Non-destructive to everything else: the source and target nodes and all their other edges are untouched. Use this rather than hadron_update_node(edges:) with the edge omitted — that argument replaces the whole set and would delete the node\'s other edges too. The edge may be given as an ID-shape PK or a fully-qualified edge URN.',
+    'amalit_delete_edge',
+    'Delete ONE edge. Non-destructive to everything else: the source and target nodes and all their other edges are untouched. Use this rather than amalit_update_node(edges:) with the edge omitted — that argument replaces the whole set and would delete the node\'s other edges too. The edge may be given as an ID-shape PK or a fully-qualified edge URN.',
     SHAPE_HADRON_DELETE_EDGE,
     async ({ edgeRef }) => {
       try {
@@ -115,7 +115,7 @@ export function registerEdgeTools(
         const removed = await nodeMutations.removeEdge({}, { edgeRef }, objectCtx());
         return textResult(`Edge deleted: ${edgeRef}` + sourceEdgeSetLine(removed.sourceEdgeSetSeq));
       } catch (err) {
-        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'hadron_delete_edge');
+        return roleWriterRefusalText(err) !== null ? refusalResult(roleWriterRefusalText(err) as string) : toolErrorResult(err, () => String((err as Error)?.message ?? err), 'amalit_delete_edge');
       }
     },
   );

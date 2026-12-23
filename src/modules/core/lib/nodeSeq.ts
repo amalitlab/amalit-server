@@ -1,6 +1,6 @@
 /**
  * Sibling ordering helper, shared by the two single-node create surfaces
- * (the GraphQL `upsertNode` resolver and the MCP `hadron_create_node` tool) so they
+ * (the GraphQL `upsertNode` resolver and the MCP `amalit_create_node` tool) so they
  * assign `seq` identically.
  *
  * Rule (task): when a new node is added to an ALREADY-ORDERED sibling list it
@@ -21,7 +21,7 @@ import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePat
  *
  * Siblings = the direct children of the new node's parent loc within the same
  * memory (same depth, same parent prefix) — the same direct-child rule
- * `hadron_get_next_node` uses to walk ordered children.
+ * `amalit_get_next_node` uses to walk ordered children.
  * For automatic nested creates, call on the writing transaction AFTER its
  * existing ancestor locks; the parent key serializes read-max plus insert (#443).
  * Root callers take K (`lockRootSiblings`) first (#443, root-only slice).

@@ -241,7 +241,7 @@ describe('the expiry boundary, on a controlled clock (R5, cor:agt:020:03)', () =
   });
 });
 
-// #3082: 'acceptance 3' (MCP renderings of hadron_get_worker / hadron_team_roster) removed, both tools are disabled on MCP. The reason
+// #3082: 'acceptance 3' (MCP renderings of amalit_get_worker / amalit_team_roster) removed, both tools are disabled on MCP. The reason
 // values stay pinned through Worker.checkStatus in acceptance 1/2 above.
 
 describe('acceptance 4: the reason discloses nothing new', () => {
@@ -252,7 +252,7 @@ describe('acceptance 4: the reason discloses nothing new', () => {
     }
   });
 
-  // #3082: the MCP stranger-read pin (hadron_get_worker) is removed with the tool; the masking it proved is the resolver's, pinned by
+  // #3082: the MCP stranger-read pin (amalit_get_worker) is removed with the tool; the masking it proved is the resolver's, pinned by
   // the first test of this block (Worker.checkStatus is null for a caller who cannot read it).
 
   it('the SDL adds only the closed reason enum: no session id or timestamp', () => {

@@ -1,6 +1,6 @@
 /** #3998: client metadata is grant-derived; sealed attribution never authorizes a current person. */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { pageArgs, pageEnvelope } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { boundWorkerId } from '../../../../shared/lib/boundWorker.js';
 import { currentActor } from '../../../../shared/lib/requestActor.js';
@@ -13,7 +13,7 @@ import { secretRevealUrl } from '../../../auth/lib/signing/ceremonyUrl.js';
 type Args = { limit?: number | null; offset?: number | null; activeOnly?: boolean };
 
 /** A user id in an authenticated context does not turn an App key or an erased account into a person. */
-async function currentPerson(ctx: Context): Promise<string | null> {
+async function currentPerson(ctx: ContextBase): Promise<string | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   return (await ctx.db.user.findFirst({ where: { id: ctx.userId, deletedAt: null }, select: { id: true } }))?.id ?? null;
 }
@@ -62,7 +62,7 @@ type ReadClientRow = {
  * `from` adds what the audience needs to the tables c, g and a; `group` is the key a page belongs to. A group with no visible
  * client is absent. A take of zero is count-only.
  */
-async function pages(ctx: Context, { take, skip, activeOnly }: PageWindow, q: { from: Prisma.Sql; group: Prisma.Sql; audience: Prisma.Sql; fullId: Prisma.Sql }, viewerPersonUserId: string | null) {
+async function pages(ctx: ContextBase, { take, skip, activeOnly }: PageWindow, q: { from: Prisma.Sql; group: Prisma.Sql; audience: Prisma.Sql; fullId: Prisma.Sql }, viewerPersonUserId: string | null) {
   const live = Prisma.sql`(c.ended_at IS NULL AND g.issuer_user_id IS NOT NULL AND ${grantLiveSql('g', Prisma.sql`clock.now`)})`;
   const rows = await ctx.db.$queryRaw<Array<{ page: string; total: number } & (ReadClientRow | { id: null })>>(Prisma.sql`
     WITH clock AS MATERIALIZED (SELECT ${GRANT_DB_NOW} AS now),
@@ -133,7 +133,7 @@ export interface ReadClientPageRequest extends PageWindow, ReadClientViewer { se
  * full ids only for the current issuer or holder. The person and the managed Apps are read once, and each distinct window and
  * viewer is one statement, whatever the number of secrets. The manager flag is judged per App. Answers in the order asked.
  */
-export async function readClientPages(ctx: Context, requests: readonly ReadClientPageRequest[]) {
+export async function readClientPages(ctx: ContextBase, requests: readonly ReadClientPageRequest[]) {
   const userId = await currentPerson(ctx);
   if (!userId) return requests.map(() => pageEnvelope<ReturnType<typeof projectClient>>([], 0, 0));
   const managed = await appsManaged(ctx, [...new Set(requests.map((r) => r.appId))]);

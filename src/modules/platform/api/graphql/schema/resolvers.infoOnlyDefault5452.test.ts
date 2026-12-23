@@ -79,9 +79,9 @@ describe('#5452 the default is info only', () => {
     expect(locsOf(res)).toEqual(['n:info']);
   });
 
-  it.each(MODES)('%s: GraphQL and MCP hadron_find_nodes answer the same unqualified search', async (_m, args) => {
+  it.each(MODES)('%s: GraphQL and MCP amalit_find_nodes answer the same unqualified search', async (_m, args) => {
     const gql = locsOf(await find({ ...args, filter: { memoryRefs: [kb.id] } }));
-    const text = await mcp().callToolText('hadron_find_nodes', { query: (args.query as string) ?? '*', ...(args.mode ? { mode: args.mode } : {}), memoryUrn: kb.urn, limit: 100 });
+    const text = await mcp().callToolText('amalit_find_nodes', { query: (args.query as string) ?? '*', ...(args.mode ? { mode: args.mode } : {}), memoryUrn: kb.urn, limit: 100 });
     expect(gql).toEqual(['n:info']);
     for (const loc of gql) expect(text).toContain(loc);
     for (const t of TYPES.filter((x) => x !== 'info')) expect(text).not.toContain(`n:${t}`);

@@ -15,7 +15,7 @@
  *  - {@link listChatAiConfigChoices}: what a member may choose from. Never a key, key preview or endpoint.
  *  - {@link effectiveChatToolChoice} (#4042): the tool-choice decision of the config a turn would use.
  */
-import type { Prisma, PrismaClient, AiServiceConfig } from '../../../generated/prisma/index.js';
+import type { PrismaClient, AiServiceConfig } from '../../../generated/prisma/index.js';
 import { AiServiceConfigNotFoundError, DEFAULT_AI_CONFIG_NAME, NoAiConfigAvailableError, resolveAiConfigWithFallback } from './aiConfig.js';
 import { chatToolChoiceFor, type ChatToolChoice } from './llm/chatToolChoice.js';
 import { chatLocFilter, pickChatNode, type ChatLocPrincipal } from './chatLoc.js';
@@ -23,7 +23,7 @@ import { chatNotFoundError } from './chatNotFound.js';
 import { translateSessionExpired } from './channels.js';
 import { decryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 /** The marker a chat stores to mean "resolve `default` through the walk" — never a config id. */
 export const CHAT_AI_CONFIG_DEFAULT_CHOICE = 'default';

@@ -3,7 +3,7 @@
  * limit; hrn:node:hadronmemory.com:specs:cor:api:120:03, every surface agrees; hrn:node:hadronmemory.com:specs:cor:dmo:060:22, an
  * attachment gives access to nobody): a `memory.read` grant may name a USER-OWNED knowledge or group memory (`ownerUserId` set).
  * The memory's manager (its owning user) signs it; the App's userless run, and its pure key while the key holds `grant:read`, then
- * read that memory on MCP (`canReadMemory`, `hadron_get_node`, `hadron_find_nodes`) and GraphQL (`memory(ref:)`, `node(ref:)`,
+ * read that memory on MCP (`canReadMemory`, `amalit_get_node`, `amalit_find_nodes`) and GraphQL (`memory(ref:)`, `node(ref:)`,
  * `findNodes`, `memories`) alike, through a grant arm in the record gate. Nothing else changes: personal, private, encrypted and
  * per-user holdings stay refused, form (a) never reaches a user-owned memory, a link stays inert, a person gains nothing.
  *
@@ -90,7 +90,7 @@ async function grantScope(appKeyId: string) {
  * unexpected tool error or text) throws, so a broken surface can never pass as a denial, nor a stray substring as a hit.
  */
 const MCP_GET_MISSING = 'Memory not found.';
-const MCP_FIND_MISSING = 'Memory not found or invalid. Use hadron_list_memories to see what is available.';
+const MCP_FIND_MISSING = 'Memory not found or invalid. Use amalit_list_memories to see what is available.';
 function unexpected(surface: string, answer: unknown): never {
   throw new Error(`${surface}: neither the served answer nor the documented denial: ${JSON.stringify(answer).slice(0, 400)}`);
 }
@@ -104,17 +104,17 @@ async function surfaces(auth: AuthContext, x: Awaited<ReturnType<typeof userOwne
   const mcp = createTestableMcpServer(auth);
   const text = (r: { content: Array<{ type: string; text: string }> }) => r.content.filter((c) => c.type === 'text').map((c) => c.text).join('\n');
 
-  const get = await mcp.callTool('hadron_get_node', { urn: x.urn }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  const get = await mcp.callTool('amalit_get_node', { urn: x.urn }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
   const getText = text(get);
   const mcpGetNode = !get.isError && getText.includes(`\n${x.urn}\n`) && getText.includes(`ID: ${x.n.id}`) && getText.endsWith(x.marker)
-    ? true : get.isError && getText === MCP_GET_MISSING ? false : unexpected('hadron_get_node', get);
+    ? true : get.isError && getText === MCP_GET_MISSING ? false : unexpected('amalit_get_node', get);
 
-  const find = await mcp.callTool('hadron_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
+  const find = await mcp.callTool('amalit_find_nodes', { memoryUrn: `hrn:mem:${x.m.urn}`, query: '*' }) as { isError?: boolean; content: Array<{ type: string; text: string }> };
   const findText = text(find);
   const mcpFindNodes = !find.isError && findText.includes(`**${x.urn}** (id: ${x.n.id})`)
-    // hadron_find_nodes answers a missing memory as a plain (non-error) text result (server.ts, the memoryUrn branch); the
+    // amalit_find_nodes answers a missing memory as a plain (non-error) text result (server.ts, the memoryUrn branch); the
     // tool's contract is text only, so the served and missing answers are both judged on the exact rendered text.
-    ? true : !find.isError && findText === MCP_FIND_MISSING ? false : unexpected('hadron_find_nodes', find);
+    ? true : !find.isError && findText === MCP_FIND_MISSING ? false : unexpected('amalit_find_nodes', find);
 
   const rec = (await gqlData(auth, MEMORY, { ref: x.m.id })).memory;
   const record = rec?.id === x.m.id ? true : rec === null ? false : unexpected('memory(ref:)', rec);

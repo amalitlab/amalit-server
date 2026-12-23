@@ -74,8 +74,12 @@ export const authTypeResolvers = {
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.externalAppId ?? null) : null,
     linkedAt: async (u: { id: string; linkedAt?: Date | null }, _: unknown, ctx: AuthRequest) =>
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.linkedAt ?? null) : null,
-    roles: async (u: { id: string; roles?: string[] }, _: unknown, ctx: AuthRequest) =>
-      (await canSeeUserPersonalFields(ctx, u.id)) ? (u.roles ?? []) : [],
+    // #8094 (item 7 of #7702): a worker session's credential acts with no platform role (`carriesNoPlatformRole`), so on the
+    // holder's own row it shows the roles the request acts with (`ctx.roles`, `[]` by construction), not the row's.
+    roles: async (u: { id: string; roles?: string[] }, _: unknown, ctx: AuthRequest) => {
+      if (ctx.workerCredential && u.id === ctx.userId) return ctx.roles ?? [];
+      return (await canSeeUserPersonalFields(ctx, u.id)) ? (u.roles ?? []) : [];
+    },
     maxReferrals: async (u: { id: string; maxReferrals?: number | null }, _: unknown, ctx: AuthRequest) =>
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.maxReferrals ?? null) : null,
     // #384: field-level visibility. name/email are PII — withheld (null)

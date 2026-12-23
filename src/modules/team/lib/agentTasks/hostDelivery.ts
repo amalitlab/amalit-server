@@ -36,6 +36,7 @@ import { WAKE_PROOF_MAX_AGE_MS } from '../tickers/wakeProof.js';
 import { activeInsideWindow, EXEMPT_PENDING, unackedWakeAges } from './darkWorker.js';
 import { loadLastGapEnd } from '../../../proj/lib/agentTasks/stallGap.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const HOST_DELIVERY_EVENT_TYPE = 'alarm.host-delivery';
 export const HOST_DELIVERY_RECOVERED_EVENT_TYPE = 'host.delivery-recovered';
@@ -155,7 +156,7 @@ const silentPast = (host: HostView, windowSeconds: number, now: Date) => now.get
  * wake that holds no reservation, is not budget-exempt and finds no free slot is withheld, and so not counted. On the day
  * after a spent budget, no such wake's age starts before this UTC day: the time it was withheld is not the host's.
  */
-async function countedWakeAges(db: PrismaClient, app: AppRow, workerIds: string[], now: Date): Promise<Map<string, number>> {
+async function countedWakeAges(db: DbClient, app: AppRow, workerIds: string[], now: Date): Promise<Map<string, number>> {
   const windowSeconds = app.deliveryHostAlarmWindowSeconds;
   // Dynamic: resolvers.teamChat imports modules that import this one.
   const { locateTeamChatChannel } = await import('../../../platform/api/graphql/schema/resolvers.teamChat.js');
@@ -209,7 +210,7 @@ async function raise(db: PrismaClient, appId: string, hostId: string, now: Date)
       const [host] = await loadHosts(tx, appId, hostId);
       if (!host || !silentPast(host, app.deliveryHostAlarmWindowSeconds, now)) return null;
       if (await tx.hostDeliveryEpisode.findFirst({ where: { appId, hostId, endedAt: null }, select: { id: true } })) return null;
-      const ages = await countedWakeAges(tx as unknown as PrismaClient, app, host.workerIds, now);
+      const ages = await countedWakeAges(tx, app, host.workerIds, now);
       if (ages.size === 0) return null;
       const oldest = Math.max(...ages.values());
       const wakeStart = new Date(now.getTime() - oldest * 1000);

@@ -1,5 +1,5 @@
 /**
- * `core`'s node removal and relocation over MCP: `hadron_delete_node` and `hadron_move_node` (#7499, PR 4 of 4: moved from
+ * `core`'s node removal and relocation over MCP: `amalit_delete_node` and `amalit_move_node` (#7499, PR 4 of 4: moved from
  * the composition's MCP server).
  *
  * What they asked of the modules above now goes through what `core` declares: the boot-prompt family's claim and the
@@ -14,6 +14,7 @@ import { generateId } from '../../../shared/lib/id.js';
 import { CHAT_SEQ_CONFLICT_MESSAGE, isChatSeqUniqueViolation } from '../../../shared/lib/prismaErrors.js';
 import { refusalText } from '../../../shared/lib/refEcho.js';
 import { retryOnDeadlock } from '../../../shared/lib/serializableRetry.js';
+import { MemoryWriteConflictError, mapDeadlockToMemoryWriteConflictError } from '../lib/memoryLockConflict.js';
 import { UrnNotQualifiedError, assertFullyQualifiedUrn, splitNodeUrn } from '../../../shared/lib/urn.js';
 import { type AmalitMcpServer } from '../../../shared/mcp/amalitMcpServer.js';
 import { textResult } from '../../../shared/mcp/textResult.js';
@@ -58,7 +59,7 @@ import { SHAPE_HADRON_DELETE_NODE, SHAPE_HADRON_MOVE_NODE } from './coreToolShap
 import { MemoryWriteAccessChangedDuringWriteError, MoveSourceBeyondReadError, assertLockedMemoryWriteAccess } from './edgeWriters.js';
 import { emptyNodeLocRefusal, refusalResult, toolErrorResult } from './toolError.js';
 import { nodeUrn, resolveMemoryByUrn, resolveVisibleMemoryByUrn } from './urnResolution.js';
-import { GraphQLError, GraphQLError as ScopeGraphQLError } from 'graphql';
+import { GraphQLError } from 'graphql';
 
 export function registerNodeDeleteMoveTools(
   server: AmalitMcpServer,
@@ -66,7 +67,7 @@ export function registerNodeDeleteMoveTools(
 ): void {
   const recoveryCtx = (): Context => mcpRecoveryCtx(auth);
 
-  // ── hadron_delete_node ────────────────────────────────────────────────────────
+  // ── amalit_delete_node ────────────────────────────────────────────────────────
   //
   // #180 Bug 1 — agents had no way to remove a node they created in error.
   // Soft-delete is the default; `hard: true` opts into the row delete.
@@ -105,7 +106,7 @@ export function registerNodeDeleteMoveTools(
   // count runs on a fresh snapshot taken after the lock is granted.
 
   server.tool(
-    'hadron_delete_node',
+    'amalit_delete_node',
     `Delete a node. Soft-delete by default (sets deletedAt; node disappears from find/read/list and is excluded from Related / Referenced-by edge surfaces). Pass \`hard: true\` to remove the row entirely.
 
 Hard-delete cascades to Edge (both directions) and NodeRevision via FK. PendingEdge source-side rows also cascade via FK, but the target-side column is intentionally not a foreign key — those rows are deleted explicitly inside the same transaction. UsageEvent.nodeId is SetNull so audit history is preserved.
@@ -165,7 +166,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       // FOR SHARE below and can deadlock with another share holder that then wants the root node's row. Re-run the
       // whole transaction on 40P01 (each attempt re-takes its locks, re-checks write access and re-reads; an aborted
       // attempt wrote nothing) instead of surfacing the deadlock as an internal error. Nothing in the body acts outside
-      // the database (the pending-edge reconcile runs after commit). hadron_update_node is NOT wrapped (out of #5798's scope).
+      // the database (the pending-edge reconcile runs after commit). amalit_update_node is NOT wrapped (out of #5798's scope).
       const result: DeleteResult = await retryOnDeadlock(() => db.$transaction(async (tx) => {
         pendingSourceMemories = []; // a retried attempt starts clean
         // Keep the dead-Channel cleanup verdict stable through the delete.
@@ -309,7 +310,7 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
       // trade-off as GraphQL deleteNode (see the comment there).
       }, { timeout: 120_000 }));
       await reconcilePendingEdgeCounts(db, pendingSourceMemories).catch((err) =>
-        console.warn('[hadron_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
+        console.warn('[amalit_delete_node] pending-edge count reconcile failed (the periodic repair will fix it):', err),
       );
 
       if ('refused' in result) {
@@ -375,13 +376,13 @@ Refuses if the node has descendants under its URN prefix unless \`recursive: tru
     },
   );
 
-  // ── hadron_move_node ──────────────────────────────────────────────────────────
+  // ── amalit_move_node ──────────────────────────────────────────────────────────
 
   server.tool(
-    'hadron_move_node',
+    'amalit_move_node',
     `Move or rename a node, optionally across memories. The node keeps its stable ID so all edge references remain valid. Both URNs MUST be fully qualified (hrn:node:<root>:<memory>:<loc>).
 
-Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call hadron_delete_node (hard: true) on the target first if you need that.
+Collision policy: if a live node already occupies \`targetUrn\`, the call refuses with a URN_ALREADY_EXISTS error. Pass \`overwrite: true\` to soft-delete the existing target first; the evicted row is re-stamped to \`<loc>__deleted-<full-id>\` so the unique \`(loc, memoryId)\` constraint doesn't block. Hard-overwrite isn't supported — call amalit_delete_node (hard: true) on the target first if you need that.
 
 Descendants move WITH the node (#768): a node's loc-subtree (every node whose loc is prefixed by \`<loc>:\`) is rebased onto the new loc, so children's URNs follow the parent. This works within one memory OR across memories (#781) — a different memory in \`targetUrn\` relocates the whole subtree there, carrying the moved nodes' embeddings and rewriting the edges whose source moved to the destination memory. A boundary edge to a node left behind becomes a cross-memory edge (its far endpoint is access-gated on read). Moving out of a shared personal memory is the owner's alone: a share grantee, writer included, is refused. Edges that touch the moved subtree are kept in step (#2947): a DERIVED edge loc (one built from its endpoints and name) is re-derived from the new endpoints, an AUTHORED loc is left as written, and every edge URN the move changes keeps its OLD URN resolving; the response lists them. A collision at any DESCENDANT slot refuses the whole move (overwrite only evicts the explicitly-named target loc).
 
@@ -389,7 +390,7 @@ The node's \`name\` (its human-authored display title) is PRESERVED — a move c
 
 Atomicity: collision-evict → per-node NodeRevision snapshot → subtree move all run inside a single db.$transaction so a partial failure cannot leave the URN slot empty.
 
-On success returns the moved node's record: new URN, name, type, tags, edge counts, and immediate-child count (empty sections omitted). A cross-memory move also reports raw relative content links that now miss or point to a different node; content is not rewritten.`,
+On success returns the moved node's record: new URN, name, type, tags, edge counts, and immediate-child count (empty sections omitted). A cross-memory move also reports raw relative content links that now miss or point to a different node; content is not rewritten. A deadlock the move loses is re-run for you; if every attempt loses, the call refuses with the retryable [memory_write_conflict] (re-run the same call).`,
     SHAPE_HADRON_MOVE_NODE,
     async ({ urn: rawFrom, targetUrn: rawTo, overwrite, renameToLeaf, authoredWith }) => {
       // Spec 022: qualification at the API boundary for both source and target.
@@ -432,7 +433,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
       try {
         validateLocOrThrow(toLoc, 'toLoc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_move_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_move_node:validateLoc');
       }
 
       const existing = await db.node.findUnique({
@@ -485,9 +486,9 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         // #5855: overwriting the root page soft-deletes it (the #5640 capture trigger) and a move onto the slug loc fires the
         // clear trigger; either trigger's `UPDATE memories` can deadlock with another share holder of that row. A 40P01
         // aborts the whole transaction, so each deadlock attempt re-runs the archive-plan loop from scratch, with its own
-        // per-attempt state and transaction budget, as hadron_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
-        // surfaces unchanged, as the internal error it was before.
-        const completed = await mapMoveExpiry(() => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
+        // per-attempt state and transaction budget, as amalit_delete_node does (#5798). Past DEADLOCK_RETRIES the 40P01
+        // answers the typed [memory_write_conflict] (#1777).
+        const completed = await mapMoveExpiry(() => mapDeadlockToMemoryWriteConflictError(fromMemory.id, () => retryOnDeadlock(() => withArchivePlanRetries(async (timeout) => {
           let relocated: MoveNodeSubtreeResult['moved'] = [];
           let linkWarnings: MoveNodeSubtreeResult['linkWarnings'] = [];
           let edgeUrnChanges: MoveNodeSubtreeResult['edgeUrnChanges'] = [];
@@ -511,7 +512,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
             await authorizeAttempt();
             // #664/#752: moving a node INTO a subtree is the same orphan vector as
             // creating there — lock the destination's ancestor path first (matching
-            // the GraphQL moveNode resolver and hadron_delete_node's own-loc lock),
+            // the GraphQL moveNode resolver and amalit_delete_node's own-loc lock),
             // so a concurrent non-recursive delete of a destination ancestor can't
             // count zero descendants and then let this move land under it. Taken
             // before any row-locking statement to keep advisory-before-row ordering
@@ -566,10 +567,10 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
                 // Re-validate BEFORE reconciling (@copilot, PR #1339): the row
                 // must still be the live node at the authorized (memory, loc),
                 // or this would reconcile — and then rename — a row that moved.
-                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
-                // This direct same-slot rename bypasses moveNodeSubtree but still
-                // snapshots history. Hold the source encryption flag before it.
+                // #1777 D1777-fence: this direct same-slot rename bypasses moveNodeSubtree but still snapshots
+                // history. Hold the source encryption flag (the memory row) before the node row.
                 await tx.$queryRaw`SELECT "id" FROM "memories" WHERE "id" = ${fromMemory.id} FOR SHARE`;
+                await tx.$queryRaw`SELECT "id" FROM "nodes" WHERE "id" = ${existing.id} FOR UPDATE`;
                 await assertLockedMemoryWriteAccess(tx, attemptAuth, fromMemory.id);
                 const still = await tx.node.findUnique({
                   where: { id: existing.id },
@@ -624,6 +625,15 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
               if (existingTarget && !existingTarget.deletedAt && !overwrite) {
                 const targetUrn = await nodeUrn(toLoc, toMemory.id);
                 return { refused: 'urn-exists', targetUrn };
+              }
+              // #1777 D1777-fence (LOCAL F2): an overwrite touches the occupant's node row (soft delete, archive) before
+              // moveNodeSubtree would take the memory rows, so take them here first, sorted, at the mode the move uses
+              // (FOR NO KEY UPDATE: no upgrade later), then judge write access on the locked rows.
+              if (existingTarget) {
+                for (const memoryId of [...new Set([fromMemory.id, toMemory.id])].sort()) {
+                  await tx.$queryRaw`SELECT id FROM memories WHERE id = ${memoryId} FOR NO KEY UPDATE`;
+                }
+                await authorizeAttempt();
               }
               // #1331 — overwriting evicts the occupant: its role's writer level applies.
               if (existingTarget && !existingTarget.deletedAt) {
@@ -725,7 +735,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           // here (mirrors extractParentNodeGraph / cloneMemory).
           { timeout });
           return { result: attemptResult, relocated, linkWarnings, edgeUrnChanges };
-        })));
+        }))));
         result = completed.result;
         relocated = completed.relocated;
         linkWarnings = completed.linkWarnings;
@@ -740,6 +750,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         if (isChatSeqUniqueViolation(e)) {
           return refusalResult(`[chat_message_seq_conflict] ${CHAT_SEQ_CONFLICT_MESSAGE}`);
         }
+        if (e instanceof MemoryWriteConflictError) return refusalResult(e.message); // #1777: retryable, typed
         if (e instanceof ArchivePlanExhaustedError) return refusalResult('The node was moved concurrently; re-read it and retry.');
         if (e instanceof MoveSourceBeyondReadError) return refusalResult('Source memory not found.');
         if (e instanceof MemoryWriteAccessChangedDuringWriteError) return refusalResult(e.message);
@@ -762,7 +773,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
           return refusalResult(`[move_timed_out] ${e.message}`);
         }
 
-        if (e instanceof ScopeGraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
+        if (e instanceof GraphQLError && e.extensions?.code === 'ROLE_GOVERNED' && e.extensions?.op === 'overwrite') {
           return refusalResult(`[role_governed] ${e.message}`);
         }
         if (e instanceof SubtreeMoveSourceChangedError) {
@@ -790,7 +801,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         return textResult(
           `URN_ALREADY_EXISTS: A live node already occupies "${result.targetUrn}". ` +
             `Pass overwrite: true to soft-delete it first and move into its place, ` +
-            `or use hadron_delete_node (hard: true) to compact it before retrying.`,
+            `or use amalit_delete_node (hard: true) to compact it before retrying.`,
         );
       }
 
@@ -814,7 +825,7 @@ On success returns the moved node's record: new URN, name, type, tags, edge coun
         clientId: auth.clientId ?? null,
       });
 
-      // Empty sections omitted, matching hadron_get_node's pattern (PR-189
+      // Empty sections omitted, matching amalit_get_node's pattern (PR-189
       // review feedback).
       const lines: string[] = [
         `Moved "${fromUrn}" → "${toUrn}".`,

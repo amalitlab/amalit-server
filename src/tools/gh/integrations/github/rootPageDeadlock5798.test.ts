@@ -100,12 +100,12 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
     expect(await flagOf()).not.toBeNull();
   });
 
-  it('MCP hadron_delete_node: both writers complete, the root page ends deleted and the flag set', async () => {
+  it('MCP amalit_delete_node: both writers complete, the root page ends deleted and the flag set', async () => {
     const b = await holdMemoryForShare();
     const auth = { userId: adminId, roles: ['READER'], clientId: `user:${adminId}` } as AuthContext;
     const server = createTestableMcpServer(auth, { sessionId: `s-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
     const [door, holder] = await Promise.allSettled([
-      server.callTool('hadron_delete_node', { urn: `${memoryUrn}:${SLUG}` }),
+      server.callTool('amalit_delete_node', { urn: `${memoryUrn}:${SLUG}` }),
       closeCycle(b),
     ]);
     expect(holder.status).toBe('fulfilled');
@@ -126,7 +126,7 @@ describe('#5798 item 1: a root-page delete against a memory share holder does no
     const server = createTestableMcpServer(auth, { sessionId: `s-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
     try {
       const [door, holder] = await Promise.allSettled([
-        server.callTool('hadron_delete_node', { urn: `${memoryUrn}:${SLUG}`, hard: true }),
+        server.callTool('amalit_delete_node', { urn: `${memoryUrn}:${SLUG}`, hard: true }),
         (async () => {
           await waitUntilBlockedBy(b.pid);
           await b.client.query('UPDATE nodes SET name = $1 WHERE id = $2', ['renamed-by-b', rootId]);

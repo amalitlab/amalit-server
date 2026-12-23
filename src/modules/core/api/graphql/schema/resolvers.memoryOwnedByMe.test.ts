@@ -17,7 +17,7 @@
  * `getMemoryAccess` and `scopes.ts` all admitted it. `cor:api:120:03` makes
  * "default = accessible set" DURABLE, so that was a spec violation. It is also
  * the whole of the reported symptom (`hrn:mem:holger:holgers-gear` readable by
- * URN, returned by `hadron_list_memories`, missing from the portal's list):
+ * URN, returned by `amalit_list_memories`, missing from the portal's list):
  * nothing about the DATA needed changing, and no schema change was involved.
  *
  * **#1179:** `filter.ownedByMe`, the memory twin of `agents`/`apps` (#782) —
