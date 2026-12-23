@@ -298,6 +298,15 @@ describe('the App fence', () => {
     expect(await rowsOf()).toEqual([{ account: null, worker: null, task: null, events: 1, ambiguous: 0 }]);
   });
 
+  it('an event another App stamped, with no session or one of that App, is never counted here', async () => {
+    const theirs = await session({ workerId: cid, appId: appB.id, label: 'team-b' });
+    await use({ sessionId: null, appId: appB.id, min: 10 });
+    await use({ sessionId: theirs, appId: appB.id, min: 11 });
+    const ours = await session({ workerId: ada, label: 'team-a' });
+    await use({ sessionId: ours, min: 12 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
+  });
+
   it('an event both stamped with the App and made in its session counts once, under the session', async () => {
     const s = await session({ workerId: ada, label: 'team-a' });
     await use({ sessionId: s, appId: app.id, min: 20 });
