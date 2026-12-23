@@ -24,16 +24,16 @@ beforeEach(async () => {
 
 const auth = (): AuthContext => ({ userId: user.id, appId: app.id, roles: ['READER'], clientId: `user:${user.id}` });
 
-describe('hadron_start_session accountLabel (#7987)', () => {
+describe('amalit_start_session accountLabel (#7987)', () => {
   it('records the label on the session it starts, trimmed', async () => {
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_start_session', { description: 'plain', accountLabel: ' team-a ' });
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_start_session', { description: 'plain', accountLabel: ' team-a ' });
     const id = out.match(/Session started: (\S+)/)?.[1];
     expect(id).toBeTruthy();
     expect((await db.session.findUniqueOrThrow({ where: { id: id! } })).accountLabel).toBe('team-a');
   });
 
   it('refuses a blank label and writes no session', async () => {
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_start_session', { description: 'plain', accountLabel: '  ' });
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_start_session', { description: 'plain', accountLabel: '  ' });
     expect(out).toContain('accountLabel must be an account label');
     expect(await db.session.count()).toBe(0);
   });
