@@ -191,13 +191,13 @@ import {
 import { HADRON_SERVER_VERSION, MCP_SURFACE_CAPABILITIES, buildCommit, getDeploymentInfo, mayReadBuildCommit } from './deploymentInfo.js';
 import { resolvers, type Context } from '../api/graphql/schema/resolvers.js';
 import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema/resolvers.teamChat.js';
-// #1005: the SHARED App-participation predicate (#943) — reused here so
-// reconnect recovery admits exactly whom startSession admitted, rather than a
-// narrower member-row copy that would drift from it.
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
 import { isOwnerOrOrgMember, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { readStateMutations } from '../../modules/team/api/graphql/schema/resolvers.register.js';
+// #1005: the SHARED App-participation predicate (#943) — reused here so
+// reconnect recovery admits exactly whom startSession admitted, rather than a
+// narrower member-row copy that would drift from it.
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,

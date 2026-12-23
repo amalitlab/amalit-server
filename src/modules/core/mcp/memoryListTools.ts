@@ -10,7 +10,8 @@ import type { AuthContext } from '../../auth/middleware/auth.js';
 import type { Context } from '../api/graphql/schema/resolvers.helpers.js';
 import { vectorIndexForList } from '../api/graphql/schema/resolvers.memoryVectorIndex.js';
 import { memoryAccessRules } from '../lib/auth/memoryAccessRules.js';
-import { contextOwnerKind } from '../lib/ownerKinds.js';
+import { OwnerKindMissingError, contextOwnerKind } from '../lib/ownerKinds.js';
+import { CONTEXT_COLUMN } from '../needs.js';
 import { canReadMemory, canWriteToMemory, filterWritableMemoryIds, getMemoryAccess, readableSharedMemoryIds } from './access-control.js';
 import { mcpScopeCtx } from './callContext.js';
 import { refusalResult } from './toolError.js';
@@ -83,7 +84,11 @@ export function registerMemoryListTools(server: AmalitMcpServer, { auth }: { aut
       // App-Key session is intentionally narrower than a user session.
       let scope: string;
       if (auth.appId) {
-        const appUrn = (await contextOwnerKind()?.urnOf({ db, id: auth.appId, includeRemoved: true })) ?? null;
+        // #7902: no registered context kind is a fault (the slot `ownerKinds` is filled at boot), never a line that
+        // names the App by its id; scopeTools.ts answers the same way (#7755).
+        const contextKind = contextOwnerKind();
+        if (!contextKind) throw new OwnerKindMissingError(CONTEXT_COLUMN);
+        const appUrn = (await contextKind.urnOf({ db, id: auth.appId, includeRemoved: true })) ?? null;
         const who = appUrn ? safeEmitEntityUrnV2('app', appUrn) : auth.appId;
         scope = auth.userId
           ? `Scope: user · active App ${who} — this App's agent memories + org-readable memories + your personal memories and those shared with you, scoped to this App.`
