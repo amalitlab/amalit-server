@@ -243,10 +243,10 @@ export function notAssignee(actor: TaskActor, message: string, ext: Record<strin
 export const MAX_OWNER_WALK_DEPTH = 32;
 /**
  * #6577: the coded refusal for a parent chain the rejection cannot follow to the end (a loop, too many levels, or a parent that
- * is gone). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
+ * not in the App). Nothing is written. #7695: the message says what is wrong and what to do, not how the check is built.
  */
 const ancestryRefused = (taskRef: string, why: string): GraphQLError =>
-  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. The task's parent links need repair by an App admin; nothing was changed.`, { taskId: taskRef });
+  taskError('TASK_ANCESTRY_INVALID', `This task cannot be rejected: its chain of parent tasks ${why}. No API changes a task's parent, so the links need repair in the database by the server operator; nothing was changed.`, { taskId: taskRef });
 // #5168: the miss names no task, so `taskId` would only relay the caller's own ref; it is left off.
 const notFound = (_taskRef: string): GraphQLError =>
   taskError('TASK_NOT_FOUND', 'Task not found.');
@@ -2923,7 +2923,7 @@ export const agentTaskMutations = {
       let depth = 0;
       while (root.parentTaskId) {
         const parent = await tx.agentTask.findFirst({ where: { id: root.parentTaskId, appId: app.id } });
-        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that no longer exists in this App');
+        if (!parent) throw ancestryRefused(taskRef, 'names a parent task that is not in this App');
         if (parent.handle === PROJECT_ZERO_HANDLE) break;
         if (walked.has(parent.id)) throw ancestryRefused(taskRef, 'loops back to itself');
         depth += 1;
