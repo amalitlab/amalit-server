@@ -12,14 +12,14 @@ import { describe, expect, it } from 'vitest';
 import * as reference from '../../test/bodyEndReference.js';
 import { BODY_END_MAX_CHARS, lintSpec } from '../specLint.js';
 import { stepFence } from './fences.js';
-import { charsReadForTests, resetCharsReadForTests } from './lookups.js';
+import type { LookupMeter } from './lookups.js';
 import * as pass from './unterminatedHtml.js';
 
 const quiet = (): void => undefined;
 const lookupReads = (body: string): number => {
-  resetCharsReadForTests();
-  pass.neutraliseBodyEnd(body, quiet);
-  return charsReadForTests();
+  const meter: LookupMeter = { chars: 0 };
+  pass.neutraliseBodyEnd(body, quiet, meter);
+  return meter.chars;
 };
 /**
  * What the built-in string searches and regular expressions read while `run` runs. A search counts from where it starts to the end of what it
