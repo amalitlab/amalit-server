@@ -21,7 +21,7 @@ import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
  * paragraph-length summary of `content`, so leaking it plaintext on an
  * encrypted memory would defeat the encryption guarantee for the most
  * informative ~2000 chars per node (the same data the RAG follow-up will
- * vectorize). Trade-off: hadron_find_nodes previews and any future RAG/preview
+ * vectorize). Trade-off: amalit_find_nodes previews and any future RAG/preview
  * surface on encrypted memories require an active session key, the same
  * way `content` reads already do. Documented in PR-201 review round-2.
  *

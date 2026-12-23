@@ -284,12 +284,12 @@ describe('the grant is no longer the boundary: each of these was refused before 
   });
 });
 
-describe('over MCP (hadron_update_node): no grant, the memory\'s gate (#5453 Ask 5; was #3823)', () => {
+describe('over MCP (amalit_update_node): no grant, the memory\'s gate (#5453 Ask 5; was #3823)', () => {
   // An install memory is writable only through the GraphQL door (access-control.ts canWriteToMemory), so MCP reaches the role
   // Agent's own system-memory source.
   const mcpEdit = (urn: string, content = 'via mcp') => {
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
-    return asWorker(() => mcp.callToolText('hadron_update_node', { urn, content }).then((t) => String(t), (e: Error) => e.message));
+    return asWorker(() => mcp.callToolText('amalit_update_node', { urn, content }).then((t) => String(t), (e: Error) => e.message));
   };
   it('admitted without a grant, and again with one, which stays unspent; the worker is recorded', async () => {
     const s = await src(agentMemoryId, 'boot:source');
@@ -310,7 +310,7 @@ describe('over MCP (hadron_update_node): no grant, the memory\'s gate (#5453 Ask
     const mcp = createTestableMcpServer({ userId: admin.id, roles: [], clientId: `user:${admin.id}` });
     const urn = 'hrn:node:g3823.example:agent-sys:boot:source';
     for (const extra of [{ name: 'renamed' }, { properties: { injected: true } }]) {
-      const out = await asWorker(() => mcp.callToolText('hadron_update_node', { urn, content: 'x', ...extra }).then((t) => String(t), (e: Error) => e.message));
+      const out = await asWorker(() => mcp.callToolText('amalit_update_node', { urn, content: 'x', ...extra }).then((t) => String(t), (e: Error) => e.message));
       expect(out).not.toContain('BOOT_PROMPT_WORKER_SESSION_REFUSED');
     }
     expect(await uses(g)).toBe(0);

@@ -42,7 +42,7 @@ export const gitMirrorMutations = {
       }
 
       // #1061 — one write per node the sync actually wrote. This mutation and
-      // the `hadron_sync_graph` MCP tool are the two sync entry points with a
+      // the `amalit_sync_graph` MCP tool are the two sync entry points with a
       // principal to attribute to; the webhook and the startup batch loop
       // deliberately drop `writtenNodes`, because an unattended sync is nobody's
       // usage (PR #1062 review — Copilot).

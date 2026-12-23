@@ -136,7 +136,7 @@ export interface ContextBase extends AuthRequestBase {
   installWritePreview?: boolean;
   /**
    * #1301 — set by an MCP handler that DELEGATES to a GraphQL resolver (e.g.
-   * `hadron_update_node_data` → `updateNodeData`), so a refusal addresses the
+   * `amalit_update_node_data` → `updateNodeData`), so a refusal addresses the
    * caller on the surface they are actually on (@codex, PR #1305). Unset means
    * a GraphQL caller.
    */
@@ -150,7 +150,7 @@ export interface ContextBase extends AuthRequestBase {
   governedCanReplay?: (kind: 'task' | 'review' | 'spec' | 'question') => boolean;
   /**
    * #1329 — set by every MCP context that can reach an authoring write: the gate
-   * `hadron_get_node` applies, so a refusal on MCP calls a task READABLE only if
+   * `amalit_get_node` applies, so a refusal on MCP calls a task READABLE only if
    * MCP can load it. Unset means the GraphQL gate.
    */
   readsAuthorTask?: TaskReadGate;
@@ -1716,8 +1716,8 @@ async function accessibleMemoryIdsWithin(
   // written when App keys had no GraphQL node reads at all. Once the MCP
   // search tools started delegating to Query.findNodes (#403), that stance
   // made this the one gate that disagreed with the MCP layer: the same key
-  // could read every node via hadron_get_node / hadron_list_nodes but every
-  // findNodes-backed search intersected to empty (hadron_find_nodes returned
+  // could read every node via amalit_get_node / amalit_list_nodes but every
+  // findNodes-backed search intersected to empty (amalit_find_nodes returned
   // "No nodes found" for all queries, survey mode included). One predicate,
   // shared — the sessionScopedMemoryIds lesson (#945) again.
   // #1092: this is a RETURN only for a principal whose entire reach IS the App
@@ -1729,7 +1729,7 @@ async function accessibleMemoryIdsWithin(
   //
   // Returning here for a hybrid caller was a silent narrowing: an org member who
   // selected an App lost their ORG memories from `findNodes`, while
-  // `hadron_get_node` on a node in one still succeeded (MCP's `getMemoryAccess`
+  // `amalit_get_node` on a node in one still succeeded (MCP's `getMemoryAccess`
   // unions the App fold with `getOrgReadableMemoryIds`). A selection FOCUSES a
   // request; it never narrows what its driver may read (`cor:acl:020:01`).
   if (ctx.appId && (!ctx.userId || ctx.impersonation)) {
@@ -2641,7 +2641,7 @@ export function assetUrn(memoryUrn: string, assetId: string): string {
 
 // Rank runnable candidates against a loose hint: case-insensitive, matching
 // name/alias/loc/description, exact > prefix > substring.
-// Extracted from hadron_run_task (spec cor:api:060).
+// Extracted from amalit_run_task (spec cor:api:060).
 export function rankByHint<
   T extends { name: string; alias?: string | null; loc: string; description?: string | null },
 >(items: T[], hint: string): T[] {

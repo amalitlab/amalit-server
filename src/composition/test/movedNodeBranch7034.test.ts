@@ -1,6 +1,6 @@
 /**
  * #7034 (cor:urn:030:02: an old address is judged "under exactly the same predicates" as the current one; cor:acl:140:02 Proposed:
- * the branch admits the nodes inside it on a point read): MCP `hadron_get_node` serves a moved node whose CURRENT loc is inside a
+ * the branch admits the nodes inside it on a point read): MCP `amalit_get_node` serves a moved node whose CURRENT loc is inside a
  * `memory.read` branch grant by its OLD address, whatever the old address's own memory is (gone, unreadable, read whole, read by
  * branch). Outside the branch, or with the grant revoked or expired, the answer is byte-identical to a missing node's. A node
  * served this way carries nothing from outside the branch, exactly as by its current address.
@@ -14,7 +14,7 @@ import { seedBranchRig, keyAuth, alicesMemory, activeGrant, rig } from '../../mo
 
 vi.setConfig({ testTimeout: 180_000 });
 
-const get = (urn: string) => createTestableMcpServer(keyAuth()).callToolText('hadron_get_node', { urn });
+const get = (urn: string) => createTestableMcpServer(keyAuth()).callToolText('amalit_get_node', { urn });
 const mk = (memoryId: string, loc: string, content = 'plain') =>
   db.node.create({ data: { id: generateId(), memoryId, loc, name: `n-${loc}`, content } as never });
 const link = (memoryId: string, sourceId: string, targetId: string, loc: string) =>
@@ -68,7 +68,7 @@ const clean = (text: string, urn: string) => text.replaceAll(urn, 'REF');
 
 beforeEach(() => seedBranchRig('mv7034'));
 
-describe('#7034 hadron_get_node: a moved node inside a branch grant, by its old address', () => {
+describe('#7034 amalit_get_node: a moved node inside a branch grant, by its old address', () => {
   it.each(OLD)('old address in a memory that is %s: served', async (old) => {
     const w = await world(old, inBranch);
     const text = await get(w.oldUrn);

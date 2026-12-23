@@ -9,7 +9,7 @@ import { LIST_APPS_DESCRIPTION, NO_ACTIVE_APP_HINT } from './appConfigText.js';
 const server = readFileSync(new URL('./server.ts', import.meta.url), 'utf8');
 
 describe('#7587 the per-repo config folder in the MCP texts', () => {
-  it.each([['the no-active-App advice', NO_ACTIVE_APP_HINT], ['the hadron_list_apps description', LIST_APPS_DESCRIPTION]])(
+  it.each([['the no-active-App advice', NO_ACTIVE_APP_HINT], ['the amalit_list_apps description', LIST_APPS_DESCRIPTION]])(
     '%s names .amalit/config.json first and .hadron/config.json after it',
     (_name, text) => {
       expect(text).toContain('.amalit/config.json');
@@ -21,6 +21,6 @@ describe('#7587 the per-repo config folder in the MCP texts', () => {
   it('server.ts serves those two texts and carries no config path of its own', () => {
     expect(server).not.toMatch(/\.(hadron|amalit)\/config\.json/);
     expect(server).toMatch(/\$\{NO_ACTIVE_APP_HINT\}/);
-    expect(server).toMatch(/'hadron_list_apps',\s*LIST_APPS_DESCRIPTION,/);
+    expect(server).toMatch(/'amalit_list_apps',\s*LIST_APPS_DESCRIPTION,/);
   });
 });

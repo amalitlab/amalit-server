@@ -1,18 +1,18 @@
 /**
- * Regression coverage for issue #976 — hadron_create_node's UPSERT branch
+ * Regression coverage for issue #976 — amalit_create_node's UPSERT branch
  * wrote no NodeRevision — as it stands after #1181.
  *
- * ORIGINAL BUG (#976): hadron_create_node was create-OR-update (#543), and
+ * ORIGINAL BUG (#976): amalit_create_node was create-OR-update (#543), and
  * re-minting an existing loc overwrote the row's content with no recoverable
  * history, while every sibling write surface snapshots the pre-edit state:
- * hadron_update_node, hadron_replace_text / hadron_update_node_data (via the
- * GraphQL resolver), hadron_move_node, and writeNodeCore's own `if (existing)`
+ * amalit_update_node, amalit_replace_text / amalit_update_node_data (via the
+ * GraphQL resolver), amalit_move_node, and writeNodeCore's own `if (existing)`
  * branch. The tell in production was a node still at its creation revision on a node with a
  * post-creation write in usage_events — revSeq is bumped inside the same tx as
  * each revision insert (#696), so a pruned or cleared history would still leave
  * it above its creation value.
  *
- * WHAT #1181 CHANGED, and why most of this file moved: hadron_create_node no
+ * WHAT #1181 CHANGED, and why most of this file moved: amalit_create_node no
  * longer overwrites a LIVE loc at all — it refuses, matching the GraphQL
  * createNode mutation and the runner tool. So "create over an existing live
  * row" is no longer a reachable state, and the tests that drove #976 through it
@@ -25,7 +25,7 @@
  * #976 made a silent overwrite recoverable, #1181 stops most of it happening.
  *
  * The parity test remains the load-bearing one: it pins create-over-existing
- * (now: resurrect) and hadron_update_node to the SAME snapshot shape, so the
+ * (now: resurrect) and amalit_update_node to the SAME snapshot shape, so the
  * two surfaces cannot drift apart again.
  *
  * Test harness: `createTestableMcpServer` drives the real production closure
@@ -70,7 +70,7 @@ async function seedNode(loc: string, over: Record<string, unknown> = {}) {
 
 /**
  * Seed a SOFT-DELETED node — since #1181 this is the only state in which
- * hadron_create_node still lands on an existing row (a live one is refused),
+ * amalit_create_node still lands on an existing row (a live one is refused),
  * and therefore the only way to exercise #976's snapshot-the-prior-state
  * guarantee through this surface.
  */
@@ -100,11 +100,11 @@ beforeEach(async () => {
   fx = { admin, memory };
 });
 
-describe('hadron_create_node over an existing loc — revision history (#976/#1181)', () => {
+describe('amalit_create_node over an existing loc — revision history (#976/#1181)', () => {
   it('snapshots the overwritten content and bumps revSeq', async () => {
     const node = await seedTombstone('ops:overwrite-me');
 
-    const text = await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    const text = await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${node.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
@@ -132,7 +132,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
   it('records the clobbered fields in `changes`, including those reset by omission', async () => {
     const node = await seedTombstone('ops:clobber');
 
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${node.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
@@ -147,7 +147,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
   it('stamps updatedBy on the overwrite', async () => {
     const node = await seedTombstone('ops:stamped');
 
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${node.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
@@ -164,7 +164,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
     await seedNode('ops');
     const child = await seedTombstone('ops:nested:deep');
 
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${child.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
@@ -176,7 +176,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
   });
 
   it('mints NO revision when the loc is free (a real create)', async () => {
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:ops:brand-new`,
       name: 'Brand new',
       content: 'First content',
@@ -197,7 +197,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
       content: 'Tombstoned content',
     });
 
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${ghost.loc}`,
       name: 'Reborn',
       content: 'Fresh content',
@@ -214,7 +214,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
     // review, Copilot).
     const node = await seedTombstone('ops:collection', { objectType: 'competitor' });
 
-    await createTestableMcpServer(adminAuth()).callToolText('hadron_create_node', {
+    await createTestableMcpServer(adminAuth()).callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${node.loc}`,
       name: 'Original name',
       description: 'Original description',
@@ -247,7 +247,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
     // quietly winning.
     const srv = createTestableMcpServer(adminAuth());
     const write = (content: string) =>
-      srv.callToolText('hadron_create_node', {
+      srv.callToolText('amalit_create_node', {
         urn: `hrn:node:${fx.memory.urn}:ops:contested`,
         name: 'Contested',
         content,
@@ -273,7 +273,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
     expect(await db.nodeRevision.count({ where: { nodeId: rows[0].id } })).toBe(0);
   });
 
-  it('produces the same snapshot shape as hadron_update_node (parity)', async () => {
+  it('produces the same snapshot shape as amalit_update_node (parity)', async () => {
     // Two identical nodes, the same edit applied through each surface. The
     // snapshots must agree on everything but their own identity/timestamps —
     // that equivalence is what stops the two surfaces drifting again.
@@ -281,14 +281,14 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
     const viaUpdate = await seedNode('ops:parity-update');
 
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_create_node', {
+    await srv.callToolText('amalit_create_node', {
       urn: `hrn:node:${fx.memory.urn}:${viaCreate.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
       description: 'Original description',
       tags: ['alpha'],
     });
-    await srv.callToolText('hadron_update_node', {
+    await srv.callToolText('amalit_update_node', {
       urn: `hrn:node:${fx.memory.urn}:${viaUpdate.loc}`,
       name: 'Corrected name',
       content: 'Corrected content',
@@ -331,7 +331,7 @@ describe('hadron_create_node over an existing loc — revision history (#976/#11
 
     // The transaction still aborts, but #1695 now catches the database fault
     // before the SDK can expose its revision-table diagnostics to the caller.
-    const result = await createTestableMcpServer(adminAuth()).callTool('hadron_update_node', {
+    const result = await createTestableMcpServer(adminAuth()).callTool('amalit_update_node', {
         urn: `hrn:node:${fx.memory.urn}:${node.loc}`,
         content: 'must not land',
     });

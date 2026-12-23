@@ -118,38 +118,38 @@ async function pinMemoryBeforeNodes(memoryIds: string[], rowIds: () => Promise<s
 
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 describe('memory row before node rows (#1777 D1777-fence)', () => {
-  it('hadron_update_node (no removeEdges)', async () => {
+  it('amalit_update_node (no removeEdges)', async () => {
     const a = await node(mem.id, 'a');
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'changed', reason: 'fence' }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'changed', reason: 'fence' }));
     expect(answer).toBe('ok');
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('changed');
   });
 
-  it('hadron_create_node over a tombstone', async () => {
+  it('amalit_create_node over a tombstone', async () => {
     const t = await node(mem.id, 'tomb', { deletedAt: new Date() });
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [t.id], () => mcp().callToolText('hadron_create_node', { urn: urn('tomb'), name: 'tomb', content: 'revived' }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [t.id], () => mcp().callToolText('amalit_create_node', { urn: urn('tomb'), name: 'tomb', content: 'revived' }));
     expect(answer).toBe('ok');
     expect(await db.node.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ content: 'revived', deletedAt: null });
   });
 
-  it('hadron_create_parent_node (an existing section)', async () => {
+  it('amalit_create_parent_node (an existing section)', async () => {
     const s = await node(mem.id, 'sec');
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [s.id], () => mcp().callToolText('hadron_create_parent_node', { urn: urn('sec'), name: 'Section', description: 'again' }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [s.id], () => mcp().callToolText('amalit_create_parent_node', { urn: urn('sec'), name: 'Section', description: 'again' }));
     expect(answer).toBe('ok');
     expect((await db.node.findUniqueOrThrow({ where: { id: s.id } })).description).toBe('again');
   });
 
-  it('hadron_move_node, same-slot rename', async () => {
+  it('amalit_move_node, same-slot rename', async () => {
     const a = await node(mem.id, 'a', { name: 'old name' });
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('hadron_move_node', { urn: urn('a'), targetUrn: urn('a'), renameToLeaf: true }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('amalit_move_node', { urn: urn('a'), targetUrn: urn('a'), renameToLeaf: true }));
     expect(answer).toBe('ok');
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).name).toBe('a');
   });
 
-  it('hadron_move_node, subtree move across memories (both memory rows, then the subtree)', async () => {
+  it('amalit_move_node, subtree move across memories (both memory rows, then the subtree)', async () => {
     const a = await node(mem.id, 'a');
     const b = await node(mem.id, 'a:b');
-    const answer = await pinMemoryBeforeNodes([mem.id, other.id], () => [a.id, b.id], () => mcp().callToolText('hadron_move_node', { urn: urn('a'), targetUrn: urn('moved', 'other') }));
+    const answer = await pinMemoryBeforeNodes([mem.id, other.id], () => [a.id, b.id], () => mcp().callToolText('amalit_move_node', { urn: urn('a'), targetUrn: urn('moved', 'other') }));
     expect(answer).toBe('ok');
     expect(await db.node.findMany({ where: { id: { in: [a.id, b.id] } }, select: { memoryId: true } })).toEqual([{ memoryId: other.id }, { memoryId: other.id }]);
   });
@@ -201,7 +201,7 @@ describe('memory row before node rows (#1777 D1777-fence)', () => {
 
   it('control: with no holder, the writer is not slowed', async () => {
     const a = await node(mem.id, 'a');
-    expect(await outcome(mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'free', reason: 'fence' }))).toBe('ok');
+    expect(await outcome(mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'free', reason: 'fence' }))).toBe('ok');
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('free');
   });
 });
@@ -227,47 +227,47 @@ function victim(n: number) {
 }
 
 describe('deadlock victim (#1777 D1777-fence)', () => {
-  it('hadron_create_node: one deadlock is re-run and succeeds with one set of effects', async () => {
+  it('amalit_create_node: one deadlock is re-run and succeeds with one set of effects', async () => {
     const v = victim(1);
-    const text = await mcp().callToolText('hadron_create_node', { urn: urn('fresh'), name: 'fresh', content: 'x' });
+    const text = await mcp().callToolText('amalit_create_node', { urn: urn('fresh'), name: 'fresh', content: 'x' });
     expect(v.failed()).toBe(1);
     expect(text).not.toMatch(/memory_write_conflict/);
     expect(await db.node.count({ where: { memoryId: mem.id, loc: 'fresh', deletedAt: null } })).toBe(1);
   });
 
-  it('hadron_create_node: a victim on every attempt answers the typed retryable refusal', async () => {
+  it('amalit_create_node: a victim on every attempt answers the typed retryable refusal', async () => {
     victim(Infinity);
-    const text = await mcp().callToolText('hadron_create_node', { urn: urn('fresh'), name: 'fresh', content: 'x' });
+    const text = await mcp().callToolText('amalit_create_node', { urn: urn('fresh'), name: 'fresh', content: 'x' });
     expect(text).toMatch(/^\[memory_write_conflict\]/);
     expect(await db.node.count({ where: { memoryId: mem.id, loc: 'fresh' } })).toBe(0);
   });
 
-  it('hadron_update_node answers [memory_write_conflict], not an internal error; a stale revision still answers node_write_conflict', async () => {
+  it('amalit_update_node answers [memory_write_conflict], not an internal error; a stale revision still answers node_write_conflict', async () => {
     const a = await node(mem.id, 'a');
     victim(Infinity);
-    expect(await mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'x', reason: 'r' })).toMatch(/^\[memory_write_conflict\]/);
+    expect(await mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'x', reason: 'r' })).toMatch(/^\[memory_write_conflict\]/);
     vi.restoreAllMocks();
-    const stale = await mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'y', reason: 'r', expectedRevision: 2_000_000 });
+    const stale = await mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'y', reason: 'r', expectedRevision: 2_000_000 });
     expect(stale).toMatch(/node_write_conflict/);
     expect(stale).not.toMatch(/memory_write_conflict/);
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
   });
 
-  it('hadron_create_parent_node answers [memory_write_conflict]', async () => {
+  it('amalit_create_parent_node answers [memory_write_conflict]', async () => {
     victim(Infinity);
-    expect(await mcp().callToolText('hadron_create_parent_node', { urn: urn('sec'), name: 'S' })).toMatch(/^\[memory_write_conflict\]/);
+    expect(await mcp().callToolText('amalit_create_parent_node', { urn: urn('sec'), name: 'S' })).toMatch(/^\[memory_write_conflict\]/);
   });
 
-  it('hadron_move_node: one deadlock is re-run and succeeds; every attempt answers the typed refusal', async () => {
+  it('amalit_move_node: one deadlock is re-run and succeeds; every attempt answers the typed refusal', async () => {
     const a = await node(mem.id, 'a');
     const once = victim(1);
-    const text = await mcp().callToolText('hadron_move_node', { urn: urn('a'), targetUrn: urn('b') });
+    const text = await mcp().callToolText('amalit_move_node', { urn: urn('a'), targetUrn: urn('b') });
     expect(once.failed()).toBe(1);
     expect(text).not.toMatch(/memory_write_conflict/);
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).loc).toBe('b');
     vi.restoreAllMocks();
     victim(Infinity);
-    expect(await mcp().callToolText('hadron_move_node', { urn: urn('b'), targetUrn: urn('c') })).toMatch(/^\[memory_write_conflict\]/);
+    expect(await mcp().callToolText('amalit_move_node', { urn: urn('b'), targetUrn: urn('c') })).toMatch(/^\[memory_write_conflict\]/);
   });
 
   it('mergeMemories and extractParentNodeToMemory answer MEMORY_WRITE_CONFLICT', async () => {
@@ -279,7 +279,7 @@ describe('deadlock victim (#1777 D1777-fence)', () => {
   });
 });
 
-describe('hadron_update_node with removeEdges: structure lock before the memory row (#1777 D1777-fence)', () => {
+describe('amalit_update_node with removeEdges: structure lock before the memory row (#1777 D1777-fence)', () => {
   const edge = async (sourceId: string, targetId: string, name: string) =>
     db.edge.create({ data: { id: generateId(), memoryId: mem.id, sourceId, targetId, name, loc: `${name}:${sourceId.slice(-4)}` } });
 
@@ -298,7 +298,7 @@ describe('hadron_update_node with removeEdges: structure lock before the memory 
       await gate;
     }, { timeout: 60_000 });
     await ready;
-    const writer = outcome(mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [old.id], addEdges: [{ targetUrn: urn('c'), name: 'fresh' }], reason: 'fence' }));
+    const writer = outcome(mcp().callToolText('amalit_update_node', { urn: urn('a'), removeEdges: [old.id], addEdges: [{ targetUrn: urn('c'), name: 'fresh' }], reason: 'fence' }));
     try {
       // The writer waits on C. It holds no row of the memory: the move's row lock (FOR NO KEY UPDATE) is granted at once.
       await settle(600);
@@ -319,7 +319,7 @@ describe('hadron_update_node with removeEdges: structure lock before the memory 
     const a = await node(mem.id, 'a');
     const b = await node(mem.id, 'b');
     const old = await edge(a.id, b.id, 'old');
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [old.id], reason: 'fence' }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [a.id], () => mcp().callToolText('amalit_update_node', { urn: urn('a'), removeEdges: [old.id], reason: 'fence' }));
     expect(answer).toBe('ok');
     expect(await db.edge.count({ where: { id: old.id } })).toBe(0);
   });
@@ -329,7 +329,7 @@ describe('hadron_update_node with removeEdges: structure lock before the memory 
   it('an encrypted memory and an unknown edge: the refusal answered before the transaction is unchanged (a preflight pin: no lock order can change it)', async () => {
     const a = await node(mem.id, 'a');
     await db.memory.update({ where: { id: mem.id }, data: { isEncrypted: true } });
-    const text = await mcp().callToolText('hadron_update_node', { urn: urn('a'), removeEdges: [generateId()], reason: 'fence' });
+    const text = await mcp().callToolText('amalit_update_node', { urn: urn('a'), removeEdges: [generateId()], reason: 'fence' });
     expect(text).toBe('Edge not found'); // recorded on main before this change
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
   });
@@ -370,33 +370,33 @@ describe('access revoked while a writer waits on its node row still refuses (#17
     return writer;
   }
 
-  it('hadron_update_node', async () => {
+  it('amalit_update_node', async () => {
     const a = await node(mem.id, 'a');
-    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('hadron_update_node', { urn: urn('a'), content: 'late', reason: 'r' }));
+    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('amalit_update_node', { urn: urn('a'), content: 'late', reason: 'r' }));
     void answer; // a tool refusal is a returned text, so the committed state is the proof
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).content).toBe('c a');
   });
 
-  it('hadron_create_node over a tombstone', async () => {
+  it('amalit_create_node over a tombstone', async () => {
     const t = await node(mem.id, 'tomb', { deletedAt: new Date() });
-    const answer = await revokedDuringNodeWait([t.id], () => mcp().callToolText('hadron_create_node', { urn: urn('tomb'), name: 'tomb', content: 'late' }));
+    const answer = await revokedDuringNodeWait([t.id], () => mcp().callToolText('amalit_create_node', { urn: urn('tomb'), name: 'tomb', content: 'late' }));
     void answer;
     expect(await db.node.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ deletedAt: expect.any(Date) });
   });
 
-  it('hadron_move_node (the subtree move)', async () => {
+  it('amalit_move_node (the subtree move)', async () => {
     const a = await node(mem.id, 'a');
-    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('hadron_move_node', { urn: urn('a'), targetUrn: urn('b') }));
+    const answer = await revokedDuringNodeWait([a.id], () => mcp().callToolText('amalit_move_node', { urn: urn('a'), targetUrn: urn('b') }));
     void answer;
     expect((await db.node.findUniqueOrThrow({ where: { id: a.id } })).loc).toBe('a');
   });
 });
 
-describe('hadron_move_node overwrite takes the memory rows before the occupant (#1777 D1777-fence, LOCAL F2)', () => {
+describe('amalit_move_node overwrite takes the memory rows before the occupant (#1777 D1777-fence, LOCAL F2)', () => {
   it.each([['a live occupant', false], ['a tombstoned occupant', true]] as const)('%s', async (_name, tombstoned) => {
     const mover = await node(mem.id, 'mover');
     const occupant = await node(mem.id, 'target', tombstoned ? { deletedAt: new Date() } : {});
-    const answer = await pinMemoryBeforeNodes([mem.id], () => [occupant.id, mover.id], () => mcp().callToolText('hadron_move_node', { urn: urn('mover'), targetUrn: urn('target'), overwrite: true }));
+    const answer = await pinMemoryBeforeNodes([mem.id], () => [occupant.id, mover.id], () => mcp().callToolText('amalit_move_node', { urn: urn('mover'), targetUrn: urn('target'), overwrite: true }));
     expect(answer).toBe('ok');
     expect((await db.node.findUniqueOrThrow({ where: { id: mover.id } })).loc).toBe('target');
   });

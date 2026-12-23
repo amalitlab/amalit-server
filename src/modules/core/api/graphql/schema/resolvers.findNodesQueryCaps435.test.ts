@@ -6,7 +6,7 @@
  * - structure overflow: the flagged literal fallback, never a bare 500;
  * - stop-words-only: an empty result with no flag and no refusal;
  * - hybrid: a refused keyword half fails the whole call;
- * - the same refusals through hadron_find_nodes and the agent task symptom search.
+ * - the same refusals through amalit_find_nodes and the agent task symptom search.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
@@ -146,13 +146,13 @@ describe('#435 stop-words-only is an empty answer, not a refusal or a flag', () 
   });
 });
 
-describe('#435 hadron_find_nodes gives the same refusals', () => {
+describe('#435 amalit_find_nodes gives the same refusals', () => {
   it('the length bound and the negation refusal read as text through MCP', async () => {
     const user = await db.user.create({ data: { githubId: 43501, githubUsername: 'mcp-435', roles: ['OWNER'] } });
     const mcp = createTestableMcpServer({ userId: user.id, roles: ['OWNER'], clientId: `user:${user.id}` } as never);
     const memoryUrn = `hrn:mem:${graph.urn}`;
-    expect(await mcp.callToolText('hadron_find_nodes', { query: long(513), memoryUrn } as never)).toMatch(/too long/i);
-    expect(await mcp.callToolText('hadron_find_nodes', { query: '-foo', memoryUrn, mode: 'keyword' } as never)).toMatch(/only excludes/i);
+    expect(await mcp.callToolText('amalit_find_nodes', { query: long(513), memoryUrn } as never)).toMatch(/too long/i);
+    expect(await mcp.callToolText('amalit_find_nodes', { query: '-foo', memoryUrn, mode: 'keyword' } as never)).toMatch(/only excludes/i);
     expect(embed).not.toHaveBeenCalled();
   });
 });

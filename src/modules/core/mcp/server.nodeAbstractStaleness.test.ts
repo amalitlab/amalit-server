@@ -5,7 +5,7 @@
  *
  * What US1 pins:
  *
- *   - The 9-row partial-update matrix from contracts/hadron_update_node.md:
+ *   - The 9-row partial-update matrix from contracts/amalit_update_node.md:
  *     across (abstract: absent|null|string) × (content: absent|null|string),
  *     `abstractOriginHash` settles to the right value per FR-003 through
  *     FR-007.
@@ -19,12 +19,12 @@
  *     because the read-time check requires content non-null).
  *
  *   - NodeRevision snapshot captures `existing.abstractOriginHash` on
- *     hadron_update_node so revision history round-trips the hash.
+ *     amalit_update_node so revision history round-trips the hash.
  *
- *   - hadron_move_node NodeRevision snapshot also captures the hash (spec 031
+ *   - amalit_move_node NodeRevision snapshot also captures the hash (spec 031
  *     lesson: every snapshot site must include new columns).
  *
- *   - `hadron_create_node` is upsert-semantically a fresh write: every call
+ *   - `amalit_create_node` is upsert-semantically a fresh write: every call
  *     computes the hash from supplied content.
  *
  *   - `Node.contentHash` is NOT touched on any write path
@@ -90,7 +90,7 @@ async function addNode(args: {
   };
   if (args.abstract !== undefined) params.abstract = args.abstract;
   if (args.content !== undefined) params.content = args.content;
-  return srv.callToolText('hadron_create_node', params);
+  return srv.callToolText('amalit_create_node', params);
 }
 
 async function updateNode(args: {
@@ -110,7 +110,7 @@ async function updateNode(args: {
   if (args.abstractStillAccurate !== undefined) {
     params.abstractStillAccurate = args.abstractStillAccurate;
   }
-  return srv.callToolText('hadron_update_node', params);
+  return srv.callToolText('amalit_update_node', params);
 }
 
 async function readRow(loc: string) {
@@ -120,9 +120,9 @@ async function readRow(loc: string) {
   });
 }
 
-// ─── hadron_create_node: fresh-write semantics ─────────────────────────────────
+// ─── amalit_create_node: fresh-write semantics ─────────────────────────────────
 
-describe('hadron_create_node — abstractOriginHash on fresh writes', () => {
+describe('amalit_create_node — abstractOriginHash on fresh writes', () => {
   it('FR-003 — abstract + content together: hash = computeContentHash(content)', async () => {
     await addNode({ loc: 'add1', abstract: 'X', content: 'Y' });
     const row = await readRow('add1');
@@ -144,16 +144,16 @@ describe('hadron_create_node — abstractOriginHash on fresh writes', () => {
   it('does NOT touch contentHash (external-producer domain preserved)', async () => {
     await addNode({ loc: 'add4', abstract: 'X', content: 'Y' });
     const row = await readRow('add4');
-    // contentHash stays null because no external producer set it; hadron_create_node
+    // contentHash stays null because no external producer set it; amalit_create_node
     // does not populate it. This pins the "Node.contentHash is NOT touched"
     // invariant from data-model.md.
     expect(row?.contentHash).toBeNull();
   });
 });
 
-// ─── hadron_update_node: 9-row partial-update matrix ────────────────────────
+// ─── amalit_update_node: 9-row partial-update matrix ────────────────────────
 
-describe('hadron_update_node — abstractOriginHash 9-row matrix', () => {
+describe('amalit_update_node — abstractOriginHash 9-row matrix', () => {
   it('row 1 (both absent) — hash preserved', async () => {
     await addNode({ loc: 'u1', abstract: 'X', content: 'Y' });
     await updateNode({ loc: 'u1', name: 'renamed' });
@@ -233,7 +233,7 @@ describe('hadron_update_node — abstractOriginHash 9-row matrix', () => {
 
 // ─── #1126: abstractStillAccurate — the caller's assertion ───────────────────
 
-describe('hadron_update_node — abstractStillAccurate (#1126)', () => {
+describe('amalit_update_node — abstractStillAccurate (#1126)', () => {
   it('re-fingerprints the EXISTING abstract against the new content', async () => {
     await addNode({ loc: 'asa1', abstract: 'X', content: 'Y' });
     await updateNode({ loc: 'asa1', content: "Y'", abstractStillAccurate: true });
@@ -518,7 +518,7 @@ describe('hadron_update_node — abstractStillAccurate (#1126)', () => {
 });
 
 describe('NodeRevision snapshots capture abstractOriginHash', () => {
-  it('hadron_update_node snapshot captures existing.abstractOriginHash', async () => {
+  it('amalit_update_node snapshot captures existing.abstractOriginHash', async () => {
     await addNode({ loc: 'v1', abstract: 'X', content: 'Y' });
     const before = await readRow('v1');
     // Trigger an update that creates a version
@@ -531,14 +531,14 @@ describe('NodeRevision snapshots capture abstractOriginHash', () => {
     expect(versions[0].abstractOriginHash).toBe(computeContentHash('Y'));
   });
 
-  it('hadron_move_node snapshot captures existing.abstractOriginHash', async () => {
+  it('amalit_move_node snapshot captures existing.abstractOriginHash', async () => {
     // Spec 031 lesson + PR-209 Copilot review: every NodeRevision.create
     // site must be exercised. Without this test, a future refactor that
-    // drops the column from the hadron_move_node snapshot won't be caught.
+    // drops the column from the amalit_move_node snapshot won't be caught.
     await addNode({ loc: 'v2', abstract: 'X', content: 'Y' });
     const before = await readRow('v2');
     const srv = createTestableMcpServer(adminAuth());
-    await srv.callToolText('hadron_move_node', {
+    await srv.callToolText('amalit_move_node', {
       urn: 'stale-org::stalemem::v2',
       targetUrn: 'stale-org::stalemem::v2moved',
     });
@@ -553,10 +553,10 @@ describe('NodeRevision snapshots capture abstractOriginHash', () => {
   });
 });
 
-// ─── US2: hadron_get_node `Source: abstract-stale` marker (FR-010) ─────────
+// ─── US2: amalit_get_node `Source: abstract-stale` marker (FR-010) ─────────
 
 /**
- * The US2 marker behaviour matrix per contracts/hadron_get_node.md:
+ * The US2 marker behaviour matrix per contracts/amalit_get_node.md:
  *
  *   - fresh + 'all'                         → no marker
  *   - stale + 'all'                         → marker present
@@ -572,7 +572,7 @@ describe('NodeRevision snapshots capture abstractOriginHash', () => {
  * NOT call `decryptNodesBatch` (asymmetry tracked by #206), so computing
  * `computeContentHash(node.content)` against ciphertext would false-
  * positive on every node. v1 skips the staleness check entirely on
- * encrypted memories — symmetric with the hadron_validate gate (US3). The
+ * encrypted memories — symmetric with the amalit_validate gate (US3). The
  * encryption-parity follow-up lifts the gate.
  */
 async function readNode(loc: string, contentScope?: 'content' | 'abstract' | 'all') {
@@ -581,10 +581,10 @@ async function readNode(loc: string, contentScope?: 'content' | 'abstract' | 'al
     urn: `stale-org::stalemem::${loc}`,
   };
   if (contentScope !== undefined) params.contentScope = contentScope;
-  return srv.callToolText('hadron_get_node', params);
+  return srv.callToolText('amalit_get_node', params);
 }
 
-describe('hadron_get_node — `Source: abstract-stale` marker (US2)', () => {
+describe('amalit_get_node — `Source: abstract-stale` marker (US2)', () => {
   it("fresh node + 'all': no `Source: abstract-stale`", async () => {
     await addNode({ loc: 'r1', abstract: 'X', content: 'Y' });
     const out = await readNode('r1', 'all');
@@ -654,7 +654,7 @@ describe('hadron_get_node — `Source: abstract-stale` marker (US2)', () => {
   it('encrypted memory: marker is SUPPRESSED (v1 gate, deferred to #206 encryption-parity)', async () => {
     // Mark the memory encrypted AFTER seeding plaintext content + a stale
     // hash. The gate is `!memory.isEncrypted` — on an encrypted memory,
-    // hadron_get_node doesn't decrypt today, so computing hash from
+    // amalit_get_node doesn't decrypt today, so computing hash from
     // (possibly-)ciphertext content would false-positive. The gate skips
     // the predicate entirely; the marker MUST NOT emit on any read of
     // an encrypted memory in v1.
@@ -677,14 +677,14 @@ describe('hadron_get_node — `Source: abstract-stale` marker (US2)', () => {
   });
 });
 
-// ─── US3: hadron_validate `[stale-abstract]` warning (FR-011) ────────────────
+// ─── US3: amalit_validate `[stale-abstract]` warning (FR-011) ────────────────
 
 /**
- * hadron_validate scans the memory and emits one warning line per stale node.
- * Predicate mirrors hadron_get_node's (US2): four clauses + the `!= null`
+ * amalit_validate scans the memory and emits one warning line per stale node.
+ * Predicate mirrors amalit_get_node's (US2): four clauses + the `!= null`
  * legacy short-circuit + the `!memory.isEncrypted` gate.
  *
- * Encryption gate: hadron_validate doesn't decrypt — staleness on encrypted
+ * Encryption gate: amalit_validate doesn't decrypt — staleness on encrypted
  * memories would compare a plaintext hash against the hash of ciphertext
  * content and fire false-positives on every node. v1 skips the check on
  * encrypted memories; the encryption-parity follow-up (#206) lifts the
@@ -692,10 +692,10 @@ describe('hadron_get_node — `Source: abstract-stale` marker (US2)', () => {
  */
 async function validate() {
   const srv = createTestableMcpServer(adminAuth());
-  return srv.callToolText('hadron_validate', { memoryUrn: 'stale-org::stalemem' });
+  return srv.callToolText('amalit_validate', { memoryUrn: 'stale-org::stalemem' });
 }
 
-describe('hadron_validate — `[stale-abstract]` warning (US3)', () => {
+describe('amalit_validate — `[stale-abstract]` warning (US3)', () => {
   it('flags a single stale node', async () => {
     await addNode({ loc: 'v-stale', abstract: 'X', content: 'Y' });
     await updateNode({ loc: 'v-stale', content: "Y'" });
@@ -727,7 +727,7 @@ describe('hadron_validate — `[stale-abstract]` warning (US3)', () => {
     // The fresh node is not flagged for staleness; m-fresh should appear
     // nowhere as a stale-abstract subject.
     expect(out).not.toMatch(/\[stale-abstract\][^\n]*m-fresh/);
-    // Spec 032 broken-ref coverage lives in the preexisting hadron_validate
+    // Spec 032 broken-ref coverage lives in the preexisting amalit_validate
     // tests; this scenario focuses on the multi-issue-type interaction
     // between sparse and stale-abstract (the two scopes 031 + 032 own).
   });
@@ -748,7 +748,7 @@ describe('hadron_validate — `[stale-abstract]` warning (US3)', () => {
 
   it('encrypted memory: zero `[stale-abstract]` warnings (v1 gate, deferred to #206)', async () => {
     // Seed a stale node on a plaintext memory, then flip the memory to
-    // encrypted. hadron_validate doesn't decrypt; computing the hash against
+    // encrypted. amalit_validate doesn't decrypt; computing the hash against
     // (possibly-)ciphertext content would false-positive on every node.
     // The gate suppresses the check entirely until the encryption-parity
     // follow-up lifts it. No try/finally needed — cleanDb in beforeEach

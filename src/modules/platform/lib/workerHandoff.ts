@@ -167,8 +167,8 @@ export interface RenderableContinuity {
 }
 
 /**
- * Render continuity for an MCP caller — used by BOTH `hadron_start_session`
- * and `hadron_get_worker`, so bind and post-compaction recovery cannot drift in
+ * Render continuity for an MCP caller — used by BOTH `amalit_start_session`
+ * and `amalit_get_worker`, so bind and post-compaction recovery cannot drift in
  * what they tell an agent.
  *
  * Returns '' when there is nothing to say (a first stint with no handoff), so a

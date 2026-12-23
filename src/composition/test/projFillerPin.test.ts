@@ -13,6 +13,7 @@ import { authNeeds } from '../../modules/auth/needs.js';
 import { coreNeeds } from '../../modules/core/needs.js';
 import { platformNeeds } from '../../modules/platform/needs.js';
 import * as projTask from '../../modules/proj/api/graphql/schema/resolvers.agentTask.js';
+import { providersOf } from '../../shared/test/fillerPins.js';
 import { fillProjForTests } from '../../modules/proj/test/fill.js';
 
 const read = (rel: string): string => readFileSync(join(process.cwd(), rel), 'utf8');
@@ -35,8 +36,8 @@ afterEach(() => {
 });
 
 describe('proj registers its own test fillers (#6897)', () => {
-  const above = read('src/composition/test/fillAboveCore.ts');
-  const own = read('src/modules/proj/test/fill.ts');
+  const setupCode = read('src/composition/test/fillAboveCore.ts');
+  const fillFileCode = read('src/modules/proj/test/fill.ts');
 
   it('proj fills exactly its five slots, under its own name, and nothing else', () => {
     restores.push(authNeeds.clearForTests(), coreNeeds.clearForTests(), platformNeeds.clearForTests());
@@ -61,22 +62,22 @@ describe('proj registers its own test fillers (#6897)', () => {
     expect(coreNeeds.providers().urnKinds).toEqual(['platform', 'proj']);
     for (const [, slot] of PROJ_SLOTS.filter(([r]) => r !== 'core')) {
       const register = slot === 'userMergeOpenAlarmCount' ? authNeeds : platformNeeds;
-      expect((register.providers() as Record<string, string[]>)[slot]).toEqual(['proj']);
+      expect(providersOf(register)[slot]).toEqual(['proj']);
     }
   });
 
   it("fillAboveCore.ts fills none of proj's own slots, and calls proj's filler after platform's", () => {
     for (const [register, slot] of PROJ_SLOTS) {
-      expect(above, `${register}.${slot}`).not.toMatch(new RegExp(`${register}Needs\\.provide\\(\\s*['"]${slot}['"],\\s*['"]proj['"]`));
+      expect(setupCode, `${register}.${slot}`).not.toMatch(new RegExp(`${register}Needs\\.provide\\(\\s*['"]${slot}['"],\\s*['"]proj['"]`));
     }
-    const p = above.indexOf('fillPlatformForTests();');
-    const j = above.indexOf('fillProjForTests();');
+    const p = setupCode.indexOf('fillPlatformForTests();');
+    const j = setupCode.indexOf('fillProjForTests();');
     expect(p).toBeGreaterThanOrEqual(0);
     expect(j).toBeGreaterThan(p);
   });
 
   it('proj/test/fill.ts imports no module above proj, on any line of any import form', () => {
     const aboveProj = /(?:from\s*|import\s*\(\s*|import\s+)['"](?:\.\.\/)+(?:modules\/)?(team|chatbot|analytics|billing|fed|tools\/gh|composition)\//g;
-    expect(own.match(aboveProj) ?? []).toEqual([]);
+    expect(fillFileCode.match(aboveProj) ?? []).toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ import { WORKER_SIGNATURE_DEFAULTS } from '../lib/workerSignature.js';
  * The rule these surfaces now share is flat, which is what makes it testable as
  * one thing: WHEREVER A WORKER URN IS PRINTED, THE LINK IS PRINTED WITH IT.
  * Five surfaces — the cast receipt, the bind receipt, the roster, the single
- * read, and `hadron_whoami`.
+ * read, and `amalit_whoami`.
  *
  * Also pinned: no configured portal origin ⇒ NO `URL:` line on any of them,
  * because a link to the wrong host is worse than no link; and the link is
@@ -126,16 +126,16 @@ describe('#3140 — the workerUrns oracle drops only the link span', () => {
 });
 
 describe('#1026 — a worker URN never appears without its link', () => {
-  // #3082: hadron_get_worker / list_workers / cast_worker / start_session no longer register over MCP. The worker link
+  // #3082: amalit_get_worker / list_workers / cast_worker / start_session no longer register over MCP. The worker link
   // they carried is Worker.portalUrl, pinned in resolvers.workerPortalUrl.test.ts; the bind itself is refused over MCP
   // (server.mcpTeamCut3082.test.ts).
 
-  it('hadron_whoami — the post-compaction recovery read', async () => {
+  it('amalit_whoami — the post-compaction recovery read', async () => {
     const worker = await castWorker('Dara', 'dara');
     await db.session.create({
       data: { id: generateId(), workerId: worker.id, appId: app.id, userId: user.id },
     });
-    const out = await createTestableMcpServer(auth()).callToolText('hadron_whoami', {});
+    const out = await createTestableMcpServer(auth()).callToolText('amalit_whoami', {});
     expect(out).toContain(`hrn:worker:${org.urn}:team:dara`);
     expectLinkForEveryUrn(out);
   });
@@ -153,7 +153,7 @@ describe('#1026 — no portal origin means no link, never a guess', () => {
     });
     const srv = createTestableMcpServer(auth());
     for (const [tool, args] of [
-      ['hadron_whoami', {}],
+      ['amalit_whoami', {}],
     ] as const) {
       const out = await srv.callToolText(tool, args as never);
       expect(urlLines(out), `${tool} emitted a link with no portal configured`).toEqual([]);
@@ -166,7 +166,7 @@ describe('#1026 — no portal origin means no link, never a guess', () => {
   it('omits it on a malformed FRONTEND_URL too (parse, do not pattern-match)', async () => {
     process.env.FRONTEND_URL = 'https://host:abc';
     const worker = await castWorker('Dara', 'dara');
-    // hadron_get_worker is off over MCP (#3082): the same rule, read at the resolver it delegated to.
+    // amalit_get_worker is off over MCP (#3082): the same rule, read at the resolver it delegated to.
     expect(await resolvers.Worker.portalUrl(worker as never, {}, { db, userId: user.id, roles: ['READER'] } as never)).toBeNull();
     expect(await resolvers.Worker.urn(worker as never, {}, { db, userId: user.id, roles: ['READER'] } as never)).toContain(
       `hrn:worker:${org.urn}:team:dara`,

@@ -64,8 +64,8 @@ const WRITERS: Array<[string, (who: Caller) => Promise<string>]> = [
     expect(r.body.singleResult.errors).toBeUndefined();
     return ((r.body.singleResult.extensions?.warnings ?? []) as Warning[]).filter(w => w.code === 'edge.create.reverse-exists').map(w => w.edgeUrn).join(',');
   }],
-  ...(['edges', 'addEdges'] as const).map((field): [string, (who: Caller) => Promise<string>] => [`MCP hadron_update_node ${field}`, async (who) => {
-    const out = await mcpClient(who).callToolText('hadron_update_node', { urn: nodeUrnOf('n:b'), [field]: [{ targetUrn: nodeUrnOf('n:a'), name: 'r' }] });
+  ...(['edges', 'addEdges'] as const).map((field): [string, (who: Caller) => Promise<string>] => [`MCP amalit_update_node ${field}`, async (who) => {
+    const out = await mcpClient(who).callToolText('amalit_update_node', { urn: nodeUrnOf('n:b'), [field]: [{ targetUrn: nodeUrnOf('n:a'), name: 'r' }] });
     expect(out).toMatch(/^Node updated: /);
     return [...out.matchAll(/Warning \[edge\.create\.reverse-exists\][^\n]*\n {2}(\S+)/g)].map(m => m[1]).join(',');
   }]),

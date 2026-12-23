@@ -93,7 +93,7 @@ describe('#6896 the composition reaches core\'s jobs, mounts and fills only thro
   // or a manifest that stops carrying `signing`, would drop three tools only where the switch is on.
   it('registers core\'s signing group through the manifest when signing is on, and nothing when it is off', async () => {
     const { createTestableMcpServer } = await import('../mcp/server.js');
-    const TOOLS = ['hadron_request_signature', 'hadron_get_signing_request', 'hadron_withdraw_signing_request'];
+    const TOOLS = ['amalit_request_signature', 'amalit_get_signing_request', 'amalit_withdraw_signing_request'];
     try {
       vi.stubEnv('PASSKEY_SIGNING_ENABLED', 'true');
       const on = createTestableMcpServer({ userId: 'u', roles: [], clientId: 'user:u' }).toolNames();

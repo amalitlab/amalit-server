@@ -49,15 +49,15 @@ type Party = { kind: 'WORKER' | 'USER'; id: string; name: string | null; urn: st
 type Resolver<A, R> = (parent: unknown, args: A, ctx: Context) => Promise<R>;
 /**
  * #4148 (S7): the MCP task tools keep their parameter names (golden #2260), while the GraphQL arguments behind them are now
- * refs. These map one to the other, so a tool's filter or target is never silently dropped (hadron_task_list,
- * hadron_team_events, hadron_task_assign and hadron_task_reassign; Riana's §10 P3 found the last two). Exported so they are pinned directly:
+ * refs. These map one to the other, so a tool's filter or target is never silently dropped (amalit_task_list,
+ * amalit_team_events, amalit_task_assign and amalit_task_reassign; Riana's §10 P3 found the last two). Exported so they are pinned directly:
  * the tools themselves are switched off (#3082 R4, no test path back), and would rely on this mapping when switched on.
  */
 export function mcpTaskListArgs<T extends Record<string, unknown> & { parentTaskId?: unknown }>(args: T): Omit<T, 'parentTaskId'> & { parentTaskRef?: unknown } {
   const { parentTaskId, ...rest } = args;
   return parentTaskId === undefined ? rest : { ...rest, parentTaskRef: parentTaskId };
 }
-/** #5080: `hadron_task_create` keeps `parentTaskId`; the GraphQL input names it `parentTaskRef`. */
+/** #5080: `amalit_task_create` keeps `parentTaskId`; the GraphQL input names it `parentTaskRef`. */
 export function mcpTaskCreateInput<T extends Record<string, unknown> & { parentTaskId?: unknown }>(args: T): Omit<T, 'parentTaskId'> & { parentTaskRef?: unknown } {
   const { parentTaskId, ...rest } = args;
   return parentTaskId === undefined ? rest : { ...rest, parentTaskRef: parentTaskId };
@@ -68,7 +68,7 @@ export function mcpTaskRefArgs<T extends Record<string, unknown> & { taskId?: un
 }
 
 /**
- * #2753: the closing line of hadron_task_list. A count-only page (limit 0) has hasMore and no cursor: it says so rather than
+ * #2753: the closing line of amalit_task_list. A count-only page (limit 0) has hasMore and no cursor: it says so rather than
  * claiming the list is complete (BLIND F2).
  */
 export function taskListFooter(page: { total: number; hasMore: boolean; nextCursor: string | null }): string {
@@ -165,26 +165,26 @@ type AvailabilityRow = Record<string, any>;
 
 /** The write tools, for the caller-session gate's bookkeeping and tests. */
 export const AGENT_TASK_WRITE_TOOLS = [
-  'hadron_task_update', 'hadron_task_create', 'hadron_task_assign', 'hadron_task_reassign', 'hadron_task_start',
-  'hadron_task_progress', 'hadron_task_finish', 'hadron_task_cancel',
-  'hadron_task_blocker_add', 'hadron_task_blocker_remove', 'hadron_task_priority_set',
+  'amalit_task_update', 'amalit_task_create', 'amalit_task_assign', 'amalit_task_reassign', 'amalit_task_start',
+  'amalit_task_progress', 'amalit_task_finish', 'amalit_task_cancel',
+  'amalit_task_blocker_add', 'amalit_task_blocker_remove', 'amalit_task_priority_set',
   // #1754 — the backlog moves (cor:agt:050:02)
-  'hadron_task_park', 'hadron_task_make_ready',
+  'amalit_task_park', 'amalit_task_make_ready',
   // #1706
-  'hadron_alarm_ack', 'hadron_worker_availability_set', 'hadron_model_family_availability_set',
+  'amalit_alarm_ack', 'amalit_worker_availability_set', 'amalit_model_family_availability_set',
   // #1926
-  'hadron_stall_schedule_set',
+  'amalit_stall_schedule_set',
 ] as const;
 /** The read tools: actor-neutral, so they are listed in ACTOR_NEUTRAL_TOOLS. */
 export const AGENT_TASK_READ_TOOLS = [
-  'hadron_task_get', 'hadron_task_list', 'hadron_team_events', 'hadron_team_availability',
+  'amalit_task_get', 'amalit_task_list', 'amalit_team_events', 'amalit_team_availability',
   // #1707
-  'hadron_team_roster',
+  'amalit_team_roster',
   // #1926
-  'hadron_stall_schedule_get',
+  'amalit_stall_schedule_get',
 ] as const;
 
-/** The `hadron_team_roster` description (#4413: exported so its text pin imports it rather than scraping the source). */
+/** The `amalit_team_roster` description (#4413: exported so its text pin imports it rather than scraping the source). */
 export const HADRON_TEAM_ROSTER_DESCRIPTION =
   'Read a team App\'s roster: each worker that is not retired, with one derived state ' +
   '(YOUR_MOVE, UNAVAILABLE, WAITING, WORKING, ASSIGNED_NOT_STARTED, AVAILABLE, NO_FAMILY, NOT_LAUNCHABLE, UNBOUND) and the ' +
@@ -289,7 +289,7 @@ export async function renderTask(t: TaskRow, ctx: Context, dependencies: { limit
   if (end) {
     lines.push(end.resolution
       ? `  session end: ${end.resolution.toLowerCase().replace(/_/g, '-')} (session ${end.sessionId})`
-      : `  session end requested: end session ${end.sessionId} with your handoff (hadron_end_session) before ${end.dueAt.toISOString()}; ` +
+      : `  session end requested: end session ${end.sessionId} with your handoff (amalit_end_session) before ${end.dueAt.toISOString()}; ` +
         'if it is still open then, the platform ends it through its host.');
   }
   if (t.status === 'finished') {
@@ -351,7 +351,7 @@ function renderStallSchedule(r: StallScheduleView): string {
 }
 
 const SESSION_WRITE = z.string().optional().describe(
-  'REQUIRED. Your session id: a worker passes its worker session (from hadron_start_session / hadron_whoami) and ' +
+  'REQUIRED. Your session id: a worker passes its worker session (from amalit_start_session / amalit_whoami) and ' +
     'acts as the worker; a person passes a plain session (one bound to no worker) and acts as themselves. A write ' +
     'without it is refused, never inferred (#1697/#1701).',
 );
@@ -401,14 +401,14 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
     if (!session) {
       return textResult(
         `[session_required] ${tool}: pass session. A worker passes its worker session; a person passes a plain ` +
-          'session (hadron_start_session with no worker) to act as themselves. Nothing was written.',
+          'session (amalit_start_session with no worker) to act as themselves. Nothing was written.',
         true,
       );
     }
     if (!(await validateSessionBinding(db, auth, session))) {
       return textResult(
         `[session_not_bound] ${tool}: session "${session}" is not one of your open sessions (it may have ended, gone ` +
-          'dormant, or belong to someone else). Nothing was written. hadron_whoami lists yours.',
+          'dormant, or belong to someone else). Nothing was written. amalit_whoami lists yours.',
         true,
       );
     }
@@ -428,20 +428,20 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
     if (!session) {
       return textResult(
         `[session_required] ${tool}: pass session. A worker passes its worker session; a person passes a plain ` +
-          'session (hadron_start_session with no worker) to act as themselves. Nothing was written.',
+          'session (amalit_start_session with no worker) to act as themselves. Nothing was written.',
         true,
       );
     }
     if (!(await validateSessionBinding(db, auth, session))) {
       return textResult(
         `[session_not_bound] ${tool}: session "${session}" is not one of your open sessions (it may have ended, gone ` +
-          'dormant, or belong to someone else). Nothing was written. hadron_whoami lists yours.',
+          'dormant, or belong to someone else). Nothing was written. amalit_whoami lists yours.',
         true,
       );
     }
     const ctx: TaskWarningsContext = ctxOf();
     try {
-      // #2607: a write that files task warnings (hadron_alarm_ack) renders them where the task tools do.
+      // #2607: a write that files task warnings (amalit_alarm_ack) renders them where the task tools do.
       const result = textResult(`${await call(ctx)}${renderTaskWarnings(ctx.taskWarnings)}`);
       await flushTaskWarningHistory(ctx);
       return result;
@@ -469,114 +469,114 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   }
 
   off(
-    'hadron_task_create',
+    'amalit_task_create',
     'Create an agent task in a team App (cor:agt:050). A ROOT task names appRef; any App participant may create one. ' +
       'It owns it unless it names another owner, which any participating worker or person may be (#1757, cor:agt:050:01). ' +
       'A CHILD task names parentTaskId; only the parent\'s assignee may create one, and owns it. Omit assignee to leave ' +
       'it queued; pass status BACKLOG to park it instead.',
     SHAPE_HADRON_TASK_CREATE,
     async ({ session, parentTaskId, ...rest }) =>
-      write('hadron_task_create', session, 'Created', (ctx) =>
+      write('amalit_task_create', session, 'Created', (ctx) =>
         M.createAgentTask({}, { input: mcpTaskCreateInput({ ...rest, parentTaskId }) }, ctx)),
   );
 
-  off('hadron_task_blocker_add',
+  off('amalit_task_blocker_add',
     'Add a same-App blocker to a pending/backlog task. Assigner authority; cycles refuse (cor:agt:050:01).',
     SHAPE_HADRON_TASK_BLOCKER,
-    async ({ session, ...args }) => write('hadron_task_blocker_add', session, 'Blocker added', (ctx) => M.addAgentTaskBlocker({}, args, ctx)));
-  off('hadron_task_blocker_remove',
+    async ({ session, ...args }) => write('amalit_task_blocker_add', session, 'Blocker added', (ctx) => M.addAgentTaskBlocker({}, args, ctx)));
+  off('amalit_task_blocker_remove',
     'Remove a blocker from a pending/backlog task. Last-blocker release restarts stall clocks; assigner authority (cor:agt:050:02).',
     SHAPE_HADRON_TASK_BLOCKER,
-    async ({ session, ...args }) => write('hadron_task_blocker_remove', session, 'Blocker removed', (ctx) => M.removeAgentTaskBlocker({}, args, ctx)));
-  off('hadron_task_priority_set',
+    async ({ session, ...args }) => write('amalit_task_blocker_remove', session, 'Blocker removed', (ctx) => M.removeAgentTaskBlocker({}, args, ctx)));
+  off('amalit_task_priority_set',
     'Set task priority1..5 (1 highest). Assigner authority; priority never grants authority (cor:agt:050:01).',
     SHAPE_HADRON_TASK_PRIORITY,
-    async ({ session, ...args }) => write('hadron_task_priority_set', session, 'Priority set', (ctx) => M.setAgentTaskPriority({}, args, ctx)));
+    async ({ session, ...args }) => write('amalit_task_priority_set', session, 'Priority set', (ctx) => M.setAgentTaskPriority({}, args, ctx)));
 
   off(
-    'hadron_task_update',
+    'amalit_task_update',
     'Edit descriptive task fields using assignment authority (Proposed cor:agt:050:09 Editing). ' +
       'Omitted fields stay unchanged; optional empty values clear; tags and requirements replace whole. ' +
       'properties (#2420) is the task\'s own JSON object and replaces whole; the assignee may write it, and only it. ' +
       'Source and lifecycle fields are fixed. Ended tasks refuse edits; edits are not progress and clear no wake.',
     SHAPE_HADRON_TASK_UPDATE,
     async ({ session, taskId, input }) =>
-      write('hadron_task_update', session, 'Updated', ctx => M.updateAgentTask({}, {taskRef: taskId,input:input ?? {}}, ctx)),
+      write('amalit_task_update', session, 'Updated', ctx => M.updateAgentTask({}, {taskRef: taskId,input:input ?? {}}, ctx)),
   );
 
   off(
-    'hadron_task_assign',
+    'amalit_task_assign',
     'Assign a task with no assignee — a queued task (pending) or a BACKLOG task: the task\'s owner, a worker the owner ' +
       'reports to, or whoever manages the App (cor:agt:050:09). Assigning a BACKLOG task moves it to pending. A task that ' +
-      'already has an assignee is moved with hadron_task_reassign.',
+      'already has an assignee is moved with amalit_task_reassign.',
     SHAPE_HADRON_TASK_ASSIGN,
     async ({ session, ...args }) =>
-      write('hadron_task_assign', session, 'Assigned', (ctx) => M.assignAgentTask({}, mcpTaskRefArgs(args), ctx)),
+      write('amalit_task_assign', session, 'Assigned', (ctx) => M.assignAgentTask({}, mcpTaskRefArgs(args), ctx)),
   );
 
   off(
-    'hadron_task_reassign',
+    'amalit_task_reassign',
     'Move a task to another assignee: the task\'s owner, or whoever manages the App (cor:agt:050:09). A started task stays started; the former assignee can no longer move it.',
     SHAPE_HADRON_TASK_REASSIGN,
     async ({ session, ...args }) =>
-      write('hadron_task_reassign', session, 'Reassigned', (ctx) => M.reassignAgentTask({}, mcpTaskRefArgs(args), ctx)),
+      write('amalit_task_reassign', session, 'Reassigned', (ctx) => M.reassignAgentTask({}, mcpTaskRefArgs(args), ctx)),
   );
 
   off(
-    'hadron_task_start',
+    'amalit_task_start',
     'Start a pending task: its assignee only (cor:agt:050:08).',
     SHAPE_HADRON_TASK_START,
     async ({ session, taskId: id }) =>
-      write('hadron_task_start', session, 'Started', (ctx) => M.startAgentTask({}, { taskRef: id }, ctx)),
+      write('amalit_task_start', session, 'Started', (ctx) => M.startAgentTask({}, { taskRef: id }, ctx)),
   );
 
   off(
-    'hadron_task_progress',
+    'amalit_task_progress',
     'Record progress on a started task: its assignee only (cor:agt:050:08). Carries no text.',
     SHAPE_HADRON_TASK_PROGRESS,
     async ({ session, taskId: id }) =>
-      write('hadron_task_progress', session, 'Progress recorded', (ctx) => M.recordAgentTaskProgress({}, { taskRef: id }, ctx)),
+      write('amalit_task_progress', session, 'Progress recorded', (ctx) => M.recordAgentTaskProgress({}, { taskRef: id }, ctx)),
   );
 
   off(
-    'hadron_task_finish',
+    'amalit_task_finish',
     'Finish a started task with its result: its assignee only (cor:agt:050:08). outcome is one word: succeeded, failed, or a word your team uses.',
     SHAPE_HADRON_TASK_FINISH,
     async ({ session, taskId: id, outcome, summary, evidence }) =>
-      write('hadron_task_finish', session, 'Finished', (ctx) =>
+      write('amalit_task_finish', session, 'Finished', (ctx) =>
         M.finishAgentTask({}, { taskRef: id, result: { outcome, summary, evidence } }, ctx)),
   );
 
   off(
-    'hadron_task_cancel',
+    'amalit_task_cancel',
     'Cancel a pending, started or backlog task: its owner, a worker the owner reports to, or whoever manages the App (cor:agt:050:09).',
     SHAPE_HADRON_TASK_CANCEL,
     async ({ session, taskId: id }) =>
-      write('hadron_task_cancel', session, 'Cancelled', (ctx) => M.cancelAgentTask({}, { taskRef: id }, ctx)),
+      write('amalit_task_cancel', session, 'Cancelled', (ctx) => M.cancelAgentTask({}, { taskRef: id }, ctx)),
   );
 
   // ── #1754: the backlog moves (cor:agt:050:02) ─────────────────────────
 
   off(
-    'hadron_task_park',
+    'amalit_task_park',
     'Park a queued task (pending, no assignee) in the backlog (cor:agt:050:02): unassigned, never matched, never waited on, ' +
       'no alarms. Whoever may assign a task may park it: its owner, a worker the owner reports to, or whoever manages the App (cor:agt:050:09).',
     SHAPE_HADRON_TASK_PARK,
     async ({ session, taskId: id }) =>
-      write('hadron_task_park', session, 'Parked', (ctx) => M.parkAgentTask({}, { taskRef: id }, ctx)),
+      write('amalit_task_park', session, 'Parked', (ctx) => M.parkAgentTask({}, { taskRef: id }, ctx)),
   );
 
   off(
-    'hadron_task_make_ready',
+    'amalit_task_make_ready',
     'Make a backlog task ready to be worked (cor:agt:050:02): it becomes pending and enters the queue. Whoever may assign ' +
       'a task may make it ready: its owner, a worker the owner reports to, or whoever manages the App (cor:agt:050:09).',
     SHAPE_HADRON_TASK_MAKE_READY,
     async ({ session, taskId: id }) =>
-      write('hadron_task_make_ready', session, 'Ready', (ctx) => M.makeAgentTaskReady({}, { taskRef: id }, ctx)),
+      write('amalit_task_make_ready', session, 'Ready', (ctx) => M.makeAgentTaskReady({}, { taskRef: id }, ctx)),
   );
 
   off(
-    'hadron_task_get',
+    'amalit_task_get',
     'Read one agent task, or with tree: true the task and every task below it. Readers: the App\'s participants (cor:agt:050:21). A task you cannot read reads as not found.',
     SHAPE_HADRON_TASK_GET,
     async ({ taskId: id, tree, session, dependencyLimit, dependencyOffset }) =>
@@ -593,7 +593,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_task_list',
+    'amalit_task_list',
     'List a team App\'s agent tasks, newest first. Filters combine with AND. Readers: the App\'s participants (cor:agt:050:21). The reply ends with the total the filters match and, when more tasks remain, the cursor: pass it back as after (with the same appRef and filters, never with offset) to read the next page (cor:api:120:05).',
     SHAPE_HADRON_TASK_LIST,
     async ({ session, ...args }) =>
@@ -607,7 +607,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_team_events',
+    'amalit_team_events',
     'Read a team App\'s event stream (cor:agt:050:11), oldest first. To read the next page, pass after: the id of the last event you read (events sharing a timestamp are never skipped). Events carry ids, counts and outcome words, never message text. task.warning, task.edited and task.properties-changed are passive history (never wake, suppress a wake or count as activity); payload is {code}, changed field names only, or (task.properties-changed) the size and SHA-256 of the canonical JSON of the old and new properties, never their content.',
     SHAPE_HADRON_TEAM_EVENTS,
     async ({ session, ...args }) =>
@@ -624,42 +624,42 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   // ── #1706: alarms and availability ────────────────────────────────────
 
   off(
-    'hadron_alarm_ack',
+    'amalit_alarm_ack',
     'Acknowledge a stall alarm (cor:agt:050:20): it stops waking owners further up the chain. It does not resolve the ' +
       'stall: the task moves only when it is reassigned, cancelled, or its assignee acts. Any owner in the alarm\'s ' +
       'chain, or whoever manages the App (cor:agt:050:24), may acknowledge it, and nobody else; a second ' +
       'acknowledgement is refused. Find alarms with ' +
-      'hadron_team_events (alarmsOnly: true).',
+      'amalit_team_events (alarmsOnly: true).',
     SHAPE_HADRON_ALARM_ACK,
     async ({ session, eventId }) =>
-      writeOther('hadron_alarm_ack', session, async (ctx) =>
+      writeOther('amalit_alarm_ack', session, async (ctx) =>
         `Acknowledged.\n\n${await renderEvent(await MA.acknowledgeAlarm({}, { eventId }, ctx), ctx)}`),
   );
 
   off(
-    'hadron_worker_availability_set',
+    'amalit_worker_availability_set',
     'Set a worker\'s availability for work (cor:agt:060:08). A worker, through its own session, may mark ITSELF ' +
       'unavailable (never available); the person holding the worker\'s name, or whoever manages the App, may set ' +
       'either. The worker it reports to directly may set it AVAILABLE, only to clear a mark the stall rule set ' +
       '(cor:agt:060:11). A worker is never chosen for new work while unavailable.',
     SHAPE_HADRON_WORKER_AVAILABILITY_SET,
     async ({ session, ...input }) =>
-      writeOther('hadron_worker_availability_set', session, async (ctx) =>
+      writeOther('amalit_worker_availability_set', session, async (ctx) =>
         `Set.\n\n${await renderAvailability(await MA.setWorkerAvailability({}, { input }, ctx), 'worker', ctx)}`),
   );
 
   off(
-    'hadron_model_family_availability_set',
+    'amalit_model_family_availability_set',
     'Set a model family\'s availability for work in a team App (cor:agt:060:09), e.g. pause every claude worker: ' +
       'whoever manages the App only.',
     SHAPE_HADRON_MODEL_FAMILY_AVAILABILITY_SET,
     async ({ session, ...input }) =>
-      writeOther('hadron_model_family_availability_set', session, async (ctx) =>
+      writeOther('amalit_model_family_availability_set', session, async (ctx) =>
         `Set.\n\n${await renderAvailability(await MA.setModelFamilyAvailability({}, { input }, ctx), 'family', ctx)}`),
   );
 
   off(
-    'hadron_team_availability',
+    'amalit_team_availability',
     'Read a team App\'s availability records (cor:agt:060:02 / :03): each worker or model family marked, and whether ' +
       'the mark is in effect now. A worker or family with no record is available. Readers: the App\'s participants and the App\'s own key.',
     SHAPE_HADRON_TEAM_AVAILABILITY,
@@ -678,7 +678,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   // ── #1926: the App's stall schedule ───────────────────────────────────
 
   off(
-    'hadron_stall_schedule_get',
+    'amalit_stall_schedule_get',
     'Read a team App\'s stall schedule: the effective value of each of its seven settings (cor:agt:050:14–:17 the four ' +
       'stall windows in minutes, 070:01 the host-lapse count in check-ins, 050:10 the session-end grace in minutes, 070:02 ' +
       'the host report timeout in minutes), with the default shown for a setting nobody has changed, and when it was last ' +
@@ -689,7 +689,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_stall_schedule_set',
+    'amalit_stall_schedule_set',
     'Set a team App\'s stall schedule: whoever manages the App only (a bound worker never does, even through a person who ' +
       'does). Pass only the settings to change: an omitted setting keeps its value; null returns that setting to the ' +
       'platform default. Bounds are the server\'s and a value outside them is refused. Returns the effective values as ' +
@@ -699,7 +699,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
       // Forward only what the caller sent: `key in input` is the resolver's keep-vs-reset test.
       const input: Record<string, number | null> = {};
       for (const k of STALL_SCHEDULE_KEYS) if (values[k] !== undefined) input[k] = values[k] as number | null;
-      return writeOther('hadron_stall_schedule_set', session, async (ctx) =>
+      return writeOther('amalit_stall_schedule_set', session, async (ctx) =>
         `Set.\n\n${renderStallSchedule(await MA.setAgentTaskStallSchedule({}, { appRef, input }, ctx))}`);
     },
   );
@@ -707,7 +707,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   // #4777 (cor:agt:060:16): the saturation-alarm wake-roles list. Disabled like every team tool (#3082 R1), ruled for this
   // door by the gate's amendment; each delegates to the GraphQL resolver, so the two doors cannot differ.
   off(
-    'hadron_saturation_wake_roles',
+    'amalit_saturation_wake_roles',
     'Read the roles a team App\'s saturation alarms wake (cor:agt:060:16): empty by default. Readers: whoever may read the ' +
       'App\'s roster (cor:agt:050:21).',
     SHAPE_HADRON_SATURATION_WAKE_ROLES,
@@ -716,19 +716,19 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_saturation_wake_roles_set',
+    'amalit_saturation_wake_roles_set',
     'Set the roles a team App\'s saturation alarms wake, the whole list at once (cor:agt:060:16): whoever manages the App ' +
       'only. Names are trimmed and lower-cased and duplicates collapse; at most 32 names of 1 to 64 characters with no ":" ' +
       'or whitespace; an empty list clears it. A change wakes nobody for an alarm already raised.',
     SHAPE_HADRON_SATURATION_WAKE_ROLES_SET,
     async (args) =>
-      writeOther('hadron_saturation_wake_roles_set', args.session, async (ctx) =>
+      writeOther('amalit_saturation_wake_roles_set', args.session, async (ctx) =>
         `Set.\n\n${renderWakeRoles(await MA.setSaturationAlarmWakeRoles({}, mcpWakeRolesArgs(args), ctx))}`),
   );
 
   // #4937 (cor:agt:050:31): whether work exists outside Amalit. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
   off(
-    'hadron_external_tasks_report',
+    'amalit_external_tasks_report',
     'Read a team App\'s latest report of whether work exists outside Amalit (cor:agt:050:31): never reported until a manager ' +
       'reports. Readers: whoever may read the App\'s roster (cor:agt:050:21).',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT,
@@ -737,13 +737,13 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_external_tasks_report_set',
+    'amalit_external_tasks_report_set',
     'Report whether work exists OUTSIDE Amalit for a team App (GitHub issues and the like): whoever manages the App only. ' +
       'The lead cadence alarm does not exist for an App until its first report, and exists only while the latest report says ' +
       'true. There is no staleness rule. A report of false only stops new alarms; it does not end an open one.',
     SHAPE_HADRON_EXTERNAL_TASKS_REPORT_SET,
     async (args) =>
-      writeOther('hadron_external_tasks_report_set', args.session, async (ctx) => {
+      writeOther('amalit_external_tasks_report_set', args.session, async (ctx) => {
         const stored = (await QA.externalTasksReport({}, { appRef: args.appRef }, ctx)).exist;
         const after = await MA.reportExternalTasks({}, mcpExternalTasksReportArgs(args), ctx);
         return `${mcpExternalTasksReportLead(stored, args.exist)}\n\n${renderExternalTasksReport(after)}`;
@@ -752,7 +752,7 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
 
   // #4921 slice A: the App's role lists. Disabled like every team tool (#3082 R1); each delegates to the GraphQL resolver.
   off(
-    'hadron_role_lists',
+    'amalit_role_lists',
     'Read the role lists a team App has set, one per purpose (link a defect, the register pick\'s role route, withdraw a ' +
       'negative review verdict): empty by default. Readers: whoever may read the App\'s roster (cor:agt:050:21).',
     SHAPE_HADRON_ROLE_LISTS,
@@ -761,20 +761,20 @@ export function registerAgentTaskTools(server: McpServer, deps: { db: PrismaClie
   );
 
   off(
-    'hadron_role_list_set',
+    'amalit_role_list_set',
     'Set ONE of a team App\'s role lists, the whole list at once: whoever manages the App only. Purpose is DEFECT_LINK, ' +
       'REGISTER_PICK or REVIEW_WITHDRAW. Names are trimmed and lower-cased and duplicates collapse; at most 32 names of 1 to ' +
       '64 characters with no ":" or whitespace; an empty list clears it. Slice A stores the list; no door reads it yet.',
     SHAPE_HADRON_ROLE_LIST_SET,
     async (args) =>
-      writeOther('hadron_role_list_set', args.session, async (ctx) => {
+      writeOther('amalit_role_list_set', args.session, async (ctx) => {
         const r = await MA.setAppRoleList({}, mcpRoleListArgs(args), ctx);
         return `Set ${r.purpose}: ${r.roles.length ? r.roles.join(', ') : '(none listed)'}.`;
       }),
   );
 
   off(
-    'hadron_team_roster',
+    'amalit_team_roster',
     HADRON_TEAM_ROSTER_DESCRIPTION,
     SHAPE_HADRON_TEAM_ROSTER,
     async ({ session, appRef }) =>

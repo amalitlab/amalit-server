@@ -1,6 +1,6 @@
 /**
  * #6778 (cor:dmo:010:04, ruling 0195): the MCP write gate refuses a SOFT-DELETED memory before every arm, whoever the
- * caller is, and the node-id door of `hadron_create_edge` answers a node of such a memory exactly as it answers a node id
+ * caller is, and the node-id door of `amalit_create_edge` answers a node of such a memory exactly as it answers a node id
  * that does not exist. #6768 closed the GraphQL half (`requireMemoryWriteAccess`); `canWriteToMemory`,
  * `filterWritableMemoryIds` and the write branch of `isMemoryHiddenFrom` did not read `Memory.deletedAt`.
  *
@@ -103,7 +103,7 @@ describe('#6778 isMemoryHiddenFrom(write): a soft-deleted memory is hidden from 
   }
 });
 
-describe('#6778 hadron_create_edge by node id: a node of a soft-deleted memory answers as a node id that does not exist', () => {
+describe('#6778 amalit_create_edge by node id: a node of a soft-deleted memory answers as a node id that does not exist', () => {
   const run = (caller: AuthContext, sourceUrn: string, targetUrn: string) => addEdge({ sourceUrn, targetUrn, name: 'rel', auth: caller });
 
   for (const pair of pairs) {

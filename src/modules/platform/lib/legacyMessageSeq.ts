@@ -16,7 +16,7 @@
  * existing `LOC_PROTECTED` refusal; what reaches this gate is a message outside
  * one. It applies to every principal, platform admins included, and runs before
  * any write. Both doors that carry their own inline gates (GraphQL
- * `writeNodeCore`, MCP `hadron_create_node` / `hadron_update_node`) call this
+ * `writeNodeCore`, MCP `amalit_create_node` / `amalit_update_node`) call this
  * one function and re-check under the row lock.
  *
  * "A seq write" means the call names a `seq` that differs from the stored one

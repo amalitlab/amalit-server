@@ -1,5 +1,5 @@
 /**
- * #2718 — `hadron_run_action` accepts `hrn:eventcode:<root>:<agent-slug>:<code>`
+ * #2718 — `amalit_run_action` accepts `hrn:eventcode:<root>:<agent-slug>:<code>`
  * (cor:agt:110:04, cor:urn:010:01 Proposed). Vera's ruling (a): the action URN
  * is a register entry's SECOND address, so running by it resolves the entry and
  * applies EXACTLY the node-URN spelling's gate (`loadNodeForRun` ->
@@ -48,7 +48,7 @@ const auth = (userId: string): AuthContext => ({ userId, roles: ['READER'], clie
 const actionUrn = (agentUrn: string, code: string) => `hrn:eventcode:${agentUrn}:${code}`;
 const nodeUrn = (code = CODE) => emitNodeUrnV2(memoryUrn, `register:${code}`);
 const run = (as: string, urn: string, args?: Record<string, string>) =>
-  createTestableMcpServer(auth(as)).callToolText('hadron_run_action', { urn, ...(args ? { args } : {}) });
+  createTestableMcpServer(auth(as)).callToolText('amalit_run_action', { urn, ...(args ? { args } : {}) });
 const notFound = (urn: string) => 'Node not found.';
 
 async function registerEntry(mem: string, code: string) {
@@ -83,7 +83,7 @@ beforeEach(async () => {
 
 afterEach(() => { process.env.FRONTEND_URL = ''; });
 
-describe('#2718 — hadron_run_action by action URN', () => {
+describe('#2718 — amalit_run_action by action URN', () => {
   it('runs the entry by its action address, byte-identical to its node address', async () => {
     await registerEntry(memoryId, CODE);
     const byNode = await run(admin.id, nodeUrn(), { who: 'W' });

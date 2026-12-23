@@ -188,22 +188,22 @@ describe('#5453 Ask 5: the other generic doors, under a worker session, on a sou
     // #6153: in an ordinary memory the create is refused; a row already there is updated and deleted.
     for (const [loc, role] of [['boot:mcp-source', SOURCE], ['boot:rules:mcp', RULE]] as const) {
       const urn = nodeUrn(plain, loc);
-      expect(await call('hadron_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).toMatch(/^\[instruction_not_in_system_memory\]/);
+      expect(await call('amalit_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).toMatch(/^\[instruction_not_in_system_memory\]/);
       expect(await live(plain.id, loc)).toBeNull();
       await put(plain.id, loc, { role });
-      expect(await call('hadron_update_node', { urn, content: 'edited', name: 'Edited via MCP' })).not.toContain('ERROR');
+      expect(await call('amalit_update_node', { urn, content: 'edited', name: 'Edited via MCP' })).not.toContain('ERROR');
       expect(await live(plain.id, loc)).toMatchObject({ role, content: 'edited', name: 'Edited via MCP' });
-      expect(await call('hadron_delete_node', { urn })).not.toContain('ERROR');
+      expect(await call('amalit_delete_node', { urn })).not.toContain('ERROR');
       expect(await live(plain.id, loc)).toBeNull();
     }
     for (const memory of [agentSys]) {
       for (const [loc, role] of [['boot:mcp-source', SOURCE], ['boot:rules:mcp', RULE]] as const) {
         const urn = nodeUrn(memory, loc);
-        expect(await call('hadron_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).not.toContain('ERROR');
+        expect(await call('amalit_create_node', { urn, name: 'Via MCP', nodeType: 'system', role, content: 'created' })).not.toContain('ERROR');
         expect(await live(memory.id, loc)).toMatchObject({ role, content: 'created' });
-        expect(await call('hadron_update_node', { urn, content: 'edited', name: 'Edited via MCP' })).not.toContain('ERROR');
+        expect(await call('amalit_update_node', { urn, content: 'edited', name: 'Edited via MCP' })).not.toContain('ERROR');
         expect(await live(memory.id, loc)).toMatchObject({ content: 'edited', name: 'Edited via MCP' });
-        expect(await call('hadron_delete_node', { urn })).not.toContain('ERROR');
+        expect(await call('amalit_delete_node', { urn })).not.toContain('ERROR');
         expect(await live(memory.id, loc)).toBeNull();
       }
     }
@@ -311,10 +311,10 @@ describe('#5453 Ask 5: a worker session whose holder may NOT write the memory is
   it('over MCP the refusal is the memory\'s own, with no boot-prompt wording, and nothing is written', async () => {
     const s = await put(plain.id, 'boot:there', { role: SOURCE });
     const calls: Array<[string, Record<string, unknown>]> = [
-      ['hadron_update_node', { urn: nodeUrn(plain, 'boot:there'), content: 'edited' }],
-      ['hadron_update_node', { urn: nodeUrn(plain, 'boot:absent'), content: 'edited' }],
-      ['hadron_create_node', { urn: nodeUrn(plain, 'boot:new'), name: 'New', role: SOURCE, content: 'x' }],
-      ['hadron_delete_node', { urn: nodeUrn(plain, 'boot:there') }],
+      ['amalit_update_node', { urn: nodeUrn(plain, 'boot:there'), content: 'edited' }],
+      ['amalit_update_node', { urn: nodeUrn(plain, 'boot:absent'), content: 'edited' }],
+      ['amalit_create_node', { urn: nodeUrn(plain, 'boot:new'), name: 'New', role: SOURCE, content: 'x' }],
+      ['amalit_delete_node', { urn: nodeUrn(plain, 'boot:there') }],
     ];
     for (const holder of [reader, stranger]) {
       const mcp = createTestableMcpServer({ userId: holder.id, roles: [], clientId: `user:${holder.id}` });
@@ -368,9 +368,9 @@ describe('#5453 Ask 5 leaves the compile-only guard alone: a worker session and 
     await unchanged(c.id);
     const mcp = createTestableMcpServer({ userId: manager.id, roles: [], clientId: `user:${manager.id}` });
     const call = (tool: string, args: Record<string, unknown>) => asWorker(() => mcp.callToolText(tool, args).then((t) => String(t), (e: Error) => e.message));
-    expect(await call('hadron_update_node', { urn: nodeUrn(plain, 'boot:compiled'), content: 'edited' })).toContain('BOOT_PROMPT_COMPILED_WRITE');
-    expect(await call('hadron_delete_node', { urn: nodeUrn(plain, 'boot:compiled') })).toContain('BOOT_PROMPT_COMPILED_WRITE');
-    expect(await call('hadron_create_node', { urn: nodeUrn(plain, 'x:mcp'), name: 'X', nodeType: 'system', role: COMPILED })).toContain('BOOT_PROMPT_COMPILED_WRITE');
+    expect(await call('amalit_update_node', { urn: nodeUrn(plain, 'boot:compiled'), content: 'edited' })).toContain('BOOT_PROMPT_COMPILED_WRITE');
+    expect(await call('amalit_delete_node', { urn: nodeUrn(plain, 'boot:compiled') })).toContain('BOOT_PROMPT_COMPILED_WRITE');
+    expect(await call('amalit_create_node', { urn: nodeUrn(plain, 'x:mcp'), name: 'X', nodeType: 'system', role: COMPILED })).toContain('BOOT_PROMPT_COMPILED_WRITE');
     await unchanged(c.id);
     // A second compile leaves a first revision to restore.
     await withCompileWrite(() => M.updateNode(null, { input: { ref: c.id, content: 'second compile' } }, me()));

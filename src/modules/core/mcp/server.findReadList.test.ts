@@ -4,25 +4,25 @@
  *
  * What this file pins:
  *
- *   - #188 BOLA — hadron_find_nodes / hadron_list_nodes route through canReadMemory
+ *   - #188 BOLA — amalit_find_nodes / amalit_list_nodes route through canReadMemory
  *     for both the `memoryUrn` branch and the `parentRel` branch. Before
  *     the fix, `where.memoryId = mem.id` overrode the access-scoped filter,
  *     letting any authenticated caller search/browse any memory by URN.
  *
- *   - #180 Bug 2 — soft-deleted nodes excluded from hadron_find_nodes,
- *     hadron_get_node, hadron_get_next_node, hadron_list_nodes. Edge includes on those
+ *   - #180 Bug 2 — soft-deleted nodes excluded from amalit_find_nodes,
+ *     amalit_get_node, amalit_get_next_node, amalit_list_nodes. Edge includes on those
  *     paths additionally hide edges whose other-end node is tombstoned
  *     (so `Related:` and `Referenced by:` don't leak dangling refs).
  *
- *   - #186 — hadron_get_node + hadron_get_next_node emit a `Type: <nodeType>` line
+ *   - #186 — amalit_get_node + amalit_get_next_node emit a `Type: <nodeType>` line
  *     so portal-render / tool-dispatch nodeType drift is detectable.
  *
- *   - #185 Friction 4 — hadron_list_nodes at depth=1 synthesizes implicit
+ *   - #185 Friction 4 — amalit_list_nodes at depth=1 synthesizes implicit
  *     depth-1 parents whose only children sit at depth ≥ 2. Before the
  *     fix the walk-up loop early-exited any node beyond `maxDepth`, so
  *     deeply-nested orphans rendered as missing branches.
  *
- *   - #170 — hadron_find_nodes `query: "*"` survey-mode smoke (the matchesQuery
+ *   - #170 — amalit_find_nodes `query: "*"` survey-mode smoke (the matchesQuery
  *     unit covers branch logic; this is the end-to-end version that
  *     exercises the soft-delete + access-scope plumbing as well).
  *
@@ -225,10 +225,10 @@ beforeEach(async () => {
 // #188 — BOLA regression
 // ---------------------------------------------------------------------------
 
-describe('#188 BOLA — hadron_find_nodes scope override is gated by canReadMemory', () => {
+describe('#188 BOLA — amalit_find_nodes scope override is gated by canReadMemory', () => {
   it('returns "Memory not found" when a non-admin without access passes the memory URN', async () => {
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
     });
@@ -241,7 +241,7 @@ describe('#188 BOLA — hadron_find_nodes scope override is gated by canReadMemo
 
   it('returns the data for an admin caller passing the same URN (control)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
     });
@@ -258,7 +258,7 @@ describe('#188 BOLA — hadron_find_nodes scope override is gated by canReadMemo
     // ordinary "no match" envelope. No memory-existence leak; the agent's
     // search just returns empty.
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       parentRel: `urn:node:${fx.memory.urn}:archive`,
     });
@@ -267,10 +267,10 @@ describe('#188 BOLA — hadron_find_nodes scope override is gated by canReadMemo
   });
 });
 
-describe('#188 BOLA — hadron_list_nodes scope override is gated by canReadMemory', () => {
+describe('#188 BOLA — amalit_list_nodes scope override is gated by canReadMemory', () => {
   it('returns "Memory not found" when a non-admin without access passes the memory URN', async () => {
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 2,
     });
@@ -280,7 +280,7 @@ describe('#188 BOLA — hadron_list_nodes scope override is gated by canReadMemo
 
   it('returns the tree for an admin caller passing the same URN (control)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 2,
     });
@@ -293,7 +293,7 @@ describe('#188 BOLA — hadron_list_nodes scope override is gated by canReadMemo
     // canReadMemory returns the existing not-found refusal for an unreadable
     // parent. No child metadata is rendered.
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       parentRel: `urn:node:${fx.memory.urn}:archive`,
       depth: 1,
     });
@@ -307,10 +307,10 @@ describe('#188 BOLA — hadron_list_nodes scope override is gated by canReadMemo
 // #180 Bug 2 — soft-deleted nodes excluded from find / read / list / next
 // ---------------------------------------------------------------------------
 
-describe('#180 Bug 2 — hadron_find_nodes excludes soft-deleted nodes', () => {
+describe('#180 Bug 2 — amalit_find_nodes excludes soft-deleted nodes', () => {
   it('does not surface a tombstoned node in keyword results', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'archived',
       memoryUrn: fx.memory.urn,
     });
@@ -319,7 +319,7 @@ describe('#180 Bug 2 — hadron_find_nodes excludes soft-deleted nodes', () => {
 
   it('does not surface a tombstoned node in wildcard survey', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
       nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
@@ -330,10 +330,10 @@ describe('#180 Bug 2 — hadron_find_nodes excludes soft-deleted nodes', () => {
   });
 });
 
-describe('#180 Bug 2 — hadron_get_node treats soft-deleted nodes as not found', () => {
+describe('#180 Bug 2 — amalit_get_node treats soft-deleted nodes as not found', () => {
   it('returns "not found" for a tombstoned URN (no last-content leak)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.archiveOldTombstoned.loc}`,
     });
     expect(text).toMatch(/not found/i);
@@ -342,17 +342,17 @@ describe('#180 Bug 2 — hadron_get_node treats soft-deleted nodes as not found'
 
   it('still reads a live node normally (control)', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.archive.loc}`,
     });
     expect(text).toContain(fx.nodes.archive.loc);
   });
 });
 
-describe('#180 Bug 2 — hadron_list_nodes omits soft-deleted nodes', () => {
+describe('#180 Bug 2 — amalit_list_nodes omits soft-deleted nodes', () => {
   it('does not include tombstoned children in the tree', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 3,
     });
@@ -361,7 +361,7 @@ describe('#180 Bug 2 — hadron_list_nodes omits soft-deleted nodes', () => {
   });
 });
 
-describe('#180 Bug 2 — hadron_get_next_node skips soft-deleted siblings', () => {
+describe('#180 Bug 2 — amalit_get_next_node skips soft-deleted siblings', () => {
   beforeEach(async () => {
     // Add a parent + ordered live siblings + one tombstoned sibling to
     // exercise the next-by-seq walk.
@@ -409,7 +409,7 @@ describe('#180 Bug 2 — hadron_get_next_node skips soft-deleted siblings', () =
 
   it('next-after-a returns c, not the tombstoned b-dead', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_next_node', {
+    const text = await srv.callToolText('amalit_get_next_node', {
       parent: `urn:node:${fx.memory.urn}:walk`,
       current: `urn:node:${fx.memory.urn}:walk:a`,
     });
@@ -421,9 +421,9 @@ describe('#180 Bug 2 — hadron_get_next_node skips soft-deleted siblings', () =
 });
 
 describe('#180 Bug 2 — edge includes filter tombstoned target/source', () => {
-  it('hadron_get_node Related section hides edges to a tombstoned target', async () => {
+  it('amalit_get_node Related section hides edges to a tombstoned target', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.edgeSource.loc}`,
     });
     // Edge to liveTarget is shown.
@@ -432,18 +432,18 @@ describe('#180 Bug 2 — edge includes filter tombstoned target/source', () => {
     expect(text).not.toContain(fx.nodes.tombstonedTarget.loc);
   });
 
-  it('hadron_get_node Referenced-by section hides edges from a tombstoned source', async () => {
+  it('amalit_get_node Referenced-by section hides edges from a tombstoned source', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.witness.loc}`,
     });
     expect(text).toContain(fx.nodes.liveIncomingSource.loc);
     expect(text).not.toContain(fx.nodes.tombstonedIncomingSource.loc);
   });
 
-  it('hadron_find_nodes brief mode hides edges to tombstoned targets', async () => {
+  it('amalit_find_nodes brief mode hides edges to tombstoned targets', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'edge source',
       memoryUrn: fx.memory.urn,
       brief: true,
@@ -459,26 +459,26 @@ describe('#180 Bug 2 — edge includes filter tombstoned target/source', () => {
 // ---------------------------------------------------------------------------
 
 describe('#322 — read tools surface the node PK', () => {
-  it('hadron_get_node emits an `ID: <pk>` meta line', async () => {
+  it('amalit_get_node emits an `ID: <pk>` meta line', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.witness.loc}`,
     });
     expect(text).toMatch(new RegExp(`^ID: ${fx.nodes.witness.id}$`, 'm'));
   });
 
-  it('hadron_get_node surfaces the target PK on Related edge lines', async () => {
+  it('amalit_get_node surfaces the target PK on Related edge lines', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.edgeSource.loc}`,
     });
     // The live target's id appears so a caller can reference it by PK.
     expect(text).toContain(`id: ${fx.nodes.liveTarget.id}`);
   });
 
-  it('hadron_find_nodes surfaces the PK on each result line', async () => {
+  it('amalit_find_nodes surfaces the PK on each result line', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'edge source',
       memoryUrn: fx.memory.urn,
     });
@@ -489,7 +489,7 @@ describe('#322 — read tools surface the node PK', () => {
 describe('#1323 — read tools surface and reconcile the current revision', () => {
   it('emits revision 1 for a new node', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.witness.loc}`,
     });
     expect(text).toMatch(/^Revision: 1$/m);
@@ -498,14 +498,14 @@ describe('#1323 — read tools surface and reconcile the current revision', () =
   it('takes exactly one revision when content bypassed a revisioned writer', async () => {
     const srv = createTestableMcpServer(adminAuth());
     const urn = `urn:node:${fx.memory.urn}:${fx.nodes.witness.loc}`;
-    await srv.callToolText('hadron_get_node', { urn }); // establish the compatibility baseline
+    await srv.callToolText('amalit_get_node', { urn }); // establish the compatibility baseline
     await db.node.update({
       where: { id: fx.nodes.witness.id },
       data: { content: 'off-road content' },
     });
 
-    const first = await srv.callToolText('hadron_get_node', { urn });
-    const second = await srv.callToolText('hadron_get_node', { urn });
+    const first = await srv.callToolText('amalit_get_node', { urn });
+    const second = await srv.callToolText('amalit_get_node', { urn });
     expect(first).toMatch(/^Revision: 2$/m);
     expect(first).toContain('off-road content');
     expect(second).toMatch(/^Revision: 2$/m);
@@ -517,10 +517,10 @@ describe('#1323 — read tools surface and reconcile the current revision', () =
 // #186 — Type: meta line in read tools
 // ---------------------------------------------------------------------------
 
-describe('#186 — hadron_get_node surfaces nodeType in formatted output', () => {
+describe('#186 — amalit_get_node surfaces nodeType in formatted output', () => {
   it('renders Type: parent for a parent-type node', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.archive.loc}`,
     });
     expect(text).toMatch(/^Type: parent$/m);
@@ -528,7 +528,7 @@ describe('#186 — hadron_get_node surfaces nodeType in formatted output', () =>
 
   it('renders Type: info for the default nodeType', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_get_node', {
+    const text = await srv.callToolText('amalit_get_node', {
       urn: `urn:node:${fx.memory.urn}:${fx.nodes.witness.loc}`,
     });
     expect(text).toMatch(/^Type: info$/m);
@@ -539,10 +539,10 @@ describe('#186 — hadron_get_node surfaces nodeType in formatted output', () =>
 // #185 Friction 4 — implicit parents at depth=1
 // ---------------------------------------------------------------------------
 
-describe('#185 F4 — hadron_list_nodes synthesizes implicit parents at depth=1', () => {
+describe('#185 F4 — amalit_list_nodes synthesizes implicit parents at depth=1', () => {
   it('shows a depth-1 (missing) row for a depth-3 orphan even at maxDepth=1', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 1,
     });
@@ -551,10 +551,10 @@ describe('#185 F4 — hadron_list_nodes synthesizes implicit parents at depth=1'
     // count (its only direct child is `findings:foo`, which IS a real
     // child even though that one is also implicit downstream).
     expect(text).toContain('findings');
-    expect(text).toMatch(/findings.*missing.*use hadron_create_parent_node/);
+    expect(text).toMatch(/findings.*missing.*use amalit_create_parent_node/);
     // Other depth-1 implicit parent for `project:notes`.
     expect(text).toContain('project');
-    expect(text).toMatch(/project.*missing.*use hadron_create_parent_node/);
+    expect(text).toMatch(/project.*missing.*use amalit_create_parent_node/);
   });
 });
 
@@ -562,10 +562,10 @@ describe('#185 F4 — hadron_list_nodes synthesizes implicit parents at depth=1'
 // #170 — wildcard end-to-end smoke
 // ---------------------------------------------------------------------------
 
-describe('#170 — hadron_find_nodes wildcard survey end-to-end', () => {
+describe('#170 — amalit_find_nodes wildcard survey end-to-end', () => {
   it('query="*" returns every live node in the scoped memory', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
       nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
@@ -582,10 +582,10 @@ describe('#170 — hadron_find_nodes wildcard survey end-to-end', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Spec 031 US2 — hadron_find_nodes preview surfaces the abstract
+// Spec 031 US2 — amalit_find_nodes preview surfaces the abstract
 // ---------------------------------------------------------------------------
 
-describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () => {
+describe('spec 031 US2 — amalit_find_nodes preview includes the abstract', () => {
   const SHORT_ABSTRACT =
     'Paragraph-length summary that should appear in the preview as an indented block beneath the description line.';
   const MULTI_LINE_ABSTRACT = 'First paragraph.\n\nSecond paragraph.';
@@ -597,7 +597,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'finding',
       memoryUrn: fx.memory.urn,
     });
@@ -617,7 +617,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
   it('US2.2 — node without abstract renders byte-identically to pre-spec preview', async () => {
     // archive node — no abstract by default; description set in the fixture.
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'archive',
       memoryUrn: fx.memory.urn,
       nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
@@ -639,7 +639,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'witness',
       memoryUrn: fx.memory.urn,
     });
@@ -659,7 +659,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'witness',
       memoryUrn: fx.memory.urn,
     });
@@ -677,7 +677,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'finding',
       brief: true,
       memoryUrn: fx.memory.urn,
@@ -697,12 +697,12 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: UNIQUE_TERM,
       memoryUrn: fx.memory.urn,
     });
 
-    // #403 delegated hadron_find_nodes to the findNodes FTS engine, which
+    // #403 delegated amalit_find_nodes to the findNodes FTS engine, which
     // indexes the abstract (weight C). The old substring haystack excluded
     // it; this is the intended, user-visible semantics change.
     expect(text).toContain(fx.nodes.witness.loc);
@@ -711,7 +711,7 @@ describe('spec 031 US2 — hadron_find_nodes preview includes the abstract', () 
 });
 
 // ---------------------------------------------------------------------------
-// cor:api:060 — isRunnable filter on hadron_find_nodes / hadron_list_nodes
+// cor:api:060 — isRunnable filter on amalit_find_nodes / amalit_list_nodes
 // ---------------------------------------------------------------------------
 
 describe('cor:api:060 — isRunnable filter (find/list)', () => {
@@ -743,9 +743,9 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     notRunnableLoc = notTask.loc;
   });
 
-  it('hadron_find_nodes isRunnable=true returns only the runnable node', async () => {
+  it('amalit_find_nodes isRunnable=true returns only the runnable node', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
       isRunnable: true,
@@ -756,9 +756,9 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     expect(text).not.toContain(fx.nodes.archive.loc);
   });
 
-  it('hadron_find_nodes without the filter still surfaces NULL-runnable nodes', async () => {
+  it('amalit_find_nodes without the filter still surfaces NULL-runnable nodes', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '*',
       memoryUrn: fx.memory.urn,
       nodeTypes: ['info', 'parent'], // #5452: the default is info only; this test reads a parent node
@@ -767,9 +767,9 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     expect(text).toContain(fx.nodes.archive.loc);
   });
 
-  it('hadron_list_nodes isRunnable=true prunes the tree to task nodes', async () => {
+  it('amalit_list_nodes isRunnable=true prunes the tree to task nodes', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 2,
       isRunnable: true,
@@ -779,9 +779,9 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     expect(text).not.toContain(fx.nodes.archive.loc);
   });
 
-  it('hadron_list_nodes isRunnable=false returns only the explicitly-non-runnable node', async () => {
+  it('amalit_list_nodes isRunnable=false returns only the explicitly-non-runnable node', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 2,
       isRunnable: false,
@@ -790,11 +790,11 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     expect(text).not.toContain(runnableLoc);
   });
 
-  it('hadron_list_nodes renders a real non-runnable PARENT of a runnable child, not "(missing)"', async () => {
+  it('amalit_list_nodes renders a real non-runnable PARENT of a runnable child, not "(missing)"', async () => {
     // Regression (PR #359 review): the runnable filter must not be pushed into
     // the DB query — a real parent node (typically isRunnable=NULL) would then
     // be absent from the result set and the synthesize-parent walk would label
-    // it "(missing — use hadron_create_parent_node to materialize)" even though
+    // it "(missing — use amalit_create_parent_node to materialize)" even though
     // it exists. The filter is applied to the VISIBLE set, with realByKey kept
     // over the full set so genuine ancestors still resolve.
     await db.node.create({
@@ -811,7 +811,7 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
     });
 
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_list_nodes', {
+    const text = await srv.callToolText('amalit_list_nodes', {
       memoryUrn: fx.memory.urn,
       depth: 2,
       isRunnable: true,
@@ -828,10 +828,10 @@ describe('cor:api:060 — isRunnable filter (find/list)', () => {
 // PR-482 — literal fallback + multi-flag degraded notes on the MCP surface
 // ---------------------------------------------------------------------------
 
-describe('PR-482 — hadron_find_nodes literal fallback notes', () => {
+describe('PR-482 — amalit_find_nodes literal fallback notes', () => {
   it('malformed keyword query degrades with a [degraded:literal_fallback] note, not an error', async () => {
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '(unbalanced',
       mode: 'keyword',
       memoryUrn: fx.memory.urn,
@@ -845,7 +845,7 @@ describe('PR-482 — hadron_find_nodes literal fallback notes', () => {
     // must parse the set — an exact-match would silently drop the vector
     // warning (Codex P3).
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: '(unbalanced',
       mode: 'hybrid',
       memoryUrn: fx.memory.urn,
@@ -859,10 +859,10 @@ describe('PR-482 — hadron_find_nodes literal fallback notes', () => {
   });
 });
 
-// #498 — explicit multi-memory scope on hadron_find_nodes: memoryUrns (a set)
+// #498 — explicit multi-memory scope on amalit_find_nodes: memoryUrns (a set)
 // and allMemories (everything accessible), so the stemmed cross-memory
 // "does anyone know about X?" probe has an unambiguous surface.
-describe('#498 — hadron_find_nodes multi-memory scope', () => {
+describe('#498 — amalit_find_nodes multi-memory scope', () => {
   async function twoMemoriesWithKeyword() {
     const org = await db.organization.findFirstOrThrow({ where: { urn: 'truth-org' } });
     const ctx: Context = { db, roles: ['ADMIN'], userId: fx.admin.id };
@@ -880,7 +880,7 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
   it('allMemories: true finds keyword hits across every accessible memory', async () => {
     const { a, b } = await twoMemoriesWithKeyword();
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', { query: 'zebraxyz', allMemories: true });
+    const text = await srv.callToolText('amalit_find_nodes', { query: 'zebraxyz', allMemories: true });
     expect(text).toContain('zeb:a');
     expect(text).toContain('zeb:b');
     expect(a.id && b.id).toBeTruthy();
@@ -889,7 +889,7 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
   it('memoryUrns scopes to the given set (both), excluding others', async () => {
     const { a, b } = await twoMemoriesWithKeyword();
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'zebraxyz',
       memoryUrns: [a.urn, b.urn],
     });
@@ -900,7 +900,7 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
   it('memoryUrn (single) scopes to just that memory', async () => {
     const { a } = await twoMemoriesWithKeyword();
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', { query: 'zebraxyz', memoryUrn: a.urn });
+    const text = await srv.callToolText('amalit_find_nodes', { query: 'zebraxyz', memoryUrn: a.urn });
     expect(text).toContain('zeb:a');
     expect(text).not.toContain('zeb:b');
   });
@@ -908,7 +908,7 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
   it('rejects combining memory selectors (memoryUrn + allMemories)', async () => {
     const { a } = await twoMemoriesWithKeyword();
     const srv = createTestableMcpServer(adminAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'zebraxyz',
       memoryUrn: a.urn,
       allMemories: true,
@@ -929,10 +929,10 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
       data: { id: generateId(), memoryId: sysMem.id, loc: 'sys:z', name: 'Zebraxyz system node', tags: [] },
     });
     const srv = createTestableMcpServer(adminAuth());
-    const withAll = await srv.callToolText('hadron_find_nodes', { query: 'zebraxyz', allMemories: true });
+    const withAll = await srv.callToolText('amalit_find_nodes', { query: 'zebraxyz', allMemories: true });
     expect(withAll).toContain('sys:z');
     // A scope-less broad search (no allMemories) excludes the system memory.
-    const broad = await srv.callToolText('hadron_find_nodes', { query: 'zebraxyz' });
+    const broad = await srv.callToolText('amalit_find_nodes', { query: 'zebraxyz' });
     expect(broad).not.toContain('sys:z');
   });
 
@@ -944,7 +944,7 @@ describe('#498 — hadron_find_nodes multi-memory scope', () => {
       data: { id: generateId(), organizationId: org2.id, urn: 'other-org::secret', name: 'secret', class: 'knowledge' },
     });
     const srv = createTestableMcpServer(viewerAuth());
-    const text = await srv.callToolText('hadron_find_nodes', {
+    const text = await srv.callToolText('amalit_find_nodes', {
       query: 'zebraxyz',
       memoryUrns: [a.urn, foreign.urn],
     });

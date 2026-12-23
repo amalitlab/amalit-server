@@ -1,5 +1,5 @@
 /**
- * #6936 (spec FIT deltas 1-2; cor:dmo:050:13): hadron_list_memories labels every non-personal row with what a write
+ * #6936 (spec FIT deltas 1-2; cor:dmo:050:13): amalit_list_memories labels every non-personal row with what a write
  * would do, for every caller, not only a platform ADMIN/OWNER: each listed label equals canWriteToMemory.
  *   Acme owns Agent R and a knowledge memory; Ana owns Agent N (no organization); the callers are Acme's ADMIN and OWNER,
  *   Acme's CONTRIBUTOR and READER, Ana, an App's ordinary member, and a platform ADMIN who manages nothing.
@@ -64,7 +64,7 @@ type Label = 'read-write' | 'read-only' | 'absent';
 
 /** The label a caller is shown for a memory: the trimmed line's trailing level, or absent when it is not listed. */
 async function labelOf(caller: User, memoryId: string): Promise<Label> {
-  const listed = text(await mcp(authOf(caller)).callTool('hadron_list_memories', {}));
+  const listed = text(await mcp(authOf(caller)).callTool('amalit_list_memories', {}));
   const urn = await urnOf(memoryId);
   const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
   if (!line) return 'absent';
@@ -73,7 +73,7 @@ async function labelOf(caller: User, memoryId: string): Promise<Label> {
   throw new Error(`a listed line with no access label: ${line}`);
 }
 
-describe('#6936 hadron_list_memories: every label says what a write would do, for every caller', () => {
+describe('#6936 amalit_list_memories: every label says what a write would do, for every caller', () => {
   // Hard-coded expectations, so a wiring that degenerates (always ask the gate, never ask it) cannot pass by
   // agreeing with itself. R = Acme's Agent, N = Ana's person-owned Agent, K = Acme's knowledge memory.
   type Row = [who: string, pick: () => User, r: Label, n: Label, k: Label];
@@ -107,7 +107,7 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
 
   it('an App key is judged on its own credential, never as a person: no read-write on the Agent system memory it does not manage', async () => {
     const key = { appId: teamAppId, roles: [] as string[], clientId: `app:${teamAppId}` } as unknown as AuthContext;
-    const listed = text(await mcp(key).callTool('hadron_list_memories', {}));
+    const listed = text(await mcp(key).callTool('amalit_list_memories', {}));
     const urn = await urnOf(agentR.systemMemoryId);
     const line = listed.split('\n').map((l) => l.trim()).find((l) => l.includes(`**${urn}**`));
     expect(await canWriteToMemory(db, key, agentR.systemMemoryId)).toBe(false);
@@ -131,12 +131,67 @@ describe('#6936 hadron_list_memories: every label says what a write would do, fo
     expect(large.queries).toBe(small.queries);
   });
 
+  // #7952: the batch costs a constant number of statements for App-class rows too, whoever asks and whatever the row's shape: an
+  // organization App's team-space rows and a person-owned App's team space. Counted with the batch alone. Not covered here: a
+  // worker's working memory and a narrowed worker credential (follow-up #8100), and an Agent's `system` row, which costs per row.
+  describe('the write-gate batch is constant for App-class rows (#7952)', () => {
+    const appRows = async (n: number, shape: 'team' | 'owned') => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
+      id: generateId(), class: 'app', name: `a${i}`, urn: `${acme.id.toLowerCase()}:a-${generateId().toLowerCase()}`,
+      ...(shape === 'team' ? { organizationId: acme.id, appId: teamAppId } : { ownerUserId: ana.id, appId: ownedAppId }),
+    } })))).map((m) => m.id);
+    let ownedAppId: string;
+    beforeEach(async () => {
+      ownedAppId = (await db.app.create({ data: { id: generateId(), ownerUserId: ana.id, name: 'Ana team', urn: `ana-${generateId().toLowerCase()}.example:team-7952` } as never })).id;
+      await db.appMember.create({ data: { appId: ownedAppId, userId: appMember.id, role: 'member' } });
+    });
+    const cases: Array<[string, () => User, 'team' | 'owned']> = [
+      ['an organization member in the App, on its team-space rows', () => appMember, 'team'],
+      ['an organization reader outside the App, on its team-space rows', () => reader, 'team'],
+      ['a platform ADMIN, on its team-space rows', () => pat, 'team'],
+      ['the person who owns the App, on its team-space rows', () => ana, 'owned'],
+      ['a member of a person-owned App, on its team-space rows', () => appMember, 'owned'],
+      ['a person outside a person-owned App, on its team-space rows', () => reader, 'owned'],
+    ];
+    it('knowledge rows mixed with App rows cost the same for 2 and for 10 of each, and agree with the one-row gate', async () => {
+      const kRows = async (n: number) => (await Promise.all(Array.from({ length: n }, (_, i) => db.memory.create({ data: {
+        id: generateId(), class: 'knowledge', name: `k${i}`, urn: `${acme.id.toLowerCase()}:k-${generateId().toLowerCase()}`, organizationId: acme.id, visibility: 'ORGANIZATION',
+      } as never })))).map((m) => m.id);
+      for (const who of [contributor, appMember, ana]) {
+        let queries = 0;
+        const counted = db.$extends({ query: { $allOperations: async ({ args, query }) => { queries++; return query(args); } } }) as unknown as PrismaClient;
+        const auth = authOf(who);
+        const run = async (ids: string[]) => { queries = 0; const out = await filterWritableMemoryIds(counted, auth, ids); return { out, queries }; };
+        const few = [...await kRows(2), ...await appRows(2, 'team'), ...await appRows(2, 'owned')];
+        const many = [...few, ...await kRows(8), ...await appRows(8, 'team'), ...await appRows(8, 'owned')];
+        const small = await run(few);
+        const large = await run(many);
+        expect(large.queries, `${small.queries} statements for 6 rows, ${large.queries} for 30`).toBe(small.queries);
+        for (const id of many) expect(large.out.has(id), `agrees with the one-row gate on ${id}`).toBe(await canWriteToMemory(db, auth, id));
+      }
+    }, 60_000);
+    for (const [label, who, shape] of cases) {
+      it(`${label}: the same number of statements for 2 and for 32 rows, the same answers as the one-row gate`, async () => {
+        let queries = 0;
+        const counted = db.$extends({ query: { $allOperations: async ({ args, query }) => { queries++; return query(args); } } }) as unknown as PrismaClient;
+        const auth = authOf(who());
+        const run = async (ids: string[]) => { queries = 0; const out = await filterWritableMemoryIds(counted, auth, ids); return { out, queries }; };
+        const few = await appRows(2, shape);
+        const many = [...few, ...await appRows(30, shape)];
+        const small = await run(few);
+        const large = await run(many);
+        expect(small.queries).toBeGreaterThan(0);
+        expect(large.queries, `${label}: ${small.queries} statements for 2 rows, ${large.queries} for 32`).toBe(small.queries);
+        for (const id of many) expect(large.out.has(id), `the batch agrees with the one-row gate on ${id}`).toBe(await canWriteToMemory(db, auth, id));
+      });
+    }
+  });
+
   // #6936 ruling (Bill, team chat #198882, 2026-12-22): a knowledge or App row the access map already grants READ_WRITE is
   // not asked of the write gate (the gate costs queries per such row), so its label is the access map's answer. This test
   // pins only the AGREEING cases: the rows the gate refuses by rule here are an install memory (a `system` row, asked of
   // the gate regardless) and a soft-deleted memory (not listed), next to an App row the gate allows. No fixture can make
   // the map grant READ_WRITE on a knowledge or App row the gate refuses, so the skip path itself has no disagreeing case
-  // to pin. #7952 makes the gate cheaper and removes the skip.
+  // to pin. #7952 made the gate constant for such rows and removed the skip: every non-personal row's label is the gate's answer.
   it('the cases that agree with the gate: an install memory is read-only, a deleted memory is not listed, an App row the gate allows is read-write', async () => {
     const install = await db.memory.create({ data: { id: generateId(), class: 'system', name: 'install', urn: `${acme.id.toLowerCase()}:install-6936`, organizationId: acme.id, appId: teamAppId, isInstallMemory: true, installOfAgentId: agentR.id } });
     const deleted = await db.memory.create({ data: { id: generateId(), class: 'knowledge', name: 'gone', urn: `${acme.id.toLowerCase()}:gone-6936`, organizationId: acme.id, visibility: 'ORGANIZATION', deletedAt: new Date() } });

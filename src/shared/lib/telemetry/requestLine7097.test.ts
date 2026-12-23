@@ -82,9 +82,9 @@ describe('#7097 request lines', () => {
     await runInWorkScope(one, async () => {
       noteCaller('app_key', 'none');
       one.dbOps = 3;
-      await runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); });
+      await runInChildWorkScope(async () => { nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('ok'); });
     });
-    expect(requestLineFields(one, done, 'r1')).toEqual([expect.objectContaining({ name: 'hadron_whoami', caller: 'app_key', db_ops: 3, outcome: 'ok' })]);
+    expect(requestLineFields(one, done, 'r1')).toEqual([expect.objectContaining({ name: 'amalit_whoami', caller: 'app_key', db_ops: 3, outcome: 'ok' })]);
 
     const batch = newWorkScope('mcp');
     await runInWorkScope(batch, async () => {
@@ -145,8 +145,8 @@ describe('#7097 request lines', () => {
 
   it('a call that finished ok inside a response that failed takes the response outcome', async () => {
     const scope = newWorkScope('mcp');
-    await runInWorkScope(scope, () => runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }));
-    expect(requestLineFields(scope, { statusCode: 500, writableFinished: true }, null)[0]).toMatchObject({ name: 'hadron_whoami', outcome: 'HTTP_500' });
+    await runInWorkScope(scope, () => runInChildWorkScope(async () => { nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('ok'); }));
+    expect(requestLineFields(scope, { statusCode: 500, writableFinished: true }, null)[0]).toMatchObject({ name: 'amalit_whoami', outcome: 'HTTP_500' });
     expect(requestLineFields(scope, { statusCode: 200, writableFinished: false }, null)[0]).toMatchObject({ outcome: 'CLIENT_CLOSED' });
     expect(requestLineFields(scope, { statusCode: 200, writableFinished: true }, null)[0]).toMatchObject({ outcome: 'ok' });
   });
@@ -169,7 +169,7 @@ describe('#7097 request lines', () => {
     ]);
 
     const batch = newWorkScope('mcp');
-    await runInWorkScope(batch, () => runInChildWorkScope(async () => { nameWork('hadron_whoami', 'tools/call'); setWorkOutcome('ok'); }));
+    await runInWorkScope(batch, () => runInChildWorkScope(async () => { nameWork('amalit_whoami', 'tools/call'); setWorkOutcome('ok'); }));
     addRefusedChild(batch, 'tools/call (refused)', 'tools/call', 'INVALID_PARAMS');
     const refused = requestLineFields(batch, done, null, batch.startedAt + 40).find((l) => l.name === 'tools/call (refused)');
     expect(refused).toMatchObject({ duration_ms: 0, db_ops: 0, db_ms: 0, db_rows: 0, outcome: 'INVALID_PARAMS' });

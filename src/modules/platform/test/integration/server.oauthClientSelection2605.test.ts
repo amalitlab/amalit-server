@@ -97,13 +97,13 @@ async function call(rawKey: string, sessionId: string, name: string, args: Recor
 /** Select an App on a new connection of this credential. */
 async function select(rawKey: string, app: { urn: string }, clientId?: string) {
   const sid = await connect(rawKey, clientId);
-  expect(await call(rawKey, sid, 'hadron_set_active_app', { app: app.urn }, clientId)).toContain('Active App set to');
+  expect(await call(rawKey, sid, 'amalit_set_active_app', { app: app.urn }, clientId)).toContain('Active App set to');
 }
 
 /** The App scope a brand-new connection of this credential starts with. */
 async function scopeOnReconnect(rawKey: string, clientId?: string) {
   const sid = await connect(rawKey, clientId);
-  return call(rawKey, sid, 'hadron_list_memories', {}, clientId);
+  return call(rawKey, sid, 'amalit_list_memories', {}, clientId);
 }
 
 /** Select App A on one connection, then read the App scope on a brand-new one. */

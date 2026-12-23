@@ -1,5 +1,5 @@
 /**
- * `core`'s section nodes over MCP: `hadron_create_parent_node` (#7499, PR 3 of 4: moved from the composition's MCP server).
+ * `core`'s section nodes over MCP: `amalit_create_parent_node` (#7499, PR 3 of 4: moved from the composition's MCP server).
  *
  * What it asked of the modules above now goes through what `core` declares: the boot-prompt family's claim through
  * `ownedNodeFamilies` (`assertGenericNodeWriteAllowed`), the container parents through `containerParents`, the Agent
@@ -57,10 +57,10 @@ export function registerParentNodeTools(
 
   const recoveryCtx = (): Context => mcpRecoveryCtx(auth);
 
-  // ── hadron_create_parent_node ───────────────────────────────────────────────────
+  // ── amalit_create_parent_node ───────────────────────────────────────────────────
 
   server.tool(
-    'hadron_create_parent_node',
+    'amalit_create_parent_node',
     'Create a parent (section/category) node in the memory graph. Lightweight container for organizing nodes. The URN MUST be fully qualified (hrn:node:<root>:<memory>:<loc>). A concurrent write can make this call lose a database deadlock; it then refuses with the retryable [memory_write_conflict] (re-run the same call).',
     SHAPE_HADRON_CREATE_PARENT_NODE,
     async ({ urn: rawUrn, name: rawName, description, tags, authoredWith }) => {
@@ -88,7 +88,7 @@ export function registerParentNodeTools(
       try {
         validateLocOrThrow(loc, 'loc');
       } catch (e) {
-        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'hadron_create_parent_node:validateLoc');
+        return e instanceof GraphQLError && e.extensions.code === 'BAD_USER_INPUT' ? refusalResult(e.message) : toolErrorResult(e, () => (e as Error).message, 'amalit_create_parent_node:validateLoc');
       }
 
       if (!(await canWriteToMemory(db, auth, memoryId, EXPLICIT_REF))) {
@@ -104,7 +104,7 @@ export function registerParentNodeTools(
       const parentKey = parentMemoryState.isEncrypted
         ? sessionKeyCache.getByMemoryId(memoryId) : null;
       if (parentMemoryState.isEncrypted && !parentKey) {
-        return textResult('This memory is encrypted and locked — call hadron_unlock_memory first (spec 041).');
+        return textResult('This memory is encrypted and locked — call amalit_unlock_memory first (spec 041).');
       }
       const storedParentContent = parentKey
         ? encryptNodeFieldsWithKey({ content }, parentKey).content : content;
@@ -166,7 +166,7 @@ export function registerParentNodeTools(
       // parent, so creating it under a concurrently-deleted grandparent is
       // exactly the orphan race. Serialize against an ancestor-delete by holding
       // advisory locks on the ancestor path across the upsert, matching the
-      // hadron_create_node / createNode paths. A root-level loc takes no
+      // amalit_create_node / createNode paths. A root-level loc takes no
       // ancestor lock, but still goes through the helper: it is also the
       // spec 049 S4 protected-loc gate, and a root-level Channel address
       // was otherwise overwritable here (Codex P1 on PR #1165).
@@ -184,7 +184,7 @@ export function registerParentNodeTools(
           await assertMemoryEncryptionStateForWrite(tx, memoryId, parentMemoryState.isEncrypted, auth);
           // #1323 (@copilot, PR #1339): re-saving an EXISTING live section is
           // an authoring write of name/description/content/tags, so it takes
-          // the same revision protocol as hadron_update_node — row lock,
+          // the same revision protocol as amalit_update_node — row lock,
           // drift reconciled as its own revision, the real predecessor
           // snapshotted — instead of a bare upsert whose change the next read
           // would misattribute to a raw writer. A new row is baselined by the
@@ -305,7 +305,7 @@ export function registerParentNodeTools(
       }
 
       // #1061 — a section node is a node; creating or re-saving one is a write,
-      // recorded exactly as hadron_create_node's is.
+      // recorded exactly as amalit_create_node's is.
       nodesUsed(db, 'write', { id: sectionId, loc, memoryId }, auth);
 
       const urn = await nodeUrn(loc, memoryId);

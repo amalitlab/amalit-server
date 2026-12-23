@@ -116,14 +116,14 @@ describe('#2206 case 1: an org-owned Agent\'s system memory is written by its or
     await expect(requireMemoryWriteAccess(ctxOf(u.revoked), m)).rejects.toMatchObject({ extensions: { code: 'FORBIDDEN' } });
   });
 
-  it('MCP hadron_create_node and hadron_update_node by the org ADMIN land', async () => {
+  it('MCP amalit_create_node and amalit_update_node by the org ADMIN land', async () => {
     const urn = await nodeUrn(orgAgent.systemMemoryId, 'mcp-made');
-    const created = text(await mcp(authOf(u.orgAdmin)).callTool('hadron_create_node', { urn, name: 'Made', content: 'body' }));
+    const created = text(await mcp(authOf(u.orgAdmin)).callTool('amalit_create_node', { urn, name: 'Made', content: 'body' }));
     expect(created).toMatch(/Node saved/);
-    const updated = text(await mcp(authOf(u.orgOwner)).callTool('hadron_update_node', { urn, name: 'Renamed' }));
+    const updated = text(await mcp(authOf(u.orgOwner)).callTool('amalit_update_node', { urn, name: 'Renamed' }));
     expect(updated).toMatch(/updated/i);
     expect(await db.node.findFirstOrThrow({ where: { memoryId: orgAgent.systemMemoryId, loc: 'mcp-made' } })).toMatchObject({ name: 'Renamed', content: 'body' });
-    const refused = text(await mcp(authOf(u.contributor)).callTool('hadron_create_node', { urn: await nodeUrn(orgAgent.systemMemoryId, 'nope'), name: 'No' }));
+    const refused = text(await mcp(authOf(u.contributor)).callTool('amalit_create_node', { urn: await nodeUrn(orgAgent.systemMemoryId, 'nope'), name: 'No' }));
     expect(refused).not.toMatch(/Node saved/);
     expect(await db.node.count({ where: { memoryId: orgAgent.systemMemoryId, loc: 'nope' } })).toBe(0);
   });
@@ -195,14 +195,14 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
     expect(await db.node.count({ where: { memoryId: userAgent.systemMemoryId, loc: 'admin-made' } })).toBe(0);
   });
 
-  it('MCP hadron_update_node / hadron_update_node_data / hadron_create_node: refused, nothing written, nothing disclosed', async () => {
+  it('MCP amalit_update_node / amalit_update_node_data / amalit_create_node: refused, nothing written, nothing disclosed', async () => {
     const node = await secretNode(userAgent.systemMemoryId);
     const urn = await nodeUrn(userAgent.systemMemoryId, 'def');
     const s = mcp(authOf(u.platform));
     const outs = [
-      text(await s.callTool('hadron_update_node', { urn, name: 'Mcp Title' })),
-      text(await s.callTool('hadron_update_node_data', { nodeUrn: urn, data: { extra: 1 } })),
-      text(await s.callTool('hadron_create_node', { urn: await nodeUrn(userAgent.systemMemoryId, 'mcp-admin'), name: 'Mcp Admin', content: 'x' })),
+      text(await s.callTool('amalit_update_node', { urn, name: 'Mcp Title' })),
+      text(await s.callTool('amalit_update_node_data', { nodeUrn: urn, data: { extra: 1 } })),
+      text(await s.callTool('amalit_create_node', { urn: await nodeUrn(userAgent.systemMemoryId, 'mcp-admin'), name: 'Mcp Admin', content: 'x' })),
     ];
     expect(outs).toEqual(['Memory not found.', 'Error: Node not found', 'Memory not found.']);
     for (const out of outs) expect(out).not.toMatch(/SECRET|secret-tag|Secret Title/);
@@ -228,9 +228,9 @@ describe('#2206 case 2, turned round by #6715 (QMT A): a platform admin no longe
     }
     const s = mcp(authOf(u.platform));
     for (const out of [
-      text(await s.callTool('hadron_move_node', { urn, targetUrn: safeNodeUrnV2(scratch.urn, 'stolen') })),
-      text(await s.callTool('hadron_replace_text', { oldText: 'SECRET', newText: 'X', nodeUrns: [urn], fields: ['content'], dryRun: true })),
-      text(await s.callTool('hadron_replace_text', { oldText: 'SECRET', newText: 'X', memoryUrns: [`hrn:mem:${await memUrn(userAgent.systemMemoryId)}`], fields: ['content'], dryRun: true })),
+      text(await s.callTool('amalit_move_node', { urn, targetUrn: safeNodeUrnV2(scratch.urn, 'stolen') })),
+      text(await s.callTool('amalit_replace_text', { oldText: 'SECRET', newText: 'X', nodeUrns: [urn], fields: ['content'], dryRun: true })),
+      text(await s.callTool('amalit_replace_text', { oldText: 'SECRET', newText: 'X', memoryUrns: [`hrn:mem:${await memUrn(userAgent.systemMemoryId)}`], fields: ['content'], dryRun: true })),
     ]) {
       expect(out).toMatch(/not[ _]found/i);
       expect(out).not.toMatch(/SECRET|secret-tag|Secret Title|match/i);
@@ -336,11 +336,11 @@ describe('#2233 parity (Xan): MCP\'s deciding write is fenced and rechecked on l
     return writing;
   }
 
-  it('hadron_create_node: an org ADMIN\'s membership revoked racing the write wins; nothing written', async () => {
+  it('amalit_create_node: an org ADMIN\'s membership revoked racing the write wins; nothing written', async () => {
     const urn = await nodeUrn(orgAgent.systemMemoryId, 'mcp-org-raced');
     const out = await raced({ kind: 'org', id: org.id },
       (tx) => tx.orgMember.updateMany({ where: { organizationId: org.id, userId: u.orgAdmin.id }, data: { deletedAt: new Date() } }),
-      async () => text(await mcp(authOf(u.orgAdmin)).callTool('hadron_create_node', { urn, name: 'Raced', content: 'x' })));
+      async () => text(await mcp(authOf(u.orgAdmin)).callTool('amalit_create_node', { urn, name: 'Raced', content: 'x' })));
     expect(out).not.toMatch(/Node saved/);
     expect(await db.node.count({ where: { memoryId: orgAgent.systemMemoryId, loc: 'mcp-org-raced' } })).toBe(0);
   });

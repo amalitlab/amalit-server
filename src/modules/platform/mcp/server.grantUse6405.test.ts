@@ -1,5 +1,5 @@
 /**
- * #6405 (grants slice 1; cor:acl:140:03, the use-recording door): `hadron_record_grant_use` on the MCP surface. The judging is pinned
+ * #6405 (grants slice 1; cor:acl:140:03, the use-recording door): `amalit_record_grant_use` on the MCP surface. The judging is pinned
  * against the library and GraphQL (recordUse6405.test.ts, resolvers.grantUse6405.test.ts); this covers the SURFACE: the tool exists
  * exactly where signing is switched on, it is a gated writer that takes the caller's `session`, a worker session reaches the same door
  * and records, and a refusal carries the door's code with the one concealing answer for a caller that is not a worker session.
@@ -19,7 +19,7 @@ import { serveAgentBootPrompt } from '../test/servedBootPrompt.js';
 import { startWorkerSessionGql } from '../test/startWorkerSessionGql.js';
 import { DB_NOW, dropTestActions, insertGrantUnguarded, raw, seedWorld, type World } from '../lib/grants/grantFixtures3668.js';
 
-const TOOL = 'hadron_record_grant_use';
+const TOOL = 'amalit_record_grant_use';
 const TERMS = { target: 'logs', 'query-shape': 'counts' };
 const authOf = (userId: string) => ({ userId, appId: w.appId, roles: ['READER'], clientId: `user:${userId}` }) as AuthContext;
 const mcp = (userId: string) => createTestableMcpServer(authOf(userId), { sessionId: `ss-${generateId()}`, cachedAppResolution: { kind: 'multi-app' } });
@@ -47,7 +47,7 @@ beforeEach(async () => {
 });
 afterAll(async () => { await cleanDb(db); await dropTestActions(); vi.unstubAllEnvs(); });
 
-describe('hadron_record_grant_use (#6405)', () => {
+describe('amalit_record_grant_use (#6405)', () => {
   it('is on the surface exactly where signing is on, as a gated writer that also takes grant, values and detail', () => {
     const s = mcp(w.userId);
     expect(s.toolNames()).toContain(TOOL);

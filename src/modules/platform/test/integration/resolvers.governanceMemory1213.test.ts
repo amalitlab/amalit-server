@@ -511,7 +511,7 @@ it('real PG: MCP move waits on its source memory key before overwriting the dest
     const host = db as unknown as { $transaction: (work: (tx: Prisma.TransactionClient) => Promise<unknown>, options?: { timeout?: number }) => Promise<unknown> };
     const spy = vi.spyOn(host, '$transaction').mockImplementation((work, options) => context.db.$transaction(work, options));
     try {
-      const text = await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('hadron_move_node', {
+      const text = await createTestableMcpServer({ userId, roles: ['ADMIN'], clientId: `user:${userId}` }).callToolText('amalit_move_node', {
         urn: `hrn:node:${sourceMemory.urn}:ordinary`, targetUrn: `hrn:node:${target.urn}:ordinary`, overwrite: true,
       });
       expect(text).not.toContain('[node_write_conflict]');

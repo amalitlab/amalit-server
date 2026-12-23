@@ -143,7 +143,7 @@ describe('#6248 which memories the rule covers', () => {
 
   it.each(FREE)('a %s memory takes specs through the real doors, as before', async (name) => {
     expect(await gql(M.createSpecNode(null, { input: { memoryRef: m[name].id, loc: 'cor', name: 'n', role: 'spec' } }, ctx()))).toBe('ADMITTED');
-    expect(await mcpText('hadron_create_node', { urn: nodeUrn(m[name], 'tg'), name: 'n', content: 'x', tags: ['spec'] })).toBe('ADMITTED');
+    expect(await mcpText('amalit_create_node', { urn: nodeUrn(m[name], 'tg'), name: 'n', content: 'x', tags: ['spec'] })).toBe('ADMITTED');
   });
 
   it('the refusal is fixed text with only a code: it names and counts nothing', async () => {
@@ -174,13 +174,13 @@ describe('#6248 node doors, in every covered memory', () => {
     await seed(m.knowledge, 'mv', { tags: ['spec'] });
     const dead = await seed(x, 'dead', { tags: ['spec'], ...gone() });
     const doors: Array<[string, Record<string, unknown>]> = [
-      ['hadron_create_node', { urn: nodeUrn(x, 'c'), name: 'n', content: 'x', tags: ['spec'] }],
-      ['hadron_update_node', { urn: nodeUrn(x, 'u'), tags: ['spec'] }],
-      ['hadron_create_parent_node', { urn: nodeUrn(x, 'p'), name: 'n', tags: ['spec'] }],
-      ['hadron_create_parent_node', { urn: nodeUrn(x, 'u'), name: 'n', tags: ['spec'] }],
-      ['hadron_move_node', { urn: nodeUrn(m.knowledge, 'mv'), targetUrn: nodeUrn(x, 'mv') }],
-      ['hadron_restore_node', { nodeRef: dead.id }],
-      ['hadron_replace_text', { nodeUrns: [nodeUrn(x, 'rt')], fields: ['tags'], oldText: 'specx', newText: 'spec' }],
+      ['amalit_create_node', { urn: nodeUrn(x, 'c'), name: 'n', content: 'x', tags: ['spec'] }],
+      ['amalit_update_node', { urn: nodeUrn(x, 'u'), tags: ['spec'] }],
+      ['amalit_create_parent_node', { urn: nodeUrn(x, 'p'), name: 'n', tags: ['spec'] }],
+      ['amalit_create_parent_node', { urn: nodeUrn(x, 'u'), name: 'n', tags: ['spec'] }],
+      ['amalit_move_node', { urn: nodeUrn(m.knowledge, 'mv'), targetUrn: nodeUrn(x, 'mv') }],
+      ['amalit_restore_node', { nodeRef: dead.id }],
+      ['amalit_replace_text', { nodeUrns: [nodeUrn(x, 'rt')], fields: ['tags'], oldText: 'specx', newText: 'spec' }],
     ];
     for (const [tool, args] of doors) expect([tool, await mcpText(tool, args)]).toEqual([tool, MCP_REFUSAL]);
     expect([await count(x), (await stored(x, 'u'))?.tags, (await stored(x, 'rt'))?.tags]).toEqual([2, [], ['specx']]);
@@ -246,7 +246,7 @@ describe('#6248 node doors, in every covered memory', () => {
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.personal, 'h2') }, ctx()))).toBe('ADMITTED');
     expect(await gql(M.moveNode(null, { sourceRef: held.id, targetUrn: nodeUrn(m.knowledge, 'h') }, ctx()))).toBe('ADMITTED');
     const t = await seed(m.appShared, 'tg', { tags: ['spec'] });
-    expect(await mcpText('hadron_update_node', { urn: nodeUrn(m.appShared, 'tg'), content: 'again' })).toBe('ADMITTED');
+    expect(await mcpText('amalit_update_node', { urn: nodeUrn(m.appShared, 'tg'), content: 'again' })).toBe('ADMITTED');
     expect(await gql(M.updateNode(null, { input: { ref: t.id, tags: [] } }, ctx()))).toBe('ADMITTED');
   });
 

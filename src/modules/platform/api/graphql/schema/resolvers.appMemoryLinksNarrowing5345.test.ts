@@ -93,7 +93,7 @@ describe('#5345 a user-owned non-personal linked memory reaches no surface of th
     expect(judged[0]!.active).toBe(false);
   });
 
-  it('MCP hadron_list_memories does not list it and canReadMemory refuses it (red on main)', async () => {
+  it('MCP amalit_list_memories does not list it and canReadMemory refuses it (red on main)', async () => {
     const uk = await userOwned('knowledge');
     await attach(asUser(otto), uk.id, userApp.id);
     expect(await mcpIds(userApp.id)).toEqual([]);

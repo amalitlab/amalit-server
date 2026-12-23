@@ -150,7 +150,7 @@ describe('cor:agt:090:06 — who may set and lift a stop signal', () => {
     await db.appMember.update({ where: { appId_userId: { appId: app.id, userId: mia.id } }, data: { role: 'owner' } });
     const e = await refusal(asWorker(ada, () => set(ctx(mia.id), { level: 'PAUSE_DISPATCH', scope: 'TEAM', worker: 'Ada' })));
     expect(e.extensions).toMatchObject({ code: 'APP_MANAGER_REQUIRED', right: 'manage-app' });
-    expect(e.message).toMatch(/Retry with a plain session \(hadron_start_session with no worker\)/);
+    expect(e.message).toMatch(/Retry with a plain session \(amalit_start_session with no worker\)/);
     // The same person, as themselves, may.
     expect((await set(ctx(mia.id), { level: 'PAUSE_DISPATCH', scope: 'TEAM', worker: 'Ada' })).setByUserId).toBe(mia.id);
   });

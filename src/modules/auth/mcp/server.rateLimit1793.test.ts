@@ -36,7 +36,7 @@ async function emptyScopeSite() {
   await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
   client=new Client({name:'rate1793-empty',version:'1'});
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:`Bearer ${token}`}}}));
-  const read=()=>client!.callTool({name:'hadron_find_nodes',arguments:{query:'*',scope:'global',limit:1}});
+  const read=()=>client!.callTool({name:'amalit_find_nodes',arguments:{query:'*',scope:'global',limit:1}});
   const first=await read();expect(first.isError).not.toBe(true);
   expect(JSON.stringify(first.content)).toContain('Found 0 node(s)');
   expect((await db.rateLimitBucket.findMany({where:{dimension:'principal'}})).map(r=>r.used)).toEqual([1n]);
@@ -50,10 +50,10 @@ fixtureIt('#1793 actual SDK and GraphQL share one search allowance and structure
   await db.rateLimitPolicy.update({where:{fieldClass:'FAN_OUT_READS'},data:{principalLimit:1,enforcementMode:'ENFORCING'}});
   client=new Client({name:'rate1793',version:'1'});
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:`Bearer ${token}`}}}));
-  const first=await client.callTool({name:'hadron_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
+  const first=await client.callTool({name:'amalit_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
   expect(first.isError).not.toBe(true);
   expect((await db.rateLimitBucket.findMany({where:{dimension:'principal'}})).map(r=>r.used)).toEqual([1n]);
-  const second=await client.callTool({name:'hadron_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
+  const second=await client.callTool({name:'amalit_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
   expect(second).toMatchObject({isError:true,structuredContent:{error:{code:'RATE_LIMITED',fieldClass:'FAN_OUT_READS',retryAfterSeconds:expect.any(Number)}}});
   const r=await fetch(base+'/graphql',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${token}`},body:JSON.stringify({query:'query { findNodes(limit:0) { total } }'})});
   expect(((await r.json()) as { errors: Array<{extensions:Record<string,unknown>}> }).errors[0].extensions).toMatchObject({code:'RATE_LIMITED',fieldClass:'FAN_OUT_READS'});
@@ -97,7 +97,7 @@ fixtureIt('#1793 each MCP tool call uses its current request IP, not the initial
     requestInit:{headers:{Authorization:`Bearer ${token}`}},
     fetch:(url,init)=>{const headers=new Headers(init?.headers);headers.set('X-Forwarded-For',ip);return fetch(url,{...init,headers});},
   }));
-  const read=()=>client!.callTool({name:'hadron_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
+  const read=()=>client!.callTool({name:'amalit_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
   expect((await read()).isError).not.toBe(true);
   ip='198.51.100.11';
   expect((await read()).isError).not.toBe(true);
@@ -121,7 +121,7 @@ fixtureIt('#1793 an App key charges principal, actual key and IP identically ove
   expect(before.map(r=>r.used)).toEqual([1n,1n,1n]);
   client=new Client({name:'rate1793-app-key',version:'1'});
   await client.connect(new StreamableHTTPClientTransport(new URL(base+'/mcp'),{requestInit:{headers:{Authorization:`Bearer ${raw}`}}}));
-  const result=await client.callTool({name:'hadron_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
+  const result=await client.callTool({name:'amalit_find_nodes',arguments:{query:'*',allMemories:true,limit:1}});
   expect(result.isError).not.toBe(true);
   const after=await db.rateLimitBucket.findMany({where:{fieldClass:'FAN_OUT_READS'},orderBy:{dimension:'asc'}});
   // windowStart is part of the identity: a failure names the windows instead of showing look-alike rows (#3074).

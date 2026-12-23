@@ -56,7 +56,7 @@ const flat = (s: string) => s.replace(/\s+/g, ' ').toLowerCase();
  * as an explicit whitelist rather than a proximity match:
  *
  *  1. A bare `/does not|never/` was satisfied by an unrelated negative
- *     elsewhere in the same string — `hadron_end_session` contains "a
+ *     elsewhere in the same string — `amalit_end_session` contains "a
  *     restatement drifts while a pointer does not" (Copilot).
  *  2. Tying the negation to "chat session" by proximity was satisfied by "chat
  *     session ending ... NEVER REACHES THIS SERVER" — a true sentence that is
@@ -154,8 +154,8 @@ describe('the statesIndependence helper itself', () => {
 });
 
 describe('#1034 — MCP tool descriptions distinguish a worker session from a chat session', () => {
-  it('hadron_start_session says both terms exist and that ending one does not end the other', () => {
-    const d = srv().toolDescription('hadron_start_session');
+  it('amalit_start_session says both terms exist and that ending one does not end the other', () => {
+    const d = srv().toolDescription('amalit_start_session');
 
     // #7430: a chat binds to an Agent or a worker here again. It names both terms, says ending the chat does not end the
     // session, and names the one thing still refused, a host's launch grant.
@@ -166,8 +166,8 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
     expect(d).toContain('Pass `agent` to work as an Agent');
   });
 
-  it('hadron_end_session says THIS is what ends the worker session, and closing a window is not', () => {
-    const d = srv().toolDescription('hadron_end_session');
+  it('amalit_end_session says THIS is what ends the worker session, and closing a window is not', () => {
+    const d = srv().toolDescription('amalit_end_session');
 
     expect(d.toLowerCase()).toContain('worker session');
     expect(d.toLowerCase()).toContain('chat session');
@@ -183,14 +183,14 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
   });
 
   it('#1246 — session tools distinguish a liveness block from a persistent hold', () => {
-    const start = flat(srv().toolDescription('hadron_start_session'));
-    const end = flat(srv().toolDescription('hadron_end_session'));
+    const start = flat(srv().toolDescription('amalit_start_session'));
+    const end = flat(srv().toolDescription('amalit_end_session'));
 
     // The liveness and hold lines live on the end side; the start side names WORKER_TAKEN only (#7430).
     expect(end).toMatch(/while open and recently active inside its idle window/);
     expect(end).toMatch(/session block falls away/);
     expect(end).toMatch(/human hold remains independent until explicit release/);
-    expect(end).toMatch(/hadron_start_session does not set one.*remain open until this tool is called/);
+    expect(end).toMatch(/amalit_start_session does not set one.*remain open until this tool is called/);
     expect(start).not.toMatch(/worker taken,? until/);
     expect(end).not.toMatch(/worker taken until/);
     expect(end).not.toMatch(/leaves this binding open.*hard expiry passes/);
@@ -202,7 +202,7 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
     // loaded, and a worker recovering from a compaction has neither. It used to
     // read "Summary of what was accomplished", which is exactly what a
     // departing worker thinks it is writing.
-    const desc = srv().toolParamDescription('hadron_end_session', 'summary');
+    const desc = srv().toolParamDescription('amalit_end_session', 'summary');
     expect(desc).toMatch(/NOT the continuity record/i);
     expect(desc).toContain('handoff');
     expect(desc).not.toMatch(/^Summary of what was accomplished$/);
@@ -227,8 +227,8 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
     expect(block).toMatch(/not symmetric/);
   });
 
-  it('hadron_whoami — the recovery surface — explains that a listed binding may have outlived its chat session', () => {
-    const d = srv().toolDescription('hadron_whoami');
+  it('amalit_whoami — the recovery surface — explains that a listed binding may have outlived its chat session', () => {
+    const d = srv().toolDescription('amalit_whoami');
 
     // whoami is where a compacted agent lands, so it is the one place the
     // distinction has to be learnable cold rather than assumed known — which
@@ -256,7 +256,7 @@ describe('#1034 — MCP tool descriptions distinguish a worker session from a ch
   });
 
   // #1141 removed the assertion that stood here. It read
-  // `hadron_chatbot_start`'s description for the @Gil seq 73/78 property — that
+  // `amalit_chatbot_start`'s description for the @Gil seq 73/78 property — that
   // `Chat` is a THIRD concept and an agent chat must not be called a "chat
   // session" — and that tool no longer exists, so the assertion has no subject
   // rather than a failing one.
