@@ -75,9 +75,12 @@ describe('#6799 mergeDashboard MergeRaceError', () => {
     expect(failures).toHaveLength(1);
     expect((failures[0] as Error).name).toBe('MergeRaceError');
     expect((failures[0] as Error).message).toContain("'A (merged)'");
-    const after = await db.dashboardWidgetPreset.findMany({ where: { userId: target.id }, orderBy: { name: 'asc' } });
+    // Ordered here by [name, id] on code units, so the expected order does not depend on the database's collation.
+    const by = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+    const after = (await db.dashboardWidgetPreset.findMany({ where: { userId: target.id } }))
+      .sort((a, b) => by(a.name, b.name) || by(a.id, b.id));
     // The re-plan saw the rename: the source's preset keeps its id and config under the next free name.
-    expect(after.map((p) => [p.id, p.name])).toEqual([[tA.id, 'A'], [tB.id, 'A (merged)'], [sA.id, 'A (merged 2)']]);
+    expect(after.map((p) => [p.id, p.name])).toEqual([[tA.id, 'A'], [sA.id, 'A (merged 2)'], [tB.id, 'A (merged)']]);
     expect(await db.dashboardWidgetPreset.count({ where: { userId: source.id } })).toBe(0);
   });
 });

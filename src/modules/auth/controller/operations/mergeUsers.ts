@@ -286,16 +286,17 @@ const PRESET_NAME_MAX = 60;
 
 /**
  * A deterministic preset name not in `taken`: `<name> (merged)`, then `<name> (merged 2)`, `(merged 3)`, ...
- * The base is sliced, and its trailing spaces trimmed, so the result fits the 60-character cap (#809). Holger's ruling
- * named only "Name (merged)"; the slice and the numbered names for a second clash were settled when #809 was checked.
+ * The base is cut, and its trailing spaces trimmed, so the result fits the 60-character cap (#809).
+ * hrn:node:hadronmemory.com:specs:cor:api:010:02 rules only "Name (merged)". The next free numbered name and the cut
+ * are built behaviour that the spec still marks as proposed, not ruled.
  */
 export function collisionFreePresetName(name: string, taken: ReadonlySet<string>): string {
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? ' (merged)' : ` (merged ${n})`;
     let base = name.slice(0, PRESET_NAME_MAX - suffix.length);
-    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair. The name
-    // never reaches Postgres then: Prisma refuses the statement while it encodes the parameter ("unexpected end of
-    // hex escape", checked for #6799 on $executeRaw and on the ORM), so the merge would fail for that pair every time.
+    // The cap counts UTF-16 units (resolvers.dashboard.ts), so the cut can fall inside a surrogate pair. Keeping half
+    // a pair would make every merge of these two presets fail: Prisma refuses a lone surrogate, on raw statements and
+    // on ORM writes, before the value reaches Postgres.
     if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
     const candidate = base.trimEnd() + suffix;
     if (!taken.has(candidate)) return candidate;
@@ -360,8 +361,8 @@ async function mergeDashboard(tx: Prisma.TransactionClient, sourceUserId: string
 }
 
 /**
- * #6799: the merge waits for both users' layout locks after its SERIALIZABLE snapshot was taken, so a tile save that
- * committed during that wait is invisible to it (findings:serializable-advisory-wait-keeps-old-snapshot): it would
+ * #6799: the merge waits for both users' layout locks after its SERIALIZABLE snapshot was taken. A wait does not
+ * refresh that snapshot, so a tile save that committed during it is invisible to the merge, which would
  * count the target as empty and move the source's tiles onto positions the saved ones hold. Compare both users' tile
  * ids on the transaction and on a second connection; any difference re-runs the merge from a fresh snapshot. The
  * locks are held, so no save can commit between this read and {@link mergeDashboard}.
