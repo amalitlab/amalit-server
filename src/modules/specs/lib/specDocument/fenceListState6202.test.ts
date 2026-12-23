@@ -680,3 +680,33 @@ describe('#6600: neighbours of the new rules', () => {
     expect(neutraliseBodyEnd(body, () => undefined)).toBe(body);
   });
 });
+
+// E001's LOCAL and Cedric's QA at 4e1078ff: bodies the pass kept on main and lost at that head (F1 to F3), and bodies where it traded one reader for
+// another (F4). Each keeps the next anchor in every reader after the pass.
+describe('#6600: E001\'s LOCAL and Cedric\'s QA at 4e1078ff', () => {
+  it.each([
+    ['F1: a one-line comment above the `-`', '<!-- c -->\n-\n  ~~~'],
+    ['F1: a comment after a paragraph', 'Intro.\n\n<!-- note -->\n-\n  ```'],
+    ['F1: a processing instruction', '<?x ?>\n-\n  ~~~'],
+    ['F1: a declaration', '<!DOCTYPE x>\n-\n  ~~~'],
+    ['F1: a CDATA section', '<![CDATA[x]]>\n-\n  ~~~'],
+    ['F1: a closed pre', '<pre></pre>\n-\n  ~~~'],
+    ['F1: a closed script', '<script></script>\n-\n  ~~~'],
+    ['F2: a marker and two blanks under a thematic break', '</textarea>\n***\n-  \n->\n  ```'],
+    ['F2: a marker, a blank and a tab after an item', '</textarea>\n- n\n* \t\n1.*\n  ~~~'],
+    ['F2: a marker, a blank and a tab, then `+>`', '</textarea>\n* a\n- \t\n+>\n  ```'],
+    ['F3: a tab-led line, then `*q`', '</textarea>\n- ___\n\t  c\n*q\n  ```'],
+    ['F3: `2.#` then a tab-led quote', '</textarea>\n- n\n  #\n2.#\n\t>\n  ~~~'],
+    ['F3: `2.***` then a tab-led `*`', '</textarea>\n+ ***\n2.***\n\t*\n  ~~~'],
+    ['F4: a marker, a blank and a tab under text (marked reads an item)', 'a\n- \t\n  ~~~'],
+    ['F4: a pipe row above the `-` (marked reads an item)', '|\n-  \n  ~~~'],
+    ['F4: a heading above a marker in a type 7 block', '</textarea>\n#\n- n\n\n  q\n  ~~~'],
+    // Cedric's QA at 4e1078ff: `x` / `--` is a setext heading already, so the `-` under it is an empty item, which holds the fence.
+    ['QA: a `--` underline above the `-`', 'x\n--\n-\n  ~~~'],
+    ['QA: a `--` line after an item that took nothing', '</textarea>\n*\n-  \n--\n  ~~~'],
+  ])('%s', (_name, body) => {
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
+  });
+});
