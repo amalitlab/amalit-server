@@ -254,7 +254,7 @@ install outside the sandbox links from, or a lifecycle script could plant code t
 operator. The cost is a cold install from the registry on every run. Within one run the batch and its diagnostic
 subsets share the store; those subsets are the same batch's PRs. The consequence is that a subset's result can be
 skewed by what an earlier subset of the same run left in that store, so a bisect's attribution to one PR is a hint,
-not a proof; rerun the suspect PR alone before you drop it.
+not a proof; rerun the suspect PR alone before you drop it. The result's `culprit.note` says so beside the PR number.
 
 **Refuses.** Before any command of the batch runs, `test` refuses, writes an `ERROR` result with the reason (`no
 execution boundary: ...`) and runs nothing when: bubblewrap is not at `/usr/bin/bwrap`; a path the sandbox binds is the

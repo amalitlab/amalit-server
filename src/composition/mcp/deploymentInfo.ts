@@ -711,7 +711,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // had committed), `extractParentNodeToMemory` and `searchReplaceInSpecNodes`, and `[memory_write_conflict]` on `amalit_create_parent_node`,
 // `amalit_create_node`, `amalit_update_node` and `amalit_move_node` (create and move still re-run a lost deadlock first). Tool and field
 // descriptions say so. No migration.
-export const HADRON_SERVER_VERSION = '0.123.0';
+// 0.124.0 — CHANGED TEXT (GraphQL; no behaviour change, no SDL shape change) (#7660, cor:aut:040, QTZ = A): at the five passkey-confirmed doors of 0.100.0, an
+// impersonated session is refused IMPERSONATION_READ_ONLY, as every mutation of an impersonated session is, before the door runs; it never gets the
+// PASSKEY_CONFIRMATION_UNAVAILABLE answer that 0.111.0 above lists for it. The reason IMPERSONATION stays in the closed set as a backstop that is not reached today,
+// and `createUserApiKey`'s own FORBIDDEN for an impersonated session is not reached either. The descriptions of those five mutations now say so. The reason value, the order of the
+// gates and every answer are unchanged. No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.124.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

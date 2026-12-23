@@ -260,6 +260,12 @@ const sameFailures = (a, b) => {
 };
 
 /**
+ * amalit-server#8136: the sentence a named bisect culprit carries (merge-train.md, "The pnpm store is the run's own"): a subset's
+ * result can be skewed by what an earlier subset left in the shared store, so the blame is a hint, not a proof.
+ */
+export const BISECT_CULPRIT_NOTE = "One PR's blame here is a hint, not a proof: rerun that PR alone before dropping it.";
+
+/**
  * Run a suite; rerun the failing files once. A failure that disappears is a flake; an unreadable or
  * changed failure is an error, never a green result. `rebuild` must recreate the given pinned PRs
  * from batch.base, and reject dropped or moved PRs. It must also accept [] to test the base alone.
@@ -341,7 +347,7 @@ export async function testTrain(batch, { runSuite, rebuild, now = () => performa
       if (!reproduced) { result.reason = 'No half reproduced the original failure: possible interaction or flake'; return finish(); }
       candidates = reproduced;
     }
-    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: reproducedFailures };
+    if (candidates.length === 1) result.culprit = { number: candidates[0].number, head: candidates[0].head, failures: reproducedFailures, note: BISECT_CULPRIT_NOTE };
     else result.reason = 'No PR in the batch';
     return finish();
   } catch (e) {
