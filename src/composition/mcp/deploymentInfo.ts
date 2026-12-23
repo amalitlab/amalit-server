@@ -721,7 +721,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // `toolCalls`, messages and the action `tool.amalit_*`. A node that declares a former name runs the same tool. An action policy that lists
 // `tool.hadron_x` or `tool.amalit_x` allows the tool under both names, and a present link that lists neither denies it under both; a call is
 // counted once. `effectiveActionPolicy` answers with the same reading. No GraphQL shape change (descriptions only), no migration, no MCP change.
-export const HADRON_SERVER_VERSION = '0.125.0';
+// 0.126.0 — BREAKING (GraphQL SDL; no operation changes) (#7896, follow-up of #4574): the enum `AppMembershipRole` (OWNER, ADMIN, CONTRIBUTOR, READER) leaves the schema. No field,
+// argument or return type used it since #7791 removed `App.role` and the `role` argument, and #7895 dropped the `apps.role` column and its database enum, so no operation could name
+// it. A client that names the TYPE in a variable declaration or a fragment (`$role: AppMembershipRole`) now gets a GraphQL validation error; one that only selects fields is
+// unaffected. The type is gone from `composition/index.d.ts` too. Client snapshots of the schema that list it: the CLI's schema/schema.graphql and its app_role_removed_2515 test,
+// the GraphQL reference in the docs, and the portal (companion issues amalit-cli#4396, amalit-docs#1249, hadron-portal-private#4). No migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.126.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,
