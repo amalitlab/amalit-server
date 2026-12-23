@@ -2005,6 +2005,24 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
   // `itemLineCloses`), so the two read one line one way (#6712 item 3). `codeCol` is never past 3 (a fence opener has at most three spaces before
   // it), where this and a tab stop's width agree, so no body reads differently.
   const inOpenItem = (line: string): boolean => /^[ \t]*\r?$/.test(line) || /^ */.exec(line.replace(/\t/g, '    '))![0].length >= codeCol;
+  // #6600 (item 6): whether marked's item loop takes `line`, indented less than the item's column, as a lazy line of the item (so of its open
+  // fence): the line starts no fence, heading, HTML, quote, item or break within min(3, column - 1) spaces, and the line before it is not blank,
+  // and, cut at the item's column, neither indented four or more nor a fence, heading or break start. A lazy line closes nothing (a closer
+  // starts a fence). Only for a fence in the outermost open item (`codeTop`): an enclosing item judges the line first, which is not modelled.
+  let codeTop = false;
+  let prevCodeLine = '';
+  const lazyCodeLine = (line: string): boolean => {
+    if (!codeTop) return false;
+    const m = Math.min(3, codeCol - 1);
+    const breaks = (l: string): boolean =>
+      new RegExp(`^ {0,${m}}(?:\`\`\`|~~~|#|(?:(?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})$)`).test(l);
+    const h = line.replace(/\r$/, '');
+    if (breaks(h) || new RegExp(`^ {0,${m}}(?:>|<(?:[a-z].*>|!--)|(?:[*+-]|\\d{1,9}[.)])(?:[ \t]|$))`, 'i').test(h)) return false;
+    const prev = prevCodeLine.replace(/\r$/, '');
+    if (/^[ \t]*$/.test(prev)) return false;
+    const d = prev.replace(/\t/g, '    ').slice(codeCol);
+    return !/^ {4}/.test(d) && !breaks(d);
+  };
   // fenceRunBeforeMayClose for a fence here, which every in-item fence now asks, closed or not: its prefix is the same for all of them, so the
   // shortest run of each fence character before it is found once (Bradley's BLIND delta at d13a3066: a scan per fence cost prefix times fences).
   const prefixEnd = text.lastIndexOf('\n', from - 1) + 1;
@@ -2014,8 +2032,10 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     const line = text.slice(s, e === -1 ? text.length : e);
     if (codeCol > 0) {
       const lead = /^[ \t]*/.exec(line)![0];
-      if (inOpenItem(line)) {
-        if (codeAt !== -1 && itemLineCloses(line)) codeAt = -1;
+      const own = inOpenItem(line);
+      if (own || lazyCodeLine(line)) {
+        if (own && codeAt !== -1 && itemLineCloses(line)) codeAt = -1;
+        prevCodeLine = line;
         if (e === -1) return -1;
         s = e + 1;
         continue;
@@ -2043,6 +2063,8 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
       if (tableDoubt && !closed) return f;
       if (inItem) {
         codeCol = listed[owner - 1]!;
+        codeTop = owner === 1;
+        prevCodeLine = line;
         listed.length = owner;
         codeAt = f;
         codeCloser = new RegExp(`^ {0,3}${escapeRegExpSource(fence.run)}[~\`]* *$`);
@@ -2088,14 +2110,20 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     }
     const item = ends === null ? /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]*)/.exec(line) : null;
     const blank = /^[ \t]*\r?$/.test(line);
-    if (noLazy && !blank && item === null && ends === null) while (listed.length > 0 && listed.at(-1)! > indent) listed.pop();
+    // #6600: measured as marked measures it, every tab four spaces (`indent` counts spaces only, so a tab-led line read as column 0 ended
+    // items it stays in).
+    if (noLazy && !blank && item === null && ends === null) {
+      const at = /^ */.exec(line.replace(/\t/g, '    '))![0].length;
+      while (listed.length > 0 && listed.at(-1)! > at) listed.pop();
+    }
     // A marker with nothing after it, or an ordered one other than 1, under a paragraph line at or inside the innermost open item opens no
     // item: marked reads a bare `-` there as a setext underline and the rest as paragraph text (QA delta at d4fa9c72). Before an open item's
     // column it is that item's sibling and opens one.
     const atBlock = item !== null && (listed.length === 0 || item[1].length >= listed.at(-1)!);
-    // Charles's QA delta at d13a3066: a marker followed by blanks and nothing else is no list item where a block starts (marked's `list` rule
-    // wants a character after the blank, or none at all), only as an open item's sibling: it is paragraph text, starting one or going on.
-    const blankAfter = item !== null && /^[ \t]+\r?$/.test(line.slice(item[1].length + item[2].length));
+    // Charles's QA delta at d13a3066: a marker followed by one blank and nothing else is no list item where a block starts, only as an open
+    // item's sibling: it is paragraph text, starting one or going on. marked's `list` rule wants a character after the blank (`[ \t][^\n]+?`),
+    // or none at all, so a marker followed by two blanks or more opens an empty item there (#6600 item 10; CR is a line end to marked).
+    const blankAfter = item !== null && /^[ \t]\r?$/.test(line.slice(item[1].length + item[2].length));
     // A marker before an open item's column whose bullet differs from that item's ends that list (marked's list loop matches its own bullet
     // only), so where blanks alone follow it, it starts a block, as above.
     kinds.length = listed.length;
@@ -2157,6 +2185,9 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     prevBareMarker = paraNoSetext && !quotePara && item !== null && opensNoItem && /^\r?$/.test(line.slice(item[1].length + item[2].length))
       ? { at: item[1].length, len: item[2].length, kind: /^\d/.test(item[2]) ? item[2].slice(-1) : item[2] } : null;
     let emptyItem = false;
+    // #6600 (D10): marked judges the marker line for a lazy line with the blanks after the marker still on it (its list tokenizer's first
+    // `nonSpaceChar` search), so four or more columns there take no lazy line, though four still set the content column past them.
+    let wideGap = false;
     if (item !== null && !opensNoItem && /^(?:[ \t]|\r?$)/.test(line.slice(item[1].length + item[2].length))) {
       emptyItem = /^[ \t]*\r?$/.test(line.slice(item[1].length + item[2].length));
       // Content starts after the marker and the blanks that follow it (one to four columns; five or more is indented code, so the column is one past
@@ -2165,6 +2196,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
       let col = markerEnd;
       for (const ch of item[3]) col = ch === '\t' ? col + 4 - (col % 4) : col + 1;
       const gap = col - markerEnd;
+      wideGap = !emptyItem && gap >= 4;
       // An item ends every open item whose content column is past its marker; it opens inside the rest.
       while (listed.length > 0 && listed.at(-1)! > item[1].length) listed.pop();
       // An item whose marker line holds blanks alone has its content one column past the marker (CommonMark 5.2; marked's list tokenizer),
@@ -2177,7 +2209,7 @@ function markedFenceUnder(text: string, from: number, to: number, look: Lookups)
     // marked tests the item's line as it keeps it: every tab turned into four spaces, then the item's columns dropped (Charles's QA delta at
     // d13a3066: `\t***` in an item is a thematic break there, so the next line less indented ends the item).
     const rel = line.replace(/\t/g, '    ').slice(lazyCol);
-    noLazy = blank || emptyItem || (lazyCol > 0 && (/^ {4}/.test(rel) ||
+    noLazy = blank || emptyItem || wideGap || (lazyCol > 0 && (/^ {4}/.test(rel) ||
       new RegExp(`^ {0,${Math.min(3, lazyCol - 1)}}(?:#|\`{3,}|~{3,}|(?:- *){3,}\\r?$|(?:_ *){3,}\\r?$|(?:\\* *){3,}\\r?$)`).test(rel)));
     if (e === -1) return -1;
     s = e + 1;
@@ -2546,6 +2578,11 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
   // cleanBelow[j]: every line between line j and the fence is blank or a marker line (#6427).
   const cleanBelow: boolean[] = new Array<boolean>(lines.length).fill(false);
   for (let j = i - 1, ok = true; j >= 0; j -= 1) { cleanBelow[j] = ok; ok = ok && (lines[j]!.trim() === '' || LIST_MARKER_LINE.test(lines[j]!)); }
+  // #6600 (comment 1): or the lines after line j are marker lines up to a blank line before the fence, which ends the HTML block they share:
+  // what follows that blank line (paragraph text here) is read after the block, so the marker is still no item in CommonMark. Not in the
+  // legacy pass, which stays main's.
+  const blankEndsRun: boolean[] = new Array<boolean>(lines.length).fill(false);
+  if (!legacy) for (let j = i - 2; j >= 0; j -= 1) blankEndsRun[j] = lines[j + 1]!.trim() === '' || (LIST_MARKER_LINE.test(lines[j + 1]!) && blankEndsRun[j + 1]!);
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
@@ -2553,7 +2590,7 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
     const item = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+|$)/.exec(above);
     // #6427: a marker line inside an HTML block is no item. Judged only where each line between it and the fence is blank or another marker
     // line (several can sit in one block): a heading or text between them is #6024's, whose pin keeps that variant as it is.
-    const htmlType = item && cleanBelow[j]
+    const htmlType = item && (cleanBelow[j] || blankEndsRun[j])
       ? htmlBlockTypeOfLine(lines, lineStarts(), blockStates(), j, type7Above()) : 0;
     if (htmlType !== 0) {
       if (htmlType === 7) markedItem = true;
