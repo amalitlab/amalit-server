@@ -175,7 +175,12 @@ describe('#2193 — Node.memory agrees with Query.memory for every principal and
       }
     }
     expect(compared).toBeGreaterThan(10);
-  });
+    // Budget (#8226, #2727): five bearers in series, each doing appNodes, continuity, one node(ref) per fixture node,
+    // findNodes and one oracle Query.memory per node returned, all over HTTP: dozens of sequential round trips. Measured
+    // on orca1 (32 cores): 2.4-3.5 s alone (median 2.75 s, load average ~19), 3.2-3.8 s inside its folder at 12 workers
+    // (load average 44-53); hosted CI hit 5328 ms against vitest's 5 s default (run 51352671594). Every call and
+    // assertion is the thing under test, so the budget is sized to it: ~15x the median alone, still far below a hang.
+  }, 40_000);
 });
 
 describe('#474 — appNodes returns the authorized full row, never the truncated preload', () => {
