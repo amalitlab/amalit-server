@@ -23,7 +23,7 @@ const TEAM_SLOTS = {
     'hostKeyUseReads', 'postStamps', 'actionAnswers', 'pendingChecks', 'hostKeys',
   ],
   proj: [
-    'matcherTickSteps', 'stallTickSteps', 'stoppedAndHeld', 'alarmDoors', 'registerAnswers', 'assigneeStops', 'wakeBudget',
+    'matcherTickSteps', 'stallTickSteps', 'stoppedAndHeld', 'alarmDoors', 'registerAnswers', 'assigneeStops',
     'assignmentLaunch', 'sessionEnds', 'contextResets', 'hostKeyDoors', 'eventPayloads',
   ],
 } as const;

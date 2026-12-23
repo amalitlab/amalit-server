@@ -14,7 +14,7 @@
  */
 import { projNeeds } from '../../needs.js';
 import type {
-  AssigneeStops, AssignmentLaunch, ContextResets, EventPayloads, HostKeyDoors, SessionEnds, StoppedAndHeld, WakeBudget,
+  AssigneeStops, AssignmentLaunch, ContextResets, EventPayloads, HostKeyDoors, SessionEnds, StoppedAndHeld,
 } from '../../needs.js';
 
 const sessionEnds = () => projNeeds.use('sessionEnds')();
@@ -26,9 +26,6 @@ export const lockStopFence: StoppedAndHeld['lockStopFence'] = async (tx, appId, 
 
 export const refuseStoppedAssignee: AssigneeStops['refuseStoppedAssignee'] = async (tx, appId, workerId, now, taskId) =>
   (await projNeeds.use('assigneeStops')()).refuseStoppedAssignee(tx, appId, workerId, now, taskId);
-
-export const lockWakeBudget: WakeBudget['lockWakeBudget'] = async (tx, appId) =>
-  (await projNeeds.use('wakeBudget')()).lockWakeBudget(tx, appId);
 
 /**
  * `now` and `anchor` are handed on only when the caller gave them, so `team`'s own defaults (`new Date()` and
