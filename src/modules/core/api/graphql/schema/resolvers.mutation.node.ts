@@ -3755,7 +3755,7 @@ export const nodeMutations = {
         return judgeReplace(tx);
       };
       // The judgment alone, so the write pass can run it again after the node-row waits (#7851).
-      const judgeReplace = async (tx: Prisma.TransactionClient): Promise<Context> => {
+      const judgeReplace = async (tx: Prisma.TransactionClient): Promise<ContextBase> => {
         const txCtx = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
         for (const memoryId of authedMemories) {
           await concealUnreadableDenial(txCtx, memoryId, memoryId, () => requireMemoryWriteAccess(txCtx, memoryId));
@@ -5113,7 +5113,7 @@ export const nodeMutations = {
         await memoryAccessRules().writeAuthorityLocks.allFirst({ tx, ctx, memoryIds: [...authedMemories] });
         // #1213: an owning merge joins regardless of its earlier signal snapshots.
         await lockMemoryStructures(tx, [...authedMemories]);
-        const judgeMerge = async (): Promise<Context> => {
+        const judgeMerge = async (): Promise<ContextBase> => {
           const judged = await nodeDoorTxContext(ctx, tx, [...authedMemories]);
           for (const memoryId of writeMemories) {
             await concealUnreadableNodeDenial(judged, memoryId, () => nodeNotFoundError(rawTarget), () => requireMemoryWriteAccess(judged, memoryId));
