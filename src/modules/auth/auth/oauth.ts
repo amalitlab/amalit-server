@@ -140,7 +140,7 @@ export function validateBaseUrl(raw: string | undefined): string | null {
 }
 
 /**
- * Resolved at module load. When set, every consumer of `getServerOrigin`
+ * Resolved when the OAuth routes are mounted (#7697). When set, every consumer of `getServerOrigin`
  * uses this value verbatim — bypassing the per-request `req.protocol +
  * req.get('host')` derivation. That removes the dependency on
  * `trust proxy` + `X-Forwarded-Proto` correctness for OAuth metadata
@@ -184,11 +184,20 @@ export function validateBaseUrl(raw: string | undefined): string | null {
 // ended up with `BASE_URL=/` still throws at boot rather than
 // silently emitting derived-from-headers URLs. The collision is a
 // test-environment-specific tooling artifact; we treat it as one.
-const RAW_BASE_URL =
-  process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/'
-    ? undefined
-    : process.env.BASE_URL;
-const BASE_URL_OVERRIDE = validateBaseUrl(RAW_BASE_URL);
+//
+// #7697: the value is judged when the OAuth routes are mounted (`buildOAuthRouter`, which the server's start runs), not
+// when this file loads. Loading it throwing meant every entry file that imports `src/composition/hooks.ts` (a hand-run
+// script in `scripts/jobs/`) failed on a malformed `BASE_URL` it never uses. A server with a malformed value still
+// refuses to start: the mount throws.
+let baseUrlOverride: { value: string | null } | undefined;
+function resolveBaseUrlOverride(): string | null {
+  if (baseUrlOverride === undefined) {
+    const raw =
+      process.env.NODE_ENV === 'test' && process.env.BASE_URL === '/' ? undefined : process.env.BASE_URL;
+    baseUrlOverride = { value: validateBaseUrl(raw) };
+  }
+  return baseUrlOverride.value;
+}
 
 /**
  * Canonical server-origin resolver. Used by every public-facing URL
@@ -203,7 +212,8 @@ const BASE_URL_OVERRIDE = validateBaseUrl(RAW_BASE_URL);
  * HTTP/1.1 request; the caller emits a 400 in that case).
  */
 export function getServerOrigin(req: Request): string | null {
-  if (BASE_URL_OVERRIDE) return BASE_URL_OVERRIDE;
+  const override = resolveBaseUrlOverride();
+  if (override) return override;
   const host = req.get('host');
   if (!host) return null;
   return `${req.protocol}://${host}`;
@@ -2270,6 +2280,8 @@ export interface OAuthRouteOptions {
 }
 
 export function buildOAuthRouter(opts: OAuthRouteOptions = {}): Router {
+  // #7697: a malformed BASE_URL refuses the server's start here, not at module load.
+  resolveBaseUrlOverride();
   const router = Router();
   // #4675: only the authorize GET is a navigation that may get the page; the decision POST and the token endpoint never do.
   const authorizePageRate = buildAuthRateAdmission(db, { protocol: 'oauth', credential: 'cookie', form: 'page' });

@@ -1,0 +1,59 @@
+/**
+ * #7697 item 1: a malformed `BASE_URL` is judged when the OAuth routes are mounted, not when `auth/oauth.ts` loads.
+ * Loading it is what every entry file that imports auth's manifest (`src/modules/auth/module.ts`, the hand-run scripts) does; the server's
+ * start still refuses, because it mounts the routes.
+ */
+import { spawnSync } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+
+const NO_URL_ENV = { NODE_ENV: 'production', JWT_SECRET: 'Fx32-' + 'q'.repeat(27) };
+
+function inChild(script: string, env: Record<string, string>) {
+  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script], {
+    cwd: process.cwd(), env: { ...process.env, ...NO_URL_ENV, ...env }, encoding: 'utf8',
+  });
+}
+
+describe('#7697: BASE_URL is judged at the OAuth mount, not at load', () => {
+  it.each(['/', 'https://x.test/path', 'HTTPS://x.test'])('importing the auth manifest and oauth.ts with BASE_URL=%s does not throw', (baseUrl) => {
+    const r = inChild(`await import('./src/modules/auth/module.ts'); await import('./src/modules/auth/auth/oauth.ts'); console.log('LOADED');`, { BASE_URL: baseUrl });
+    expect(r.stdout + r.stderr).toContain('LOADED');
+    expect(r.status).toBe(0);
+  }, 60_000);
+
+  it.each(['/', 'https://x.test/path', 'HTTPS://x.test'])('mounting the OAuth routes with BASE_URL=%s refuses, naming BASE_URL', (baseUrl) => {
+    const r = inChild(
+      `const { buildOAuthRouter } = await import('./src/modules/auth/auth/oauth.ts');
+       try { buildOAuthRouter(); console.log('MOUNTED'); } catch (e) { console.log('REFUSED ' + e.message.slice(0, 40)); }`,
+      { BASE_URL: baseUrl },
+    );
+    expect(r.stdout).toContain('REFUSED BASE_URL must be of the form');
+    expect(r.stdout).not.toContain('MOUNTED');
+  }, 60_000);
+
+  it('mounting with a well-formed or an empty BASE_URL works', () => {
+    for (const baseUrl of ['https://x.test', 'http://127.0.0.1:4000', '']) {
+      const r = inChild(
+        `const { buildOAuthRouter } = await import('./src/modules/auth/auth/oauth.ts'); buildOAuthRouter(); console.log('MOUNTED');`,
+        { BASE_URL: baseUrl },
+      );
+      expect(r.stdout, baseUrl).toContain('MOUNTED');
+    }
+  }, 60_000);
+
+  it('the server still refuses to start on a malformed BASE_URL', () => {
+    // The start reads the database before it mounts routes, so the child uses the worker's own test database (process.env.DATABASE_URL).
+    const r = spawnSync(`${process.cwd()}/node_modules/.bin/tsx`, ['src/composition/index.ts'], {
+      cwd: process.cwd(), encoding: 'utf8', timeout: 90_000,
+      env: {
+        ...process.env, ...NO_URL_ENV, BASE_URL: 'https://x.test/path', PORT: '0',
+        FRONTEND_URL: 'http://127.0.0.1:5173',
+        RESEND_API_KEY: '', CLOUDFLARE_IPS_API_URL: 'http://127.0.0.1:1/this-port-rejects',
+      },
+    });
+    if (r.error) throw new Error(`the boot child did not exit within its 90000 ms timeout: ${r.error.message}`);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/BASE_URL must be of the form/);
+    expect(r.stdout).not.toMatch(/hadron-server listening/);
+  }, 120_000);
+});
