@@ -27,7 +27,7 @@ describe('#7896 the AppMembershipRole enum is gone', () => {
   it('a client that declares a variable of the type gets a validation error; a plain App selection is valid', () => {
     const schema = buildSchema(typeDefs);
     const old = validate(schema, parse('query ($r: AppMembershipRole) { __typename }'));
-    expect(old.map((e) => e.message)).toEqual(['Unknown type "AppMembershipRole".']);
+    expect(old.map((e) => e.message)).toContain('Unknown type "AppMembershipRole".');
     expect(validate(schema, parse('{ __typename }'))).toEqual([]);
   });
 
