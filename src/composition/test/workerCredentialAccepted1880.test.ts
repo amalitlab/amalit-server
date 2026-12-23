@@ -5,7 +5,7 @@
  */
 import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma } from '../../generated/prisma/index.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { cleanDb } from '../../shared/test/helpers.js';
@@ -42,6 +42,7 @@ beforeAll(async () => {
 });
 afterAll(() => closeServerIfStarted(server));
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   provideAuthNeeds();
 });
@@ -141,6 +142,19 @@ describe('#1880 S3: who the credential is', () => {
       return answer;
     });
     expect(codeOf(await gql(a.raw, '{ sessions { id } }'))).toBe('UNAUTHENTICATED');
+  });
+
+  it('answers 503 AUTH_STORE_BUSY when the switch-on transaction expired, and records nothing (#8088)', async () => {
+    await db.workerSessionCredentialSwitchOn.deleteMany({});
+    resetCredentialSwitchOnMemo();
+    const expired = vi.spyOn(db, '$transaction').mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError('Transaction already closed', { code: 'P2028', clientVersion: 't' }) as never,
+    );
+    const r = await gql(a.raw, STATUS);
+    expect([r.status, codeOf(r)]).toEqual([503, 'AUTH_STORE_BUSY']);
+    expect(expired).toHaveBeenCalledTimes(1);
+    expired.mockRestore();
+    expect(await db.workerSessionCredentialSwitchOn.count()).toBe(0);
   });
 
   it('is not called bad when the store cannot answer', async () => {
