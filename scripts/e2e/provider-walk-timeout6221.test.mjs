@@ -50,7 +50,7 @@ const COOKIE = 'COOKIE-SECRET-6221';
 const SECRETS = [SECRET, STATE, CODE, NONCE, FORM_TOKEN, COOKIE];
 
 /** The deadline the stalled cases give every step, the ones meant to succeed included, so it must outlast a slow runner (#7722). */
-const DEADLINE_MS = 400;
+const DEADLINE_MS = 1500;
 
 /**
  * A stub that answers every step of the first walk pass (GMAIL, failure pass first) except `stall`, which it handles by `mode`:
