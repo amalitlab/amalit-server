@@ -1044,7 +1044,7 @@ describe('amalit_move_node — cross-memory move + permission denial', () => {
     // call path; target-denial uses the same predicate against the
     // target's id. Pinning both via grep:
     const src = readFileSync(
-      new URL('../../../composition/mcp/server.ts', import.meta.url),
+      new URL('./nodeDeleteMoveTools.ts', import.meta.url), // #7499 PR 4: the tool moved here, unchanged
       'utf8',
     );
     // #1503: both are explicit references (the caller named both memories).

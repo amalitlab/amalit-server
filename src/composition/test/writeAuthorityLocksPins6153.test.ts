@@ -44,7 +44,10 @@ function recording(anchorsFault?: Error): MemoryAccessRules {
     writeAuthorityLocks: {
       first: (ask) => { calls.push({ member: 'first', inTx: inTx(ask.tx), ids: [ask.memoryId] }); return p.first(ask); },
       allFirst: (ask) => { calls.push({ member: 'allFirst', inTx: inTx(ask.tx), ids: [...ask.memoryIds] }); return p.allFirst(ask); },
-      definition: (ask) => { calls.push({ member: 'definition', inTx: inTx(ask.tx), ids: [ask.memoryId], actor: ask.actorUserId }); return p.definition(ask); },
+      definition: (ask) => {
+        calls.push({ member: 'definition', inTx: inTx(ask.tx), ids: typeof ask.memoryId === 'string' ? [ask.memoryId] : [...ask.memoryId], actor: ask.actorUserId });
+        return p.definition(ask);
+      },
       anchors: (ask) => {
         calls.push({ member: 'anchors', inTx: inTx(ask.db), ids: [ask.memoryId] });
         return anchorsFault ? Promise.reject(anchorsFault) : p.anchors(ask);
@@ -251,6 +254,21 @@ describe('core\'s MCP node writes ask the fence where the composition\'s tools t
     swap(recording());
     expect(await mcp('amalit_update_node', { urn: urn('mcp-edge-from'), removeEdges: [edge.id] })).toMatch(/^Node updated: /);
     expect(trail().filter((c) => !c.startsWith('anchors'))).toEqual([`allFirst:${w.memory}`, `definition:${w.memory}:${w.writer}`]);
+  });
+
+  // #7499 PR 4: the move took the Agent definition's authority of both its ends in one call, before any loc or row lock.
+  it('hadron_move_node asks `definition` once, as the caller, with its source and destination memories in one ask', async () => {
+    await node('mcp-move-a');
+    swap(recording());
+    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-a'), targetUrn: urn('mcp-move-b') })).toMatch(/^Moved /);
+    expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${w.memory}:${w.writer}`]);
+
+    const other = (await db.memory.create({ data: {
+      id: generateId(), organizationId: w.org!, class: 'knowledge', visibility: 'ORGANIZATION', name: 'move-dest', urn: `${tag}-o:move-dest`,
+    } })).id;
+    calls = [];
+    expect(await mcp('hadron_move_node', { urn: urn('mcp-move-b'), targetUrn: `${tag}-o::move-dest::mcp-move-c` })).toMatch(/^Moved /);
+    expect(trail().filter((c) => c.startsWith('definition'))).toEqual([`definition:${w.memory},${other}:${w.writer}`]);
   });
 });
 

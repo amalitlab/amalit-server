@@ -11,7 +11,7 @@ import { waitForLockWaitersOfType } from '../../../../shared/test/lockWait.js';
 import { holdInTransaction } from '../../../../shared/test/lockHold.js';
 import * as taskReadGate from '../../../core/mcp/taskReadGate.js';
 import { deadline, waitBlocked } from '../../../../shared/test/lockObserver.js';
-// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (core's mcpRecoveryCtx); only the #3558 describes below install it, and each restores just this spy.
+// #3558: a spy on the REAL task reader every MCP writer's recovery context carries (core's mcpRecoveryCtx); only the #3558 describe below installs it, and restores just this spy.
 const reader = { calls: 0, override: null as boolean | null };
 const realReadsTask = taskReadGate.mcpReadsTask;
 let userId:string,memoryId:string,source:any,a:any,b:any;

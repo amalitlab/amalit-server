@@ -9497,8 +9497,11 @@ model WorkerSessionCredential {
 /// a CHECK in prisma/worker-session-credential-invariants.sql), no relationships.
 ///
 /// Behaviour: written once, by `recordCredentialSwitchOn` (src/modules/platform/lib/workerSessionCredential.ts), in the
-/// transaction that ends every credential issued before it. Never changed or removed: without it, the next server start
-/// with the switch on would end every live credential.
+/// transaction that ends every credential issued before it. Meant to be kept: if the row is removed, the next process
+/// that starts or presents a credential with the switch on records a new one and ends every live credential. The row is
+/// held to its one id by a CHECK, and by nothing else (no trigger refuses an UPDATE or a DELETE; #7702 item 2 chose to say
+/// so rather than add one, so an operator can still reset it on purpose). A process that has already seen the row does not
+/// read it again, so a removal reaches it only at its next start.
 model WorkerSessionCredentialSwitchOn {
   id        String   @id
   firstOnAt DateTime @map("first_on_at")
