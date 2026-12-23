@@ -60,7 +60,7 @@ import { Prisma } from '../../../../../generated/prisma/index.js';
 import { sortSiblings } from '../../../lib/siblingOrder.js';
 import { escapePrismaLikePattern } from '../../../lib/literalLocPrefix.js';
 import { isDirectChildLoc } from '../../../lib/childLoc.js';
-import { splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
+import { dataFragmentParentRef, splitNodeUrnTolerant } from '../../../lib/splitNodeUrnTolerant.js';
 import {
   parseUrnInput,
   validateUrnType,
@@ -833,159 +833,175 @@ export const nodeQueries = {
         return raw ? Object.assign(node, { [CONTENT_RAW_DEFAULT]: true }) : node;
       };
 
-      // Form 1: primary key. #391: a soft-deleted node must not resolve by PK
-      // (findUnique can't carry deletedAt in its where, so guard post-fetch).
-      if (isId(ref)) {
-        const node = await ctx.db.node.findUnique({ where: { id: ref }, include });
-        if (!node || node.deletedAt || !(await admits(node.memoryId, node.loc))) return null;
-        return finish(node);
-      }
-
-      const parsed = parseUrnInput(ref);
-      const typeErr = validateUrnType(parsed, 'node');
-      // #5266: a URN of another kind is a typed input refusal naming the expected kind. The plain Error this replaces reached the wire as
-      // INTERNAL_SERVER_ERROR, and `typeErr` echoes the caller's own prefix, which no message may quote (#5225).
-      if (typeErr) throw new GraphQLError('Expected node URN (hrn:node:...).', { extensions: { code: 'BAD_USER_INPUT' } });
-      const value = parsed.value;
-      // #1885 (cor:dmo:050:14) — a node URN in an Agent's system memory whose
-      // loc has no node of its own (and none moved from it) reads through to
-      // the nearest base that passes one down, as MCP amalit_get_node does.
-      // Gated on the URN's own memory; the node keeps the base's address.
-      const inheritedUrnRead = async () => {
-        let parts: { memoryUrn: string; loc: string };
-        try {
-          parts = splitNodeUrn(ref);
-        } catch {
-          return null;
+      // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): every form below reads ONE address. A node URN ending in `#data`
+      // is read as given first, since a stored loc can literally end in `#data` (PR #1088 review, Codex P2): its live row, then
+      // its moved node, then an inherited one. Only when that whole read answers null is the parent address read, the same way.
+      // Each read ends in `finish`, so the gate runs on the node actually returned, and an unreadable literal row answers as a
+      // missing one and falls through to the parent, which is what a caller who could not see it would get anyway.
+      const readAt = async (ref: string) => {
+        // Form 1: primary key. #391: a soft-deleted node must not resolve by PK
+        // (findUnique can't carry deletedAt in its where, so guard post-fetch).
+        if (isId(ref)) {
+          const node = await ctx.db.node.findUnique({ where: { id: ref }, include });
+          if (!node || node.deletedAt || !(await admits(node.memoryId, node.loc))) return null;
+          return finish(node);
         }
-        const memory = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
-        if (!memory || !(await allowed(memory.id))) return null;
-        const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
-        if (!effective) return null;
-        const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
-        return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
-      };
-      const movedUrnRead = async () => {
-        let id: string;
-        try {
-          ({ id } = await resolveNodeRefForCaller(ctx, ref));
-        } catch (e) {
-          if (e instanceof NodeNotFoundError) return inheritedUrnRead();
-          throw e;
-        }
-        const selected = await ctx.db.node.findUnique({ where: { id }, include });
-        return selected && !selected.deletedAt && (await admits(selected.memoryId, selected.loc))
-          ? finish(selected)
-          : null;
-      };
 
-      // Form 2: explicit `hrn:node:` URN — strict resolution, no loc
-      // fallback (resolveNodeRef enforces the fully-qualified shape; a
-      // malformed input propagates as UrnNotQualifiedError rather than
-      // masking as not-found).
-      if (parsed.type === 'node') {
-        // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
-        // below applies), so an ambiguous memory address answers as MCP amalit_get_node does and not as a quiet null.
-        let addressUrn: string | null = null;
-        try {
-          addressUrn = splitNodeUrn(ref).memoryUrn;
-        } catch {
-          // not a node address: resolution below answers as before
-        }
-        if (addressUrn) await judgeNodeRefMemoryAddress(ctx.db, addressUrn, async (id) => branches.has(id) || (await allowed(id)));
-        return movedUrnRead();
-      }
-
-      // Form 3a: bare loc pinned by `memory:` (ID or URN per
-      // 007-entity-id-or-urn). #335: scoping pins the lookup; the access
-      // filter is still intersected so `memory` can never widen visibility.
-      if (memoryRef != null && memoryRef !== '') {
-        // #1316: a missing `memory:` throws MEMORY_NOT_FOUND, so an unreadable
-        // one must too — the bare null it used to return disclosed that the
-        // memory exists. (The loc inside a READABLE memory still answers null
-        // when absent: that caller may already see the memory.) `allowed` is
-        // the node-content gate this resolver already computed, so the
-        // concealment costs no second authorization round (@copilot, #1350).
-        // #5779 (cor:urn:030:02): an ambiguous `memory:` whose claimants this caller can read none of answers the
-        // same MEMORY_NOT_FOUND, judged under this door's own gate (a branch-only memory counts as readable here).
-        const { id: scopedMemoryId } = await resolveReadableMemoryRef(
-          ctx.db, memoryRef, async (id) => branches.has(id) || (await allowed(id)),
-        );
-        const scopedAllowed = await allowed(scopedMemoryId); // #5500 item 12: judged once
-        const branchOnlyScope = branches.has(scopedMemoryId) && !scopedAllowed;
-        if (!branchOnlyScope && !scopedAllowed) throw new MemoryNotFoundError(memoryRef);
-        const node = await ctx.db.node.findFirst({
-          where: { loc: value, memoryId: scopedMemoryId, deletedAt: null },
-          include,
-        });
-        if (node) return finish(node);
-        if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
-        // #1885 (cor:dmo:050:14) — no node of its own at the loc: a system
-        // memory reads through to the nearest base that passes one down.
-        const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
-        if (!effective) return null;
-        const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
-        return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
-      }
-
-      // Form 3b: unprefixed + unscoped. A 3+-segment ref whose memory prefix
-      // names a live memory is a full URN (mirrors resolveNodeRef's
-      // fallthrough); pass `memory:` to force loc interpretation of such a
-      // ref. Canonical `::` input: loc is the FINAL leaf and the memory URN
-      // is everything before it (memory URNs may span >2 hierarchy levels,
-      // e.g. per-user `<org>::<agent>::app-user:<id>` — PR-475 review);
-      // legacy single-`:` input keeps the two-segment heuristic.
-      const isCanonical = value.includes('::');
-      const parts = isCanonical ? value.split('::') : value.split(':');
-      if (parts.length >= 3) {
-        const urnLoc = isCanonical ? parts[parts.length - 1] : parts.slice(2).join(':');
-        const memoryUrnCandidates = isCanonical
-          ? [parts.slice(0, -1).join('::'), parts.slice(0, -1).join(':')]
-          : [`${parts[0]}:${parts[1]}`, `${parts[0]}::${parts[1]}`];
-        const memory = await ctx.db.memory.findFirst({
-          where: { urn: { in: memoryUrnCandidates }, deletedAt: null },
-          select: { id: true },
-        });
-        if (memory) {
-          if ((await allowed(memory.id)) || branches.has(memory.id)) {
-            const node = await ctx.db.node.findFirst({
-              where: { loc: urnLoc, memoryId: memory.id, deletedAt: null },
-              include,
-            });
-            if (node) return finish(node);
+        const parsed = parseUrnInput(ref);
+        const typeErr = validateUrnType(parsed, 'node');
+        // #5266: a URN of another kind is a typed input refusal naming the expected kind. The plain Error this replaces reached the wire as
+        // INTERNAL_SERVER_ERROR, and `typeErr` echoes the caller's own prefix, which no message may quote (#5225).
+        if (typeErr) throw new GraphQLError('Expected node URN (hrn:node:...).', { extensions: { code: 'BAD_USER_INPUT' } });
+        const value = parsed.value;
+        // #1885 (cor:dmo:050:14) — a node URN in an Agent's system memory whose
+        // loc has no node of its own (and none moved from it) reads through to
+        // the nearest base that passes one down, as MCP amalit_get_node does.
+        // Gated on the URN's own memory; the node keeps the base's address.
+        const inheritedUrnRead = async () => {
+          let parts: { memoryUrn: string; loc: string };
+          try {
+            const split = splitNodeUrn(ref);
+            // #6641: the loc as given, `#data` included. The parent is read only after this whole read misses (`readAt` below),
+            // so the inherited lookup must not strip the fragment and answer for the parent ahead of the parent's own live row.
+            parts = { memoryUrn: split.memoryUrn, loc: split.fragment ? `${split.loc}#${split.fragment}` : split.loc };
+          } catch {
+            return null;
           }
-          // The memory may be unreadable now while its former node moved to
-          // one the caller CAN read. resolveNodeRef still checks the live old
-          // address first, so a new occupant cannot be shadowed by an alias.
+          const memory = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
+          if (!memory || !(await allowed(memory.id))) return null;
+          const effective = await inheritedNodeAtLoc(ctx.db, memory.id, parts.loc);
+          if (!effective) return null;
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
+        };
+        const movedUrnRead = async () => {
+          let id: string;
+          try {
+            ({ id } = await resolveNodeRefForCaller(ctx, ref));
+          } catch (e) {
+            if (e instanceof NodeNotFoundError) return inheritedUrnRead();
+            throw e;
+          }
+          const selected = await ctx.db.node.findUnique({ where: { id }, include });
+          return selected && !selected.deletedAt && (await admits(selected.memoryId, selected.loc))
+            ? finish(selected)
+            : null;
+        };
+
+        // Form 2: explicit `hrn:node:` URN — strict resolution, no loc
+        // fallback (resolveNodeRef enforces the fully-qualified shape; a
+        // malformed input propagates as UrnNotQualifiedError rather than
+        // masking as not-found).
+        if (parsed.type === 'node') {
+          // #6509: the address is judged first, under this door's own predicate for one memory (the one the `memory:` form
+          // below applies), so an ambiguous memory address answers as MCP amalit_get_node does and not as a quiet null.
+          let addressUrn: string | null = null;
+          try {
+            addressUrn = splitNodeUrn(ref).memoryUrn;
+          } catch {
+            // not a node address: resolution below answers as before
+          }
+          if (addressUrn) await judgeNodeRefMemoryAddress(ctx.db, addressUrn, async (id) => branches.has(id) || (await allowed(id)));
           return movedUrnRead();
         }
-        const moved = await movedUrnRead();
-        if (moved) return moved;
-      }
 
-      // Form 3c: bare loc across EVERY readable memory. #391: exclude
-      // soft-deleted rows so node(ref:) matches resolveUrn.
-      const candidates = await ctx.db.node.findMany({
-        // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
-        where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
-        include,
-      });
-      if (candidates.length === 0) return null;
+        // Form 3a: bare loc pinned by `memory:` (ID or URN per
+        // 007-entity-id-or-urn). #335: scoping pins the lookup; the access
+        // filter is still intersected so `memory` can never widen visibility.
+        if (memoryRef != null && memoryRef !== '') {
+          // #1316: a missing `memory:` throws MEMORY_NOT_FOUND, so an unreadable
+          // one must too — the bare null it used to return disclosed that the
+          // memory exists. (The loc inside a READABLE memory still answers null
+          // when absent: that caller may already see the memory.) `allowed` is
+          // the node-content gate this resolver already computed, so the
+          // concealment costs no second authorization round (@copilot, #1350).
+          // #5779 (cor:urn:030:02): an ambiguous `memory:` whose claimants this caller can read none of answers the
+          // same MEMORY_NOT_FOUND, judged under this door's own gate (a branch-only memory counts as readable here).
+          const { id: scopedMemoryId } = await resolveReadableMemoryRef(
+            ctx.db, memoryRef, async (id) => branches.has(id) || (await allowed(id)),
+          );
+          const scopedAllowed = await allowed(scopedMemoryId); // #5500 item 12: judged once
+          const branchOnlyScope = branches.has(scopedMemoryId) && !scopedAllowed;
+          if (!branchOnlyScope && !scopedAllowed) throw new MemoryNotFoundError(memoryRef);
+          const node = await ctx.db.node.findFirst({
+            where: { loc: value, memoryId: scopedMemoryId, deletedAt: null },
+            include,
+          });
+          if (node) return finish(node);
+          if (branchOnlyScope) return null; // #5412: a branch-only memory never reads through to a base
+          // #1885 (cor:dmo:050:14) — no node of its own at the loc: a system
+          // memory reads through to the nearest base that passes one down.
+          const effective = await inheritedNodeAtLoc(ctx.db, scopedMemoryId, value);
+          if (!effective) return null;
+          const inherited = await ctx.db.node.findUnique({ where: { id: effective.id }, include });
+          return inherited && !inherited.deletedAt ? finish(inherited, effective.inheritedFrom) : null;
+        }
 
-      // #335: fail loud on a cross-memory loc collision instead of silently
-      // picking one. The (loc, memoryId) unique guarantees >1 candidate ⇒
-      // distinct memories, so this only fires for a genuinely ambiguous
-      // unscoped read.
-      if (candidates.length > 1) {
-        const memoryIds = candidates.map((n) => n.memoryId);
-        throw new GraphQLError(
-          `loc "${value}" matches ${candidates.length} readable memories ` +
-            `(${memoryIds.join(', ')}). Pass \`memory:\` to scope the lookup, ` +
-            `or pass the node's PK or full URN as \`ref\` for an unambiguous read.`,
-          { extensions: { code: 'AMBIGUOUS_NODE_LOC', loc: value, memoryIds } },
-        );
-      }
-      return finish(candidates[0]);
+        // Form 3b: unprefixed + unscoped. A 3+-segment ref whose memory prefix
+        // names a live memory is a full URN (mirrors resolveNodeRef's
+        // fallthrough); pass `memory:` to force loc interpretation of such a
+        // ref. Canonical `::` input: loc is the FINAL leaf and the memory URN
+        // is everything before it (memory URNs may span >2 hierarchy levels,
+        // e.g. per-user `<org>::<agent>::app-user:<id>` — PR-475 review);
+        // legacy single-`:` input keeps the two-segment heuristic.
+        const isCanonical = value.includes('::');
+        const parts = isCanonical ? value.split('::') : value.split(':');
+        if (parts.length >= 3) {
+          const urnLoc = isCanonical ? parts[parts.length - 1] : parts.slice(2).join(':');
+          const memoryUrnCandidates = isCanonical
+            ? [parts.slice(0, -1).join('::'), parts.slice(0, -1).join(':')]
+            : [`${parts[0]}:${parts[1]}`, `${parts[0]}::${parts[1]}`];
+          const memory = await ctx.db.memory.findFirst({
+            where: { urn: { in: memoryUrnCandidates }, deletedAt: null },
+            select: { id: true },
+          });
+          if (memory) {
+            if ((await allowed(memory.id)) || branches.has(memory.id)) {
+              const node = await ctx.db.node.findFirst({
+                where: { loc: urnLoc, memoryId: memory.id, deletedAt: null },
+                include,
+              });
+              if (node) return finish(node);
+            }
+            // The memory may be unreadable now while its former node moved to
+            // one the caller CAN read. resolveNodeRef still checks the live old
+            // address first, so a new occupant cannot be shadowed by an alias.
+            return movedUrnRead();
+          }
+          const moved = await movedUrnRead();
+          if (moved) return moved;
+        }
+
+        // Form 3c: bare loc across EVERY readable memory. #391: exclude
+        // soft-deleted rows so node(ref:) matches resolveUrn.
+        const candidates = await ctx.db.node.findMany({
+          // loc-scope-ok: deliberately cross-memory — scoped to the caller's readable set by ...access, then fails loud with AMBIGUOUS_NODE_LOC on >1 (#335)
+          where: { loc: value, ...branchAwareScopeWhere(accessIdsOf(await access.everything()), branches), deletedAt: null },
+          include,
+        });
+        if (candidates.length === 0) return null;
+
+        // #335: fail loud on a cross-memory loc collision instead of silently
+        // picking one. The (loc, memoryId) unique guarantees >1 candidate ⇒
+        // distinct memories, so this only fires for a genuinely ambiguous
+        // unscoped read.
+        if (candidates.length > 1) {
+          const memoryIds = candidates.map((n) => n.memoryId);
+          throw new GraphQLError(
+            `loc "${value}" matches ${candidates.length} readable memories ` +
+              `(${memoryIds.join(', ')}). Pass \`memory:\` to scope the lookup, ` +
+              `or pass the node's PK or full URN as \`ref\` for an unambiguous read.`,
+            { extensions: { code: 'AMBIGUOUS_NODE_LOC', loc: value, memoryIds } },
+          );
+        }
+        return finish(candidates[0]);
+      };
+      const hit = await readAt(ref);
+      if (hit) return hit;
+      // Only a full node URN has a parent address (cor:urn:010:04); a bare loc, even under `memoryRef`, has none. A URN given
+      // with `memoryRef` is read as a URN (Form 2), so it falls back to its parent as it does without one (PR #8209 LOCAL, Jerry).
+      const parentRef = dataFragmentParentRef(ref);
+      return parentRef ? readAt(parentRef) : null;
     },
 
     // #386: render one node to its portable single-node file. #4139: takes a
@@ -2364,56 +2380,58 @@ export const nodeQueries = {
           }
           return p;
         };
+        const resolveOne = async (ref: string): Promise<string | null> => {
+          if (isId(ref)) return ref;
+          // A wrong-type URN never reaches here: the synchronous pre-pass
+          // above already refused it with the caller's index (#5268), so
+          // this map only resolves refs whose type screen passed.
+          // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
+          // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
+          // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
+          // has to come before node resolution: that returns the one claimant that has the node and never sees the
+          // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
+          await judgePrefixAmbiguity(ref);
+          try {
+            const { id } = await resolveNodeRefForCaller(ctx, ref);
+            return id;
+          } catch (e) {
+            if (!(e instanceof NodeNotFoundError)) throw e;
+            // #1885 (cor:dmo:050:14) — no node of its own and none moved:
+            // a child URN reads through to the base that passes the loc
+            // down, gated on the child's memory (Diego, #1891 P2-3).
+            let parts: { memoryUrn: string; loc: string };
+            try {
+              const split = splitNodeUrn(ref);
+              // #6641: the loc as given, `#data` included, as on the single read; the parent is its own candidate below.
+              parts = { memoryUrn: split.memoryUrn, loc: split.fragment ? `${split.loc}#${split.fragment}` : split.loc };
+            } catch {
+              return null;
+            }
+            const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
+            if (!child || !(await memoryAllowed(child.id))) return null;
+            const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
+            if (!effective) return null;
+            explicitInherited.set(effective.id, effective.inheritedFrom);
+            return effective.id;
+          }
+        };
+        // #6641 (ruling QLZ A; cor:api:040:01, cor:urn:010:04): a ref ending in `#data` has two candidates, in order: the ref as
+        // given (a stored loc can literally end in `#data`, PR #1088 review, Codex P2), then its parent address. Both resolve
+        // here and are gated together below; the first one the gate admits is the ref's node, so an unreadable literal row
+        // answers as a missing one, exactly as `node(ref:)` reads it. Every other ref has one candidate, as before.
         const resolved = await Promise.all(
           uniqueRefs.map(async (ref) => {
-            if (isId(ref)) return { ref, id: ref as string | null };
-            // A wrong-type URN never reaches here: the synchronous pre-pass
-            // above already refused it with the caller's index (#5268), so
-            // this map only resolves refs whose type screen passed.
-            // #6059 (cor:api:040:03 r8; cor:urn:030:02): the ref's memory address is judged FIRST.
-            // Held by several live memories (a legacy column or the rename map) it refuses the whole batch when the
-            // caller reads ANY claimant, and is concealed (answered as a missing address) when it reads none. It
-            // has to come before node resolution: that returns the one claimant that has the node and never sees the
-            // ambiguity. Every other outcome of the address (missing, malformed) is left to the code below, as before.
-            await judgePrefixAmbiguity(ref);
-            try {
-              const { id } = await resolveNodeRefForCaller(ctx, ref);
-              return { ref, id: id as string | null };
-            } catch (e) {
-              if (!(e instanceof NodeNotFoundError)) throw e;
-              // #1885 (cor:dmo:050:14) — no node of its own and none moved:
-              // a child URN reads through to the base that passes the loc
-              // down, gated on the child's memory (Diego, #1891 P2-3).
-              let parts: { memoryUrn: string; loc: string };
-              try {
-                parts = splitNodeUrn(ref);
-              } catch {
-                return { ref, id: null };
-              }
-              const child = await resolveMemoryRef(ctx.db, parts.memoryUrn).catch(() => null);
-              if (!child || !(await memoryAllowed(child.id))) return { ref, id: null };
-              const effective = await inheritedNodeAtLoc(ctx.db, child.id, parts.loc);
-              if (!effective) return { ref, id: null };
-              explicitInherited.set(effective.id, effective.inheritedFrom);
-              return { ref, id: effective.id as string | null };
-            }
+            const parentRef = dataFragmentParentRef(ref);
+            const [id, parentId] = await Promise.all([resolveOne(ref), parentRef ? resolveOne(parentRef) : null]);
+            return { ref, ids: [id, parentId].filter((x): x is string => x !== null) };
           }),
         );
-        refByNodeId = new Map();
-        for (const { ref, id } of resolved) {
-          if (id === null) {
-            unavailable.push(ref);
-            continue;
-          }
-          // First occurrence wins — its ref is the one echoed back and its
-          // position sets the input order.
-          if (!refByNodeId.has(id)) refByNodeId.set(id, ref);
-        }
+        const candidateIds = [...new Set(resolved.flatMap((r) => r.ids))];
         // The access filter scopes to readable memories, so a denied node is
         // simply absent from the result — reported indistinguishably from a
         // ref that never resolved.
         const found = await ctx.db.node.findMany({
-          where: { id: { in: [...refByNodeId.keys()] }, deletedAt: null },
+          where: { id: { in: candidateIds }, deletedAt: null },
           select: identity,
         });
         // #7053: the gate is asked about the memories the refs name, so it is asked after the rows are known. An inherited
@@ -2422,11 +2440,22 @@ export const nodeQueries = {
         const admitted = new Set(accessIdsOf(access));
         const rows = found.filter((n) => explicitInherited.has(n.id) || admitted.has(n.memoryId));
         const byId = new Map(rows.map((n) => [n.id, n]));
-        for (const n of await branchRowsAmong([...refByNodeId.keys()].filter((id) => !byId.has(id)))) byId.set(n.id, n);
-        for (const [id, ref] of refByNodeId) {
-          const n = byId.get(id);
-          if (n) ordered.push(n);
-          else unavailable.push(ref);
+        for (const n of await branchRowsAmong(candidateIds.filter((id) => !byId.has(id)))) byId.set(n.id, n);
+        // cor:api:040:03: a ref the gate admits no candidate for is listed under its own string, in caller order, whether it
+        // resolved to a node or to nothing. Only ADMITTED nodes are deduped: deduping a denied node's refs (a URN and its id,
+        // or `x` and `x#data`) would list fewer refs than the same refs naming nothing do (PR #8209 BLIND, Jessie P2).
+        refByNodeId = new Map();
+        for (const { ref, ids } of resolved) {
+          const id = ids.find((c) => byId.has(c));
+          if (id === undefined) {
+            unavailable.push(ref);
+            continue;
+          }
+          // First occurrence wins — its ref is the one echoed back and its
+          // position sets the input order (a node named plainly and by `#data` is returned once).
+          if (refByNodeId.has(id)) continue;
+          refByNodeId.set(id, ref);
+          ordered.push(byId.get(id)!);
         }
       } else {
         // #1316: an unreadable memory answers MEMORY_NOT_FOUND exactly like a
