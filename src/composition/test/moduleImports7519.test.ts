@@ -47,6 +47,9 @@ describe('#7519 importsOf', () => {
     ['a require() of a variable', 'const path = pick();\nconst x = require(path);'],
     ['an import() of a call', "await import(pathOf('core'));"],
     ['an import() of a concatenation', "await import('../modules/' + name + '/module.js');"],
+    // Variable first: a scan that took the last string literal of the argument would read this one as the path '/module.js'.
+    ['an import() of a concatenation that starts with a variable', "await import(name + '/module.js');"],
+    ['an import() of a concatenation that starts with a variable and ends in a path', "await import(name + '../modules/core/module.js');"],
   ])('returns no entry for %s: its path names no file', (_label, text) => {
     expect(read(text)).toEqual([]);
   });
