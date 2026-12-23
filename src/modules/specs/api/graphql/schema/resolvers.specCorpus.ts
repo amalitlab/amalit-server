@@ -802,21 +802,29 @@ function scanReferences(nodes: ScannedNode[], pattern: RegExp): ScannedReference
 /**
  * #6794: how many bare wikilink targets that miss the corpus are resolved at once. Each distinct miss costs a handful of reads
  * (measured: 4 for a short loc, 8 for a colon-qualified one, on the shared resolver), so one at a time a large corpus of dangling
- * links is that many serial round trips on every page. Four keeps the scan to a small share of the connection pool.
+ * links is that many serial round trips on every page. One scan holds at most this many connections at once: with a small
+ * `DB_POOL_CONNECTION_LIMIT` that is most of the pool for the length of the scan, and the limit is per scan, not per process.
  */
 export const WIKILINK_FALLBACK_CONCURRENCY = 4;
 
-/** `fn` over `items`, at most `limit` at a time, results in the order of `items`. The first failure is the one thrown. */
+/**
+ * `fn` over `items`, at most `limit` at a time, results in the order of `items`. After a failure no further item is started: the
+ * in-flight ones finish, and then an error is thrown (the failure of the first worker to fail, by position). The sequential loop
+ * this replaced stopped at its first failure, and so does this: a struggling database is not asked for the rest of the scan.
+ */
 async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
   let next = 0;
+  let failed = false;
   const worker = async () => {
-    while (next < items.length) {
+    while (!failed && next < items.length) {
       const i = next++;
-      out[i] = await fn(items[i]!);
+      try { out[i] = await fn(items[i]!); } catch (error) { failed = true; throw error; }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker));
+  const rejected = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (rejected) throw rejected.reason;
   return out;
 }
 

@@ -53,9 +53,23 @@ describe('#6794 contextFacts', () => {
 
   it('facts that name another memory are not used', async () => {
     const factsOfB = await readContextMemoryFacts(db, b.id);
-    // Resolved against `a`, `old-b` is not a name in `a`: the facts of `b` must not make it one.
-    expect(await outcome(resolveNodeRef(db, 'old-b', a.id, { contextFacts: factsOfB }))).toBe('NOT_FOUND');
+    // Resolved against `a`, the facts of `b` would look `old-name` up under b's URN and miss it: only the guard on the memory the
+    // facts name makes this resolve.
     expect(await outcome(resolveNodeRef(db, 'old-name', a.id, { contextFacts: factsOfB }))).toBe(inA.id);
+    expect(await outcome(resolveNodeRef(db, 'old-b', a.id, { contextFacts: factsOfB }))).toBe('NOT_FOUND');
+  });
+
+  it('follows a name under a former URN of the memory, and one under its legacy URN', async () => {
+    await db.urnAlias.create({ data: { urn: 'former.example:a', entityType: 'MEMORY', entityId: a.id, reason: 'RENAME' } });
+    await db.urnAlias.create({ data: { urn: 'former.example:a:under-former', entityType: 'NODE', entityId: inA.id, reason: 'RENAME' } });
+    await db.memory.update({ where: { id: a.id }, data: { legacyUrn: 'legacy.example:a' } });
+    await db.urnAlias.create({ data: { urn: 'legacy.example:a:under-legacy', entityType: 'NODE', entityId: inA.id, reason: 'RENAME' } });
+    const facts = await readContextMemoryFacts(db, a.id);
+    expect(facts.memory?.legacyUrn).toBe('legacy.example:a');
+    for (const ref of ['under-former', 'under-legacy']) {
+      expect(await outcome(resolveNodeRef(db, ref, a.id, { contextFacts: facts }))).toBe(inA.id);
+      expect(await outcome(resolveNodeRef(db, ref, a.id))).toBe(inA.id);
+    }
   });
 
   it('a deleted context memory is not found, with the facts as without', async () => {

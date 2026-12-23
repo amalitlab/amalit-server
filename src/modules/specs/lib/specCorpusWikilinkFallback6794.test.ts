@@ -11,11 +11,12 @@
  *
  * The cost is still linear in the distinct links: what is left per link depends on the link (its own aliases, its own prefix).
  * The pins below are budgets, the measured numbers: a change that raises them is seen and argued for. They are upper bounds, not
- * equalities, because Prisma merges identical `findUnique` calls issued in the same tick, so a run may send fewer.
+ * equalities, because Prisma batches `findUnique` calls of one shape issued in the same tick, so a run may send fewer, and a batch could hide an added read of that kind.
  *
  * The three protections are checked with more targets of each kind than the scan resolves at once, and all in one scan:
- * the bare loc of a corpus node wins over a node alias at the same address; an address with two live alias targets is
- * not chosen; a target in a memory the caller cannot read reads exactly as one that is missing.
+ * the bare loc of a corpus node wins over a node alias at the same address (the scan answers it in its first pass, before any
+ * lookup, and the resolver holds it too: a regression check, it does not exercise the bounded resolution); an address with two live
+ * alias targets is not chosen; a target in a memory the caller cannot read reads exactly as one that is missing.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../../../generated/prisma/index.js';
@@ -115,6 +116,31 @@ describe('#6794 the distinct links are resolved a few at a time', () => {
     expect(peak).toBeGreaterThan(1);
     expect(peak).toBeLessThanOrEqual(WIKILINK_FALLBACK_CONCURRENCY);
   });
+
+  it('a failing lookup surfaces, and no new lookups start after it', async () => {
+    await corpusOf(Array.from({ length: 40 }, (_, k) => `[[dangling-${k}]]`));
+    let calls = 0;
+    const fails = new Proxy(db, {
+      get(target, prop, receiver) {
+        const value = Reflect.get(target, prop, receiver);
+        if (prop !== 'node') return value;
+        return new Proxy(value as object, {
+          get(delegate, method) {
+            if (method !== 'findUnique') return Reflect.get(delegate, method);
+            return async (args: unknown) => {
+              calls += 1;
+              if (calls === 2) throw new Error('injected lookup failure');
+              await new Promise((resolve) => setTimeout(resolve, 5));
+              return (delegate as { findUnique: (a: unknown) => Promise<unknown> }).findUnique(args);
+            };
+          },
+        });
+      },
+    });
+    await expect(specUnresolvedReferencesOf(as(fails), draft.id)).rejects.toThrow('injected lookup failure');
+    // Every lookup is one `node.findUnique` for the bare loc: the failure on the second stops the rest being started.
+    expect(calls).toBeLessThanOrEqual(WIKILINK_FALLBACK_CONCURRENCY * 2);
+  });
 });
 
 describe('#6794 the lookup protections hold with more targets than are resolved at once', () => {
@@ -170,5 +196,7 @@ describe('#6794 the lookup protections hold with more targets than are resolved 
     expect(absent.filter(([loc]) => String(loc).startsWith(hidden.urn))).toHaveLength(N);
     expect(absent.filter(([loc]) => String(loc).startsWith(open.urn))).toHaveLength(N);
     expect(present.filter(([loc]) => String(loc).startsWith(open.urn))).toEqual([]);
+    // ...and no row at all comes from the sources that cite them: the report is the hidden ones' only.
+    expect(present).toHaveLength(N);
   });
 });
