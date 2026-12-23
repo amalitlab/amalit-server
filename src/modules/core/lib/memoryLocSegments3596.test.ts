@@ -107,7 +107,11 @@ const WHOLE_TABLE_INDEX = 'nodes_memory_segment_key_idx';
 const ALL_TYPES_INDEX = 'nodes_memory_segment_key_all_types_idx';
 const SEGMENT_KEY_INDEXES = new RegExp(`^(?:${WHOLE_TABLE_INDEX}|${ALL_TYPES_INDEX})$`);
 class RolledBack extends Error {}
-/** Runs `body` in a transaction that is always rolled back, so a DDL change made for it (a hidden index, a rebuilt one) is never seen by another test. */
+/**
+ * Runs `body` in a transaction that is always rolled back, so a DDL change made for it (a hidden index) is never seen by another test.
+ * A `DROP INDEX` holds an ACCESS EXCLUSIVE lock on `nodes` until the rollback: harmless here because each test worker has its own
+ * database, but do not copy the pattern into a test that shares one.
+ */
 async function rolledBack(body: (tx: Prisma.TransactionClient) => Promise<void>): Promise<void> {
   try {
     await db.$transaction(async tx => {
@@ -263,12 +267,11 @@ describe('#3596 sibling-bounded hybrid', () => {
     });
   }, 120_000);
 
-  it('the work bound holds whichever of the two indexes the planner takes: with the all-types index built larger it takes the whole-table one', async () => {
+  it('the work bound holds whichever of the two indexes serves the scan: with the all-types index not there, the whole-table one does', async () => {
     await rolledBack(async tx => {
-      // The same near-tie the shard's planner met: a fillfactor of 30 makes the all-types index physically larger, so the older one is cheaper.
-      await tx.$executeRawUnsafe(`ALTER INDEX ${ALL_TYPES_INDEX} SET (fillfactor = 30)`);
-      await tx.$executeRawUnsafe(`REINDEX INDEX ${ALL_TYPES_INDEX}`);
-      await tx.$executeRawUnsafe('ANALYZE nodes');
+      // The index the planner took on the shard when it was the cheaper of the two, made the only one: nothing here depends on how the
+      // planner costs the pair, so it cannot flip with their physical sizes (#8075).
+      await tx.$executeRawUnsafe(`DROP INDEX ${ALL_TYPES_INDEX}`);
       await readWide(tx, false);
       const scans = wideFlatScans();
       expect(scans.length).toBeGreaterThan(0);
