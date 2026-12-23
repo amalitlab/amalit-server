@@ -7,9 +7,7 @@ export interface SessionBindingPrincipal {
   appId?: string;
   userId?: string;
   impersonation?: unknown;
-  // Optional on purpose (#8140): this slice reads only the credential's `sessionId` to bind or own a session; an omission is the
-  // same answer as `null` here and it never reaches the App manager predicate, so it is not the required field of `AuthContext`.
-  workerCredential?: { sessionId: string } | null;
+  workerCredential: { sessionId: string } | null;
 }
 
 export type SessionBinding = { sessionId: string; actor: { workerId: string | null; agentId: string | null } };
