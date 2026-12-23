@@ -1,8 +1,7 @@
 /** #1148 / ruling 0235: extra licence and text audience for a personal App's non-PUBLIC org Agent. */
 import { isLifecycleActive } from '@hadron-memory/access-control';
-import type { PrismaClient, Prisma } from '../../../../generated/prisma/index.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 type AppScope = { organizationId: string | null; ownerUserId: string | null };
 
 export async function currentAgentOrgMember(

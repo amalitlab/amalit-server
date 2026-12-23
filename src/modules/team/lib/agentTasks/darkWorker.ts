@@ -40,6 +40,7 @@ import { LEAD_CADENCE_EVENT_TYPE, LEGACY_LEAD_CADENCE_EVENT_TYPE, RELAUNCH_STUCK
 import { darkAlarmChain } from '../../../platform/lib/agentTasks/alarmChain.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
 import { isWorkerHeld, markHeldDarkEpisodes, releaseHeldDarkEpisodes } from './hostDelivery.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 // #3539: `darkAlarmChain` moved to a leaf so postLimit does not reach this module; the old name stays exported from here.
 export { darkAlarmChain };
@@ -111,7 +112,7 @@ async function darkWorkersOf(
  * is inside the idle one. Only the worker's own driving writes those inputs: a host key writes no session (cor:agt:070:04) and
  * the deliverer's `dueWakes` read and `acknowledgeWakes` touch none of them, so the delivery side cannot hide a dark worker.
  */
-export async function activeInsideWindow(db: PrismaClient, workerIds: string[], windowSeconds: number, now: Date): Promise<Set<string>> {
+export async function activeInsideWindow(db: DbClient, workerIds: string[], windowSeconds: number, now: Date): Promise<Set<string>> {
   const out = new Set<string>();
   if (workerIds.length === 0) return out;
   const sessions = await db.session.findMany({
@@ -136,7 +137,7 @@ export async function activeInsideWindow(db: PrismaClient, workerIds: string[], 
  * the marks that make it due. Only the wake's own anchor counts, never the delivery floor or the batching window.
  */
 export async function unackedWakeAges(
-  db: PrismaClient,
+  db: DbClient,
   app: { id: string; organizationId: string | null; ownerUserId: string | null },
   resumedAtOf: Map<string, Date | null>,
   windowSeconds: number,

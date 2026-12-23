@@ -21,6 +21,7 @@ import { db } from '../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../shared/test/helpers.js';
 import { generateId } from '../../../shared/lib/id.js';
 import { resolvers, type Context } from '../../../composition/api/graphql/schema/resolvers.js';
+import { withoutRequestCaches } from '../../auth/lib/auth/authRequest.js';
 import { ensureChannelWithRoot } from './channels.js';
 import { appendChatMessage } from './chatRoot.js';
 import { encryptNodeFields, getMemoryEncryptionInfo } from '../../core/lib/nodeCrypto.js';
@@ -347,6 +348,25 @@ describe('read-state', () => {
     await expect(M.advanceChannelReadState({}, { attendeeRef: worker.id, channelRef: channel.id, seq: 5 }, ctx(stranger.id))).rejects.toThrow();
     // A user has no driving relation to a bare Agent-in-App attendee.
     await expect(M.advanceChannelReadState({}, { attendeeRef: agent.urn, appRef: app.urn, channelRef: channel.id, seq: 2 }, ctx(admin.id))).rejects.toThrow(/Forbidden/);
+  });
+});
+
+describe('#7659 — the acknowledgement inside a transaction judges its gate on the transaction', () => {
+  it('admits a driver, then refuses once the transaction itself has revoked the driver, and writes no cursor after the refusal', async () => {
+    await post('one');
+    await db.session.create({ data: { id: generateId(), appId: app.id, userId: admin.id, workerId: worker.id, type: 'DEVELOPER', startedAt: new Date() } as never });
+    const request = ctx(admin.id);
+    const args = { attendeeRef: worker.id, channelRef: channel.id, seq: 1 };
+    await db.$transaction(async (tx) => {
+      const txCtx = withoutRequestCaches(request, tx);
+      // The typed resolver accepts the transaction context (no cast) and reads through the transaction client.
+      expect(await M.advanceChannelReadState({}, args, txCtx)).toMatchObject({ lastSeenSeq: 1 });
+      // The revocation is visible only inside this transaction: a gate that read the pooled client would still admit.
+      await tx.session.updateMany({ where: { workerId: worker.id, userId: admin.id }, data: { endedAt: new Date() } });
+      await tx.channelReadState.deleteMany({ where: { channelId: channel.id } });
+      await expect(M.advanceChannelReadState({}, args, withoutRequestCaches(request, tx))).rejects.toThrow(/Forbidden/);
+      expect(await tx.channelReadState.count({ where: { channelId: channel.id } })).toBe(0);
+    });
   });
 });
 

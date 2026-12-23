@@ -10,6 +10,7 @@ import {
   type EncryptionKey,
 } from '../../../shared/lib/crypto.js';
 import { sessionKeyCache, sessionKeyReleasedHint } from './sessionKeyCache.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * Fields on a Node that are encrypted at rest when the memory is encrypted.
@@ -246,7 +247,7 @@ export async function getMemoryEncryptionInfo(
  */
 export async function decryptNodesBatch<
   T extends Partial<EncryptedNodeFields> & { memoryId: string },
->(db: PrismaClient, nodes: T[]): Promise<T[]> {
+>(db: DbClient, nodes: T[]): Promise<T[]> {
   if (nodes.length === 0) return nodes;
   const memoryIds = [...new Set(nodes.map((n) => n.memoryId))];
   const memories = await db.memory.findMany({

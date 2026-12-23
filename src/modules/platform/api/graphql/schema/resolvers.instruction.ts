@@ -1,4 +1,4 @@
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireInstructedAct } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { managesApp, lockAppManagerMemberships } from '../../../lib/auth/appManagement.js';
@@ -18,7 +18,7 @@ import { currentUrnTypePrefixPattern } from '../../../../../shared/lib/urnScheme
 const CURRENT_TASK_URN_PREFIX = currentUrnTypePrefixPattern('agenttask');
 
 /** #3307: reuse the actual task/channel read gates on the transaction's caller, then narrow to this App. */
-export async function readActInstruction(ctx: Context, appId: string, instruction: ActInstruction): Promise<boolean> {
+export async function readActInstruction(ctx: ContextBase, appId: string, instruction: ActInstruction): Promise<boolean> {
   if (instruction.kind === 'TASK') {
     if (!CURRENT_TASK_URN_PREFIX.test(instruction.ref)) return false;
     const taskId = await resolveTaskRef(ctx, instruction.ref);
@@ -39,18 +39,18 @@ export async function readActInstruction(ctx: Context, appId: string, instructio
  * `actorManagesApp` admitted it before. Only a plain run: no session, no worker, no impersonation, no ambiguity, no
  * refused binding, no App key. (The write-grant doors refused a run before and still do.)
  */
-export function isLegacyRunPrincipal(ctx: Context): boolean {
+export function isLegacyRunPrincipal(ctx: ContextBase): boolean {
   return isRunPrincipal(ctx) && !!ctx.userId && !ctx.impersonation && !ctx.appKeyId && !ctx.sessionId
     && !ctx.sessionBindingRefused && currentActorAmbiguity() === null && !currentActor().workerId;
 }
 
 /** `requireInstructedAct`, except that a plain run is judged as main judged it (see {@link isLegacyRunPrincipal}). */
 export async function requireInstructedActKeepingRuns(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   claim: ActInstruction | null | undefined,
   allowsHolder: () => Promise<boolean>,
-  readReference: (ctx: Context, appId: string, instruction: ActInstruction) => Promise<boolean>,
+  readReference: (ctx: ContextBase, appId: string, instruction: ActInstruction) => Promise<boolean>,
   refuse: () => Error,
 ): Promise<ActAdmission> {
   if (!isLegacyRunPrincipal(ctx)) return requireInstructedAct(ctx, appId, claim, allowsHolder, readReference, refuse);
@@ -64,7 +64,7 @@ export async function requireInstructedActKeepingRuns(
  * refused worker gets exactly what the holder as a person would get.
  */
 export async function admitAppManagement(
-  ctx: Context,
+  ctx: ContextBase,
   scope: { id: string; organizationId: string | null; ownerUserId: string | null },
   refuse: () => Error,
   instruction?: ActInstruction | null,
@@ -91,7 +91,7 @@ export async function admitAppManagement(
  * `leaveApp`, `appKeyInventoryScope`).
  */
 export async function credentialReachesManagedApp(
-  ctx: Context,
+  ctx: ContextBase,
   app: { organizationId: string | null; ownerUserId: string | null },
 ): Promise<boolean> {
   return !ctx.workerCredential || sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app);

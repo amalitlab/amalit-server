@@ -1,7 +1,7 @@
 /** #2608 experimental register role picking; a read only, never assignment or routing. */
 import { GraphQLError } from 'graphql';
 import { Prisma, type Agent } from '../../../../../generated/prisma/index.js';
-import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, getAccessibleMemoryIds, isMemoryReadableCached, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { resolveParticipatedApp } from '../../../../proj/api/graphql/schema/resolvers.agentTask.js';
 import { locateTeamAgent } from '../../../../platform/api/graphql/schema/resolvers.worker.js';
@@ -95,7 +95,7 @@ async function loadRoster(tx: Prisma.TransactionClient, appId: string, bySession
 type RoleCandidateSet = { appId: string; app: { id: string; urn: string }; taskLoc: string | null; candidates: Candidate[]; agentOf: Map<string, string> };
 
 /** The #2608 candidates at EVERY depth for one register code, under the caller's gate (the #2677 pick falls through depths). */
-export async function loadRoleCandidates(tx: Prisma.TransactionClient, c: Context, appRef: string, code: string, opts?: { bySession?: boolean }): Promise<RoleCandidateSet> {
+export async function loadRoleCandidates(tx: Prisma.TransactionClient, c: ContextBase, appRef: string, code: string, opts?: { bySession?: boolean }): Promise<RoleCandidateSet> {
   // Same admission as the roster; no App or worker is disclosed before this gate.
   const { app } = await resolveParticipatedApp(c, appRef);
   // Every return carries the roster's effective Agents: the pick's coordinator step needs them with no register too.

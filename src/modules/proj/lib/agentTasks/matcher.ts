@@ -95,7 +95,7 @@ export const MATCH_UNBOUND_LAUNCHABLE = true;
 let QUEUE_PAGE = 500;
 const OPEN_STATUSES = ['pending', 'started'];
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #6889: `team`'s answers about stopped and held workers (`proj/needs.ts`, `stoppedAndHeld`): the stop fence, the live

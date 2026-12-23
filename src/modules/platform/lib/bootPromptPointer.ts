@@ -20,7 +20,7 @@ import { resolveAppInstallation, lockAppInstallation, lockAppAgentCustomization 
  * in this module serves.
  */
 import { GraphQLError } from 'graphql';
-import type { Prisma, PrismaClient } from '../../../generated/prisma/index.js';
+import type { Prisma } from '../../../generated/prisma/index.js';
 import { lockWorkersForAssignment } from './agentTasks/workerLock.js';
 import { isCompiledBootPrompt } from './bootPrompt.js';
 import { currentActor, currentActorAmbiguity } from '../../../shared/lib/requestActor.js';
@@ -32,7 +32,7 @@ import { NodeNotFoundError } from '../../../shared/lib/entityRef/errors.js';
 import { UrnNotQualifiedError, UrnParseError } from '../../../shared/lib/urn.js';
 import { safeNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../shared/integrations/db/dbClient.js';
 
 export type BootPromptPointerField = 'AGENT' | 'APP_AGENT' | 'WORKER';
 
@@ -84,7 +84,7 @@ export async function loadBootPromptPointerOwner(
   target: BootPromptPointerTarget,
   opts?: { lockForWrite?: boolean },
 ): Promise<BootPromptPointerOwner | null> {
-  const db = tx as PrismaClient;
+  const db = tx;
   const liveApp = { deletedAt: null, uninstalledAt: null };
   if (target.field === 'AGENT') {
     const agent = await db.agent.findFirst({
@@ -163,7 +163,7 @@ export async function resolveBootPromptPointer(
   row: StoredBootPromptPointer,
 ): Promise<ResolvedBootPromptPointer | null> {
   if (row.bootPromptNodeId === null) return null;
-  const node = await (db as PrismaClient).node.findUnique({
+  const node = await db.node.findUnique({
     where: { id: row.bootPromptNodeId },
     select: { id: true, loc: true, deletedAt: true, memory: { select: { urn: true, deletedAt: true } } },
   });
@@ -236,7 +236,7 @@ export async function validateBootPromptPointer(
 ): Promise<{ id: string; urn: string }> {
   let id: string;
   try {
-    ({ id } = await resolveNodeRef(tx as PrismaClient, nodeRef));
+    ({ id } = await resolveNodeRef(tx, nodeRef));
   } catch (e) {
     if (e instanceof UrnNotQualifiedError || e instanceof UrnParseError) {
       throw new GraphQLError('nodeRef is not a node id or a fully-qualified node URN.', {
@@ -244,10 +244,10 @@ export async function validateBootPromptPointer(
       });
     }
     if (e instanceof NodeNotFoundError) throw notFound();
-    if (await isConcealedNodeRefAmbiguity(tx as PrismaClient, e, canReadMemory)) throw notFound();
+    if (await isConcealedNodeRefAmbiguity(tx, e, canReadMemory)) throw notFound();
     throw e;
   }
-  const node = await (tx as PrismaClient).node.findFirst({
+  const node = await tx.node.findFirst({
     where: { id, deletedAt: null, memory: { deletedAt: null } },
     select: { id: true, loc: true, memoryId: true, nodeType: true, role: true, memory: { select: { urn: true } } },
   });
@@ -276,7 +276,7 @@ async function expectedPromptMemoryId(tx: Db, owner: BootPromptPointerOwner): Pr
   if (owner.field === 'AGENT') return owner.agent.systemMemoryId;
   const agentId = owner.field === 'APP_AGENT' ? owner.agentId : owner.worker.agentId;
   // The install memory's identity is its columns (#2044), never its URN.
-  const install = await (tx as PrismaClient).memory.findFirst({
+  const install = await tx.memory.findFirst({
     where: { class: 'system', isInstallMemory: true, appId: owner.app.id, installOfAgentId: agentId, deletedAt: null },
     select: { id: true },
   });

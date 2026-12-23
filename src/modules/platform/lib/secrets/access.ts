@@ -1,6 +1,6 @@
 /** Shared App-secret reach and management gates (#3997, #3999; cor:sec:020:02). */
 import { Prisma } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { isRunPrincipal } from '../../../auth/lib/auth/runPrincipal.js';
 import { managesApp, managesAppBatch } from '../auth/appManagement.js';
@@ -24,7 +24,7 @@ export function liveAppSql(alias: string): Prisma.Sql {
 }
 
 /** The App when it is live ({@link LIVE_APP}); null otherwise. */
-export async function loadLiveApp(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function loadLiveApp(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   return ctx.db.app.findFirst({ where: { id: appId, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } });
 }
 
@@ -33,14 +33,14 @@ export async function loadLiveApp(ctx: Context, appId: string): Promise<AppSecre
  * App key (no user), an impersonated session and a run are not members and see and change nothing. Returns the App row,
  * or null. A bound worker session is its driving person's session, so it passes when that person is a member.
  */
-export async function appMember(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function appMember(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app) return null;
   return (await isAppParticipant(ctx, app)) ? app : null;
 }
 
-export async function requireAppMember(ctx: Context, appId: string): Promise<AppSecretRow> {
+export async function requireAppMember(ctx: ContextBase, appId: string): Promise<AppSecretRow> {
   const app = await appMember(ctx, appId);
   if (!app) throw authorizationDenied();
   return app;
@@ -50,7 +50,7 @@ export async function requireAppMember(ctx: Context, appId: string): Promise<App
  * Whoever manages the live App, as a person acting as themselves (cor:dmo:050:12). A worker session's credential manages
  * only Apps of its own App's owner, whatever its holder manages (#7970, QWK A): another owner's App is as no App.
  */
-export async function appManager(ctx: Context, appId: string): Promise<AppSecretRow | null> {
+export async function appManager(ctx: ContextBase, appId: string): Promise<AppSecretRow | null> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return null;
   const app = await loadLiveApp(ctx, appId);
   if (!app || (await credentialBound(ctx, [app])).length === 0) return null;
@@ -58,7 +58,7 @@ export async function appManager(ctx: Context, appId: string): Promise<AppSecret
 }
 
 /** #7970: the Apps of `apps` the caller's worker session credential reaches; all of them for a caller without one. */
-async function credentialBound<A extends AppSecretRow>(ctx: Context, apps: A[]): Promise<A[]> {
+async function credentialBound<A extends AppSecretRow>(ctx: ContextBase, apps: A[]): Promise<A[]> {
   return ctx.workerCredential ? sessionCredentialAppsReached(ctx.db, ctx.workerCredential.id, apps) : apps;
 }
 
@@ -66,7 +66,7 @@ async function credentialBound<A extends AppSecretRow>(ctx: Context, apps: A[]):
  * {@link appManager} for many Apps at once, judged per App: the live App rows the caller manages (#4567; the rows, for a
  * caller that reads them next, #7312). For a read; a write keeps {@link appManager} under its held anchors.
  */
-export async function managedApps(ctx: Context, appIds: string[]): Promise<AppSecretRow[]> {
+export async function managedApps(ctx: ContextBase, appIds: string[]): Promise<AppSecretRow[]> {
   if (!ctx.userId || ctx.appKeyId || ctx.impersonation || isRunPrincipal(ctx)) return [];
   const apps = await credentialBound(ctx, await ctx.db.app.findMany({ where: { id: { in: appIds }, ...LIVE_APP }, select: { id: true, organizationId: true, ownerUserId: true } }));
   const manages = await managesAppBatch(ctx, apps, 'secret');
@@ -74,7 +74,7 @@ export async function managedApps(ctx: Context, appIds: string[]): Promise<AppSe
 }
 
 /** {@link managedApps}, as the ids. */
-export async function appsManaged(ctx: Context, appIds: string[]): Promise<Set<string>> {
+export async function appsManaged(ctx: ContextBase, appIds: string[]): Promise<Set<string>> {
   return new Set((await managedApps(ctx, appIds)).map((app) => app.id));
 }
 
