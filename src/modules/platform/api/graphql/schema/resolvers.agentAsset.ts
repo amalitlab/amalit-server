@@ -12,7 +12,7 @@
 import { AssetUploadError } from '../../../../core/controller/operations/beginAssetUpload.js';
 import { listAgentAssets } from '../../../controller/operations/listAgentAssets.js';
 import { setAgentAssetUploadEnabled, SetAssetEnabledError } from '../../../controller/operations/setAgentAssetUploadEnabled.js';
-import { type Context, isOrgAdminFor } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isOrgAdminForCaller } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireReadableAgentForAssetOp, resolveAssetTargetMemoryId } from './resolvers.helpers.agentAsset.js';
 import { forbiddenError, unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 
@@ -65,7 +65,7 @@ export const agentAssetMutations = {
         ctx.db,
         { userId: ctx.userId },
         input,
-        isOrgAdminFor,
+        isOrgAdminForCaller(ctx),
       );
     },
 };

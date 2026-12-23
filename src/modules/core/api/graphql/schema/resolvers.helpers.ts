@@ -7,7 +7,7 @@ import { recordedCallByKey } from '../../../lib/keyCallUse.js';
 import { type BranchScopes, NO_BRANCHES, branchOnly } from '../../../lib/auth/branchRead.js';
 import { requireOrgRole } from '../../../../auth/lib/auth/requireOrgRole.js';
 import { type AuthRequest, type AuthRequestBase, withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
-import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
+import { requireRole, isPlatformAdmin, mayWriteLedger, holdsBillingRole, mayAdministerOwnerLimits, withoutPlatformRole, carriesNoPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { resolveUserRefArg, resolveOrgRefArg, resolveRequiredUserRef, resolveRequiredOrgRef } from '../../../../auth/api/graphql/schema/refArgs.js';
 import { refArgResolvers, chosenRefArg, refArgNotFoundError } from '../../../../../shared/api/graphql/refArg.js';
 import type { AuthoredWith, TaskReadGate } from '../../../lib/authoringAttestation.js';
@@ -2620,16 +2620,21 @@ export async function requireMemorySharePrincipal(
 // ── Asset upload helpers (spec 004-asset-upload) ──────────────────────────
 
 /**
- * Pluggable admin check used by `setAgentAssetUploadEnabled`. Returns
+ * Pluggable admin check used by `setAgentAssetUploadEnabled`, `softDeleteAsset` and `restoreAsset`. Returns
  * true for platform-level ADMIN/OWNER roles or for org-level ADMIN/OWNER
  * via OrgMember.
+ *
+ * #7701 item 8 (#1880 QMD): the platform role is read from the user row, so it is skipped for a caller that carries
+ * none (`carriesNoPlatformRole`: an impersonated session, a worker session's credential). `caller` is required for that
+ * reason: a call site binds it (`isOrgAdminForCaller(ctx)`), so none can drop it.
  */
 export async function isOrgAdminFor(
   db: DbClient,
   userId: string,
   organizationId: string,
+  caller: { impersonation?: unknown; workerCredential?: unknown },
 ): Promise<boolean> {
-  const user = await db.user.findUnique({
+  const user = carriesNoPlatformRole(caller) ? null : await db.user.findUnique({
     where: { id: userId },
     select: { roles: true },
   });
@@ -2642,6 +2647,11 @@ export async function isOrgAdminFor(
     where: { organizationId, userId, ...LIVE_ORG_MEMBERSHIP },
   });
   return !!member && (member.role === 'ADMIN' || member.role === 'OWNER');
+}
+
+/** {@link isOrgAdminFor} bound to the request's caller, in the shape the asset operations take. */
+export function isOrgAdminForCaller(caller: { impersonation?: unknown; workerCredential?: unknown }) {
+  return (db: DbClient, userId: string, organizationId: string): Promise<boolean> => isOrgAdminFor(db, userId, organizationId, caller);
 }
 
 export function assetUrn(memoryUrn: string, assetId: string): string {

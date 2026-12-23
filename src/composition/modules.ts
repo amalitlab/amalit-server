@@ -26,6 +26,8 @@ export const modules: readonly ModuleManifest[] = Object.values(moduleManifests)
  * `GET /modules` lists endpoints, not these names. A new module folder joins this list; renaming a name here makes every
  * existing database refuse the server.
  */
-export const INSTALLED_MODULE_NAMES = [
-  'auth', 'core', 'specs', 'platform', 'proj', 'team', 'chatbot', 'analytics', 'fed', 'billing', 'gh',
-] as const;
+export const INSTALLED_MODULE_NAMES: readonly string[] = [
+  // The modules with a manifest come from `moduleManifests`, so a new manifest cannot be left off this list (#7717 F7).
+  ...Object.keys(moduleManifests),
+  'platform', 'proj', 'team', 'chatbot', 'analytics', 'fed', 'billing', 'gh',
+];

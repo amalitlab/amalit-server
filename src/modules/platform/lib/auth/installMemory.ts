@@ -47,6 +47,8 @@ export type InstallPrincipal = {
   /** A pure App key bound to a session: confined to its session reach, never an install memory. */
   appId?: string | null;
   sessionId?: string | null;
+  /** #1880: a worker session's credential, carried so the App's rules can bound it (#7701 item 3). */
+  workerCredential?: Readonly<{ id: string; sessionId: string; workerId: string }>;
   /** #7053: set only while a GraphQL query operation executes (`liveMemberships.ts`). */
   membershipReadsCache?: MembershipReads;
 };
@@ -107,7 +109,7 @@ export async function installMemoryAudience(
   if (!app || app.organizationId !== memory.organizationId || app.ownerUserId !== memory.ownerUserId) {
     return NO_INSTALL_AUDIENCE;
   }
-  const caller = { db: client, userId: principal.userId, impersonation: principal.impersonation ?? undefined, roles: principal.roles };
+  const caller = { db: client, userId: principal.userId, impersonation: principal.impersonation ?? undefined, workerCredential: principal.workerCredential, roles: principal.roles };
   const manages = await managesApp(caller, app, 'content');
   // #1734: a platform admin deletes the install memory of a person's App as part of managing it, and learns nothing of it.
   const mayDelete = manages || platformAdminManagesPersonalApp(caller, app, 'manage');

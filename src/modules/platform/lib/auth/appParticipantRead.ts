@@ -46,7 +46,8 @@ export async function isAppParticipant(
   // #1880 (S4, QMG A): a worker session's credential takes part only in Apps of its own App's owner, whatever its holder
   // takes part in; the bound is the credential's, as the one below is impersonation's. (A post in another team's chat
   // is judged as the holder alone by the team-chat path, cor:agt:020:04.)
-  if (ctx.workerCredential?.id) {
+  // A credential with a blank id is one too: it is refused (it reaches nothing), never read as no credential (#7701, blind P3).
+  if (ctx.workerCredential) {
     if (!(await sessionCredentialReachesApp(ctx.db, ctx.workerCredential.id, app))) return false;
   }
   if (app.ownerUserId !== null) {
