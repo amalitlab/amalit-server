@@ -116,7 +116,8 @@ describe('#6641 GraphQL: literal loc first, then the parent (acceptance 2)', () 
 
 describe('#6641 GraphQL: an inherited node through a #data address (acceptance 2)', () => {
   let reader: string;
-  let child: { id: string; memUrn: string };
+  let base: { id: string; mem: string; memUrn: string };
+  let child: { id: string; mem: string; memUrn: string };
   let releaseId: string;
 
   async function agent(slug: string, extendsId?: string) {
@@ -131,7 +132,7 @@ describe('#6641 GraphQL: an inherited node through a #data address (acceptance 2
   beforeEach(async () => {
     reader = (await db.user.create({ data: { handle: `frag-reader-${generateId()}`, roles: ['READER'] } })).id;
     await db.orgMember.create({ data: { organizationId: org.id, userId: reader, role: 'READER' } });
-    const base = await agent('engineer');
+    base = await agent('engineer');
     child = await agent('backend-engineer', base.id);
     const app = await db.app.create({ data: { name: 'App', urn: `${org.urn}:app`, organizationId: org.id } });
     await db.appAgent.create({ data: { appId: app.id, agentId: child.id } });
@@ -147,9 +148,42 @@ describe('#6641 GraphQL: an inherited node through a #data address (acceptance 2
     const got = await batch([ref], ctx(reader));
     expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([releaseId]);
   });
+
+  it('the literal read does not strip #data for its inherited step: the parent address is read whole, its moved node before the base', async () => {
+    // The base passes `y` down; the child's own `y` moved to `y-moved` (an alias recorded before #6252). The plain child address
+    // reads the moved node, not the base's, and so must `y#data`: the literal `y#data` names nothing at any step, so the parent
+    // address `y` is read in full. An inherited step that stripped the fragment would answer the base's `y` first.
+    const baseY = await node('y', 'BASE-Y', base.mem);
+    const moved = await node('y-moved', 'CHILD-Y', child.mem);
+    await db.urnAlias.create({ data: { urn: `${child.memUrn}:y`, entityType: 'NODE', entityId: moved.id, reason: 'RENAME' } });
+    expect((await read(urn('y', child.memUrn), ctx(reader)))?.id).toBe(moved.id); // control: the plain address
+    const ref = `${urn('y', child.memUrn)}#data`;
+    expect((await read(ref, ctx(reader)))?.id).toBe(moved.id);
+    expect((await read(ref, ctx(reader)))?.id).not.toBe(baseY.id);
+    expect((await batch([ref], ctx(reader))).nodes.map((x: { id: string }) => x.id)).toEqual([moved.id]);
+  });
 });
 
 describe('#6641 GraphQL: the gate runs on the resolved parent (acceptance 3, cor:api:040:03)', () => {
+  it('a literal <loc>#data node the caller cannot read answers as missing, so the readable parent is returned, on both reads', async () => {
+    // The old address `gl#data` (an alias recorded before #6252) names a node now in a memory of another organization; `gl` is
+    // live and readable. Serving nothing would tell the caller the unreadable node exists; the parent is what it would get if
+    // that node did not exist at all.
+    const member = (await db.user.create({ data: { handle: `frag-member-${generateId()}`, roles: ['READER'] } })).id;
+    await db.orgMember.create({ data: { organizationId: org.id, userId: member, role: 'READER' } });
+    const other = await db.organization.create({ data: { name: 'Other', urn: `other6641-${generateId()}.example` }, select: { id: true, urn: true } });
+    const foreign = await db.memory.create({ data: { class: 'knowledge', visibility: 'ORGANIZATION', organizationId: other.id, name: 'f', urn: `${other.urn}:f` } as never });
+    const hidden = await node('hidden', 'HIDDEN', (foreign as { id: string }).id);
+    await db.urnAlias.create({ data: { urn: `${mem.urn}:gl#data`, entityType: 'NODE', entityId: hidden.id, reason: 'RENAME' } });
+    const gl = await node('gl', 'GL');
+    expect((await read(urn('gl'), ctx(member)))?.id).toBe(gl.id); // control: the member reads the parent
+    expect((await read(urn('gl#data'), ctx(member)))?.id).toBe(gl.id);
+    const got = await batch([urn('gl#data')], ctx(member));
+    expect(got.nodes.map((x: { id: string }) => x.id)).toEqual([gl.id]);
+    expect(got.unavailable).toEqual([]);
+    expect((await read(urn('gl#data')))?.id).toBe(hidden.id); // control: a caller who reads it gets the literal node
+  });
+
   it('an unreadable parent answers exactly as a missing one, on the single read', async () => {
     await node('secret', 'SECRET');
     expect(await read(`${urn('secret')}#data`, ctx(outsider))).toBeNull();
