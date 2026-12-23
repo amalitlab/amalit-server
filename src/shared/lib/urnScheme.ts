@@ -18,7 +18,7 @@
  * `urnSchemeGuard4534.test.ts` pins what each set accepts.
  */
 // The library itself, not `./urn.js`: that file wraps the library with what is defined here.
-import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME } from '@amalit/urn-lib-js';
+import { CANONICAL_SCHEME, LEGACY_SCHEME, PRE_RENAME_SCHEME, TYPE_MARKERS } from '@amalit/urn-lib-js';
 
 /**
  * The scheme of every URN the server writes: still `hrn:` (hadron-server#4534, PR 2). The library's composers write
@@ -103,3 +103,91 @@ export const hasAnyScheme = (value: string): boolean => ANY_SCHEME_PREFIX.test(v
 
 /** A node URN's scheme and type, any scheme and any case. The one definition: the specs reader and the MCP door share it. */
 export const NODE_URN_PREFIX = anyUrnTypePrefixPattern('node');
+
+/*
+ * The organization URN root (hadron-server#8229, cor:urn:030:01). The root `hadronmemory.com` became `us.amalit.ai` by
+ * pattern (Holger, 2026-12-23: no alias rows, no per-row history; parsers accept both roots). Stored URNs are rewritten
+ * by `scripts/rename/move-org-root.ts`; an input URN under the former root is read under the current one by the fixed
+ * rule below, for every URN kind and the bare form. Like the schemes, the roots are spelled here and nowhere else in
+ * code: `src/shared/test/urnRootGuard8229.test.ts` fails on a root spelled in code elsewhere.
+ */
+
+/** The root the organization's URNs carry now. */
+export const CURRENT_ORG_ROOT = 'us.amalit.ai';
+/**
+ * Each former root, and the current root it is read as. A former root maps to exactly one current root, is reserved
+ * forever, and is never minted again (cor:urn:030:01). The server never writes one.
+ */
+export const FORMER_ORG_ROOTS: ReadonlyMap<string, string> = new Map([['hadronmemory.com', CURRENT_ORG_ROOT]]);
+
+const escapeForPattern = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** Any former root, in any letter case (the parser is case-lenient on roots). */
+const FORMER_ROOT_PATTERN = `(?:${[...FORMER_ORG_ROOTS.keys()].map(inAnyCase).join('|')})`;
+/** What may follow a root inside a URN: the next segment, a fragment, or the end. */
+const AFTER_ROOT = '(?=:|#|$)';
+/** A URN's type word (`node`, `mem`, `org`): letters, digits and dashes, never a dot, so it can never take in a root. */
+const TYPE_WORD = '[A-Za-z][A-Za-z0-9-]*';
+/** A whole input: an optional scheme and type, then a former root (`hrn:node:<root>:…`, `<root>:dev`, `<root>`). */
+const FORMER_ROOT_AT_START = new RegExp(`^((?:${ANY_SCHEME_PATTERN_IN_ANY_CASE}:(?:${TYPE_WORD}:)?)?)(${FORMER_ROOT_PATTERN})${AFTER_ROOT}`);
+
+/**
+ * A former root qualifying a slug inside a `::` path, after an optional type marker: an installed Agent's
+ * `…::<app>::<root>:<agent>` or `…::app:<app>::agent:<root>:<agent>`. It is a root too,
+ * the Agent's owner, so it is read and rewritten like the first one.
+ */
+const FORMER_ROOT_QUALIFIER = new RegExp(`(?<=::(?:(?:${[...TYPE_MARKERS].join('|')}):)?)(${FORMER_ROOT_PATTERN})(?=:[^:])`, 'g');
+
+/** The current root a former root (any letter case) is read as; `undefined` for any other text. */
+export const currentRootOf = (root: string): string | undefined => FORMER_ORG_ROOTS.get(root.toLowerCase());
+
+/** Whether `name` is a former root: reserved forever, so never minted as a principal again. */
+export const isFormerOrgRoot = (name: string): boolean => currentRootOf(name) !== undefined;
+
+/**
+ * A URN or ref as a client sent it, in the current form: a former root in root position is read as the current root
+ * (`hrn:node:hadronmemory.com:dev:x` → `hrn:node:us.amalit.ai:dev:x`, `hadronmemory.com:dev` → `us.amalit.ai:dev`), and so
+ * is one qualifying a slug inside a `::` path (an installed Agent's `…::<app>::hadronmemory.com:<agent>`). The
+ * schemes need no mapping here: the library reads `ama:`, `hrn:` and `urn:` alike. Only input is mapped, never a stored
+ * value read back: stored values are rewritten once, by the move script. Any other text comes back unchanged, so a
+ * near-miss (`hadronmemory.community`, `x.hadronmemory.com`, `hadronmemory.com.x`) is never mapped.
+ */
+export const inCurrentForm = (input: string): string =>
+  input
+    .replace(FORMER_ROOT_AT_START, (_match, head: string, root: string) => `${head}${currentRootOf(root)}`)
+    .replace(FORMER_ROOT_QUALIFIER, (_match, root: string) => currentRootOf(root)!);
+
+/**
+ * Text with every URN under a former root rewritten to the current root, and the count of rewrites: the move script's
+ * matcher (hadron-server#8229). It shares its parts with {@link inCurrentForm}, so the parser and the rewrite cannot
+ * disagree on what a root is. Rewritten:
+ *   - a former root right after a scheme and an optional type, at the start of a word or after a `/` (a portal link's
+ *     `…/app/u/<URN>`; its host is left alone), followed by `:`, `#` or the end of the URN;
+ *   - a former root qualifying a slug inside a `::` path (`…::<app>::<root>:<agent>`);
+ *   - the bare `<root>:<slug>` and `<root>::<slug>`, only when `<slug>` is in `bareSlugs` (the organization's memories).
+ * Never touched: e-mail addresses (`@hadronmemory.com`), other hosts (`x.hadronmemory.com`), longer words
+ * (`hadronmemory.community`), a host with a port, and a bare form whose slug is not listed.
+ */
+export const rewriteFormerRootsInText = (text: string, bareSlugs: ReadonlySet<string> = new Set()): { text: string; count: number } => {
+  let count = 0;
+  const schemeForm = new RegExp(`(?<![A-Za-z0-9_.@-])(${ANY_SCHEME_PATTERN_IN_ANY_CASE}:(?:${TYPE_WORD}:)?)(${FORMER_ROOT_PATTERN})(?![A-Za-z0-9_~-]|\\.[A-Za-z0-9])`, 'g');
+  let out = text.replace(schemeForm, (_m, head: string, root: string) => {
+    count += 1;
+    return `${head}${currentRootOf(root)}`;
+  });
+  out = out.replace(FORMER_ROOT_QUALIFIER, (_m, root: string) => {
+    count += 1;
+    return currentRootOf(root)!;
+  });
+  if (bareSlugs.size > 0) {
+    const bareForm = new RegExp(`(?<![A-Za-z0-9_.@:/-])(${FORMER_ROOT_PATTERN})(::?)([a-z0-9][a-z0-9-]*)(?![A-Za-z0-9_-])`, 'g');
+    out = out.replace(bareForm, (match, root: string, sep: string, slug: string) => {
+      if (!bareSlugs.has(slug)) return match;
+      count += 1;
+      return `${currentRootOf(root)}${sep}${slug}`;
+    });
+  }
+  return { text: out, count };
+};
+
+/** Whether `text` still holds a former root anywhere, in any form or letter case: the dry run's residue count. */
+export const mentionsFormerRoot = (text: string): boolean => new RegExp(FORMER_ROOT_PATTERN).test(text);

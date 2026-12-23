@@ -15,7 +15,7 @@
 // keeps its class, and the value the caller sent, echoed in the message, keeps its own spelling. Each function the
 // library exports is either wrapped or listed in `WRITES_NO_SCHEME`; the door test fails on one that is neither.
 import * as lib from '@amalit/urn-lib-js';
-import { EMITTED_SCHEME, hasCurrentScheme, inEmittedScheme } from './urnScheme.js';
+import { EMITTED_SCHEME, hasCurrentScheme, inCurrentForm, inEmittedScheme } from './urnScheme.js';
 
 export * from '@amalit/urn-lib-js';
 
@@ -115,6 +115,26 @@ export const WRITES_NO_SCHEME: ReadonlySet<string> = new Set([
   'isValidSlug',
 ]);
 
+/**
+ * `fn` reading its first argument, a URN or ref a client may have sent, in the current form (hadron-server#8229,
+ * cor:urn:030:01): a former organization root is read as the current one (`inCurrentForm`). A refusal is raised again
+ * from the input as it was sent, so its message and `input` echo the client's own spelling; the rule changes no
+ * grammar, so the two inputs are refused alike.
+ */
+function readingCurrentForm<A extends [unknown, ...unknown[]], R>(fn: (...args: A) => R): (...args: A) => R {
+  return (...args: A): R => {
+    const [first, ...rest] = args;
+    if (typeof first !== 'string') return fn(...args);
+    const mapped = inCurrentForm(first);
+    if (mapped === first) return fn(...args);
+    try {
+      return fn(...([mapped, ...rest] as unknown as A));
+    } catch {
+      return fn(...args);
+    }
+  };
+}
+
 /** A URN read under any scheme, under the scheme the library compares with. Never for output. */
 const inLibraryScheme = (input: string): string =>
   input.startsWith(`${EMITTED_SCHEME}:`) ? `${lib.CANONICAL_SCHEME}${input.slice(EMITTED_SCHEME.length)}` : input;
@@ -145,20 +165,21 @@ export const normalizeScheme = wrapped(lib.normalizeScheme, inEmittedScheme);
 // Parsers: the URN fields of what they return, and their errors. A `scheme` field stays the library's: it names the
 // grammar, and nothing in the server reads it.
 // The library counts `hrn:` as a legacy scheme it rewrote; here, as before, only `urn:` is.
-export const parseUrn = wrapped(lib.parseUrn, (p, input) => ({
+// Each parser reads its input in the current form (#8229): a former organization root is read as the current one.
+export const parseUrn = wrapped(readingCurrentForm(lib.parseUrn), (p, input) => ({
   ...p,
   parserCanonical: inEmittedScheme(p.parserCanonical),
   parserRewrites: hasCurrentScheme(input) ? p.parserRewrites.filter((r) => r !== 'legacy-urn-scheme') : p.parserRewrites,
 }));
-export const parseDisplayUrn = wrapped(lib.parseDisplayUrn, (p) => ({ ...p, fullUrn: inEmittedScheme(p.fullUrn) }));
+export const parseDisplayUrn = wrapped(readingCurrentForm(lib.parseDisplayUrn), (p) => ({ ...p, fullUrn: inEmittedScheme(p.fullUrn) }));
 export const parseFor = wrapped(lib.parseFor, (p) => ({ ...p, canonical: inEmittedScheme(p.canonical) }));
-export const parseUrnV2 = wrapped(lib.parseUrnV2);
-export const parseSecretUrnV2 = wrapped(lib.parseSecretUrnV2);
-export const parseNodeRevUrnV2 = wrapped(lib.parseNodeRevUrnV2);
-export const parseUrnInput = wrapped(lib.parseUrnInput);
-export const splitNodeUrn = wrapped(lib.splitNodeUrn);
-export const splitEdgeUrn = wrapped(lib.splitEdgeUrn);
-export const assertFullyQualifiedUrn = wrapped(lib.assertFullyQualifiedUrn);
+export const parseUrnV2 = wrapped(readingCurrentForm(lib.parseUrnV2));
+export const parseSecretUrnV2 = wrapped(readingCurrentForm(lib.parseSecretUrnV2));
+export const parseNodeRevUrnV2 = wrapped(readingCurrentForm(lib.parseNodeRevUrnV2));
+export const parseUrnInput = wrapped(readingCurrentForm(lib.parseUrnInput));
+export const splitNodeUrn = wrapped(readingCurrentForm(lib.splitNodeUrn));
+export const splitEdgeUrn = wrapped(readingCurrentForm(lib.splitEdgeUrn));
+export const assertFullyQualifiedUrn = wrapped(readingCurrentForm(lib.assertFullyQualifiedUrn));
 export const validateAtomShape = wrapped(lib.validateAtomShape);
 export const validateUserSlug = wrapped(lib.validateUserSlug);
 export const validateOrgSlug = wrapped(lib.validateOrgSlug);

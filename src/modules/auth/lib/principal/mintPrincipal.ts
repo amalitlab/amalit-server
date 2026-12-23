@@ -13,6 +13,7 @@
  */
 import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
 import { MAX_ATOM_LEN } from '../../../../shared/lib/urn.js';
+import { FORMER_ORG_ROOTS } from '../../../../shared/lib/urnScheme.js';
 
 /** Root names reserved for the platform — cannot be minted by a user or org. */
 export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
@@ -32,6 +33,9 @@ export const RESERVED_ROOT_NAMES: ReadonlySet<string> = new Set<string>([
   // confusing enough to keep out. Blocks new mints only; an existing
   // principal with this name would be unaffected.
   'staging',
+  // A former organization root (hadron-server#8229, cor:urn:030:01): the parsers read it as its current root, so nothing
+  // minted under it could ever be addressed. Reserved forever. The move script releases the principal that held it.
+  ...FORMER_ORG_ROOTS.keys(),
 ]);
 
 /** The kind of principal a root name belongs to. */

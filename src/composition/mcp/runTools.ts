@@ -13,6 +13,7 @@ import { generateId } from '../../shared/lib/id.js';
 import { recordNodeUsage, trackUsageWrite, toUsageNodeRefs, usageAppKeyOf } from '../../modules/analytics/lib/usageRecorder.js';
 import { parseUrnInput, assertFullyQualifiedUrn, splitNodeUrn, normalizeUrnForLookup, UrnNotQualifiedError } from '../../shared/lib/urn.js';
 import { emitNodeUrnV2 } from '../../shared/lib/urnEmit.js';
+import { inCurrentForm } from '../../shared/lib/urnScheme.js';
 import { findLiveUrnAliasTargets, dedupeById } from '../../modules/core/lib/urnAlias.js';
 import { db } from '../../shared/integrations/db/client.js';
 import { reservedJsonKeyRefusal, refusalResult, toolErrorResult, urnRefusalResult } from '../../modules/core/mcp/toolError.js';
@@ -589,7 +590,9 @@ export function registerRunTools(server: McpServer, deps: RunToolsDeps): void {
       // `No memory matching` answer (cor:api:140:03).
       const byUrn = await matchRunTaskMemoryUrn(mems, hint);
       if (byUrn) return { memory: byUrn };
-      const matches = rankByHint(mems.map(asRankable), hint);
+      // #8229 (cor:urn:030:01): a bare `<former root>:<memory>` is not typed, so the parser above passes it on; rank it
+      // in the current form, or it would be compared, as written, with URNs that carry the current root.
+      const matches = rankByHint(mems.map(asRankable), inCurrentForm(hint.trim()));
       if (matches.length === 1) return { memory: matches[0] };
       if (matches.length === 0) {
         return {
