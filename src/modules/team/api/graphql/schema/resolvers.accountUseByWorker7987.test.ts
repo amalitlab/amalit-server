@@ -235,6 +235,14 @@ describe('the task part of the rule', () => {
     await use({ sessionId: s, min: 20 });
     expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 1, ambiguous: 0 }]);
   });
+
+  it('a task of another App held at the same time neither receives the use nor makes it ambiguous', async () => {
+    const s = await session({ workerId: ada, label: 'team-a' });
+    const ours = await task({ workerId: ada, startedMin: 0 });
+    await task({ workerId: ada, startedMin: 0, appId: appB.id });
+    await use({ sessionId: s, min: 20 });
+    expect(await rowsOf()).toEqual([{ account: 'team-a', worker: 'Ada', task: ours.id, events: 1, ambiguous: 0 }]);
+  });
 });
 
 describe('accounts', () => {
@@ -304,10 +312,12 @@ describe('the App fence', () => {
 describe('window and page', () => {
   it('reads only the window [from, to)', async () => {
     const s = await session({ workerId: ada, label: 'team-a' });
-    await use({ sessionId: s, min: 10 });
-    await use({ sessionId: s, min: 20 });
-    await use({ sessionId: s, min: 30 });
+    await use({ sessionId: s, min: 10, tokensIn: 1 });
+    await use({ sessionId: s, min: 20, tokensIn: 2 });
+    await use({ sessionId: s, min: 30, tokensIn: 4 });
     expect(await rowsOf({ from: at(10), to: at(30) })).toEqual([{ account: 'team-a', worker: 'Ada', task: null, events: 2, ambiguous: 0 }]);
+    // [from, to): the use at from counts, the one at to does not (1 + 2, never 2 + 4).
+    expect((await read(member, { from: at(10), to: at(30) }) as any).rows[0].tokensIn).toBe('3');
   });
 
   it('refuses a window over 31 days, an empty or reversed one, and a page size outside 1-200', async () => {
