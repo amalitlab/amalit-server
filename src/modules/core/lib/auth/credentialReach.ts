@@ -10,25 +10,25 @@ import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { memoryAccessRules } from './memoryAccessRules.js';
 
 /** Synchronous: does the rule narrow this caller at all? */
-export function credentialNarrows(caller: AuthContext): boolean {
+export function credentialIsNarrowed(caller: AuthContext): boolean {
   return memoryAccessRules().sessionCredentialReach.appliesTo(caller);
 }
 
 /** The memories of `memoryIds` the caller keeps after the rule's narrowing, in their order. */
-export async function keepCredentialReach(
+export async function narrowToCredentialReach(
   db: DbClient,
   caller: AuthContext,
   memoryIds: readonly string[],
   operation: AccessOperation,
 ): Promise<string[]> {
-  if (!credentialNarrows(caller)) return [...memoryIds];
+  if (!credentialIsNarrowed(caller)) return [...memoryIds];
   if (memoryIds.length === 0) return [];
   const allowed = await memoryAccessRules().sessionCredentialReach.allows({ db, caller, memoryIds, operation });
   return memoryIds.filter((id) => allowed.has(id));
 }
 
 /** The point form: may the caller keep this one memory? */
-export async function credentialKeeps(db: DbClient, caller: AuthContext, memoryId: string, operation: AccessOperation): Promise<boolean> {
-  if (!credentialNarrows(caller)) return true;
-  return (await keepCredentialReach(db, caller, [memoryId], operation)).length === 1;
+export async function credentialReaches(db: DbClient, caller: AuthContext, memoryId: string, operation: AccessOperation): Promise<boolean> {
+  if (!credentialIsNarrowed(caller)) return true;
+  return (await narrowToCredentialReach(db, caller, [memoryId], operation)).length === 1;
 }

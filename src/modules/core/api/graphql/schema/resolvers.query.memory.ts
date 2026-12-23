@@ -28,7 +28,7 @@ import { NodeNotFoundError } from '../../../../../shared/lib/entityRef/errors.js
 import { resolveNodeRefForCaller } from './resolvers.nodeRefAccess.js';
 import { emitNodeUrnV2 } from '../../../../../shared/lib/urnEmit.js';
 import { memoryAccessRules } from '../../../lib/auth/memoryAccessRules.js';
-import { credentialNarrows, keepCredentialReach } from '../../../lib/auth/credentialReach.js';
+import { credentialIsNarrowed, narrowToCredentialReach } from '../../../lib/auth/credentialReach.js';
 import { unauthenticatedError } from '../../../../../shared/lib/refusals.js';
 import { memoryMembersArm } from '../../../lib/auth/memoryMembersAudience.js';
 import { groupMemberMemoryWhere } from '../../../lib/auth/groupMemberMemory.js';
@@ -272,10 +272,13 @@ export const memoryQueries = {
       const page = async (listed: Record<string, unknown>) => {
         // #1880 (S4): a worker session's credential lists only what the register's `sessionCredentialReach` leaves it,
         // narrowed BEFORE paging, so totals and offsets never count a memory it may not reach.
+        // Cost (#7999 item 9, accepted as P3): the rule is asked about the holder's WHOLE listable id set before the page is cut, so
+        // the work grows with the holder's reach, not with the page. A `where` fragment from the rule would narrow in the query
+        // instead, and needs a wider register contract (`sessionCredentialReach`); until then correct totals cost this read.
         let where = listed;
-        if (credentialNarrows(ctx)) {
+        if (credentialIsNarrowed(ctx)) {
           const candidates = (await ctx.db.memory.findMany({ where: listed, select: { id: true } })).map((m) => m.id);
-          where = { AND: [listed, { id: { in: await keepCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
+          where = { AND: [listed, { id: { in: await narrowToCredentialReach(ctx.db, ctx, candidates, 'list') } }] };
         }
         const [total, items] = await Promise.all([
           ctx.db.memory.count({ where }),
