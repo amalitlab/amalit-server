@@ -199,14 +199,13 @@ export function neutraliseAssignedIds(text: string, assigned: ReadonlySet<string
 
 const SPEC_CORE_DIV = /^<div class="spec-core"[^>]*><\/div>\s*$/;
 
-/**
- * Drop the spec's own H1 and the `spec-core` divider divs; optionally move every heading down one level. `origins[i]` is the index, in
- * `text.split('\n')`, of the line that became line `i` of the result (#7719: the lint names the line of the stored text).
- */
-function cleanBodyLines(text: string, shift: boolean): { text: string; origins: number[] } {
+/** A body as lines, each with the index (in `text.split('\n')`) of the line it came from (#7719: the lint names the line of the stored text). */
+interface OriginLines { lines: string[]; origins: number[] }
+
+/** First job: drop the spec's own H1 and the `spec-core` divider divs; optionally move every heading down one level. Fenced lines stay as they are. */
+function dropChrome(text: string, shift: boolean): OriginLines {
   let droppedH1 = false;
   let fence: OpenFence | null = null;
-  let blanks = 0;
   const lines: string[] = [];
   const origins: number[] = [];
   const src = text.split('\n');
@@ -226,26 +225,43 @@ function cleanBodyLines(text: string, shift: boolean): { text: string; origins: 
     lines.push(kept);
     origins.push(i);
   }
-  // Runs of blank lines become one blank line OUTSIDE fenced code (inside a fence every byte stays), then leading and trailing blank lines go.
-  const collapsed: string[] = [];
-  const collapsedOrigins: number[] = [];
-  fence = null;
+  return { lines, origins };
+}
+
+/** Second job: runs of blank lines become one blank line OUTSIDE fenced code; inside a fence every byte stays (a code sample may hold blank runs). */
+function collapseBlankRuns({ lines, origins }: OriginLines): OriginLines {
+  let fence: OpenFence | null = null;
+  let blanks = 0;
+  const kept: OriginLines = { lines: [], origins: [] };
   for (let i = 0; i < lines.length; i += 1) {
     const step = stepFence(lines[i], fence);
     const wasOpen = fence !== null;
     fence = step.open;
     if (step.fenceLine || wasOpen) blanks = 0;
     else if (lines[i].trim() === '') { blanks += 1; if (blanks > 1) continue; } else blanks = 0;
-    collapsed.push(lines[i]);
-    collapsedOrigins.push(origins[i]);
+    kept.lines.push(lines[i]);
+    kept.origins.push(origins[i]);
   }
-  let from = 0;
-  let to = collapsed.length;
-  while (from < to && collapsed[from] === '') from += 1;
-  while (to > from && collapsed[to - 1] === '') to -= 1;
-  return { text: collapsed.slice(from, to).join('\n'), origins: collapsedOrigins.slice(from, to) };
+  return kept;
 }
-const cleanBody = (text: string, shift: boolean): string => cleanBodyLines(text, shift).text;
+
+/** Third job: leading and trailing empty lines go. */
+function trimEmptyLines({ lines, origins }: OriginLines): OriginLines {
+  let from = 0;
+  let to = lines.length;
+  while (from < to && lines[from] === '') from += 1;
+  while (to > from && lines[to - 1] === '') to -= 1;
+  return { lines: lines.slice(from, to), origins: origins.slice(from, to) };
+}
+
+/**
+ * A spec body as the document shows it before its links are read: {@link dropChrome}, {@link collapseBlankRuns}, {@link trimEmptyLines}.
+ * `origins[i]` is the index, in `text.split('\n')`, of the line that became line `i` of the result (#7719).
+ */
+export function cleanBodyLines(text: string, shift: boolean): { text: string; origins: number[] } {
+  const { lines, origins } = trimEmptyLines(collapseBlankRuns(dropChrome(text, shift)));
+  return { text: lines.join('\n'), origins };
+}
 
 /** `text` without leading and trailing newlines, in one pass from each end (a `/^\n+|\n+$/g` regex is quadratic on a mid-string run). */
 export function trimNewlines(text: string): string {
@@ -297,20 +313,36 @@ const stateLine = (p: DocPart): string => `Approval: ${approvalText(p.approval)}
 /** A name that already leads with its citation as a whole word (not a longer loc like `fx:110:06x`) is not suffixed. */
 const heading = (p: DocPart): string => escapeUnterminatedHtml(p.name === p.loc || p.name.startsWith(`${p.loc} `) ? p.name : `${p.name} [${p.loc}]`);
 
-/** A part's body ready for {@link neutraliseBodyEnd}: the text above the closing rule, cleaned, its links resolved. */
-const bodyBeforeEndPass = (body: string, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>): string =>
-  renderLinks(cleanBody(splitAtClosingRule(body).body, shift), links, anchors);
+/**
+ * A part's body ready for {@link neutraliseBodyEnd}: the text above the closing rule, cleaned, its links resolved. The one place the document
+ * and the spec lint (`judgeBodyEnd`) build that text, so they cannot drift. `above` is the text above the closing rule as given, and `origins[i]`
+ * is the index, in `above.split('\n')`, of the line that became line `i` of `text` (renderLinks keeps a line a line, so the counts are the same).
+ */
+function bodyBeforeEndPass(body: string, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>): { text: string; origins: number[]; above: string } {
+  const above = splitAtClosingRule(body).body;
+  const cleaned = cleanBodyLines(above, shift);
+  return { text: renderLinks(cleaned.text, links, anchors), origins: cleaned.origins, above };
+}
+
+/** The 1-based line, counted the way the other spec lint findings count (a CRLF and a bare CR each end a line), of the `\n`-split line `index` of `text`; null for an index outside it. */
+export function storedLineOf(text: string, index: number | undefined): number | null {
+  if (index === undefined || !Number.isInteger(index) || index < 0) return null;
+  const lines = text.split('\n');
+  if (index >= lines.length) return null;
+  const above = lines.slice(0, index).join('\n') + (index > 0 ? '\n' : '');
+  return (above.match(/\r\n|\r|\n/g)?.length ?? 0) + 1;
+}
 
 /**
  * #7388 (cor:spc:030:02 (a)) — whether the document would have to change this stored body's end to keep the next part's anchor, for the spec
- * lint: the very pass the document runs. True also when the pass finds a fence open and has no
+ * lint: the very pass the document runs, over the text {@link bodyBeforeEndPass} builds. True also when the pass finds a fence open and has no
  * closing lines for it (the document then shows the body as authored and the anchor is lost). `opensAt` is the line, as the document would show
- * it, of the first construct the pass escapes; null when it only adds closing lines; `sourceLine` is that line's 0-based index in the stored body's `\n`-split lines. Links are read as plain text: who can read a target is
- * the caller's business, and the lint is about the stored text.
+ * it, of the first construct the pass escapes; null when it only adds closing lines. `storedLine` is that line's 1-based number in the stored
+ * body the pass judged (above its closing rule, NULs dropped), or null when the line cannot be mapped back (#7780: never a guess). Links are read
+ * as plain text: who can read a target is the caller's business, and the lint is about the stored text.
  */
-export function judgeBodyEnd(stored: string): { unterminated: boolean; opensAt: { line: string; column: number; sourceLine: number } | null } {
-  const cleaned = cleanBodyLines(splitAtClosingRule(noNul(stored)).body, true);
-  const text = renderLinks(cleaned.text, new Map(), new Map());
+export function judgeBodyEnd(stored: string): { unterminated: boolean; opensAt: { line: string; column: number; storedLine: number | null } | null } {
+  const { text, origins, above } = bodyBeforeEndPass(noNul(stored), true, new Map(), new Map());
   let noCloser = false;
   const out = neutraliseBodyEnd(text, () => { noCloser = true; });
   if (out === text) return { unterminated: noCloser, opensAt: null };
@@ -320,13 +352,13 @@ export function judgeBodyEnd(stored: string): { unterminated: boolean; opensAt: 
   const start = text.lastIndexOf('\n', at - 1) + 1;
   const end = text.indexOf('\n', at);
   const shownLine = text.slice(0, start).split('\n').length - 1;
-  return { unterminated: true, opensAt: { line: text.slice(start, end === -1 ? text.length : end), column: at - start, sourceLine: cleaned.origins[shownLine] } };
+  return { unterminated: true, opensAt: { line: text.slice(start, end === -1 ? text.length : end), column: at - start, storedLine: storedLineOf(above, origins[shownLine]) } };
 }
 
 /** The part's body as shown, or null when it shows none (placeholder, superseded, empty). */
 function shownBody(p: DocPart, shift: boolean, links: ReadonlyMap<string, LinkResolution>, anchors: ReadonlyMap<string, string>, assigned: ReadonlySet<string>): string | null {
   if (p.isPlaceholder || p.superseded || p.body == null) return null;
-  const cleaned = neutraliseBodyEnd(bodyBeforeEndPass(p.body, shift, links, anchors));
+  const cleaned = neutraliseBodyEnd(bodyBeforeEndPass(p.body, shift, links, anchors).text);
   return cleaned === '' ? null : cleaned;
 }
 
