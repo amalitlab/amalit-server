@@ -844,6 +844,11 @@ describe('#6600: Jorge\'s BLIND delta at f093476c', () => {
     ['F2: `[b]:` inside an HTML block', '- --\n    >\n<y>\n  ```\n[b]:'],
     ['F3: `* \\t` under `=` after a tab break', '</textarea>\n*\t**\n=\n* \t\n  ~~~\n~~~'],
     ['F3: `- \\t` under `--` after `- ~~~`', '</textarea>\n- ~~~\n--\n- \t\n  ~~~\n~~~'],
+    // Mutant-kill pins: a marker and two blanks that opens no item stops the walk at a closed fence after it (`markerBlanksDoubt`), and the
+    // underline lookahead asks only for an underline after the line (`lastUnderline` past it).
+    ['`2.  ` under the end tag, then a closed fence pair', '</textarea>\n2.  \n-\n  ```\n***\n\t# h\n```\n```'],
+    ['`-    a`, `* \\t`, then a closed pair and an item fence', '</textarea>\n-\t--\n-    a\n* \t\n  ```\n```\n  ```'],
+    ['a tab break under `--` / `- a` with no underline after it', '</textarea>\n--\n- a\n-\t--\n2.  \n  ~~~\n  ~~~\n  ```'],
   ])('kept: %s', (_name, body) => {
     const out = neutraliseBodyEnd(body, () => undefined);
     expect(losers(out)).toEqual([]);
