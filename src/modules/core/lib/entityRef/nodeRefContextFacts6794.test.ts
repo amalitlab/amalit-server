@@ -15,12 +15,14 @@ let b: { id: string; urn: string };
 let inA: { id: string };
 let inB: { id: string };
 
-const memory = (name: string) => db.memory.create({ data: { id: generateId(), urn: `facts6794.example:${name}`, name, class: 'knowledge' }, select: { id: true, urn: true } });
+let orgId: string;
+const memory = (name: string) => db.memory.create({ data: { id: generateId(), urn: `facts6794.example:${name}`, name, class: 'knowledge', organizationId: orgId }, select: { id: true, urn: true } });
 const node = (memoryId: string, loc: string) => db.node.create({ data: { id: generateId(), memoryId, loc, name: loc }, select: { id: true } });
 const outcome = async (p: Promise<{ id: string }>) => { try { return (await p).id; } catch (e) { return e instanceof NodeNotFoundError ? 'NOT_FOUND' : (e as Error).name; } };
 
 beforeEach(async () => {
   await cleanDb(db);
+  orgId = (await db.organization.create({ data: { id: generateId(), name: 'Facts Org', urn: 'facts6794.example' } })).id;
   a = await memory('a');
   b = await memory('b');
   inA = await node(a.id, 'live:loc');
