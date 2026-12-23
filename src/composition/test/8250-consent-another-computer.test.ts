@@ -8,11 +8,11 @@ import { createServer as createHttpServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createHash, randomBytes } from 'node:crypto';
 import { parseHTML } from 'linkedom';
-import { db } from '../../../../shared/integrations/db/client.js';
-import { cleanDb } from '../../../../shared/test/helpers.js';
-import { signJwt } from '../../auth/jwt.js';
-import { generateId } from '../../../../shared/lib/id.js';
-import { closeServerIfStarted, createServerOnCleanDb } from '../../../../composition/test/startServerFixture.js';
+import { db } from '../../shared/integrations/db/client.js';
+import { cleanDb } from '../../shared/test/helpers.js';
+import { signJwt } from '../../modules/auth/auth/jwt.js';
+import { generateId } from '../../shared/lib/id.js';
+import { closeServerIfStarted, createServerOnCleanDb } from './startServerFixture.js';
 
 let server: Server;
 let baseUrl: string;
@@ -172,11 +172,45 @@ describe('#8250 chosen: the page shows the callback address', () => {
     expect(seen).not.toContain('/callback?code=');
   });
 
+  it('the checkbox is tied to its helper text, and the field grows to its text so the whole address stays visible', async () => {
+    const { html, post } = await consent(LOOPBACK, pkce().challenge);
+    expect(parseHTML(html).document.querySelector('input[name="another_computer"]')!.getAttribute('aria-describedby')).toBe('another-computer-help');
+    expect(parseHTML(html).document.querySelector('#another-computer-help')).not.toBeNull();
+    const chosenPage = await (await consent(LOOPBACK, pkce().challenge, {}, CHOSEN)).post.text();
+    expect(chosenPage).toContain('scrollHeight');
+    expect(post.status).toBe(302);
+  });
+
+  it('a registered address that holds template braces shows them literally and touches nothing else on the page', async () => {
+    const braces = 'http://127.0.0.1:8765/callback?x={{nonce}}{{clientName}}';
+    await db.oAuthClient.update({ where: { clientId: CLIENT }, data: { redirectUris: [braces] } });
+    const { post } = await consent(braces, pkce().challenge, {}, CHOSEN);
+    const page = await post.text();
+    expect(post.status).toBe(200);
+    const nonce = parseHTML(page).document.querySelector('script')!.getAttribute('nonce')!;
+    expect(post.headers.get('content-security-policy')).toContain(`'nonce-${nonce}'`);
+    expect(page).toContain('x=%7B%7Bnonce%7D%7D%7B%7BclientName%7D%7D');
+    expect(page).not.toContain('{{');
+  });
+
   it('a request that asked for the page itself still shows the bare code, not an address', async () => {
     const { post } = await consent(LOOPBACK, pkce().challenge, { code_delivery: 'page' });
     expect(post.status).toBe(200);
     const shown = parseHTML(await post.text()).document.querySelector('#code')!.textContent!;
     expect(shown).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{64}$/);
+  });
+
+  it('the bare-code page keeps its own words: Copy code, Code copied', async () => {
+    const page = await (await consent(LOOPBACK, pkce().challenge, { code_delivery: 'page' })).post.text();
+    expect(page).toContain('Code copied.');
+    expect(page).toContain('Copy code');
+    expect(page).not.toContain('Address copied.');
+  });
+
+  it('a request that asked for the page AND a forged box still shows the bare code, never the address', async () => {
+    const { post } = await consent(LOOPBACK, pkce().challenge, { code_delivery: 'page' }, CHOSEN);
+    expect(post.status).toBe(200);
+    expect(parseHTML(await post.text()).document.querySelector('#code')!.textContent).toMatch(/^[0-9a-f]{16}\.[0-9a-f]{64}$/);
   });
 
   it('a denial with the box checked still denies: nothing is minted', async () => {

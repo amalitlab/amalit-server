@@ -12,11 +12,11 @@ import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js'
  * No request value reaches these.
  */
 export const CODE_PAGE_WORDS_CODE = {
-  title: 'Your sign-in code', heading: 'Copy your sign-in code', lead: 'Paste this code where', leadEnd: 'is waiting for it.',
+  rows: '5', byHand: 'Press Ctrl+C or Cmd+C to copy the code.', done: 'Code copied.', title: 'Your sign-in code', heading: 'Copy your sign-in code', lead: 'Paste this code where', leadEnd: 'is waiting for it.',
   label: 'Sign-in code', button: 'Copy code', warning: 'Do not share this code.',
 } as const;
 export const CODE_PAGE_WORDS_ADDRESS = {
-  title: 'Your sign-in address', heading: 'Copy your sign-in address', lead: 'Paste this address where', leadEnd: 'asks for it.',
+  rows: '7', byHand: 'Press Ctrl+C or Cmd+C to copy the address.', done: 'Address copied.', title: 'Your sign-in address', heading: 'Copy your sign-in address', lead: 'Paste this address where', leadEnd: 'asks for it.',
   label: 'Sign-in address', button: 'Copy address', warning: 'Do not share this address.',
 } as const;
 
@@ -88,7 +88,7 @@ ${HADRON_HEADER_STYLE}
     <h1>{{heading}}</h1>
     <p>{{lead}} <strong>{{clientName}}</strong> {{leadEnd}} It works once and expires in 10 minutes.</p>
     <label for="code">{{label}}</label>
-    <textarea id="code" rows="5" readonly autocomplete="off" spellcheck="false">{{code}}</textarea>
+    <textarea id="code" rows="{{rows}}" readonly autocomplete="off" spellcheck="false">{{code}}</textarea>
     <button id="copy" type="button" hidden>{{button}}</button>
     <p id="status" role="status" aria-live="polite"></p>
     <p class="warn"><strong>{{warning}}</strong> Use it only if you started this sign-in yourself. No one from Amalit will ask you for it.</p>
@@ -99,11 +99,13 @@ ${HADRON_HEADER_STYLE}
       var status = document.getElementById('status');
       var copy = document.getElementById('copy');
       copy.hidden = false;
+      // The whole value stays visible at any width (#8250): the field grows to its text.
+      field.style.height = 'auto'; field.style.height = field.scrollHeight + 2 + 'px';
       field.addEventListener('focus', function () { field.select(); });
       copy.addEventListener('click', function () {
-        function byHand() { field.focus(); field.select(); status.textContent = 'Press Ctrl+C or Cmd+C to copy it.'; }
+        function byHand() { field.focus(); field.select(); status.textContent = '{{byHand}}'; }
         if (!navigator.clipboard) { byHand(); return; }
-        navigator.clipboard.writeText(field.value).then(function () { status.textContent = 'Copied.'; }, byHand);
+        navigator.clipboard.writeText(field.value).then(function () { status.textContent = '{{done}}'; }, byHand);
       });
     })();
   </script>

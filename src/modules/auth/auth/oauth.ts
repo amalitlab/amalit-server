@@ -592,7 +592,7 @@ function switchOptionalFields(params: ConsentParams): string {
 const ANOTHER_COMPUTER_PLACEHOLDER = '{{anotherComputerOption}}';
 if (!CONSENT_TEMPLATE.includes(ANOTHER_COMPUTER_PLACEHOLDER)) throw new Error('consent template: the "another computer" choice lost its place');
 const ANOTHER_COMPUTER_OPTION = `<div class="another-computer">
-      <label for="another-computer"><input type="checkbox" id="another-computer" name="another_computer" value="1" form="consent-decision">I’m on another computer</label>
+      <label for="another-computer"><input type="checkbox" id="another-computer" name="another_computer" value="1" form="consent-decision" aria-describedby="another-computer-help">I’m on another computer</label>
       <p class="helper" id="another-computer-help">Check this if the application is not running on the computer you are using now. The next page shows an address to copy into the application.</p>
     </div>`;
 
