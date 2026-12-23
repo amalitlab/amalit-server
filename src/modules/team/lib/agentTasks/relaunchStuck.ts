@@ -61,7 +61,7 @@ function isLockNotAvailable(err: unknown): boolean {
   return err.code === 'P2010' && meta?.code === '55P03';
 }
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 export { RELAUNCH_STUCK_EVENT_TYPE };
 
@@ -97,7 +97,12 @@ const staysDown = (r: StoredRelaunchReport): boolean =>
 /**
  * #7063 — {@link noteRelaunchReport} for a whole batch, each worker at most once, in a fixed number of statements. If the
  * batch's write fails for a reason of some row's own, it falls back to one worker at a time, so a bad row still costs only
- * its own episode.
+ * its own episode. The fallback is not free: it takes a number of statements per report, however many the batch holds
+ * (the savepoint and its release, and one report's episode write: one UPDATE for a report that ends an episode, which is
+ * 3 statements in all; for a stay-down report the update of the open episode, the open check's reads and one INSERT, 6 or
+ * more). So the fallback says it ran: one `relaunch_stuck.batch_failed` line with the App id, the number of reports, and the
+ * error's name and code, never its text (which can carry row values). A batch statement that always failed would otherwise
+ * run the slow path silently.
  */
 export async function noteRelaunchReports(
   tx: Prisma.TransactionClient,
@@ -108,6 +113,8 @@ export async function noteRelaunchReports(
   if (reports.length === 0) return;
   const failure = await confined(tx, () => recordRelaunchReports(tx, { appId, reports, now }));
   if (!failure) return;
+  const e = failure.error as { name?: unknown; code?: unknown };
+  console.warn(JSON.stringify({ event: 'relaunch_stuck.batch_failed', appId, reports: reports.length, error: typeof e?.name === 'string' ? e.name : null, code: e?.code ?? null }));
   for (const r of reports) await noteRelaunchReport(tx, { appId, ...r, now });
 }
 

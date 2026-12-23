@@ -32,7 +32,7 @@
  */
 
 import { effectiveLifecycle } from '../../../platform/lib/workerLifecycle.js';
-import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { AgentLifecycle as AgentLifecycleEnum, Prisma, SweepMode as SweepModeEnum } from '../../../../generated/prisma/index.js';
 import { isWorkerDormant } from '../../../platform/lib/sessionActivity.js';
 import { recordInEffect } from '../../../proj/lib/agentTasks/availability.js';
 import { loadDeliverySettings } from '../tickers/deliverySettings.js';
@@ -40,7 +40,7 @@ import { loadHostAssignments, loadHostSetupSource } from '../hostOperations/assi
 import { coveringSignals, strongestLevel, type StopLevel } from '../stopSignals/state.js';
 import { selectRows } from './selectRows.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The schema's enums (prisma/schema.prisma) are the one definition; these lists are read from the generated client. */
 export type AgentLifecycle = AgentLifecycleEnum;

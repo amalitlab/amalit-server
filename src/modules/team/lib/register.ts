@@ -23,7 +23,7 @@ import { listAppInstallations, appInstallationWhere } from '../../platform/lib/a
 
 import { GraphQLError } from 'graphql';
 import type { Prisma, RegisterEntry } from '../../../generated/prisma/index.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
   isOrgMemberOrAdmin,
@@ -99,7 +99,7 @@ export async function resolveRegisterOwnerForWrite(ctx: Context, ownerRef: strin
 }
 
 /** The WRITE gate on a row's owner — the same rules at create, update and delete. */
-export async function requireRegisterOwnerWrite(ctx: Context, owner: RegisterOwnerColumns): Promise<void> {
+export async function requireRegisterOwnerWrite(ctx: ContextBase, owner: RegisterOwnerColumns): Promise<void> {
   if (owner.organizationId) return requireOrgRole(ctx, owner.organizationId, 'CONTRIBUTOR');
   // Live AND installed: an uninstalled App must not keep supplying its owner
   // to the write gate (the scope rule, Copilot on PR #1160).
@@ -117,7 +117,7 @@ export async function requireRegisterOwnerWrite(ctx: Context, owner: RegisterOwn
  * and whatever its memory access admits.
  */
 export async function canReadRegisterEntry(
-  ctx: Context,
+  ctx: ContextBase,
   row: RegisterOwnerColumns & { channel: { memoryId: string } },
 ): Promise<boolean> {
   const accessible = await getAccessibleMemoryIds(ctx);

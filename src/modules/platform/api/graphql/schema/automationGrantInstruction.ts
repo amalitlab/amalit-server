@@ -1,5 +1,5 @@
 /** #3361: the #3311 protocol with each automation grant family's existing holder predicate. */
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { requireInstructedAct, sameActPrincipal } from '../../../lib/auth/instructedAct.js';
 import type { ActAdmission, ActInstruction } from '../../../../core/lib/auth/actInstruction.js';
 import { readActInstruction, lockInstructedActRows } from './resolvers.instruction.js';
@@ -15,8 +15,8 @@ const denied = () => authorizationDenied();
 export function refuseAutomationGrantPrincipal(ctx: Context) {
   if (isRefusedPrincipal(ctx) || ctx.appKeyId) throw denied();
 }
-export async function automationGrantAdmission(ctx: Context, app: App, instruction: ActInstruction | null | undefined,
-  allows: (c: Context) => Promise<boolean>, expected?: ActAdmission): Promise<ActAdmission> {
+export async function automationGrantAdmission(ctx: ContextBase, app: App, instruction: ActInstruction | null | undefined,
+  allows: (c: ContextBase) => Promise<boolean>, expected?: ActAdmission): Promise<ActAdmission> {
   const fresh = await ctx.db.app.findFirst({ where: { id: app.id, deletedAt: null, uninstalledAt: null }, select: { organizationId: true, ownerUserId: true } });
   if (!fresh || fresh.organizationId !== app.organizationId || fresh.ownerUserId !== app.ownerUserId) throw denied();
   const actual = await requireInstructedAct(ctx, app.id, instruction, () => allows(ctx), readActInstruction, denied);
@@ -30,8 +30,8 @@ export async function lockAutomationGrantActor(tx: Prisma.TransactionClient, adm
   const ids = [...new Set(targetOrgIds)].sort();
   if (ids.length) await tx.$queryRaw`SELECT user_id FROM org_members WHERE organization_id = ANY(${ids}::text[]) AND user_id = ${admission.userId} ORDER BY organization_id FOR SHARE`;
 }
-export async function finalAutomationGrantAdmission(ctx: Context, app: App, instruction: ActInstruction | null | undefined,
-  allows: (c: Context) => Promise<boolean>, expected: ActAdmission) {
+export async function finalAutomationGrantAdmission(ctx: ContextBase, app: App, instruction: ActInstruction | null | undefined,
+  allows: (c: ContextBase) => Promise<boolean>, expected: ActAdmission) {
   if (expected.kind === 'instructed-worker') await lockInstructedActRows(ctx.db as Prisma.TransactionClient, [expected.workerId], ctx.sessionId);
   return automationGrantAdmission(ctx, app, instruction, allows, expected);
 }

@@ -31,13 +31,13 @@ import {
   type OrgRole,
   type PolicyAction,
 } from '@hadron-memory/access-control';
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { authorizationDenied } from './authorizationDenied.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 
 /** Minimal caller shape — `Context` satisfies this structurally. */
 export interface OrgActionCaller {
-  db: PrismaClient;
+  db: DbClient;
   userId?: string | null;
   roles?: string[] | null;
   // Admin impersonation (read-only session): management actions are all

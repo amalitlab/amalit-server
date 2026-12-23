@@ -22,6 +22,7 @@ import { appManagerUserIds } from '../../../platform/lib/auth/appManagement.js';
 import { generateId } from '../../../../shared/lib/id.js';
 import { toNaiveUtc } from '../../../platform/lib/sessionActivity.js';
 import { isSerializationFailure } from '../../../../shared/lib/agentTasks/serializationFailure.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const STALE_SWEEP_EVENT_TYPE = 'alarm.stale-sweep';
 /** A host's sweep is stale when the server last recorded a run for it this long ago (the server's clock, never the host's). */
@@ -134,7 +135,7 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
       if (!live || live.mode === 'OFF') return null;
       await tx.$queryRaw`SELECT id FROM host_registrations WHERE app_id = ${app.id} AND host_id = ${hostId} FOR UPDATE`;
       // Judged again here, in the transaction that opens the episode: a run recorded since the pass read is seen now.
-      const last = await lastActivity(tx as unknown as PrismaClient, app.id, hostId);
+      const last = await lastActivity(tx, app.id, hostId);
       if (!last || now.getTime() - last.at.getTime() <= STALE_SWEEP_WINDOW_MINUTES * 60_000) return null;
       const managers = await appManagerUserIds(tx, app);
       const chainJson = managers.map((userId) => ({ userId, via: 'manager' }));
@@ -171,7 +172,7 @@ async function raise(db: PrismaClient, app: { id: string; organizationId: string
  * The clock a host's staleness runs from: when the server last RECORDED a run for it (the host's own `ended_at` is its clock, which may be wrong: #4255 Braxton P2-1); with no run, the later of its registration and the App's
  * latest sweep-mode change. `run` says which. Null when the host has no registration.
  */
-async function lastActivity(db: PrismaClient, appId: string, hostId: string): Promise<{ at: Date; run: boolean } | null> {
+async function lastActivity(db: DbClient, appId: string, hostId: string): Promise<{ at: Date; run: boolean } | null> {
   const [row] = await db.$queryRaw<{ lastRun: Date | null; registeredAt: Date | null; modeChangedAt: Date | null }[]>`
     SELECT (SELECT MAX(recorded_at) FROM host_sweep_runs WHERE app_id = ${appId} AND host_id = ${hostId}) AS "lastRun",
            (SELECT registered_at FROM host_registrations WHERE app_id = ${appId} AND host_id = ${hostId}) AS "registeredAt",

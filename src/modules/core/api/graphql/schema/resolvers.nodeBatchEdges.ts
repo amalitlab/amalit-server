@@ -2,7 +2,7 @@ import { GraphQLError } from 'graphql';
 import { BATCH_READ_MAX_EDGES } from '../../../lib/batchRead.js';
 import { edgeDisplayOrder, type OutgoingEdgeRow } from '../../../lib/edgeOrder.js';
 import { PUBLIC_KNOWLEDGE_WHERE, readsPublicKnowledgeWithoutUser } from '../../../lib/auth/publicKnowledgeRead.js';
-import { getAccessibleMemoryIds, isMemoryReadableCached, loadEdgeEndpointNode, type Context } from './resolvers.helpers.js';
+import { getAccessibleMemoryIds, isMemoryReadableCached, loadEdgeEndpointNode, type Context, type ContextBase } from './resolvers.helpers.js';
 import type { Edge } from '../../../../../generated/prisma/index.js';
 import type { InheritedFrom } from '../../../lib/inheritedFrom.js';
 
@@ -110,7 +110,7 @@ function markEdgesAdmittedBy<T extends object>(parent: object, rows: T[]): T[] {
  * Of `memoryIds`, those whose edges and nodes may be listed: one the reader may read, and for a list on a `parent` node also its own (the read
  * that returned it was gated) or an admitted one. The one predicate of the node lists, `edge` and `edges` (hadron-internal#79).
  */
-export async function listableMemories(parent: Parent | null, ctx: Context, memoryIds: Iterable<string>): Promise<Set<string>> {
+export async function listableMemories(parent: Parent | null, ctx: ContextBase, memoryIds: Iterable<string>): Promise<Set<string>> {
   const ids = [...new Set(memoryIds)];
   const ok = await Promise.all(ids.map((id) => id === parent?.memoryId || (parent && admittedMemories.get(parent)?.has(id)) || isMemoryReadableCached(ctx, id)));
   return new Set(ids.filter((_id, i) => ok[i]));
