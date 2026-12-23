@@ -437,6 +437,8 @@ export async function usageEventCountsAsActivity(
   db: {
     session: { findUnique: (args: { where: { id: string }; select: Record<string, true> }) => Promise<unknown> };
   } & LastEventDb,
+  // `workerCredential` is optional on purpose (#8140): only its `sessionId` is read for activity; omission means `null`, and the
+  // principal never reaches the App manager predicate.
   principal: { userId?: string | null; appId?: string | null; impersonation?: unknown; workerCredential?: { sessionId: string } | null },
   sessionId: string | null | undefined,
   now: Date = new Date(),
