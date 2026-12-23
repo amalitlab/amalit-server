@@ -26,7 +26,7 @@ import {
   getAccessibleMemoryIds as mcpAccessibleMemoryIds,
 } from '../../modules/core/mcp/access-control.js';
 import {
-  canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireMemoryManageAccess, requireMemoryWriteAccess,
+  canReadApp, canReadMemoryRecord, filterReadableMemoryRecords, getAccessibleMemoryIds, nodeBranchScopes, requireAppRead, requireMemoryManageAccess, requireMemoryWriteAccess,
   withoutRequestCaches, type Context, type ContextBase,
 } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
 import { newWarningScope, taskMemoryCoversTargetReaders } from '../../modules/core/api/graphql/schema/resolvers.memoryConfigWarnings.js';
@@ -69,6 +69,8 @@ const bound = () => ({ appId: w.app!, sessionId: w.session!, clientId: `app:${w.
 /** #1880 (S4): a worker session's credential of `userId` (the holder). The rule narrows after the holder's gates, except at the record gate and the write and manage gates' entry, where it is asked first. */
 const credOf = (userId: string) =>
   ({ ...userAuth(userId), roles: [], appId: w.app!, sessionId: w.session!, workerCredential: { id: 'credential', sessionId: w.session!, workerId: 'worker' } }) as AuthContext;
+/** The organization's App as the App read gate takes it. */
+const appOf = () => db.app.findUniqueOrThrow({ where: { id: w.app! }, select: { id: true, organizationId: true, ownerUserId: true, deletedAt: true } });
 /** A run of the organization's App with no user: holds the App's read grants and its write grant. */
 let userless: AuthContext;
 /** The key of solo's App (a person's App): reads solo's personal memory by the personal App key rule. */
@@ -148,6 +150,9 @@ const GATE_CALLS: Array<[string, () => Promise<unknown>]> = [
   ['sessionCredentialReach.allows, MCP canWriteToMemory', () => canWriteToMemory(db, credOf(w.owner!), w.team!)],
   ['sessionCredentialReach.allows, GraphQL requireMemoryWriteAccess (entry, before the install memory\'s own audience)', () => requireMemoryWriteAccess(ctxOf(credOf(w.owner!)), w.install!)],
   ['sessionCredentialReach.allows, GraphQL requireMemoryManageAccess (entry)', async () => requireMemoryManageAccess(ctxOf(credOf(w.owner!)), await fullRow('team'))],
+  // hadron-internal#202: the App read gate, after the holder's arms (the App's member is admitted by them).
+  ['sessionCredentialReach.appsReached, GraphQL requireAppRead', async () => requireAppRead(ctxOf(credOf(w.member!)), await appOf())],
+  ['sessionCredentialReach.appsReached, GraphQL canReadApp', async () => canReadApp(ctxOf(credOf(w.member!)), await appOf())],
   ['readGrantReach.reach, MCP canReadMemory', () => canReadMemory(db, userless, w['k:granted']!)],
   ['readGrantReach.reach, MCP filterReadableMemoryIds', () => filterReadableMemoryIds(db, userless, [w['k:granted']!])],
   ['readGrantReach.reach, GraphQL getAccessibleMemoryIds', () => getAccessibleMemoryIds(ctxOf(userless), w['k:granted']!)],
@@ -296,7 +301,7 @@ const MEMBERS = {
   personOwnedAppIdMembers: ['isMember', 'members'],
   appIdMemberRecord: ['memberApp'],
   boundSessionReach: ['ids', 'reach', 'writes'],
-  sessionCredentialReach: ['appliesTo', 'allows'],
+  sessionCredentialReach: ['appliesTo', 'allows', 'appsReached'],
   readGrantReach: ['reach', 'reachDetail', 'reachesAnyone'],
   runWriteGrant: ['admits'],
   ownAppIdMemory: ['mayBe', 'reach'],
@@ -406,6 +411,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       sessionCredentialReach: {
         ...p.sessionCredentialReach,
         allows: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.allows(ask); },
+        appsReached: (ask) => { clients.push(ask.db); return p.sessionCredentialReach.appsReached(ask); },
       },
       boundSessionReach: {
         ...p.boundSessionReach,
@@ -820,7 +826,7 @@ describe('the gate asks each rule with its own client, obeys the answer and pass
       personOwnedAppIdMembers: { ...platformMemoryAccessRules.personOwnedAppIdMembers, isMember: fail, members: fail },
       appIdMemberRecord: { ...platformMemoryAccessRules.appIdMemberRecord, memberApp: fail },
       boundSessionReach: { ...platformMemoryAccessRules.boundSessionReach, ids: fail, reach: fail, writes: fail },
-      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail },
+      sessionCredentialReach: { ...platformMemoryAccessRules.sessionCredentialReach, allows: fail, appsReached: fail },
       readGrantReach: { ...platformMemoryAccessRules.readGrantReach, reach: fail, reachDetail: fail, reachesAnyone: fail },
       runWriteGrant: { ...platformMemoryAccessRules.runWriteGrant, admits: fail },
       ownAppIdMemory: { ...platformMemoryAccessRules.ownAppIdMemory, mayBe: () => { throw fault; }, reach: fail },

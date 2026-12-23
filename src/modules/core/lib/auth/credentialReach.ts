@@ -46,6 +46,5 @@ export async function narrowAppsToCredentialReach<A extends CredentialReachApp>(
 
 /** The point form: may the caller keep this one App on an App read? */
 export async function credentialReachesApp(db: DbClient, caller: AuthContext, app: CredentialReachApp): Promise<boolean> {
-  if (!credentialIsNarrowed(caller)) return true;
   return (await narrowAppsToCredentialReach(db, caller, [app])).length === 1;
 }
