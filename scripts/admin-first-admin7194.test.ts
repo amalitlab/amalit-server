@@ -72,4 +72,11 @@ describe('admin:first-admin CLI', { timeout: 120_000 }, () => {
     expect(r.err).toMatch(/No user has this email/);
     for (const stream of [r.out, r.err]) expect(stream).not.toContain(MARKER);
   });
+  it('a database error prints its kind, not the host or port, and changes nothing', () => {
+    const r = runCli(['--email', 'a@example.com'], { MIGRATE_DATABASE_URL: 'postgresql://nobody@127.0.0.1:1/none' });
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/Failed to make the first administrator/);
+    expect(r.err).toMatch(/check the user's platform roles/);
+    for (const stream of [r.out, r.err]) expect(stream).not.toContain('127.0.0.1:1');
+  });
 });

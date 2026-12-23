@@ -53,13 +53,15 @@ async function main(): Promise<void> {
   const db = new PrismaClient({ datasourceUrl: process.env[variable] });
   try {
     const { user, before } = await promoteFirstAdmin(db, { email: parsed.email! });
-    console.log(`\n✓ User ${user.id} is now a platform ADMIN (roles were: ${before.join(',') || 'none'}).`);
-    console.log('Next: `pnpm admin:mint-token --email <email>` mints a key for them if you need one.');
+    console.log(`\n✓ User ${user.id} is now a platform ADMIN. Their platform roles (${before.join(',') || 'none'}) were replaced by ADMIN.`);
+    console.log(`Next: \`pnpm admin:mint-token --user-id ${user.id}\` mints a key for them if you need one.`);
   } catch (err) {
     if (err instanceof FirstAdminError) {
       console.error(`Error: ${err.message}`);
     } else {
-      console.error('Failed to make the first administrator:', err);
+      // Not the error itself: a connection error can carry the database host and port. Name its kind and code only.
+      const e = err as { name?: string; code?: string };
+      console.error(`Failed to make the first administrator (${[e?.name, e?.code].filter(Boolean).join(' ') || 'unexpected error'}); check the user's platform roles before running it again.`);
     }
     process.exitCode = 1;
   } finally {
