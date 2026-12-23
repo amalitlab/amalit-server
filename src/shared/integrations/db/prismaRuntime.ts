@@ -13,14 +13,19 @@
 import { createRequire } from 'node:module';
 import type { Prisma } from '../../../generated/prisma/index.js';
 
-const runtime = createRequire(import.meta.url)('../../../generated/prisma/runtime/library.js') as {
-  PrismaClientKnownRequestError: typeof Prisma.PrismaClientKnownRequestError;
-  PrismaClientUnknownRequestError: typeof Prisma.PrismaClientUnknownRequestError;
-  sqltag: typeof Prisma.sql;
-};
-
-export const PrismaClientKnownRequestError = runtime.PrismaClientKnownRequestError;
-export type PrismaClientKnownRequestError = Prisma.PrismaClientKnownRequestError;
-export const PrismaClientUnknownRequestError = runtime.PrismaClientUnknownRequestError;
-export type PrismaClientUnknownRequestError = Prisma.PrismaClientUnknownRequestError;
-export const sql = runtime.sqltag;
+/** The values of the client's `Prisma` namespace that need no schema. Write `prismaRuntime.sql` where the client offers `Prisma.sql`. */
+export const prismaRuntime = (() => {
+  const library = createRequire(import.meta.url)('../../../generated/prisma/runtime/library.js') as
+    Pick<typeof Prisma, 'PrismaClientKnownRequestError' | 'PrismaClientUnknownRequestError' | 'PrismaClientValidationError'
+      | 'PrismaClientInitializationError' | 'PrismaClientRustPanicError' | 'join' | 'empty'> & { sqltag: typeof Prisma.sql };
+  return {
+    PrismaClientKnownRequestError: library.PrismaClientKnownRequestError,
+    PrismaClientUnknownRequestError: library.PrismaClientUnknownRequestError,
+    PrismaClientValidationError: library.PrismaClientValidationError,
+    PrismaClientInitializationError: library.PrismaClientInitializationError,
+    PrismaClientRustPanicError: library.PrismaClientRustPanicError,
+    sql: library.sqltag,
+    join: library.join,
+    empty: library.empty,
+  };
+})();

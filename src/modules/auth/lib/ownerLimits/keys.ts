@@ -2,7 +2,8 @@
  * The registry of owner-limit keys (#5009). Adding a measure is one entry here and no schema change. Totals are counted when they are
  * asked for. Only `nodes` reads a stored figure (#5078): its answer must equal `countOwnerNodesOnDemand`, the truth.
  */
-import { Prisma } from '../../../../generated/prisma/index.js';
+import type { Prisma } from '../../../../generated/prisma/index.js';
+import { prismaRuntime } from '../../../../shared/integrations/db/prismaRuntime.js';
 import type { OwnerRef } from '../owner.js';
 import { countedFor } from './countsFor.js';
 
@@ -20,8 +21,8 @@ export interface OwnerLimitKeyDef {
 /** The owner predicate on a table (or alias) that stores `organization_id` XOR `owner_user_id`. The column is a constant, never input. */
 function ownedBy(owner: OwnerRef): Prisma.Sql {
   return 'organizationId' in owner
-    ? Prisma.sql`o.organization_id = ${owner.organizationId}`
-    : Prisma.sql`o.owner_user_id = ${owner.userId}`;
+    ? prismaRuntime.sql`o.organization_id = ${owner.organizationId}`
+    : prismaRuntime.sql`o.owner_user_id = ${owner.userId}`;
 }
 
 async function countOf(db: OwnerCountDb, query: Prisma.Sql): Promise<bigint> {
@@ -35,7 +36,7 @@ async function countOf(db: OwnerCountDb, query: Prisma.Sql): Promise<bigint> {
  * A deleted memory keeps its node rows live, so the memory must be live too. This is the figure the stored one must equal: the fallback,
  * and the reference of every pin.
  */
-export const countOwnerNodesOnDemand = (db: OwnerCountDb, owner: OwnerRef): Promise<bigint> => countOf(db, Prisma.sql`
+export const countOwnerNodesOnDemand = (db: OwnerCountDb, owner: OwnerRef): Promise<bigint> => countOf(db, prismaRuntime.sql`
   SELECT count(*) AS n FROM nodes n JOIN memories o ON o.id = n.memory_id
   WHERE ${countedFor(owner)} AND o.deleted_at IS NULL AND n.deleted_at IS NULL`);
 
@@ -45,7 +46,7 @@ export const countOwnerNodesOnDemand = (db: OwnerCountDb, owner: OwnerRef): Prom
  * them in), so a check inside a writing transaction counts what it already wrote. The stored figure is only an input to this sum
  * (hrn:node:hadronmemory.com:specs:cor:acl:150:03): never serve it.
  */
-const countOwnerNodesFromTotals = (db: OwnerCountDb, owner: OwnerRef): Promise<bigint> => countOf(db, Prisma.sql`
+const countOwnerNodesFromTotals = (db: OwnerCountDb, owner: OwnerRef): Promise<bigint> => countOf(db, prismaRuntime.sql`
   SELECT COALESCE(sum(f.n), 0)::bigint AS n FROM (
     SELECT memory_id, live_nodes AS n FROM memory_node_totals
     UNION ALL SELECT memory_id, delta FROM memory_node_pending
@@ -66,7 +67,7 @@ export const OWNER_LIMIT_KEYS: Readonly<Record<OwnerLimitKey, OwnerLimitKeyDef>>
   memories: {
     unitNoun: { one: 'memory', many: 'memories' },
     settable: true,
-    count: (db, owner) => countOf(db, Prisma.sql`
+    count: (db, owner) => countOf(db, prismaRuntime.sql`
       SELECT count(*) AS n FROM memories o
       WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL AND o.app_id IS NULL AND o.is_install_memory = false
         AND o.class IN ('knowledge', 'group', 'personal', 'private')`),
@@ -74,12 +75,12 @@ export const OWNER_LIMIT_KEYS: Readonly<Record<OwnerLimitKey, OwnerLimitKeyDef>>
   agents: {
     unitNoun: { one: 'agent', many: 'agents' },
     settable: true,
-    count: (db, owner) => countOf(db, Prisma.sql`SELECT count(*) AS n FROM agents o WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL`),
+    count: (db, owner) => countOf(db, prismaRuntime.sql`SELECT count(*) AS n FROM agents o WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL`),
   },
   apps: {
     unitNoun: { one: 'app', many: 'apps' },
     settable: true,
-    count: (db, owner) => countOf(db, Prisma.sql`SELECT count(*) AS n FROM apps o WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL`),
+    count: (db, owner) => countOf(db, prismaRuntime.sql`SELECT count(*) AS n FROM apps o WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL`),
   },
   /**
    * #5017 (A10): the bytes of the owner's files, as a 64-bit sum, counted until they are reclaimed. A file counts while its row is attached
@@ -94,7 +95,7 @@ export const OWNER_LIMIT_KEYS: Readonly<Record<OwnerLimitKey, OwnerLimitKeyDef>>
   assetBytes: {
     unitNoun: { one: 'byte of files', many: 'bytes of files' },
     settable: true,
-    count: (db, owner) => countOf(db, Prisma.sql`
+    count: (db, owner) => countOf(db, prismaRuntime.sql`
       SELECT COALESCE(sum(a.size_bytes), 0)::bigint AS n FROM assets a JOIN memories o ON o.id = a.memory_id
       WHERE ${countedFor(owner)} AND a.deleted_at IS NULL AND a.scan_status <> 'BLOCKED'`),
   },
@@ -108,7 +109,7 @@ export const OWNER_LIMIT_KEYS: Readonly<Record<OwnerLimitKey, OwnerLimitKeyDef>>
   nodeBytes: {
     unitNoun: { one: 'byte of node data', many: 'bytes of node data' },
     settable: false,
-    count: (db, owner) => countOf(db, Prisma.sql`
+    count: (db, owner) => countOf(db, prismaRuntime.sql`
       SELECT COALESCE(SUM(COALESCE(n.stored_bytes, 0)::bigint + COALESCE(n.revision_bytes, 0)), 0)::bigint AS n
       FROM nodes n JOIN memories o ON o.id = n.memory_id
       WHERE ${ownedBy(owner)} AND o.deleted_at IS NULL AND n.deleted_at IS NULL`),
