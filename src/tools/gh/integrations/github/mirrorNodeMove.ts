@@ -42,7 +42,7 @@ import type { NodeForGit } from './writeNodeToGit.js';
 /**
  * The mirror's writers, loaded only when a move touches a repository. Most moves touch none, and these files import about
  * a hundred more (the GitHub client, the sync, the event bus). The test setup loads this file before every test file
- * (`nodesMoved` in `src/composition/test/fillAboveCore.ts`), so static imports here cost every test file that graph
+ * (`nodesMoved` in `src/tools/gh/test/fill.ts`), so static imports here cost every test file that graph
  * (hadron-server#8004). A test's `vi.mock` of any of them applies to these loads as it did to static imports.
  */
 async function gitWriters() {

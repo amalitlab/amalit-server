@@ -123,7 +123,7 @@ describe('#632 real principal access matrix', () => {
       expect(spy.mock.calls[0][1]).toMatchObject({ query: 'orchard', mode: 'keyword', filter: { memoryRefs: [memories.attached.id] }, limit: 10, expand: 0, includeTotal: false });
       expect(spy.mock.calls[0][2]).toMatchObject({ clientId: c.principal.clientId, appId, userId });
       expect(c.log).toHaveBeenCalledTimes(1);
-      expect(c.log).toHaveBeenCalledWith('hadron_find_nodes (1 results)');
+      expect(c.log).toHaveBeenCalledWith('amalit_find_nodes (1 results)');
     } finally { spy.mockRestore(); }
   });
 
@@ -324,7 +324,7 @@ describe('#5489 the run tool never reaches chat-message or comment nodes by nami
     const c = await context(true);
     const spy = vi.spyOn(Q, 'findNodes');
     try {
-      await expect(call(c, { memoryUrn: memories.attached.urn, ...filter })).rejects.toThrow(/hadron_find_nodes: expected/);
+      await expect(call(c, { memoryUrn: memories.attached.urn, ...filter })).rejects.toThrow(/amalit_find_nodes: expected/);
       expect(spy).not.toHaveBeenCalled();
     } finally { spy.mockRestore(); }
   });

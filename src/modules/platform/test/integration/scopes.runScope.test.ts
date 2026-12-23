@@ -135,7 +135,7 @@ describe('the snapshot on the run', () => {
   });
 });
 
-describe('hadron_spawn is scope-bearing (plan §3.3)', () => {
+describe('amalit_spawn is scope-bearing (plan §3.3)', () => {
   it('an explicit scope_ref overrides the parent lens for every child AND every callback run; absent, the parent snapshot flows to all', async () => {
     const lens = await M.createScope({}, { input: { name: 'lens', organizationRef: orgA.urn, memoryRefs: [memA1.urn] } }, ctx(admin.id));
     const other = await M.createScope({}, { input: { name: 'other', organizationRef: orgA.urn, memoryRefs: [memA2.urn] } }, ctx(admin.id));

@@ -1,5 +1,5 @@
 /**
- * #1332 (cor:dmo:160:01): `hadron_record_content_validation`, the run tool a flow uses to record
+ * #1332 (cor:dmo:160:01): `amalit_record_content_validation`, the run tool a flow uses to record
  * the result of running a node's validation task. A thin call into the one write path, the
  * `recordNodeContentValidationReport` resolver, under the run principal: the gates, the ordered
  * refusals and the reporter are computed there. The reporter is THIS run, derived from the run
@@ -17,7 +17,7 @@ import type { RunToolDef } from './types.js';
 import { isOwnedBy, requireOwnerRefOf } from '../../../../auth/lib/owner.js';
 
 export const amalitRecordContentValidation: RunToolDef = {
-  name: 'hadron_record_content_validation',
+  name: 'amalit_record_content_validation',
   description:
     'Record the result of running a node\'s validation task on one revision of the node. Advisory: it never edits the node. ' +
     'validationTaskRef is the task the node\'s role rule names now, validationTaskRevision the task revision that ran. ' +

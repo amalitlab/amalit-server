@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Step 4 of the Hadron → Amalit rename (#4534), pull request 1: the MCP tools become `amalit_*`.
+// Step 4 of the Hadron → Amalit rename (#4534): the MCP tools (pull request 1) and the run tools (pull request 2) become
+// `amalit_*`.
 //
 // The script is the change, as in step 1: review the lists below. After merging main, re-run it instead of resolving
 // conflicts in renamed text by hand; it is idempotent.
@@ -12,7 +13,8 @@
 //   UPDATE_TOOL_GOLDEN=1 pnpm -s vitest run src/modules/platform/mcp/server.sharedToolShapes2260.test.ts
 //
 // It changes only names on the closed lists. `hadron_*` is also the prefix of database functions, triggers and test
-// databases, and of the run tools (stored policies and flows name those: pull request 2); neither is touched.
+// databases; those are not touched. A name an MCP tool and a run tool share is renamed everywhere: there is no run-tool
+// context to keep a former name in (pull request 1 had one, as a hand-made list; BLIND F2 on #7715).
 
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -64,20 +66,12 @@ const RETIRED = [
   'chatbot_list_personas', 'chatbot_run_persona', 'task_untracked', 'task_untracked_list', 'task_untracked_claim',
   'start_agent_session', 'link_memory_to_user',
 ];
-/** MCP tools whose name a run tool also has: in a run-tool context (below) the name stays until pull request 2. */
-const SHARED_WITH_RUN_TOOLS = new Set([
-  'create_grant', 'create_node', 'find_nodes', 'record_content_validation', 'task_create', 'update_node',
-]);
-
-/** Files whose tools are run tools. */
-const RUN_TOOL_FILES = [
-  /^src\/.*\/(runner|jobs|llm)\//,
-  /^src\/composition\/test\/appRun\.personalOwner5077\.test\.ts$/,
-  /^src\/modules\/platform\/test\/e2eScriptFlow\.ts$/,
-  /^src\/modules\/core\/lib\/retrieval\/nodeWhere\.integration\.test\.ts$/, // a flow node's `data.tools`
+/** Run tools (src/composition/lib/runner/tools/index.ts): stored flows and policies keep their former names, which
+ *  src/modules/platform/lib/runner/runToolNames.ts translates. Names an MCP tool also has are on LIVE. */
+const RUN = [
+  'child_runs', 'fail', 'list_grants', 'log', 'read_node', 'read_secret', 'send_email', 'send_sms', 'spawn', 'store_file',
+  'team_snapshot', 'withdraw_grant',
 ];
-/** Lines elsewhere that name a run tool. */
-const RUN_TOOL_LINE = /\brun tool\b|resolveRunTools|runner's (?:own )?hadron_|runner `hadron_|\btool\.hadron_|script\.call\.tool|live headless path|tools\.find\(\(t\) => t\.name|\btool: 'hadron_\w+', args: \{/;
 
 const SKIP_PATH = [
   /^prisma\/migrations\//,
@@ -85,16 +79,17 @@ const SKIP_PATH = [
   /^scripts\/rename\//,
   /^AGENTS\.md$/, // tells agents which tools to call NOW: it follows when the host they use serves the new names
   /^src\/shared\/mcp\/renamedToolNames\.ts$/, // the table of former names
+  /^src\/modules\/platform\/lib\/runner\/runToolNames\.ts$/, // the table of former run-tool names
   /^src\/shared\/lib\/renamedRequestNames/, // former cookies
-  /toolRename4534\.test\.ts$/,
-  /taskIntakeRetired4085\.test\.ts$/, // names run tools only, two of them retired: pull request 2
+  /[Tt]oolRename4534\.test\.ts$/, // call and store the former names on purpose
+  /taskIntakeRetired4085\.test\.ts$/, // pins that retired names are gone under both prefixes
   /toolSurface2260\.json$/, // generated
 ];
 /** The version log says what a version shipped, under the names it had then. */
 const VERSION_LOG = 'src/composition/mcp/deploymentInfo.ts';
 const isVersionLogLine = (line) => line.startsWith('//');
 
-const names = [...LIVE, ...SWITCHED_OFF, ...RETIRED].sort((a, b) => b.length - a.length);
+const names = [...LIVE, ...RUN, ...SWITCHED_OFF, ...RETIRED].sort((a, b) => b.length - a.length);
 const NAME = new RegExp(`(?<![A-Za-z0-9_])hadron_(${names.join('|')})(?![A-Za-z0-9_])`, 'g');
 /** Names built or matched by part: hadron_${op}_node, `hadron_set_active_*`, 'hadron_chatbot_'. */
 const PART = /(?<![A-Za-z0-9_])hadron_(?=\$\{|\*|(?:set_active|register|chatbot)_(?![a-z])|(?:create|update)_\$\{)/g;
@@ -105,12 +100,9 @@ for (const path of files) {
   if (SKIP_PATH.some((re) => re.test(path)) || !/\.(ts|mts|js|mjs|json|md|sh|ya?ml|prisma|example)$|Dockerfile/.test(path)) continue;
   const before = readFileSync(path, 'utf8');
   if (!/hadron_|\b[Aa] [`'"]?amalit_/.test(before)) continue;
-  const runFile = RUN_TOOL_FILES.some((re) => re.test(path));
   const after = before.split('\n').map((line, i) => {
     if (path === VERSION_LOG && isVersionLogLine(line)) return line;
-    const runLine = runFile || RUN_TOOL_LINE.test(line);
-    let out = line.replace(NAME, (all, tool) => (runLine && SHARED_WITH_RUN_TOOLS.has(tool) ? all : `amalit_${tool}`));
-    if (!runFile) out = out.replace(PART, 'amalit_');
+    let out = line.replace(NAME, 'amalit_$1').replace(PART, 'amalit_');
     out = out.replace(/\b([Aa]) (?=[`'"]?amalit_)/g, '$1n '); // "a hadron_x call" → "an amalit_x call"
     if (check && out !== line) console.log(`${path}:${i + 1}: ${line.trim().slice(0, 160)}`);
     return out;

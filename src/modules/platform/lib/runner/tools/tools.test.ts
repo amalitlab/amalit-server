@@ -14,7 +14,7 @@ import {
 
 const stubCtx = (log = vi.fn()) => ({ log, db: {} as never, run: {} as never, principal: {} as never });
 
-describe('hadron_log', () => {
+describe('amalit_log', () => {
   it('writes to the hop trail sink and reports success', async () => {
     const log = vi.fn();
     const out = await amalitLog.execute(stubCtx(log), { message: 'branching on urgency' });
@@ -24,7 +24,7 @@ describe('hadron_log', () => {
   });
 });
 
-describe('hadron_fail', () => {
+describe('amalit_fail', () => {
   it('throws AuthorFailError carrying the author reason (D-TL-6: intent, not malfunction)', async () => {
     await expect(
       amalitFail.execute(stubCtx(), { reason: 'note lacks a recipient' }),
@@ -38,14 +38,14 @@ describe('hadron_fail', () => {
 
 describe('resolveRunTools', () => {
   it('always-on set is present exactly once, even when redundantly declared', () => {
-    const { tools, unknown } = resolveRunTools(['hadron_log']);
+    const { tools, unknown } = resolveRunTools(['amalit_log']);
     expect(unknown).toEqual([]);
-    expect(tools.filter((t) => t.name === 'hadron_log')).toHaveLength(1);
-    expect(tools.map((t) => t.name).sort()).toEqual(['hadron_fail', 'hadron_log']);
+    expect(tools.filter((t) => t.name === 'amalit_log')).toHaveLength(1);
+    expect(tools.map((t) => t.name).sort()).toEqual(['amalit_fail', 'amalit_log']);
   });
 
   it('reports unknown names for the loud NODE_LOAD_FAILED path (D-TL-6)', () => {
-    const { unknown } = resolveRunTools(['hadron_teleport', 'hadron_log']);
+    const { unknown } = resolveRunTools(['hadron_teleport', 'amalit_log']);
     expect(unknown).toEqual(['hadron_teleport']);
   });
 
