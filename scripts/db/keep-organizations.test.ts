@@ -37,7 +37,7 @@ import {
 } from './keep-organizations/apply.js';
 import { inputDigest, type KeepInput, movedDigest, readCatalog, removedDigest } from './keep-organizations/engine.js';
 import { DERIVED_COLUMNS, mentionClass, REWRITE_TRIGGERS } from './keep-organizations/mentions.js';
-import { scannable } from './keep-organizations/rename.js';
+import { type Moved, scannable } from './keep-organizations/rename.js';
 import { RULES } from './keep-organizations/rules.js';
 
 /** `check` with its lines only. Every argument is given: `removed` has no default (#8000 item 1); `null` is no plan. */
@@ -625,6 +625,9 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       { kind: 'agent', old: 'gone.test:top', new: 'client.test:top' },
       { kind: 'memory', old: 'gone.test:agent-sys', new: 'client.test:agent-sys' },
     ]);
+    // #8135 item 2: the hash a real plan writes is the one `check` computes from the plan file's `moved` (read back
+    // from JSON), so a plan with renames is accepted, not only one with none.
+    expect(p.movedHash).toBe(movedDigest(JSON.parse(JSON.stringify(p)).moved));
     await markCopy(url, SAFE);
     await apply(url, SHARED, p.hash, SAFE);
     expect(
@@ -667,6 +670,8 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
         await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, RENAMED),
       ),
     ).toEqual(['agent_tasks.title names a renamed URN: 1', 'nodes.content names a renamed URN: 1']);
+    // With no plan's renames, the named Agents' own old URNs (`keepAgents`: gone.test:top) are still looked for, so the
+    // title that names gone.test:top still fails.
     expect(
       failures(await check(url, SHARED, SAFE, { 'agent_tasks.assigned_by_agent_id > agents': 1 }, undefined, null, [])),
     ).toEqual(['agent_tasks.title names a renamed URN: 1']);
@@ -936,6 +941,17 @@ describe('keep-organizations: shared Agents of an organization that goes (#7862)
       await column(`SELECT right(data->>'a', 18) || ' ' || (data->>'n') || ' ' || length(data->>'a') AS v FROM nodes WHERE id = 'n-k-client'`),
     ).toEqual([` client.test:agent 1.10 ${big.length + 18}`]);
   });
+  it('the hash of moved changes with an entry, its order and its kind (#8135 item 2)', () => {
+    const a: Moved = { kind: 'agent', old: 'gone.test:a', new: 'client.test:a' };
+    const m: Moved = { kind: 'memory', old: 'gone.test:m', new: 'client.test:m' };
+    const hashes = [[], [a], [a, m], [m, a], [{ ...a, kind: 'memory' as const }], [{ ...a, new: 'client.test:b' }]].map(
+      (list) => movedDigest(list),
+    );
+    expect(new Set(hashes).size).toBe(hashes.length);
+    // Key order in the file does not matter: the hash reads the three fields by name.
+    expect(movedDigest([{ new: a.new, old: a.old, kind: a.kind }])).toBe(movedDigest([a]));
+  });
+
   it('names, for every derived column, a trigger the rename runs', () => {
     for (const [column, trigger] of Object.entries(DERIVED_COLUMNS))
       expect([column, REWRITE_TRIGGERS[trigger]]).toEqual([column, 'run']);
@@ -1373,12 +1389,17 @@ describe('keep-organizations: the guards', () => {
         'moved was edited: make the plan again',
       );
       expect(
-        command(url, 'check', good, safe, file('movedRehashed.json', { ...lostRename, movedHash: p.movedHash }))
+        command(url, 'check', good, safe, file('movedOldHash.json', { ...lostRename, movedHash: p.movedHash }))
           .stderr,
       ).toContain('moved was edited: make the plan again');
       expect(
         command(url, 'check', good, safe, file('noMovedHash.json', { ...p, movedHash: undefined })).stderr,
       ).toContain('the plan has no movedHash: make the plan again');
+      // The stated limit: whoever rewrites `moved` and writes its hash too gets past this guard (no tamper guard).
+      const rehashed = { ...lostRename, movedHash: movedDigest(lostRename.moved as Moved[]) };
+      expect(command(url, 'check', good, safe, file('movedRehashed.json', rehashed)).stderr).not.toContain(
+        'moved was edited',
+      );
       expect(p.movedHash).toBe(movedDigest([]));
       const sharing = file('sharing.json', { ...INPUT, keepAgents: ['gone.test:agent'] });
       const sharingPlan = { ...p, input: inputDigest({ ...INPUT, keepAgents: ['gone.test:agent'] }), moved: undefined };
