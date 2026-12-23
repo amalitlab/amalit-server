@@ -2583,6 +2583,25 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
   // legacy pass, which stays main's.
   const blankEndsRun: boolean[] = new Array<boolean>(lines.length).fill(false);
   if (!legacy) for (let j = i - 2; j >= 0; j -= 1) blankEndsRun[j] = lines[j + 1]!.trim() === '' || (LIST_MARKER_LINE.test(lines[j + 1]!) && blankEndsRun[j + 1]!);
+  const setextUnderlineAt = (j: number): boolean => {
+    if (!/^-[ \t]*\r?$/.test(lines[j]!) || j === 0) return false;
+    // Nothing but blank lines between it and the fence: a block there (an HTML block, code) may hold the fence.
+    for (let k = j + 1; k < i; k += 1) if (lines[k]!.trim() !== '') return false;
+    let top = j - 1;
+    for (; top >= 0 && lines[top]!.trim() !== ''; top -= 1) {
+      const l = lines[top]!;
+      if (/^[ \t]/.test(l) || /^(?:[-*+]|\d{1,9}[.)])[ \t]+\S/.test(l) || /^(?:>|#|`{3}|~{3}|=+[ \t]*\r?$|-[ \t]*\r?$)/.test(l) ||
+        /^([-*_])(?:[ \t]*\1){2,}[ \t]*\r?$/.test(l)) return false;
+      if (l.startsWith('<') && (type7Above()[top] ?? true)) return false;
+    }
+    top += 1;
+    if (/^(?:[-*+]|\d{1,9}[.)])[ \t]*\r?$/.test(lines[top]!)) return false;
+    const state = blockStates().get(lineStarts()[top]!);
+    if (state === undefined || state.fence !== null || state.opened) return false;
+    // A `<` line that starts a block in the walk (types 1 to 6) is no paragraph text either.
+    for (let k = top; k < j; k += 1) if (lines[k]!.startsWith('<') && (blockStates().get(lineStarts()[k + 1]!)?.opened ?? true)) return false;
+    return true;
+  };
   for (let j = i - 1; j >= 0; j -= 1) {
     const above = lines[j]!;
     if (above.trim() === '') continue;
@@ -2609,6 +2628,13 @@ function lastFenceInContainer(text: string, legacy = false, spacedBreaks = !lega
       if (breakIndent === 0) return markedItem ? 'marked-item' : false;
       continue;
     }
+    // #6600 (comment 4): a bare `-` at column 0 right under paragraph text is a setext underline in every reader, not an empty item (an empty
+    // item interrupts no paragraph): the heading leaves no container open, so the fence below it is at the top level. Taken only where the
+    // paragraph is plainly one: every line of its run (back to a blank line or the start) at column 0, none a list marker with content, a
+    // quote, a heading, a fence, a thematic break, a setext underline or a `<` line an HTML block may start at, its first line no bare marker
+    // (that would be an empty item), no fence or HTML block open at that first line, and only blank lines between the underline and the fence.
+    // Not in the legacy pass, which stays main's.
+    if (item && !legacy && setextUnderlineAt(j)) return markedItem ? 'marked-item' : false;
     if (item) {
       const blankItem = above.slice(item[0].length).trim() === '';
       // #6416: an item that starts with a blank line and has a blank line next is empty and ends there (CommonMark 5.2): it holds nothing below it.
