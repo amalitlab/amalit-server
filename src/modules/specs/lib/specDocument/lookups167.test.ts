@@ -113,3 +113,33 @@ describe('the line lookups', () => {
     expect(new Lookups('a\r \nb\r \n').blankLineAfterBareCr(2)).toBe(5);
   });
 });
+
+describe('a kept answer of -1', () => {
+  it('holds for every later place: a search that found nothing is not run again', () => {
+    const meter: LookupMeter = { chars: 0 };
+    const look = new Lookups('abcabc', meter);
+    expect(look.index('z', 1)).toBe(-1);
+    const read = meter.chars;
+    expect(look.index('z', 4)).toBe(-1);
+    expect(look.match('p', /z/g, 1).at).toBe(-1);
+    const afterMatch = meter.chars;
+    expect(look.match('p', /z/g, 5)).toMatchObject({ at: -1, end: -1 });
+    expect(meter.chars).toBe(afterMatch);
+    expect(read).toBeGreaterThan(0);
+  });
+  it('does not hold for an earlier place than the one it was found from', () => {
+    const look = new Lookups('zabc');
+    expect(look.index('z', 1)).toBe(-1);
+    expect(look.index('z', 0)).toBe(0);
+  });
+  it('blankLineAfterBareCr keeps -1 for later places only', () => {
+    const meter: LookupMeter = { chars: 0 };
+    const look = new Lookups('a\rb\r\r \nc\rd', meter);
+    expect(look.blankLineAfterBareCr(5)).toBe(-1);
+    const read = meter.chars;
+    expect(look.blankLineAfterBareCr(8)).toBe(-1);
+    expect(meter.chars).toBe(read);
+    // From an earlier place the answer is another one: the blank line is found again.
+    expect(look.blankLineAfterBareCr(0)).toBe(3);
+  });
+});

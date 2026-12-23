@@ -306,6 +306,8 @@ describe('the output is the one the pass gave before', () => {
   it.each([
     ['the opener`s kind', '<!\n\n[a]: u "<!x, </ q<style x<title>"\n'],
     ['the first start after the opener', '<!\n\nq <!x,`<title x` <! <title>\n'],
+    // The off-by-one of `paragraphReachesStart` (an answer kept for `from <= readFrom + 1`) is no break: a search from there reads the same last
+    // line, cut at its own start, and gives the same answer (hadron-internal#167).
     ['the paragraph before a start', '<!\n\nq <!x,q <!\np\nq <title>\n'],
     ['the paired run before a start', '<!\n\nq <!x, ` <! <title>\n\n`\n'],
     ['the definition above', '[a]: /u\n<!x>\n\n[b]: /u x y\n<!x<title>\n'],
@@ -320,6 +322,18 @@ describe('the output is the one the pass gave before', () => {
     ['a blank line after a bare CR', '`\r \nx <a`'],
     ['the blank line after a bare CR', '`\r \nb` c <a` d'],
   ])('for a second question about %s', (_label, body) => { expectSame(body); });
+
+  // Bodies that tell apart a deliberate break of the pass (hadron-internal#167). Each was found by running the pass with the break against the
+  // reference; the break is named, and the body is the shortest the search left.
+  it.each([
+    ['an end tag whose end is its first bracket, not the one after a quoted value', '</c =\'>\'>'],
+    ['the same, after a carriage return', '</b\r=">">'],
+    ['a comment end searched from the second character of its opener (`<!--!>`)', '<!<script><!--!></script>'],
+    ['the earlier of a bare-CR blank line and a bare-CR list item (the later one is no cut)', '``\r- <A``\r\r\n'],
+    ['a bare-CR blank line shared by two openers', '`a `b\r \nc` d` <a'],
+    ['whether a list item is among the open paragraph\'s containers, kept while the containers stay the same', '>b\n><?>\n1. a\n><?><?><?'],
+    ['the same, with a bullet item above quotes', '- ~\n><?>\n>>e\n>><?><!<script>'],
+  ])('for a break the other bodies miss: %s', (_label, body) => { expectSame(body); });
 
   it.each([1, 2, 3, 4])('for a generated corpus, seed %i', (seed) => {
     const next = corpus(seed, bodies);
