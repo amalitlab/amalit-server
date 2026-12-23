@@ -4,8 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { mergeResolverMaps } from '../../shared/lib/moduleManifest.js';
-import { FIXED_FIELD_COST, FIXED_LIST_SIZE, withModuleEntries } from '../api/graphql/admissionComplexity.js';
+import { withModuleEntries } from '../api/graphql/admissionComplexity.js';
 import { moduleManifests } from '../modules.js';
+import { FIXED_FIELD_COST, FIXED_LIST_SIZE } from '../api/graphql/fullAdmissionTables.js';
 
 describe('#6896 a module merges its resolver maps with no field twice', () => {
   it('keeps every field of maps that do not overlap, in order', () => {

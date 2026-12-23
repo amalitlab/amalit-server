@@ -1,0 +1,126 @@
+name: Memory-only Server
+
+# hadron-server#6899, pull request 4 (slice 35 of #6864). ADVISORY: not a required check, not in the merge queue (a queue run
+# adds nothing a PR-head run does not show). It starts the memory-only server (`src/composition/memoryOnly/index.ts`: `auth`
+# and `core` alone) the way the image would, on a database with nothing in it but the migrations (`prisma migrate deploy`,
+# the image's step), and checks what a person would see:
+#   - it answers /ready; GET /modules lists `auth` and `core` only; there is no /graphql and no /mcp; /core/v1/graphql answers;
+#   - it stops on SIGTERM with exit 0;
+#   - every table a module above `core` owns (scripts/modules/table-owners.tsv) is still empty;
+#   - it refuses to start on a database that records a module it lacks (decision D-2026-12-05-005).
+# Then it runs the memory-only tests (sign-in by a user API key, a memory and a node created, read and found, the refusals
+# compared with the full server's, the erasure, the imports), which `test.yml` also runs.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  memory-only-server:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ADMIN_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      FRESH_URL: postgresql://postgres:postgres@localhost:5432/memory_only_fresh
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hadron_test
+      AMALIT_TEST_MAX_WORKERS: '2'
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hadron_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm prisma generate
+
+      - name: An empty database, migrated as the image migrates it
+        run: |
+          psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE memory_only_fresh"
+          # CREATE EXTENSION vector needs a superuser; the migrator never does it in production either.
+          psql "$FRESH_URL" -v ON_ERROR_STOP=1 -q -c "CREATE EXTENSION IF NOT EXISTS vector"
+          DATABASE_URL="$FRESH_URL" pnpm prisma migrate deploy
+
+      - name: Start the memory-only server, read what it serves, stop it
+        env:
+          DATABASE_URL: ${{ env.FRESH_URL }}
+          NODE_ENV: development
+          PORT: '4600'
+          JWT_SECRET: ci-memory-only-secret-at-least-32-characters
+          RATE_LIMIT_KEYRING: '{"current":"ci","keys":{"ci":"1111111111111111111111111111111111111111111111111111111111111111"}}'
+          AMALIT_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+          EMAIL_FROM: 'CI <noreply@example.test>'
+        run: |
+          node --import tsx src/composition/memoryOnly/index.ts > "$RUNNER_TEMP/memory-only.log" 2>&1 &
+          pid=$!
+          for _ in $(seq 1 90); do curl -fsS http://127.0.0.1:4600/ready >/dev/null 2>&1 && break; kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+          curl -fsS http://127.0.0.1:4600/ready || { cat "$RUNNER_TEMP/memory-only.log"; exit 1; }
+          modules=$(curl -fsS http://127.0.0.1:4600/modules)
+          echo "GET /modules: $modules"
+          test "$modules" = '{"modules":{"auth":{"version":"v1","url":"/auth/v1/graphql"},"core":{"version":"v1","url":"/core/v1/graphql"}}}'
+          for path in /graphql /mcp; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"query":"{ __typename }"}' "http://127.0.0.1:4600$path")
+            echo "POST $path: $code"; test "$code" = 404
+          done
+          answer=$(curl -fsS -X POST -H 'content-type: application/json' -d '{"query":"{ memories { total } }"}' http://127.0.0.1:4600/core/v1/graphql)
+          echo "POST /core/v1/graphql: $answer"
+          echo "$answer" | grep -q '"code":"UNAUTHENTICATED"'
+          kill -TERM "$pid"
+          set +e; wait "$pid"; code=$?; set -e
+          cat "$RUNNER_TEMP/memory-only.log"
+          echo "exit on SIGTERM: $code"; test "$code" = 0
+
+      - name: It recorded auth and core, and wrote no table of a module above core
+        run: |
+          test "$(psql "$FRESH_URL" -Atc "SELECT string_agg(name, ',' ORDER BY name) FROM installed_modules")" = 'auth,core'
+          bad=0
+          while IFS=$'\t' read -r model table owner _; do
+            case "$owner" in shared|auth|core) continue ;; esac
+            n=$(psql "$FRESH_URL" -Atc "SELECT count(*) FROM \"$table\"")
+            if [ "$n" != 0 ]; then echo "::error::$table ($owner) has $n rows"; bad=1; fi
+          done < <(tail -n +2 scripts/modules/table-owners.tsv)
+          exit "$bad"
+
+      - name: It refuses a database that records a module it lacks
+        env:
+          DATABASE_URL: ${{ env.FRESH_URL }}
+          NODE_ENV: development
+          PORT: '4601'
+          JWT_SECRET: ci-memory-only-secret-at-least-32-characters
+          RATE_LIMIT_KEYRING: '{"current":"ci","keys":{"ci":"1111111111111111111111111111111111111111111111111111111111111111"}}'
+          AMALIT_ENCRYPTION_KEY: '0000000000000000000000000000000000000000000000000000000000000000'
+          EMAIL_FROM: 'CI <noreply@example.test>'
+        run: |
+          psql "$FRESH_URL" -v ON_ERROR_STOP=1 -q -c "INSERT INTO installed_modules (name) VALUES ('platform')"
+          set +e; timeout 90 node --import tsx src/composition/memoryOnly/index.ts > "$RUNNER_TEMP/refused.log" 2>&1; code=$?; set -e
+          cat "$RUNNER_TEMP/refused.log"
+          echo "exit: $code"
+          test "$code" != 0 && test "$code" != 124
+          grep -q platform "$RUNNER_TEMP/refused.log"
+
+      - name: The memory-only tests
+        run: pnpm vitest run src/composition/test/memoryOnly src/composition/test/fillerLevel6897.test.ts scripts/modules/check-slot-readers.test.ts
