@@ -38,6 +38,7 @@ import { managedApps } from '../../modules/platform/lib/secrets/access.js';
 import { personalApp } from '../../modules/platform/test/personalAppFixture.js';
 import { managesApp, managesAppBatch } from '../../modules/platform/lib/auth/appManagement.js';
 import { chatServedPromptsById } from '../../modules/platform/api/graphql/schema/resolvers.servedPrompt.js';
+import { canReadAppRun, mayReadAppRunWithoutOrgRole } from '../../modules/platform/api/graphql/schema/resolvers.appRun.js';
 
 const M = resolvers.Mutation as any;
 const S = (resolvers as any).Session;
@@ -624,5 +625,146 @@ describe('hadron-internal#190: the manager predicate asks the credential\'s owne
       expect((await db.appRun.findUniqueOrThrow({ where: { id: run.id } })).status).toBe('RUNNING');
       expect(await attempt(holderCtx(), run.id), `holder on ${appId}`).toBe('OK');
     }
+  }, 60_000);
+});
+
+/**
+ * hadron-internal#191 (QXB A, cor:dmo:050:12): the reads that rest on the holder's read right are bounded by the
+ * credential's reach too. Leo is ADMIN of "away"; his worker Ann's credential is for "home". Every read below answers for
+ * an App, run or organization of "away" exactly as it answers for one that does not exist (or as a caller with no right
+ * to it), while Leo's own key reads it, and the credential still reads its own App's.
+ */
+describe('hadron-internal#191: the run, properties and audit reads ask the credential\'s owner bound', () => {
+  const graphql = async (token: string, query: string, variables: Record<string, unknown>) => {
+    const r = await http('/graphql', token, { query, variables });
+    return r?.errors?.length ? answer(r) : `OK ${JSON.stringify(r?.data)}`;
+  };
+  const mcpGetRun = async (token: string, ref: string) => {
+    const init = await fetch(baseUrl + '/mcp', {
+      method: 'POST',
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: `Bearer ${token}` },
+    });
+    await init.text();
+    const r = await http('/mcp', token, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'amalit_get_run', arguments: { ref } } }, { 'mcp-session-id': init.headers.get('mcp-session-id')! });
+    return r?.result?.content?.map((c: { text: string }) => c.text).join('\n') ?? JSON.stringify(r?.error);
+  };
+  const orgOf = async (appId: string) => (await db.app.findUniqueOrThrow({ where: { id: appId }, select: { organizationId: true } })).organizationId!;
+  /** A run of an organization's App: on Leo's behalf (`userId`), so the own-run arm would admit him too, or of nobody. */
+  const orgRun = async (t: Target, userId: string | null) => db.appRun.create({
+    data: {
+      id: generateId(), organizationId: await orgOf(t.appId), appId: t.appId, agentId: t.agentId, userId, triggerKind: 'MANUAL',
+      entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: `run-of-${t.appId}-${userId ?? 'none'}` },
+    },
+  });
+  const RUN = 'query($r:ID!){appRun(ref:$r){id data}}';
+  const LATEST = 'query($a:String!){latestAppRun(appRef:$a){id data}}';
+  const RUNS_OF_APP = 'query($a:ID!){appRuns(appRef:$a){total items{id data}}}';
+  const RUNS_OF_ORG = 'query($o:ID!){appRuns(orgRef:$o){total items{id data}}}';
+  const PROPERTIES = 'query($a:ID!){app(ref:$a){id properties propertiesRevision}}';
+  const AUDIT = 'query($u:ID!,$r:ID!){effectiveAccess(user:$u,resource:$r){resourceKind canRead}}';
+
+  it('appRun, latestAppRun and MCP amalit_get_run on an organization\'s run: as for an unknown run or App; Leo\'s key reads it', async () => {
+    delete process.env.MCP_SERVING_MODE;
+    for (const userId of [null, holder]) {
+      const run = await orgRun(away, userId);
+      const none = generateId();
+      // `userId: holder` is a run on his behalf, so the own-run arm (`mayReadAppRunWithoutOrgRole`) would admit it.
+      expect(await graphql(cred, RUN, { r: run.id }), `appRun, userId ${userId}`).toBe(await graphql(cred, RUN, { r: none }));
+      expect(await mcpGetRun(cred, run.id), `amalit_get_run, userId ${userId}`).toBe(await mcpGetRun(cred, none));
+      expect(await graphql(key, RUN, { r: run.id })).toContain(`run-of-${away.appId}`);
+      expect(await mcpGetRun(key, run.id)).toContain(run.id);
+    }
+    expect(await graphql(cred, LATEST, { a: away.appId })).toBe(await graphql(cred, LATEST, { a: generateId() }));
+    expect(await graphql(key, LATEST, { a: away.appId })).toContain(`run-of-${away.appId}`);
+    // Its own App's runs, as before.
+    const own = await orgRun(team, holder);
+    expect(await graphql(cred, RUN, { r: own.id })).toContain(`run-of-${team.appId}`);
+    expect(await graphql(cred, LATEST, { a: team.appId })).toContain(`run-of-${team.appId}`);
+    expect(await mcpGetRun(cred, own.id)).toContain(own.id);
+  }, 60_000);
+
+  it('appRuns of an organization\'s App or of the organization: as for an unknown App; Leo\'s key lists them', async () => {
+    await orgRun(away, null);
+    await orgRun(team, null);
+    expect(await graphql(cred, RUNS_OF_APP, { a: away.appId })).toBe(await graphql(cred, RUNS_OF_APP, { a: generateId() }));
+    expect(await graphql(cred, RUNS_OF_ORG, { o: await orgOf(away.appId) })).toBe(await graphql(cred, RUNS_OF_APP, { a: generateId() }));
+    expect(await graphql(key, RUNS_OF_APP, { a: away.appId })).toContain(`run-of-${away.appId}`);
+    expect(await graphql(key, RUNS_OF_ORG, { o: await orgOf(away.appId) })).toContain(`run-of-${away.appId}`);
+    expect(await graphql(cred, RUNS_OF_APP, { a: team.appId })).toContain(`run-of-${team.appId}`);
+    expect(await graphql(cred, RUNS_OF_ORG, { o: await orgOf(team.appId) })).toContain(`run-of-${team.appId}`);
+  }, 60_000);
+
+  it('App.properties of an organization\'s App: null for the credential, as for a caller who may not read them; Leo\'s key reads them', async () => {
+    for (const t of [away, team]) await db.app.update({ where: { id: t.appId }, data: { properties: { mark: `props-${t.appId}` }, propertiesRevision: 3 } });
+    const credAway = await graphql(cred, PROPERTIES, { a: away.appId });
+    expect(credAway).not.toContain(`props-${away.appId}`);
+    if (credAway.startsWith('OK')) expect(credAway).toContain('"properties":null,"propertiesRevision":null');
+    expect(await graphql(key, PROPERTIES, { a: away.appId })).toContain(`props-${away.appId}`);
+    expect(await graphql(cred, PROPERTIES, { a: team.appId })).toContain(`props-${team.appId}`);
+  }, 60_000);
+
+  it('effectiveAccess on an App or organization of "away": as for an unknown resource (self) or a caller who may not audit (another user); Leo\'s key audits', async () => {
+    const awayApp = (await db.app.findUniqueOrThrow({ where: { id: away.appId }, select: { urn: true } })).urn;
+    const awayOrg = (await db.organization.findUniqueOrThrow({ where: { id: await orgOf(away.appId) }, select: { urn: true } })).urn;
+    const teamApp = (await db.app.findUniqueOrThrow({ where: { id: team.appId }, select: { urn: true } })).urn;
+    const absent = `hrn:app:m7970-${s}.test:absent`;
+    // Self-audit: as for an absent resource.
+    expect(await graphql(cred, AUDIT, { u: holder, r: `hrn:app:${awayApp}` })).toBe(await graphql(cred, AUDIT, { u: holder, r: absent }));
+    // Auditing another user: as for a caller who may not audit (no ADMIN of the owning organization).
+    const forbidden = await graphql(cred, AUDIT, { u: zoe, r: `hrn:app:${awayApp}` });
+    expect(forbidden).toBe('FORBIDDEN: Forbidden');
+    expect(await graphql(cred, AUDIT, { u: zoe, r: `hrn:org:${awayOrg}` })).toBe('FORBIDDEN: Forbidden');
+    expect(await graphql(key, AUDIT, { u: zoe, r: `hrn:app:${awayApp}` })).toMatch(/^OK /);
+    expect(await graphql(key, AUDIT, { u: zoe, r: `hrn:org:${awayOrg}` })).toMatch(/^OK /);
+    expect(await graphql(key, AUDIT, { u: holder, r: `hrn:app:${awayApp}` })).toMatch(/^OK /);
+    // Its own App's owner, as before.
+    expect(await graphql(cred, AUDIT, { u: zoe, r: `hrn:app:${teamApp}` })).toMatch(/^OK /);
+    expect(await graphql(cred, AUDIT, { u: holder, r: `hrn:app:${teamApp}` })).toMatch(/^OK /);
+  }, 60_000);
+
+  /** The credential of `session`, as the resolvers see it. */
+  const credentialOf = async (session: string) => {
+    const c = await db.workerSessionCredential.findFirstOrThrow({ where: { sessionId: session }, select: { id: true, workerId: true } });
+    return { db, userId: holder, roles: [] as string[], workerCredential: { id: c.id, sessionId: session, workerId: c.workerId } } as unknown as Context;
+  };
+  const holderOnly = () => ({ db, userId: holder, roles: ['READER'] }) as unknown as Context;
+
+  it('mayReadAppRunWithoutOrgRole asks the bound itself: Leo\'s own run on an App of another owner is not the credential\'s', async () => {
+    const pia = await personalApp(db, `pia191-${s}`);
+    await db.appMember.create({ data: { appId: pia.app.id, userId: holder, role: 'owner' } });
+    const personRun = await db.appRun.create({
+      data: { id: generateId(), ownerUserId: pia.user.id, appId: pia.app.id, agentId: pia.agent.id, userId: holder, triggerKind: 'MANUAL', entryNodeUrn: pia.entryUrn, status: 'COMPLETED' },
+    });
+    const credential = await credentialOf(sessionId);
+    for (const run of [await orgRun(away, holder), personRun]) {
+      expect(await mayReadAppRunWithoutOrgRole(credential, run), `credential, run of ${run.appId}`).toBe(false);
+      expect(await canReadAppRun(credential, run), `credential, run of ${run.appId}`).toBe(false);
+      expect(await mayReadAppRunWithoutOrgRole(holderOnly(), run), `holder, run of ${run.appId}`).toBe(true);
+    }
+    const own = await orgRun(team, holder);
+    expect(await mayReadAppRunWithoutOrgRole(credential, own)).toBe(true);
+  }, 60_000);
+
+  it('a credential for a person\'s App still reads that person\'s runs (F6), and no run of another owner', async () => {
+    const leos = await db.app.create({ data: { name: 'leo app', urn: `leo191-${s}:app`, ownerUserId: holder } });
+    const worker = await db.worker.create({
+      data: { ...WORKER_SIGNATURE_DEFAULTS, appId: leos.id, agentId: team.agentId, name: 'Pat', slug: 'pat', role: 'engineer', heldByUserId: holder },
+    });
+    const session = await db.session.create({ data: { id: generateId(), appId: leos.id, agentId: team.agentId, workerId: worker.id, type: 'DEVELOPER' } as never });
+    const id = (await db.workerSessionCredential.create({
+      data: {
+        sessionId: session.id, workerId: worker.id, appId: leos.id, holderUserId: holder, keyHash: createHash('sha256').update(generateId()).digest('hex'), keyPreview: 'x191',
+        issuedVia: 'bind', lineageKind: 'token',
+      } as never,
+    })).id;
+    const personCredential = { db, userId: holder, roles: [] as string[], workerCredential: { id, sessionId: session.id, workerId: worker.id } } as unknown as Context;
+    const leosRun = await db.appRun.create({
+      data: { id: generateId(), ownerUserId: holder, appId: leos.id, agentId: team.agentId, triggerKind: 'MANUAL', entryNodeUrn: 'hrn:node:x:y:z', status: 'COMPLETED', data: { held: 'leos' } },
+    });
+    expect(await canReadAppRun(personCredential, leosRun)).toBe(true);
+    expect(await (resolvers.Query as any).appRun({}, { ref: leosRun.id }, personCredential)).toMatchObject({ id: leosRun.id, data: { held: 'leos' } });
+    // An organization's run, of either organization Leo is ADMIN of: not this credential's App's owner.
+    for (const t of [team, away]) expect(await canReadAppRun(personCredential, await orgRun(t, null)), `run of ${t.appId}`).toBe(false);
   }, 60_000);
 });
