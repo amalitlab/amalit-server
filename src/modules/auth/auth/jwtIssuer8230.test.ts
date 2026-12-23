@@ -50,8 +50,8 @@ describe('#8230 the JWT issuer: both names verify for the window', () => {
     await expect(verifyJwt(token)).rejects.toMatchObject({ code: 'ERR_JWT_CLAIM_VALIDATION_FAILED', claim: 'iss' });
   });
 
-  it('keeps the audience hadron: a new-issuer token with audience amalit is refused', async () => {
-    await expect(verifyJwt(await tokenWith('amalit-server', 'amalit'))).rejects.toMatchObject({ claim: 'aud' });
+  it.each(['amalit-server', 'hadron-server'])('keeps the audience hadron: a token issued as %s with audience amalit is refused', async (iss) => {
+    await expect(verifyJwt(await tokenWith(iss, 'amalit'))).rejects.toMatchObject({ claim: 'aud' });
   });
 
   it('signJwt writes the issuer QXV decides (until then hadron-server, so a rollback keeps sessions) and audience hadron', async () => {

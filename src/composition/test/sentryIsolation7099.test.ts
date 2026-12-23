@@ -250,8 +250,8 @@ describe('#7099 Sentry with OpenTelemetry on', () => {
     }
     expect(dbSpans.every((s) => s.parent !== '' && roots.some((root) => root.traceId === s.traceId))).toBe(true);
     for (const s of ours) {
-      expect(s.scope).toBe('hadron-server');
-      expect(s.resource['service.name']).toBe('hadron-server');
+      expect(s.scope).toBe('amalit-server');
+      expect(s.resource['service.name']).toBe('amalit-server');
       expect(Object.keys(s.attributes).every((k) => k.startsWith('hadron.'))).toBe(true);
     }
 
