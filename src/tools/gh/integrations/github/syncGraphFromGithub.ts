@@ -92,7 +92,7 @@ class GitSyncUnsettledParking extends Error {
 }
 
 /** #1566: an old blank-read sync may have adopted write-branch-only nodes. #2808: a typed refusal (its locs are the memory's own). */
-class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
+export class GitSyncRecoveryReviewRequired extends GitSyncRefusalError {
   constructor(locs: string[]) {
     super(
       `GIT_SYNC_REVIEW_REQUIRED: ${locs.length} repo-owned node(s) are absent from the default read branch ` +

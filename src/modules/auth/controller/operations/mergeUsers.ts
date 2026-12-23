@@ -10,6 +10,7 @@ import { runUsersMerged } from '../../lib/hooks/ownerRoot.js';
 import { releasePrincipal } from '../../lib/principal/mintPrincipal.js';
 import { waitForSerializationRetry } from '../../../../shared/lib/serializableRetry.js';
 import { SHORT_NAME_MAX } from '../../../../shared/lib/shortName.js';
+import { lockDashboardLayouts } from '../../../../shared/lib/dashboardLayoutLock.js';
 
 // Non-conflicting ownership, attribution, credential, and history links. An optional third element names a
 // lineage column: rows that carry one stay put (see the #1897 note in mergeUsers).
@@ -173,10 +174,11 @@ export const AUDIT_USER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
 
 /**
  * A merge that lost a race with a concurrent write and must be re-run from a
- * fresh snapshot. The one raised here: a USER template renamed after the merge
- * planned its collision renames, so a planned name is now taken (#1369 review,
- * Codex P2). Template update/delete do not take the owner-row lock the merge
- * holds, so the plan can go stale; re-planning is the fix, not a stronger lock.
+ * fresh snapshot. The ones raised here: a USER template (#1369 review, Codex P2)
+ * or a dashboard preset (#809; pinned by #6799) renamed after the merge planned
+ * its collision renames, so a planned name is now taken. Neither rename takes the
+ * owner-row lock the merge holds, so the plan can go stale; re-planning is the
+ * fix, not a stronger lock.
  */
 class MergeRaceError extends Error {
   constructor(message: string, options?: ErrorOptions) {
@@ -284,15 +286,16 @@ const PRESET_NAME_MAX = 60;
 
 /**
  * A deterministic preset name not in `taken`: `<name> (merged)`, then `<name> (merged 2)`, `(merged 3)`, ...
- * The base is sliced (trailing spaces trimmed) so the result fits the 60-character cap (#809, QJQ=A; the
- * slice and the numbered second clash are the gate's built-to values).
+ * The base is sliced, and its trailing spaces trimmed, so the result fits the 60-character cap (#809). Holger's ruling
+ * named only "Name (merged)"; the slice and the numbered names for a second clash were settled when #809 was checked.
  */
 export function collisionFreePresetName(name: string, taken: ReadonlySet<string>): string {
   for (let n = 1; ; n++) {
     const suffix = n === 1 ? ' (merged)' : ` (merged ${n})`;
     let base = name.slice(0, PRESET_NAME_MAX - suffix.length);
-    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair, which
-    // Postgres rejects as invalid UTF-8 and would fail the merge for that user pair every time.
+    // The cap counts UTF-16 units (resolvers.dashboard.ts); a cut must not leave half a surrogate pair. The name
+    // never reaches Postgres then: Prisma refuses the statement while it encodes the parameter ("unexpected end of
+    // hex escape", checked for #6799 on $executeRaw and on the ORM), so the merge would fail for that pair every time.
     if (/[\uD800-\uDBFF]$/.test(base)) base = base.slice(0, -1);
     const candidate = base.trimEnd() + suffix;
     if (!taken.has(candidate)) return candidate;
@@ -300,11 +303,15 @@ export function collisionFreePresetName(name: string, taken: ReadonlySet<string>
 }
 
 /**
- * Move the source's dashboard to the target (#809, cor:api:010:02, Holger's ruling QJQ=A). Without this the
- * rows stay on the tombstone and vanish from the survivor's `dashboardWidgets` / `dashboardWidgetPresets`.
+ * Move the source's dashboard to the target (#809, cor:api:010:02). Without this the rows stay on the tombstone and
+ * vanish from the survivor's `dashboardWidgets` / `dashboardWidgetPresets`. Holger ruled (question QJQ, 2026-12-15):
+ * the target keeps its tile layout and the source's tiles are dropped, unless the target has none; both accounts'
+ * presets are kept, and a clashing source preset is renamed "Name (merged)".
  *
  * Tiles: a target with any tiles keeps its layout and the source's tiles are deleted (a merged grid is worse
- * than either original); a target with none takes the source's with their order.
+ * than either original); a target with none takes the source's with their order. Both users' layouts are locked
+ * (`lockDashboardLayouts`, taken at the start of the merge) and checked fresh (`assertDashboardTilesFresh`), so a
+ * concurrent save cannot leave two tiles at one position (#6799).
  * Presets: every source preset moves. One whose (type, name) the target already uses is renamed
  * `collisionFreePresetName`; every name on either side counts as taken so two renames cannot meet.
  *
@@ -350,6 +357,26 @@ async function mergeDashboard(tx: Prisma.TransactionClient, sourceUserId: string
       throw e;
     }
   }
+}
+
+/**
+ * #6799: the merge waits for both users' layout locks after its SERIALIZABLE snapshot was taken, so a tile save that
+ * committed during that wait is invisible to it (findings:serializable-advisory-wait-keeps-old-snapshot): it would
+ * count the target as empty and move the source's tiles onto positions the saved ones hold. Compare both users' tile
+ * ids on the transaction and on a second connection; any difference re-runs the merge from a fresh snapshot. The
+ * locks are held, so no save can commit between this read and {@link mergeDashboard}.
+ */
+async function assertDashboardTilesFresh(
+  tx: Prisma.TransactionClient,
+  db: PrismaClient,
+  sourceUserId: string,
+  targetUserId: string,
+): Promise<void> {
+  const read = async (client: Pick<PrismaClient, 'dashboardWidget'>) =>
+    (await client.dashboardWidget.findMany({
+      where: { userId: { in: [sourceUserId, targetUserId] } }, select: { id: true }, orderBy: { id: 'asc' },
+    })).map((w) => w.id).join(',');
+  if ((await read(tx)) !== (await read(db))) throw new AuthoritySnapshotStale();
 }
 
 export interface MergeUsersArgs {
@@ -507,6 +534,8 @@ async function runMergeTxn(
     // #1631 PR3: the source's authority anchor (anchors before row locks, as deleteUserAccount takes them), so a
     // passkey registration can't race the live-passkey refusal below.
     await lockAuthorityAnchors(tx, [{ kind: 'user', id: sourceUserId }], 'exclusive');
+    // #6799: both dashboard layouts, before the user rows (a tile save takes this lock, then the user row).
+    await lockDashboardLayouts(tx, [sourceUserId, targetUserId]);
     await tx.$queryRaw`SELECT id FROM users WHERE id IN (${sourceUserId}, ${targetUserId}, ${actorUserId ?? ''}) ORDER BY id FOR UPDATE`;
     const [source, target] = await Promise.all([
       tx.user.findUnique({ where: { id: sourceUserId } }),
@@ -527,6 +556,7 @@ async function runMergeTxn(
     }
     await assertSourceActorRowsFresh(tx, db, sourceUserId);
     await assertOwnerLimitSnapshotFresh(tx, db, [{ userId: sourceUserId }]);
+    await assertDashboardTilesFresh(tx, db, sourceUserId, targetUserId);
     const consent = await consumeUserMergeConsent(tx, consentProof, sourceUserId, targetUserId, actorUserId);
     await refuseUsersInOpenAlarmChains(tx, sourceUserId, targetUserId);
 
