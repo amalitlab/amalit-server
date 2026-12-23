@@ -710,3 +710,39 @@ describe('#6600: E001\'s LOCAL and Cedric\'s QA at 4e1078ff', () => {
     expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
   });
 });
+
+// E001's LOCAL delta at fc3f77cd: bodies the pass kept on main and lost in marked at that head (F1: a thematic break with a tab between its
+// marks, and `-  ` as a setext underline under paragraph text), and bodies where the comment-1 rule traded marked for CommonMark and
+// markdown-it through a type 6 block (F2). Each gives main's output: every reader main keeps it in keeps it after the pass.
+describe('#6600: E001\'s LOCAL and Cedric\'s QA deltas at fc3f77cd', () => {
+  it.each([
+    ['F1: a break `*  \\t**`, then a tab-led `*`', '</textarea>\n *  \t**\n\t*\n   ```'],
+    ['F1: a break `-  \\t--`, then a tab-led `c`', '</textarea>\n -  \t--\n\tc\n   ~~~'],
+    ['F1: a break `*  \\t**`, then a tab-led backtick', '</textarea>\n *  \t**\n\t`\n   ~~~'],
+    ['F1: a break `-  \\t--`, then a tab-led `u`', '</textarea>\n -  \t--\n\tu\n   ~~~'],
+    ['F1: `-  ` as the underline of `=` / `1.\\t>`', '</textarea>\n- \t\n=\n1.\t>\n-  \n  ~~~'],
+    // Cedric's QA delta at fc3f77cd: `--` or `x`, a bare `1.`, then `-` and two blanks or more: marked's setext heading.
+    ['QA: `--` / `1.` / `-  ` after an empty item', '</textarea>\n-\n--\n1.\n-  \n  ~~~'],
+    ['QA: `x` / `1.` / `-  ` after an empty item', '</textarea>\n-  \nx\n1.\n-  \n  ~~~'],
+    ['QA: `--` / `1.` / `-  ` after an empty ordered item', '</textarea>\n1.\n--\n1.\n-  \n  ~~~'],
+    ['QA: `--` / `1.` / `-    `', '</textarea>\n-\n--\n1.\n-    \n  ~~~'],
+  ])('kept: %s', (_name, body) => {
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(losers(out)).toEqual([]);
+    expect(neutraliseBodyEnd(out, () => undefined)).toBe(out);
+  });
+  it.each([
+    ['F2: `</div>` under an item', '1. >\n</div>\n+     |\n\n  _\n  ~~~'],
+    ['F2: a type 7 line after the blank line', '<div>\n* *\n\n - n\n<y>\n  ```\n\t'],
+    ['F2: `</div>` after a closed fence', '```\n```\n2. b\n</div>\n- >\n\n  --\n  ```'],
+    ['F2: a definition after the blank line', '<div\n- >\n\n [b]:\n  ~~~'],
+    ['F2: indented code, then a definition', '<div>\n- n\n\n\t`\n[b]:\n  ~~~'],
+    ['F2: a definition under a marker line', '<div>\n0. |\n\n 0)\t~~~\n[b]:\n ```'],
+    ['F2: `</div>` between two items', '*\t>\n</div>\n*     >\n\n  x\n  ~~~'],
+  ])('main\'s output: %s', (_name, body) => {
+    // main loses these in CommonMark and markdown-it; marked keeps them there and after the pass.
+    const out = neutraliseBodyEnd(body, () => undefined);
+    expect(losers(out)).not.toContain('marked');
+    expect(losers(out).length).toBeLessThan(3);
+  });
+});
