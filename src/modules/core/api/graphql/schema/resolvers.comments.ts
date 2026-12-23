@@ -24,7 +24,7 @@ import { stampEmbeddingObligation } from '../../../services/embedding/obligation
 import { enqueueNodeEmbedding } from '../../../services/embedding/enqueue.js';
 import { GraphQLError } from 'graphql';
 import { Prisma } from '../../../../../generated/prisma/index.js';
-import type { Context } from './resolvers.helpers.js';
+import type { Context, ContextBase } from './resolvers.helpers.js';
 import {
   isMemoryHiddenForWrite,
   isMemoryReadableCached,
@@ -220,7 +220,7 @@ function requireCommentAuthor(ctx: Context): string {
 }
 
 /** The comment write gate: write access to the memory (`cor:dmo:110:03`). */
-async function mayComment(ctx: Context, memoryId: string): Promise<void> {
+async function mayComment(ctx: ContextBase, memoryId: string): Promise<void> {
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
   } catch (error) {
@@ -238,7 +238,7 @@ async function mayComment(ctx: Context, memoryId: string): Promise<void> {
  * any/all comments"). A platform admin never reaches a personal memory's
  * comments: the read gate conceals them first.
  */
-async function mayModerate(ctx: Context, memoryId: string): Promise<void> {
+async function mayModerate(ctx: ContextBase, memoryId: string): Promise<void> {
   const memory = await ctx.db.memory.findUniqueOrThrow({
     where: { id: memoryId },
     select: { id: true, class: true, userId: true, organizationId: true, ownerUserId: true, userMemoryOfAgentId: true, createdBy: true },
@@ -254,7 +254,7 @@ async function mayModerate(ctx: Context, memoryId: string): Promise<void> {
 }
 
 /** Whether the caller may delete others' comments in the memory (no throw). */
-async function isModerator(ctx: Context, memoryId: string): Promise<boolean> {
+async function isModerator(ctx: ContextBase, memoryId: string): Promise<boolean> {
   try {
     await mayModerate(ctx, memoryId);
     return true;
@@ -272,7 +272,7 @@ async function isModerator(ctx: Context, memoryId: string): Promise<boolean> {
  * (comment_meta_immutable), and the locked row re-decides the delete's cause
  * on the transaction.
  */
-async function mayDeleteComment(ctx: Context, memoryId: string, authorKey: string, commentId: string): Promise<void> {
+async function mayDeleteComment(ctx: ContextBase, memoryId: string, authorKey: string, commentId: string): Promise<void> {
   if (await isModerator(ctx, memoryId)) return;
   try {
     await requireMemoryWriteAccess(ctx, memoryId);
@@ -359,7 +359,7 @@ async function prepareWrite(ctx: Context, ref: string, kind: 'target' | 'comment
 }
 
 /** Run `write` under the memory's authority lock, re-running the gate on the transaction. */
-function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: Context) => Promise<T>): Promise<T> {
+function commentTx<T>(ctx: Context, memoryId: string, gate: Gate, write: (tx: Tx, txCtx: ContextBase) => Promise<T>): Promise<T> {
   return withAuthorizedMemoryTx(ctx, memoryId, [], (txCtx) => gateOf(gate)(txCtx, memoryId), write);
 }
 
@@ -386,7 +386,7 @@ function encrypted<T extends { content?: string | null; data?: unknown }>(fields
   return key ? encryptNodeFieldsWithKey(fields, key) : fields;
 }
 
-function actorCreatedBy(ctx: Context): string | null {
+function actorCreatedBy(ctx: ContextBase): string | null {
   return ctx.userId ?? ctx.clientId ?? null;
 }
 
@@ -425,7 +425,7 @@ function isOpenThreadUniqueViolation(error: unknown): boolean {
  */
 async function anchorFields(
   tx: Tx,
-  txCtx: Context,
+  txCtx: ContextBase,
   target: { id: string; memoryId: string; revSeq: number; name: string; abstract: string | null; content: string | null },
   revision: number,
   key: EncryptionKey | null,
@@ -465,7 +465,7 @@ async function anchorFields(
 /** Insert one comment (node + meta + governed edge) inside the caller's transaction. */
 async function insertComment(
   tx: Tx,
-  ctx: Context,
+  ctx: ContextBase,
   args: {
     memoryId: string;
     targetNodeId: string;
@@ -563,7 +563,7 @@ function requireRevision(row: { revSeq: number }, expectedRevision: number): voi
  */
 async function reviseComment(
   tx: Tx,
-  ctx: Context,
+  ctx: ContextBase,
   row: LockedComment,
   key: EncryptionKey | null,
   op: CommentOp,
@@ -621,7 +621,7 @@ async function changeComment(
   ref: string,
   gate: Gate,
   op: CommentOp,
-  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: Context) => CommentChange | Promise<CommentChange>,
+  apply: (row: LockedComment, actorKey: string, tx: Tx, txCtx: ContextBase) => CommentChange | Promise<CommentChange>,
   expectedRevision: number,
 ): Promise<CommentView> {
   const { authorKey, node, key } = await prepareWrite(ctx, ref, 'comment', gate);
@@ -663,7 +663,7 @@ type CommentChange = {
  */
 async function deleteLockedComment(
   tx: Tx,
-  txCtx: Context,
+  txCtx: ContextBase,
   row: LockedComment,
   actorKey: string,
   key: EncryptionKey | null,
@@ -827,7 +827,7 @@ function liveReplyCount(tx: Tx, rootId: string): Promise<number> {
  * reply under a stub, the stub goes too ("a stub disappears once its last
  * reply is deleted", Holger, team chat #7636).
  */
-async function vanishComment(tx: Tx, txCtx: Context, row: LockedComment, actorKey: string, cause: 'AUTHOR' | 'MANAGER'): Promise<void> {
+async function vanishComment(tx: Tx, txCtx: ContextBase, row: LockedComment, actorKey: string, cause: 'AUTHOR' | 'MANAGER'): Promise<void> {
   const deletedBy = actorCreatedBy(txCtx);
   await deleteThreadsInTx(tx, [row.id], { actorKey, deletedBy, cause });
   const rootId = row.commentMeta!.threadRootId;
@@ -1038,7 +1038,7 @@ export const commentMutations = {
  * (nodeRevisions, nodeRevision, a noderev URN) asks this. #1721: comments
  * write no revisions any more, so this guards only revisions written before.
  */
-export async function isConcealedCommentHistory(ctx: Context, nodeId: string): Promise<boolean> {
+export async function isConcealedCommentHistory(ctx: ContextBase, nodeId: string): Promise<boolean> {
   const row = await ctx.db.node.findUnique({
     where: { id: nodeId },
     select: { nodeType: true, memoryId: true, commentMeta: { select: { retractedAt: true } } },

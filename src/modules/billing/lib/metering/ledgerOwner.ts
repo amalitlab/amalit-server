@@ -18,6 +18,7 @@
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
 import { AuthoritySnapshotStale } from '../../../auth/lib/auth/authorityAnchors.js';
 import { ownerColumns, ownerWhere, type OwnerRef } from '../../../auth/lib/owner.js';
+import { type DbClient, isClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * The append's owner is deleted (or gone): nothing was written. Carries no id; a GraphQL door maps it to the not-found answer it
@@ -66,19 +67,19 @@ export async function lockLedgerOwnerForAppend(tx: RawTx, owner: OwnerRef): Prom
  * committed after the snapshot makes the lock raise a serialization failure that the read already handles (ruling 10.4).
  */
 export async function appendForLiveOwner<T>(
-  db: PrismaClient,
+  db: DbClient,
   owner: OwnerRef,
-  write: (tx: PrismaClient) => Promise<T>,
+  write: (tx: DbClient) => Promise<T>,
   opts: { inTransaction?: boolean } = {},
 ): Promise<T> {
   // A real interactive transaction client has no `$transaction`: that is a transaction too, flag or not.
-  if (opts.inTransaction || typeof (db as { $transaction?: unknown }).$transaction !== 'function') {
+  if (opts.inTransaction || !isClient(db)) {
     await lockLedgerOwnerForAppend(db, owner);
     return write(db);
   }
   return db.$transaction(async (tx) => {
     await lockLedgerOwnerForAppend(tx, owner);
-    return write(tx as unknown as PrismaClient);
+    return write(tx);
   });
 }
 

@@ -16,7 +16,7 @@
  * The projection is ids and scalars only, with `allows` from S1a's one live function ({@link grantLiveSql}, the database
  * clock) and `state` from the one derivation (#4173, state.ts).
  */
-import { Prisma, type PrismaClient } from '../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../generated/prisma/index.js';
 import { RUN_UNREACHED_ACTIONS } from './actions.js';
 import { grantLiveSql } from './live.js';
 import { grantStateSql, type GrantState } from './state.js';
@@ -24,7 +24,7 @@ import { roleAgentReachedBy } from './reach.js';
 import { isAgentInstalledAndLicensed } from '../appAgent.js';
 import { REASON_NOT_RECORDED, type DepartureReason } from './departure.js';
 
-type Db = PrismaClient | Prisma.TransactionClient;
+import type { DbClient as Db } from '../../../../shared/integrations/db/dbClient.js';
 
 /** A worker reading its own grants, in the App the worker belongs to. */
 export interface GrantReader { appId: string; workerId: string }

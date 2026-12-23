@@ -20,7 +20,7 @@ import type { Prisma } from '../../../../../generated/prisma/index.js';
 import { currentActor } from '../../../../../shared/lib/requestActor.js';
 import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors.js';
 import { withAuthorizedTx } from '../../../../auth/api/graphql/schema/authorizedTx.js';
-import type { Context } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
 import { lockTaskGraph, lockWakeBudget } from '../../../lib/agentTasks/appLocks.js';
 import { appKeyCaller } from '../../../lib/appKeyScopes/scopes.js';
@@ -46,7 +46,7 @@ export type RunCreator = { kind: 'run'; runId: string };
 export type KeyCreator = { kind: 'appKey'; appKeyId: string };
 
 /** The run is this App's, and still running, judged under the write's locks (a finished run creates nothing). */
-async function requireRunLive(txCtx: Context, app: TaskApp, runId: string): Promise<void> {
+async function requireRunLive(txCtx: ContextBase, app: TaskApp, runId: string): Promise<void> {
   if (app.deletedAt) throw new TaskGateRefused();
   const rows = await txCtx.db.$queryRaw<Array<{ app_id: string; status: string }>>`
     SELECT app_id, status::text AS status FROM app_runs WHERE id = ${runId} FOR SHARE`;
@@ -76,7 +76,7 @@ export async function inTaskWriteTx<T>(
   app: TaskApp,
   actor: TaskActor | RunCreator | KeyCreator,
   refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, app: TaskApp) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, app: TaskApp) => Promise<T>,
   /**
    * `lockMode: 'exclusive'` for a writer that UPDATEs the anchored App row itself: it cannot upgrade a shared hold
    * without deadlocking its peers. `stopFence` (#2022): the App's stop fence, taken after the anchors and BEFORE the
@@ -180,7 +180,7 @@ export async function writeInApp<T>(
   app: TaskApp,
   actor: TaskActor,
   refused: () => GraphQLError,
-  write: (tx: Prisma.TransactionClient, txCtx: Context, fresh: TaskApp, actor: TaskActor) => Promise<T>,
+  write: (tx: Prisma.TransactionClient, txCtx: ContextBase, fresh: TaskApp, actor: TaskActor) => Promise<T>,
   options: { lockMode?: 'shared' | 'exclusive'; lockWorkerIds?: readonly (string | null | undefined)[]; wakeBudgetLock?: boolean } = {},
 ): Promise<T> {
   requireWritable(ctx, app);

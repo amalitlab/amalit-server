@@ -29,6 +29,7 @@ import {
   type ReplayEntry,
   type ReplayResult,
 } from './expiry.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Ruling 10.1: how long after its expiry a grant is first written settled. */
 export const SETTLE_DELAY_MS = 60_000;
@@ -51,7 +52,7 @@ export interface SettleOptions {
 export const toNaiveUtc = (at: Date): string => at.toISOString().replace('Z', '');
 
 /** The database clock, the one `created_at` defaults come from. */
-export async function databaseNow(db: PrismaClient): Promise<Date> {
+export async function databaseNow(db: DbClient): Promise<Date> {
   const [row] = await db.$queryRaw<{ now: Date }[]>`SELECT now() AS now`;
   return row.now;
 }
@@ -73,7 +74,7 @@ function ownerPredicate(owner: OwnerRef, alias: 'g'): Prisma.Sql {
  * checked whatever its row's deletedAt: a taken pair is settled (the writer could never write it again). Internal:
  * exported for the M1 measurement, not for other callers.
  */
-export async function hasUnsettledExpiredGrant(db: PrismaClient, owner: OwnerRef, cutoff: Date): Promise<boolean> {
+export async function hasUnsettledExpiredGrant(db: DbClient, owner: OwnerRef, cutoff: Date): Promise<boolean> {
   const rows = await db.$queryRaw<{ one: number }[]>(Prisma.sql`
     SELECT 1 AS one
       FROM credit_ledger_entries g
@@ -103,7 +104,7 @@ export interface ReplayWindow {
  * settlement pair, one opening figure for the entries before the window, the live entries from it to `now`. Null when
  * the organization holds no unsettled expiring grant. Internal: exported for the M1 measurement.
  */
-export async function readReplayWindow(db: PrismaClient, owner: OwnerRef, now: Date): Promise<ReplayWindow | null> {
+export async function readReplayWindow(db: DbClient, owner: OwnerRef, now: Date): Promise<ReplayWindow | null> {
   const who = ownerWhere(owner);
   const allGrants = await db.creditLedgerEntry.findMany({
     // createdAt <= now: a grant dated after `now` is no part of the replay (#5100 item 3), and the probe skips one whose
@@ -152,7 +153,7 @@ export async function readReplayWindow(db: PrismaClient, owner: OwnerRef, now: D
 }
 
 /** Replay the organization's ledger at `now` through its window; null when there is nothing to replay. */
-async function replayOwner(db: PrismaClient, owner: OwnerRef, now: Date): Promise<ReplayResult | null> {
+async function replayOwner(db: DbClient, owner: OwnerRef, now: Date): Promise<ReplayResult | null> {
   const window = await readReplayWindow(db, owner, now);
   if (window === null) return null;
   return replayLedger(window.entries, now, { opening: window.opening, settled: window.settled });
@@ -163,7 +164,7 @@ async function replayOwner(db: PrismaClient, owner: OwnerRef, now: Date): Promis
  * how many rows were inserted. Throws LedgerOwnerDeletedError, writing nothing, when the owner is deleted (#5352). Internal: exported for the settlement pins, not for other callers.
  */
 export async function writeSettlements(
-  db: PrismaClient,
+  db: DbClient,
   owner: OwnerRef,
   settlements: readonly Settlement[],
   now: Date,
@@ -246,7 +247,7 @@ export interface CreditMeasure {
  * `expiring` field needs no second replay.
  */
 export async function settleAndMeasure(
-  db: PrismaClient,
+  db: DbClient,
   owner: OwnerRef,
   now: Date,
   opts: { write: boolean },

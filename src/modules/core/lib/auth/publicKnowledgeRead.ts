@@ -11,7 +11,7 @@
  * PUBLIC read is outside session confinement; all other reads and every write keep their gates. Every user principal, including an
  * impersonation, is unchanged: their PUBLIC reach is already `getOrgReadableMemoryIds`.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** The shape of principal the arm applies to. Structural so GraphQL contexts and MCP auth contexts both fit. */
 export interface PublicKnowledgeReader {
@@ -38,7 +38,7 @@ export const PUBLIC_KNOWLEDGE_WHERE = {
 } as const;
 
 /** Of `ids`, the memories that are such PUBLIC knowledge (one indexed lookup). */
-export async function publicKnowledgeAmong(db: PrismaClient, ids: readonly string[]): Promise<Set<string>> {
+export async function publicKnowledgeAmong(db: DbClient, ids: readonly string[]): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const rows = await db.memory.findMany({
     where: { ...PUBLIC_KNOWLEDGE_WHERE, id: { in: [...ids] } } as never,
