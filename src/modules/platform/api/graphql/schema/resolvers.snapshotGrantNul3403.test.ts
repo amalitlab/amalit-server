@@ -192,7 +192,7 @@ async function finalSessionWait(endSession: boolean) {
       if (pid > 0 && enteredSessionShare) {
         // #8117: behind the blocker directly or queued behind another waiter (the waits-for closure).
         const waiter = (await lockWaitersBehind(observer, blockerPid)).get(pid);
-        if (waiter && /SELECT id FROM sessions WHERE id = .* FOR SHARE/.test(waiter.query)) { sawWait = true; break; }
+        if (waiter && /SELECT id FROM sessions WHERE id = .* FOR SHARE/s.test(waiter.query)) { sawWait = true; break; }
       }
       await new Promise(resolve => setTimeout(resolve, 10));
     }

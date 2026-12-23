@@ -24,7 +24,7 @@ describe('#8117 waitersBehindIn (the closure, on rows built by hand)', () => {
   it('takes every waiter reached through other waiters, in any row order, and nothing else', () => {
     // 1 holds; 2 waits on 1; 3 waits on 2 (queued on the tuple lock); 4 waits on 3; 6 waits on 5, which is not behind 1.
     const rows = [w(4, [3], 'tuple'), w(3, [2], 'tuple'), w(6, [5]), w(2, [1])];
-    expect([...waitersBehindIn(rows, 1).keys()].sort()).toEqual([2, 3, 4]);
+    expect([...waitersBehindIn(rows, 1).keys()].sort((a, b) => a - b)).toEqual([2, 3, 4]);
     expect([...waitersBehindIn(rows, 5).keys()]).toEqual([6]);
   });
 

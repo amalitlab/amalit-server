@@ -5,13 +5,18 @@ import { typeDefs } from '../../../../../composition/api/graphql/schema/typeDefs
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb } from '../../../../../shared/test/helpers.js';
-import { lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
+import { type LockWaiter, lockWaitersBehind } from '../../../../../shared/test/lockWait.js';
 import { generateId } from '../../../../../shared/lib/id.js';
 import { runAsActor, requestActorStorage } from '../../../../../shared/lib/requestActor.js';
 import { WORKER_SIGNATURE_DEFAULTS } from '../../../lib/workerSignature.js';
 import { serveAgentBootPrompt } from '../../../test/servedBootPrompt.js';
 import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
 import { endSessionFirstWins } from './resolvers.mutation.session.js';
+
+/** #8213: order a closure's waiters with those waiting on `holder` itself first, then by pid, so a queued waiter is never picked over a direct one. */
+const directFirst = (holder: number) => (a: LockWaiter, b: LockWaiter) =>
+ Number(b.blockers.includes(holder)) - Number(a.blockers.includes(holder)) || a.pid - b.pid;
+
 const M = resolvers.Mutation as any;
 let f: any;
 const live = { kind: 'LIVE_CHAT', ref: 'client-chat:turn-17' };
@@ -282,7 +287,7 @@ it(`#3335 ${door} holds the live manager membership after ${earlierTransaction ?
   for (;;) {
    const pids = [...observer.activePids];
    // #8117: behind the blocker directly or queued behind another waiter (the waits-for closure).
-   const waiters = [...(await lockWaitersBehind(db, blockerPid)).values()].filter(w => pids.includes(w.pid)).sort((a, b) => a.pid - b.pid);
+   const waiters = [...(await lockWaitersBehind(db, blockerPid)).values()].filter(w => pids.includes(w.pid)).sort(directFirst(blockerPid));
    if (waiters.length > 0) { waiterPid = waiters[0].pid; break; }
    if (settled) throw new Error('worker act completed before its blocked backend was observed');
    if (Date.now() >= deadline) throw new Error('worker act never waited on the known blocker');
@@ -360,7 +365,7 @@ it('#3336 an instructed act holds its session row FOR SHARE: a concurrent sessio
   // The act is parked on the side lock: its backend waits on the known blocker, past its session lock.
   actPid = await poll('the act waiting on the side lock', async () => {
    const pids = [...observer.activePids];
-   const rows = [...(await lockWaitersBehind(db, blockerPid)).values()].filter(w => pids.includes(w.pid)).sort((a, b) => a.pid - b.pid);
+   const rows = [...(await lockWaitersBehind(db, blockerPid)).values()].filter(w => pids.includes(w.pid)).sort(directFirst(blockerPid));
    return rows[0]?.pid;
   }, () => !actSettled);
   expect(actPid).toBeGreaterThan(0);
@@ -371,7 +376,7 @@ it('#3336 an instructed act holds its session row FOR SHARE: a concurrent sessio
   writer = endSessionFirstWins(db, f.session.id, {}).then(r => { writerSettled = true; return r; });
   void writer.catch(() => {});
   const witness = await poll('the session end waiting on the act backend', async () => {
-   const rows = [...(await lockWaitersBehind(db, actPid)).values()].sort((a, b) => a.pid - b.pid);
+   const rows = [...(await lockWaitersBehind(db, actPid)).values()].sort(directFirst(actPid));
    return rows[0];
   }, () => !writerSettled);
   writerPid = witness.pid;

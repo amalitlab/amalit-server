@@ -20,7 +20,8 @@ async function key() {
 async function blockedBy(pid: number): Promise<number> {
   const deadline = Date.now() + 7000;
   do {
-    // #8117: behind `pid` directly or queued behind another waiter (the waits-for closure), never one hop.
+    // #8117: behind `pid` directly or queued behind another waiter (the waits-for closure), never one hop. Each call
+    // stages one waiter at a time, so the closure's first key is the only waiter: the one this call is waiting for.
     const [waiter] = (await lockWaitersBehind(db, pid)).keys();
     if (waiter !== undefined) return waiter;
     await new Promise((resolve) => setTimeout(resolve, 10));

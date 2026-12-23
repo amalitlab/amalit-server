@@ -111,7 +111,10 @@ describe('#5015 owner-limit races at the node write', { timeout: 20_000 }, () =>
     let transferred = false;
     try {
       await waitForLockWaitersBlockedBy(db, h.pid, 1);
-      const pid = [...(await lockWaitersBehind(db, h.pid)).keys()][0]!; // #8117: the create, waiting behind the holder
+      // #8117: the create, waiting behind the holder (the waits-for closure); a direct waiter first, and none is a loud failure.
+      const behind = [...(await lockWaitersBehind(db, h.pid)).values()];
+      const pid = (behind.find((w) => w.blockers.includes(h.pid)) ?? behind[0])?.pid;
+      if (pid === undefined) throw new Error(`no backend waits behind the holder ${h.pid} after waitForLockWaitersBlockedBy resolved`);
       transfer = resolvers.Mutation.transferMemoryOwnership(null, { memoryRef: mO, userRef: u, targetClass: 'private' } as never, ctx(u))
         .then(() => { transferred = true; });
       // The transfer waits on the create (its memory row), not on the holder.
