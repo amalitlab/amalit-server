@@ -3,8 +3,12 @@
  * wins; every URL helper of `dbWorkers.ts` takes the one accepted socket form and keeps its `host=` parameter.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
-  PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl,
+  PG_SOCKET_DIR, SOCKET_TEST_DB_URL, TCP_TEST_DB_URL, defaultTestDbUrl, socketFileExists,
 } from './defaultTestDbUrl.js';
 import {
   baseDbName, baseTestDbUrl, isLocalDbHost, maintenanceUrl, runTemplateDbName, runTemplateUrl, withDbName, workerDbName, workerDbUrl,
@@ -32,6 +36,26 @@ describe('defaultTestDbUrl (#8236)', () => {
   it('with no option, it reads process.env (the override wins over whatever the real socket path holds)', () => {
     vi.stubEnv('TEST_DATABASE_URL', 'postgresql://ci@localhost:5433/ci_db');
     expect(defaultTestDbUrl()).toBe('postgresql://ci@localhost:5433/ci_db');
+  });
+});
+
+describe('socketFileExists tests for a socket, not for any file (#8236)', () => {
+  it('a unix socket is found; a regular file of the same name, a directory and a missing path are not', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sock8236-'));
+    const server = createServer();
+    try {
+      const sock = join(dir, '.s.PGSQL.5432');
+      await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(sock, resolve); });
+      expect(socketFileExists(sock)).toBe(true);
+      const plain = join(dir, 'plain');
+      writeFileSync(plain, '');
+      expect(socketFileExists(plain)).toBe(false);
+      expect(socketFileExists(dir)).toBe(false);
+      expect(socketFileExists(join(dir, 'missing'))).toBe(false);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -63,6 +87,9 @@ describe('the URL helpers take the one accepted socket form (#8236)', () => {
     // hostaddr overrides the target too
     expect(isLocalDbHost('postgresql://holger@localhost/db?hostaddr=10.0.0.5')).toBe(false);
     expect(isLocalDbHost('postgresql://holger@localhost/db?hostaddr=127.0.0.1')).toBe(true);
+    // a service entry may name any host
+    expect(isLocalDbHost('postgresql://holger@localhost/db?service=prod')).toBe(false);
+    expect(isLocalDbHost('postgresql://holger@localhost/db?servicefile=/tmp/x')).toBe(false);
     // an empty value falls back to the URL's own host, which is local here (the intent: it adds no other machine)
     expect(isLocalDbHost('postgresql://holger@localhost/db?host=')).toBe(true);
   });

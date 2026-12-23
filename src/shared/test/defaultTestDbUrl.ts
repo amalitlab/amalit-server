@@ -42,7 +42,7 @@ export function defaultTestDbUrl(opts: DefaultTestDbUrlOptions = {}): string {
   return (opts.socketExists ?? socketFileExists()) ? SOCKET_TEST_DB_URL : TCP_TEST_DB_URL;
 }
 
-/** A unix socket at {@link PG_SOCKET_FILE} (the shell scripts test `-S`: a regular file of that name is not a socket). */
-function socketFileExists(): boolean {
-  try { return statSync(PG_SOCKET_FILE).isSocket(); } catch { return false; }
+/** A unix socket at `path` (the shell scripts test `-S`: a regular file of that name is not a socket). */
+export function socketFileExists(path: string = PG_SOCKET_FILE): boolean {
+  try { return statSync(path).isSocket(); } catch { return false; }
 }

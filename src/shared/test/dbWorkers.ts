@@ -278,6 +278,8 @@ export function isLocalDbHost(url = baseTestDbUrl()): boolean {
     host.endsWith('.localhost')
   );
   if (!isLocalName(u.hostname)) return false;
+  // libpq reads the target from a service entry too (`service`, `servicefile`); the merge train refuses them, and so does this.
+  if (u.searchParams.has('service') || u.searchParams.has('servicefile')) return false;
   // #8236: a `host=` (or `hostaddr=`) parameter replaces the URL's host for node-postgres and libpq, so
   // `postgresql://holger@localhost/db?host=db.example` connects to db.example, and a comma-separated value is a LIST of hosts. Every
   // element must be a socket directory (an absolute path) or a local name; an empty value falls back to the URL's own host, already judged.
