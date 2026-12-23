@@ -394,6 +394,13 @@ async function findExistingDependencyApp(db: Context['db'], organizationId: stri
   });
 }
 
+/**
+ * #6602 / cor:dmo:050:12: the one refusal `leaveApp` gives a worker session that is not admitted. It states the
+ * requirement, not what the caller holds, and is identical for every cause (no grant, expired, spent, revoked, a signer
+ * who no longer manages the App, a refused principal): the text must never reveal whether a grant exists.
+ */
+export const LEAVE_APP_REFUSAL = "Forbidden: a worker session needs its holder's instruction, or a live signed app.members grant held by the worker or its role Agent, to leave an App. A host-launched session needs the grant.";
+
 export const appMutations = {
     regenerateAppKey: async (_: unknown, { appRef }: { appRef: string }, ctx: Context) => {
       // 007-entity-id-or-urn: appRef may be ID, bare URN, or prefixed URN.
@@ -1627,7 +1634,7 @@ export const appMutations = {
       // Preserve legacy person cleanup: reference resolution already identified the App; no second existence probe.
       // Worker admission is carried into the locked member-removal implementation below.
       const admission = await requireInstructedAct(ctx, resolvedAppId, instruction, async () => true,
-        readActInstruction, () => forbiddenError('Forbidden: self-leave requires an instruction or own app.members grant'),
+        readActInstruction, () => forbiddenError(LEAVE_APP_REFUSAL),
         { name: 'app.members' });
       if (admission.kind === 'person') {
         // Keep legacy person cleanup, including idempotency and the existing App reference resolution.
