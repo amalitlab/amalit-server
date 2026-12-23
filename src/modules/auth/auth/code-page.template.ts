@@ -6,13 +6,27 @@
  */
 import { HADRON_HEADER, HADRON_HEADER_STYLE } from './hadron-header.template.js';
 
+/**
+ * #8250 — the fixed words around the shown value. The page after "I'm on another computer" shows the whole callback
+ * address (what the client's own prompt takes); a request that asked for the page itself shows the bare code, as before.
+ * No request value reaches these.
+ */
+export const CODE_PAGE_WORDS_CODE = {
+  title: 'Your sign-in code', heading: 'Copy your sign-in code', lead: 'Paste this code where', leadEnd: 'is waiting for it.',
+  label: 'Sign-in code', button: 'Copy code', warning: 'Do not share this code.',
+} as const;
+export const CODE_PAGE_WORDS_ADDRESS = {
+  title: 'Your sign-in address', heading: 'Copy your sign-in address', lead: 'Paste this address where', leadEnd: 'asks for it.',
+  label: 'Sign-in address', button: 'Copy address', warning: 'Do not share this address.',
+} as const;
+
 export const CODE_PAGE_TEMPLATE = `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
-  <title>Your sign-in code</title>
+  <title>{{title}}</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -71,13 +85,13 @@ ${HADRON_HEADER_STYLE}
 <body>
   <main>
     ${HADRON_HEADER}
-    <h1>Copy your sign-in code</h1>
-    <p>Paste this code where <strong>{{clientName}}</strong> is waiting for it. It works once and expires in 10 minutes.</p>
-    <label for="code">Sign-in code</label>
+    <h1>{{heading}}</h1>
+    <p>{{lead}} <strong>{{clientName}}</strong> {{leadEnd}} It works once and expires in 10 minutes.</p>
+    <label for="code">{{label}}</label>
     <textarea id="code" rows="5" readonly autocomplete="off" spellcheck="false">{{code}}</textarea>
-    <button id="copy" type="button" hidden>Copy code</button>
+    <button id="copy" type="button" hidden>{{button}}</button>
     <p id="status" role="status" aria-live="polite"></p>
-    <p class="warn"><strong>Do not share this code.</strong> Use it only if you started this sign-in yourself. No one from Amalit will ask you for it.</p>
+    <p class="warn"><strong>{{warning}}</strong> Use it only if you started this sign-in yourself. No one from Amalit will ask you for it.</p>
   </main>
   <script nonce="{{nonce}}">
     (function () {
@@ -87,9 +101,9 @@ ${HADRON_HEADER_STYLE}
       copy.hidden = false;
       field.addEventListener('focus', function () { field.select(); });
       copy.addEventListener('click', function () {
-        function byHand() { field.focus(); field.select(); status.textContent = 'Press Ctrl+C or Cmd+C to copy the code.'; }
+        function byHand() { field.focus(); field.select(); status.textContent = 'Press Ctrl+C or Cmd+C to copy it.'; }
         if (!navigator.clipboard) { byHand(); return; }
-        navigator.clipboard.writeText(field.value).then(function () { status.textContent = 'Code copied.'; }, byHand);
+        navigator.clipboard.writeText(field.value).then(function () { status.textContent = 'Copied.'; }, byHand);
       });
     })();
   </script>
