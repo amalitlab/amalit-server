@@ -1,8 +1,7 @@
 /**
- * hadron-internal#200 (QXL B, cor:api:120:03, cor:dmo:040:03): `Organization.members` answers for the callers the organization's
- * own read admits as people. An App key reads its own App's organization row (the `organizations` list scopes it to that
- * organization) and `members` answers an empty list, as the organization's other lists do for a key. A person who is a
- * member, and a platform admin, read the roster.
+ * cor:api:120:03: `Organization.members` is the roster, read by a person. An App key reads its own App's organization row (the
+ * `organizations` list scopes it to that organization) and `members` answers an empty list. A member and a platform admin read
+ * the roster. A run with no user is a caller with no user id, and reads none.
  *
  * Every row also asserts that the organization is in the list, so an empty `members` cannot come from a missing parent.
  */
@@ -49,7 +48,7 @@ beforeEach(async () => {
 const rosterOfO = () => [alice.id, bob.id];
 const ids = (members: any[]) => members.map((m) => m.user.id);
 
-describe('hadron-internal#200: the roster of an organization, by caller', () => {
+describe('the roster of an organization, by caller', () => {
   it('a co-member reads the roster, with the organization in the list', async () => {
     const seen = await listed(ctx(bob.id));
     expect([...seen.keys()]).toEqual([orgO.id]);

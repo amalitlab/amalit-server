@@ -26,8 +26,8 @@ import { isPlatformAdmin } from './platformRole.js';
 const callerKindBarred = new WeakMap<object, Promise<boolean>>();
 
 /**
- * The first test of the caller kind, shared with `Organization.members` (hadron-internal#200): an App key, or a caller with
- * no user (a run with none, an App's credential). Such a caller reads no person's record.
+ * The first test of the caller kind, shared with `Organization.members`: an App key, or a caller with no user (a run with
+ * none, an App's credential). Such a caller reads no person's record.
  */
 export function isKeyOrUserlessCaller(ctx: Pick<AuthRequest, 'userId' | 'appKeyId'>): boolean {
   return !!ctx.appKeyId || !ctx.userId;

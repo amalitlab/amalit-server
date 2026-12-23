@@ -420,6 +420,7 @@ export const authTypeDefs = `#graphql
     githubInstallationId: Int
     githubAppId: String
     hasGithubAppPrivateKey: Boolean!
+    "The roster, read by a person (a member, or a platform admin). An empty list for an App key and for a caller with no user id."
     members: [OrgMember!]!
     createdAt: DateTime!
     updatedAt: DateTime!
