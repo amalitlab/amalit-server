@@ -333,9 +333,15 @@ export function registerNodeReadTools(
           // nearest base that passes one down (GraphQL's node(ref:) resolves
           // in the same order). The answer keeps the base's address and says
           // it is inherited.
-          const effective = sourceReadable && memory
+          // #8194 (cor:api:040:01, ruling QLZ A): the literal loc first, then, for a `#data` ref, the parent loc, each under
+          // the same child-memory gate (`sourceReadable`): a fragment changes nothing about who may read the inherited node.
+          let effective = sourceReadable && memory
             ? await inheritedNodeAtLoc(db, memory.id, literalLoc ?? loc)
             : null;
+          if (effective?.inheritedFrom && literalLoc) matchedLiteral = true;
+          else if (!effective?.inheritedFrom && literalLoc && sourceReadable && memory) {
+            effective = await inheritedNodeAtLoc(db, memory.id, loc);
+          }
           if (!effective?.inheritedFrom) return missing();
           node = await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: nodeReadInclude });
           if (!node) return missing();
@@ -696,7 +702,11 @@ export function registerNodeReadTools(
             childReadable.set(r.memoryUrn, mem && (await canReadMemory(db, auth, mem.id, EXPLICIT_REF)) ? mem.id : null);
           }
           const childId = childReadable.get(r.memoryUrn);
-          const effective = childId ? await inheritedNodeAtLoc(db, childId, r.literalLoc ?? r.loc) : null;
+          // #8194: the literal loc first, then, for a `#data` ref, the parent loc, both under the child's gate (`childId`).
+          let effective = childId ? await inheritedNodeAtLoc(db, childId, r.literalLoc ?? r.loc) : null;
+          // A literal match resolved nothing away, so it carries no notice (as the live lookup above).
+          if (effective?.inheritedFrom && r.literalLoc) fragmentByRef.delete(r.raw);
+          else if (!effective?.inheritedFrom && childId && r.literalLoc) effective = await inheritedNodeAtLoc(db, childId, r.loc);
           const inherited = effective?.inheritedFrom
             ? await db.node.findFirst({ where: { id: effective.id, deletedAt: null }, include: projectionInclude, omit: { content: true } })
             : null;
