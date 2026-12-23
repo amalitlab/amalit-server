@@ -13,7 +13,8 @@
  * A worker HOLDS a task over each interval in which the task is started and the worker is its assignee:
  *   - `task.assigned`, `assignment.matched` and `task.reassigned` set the assignee (a person, or nobody, holds for no worker);
  *   - `task.started` starts the task;
- *   - `task.handed-back`, `task.rejected`, `task.released` and `task.parked` take it back to the queue: not started, no assignee;
+ *   - `task.handed-back`, `task.rejected` and `task.parked` take it back to the queue: not started, no assignee (`task.released`
+ *     is the platform's blocker release, which changes neither, so it is not read);
  *   - `task.finished` and `task.cancelled` end it.
  *
  * A task whose history cannot prove its intervals is UNPROVEN: the replay meets an event the state does not allow (a start
@@ -55,7 +56,7 @@ export interface TaskHistoryEvent {
 /** The event types that move a hold. Every other type is ignored. */
 export const HOLD_EVENT_TYPES = [
   'task.assigned', 'assignment.matched', 'task.reassigned', 'task.started',
-  'task.handed-back', 'task.rejected', 'task.released', 'task.parked', 'task.finished', 'task.cancelled',
+  'task.handed-back', 'task.rejected', 'task.parked', 'task.finished', 'task.cancelled',
 ] as const;
 
 type Party = { kind: 'worker'; id: string } | { kind: 'other' } | { kind: 'none' };
@@ -115,7 +116,6 @@ function replay(row: TaskRow, events: readonly TaskHistoryEvent[]): HeldInterval
           break;
         case 'task.handed-back':
         case 'task.rejected':
-        case 'task.released':
         case 'task.parked':
           close(e.at);
           started = false;
