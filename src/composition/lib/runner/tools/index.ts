@@ -113,6 +113,9 @@ const REGISTRY = new Map<string, RunToolDef>(
   ].map((t) => [t.name, t]),
 );
 
+/** Every registered run tool's name, signing-gated ones included (#4534: held against the former-name table). */
+export const RUN_TOOL_NAMES: readonly string[] = [...REGISTRY.keys()];
+
 /**
  * Resolve a node's `data.tools` declaration into definitions, always-on set
  * included exactly once. `unknown` non-empty ⇒ the caller fails the hop

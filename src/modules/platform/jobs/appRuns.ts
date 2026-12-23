@@ -30,6 +30,7 @@ import { toNaiveUtc } from '../lib/sessionActivity.js';
 import { getBusClient } from '../../../shared/lib/bus/index.js';
 import { evaluatePolicyChain, parsePolicyLink, type PolicyAction } from '@hadron-memory/access-control';
 import { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
+import { runToolPolicyAllows } from '../lib/runner/runToolNames.js';
 export { parseRunPolicySnapshot } from '../lib/runner/runPolicy.js';
 import { resolveNodeRef } from '../../core/lib/entityRef/nodeRef.js';
 import { emitNodeUrnV2 } from '../../../shared/lib/urnEmit.js';
@@ -1455,7 +1456,8 @@ async function activationVerdict(
     select: { status: true, policy: true, budgetActions: true, budgetTokens: true },
   });
   if (!run || run.status !== 'RUNNING') return 'CANCELLED';
-  if (!evaluatePolicyChain(action, parseRunPolicySnapshot(run.policy))) return 'POLICY';
+  // #4534: a renamed run tool is allowed by a link that lists either of its names (runToolNames.ts).
+  if (!runToolPolicyAllows(action, parseRunPolicySnapshot(run.policy))) return 'POLICY';
   if (run.budgetTokens != null && run.budgetTokens <= 0) return 'BUDGET'; // zeroed = kill switch
   const cost = opts.actionCost ?? 0;
   if (cost > 0) {

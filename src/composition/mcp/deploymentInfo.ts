@@ -706,7 +706,12 @@ import { serverInfoFieldPresence } from '../../modules/auth/lib/signing/surface.
 // (`amalit_get_node` for `hadron_get_node`) in `tools/list`, descriptions, messages and the request line. Each tool served under a `hadron_*` name
 // before this version is still callable by it: the name is translated once, before every gate, so both names get the same answer. A tool added
 // later has no `hadron_*` name. The run tools of flows keep their names here. No GraphQL shape change (descriptions only), no migration.
-export const HADRON_SERVER_VERSION = '0.122.0';
+// 0.123.0 — CHANGED NAMES (flow run tools; stored content keeps working) (#4534 step 4, pull request 2): every run tool a flow node names is
+// `amalit_*` (`amalit_create_node` for `hadron_create_node`, `amalit_log`, `amalit_fail`, ...): the tool list a model is offered, a hop's
+// `toolCalls`, messages and the action `tool.amalit_*`. A node that declares a former name runs the same tool. An action policy that lists
+// `tool.hadron_x` or `tool.amalit_x` allows the tool under both names, and a present link that lists neither denies it under both; a call is
+// counted once. `effectiveActionPolicy` answers with the same reading. No GraphQL shape change (descriptions only), no migration, no MCP change.
+export const HADRON_SERVER_VERSION = '0.123.0';
 
 /**
  * #1006 — the MCP surface's CAPABILITY tokens: what this build can actually do,

@@ -1,7 +1,7 @@
 /**
  * Run-tool contracts (plan-tools D-TL-2/-3/-6) — the tools a flow node's
  * LLM may call during a hop. Naming follows the MCP convention (locked):
- * `hadron_` prefix, snake_case; policy entries are `tool.<name>`.
+ * `amalit_` prefix (#4534; a former `hadron_` name is translated in runToolNames.ts), snake_case; policy entries are `tool.<name>`.
  *
  * Phase 1 keeps the context minimal (trail logging); the kernel
  * integration (phase 2) and node tools (phase 3) extend it with the DB
