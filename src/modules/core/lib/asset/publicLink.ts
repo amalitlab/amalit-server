@@ -24,10 +24,8 @@ import { LIVE_ORG_MEMBERSHIP } from '../../../auth/lib/auth/liveOrgMembership.js
 import { carriesNoPlatformRole } from '../../../auth/lib/auth/platformRole.js';
 import type { Asset, Prisma } from '../../../../generated/prisma/index.js';
 import { generateId } from '../../../../shared/lib/id.js';
-import {
-  requireMemoryManageAccess,
-  type Context,
-} from '../../api/graphql/schema/resolvers.helpers.js';
+import { requireMemoryManageAccess,
+  type Context, type ContextBase } from '../../api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedMemoryTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { canReadMemory, EXPLICIT_REF } from '../../mcp/access-control.js';
 import { AssetUploadError } from '../../controller/operations/beginAssetUpload.js';
@@ -35,6 +33,7 @@ import { logAssetEvent } from './audit.js';
 import { unauthenticatedError } from '../../../../shared/lib/refusals.js';
 import type { ActAdmission, ActInstruction } from '../auth/actInstruction.js';
 import { coreNeeds, type AppRowActs } from '../../needs.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #6153: who is acting on an `app` row's App, its locks and the record of an instructed act, asked of the module above
@@ -77,7 +76,7 @@ function isDenial(e: unknown): boolean {
  * admission as `expected` to refuse a different principal after its locks were taken.
  */
 export async function assetPublicLinkAdmission(
-  ctx: Context,
+  ctx: ContextBase,
   memory: PublicLinkMemory,
   instruction?: ActInstruction | null,
   expected?: ActAdmission,
@@ -112,7 +111,7 @@ export async function canManageAssetPublicLink(
   return (await assetPublicLinkAdmission(ctx, memory, instruction)) !== null;
 }
 
-async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Promise<boolean> {
+async function canManageNonAppMemory(ctx: ContextBase, memory: PublicLinkMemory): Promise<boolean> {
   switch (memory.class) {
     case 'personal':
     case 'private':
@@ -162,7 +161,7 @@ async function canManageNonAppMemory(ctx: Context, memory: PublicLinkMemory): Pr
  * or a caller with no user. The ON direction stays the creator's alone (the refusal of the door above), and nothing here reads
  * the asset or the memory for the caller.
  */
-async function mayRevokeHoldingLink(ctx: Context, memory: PublicLinkMemory): Promise<boolean> {
+async function mayRevokeHoldingLink(ctx: ContextBase, memory: PublicLinkMemory): Promise<boolean> {
   if (!isUserHolding(memory) || !ctx.userId || ctx.impersonation || isRunPrincipal(ctx)) return false;
   // The platform role is read from the user row, never from the token's `ctx.roles`: this runs again inside the transaction
   // under a share lock on that row (see lockDecidingMemberships), so a demotion that won the race wins.
@@ -200,7 +199,7 @@ function redactedRevokeResult(asset: Asset): Asset {
 
 const revokeAdmissions = new WeakSet<object>();
 /** A marker, kept apart from the union: an admin's revoke is judged as a person's act but is recognisable, so it is never replayed as `expected`. */
-function REVOKE_ADMISSION(c: Context): ActAdmission {
+function REVOKE_ADMISSION(c: ContextBase): ActAdmission {
   const a: ActAdmission = { kind: 'person', userId: c.userId! };
   revokeAdmissions.add(a);
   return a;
@@ -208,7 +207,7 @@ function REVOKE_ADMISSION(c: Context): ActAdmission {
 function isRevokeAdmission(a: ActAdmission): boolean { return revokeAdmissions.has(a); }
 
 /** Lock the rows the manager decision reads, so a revocation queued behind us is seen or waits. */
-async function lockDecidingMemberships(txCtx: Context, memory: PublicLinkMemory): Promise<void> {
+async function lockDecidingMemberships(txCtx: ContextBase, memory: PublicLinkMemory): Promise<void> {
   const tx = txCtx.db;
   if (!txCtx.userId) return;
   // The platform-role branch of an admin's revoke (#90) reads the caller's user row.
@@ -255,7 +254,7 @@ export async function setAssetPublicLink(
   // cor:dmo:060:15's table) still manages it; anyone else who cannot read gets the missing-asset answer.
   // `assetRef` is the caller's explicit reference to the asset's memory (cor:acl:020:01, #6413), so the
   // read is judged as one: it agrees with the owner arm of the admission above.
-  const readsMemory = (db: Context['db']) => canReadMemory(
+  const readsMemory = (db: DbClient) => canReadMemory(
     db,
     projectAuthContext(ctx),
     seen.memoryId!,
@@ -266,7 +265,7 @@ export async function setAssetPublicLink(
   // The revoke route is its own decision, never an admission: it is never handed back as `expected`, and the result's
   // redaction follows the route taken by the LAST judgement (the one under the locks).
   let viaRevoke = false;
-  const admit = async (c: Context, m: PublicLinkMemory, expected?: ActAdmission): Promise<ActAdmission | null> => {
+  const admit = async (c: ContextBase, m: PublicLinkMemory, expected?: ActAdmission): Promise<ActAdmission | null> => {
     const own = await assetPublicLinkAdmission(c, m, instruction, expected);
     if (own) { viaRevoke = false; return own; }
     if (!enabled && await mayRevokeHoldingLink(c, m)) { viaRevoke = true; return REVOKE_ADMISSION(c); }
@@ -278,7 +277,7 @@ export async function setAssetPublicLink(
   // #3322: who acts, decided once on the transaction and judged again on the locked rows. A refused call
   // (no admission) never reaches a write, so it records nothing either.
   let admission: ActAdmission | null = first;
-  const denied = async (txCtx: Context) => {
+  const denied = async (txCtx: ContextBase) => {
     // Revoked while we waited: a caller who cannot read either gets the missing-asset answer.
     if (!(await readsMemory(txCtx.db))) return notFound();
     return new AssetUploadError('PERMISSION_DENIED', 'caller does not manage this asset\'s memory');

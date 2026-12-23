@@ -9,7 +9,7 @@
  * here too until PR3 removed the `nodes` / `nodeSearch` queries.)
  */
 
-import type { PrismaClient } from '../../../generated/prisma/index.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /**
  * Spec 033 US3 (T049) — append undirected graph neighbors after the
@@ -32,7 +32,7 @@ import type { PrismaClient } from '../../../generated/prisma/index.js';
  * review, Copilot).
  */
 export async function expandWithNeighbors(
-  db: PrismaClient,
+  db: DbClient,
   seedIds: string[],
   depth: number,
   memoryScope: { memoryIds?: string[] | null } = {},

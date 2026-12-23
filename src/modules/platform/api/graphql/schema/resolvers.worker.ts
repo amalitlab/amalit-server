@@ -100,20 +100,19 @@ import type { AuthorityAnchor } from '../../../../auth/lib/auth/authorityAnchors
 import { appendWorkerCastEvent, appendWorkerCastingEvent, appendWorkerDeletedEvent, appendWorkerRenamedEvent, appendWorkerRetiredEvent, eventActor } from '../../../lib/agentTasks/events.js';
 import { assertCastable, provisionCastGrants, requireWorkerAgentRole, workerAgentNotInstalled } from '../../../lib/workerCasting.js';
 import { lockWorkersForAssignment } from '../../../lib/agentTasks/workerLock.js';
-import {
-  type Context,
+import { type Context,
   requireOrgRole,
   requireAppRead,
   requireReadableAgent,
   isPlatformAdmin,
   safeCanonicalUrn,
-  isMemoryReadableCached,
-} from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+  isMemoryReadableCached, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { isNonReaderAppMember } from './resolvers.helpers.app.js';
 import { withoutPlatformRole } from '../../../../auth/lib/auth/platformRole.js';
 import { mayTakeWorkerOfApp } from '../../../lib/workerSessionCredential.js';
 import { withoutRequestCaches } from '../../../../auth/lib/auth/authRequest.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 /**
  * #4809 (cor:dmo:050:11): the census ran out of its bound. Its own code, never `WORKER_IN_USE` (no reference was found):
@@ -144,7 +143,7 @@ const SLUG_RACE_RETRY_LIMIT = 50;
  * A hybrid user+selection principal is judged solely on the USER's own
  * rights. Impersonation sessions are read-only support views — never staff.
  */
-async function requireWorkerStaffAccess(ctx: Context, app: AppRow): Promise<void> {
+async function requireWorkerStaffAccess(ctx: ContextBase, app: AppRow): Promise<void> {
   // #3977 (V58): this gate answers FORBIDDEN, so it is only ever reached by a caller who CAN reach the App: every
   // caller decides reach first with `requireWorkerReadAccess` (the cast target, `admitWorkerStaffAct`, the
   // in-transaction recheck, and the worker-ref surfaces through `resolveReadableWorkerRef`). Staffing is a subset
@@ -177,7 +176,7 @@ async function requireWorkerStaffAccess(ctx: Context, app: AppRow): Promise<void
 
 /** #3308: opt-in narrowing at staffing doors only; no-op updateWorker keeps requireWorkerStaffAccess. */
 async function admitWorkerStaffAct(
-  ctx: Context, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false, spend = true,
+  ctx: ContextBase, scope: AppRow, instruction?: ActInstruction | null, expected?: StaffActAdmission, lock = false, spend = true,
 ): Promise<StaffActAdmission> {
   const app = await ctx.db.app.findUniqueOrThrow({ where: { id: scope.id } });
   // #3977: reach is decided before any step that differs for an existing App (a deleted App is unreachable).
@@ -463,7 +462,7 @@ export async function takenWorkersByName(
  * oracle over another tenant's staff.
  */
 export async function resolveWorkerIdByName(
-  db: Context['db'],
+  db: DbClient,
   appId: string,
   name: string,
 ): Promise<string | null> {
@@ -583,7 +582,7 @@ export async function resolveWorkerBindCandidatesByName(ctx: Context, name: stri
  * their App's uninstall (cor:agt:020:02), so the roster stays legible.
  */
 export async function resolveWorkerIdByNameGated(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   name: string,
 ): Promise<string | null> {
@@ -640,7 +639,7 @@ export async function resolveReportsToTarget(ctx: Context, appId: string, ref: s
 }
 
 /** Cast-only fixed envelope; infrastructure failures are never absence. */
-async function resolveCastReportingHead(ctx: Context, appId: string, ref: string): Promise<string> {
+async function resolveCastReportingHead(ctx: ContextBase, appId: string, ref: string): Promise<string> {
   const absent = () => new GraphQLError('Worker not found in this App.', { extensions: { code: 'WORKER_NOT_FOUND' } });
   if (isId(ref) || hasSchemePrefix(ref)) {
     try { return (await resolveWorkerRefId(ctx.db, ref, { scope: { appId } })).id; }
@@ -936,7 +935,7 @@ function checkedWorkerName(name: string | null | undefined): string | null {
  * allocation vs. projection — is the caller's half, so every typed refusal up
  * to allocation behaves identically under preview and cast.
  */
-async function resolveCastTarget(ctx: Context, args: CastArgs, expectedAgentId?: string): Promise<CastTarget> {
+async function resolveCastTarget(ctx: ContextBase, args: CastArgs, expectedAgentId?: string): Promise<CastTarget> {
   const { appRef, agentRef, role, name } = args;
   const choice = castTeamChoice(args);
   const roleNorm = (role ?? '').trim() || null;
@@ -2461,7 +2460,7 @@ async function workerFieldActivity(
   // the same operation must never inherit this single-worker result. Mutations
   // and unmarked nested rows retain their existing fresh/App-wide behavior.
   type Cache = Map<string, Promise<Map<string, WorkerActivity>>>;
-  const holder = ctx as Context & { singleWorkerActivityCache?: Cache };
+  const holder = ctx as ContextBase & { singleWorkerActivityCache?: Cache };
   const cache = memoize ? (holder.singleWorkerActivityCache ??= new Map()) : null;
   const key = JSON.stringify([worker.appId, worker.id]);
   let pending = cache?.get(key);
@@ -2510,7 +2509,7 @@ export async function loadAppWorkerActivity(
 ): Promise<Map<string, WorkerActivity>> {
   const now = opts?.now ?? new Date();
   type Cache = Map<string, Promise<Map<string, WorkerActivity>>>;
-  const holder = ctx as Context & { workerActivityCache?: Cache };
+  const holder = ctx as ContextBase & { workerActivityCache?: Cache };
   const cache = opts?.memoize ? (holder.workerActivityCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2529,13 +2528,13 @@ export async function loadAppWorkerActivity(
  * check of THAT channel counts.
  */
 export async function loadAppWorkerCheckStatuses(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
   opts?: { memoize?: boolean; now?: Date },
 ): Promise<Map<string, WorkerCheckStatus>> {
   const now = opts?.now ?? new Date();
   type Cache = Map<string, Promise<Map<string, WorkerCheckStatus>>>;
-  const holder = ctx as Context & { workerCheckStatusCache?: Cache };
+  const holder = ctx as ContextBase & { workerCheckStatusCache?: Cache };
   const cache = opts?.memoize ? (holder.workerCheckStatusCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2879,7 +2878,7 @@ async function mayReadUserOwnedAgentTemplate(ctx: Context, workerId: string, age
 /** Live group resolution, shared by Worker fields and the roster's repeatable-read snapshot. */
 export async function loadAppModelGroups(ctx: Context, appId: string, memoize = false): Promise<EffectiveModelGroup[]> {
   type Cache = Map<string, Promise<EffectiveModelGroup[]>>;
-  const holder = ctx as Context & { workerModelGroupsCache?: Cache };
+  const holder = ctx as ContextBase & { workerModelGroupsCache?: Cache };
   const cache = memoize ? (holder.workerModelGroupsCache ??= new Map()) : null;
   const cached = cache?.get(appId);
   if (cached) return cached;
@@ -2895,9 +2894,9 @@ export async function loadAppModelGroups(ctx: Context, appId: string, memoize = 
   return pending;
 }
 
-export async function maySeeWorkerInternals(ctx: Context, appId: string): Promise<boolean> {
+export async function maySeeWorkerInternals(ctx: ContextBase, appId: string): Promise<boolean> {
   type Cache = Map<string, Promise<boolean>>;
-  const holder = ctx as Context & { workerInternalsCache?: Cache };
+  const holder = ctx as ContextBase & { workerInternalsCache?: Cache };
   const cache = (holder.workerInternalsCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {
@@ -2924,9 +2923,9 @@ export async function maySeeWorkerInternals(ctx: Context, appId: string): Promis
  * or of its organization keeps its answer. Judged without the request's caches: `workerInternalsCache` holds the answer
  * the platform role gave. Anyone else: true, at no cost.
  */
-async function maySeeWorkerInstructions(ctx: Context, appId: string): Promise<boolean> {
+async function maySeeWorkerInstructions(ctx: ContextBase, appId: string): Promise<boolean> {
   if (!isPlatformAdmin(ctx)) return true;
-  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)) as Context, appId);
+  return maySeeWorkerInternals(withoutRequestCaches(withoutPlatformRole(ctx)), appId);
 }
 
 /**
@@ -2938,7 +2937,7 @@ async function maySeeWorkerInstructions(ctx: Context, appId: string): Promise<bo
  */
 async function maySeeWorkerProfile(ctx: Context, appId: string): Promise<boolean> {
   type Cache = Map<string, Promise<boolean>>;
-  const holder = ctx as Context & { workerProfileCache?: Cache };
+  const holder = ctx as ContextBase & { workerProfileCache?: Cache };
   const cache = (holder.workerProfileCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {
@@ -2970,7 +2969,7 @@ function primeHeldWorkerCaches(
 ): void {
   type BoolCache = Map<string, Promise<boolean>>;
   type UrnCache = Map<string, Promise<string | null>>;
-  const holder = ctx as Context & {
+  const holder = ctx as ContextBase & {
     workerInternalsCache?: BoolCache;
     workerProfileCache?: BoolCache;
     workerAppUrnCache?: UrnCache;
@@ -3018,7 +3017,7 @@ async function loadAppUrnForWorker(
     return app?.urn ?? null;
   };
   if (!opts.memoize) return read();
-  const holder = ctx as Context & { workerAppUrnCache?: Cache };
+  const holder = ctx as ContextBase & { workerAppUrnCache?: Cache };
   const cache = (holder.workerAppUrnCache ??= new Map());
   let pending = cache.get(appId);
   if (!pending) {

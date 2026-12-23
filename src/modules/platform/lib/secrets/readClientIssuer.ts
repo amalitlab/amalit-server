@@ -12,7 +12,7 @@
  * nothing of the secret. Reads through `ctx.db`: the issuing transaction's client, called after the secret row is locked, so a newer write cannot slip in.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../auth/appParticipantRead.js';
 import { authorizationDenied } from '../../../auth/lib/auth/authorizationDenied.js';
 import { requirePersonOnlyAct } from '../../../auth/lib/auth/personAsThemselves.js';
@@ -39,7 +39,7 @@ const autoDeleteNotAllowed = () => new GraphQLError('You may not set an auto-del
  * refusal whether the secret is protected, unprotected or missing, and learns nothing of its protection. Both doors run this:
  * `issueSecretReadClient` (under the secret row lock) and the generic grant door's issuer rule at signing.
  */
-export async function requireSecretReadClientIssuer(ctx: Context, secretId: string, autoDelete = false): Promise<SecretIssuance> {
+export async function requireSecretReadClientIssuer(ctx: ContextBase, secretId: string, autoDelete = false): Promise<SecretIssuance> {
   let issuance: SecretIssuance;
   try {
     const userId = await requirePersonOnlyAct(ctx, 'secret.issue-read-client', authorizationDenied);
@@ -62,10 +62,10 @@ export async function requireSecretReadClientIssuer(ctx: Context, secretId: stri
  * The issuer rule for a NAMED person, without the person-only door. The reveal path judges the stored issuer again with it,
  * so a client whose issuer was demoted, left the App or was superseded as writer stops reading (Q21).
  */
-export async function judgeSecretReadClientIssuer(ctx: Context, userId: string, secretId: string): Promise<SecretIssuance> {
+export async function judgeSecretReadClientIssuer(ctx: ContextBase, userId: string, secretId: string): Promise<SecretIssuance> {
   const tx = ctx.db;
   // The NAMED person is judged, never the caller: on the reveal path the caller is the holder's driver, not the issuer.
-  const named = { ...ctx, userId, roles: [] as string[], impersonation: undefined } as Context;
+  const named = { ...ctx, userId, roles: [] as string[], impersonation: undefined } as ContextBase;
   const secret = await tx.secret.findUnique({ where: { id: secretId }, select: { id: true, name: true, ownerType: true, ownerId: true } });
   if (!secret || secret.ownerType !== 'app') throw authorizationDenied();
   const app = await loadLiveApp(named, secret.ownerId);

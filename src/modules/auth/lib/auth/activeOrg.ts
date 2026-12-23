@@ -37,8 +37,8 @@
  * credential (`cor:api:100`), so callers short-circuit before reaching here.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { getMemberOrgIds } from './memberOrgIds.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 /** Which rung of the ladder produced the organization. */
 export type ActiveOrgSource = 'named' | 'app' | 'selection' | 'single-membership';
@@ -67,7 +67,7 @@ export interface ResolveActiveOrgArgs {
 }
 
 /** The caller's live member organizations: the list every refusal of this ladder carries. */
-async function liveMemberOrgIds(db: PrismaClient, userId: string, restrictToOrgId?: string): Promise<string[]> {
+async function liveMemberOrgIds(db: DbClient, userId: string, restrictToOrgId?: string): Promise<string[]> {
   return liveOrgIds(db, await getMemberOrgIds(db, userId, restrictToOrgId));
 }
 
@@ -78,7 +78,7 @@ async function liveMemberOrgIds(db: PrismaClient, userId: string, restrictToOrgI
  * never tells the two apart (cor:api:100:01). The list is the caller's own memberships, which rung 1 already returns.
  */
 export async function namedOrgNotResolved(
-  db: PrismaClient,
+  db: DbClient,
   args: Pick<ResolveActiveOrgArgs, 'userId' | 'restrictToOrgId'>,
 ): Promise<ActiveOrgResolution> {
   return { kind: 'required', reason: 'named_not_member', memberOrgIds: await liveMemberOrgIds(db, args.userId, args.restrictToOrgId) };
@@ -92,7 +92,7 @@ export async function namedOrgNotResolved(
  * or that can outlive the membership that justified them, so none is trusted.
  */
 export async function resolveActiveOrg(
-  db: PrismaClient,
+  db: DbClient,
   args: ResolveActiveOrgArgs,
 ): Promise<ActiveOrgResolution> {
   // Live organizations only, everywhere below. An organization's soft-delete
@@ -146,7 +146,7 @@ export async function resolveActiveOrg(
 }
 
 /** Keep only ids of organizations that are not soft-deleted, preserving order. */
-async function liveOrgIds(db: PrismaClient, orgIds: string[]): Promise<string[]> {
+async function liveOrgIds(db: DbClient, orgIds: string[]): Promise<string[]> {
   if (orgIds.length === 0) return [];
   const live = new Set(
     (await db.organization.findMany({ where: { id: { in: orgIds }, deletedAt: null }, select: { id: true } })).map((o) => o.id),

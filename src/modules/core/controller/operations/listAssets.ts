@@ -20,7 +20,7 @@
  * they are not in a memory yet, so no memory's gate can admit them.
  */
 
-import type { Asset, PrismaClient } from '../../../../generated/prisma/index.js';
+import type { Asset } from '../../../../generated/prisma/index.js';
 import { resolveOrgScope, getAccessibleMemoryIds, type Context } from '../../api/graphql/schema/resolvers.helpers.js';
 import { clampListTake } from '../../../../shared/api/graphql/listTake.js';
 import { GraphQLError } from 'graphql';
@@ -59,7 +59,7 @@ export interface AssetsPage {
 const EMPTY: AssetsPage = { items: [], total: 0 };
 
 export async function listAssets(ctx: Context, input: ListAssetsInput): Promise<AssetsPage> {
-  const db = ctx.db as PrismaClient;
+  const db = ctx.db;
   const f = input.filter ?? {};
   const take = clampListTake(input.limit);
   const skip = Math.max(0, input.offset ?? 0);

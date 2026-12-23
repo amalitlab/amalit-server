@@ -25,7 +25,7 @@ import { lockSecretRow } from '../secrets/appSecrets.js';
 import { composeAppSecretUrnV2, parseUrnV2 } from '../../../../shared/lib/urn.js';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Prisma, PrismaClient } from '../../../../generated/prisma/index.js';
-import type { Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isMemoryReadableCached } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { withAuthorizedTx } from '../../../auth/api/graphql/schema/authorizedTx.js';
 import { lockAuthorityAnchors, type AuthorityAnchor } from '../../../auth/lib/auth/authorityAnchors.js';
@@ -108,7 +108,7 @@ export async function personContext(tx: Prisma.TransactionClient, userId: string
  * GraphQLError, and any of them is "no". Anything else (a database failure) is not an answer about eligibility and propagates
  * (Gloria P3-2, #3805): it must not read as SIGNER_NOT_ELIGIBLE.
  */
-export async function mayIssue(ctx: Context, action: string, appId: string, grantId: string): Promise<boolean> {
+export async function mayIssue(ctx: ContextBase, action: string, appId: string, grantId: string): Promise<boolean> {
   try {
     // #3998: an issuer rule may depend on what the grant names (one secret), so the gate reads the stored values.
     const grant = await ctx.db.grant.findUnique({ where: { id: grantId }, select: { values: true } });
@@ -463,7 +463,7 @@ async function locate(db: PrismaClient, a: { requestId: string; ceremonyId: stri
  * Lock, then judge on one clock read. Returns what the writes need; throws `CeremonyRefused` for anything about the
  * ceremony, and a typed `GrantSigningRefusal` for what the completion itself refuses.
  */
-async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: Context, loc: Located, a: {
+async function lockAndJudge(tx: Prisma.TransactionClient, txCtx: ContextBase, loc: Located, a: {
   requestId: string; ceremonyId: string; browserNonceHash: string; credentialId: Buffer;
 }) {
   // S4: secret before ceremony/grant/request/credential, matching protection and reveal.

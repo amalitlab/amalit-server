@@ -12,9 +12,9 @@ import { isRunPrincipal } from '../../../../auth/lib/auth/runPrincipal.js';
 
 import { GraphQLError } from 'graphql';
 import { matchingModelGroupNames } from '../../../lib/agentTasks/modelGroups.js';
-import { type Context, withoutRequestCaches } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, withoutRequestCaches, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { mayReadAppTasks, resolveParticipatedApp, withReadableApp, type TaskApp } from './resolvers.agentTask.js';
-import { Prisma, type PrismaClient } from '../../../../../generated/prisma/index.js';
+import { Prisma } from '../../../../../generated/prisma/index.js';
 import { appKeyCaller } from '../../../../platform/lib/appKeyScopes/scopes.js';
 import { countListOrOne } from '../../../../core/lib/keyCallUse.js';
 import { recordedKeyCall } from '../../../../platform/lib/hostKeyNeeds.js';
@@ -41,14 +41,14 @@ type StoredWorkerTerminal = Prisma.JsonValue;
 const toGqlWord = (s: string): string => s.toUpperCase().replace(/-/g, '_');
 
 /** Shared projected rows. Person and run reads use RepeatableRead; run reads also hold live authority anchors through projection. */
-export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+export async function withRosterAppRead<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {
   // #5810 (cor:agt:070:07): an App key is refused the roster family (resolveParticipatedApp), and that refusal is a use of a host key.
   const key = appKeyCaller(ctx);
   // #5988: the key is refused before any projection, so the counter (one roster view, or a list) is never reached today.
-  return key ? recordedKeyCall(ctx.db as PrismaClient, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
+  return key ? recordedKeyCall(ctx.db, key, 'read', () => readRosterApp(ctx, appRef, project), countListOrOne) : readRosterApp(ctx, appRef, project);
 }
 
-async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: Context, app: TaskApp) => Promise<T>): Promise<T> {
+async function readRosterApp<T>(ctx: Context, appRef: string, project: (readCtx: ContextBase, app: TaskApp) => Promise<T>): Promise<T> {
     if (isRunPrincipal(ctx) && !ctx.userId) {
       // #5387: a run's roster-family read gets the person path's statement budget (#4476). Before this the run arm ran
       // in inRunTeamReadTx (Prisma's 20 s interactive timeout) with no statement bound, and a Prisma timeout does not
@@ -122,7 +122,7 @@ async function readTeamRoster(ctx: Context, appRef: string, opts: { people?: boo
   return withRosterAppRead(ctx, appRef, (readCtx, app) => projectTeamRoster(readCtx, app, opts.people === true));
 }
 
-async function projectTeamRoster(readCtx: Context, app: TaskApp, withPeople = false) {
+async function projectTeamRoster(readCtx: ContextBase, app: TaskApp, withPeople = false) {
   const tx = readCtx.db;
   const asOf = new Date();
   const [entries, checks] = await Promise.all([
@@ -211,7 +211,7 @@ export type RosterHolder = { id: string; handle: string | null; name: string | n
  * User row (findings:broadening-read-gate-leaks-nested-objects).
  */
 async function loadRosterWorkingState(
-  readCtx: Context,
+  readCtx: ContextBase,
   tx: Prisma.TransactionClient,
   workerIds: string[],
   workingStateVisible: boolean,

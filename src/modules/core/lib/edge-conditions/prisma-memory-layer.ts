@@ -17,7 +17,7 @@
  * memory-wide values only.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 import { decryptNodeFields } from '../nodeCrypto.js';
 import { sessionKeyCache } from '../sessionKeyCache.js';
 import {
@@ -29,7 +29,7 @@ import {
 import type { MemoryLayerHandle } from './scope-resolver.js';
 
 export async function buildPrismaMemoryLayer(
-  db: PrismaClient,
+  db: DbClient,
   layerName: string,
   memoryId: string,
   sourceLoc: string,

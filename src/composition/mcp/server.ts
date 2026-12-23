@@ -196,7 +196,8 @@ import { locateTeamChatChannel } from '../../modules/platform/api/graphql/schema
 // narrower member-row copy that would drift from it.
 import { lintWarningPageForNodeId, renderLintWarnings } from '../../modules/platform/lib/bootPromptLint.js';
 
-import { isOwnerOrOrgMember } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { isOwnerOrOrgMember, withoutRequestCaches } from '../../modules/core/api/graphql/schema/resolvers.helpers.js';
+import { readStateMutations } from '../../modules/team/api/graphql/schema/resolvers.register.js';
 import { isAppParticipant } from '../../modules/platform/lib/auth/appParticipantRead.js';
 import {
   composeWorkerPrompt,
@@ -3537,9 +3538,9 @@ export function createMcpServerInstance(
       const acknowledged = resolvedAcks.length
         ? await db.$transaction(async (tx) => {
             const receipts: string[] = [];
-            const txCtx = { ...ctx, db: tx as unknown as PrismaClient };
+            const txCtx = withoutRequestCaches(ctx, tx);
             for (const ack of resolvedAcks) {
-              const state = await resolvers.Mutation.advanceChannelReadState(
+              const state = await readStateMutations.advanceChannelReadState(
                 {},
                 { attendeeRef: ack.workerId, appRef: app.id, channelRef: selectedChannel.id, seq: ack.seq },
                 txCtx,

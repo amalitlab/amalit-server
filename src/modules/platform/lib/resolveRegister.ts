@@ -28,7 +28,7 @@ import { resolveAppInstallation, listAppInstallations } from './appInstallations
 
 import { Prisma, type RegisterEntry } from '../../../generated/prisma/index.js';
 import { generateId } from '../../../shared/lib/id.js';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import {
   getAccessibleMemoryIds,
   requireMemoryWriteAccess,
@@ -40,6 +40,7 @@ import { emitEntityUrnV2 } from '../../../shared/lib/urnEmit.js';
 import { readStatesFor } from './channelReadState.js';
 import { openSessionPlacement } from './sessionPlacement.js';
 import { collapseLineBreaks } from '../../../shared/lib/collapseLineBreaks.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 
 /** v2 entity URN for display; falls back to the bare urn (display strings never throw). */
 function safeEmitEntityUrnV2(type: 'memory' | 'agent', bareUrn: string): string {
@@ -151,10 +152,10 @@ async function attendeeColumns(
 
 /** A Worker has no credential: its durable holder is the driver to evaluate. */
 async function attendeeAccessActor(
-  db: Context['db'],
+  db: DbClient,
   columns: NonNullable<Awaited<ReturnType<typeof attendeeColumns>>>,
   share?: RegisterPageShare,
-): Promise<{ actor: Context; unavailableReason: null } | { actor: null; unavailableReason: RegisterDisclosure }> {
+): Promise<{ actor: ContextBase; unavailableReason: null } | { actor: null; unavailableReason: RegisterDisclosure }> {
   if (!columns.workerId) return { actor: { db, appId: columns.appId }, unavailableReason: null };
   if (!columns.heldByUserId) return { actor: null, unavailableReason: 'UNKNOWN_ACTOR' };
   const holder = await db.user.findFirst({
@@ -162,7 +163,7 @@ async function attendeeAccessActor(
     select: { id: true, roles: true },
   });
   if (!holder) return { actor: null, unavailableReason: 'UNKNOWN_ACTOR' };
-  const actor: Context = { db, userId: holder.id, roles: holder.roles };
+  const actor: ContextBase = { db, userId: holder.id, roles: holder.roles };
   // A holder can lose participation while retaining independent access to a
   // Channel. Then they cannot act AS this Worker even if they can read it as
   // themselves (the same current-App gate as Worker cursor ownership, #1353).
@@ -328,9 +329,9 @@ export async function initializeNewRegisterHeads(db: Prisma.TransactionClient, e
 export interface ResolveRegisterArgs {
   attendee: RegisterAttendee;
   /** The authenticated viewer. Also decides canRead / canPost by default. */
-  actor?: Context | null;
+  actor?: ContextBase | null;
   /** Display-only override; ATTENDEE resolves a Worker's holder or an Agent's App principal. */
-  accessActor?: Context | null | 'ATTENDEE';
+  accessActor?: ContextBase | null | 'ATTENDEE';
   /** Rows already collected (a run's snapshot) — otherwise collected live. */
   rows?: EntryRow[];
   /**
@@ -344,7 +345,7 @@ export interface ResolveRegisterArgs {
 
 /** The accessible-memory sets of one page; `viewer` is the page's caller, shared only when `actor` is that same object. */
 export interface RegisterPageShare {
-  viewer: Context;
+  viewer: ContextBase;
   sets: Map<string, Promise<string[]>>;
   /** Gate answers for one (principal, App) or (principal, host memory): the same question asked of the same principal for each worker. */
   participant: Map<string, Promise<boolean>>;
@@ -366,7 +367,7 @@ function sharedParticipant(share: RegisterPageShare | undefined, key: string | n
  * the access subject's real read/post standing on the host memory with S5's
  * reason when it cannot act. Null when the attendee does not exist.
  */
-export async function resolveRegister(db: Context['db'], args: ResolveRegisterArgs): Promise<RegisterView | null> {
+export async function resolveRegister(db: DbClient, args: ResolveRegisterArgs): Promise<RegisterView | null> {
   const collected = args.rows
     ? await (async () => {
         const columns = await attendeeColumns(db, args.attendee, args.actor?.sessionId);
@@ -379,7 +380,7 @@ export async function resolveRegister(db: Context['db'], args: ResolveRegisterAr
   const attendeeAccess = args.accessActor === 'ATTENDEE'
     ? await attendeeAccessActor(db, columns, args.shared)
     : null;
-  const actor: Context | null = args.accessActor === 'ATTENDEE'
+  const actor: ContextBase | null = args.accessActor === 'ATTENDEE'
     ? attendeeAccess!.actor
     : args.accessActor === undefined ? viewer : args.accessActor;
   const channelIds = [...new Set(rows.map((r) => r.channelId))];
@@ -394,7 +395,7 @@ export async function resolveRegister(db: Context['db'], args: ResolveRegisterAr
       })
     ).map((c) => [c.id, c]),
   );
-  const setOf = (key: string, who: Context): Promise<string[]> => {
+  const setOf = (key: string, who: ContextBase): Promise<string[]> => {
     const share = args.shared;
     if (!share) return getAccessibleMemoryIds(who);
     let held = share.sets.get(key);
@@ -526,7 +527,7 @@ export interface RunRegisterSnapshot {
 }
 
 /** Snapshot an Agent-in-App attendee's register for a run at mint; null when the attendee does not resolve. */
-export async function snapshotRegisterForRun(db: Context['db'], agentId: string, appId: string): Promise<RunRegisterSnapshot | null> {
+export async function snapshotRegisterForRun(db: DbClient, agentId: string, appId: string): Promise<RunRegisterSnapshot | null> {
   const collected = await collectRegisterRows(db, { agentId, appId });
   if (!collected) return null;
   return {

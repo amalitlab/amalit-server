@@ -4,7 +4,7 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and sessions are `platform`'s.
  */
-import { type Context, isPlatformAdmin } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, isPlatformAdmin, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { LIVE_ORG_MEMBERSHIP } from '../../../../auth/lib/auth/liveOrgMembership.js';
 import { appPrincipalSessionWriteAllowed } from '../../../lib/sessionOwnership.js';
 import { authorizationDenied } from '../../../../auth/lib/auth/authorizationDenied.js';
@@ -63,12 +63,12 @@ async function boundToForeignStrictMemory(ctx: Context, memoryId: string | null)
 }
 
 /** Prisma `where` clause that restricts sessions to the caller's scope. */
-export async function sessionScopeFilter(ctx: Context): Promise<Record<string, unknown>> {
+export async function sessionScopeFilter(ctx: ContextBase): Promise<Record<string, unknown>> {
   return { AND: [await sessionAudienceFilter(ctx), boundSessionPrivacyFilter(ctx)] };
 }
 
 /** Existing session audience, intersected with bound-memory privacy by sessionScopeFilter. */
-async function sessionAudienceFilter(ctx: Context): Promise<Record<string, unknown>> {
+async function sessionAudienceFilter(ctx: ContextBase): Promise<Record<string, unknown>> {
   if (ctx.roles?.includes('ADMIN') || ctx.roles?.includes('OWNER')) return {};
   // #1880 (S3): a worker session's credential sees its holder's sessions of its own App, never the App's whole list
   // (its `appId` is a selection, so the App-key branch below is not for it).

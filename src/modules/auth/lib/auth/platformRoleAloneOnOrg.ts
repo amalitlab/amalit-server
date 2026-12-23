@@ -16,11 +16,11 @@
  *
  * Pass a transaction context (`txCtx`) to decide on the live roles and memberships; the request's roles come from the token.
  */
-import type { AuthRequest } from './authRequest.js';
+import type { AuthRequestBase } from './authRequest.js';
 import { LIVE_ORG_MEMBERSHIP } from './liveOrgMembership.js';
 import { isPlatformAdmin } from './platformRole.js';
 
-export async function managesOrgOnlyByPlatformRole(ctx: Pick<AuthRequest, 'db' | 'userId' | 'impersonation' | 'roles'>, orgId: string): Promise<boolean> {
+export async function managesOrgOnlyByPlatformRole(ctx: Pick<AuthRequestBase, 'db' | 'userId' | 'impersonation' | 'roles'>, orgId: string): Promise<boolean> {
   if (!ctx.userId || ctx.impersonation || !isPlatformAdmin(ctx)) return false;
   const own = await ctx.db.orgMember.findFirst({
     where: { organizationId: orgId, userId: ctx.userId, ...LIVE_ORG_MEMBERSHIP, role: { in: ['ADMIN', 'OWNER'] } },

@@ -58,7 +58,7 @@ import {
   encryptNodeFields,
   type MemoryEncryptionInfo,
 } from '../../../../core/lib/nodeCrypto.js';
-import { type Context, requireMemoryWriteAccess, getAccessibleMemoryIds } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { type Context, requireMemoryWriteAccess, getAccessibleMemoryIds, type ContextBase } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { isAppParticipant } from '../../../lib/auth/appParticipantRead.js';
 import { clampListTake } from '../../../../../shared/api/graphql/listTake.js';
 import { requireSessionWriteAccess } from './resolvers.helpers.session.js';
@@ -171,7 +171,7 @@ type AppRow = {
  * App or cross-org membership never widens the support view.
  */
 async function requireTeamChatAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow,
   mode: 'post' | 'read',
 ): Promise<void> {
@@ -221,7 +221,7 @@ type ChannelIncarnation = { id: string; value: number };
  * is deterministic even if a second `chats:team` was hand-created in another
  * installed agent's shared memory.
  */
-async function locateTeamChatRoot(ctx: Context, app: AppRow): Promise<ChatRootRow | null> {
+async function locateTeamChatRoot(ctx: ContextBase, app: AppRow): Promise<ChatRootRow | null> {
   const appId = app.id;
   return ctx.db.node.findFirst({
     // loc-scope-ok: deliberately spans the App's OWN app-class memories (one
@@ -261,7 +261,7 @@ async function locateTeamChatRoot(ctx: Context, app: AppRow): Promise<ChatRootRo
  * the same context the resolver gets (#1362 review, Codex P2).
  */
 export async function locateTeamChatChannel(
-  ctx: Context,
+  ctx: ContextBase,
   appId: string,
 ): Promise<{ rootId: string; channelId: string; lastSeq: number } | null> {
   const app = await ctx.db.app.findUnique({ where: { id: appId } });
@@ -777,7 +777,7 @@ const channelNotFound = (ref: string): GraphQLError =>
  * Run as a POINT check (`onlyMemoryId`), never a materialised set (Copilot).
  */
 async function hostMemoryReadable(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   app: AppRow | null,
 ): Promise<boolean> {
@@ -809,7 +809,7 @@ async function hostMemoryReadable(
  * the chat it must never reach (#876 class).
  */
 async function requireChannelPostAccess(
-  ctx: Context,
+  ctx: ContextBase,
   app: AppRow | null,
   memoryId: string,
 ): Promise<void> {
@@ -835,7 +835,7 @@ async function requireChannelPostAccess(
  * chat-host typology, plan §12.1); that typology was replaced rather than
  * implemented, so do not reintroduce `CHANNEL_HOST_NOT_APP` on its authority.
  */
-async function resolveChannelTarget(ctx: Context, channelRef: string, mode: 'post' | 'read'): Promise<ChannelTarget> {
+async function resolveChannelTarget(ctx: ContextBase, channelRef: string, mode: 'post' | 'read'): Promise<ChannelTarget> {
   const ref = (channelRef ?? '').trim();
   // #1171: id OR the chat root's node URN. A ref that resolves to nothing is
   // the SAME "no match" as a Channel you may not read — the widening adds an
@@ -2165,7 +2165,7 @@ export const teamChatQueries = {
 const CURRENT_NODE_URN_PREFIX = currentUrnTypePrefixPattern('node');
 
 /** #3307: a message instruction uses the SAME Channel read gate as channelMessages, with no cursor write. */
-export async function readableInstructionMessageApp(ctx: Context, ref: string): Promise<string | null> {
+export async function readableInstructionMessageApp(ctx: ContextBase, ref: string): Promise<string | null> {
   if (!CURRENT_NODE_URN_PREFIX.test(ref)) return null;
   let nodeId: string;
   try { nodeId = (await resolveNodeRef(ctx.db, ref)).id; }

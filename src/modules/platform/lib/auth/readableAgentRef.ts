@@ -1,5 +1,5 @@
 import type { Agent } from '../../../../generated/prisma/index.js';
-import { requireReadableAgent, type Context } from '../../../core/api/graphql/schema/resolvers.helpers.js';
+import { requireReadableAgent, type Context, type ContextBase } from '../../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveAgentRef } from '../entityRef/agentRef.js';
 
 // #6153: moved from `core/api/graphql/schema/resolvers.helpers.ts` without a body change. It resolves an Agent ref, which
@@ -29,7 +29,7 @@ import { resolveAgentRef } from '../entityRef/agentRef.js';
  * who needs the truth. An under-qualified ref still throws URN_NOT_QUALIFIED
  * from the resolve: that is the caller's input, not a fact about the Agent.
  */
-export async function resolveReadableAgentRef(ctx: Context, ref: string): Promise<Agent> {
+export async function resolveReadableAgentRef(ctx: ContextBase, ref: string): Promise<Agent> {
   const { id } = await resolveAgentRef(ctx.db, ref);
   const agent = await ctx.db.agent.findUnique({ where: { id } });
   await requireReadableAgent(ctx, agent, ref);

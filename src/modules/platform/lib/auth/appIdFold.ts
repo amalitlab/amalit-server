@@ -5,7 +5,6 @@
  * (`./memoryAccessRules.ts`); `platform`'s own readers (the system record audience, the App memory scope) import it here.
  * The calls it makes inside `platform` (read grants, the App's own memory, participation) stay direct calls, as before.
  */
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { personalOrgAgentTextBatch } from './personalOrgAgentInstall.js';
 import { loadAppInstallationPage } from '../appInstallations.js';
 import { participantAppIds, participantAppWhere, userOwnedTeamSpaceIdsForMember } from './appParticipation.js';
@@ -20,6 +19,7 @@ import { isPureAppKeyShape } from '../../../auth/lib/auth/pureAppKeyShape.js';
 import { grantReadReachFor } from '../grants/readGrant.js';
 import { ownAppMemoryIds } from '../appOwnMemory.js';
 import { appTenantRowFilter, isAppScopedRowOf } from '../../../core/lib/auth/appIdTenant.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 // ---------------------------------------------------------------------------
 // Shared fold algorithm
@@ -106,7 +106,7 @@ type ItemUserAccessLoader = (candidateIds: readonly string[]) => Promise<Readonl
 
 /** Direct authority callers default to credential-only without a user; known users receive the independent item ceiling. */
 export async function getAppMemoryAccess(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: AppMemoryAccessOptions & { loadItemUserAccess?: ItemUserAccessLoader } = {},
 ): Promise<Map<string, string>> {
@@ -118,7 +118,7 @@ export async function getAppMemoryAccess(
 
 /** Candidate/provenance inventory only: callers must independently authorize every returned memory. */
 export async function getAppMemoryCandidates(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: AppMemoryAccessOptions = {},
 ): Promise<Map<string, string>> {
@@ -126,7 +126,7 @@ export async function getAppMemoryCandidates(
 }
 
 async function buildAppMemoryMap(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: AppMemoryAccessOptions,
   loadItemUserAccess?: ItemUserAccessLoader,
@@ -274,7 +274,7 @@ type AppAccessRow = {
  * matches their read audience. Team chat and worklog still use their own gates.
  */
 async function getAppTeamSpaceAccess(
-  db: PrismaClient,
+  db: DbClient,
   // Only the App's identity and ownership are read, so the type is narrowed to
   // those two fields (#1196): `participantTeamSpaceFolds` calls this WITHOUT
   // loading the App's installed agents, which only the agent-derived half needs.
@@ -472,7 +472,7 @@ function getPrimaryAgentAccess(
  * why widening the App list instead would have been the wrong fix.
  */
 export async function getPrincipalAppMemoryAccess(
-  db: PrismaClient,
+  db: DbClient,
   principal: {
     userId?: string | null;
     appId?: string | null;
@@ -629,7 +629,7 @@ export async function getPrincipalAppMemoryAccess(
  * scoped to non-admin principals and says so.
  */
 async function participantTeamSpaceFolds(
-  db: PrismaClient,
+  db: DbClient,
   principal: { userId?: string | null; impersonation?: { orgId: string } | null },
   alreadyFolded: string[],
 ): Promise<Array<{ appId: string; map: Map<string, string> }>> {
@@ -665,7 +665,7 @@ async function participantTeamSpaceFolds(
  * other caller's answer moves. A manager of the Agent reads its instructions through `definitionManagers` instead.
  */
 async function platformRoleAloneInSelectedApp(
-  db: PrismaClient,
+  db: DbClient,
   principal: { userId?: string | null; appId?: string | null; roles?: readonly string[] | null; impersonation?: { orgId: string } | null },
 ): Promise<boolean> {
   if (!principal.userId || !principal.appId || !isPlatformAdmin({ roles: principal.roles as Parameters<typeof isPlatformAdmin>[0]['roles'] })) return false;
@@ -689,7 +689,7 @@ async function platformRoleAloneInSelectedApp(
  * applies the shared row rules (a user-owned Agent's memory stays its owner's).
  */
 export async function participantSystemMemoryFolds(
-  db: PrismaClient,
+  db: DbClient,
   principal: { userId?: string | null; impersonation?: { orgId: string } | null; clientId?: string | null },
 ): Promise<Array<{ appId: string; map: Map<string, string> }>> {
   if (!principal.userId || isRunPrincipal(principal)) return [];
@@ -703,7 +703,7 @@ export async function participantSystemMemoryFolds(
  * #7051 asks the same question for a chat turn (`appKeyMayTakeChatTurns`): one predicate, so the two cannot drift.
  */
 export async function keyMayReadAllInstalledDefinitions(
-  db: PrismaClient,
+  db: DbClient,
   principal: { appId?: string | null; appKeyId?: string | null },
 ): Promise<boolean> {
   if (!principal.appId || !principal.appKeyId) return false; // fail closed: no key id, no way to tell a host key
@@ -715,7 +715,7 @@ export async function keyMayReadAllInstalledDefinitions(
 
 /** #2233/#3233: one licence + own-definition policy for participant and run system-memory reads. */
 async function installedSystemMemoryFolds(
-  db: PrismaClient,
+  db: DbClient,
   ids: string[],
   userId?: string | null,
 ): Promise<Array<{ appId: string; map: Map<string, string> }>> {
@@ -791,7 +791,7 @@ async function installedSystemMemoryFolds(
  * caller's own strict-owner rows in separately through that gate.
  */
 async function admissibleFoldRows(
-  db: PrismaClient,
+  db: DbClient,
   callerUserId: string | null,
   folds: Array<{ appId: string; map: Map<string, string> }>,
   /** The caller may be admitted as an AppMember of a user-owned App's team space (#1764): false under impersonation. */

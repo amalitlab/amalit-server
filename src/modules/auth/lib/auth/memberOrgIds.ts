@@ -18,11 +18,11 @@
  * rather than calling this helper.
  */
 
-import type { PrismaClient } from '../../../../generated/prisma/index.js';
 import { liveMembershipsOf, type MembershipReads } from './liveMemberships.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export async function getMemberOrgIds(
-  db: PrismaClient,
+  db: DbClient,
   userId: string,
   // Admin impersonation: the impersonated session may only see into its ONE
   // shared org, so callers with a request Context pass

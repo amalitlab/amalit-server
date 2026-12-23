@@ -39,6 +39,7 @@ import { RUN_CLIENT_PREFIX } from '../../../auth/lib/auth/runPrincipal.js';
 import { rootTriggerOfRun } from '../automation/rootTrigger.js';
 import { InvalidLocError, validateLoc } from '../../../core/lib/validateLoc.js';
 import { LOC_MAX_TOTAL_LENGTH } from '../../../core/lib/validateLocOrThrow.js';
+import type { DbClient } from '../../../../shared/integrations/db/dbClient.js';
 
 export const MEMORY_READ_ACTION = 'memory.read';
 /** The App key scope a pure key needs before a `memory.read` grant held by its App reaches it. */
@@ -138,13 +139,13 @@ function optionalTerms(values: unknown): { branch: string | null; automation: st
 }
 
 /** The root trigger id of the principal's run, looked up once per call and only when a row names an automation; null for a key or a manual run. */
-function rootTriggerLookup(db: PrismaClient, runId: string | null): () => Promise<string | null> {
+function rootTriggerLookup(db: DbClient, runId: string | null): () => Promise<string | null> {
   let cached: Promise<string | null> | undefined;
   return () => (cached ??= runId ? rootTriggerOfRun(db, runId).then((r) => r?.id ?? null) : Promise.resolve(null));
 }
 
 /** The App, live and installed, with its organization; null otherwise. */
-async function liveApp(db: PrismaClient, appId: string): Promise<{ id: string; organizationId: string | null } | null> {
+async function liveApp(db: DbClient, appId: string): Promise<{ id: string; organizationId: string | null } | null> {
   const app = await db.app.findFirst({
     where: { id: appId, deletedAt: null, uninstalledAt: null },
     select: { id: true, organizationId: true, organization: { select: { deletedAt: true } } },
@@ -158,7 +159,7 @@ async function liveApp(db: PrismaClient, appId: string): Promise<{ id: string; o
  * Agent's own system memory; otherwise `reads` decides. Each giver is looked up once per call.
  */
 async function giverCounts(
-  db: PrismaClient,
+  db: DbClient,
   cache: Map<string, { roles: unknown } | null>,
   issuerUserId: string | null,
   reads: (giver: { id: string; roles: unknown }) => Promise<boolean>,
@@ -180,7 +181,7 @@ async function giverCounts(
  * {@link memoryReadTargetRefusal} has just found a live Agent of that owner. An erased giver's memberships are gone, so nothing says
  * what standing they had; that is why the erased case is a refusal for every such grant and not only for some.
  */
-function giverManagesAgent(db: PrismaClient, giver: { id: string }, memory: ReadGrantTarget): Promise<boolean> {
+function giverManagesAgent(db: DbClient, giver: { id: string }, memory: ReadGrantTarget): Promise<boolean> {
   return managesAgentDefinition({ db, userId: giver.id }, memory);
 }
 
@@ -190,7 +191,7 @@ function giverManagesAgent(db: PrismaClient, giver: { id: string }, memory: Read
  * the caller, {@link grantReadReachFor}).
  */
 export async function appReadGrantReach(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: { run: boolean; runId?: string | null; onlyMemoryIds?: readonly string[] },
 ): Promise<Set<string>> {
@@ -204,7 +205,7 @@ export async function appReadGrantReach(
  * honour a branch read `branches` through {@link branchAdmitsLoc}.
  */
 export async function appReadGrantReachDetail(
-  db: PrismaClient,
+  db: DbClient,
   appId: string,
   opts: { run: boolean; runId?: string | null; onlyMemoryIds?: readonly string[] },
 ): Promise<{ whole: Set<string>; branches: Map<string, string[]> }> {
@@ -293,7 +294,7 @@ export async function appReadGrantReachDetail(
  * never from the auth context, so a revoked scope holds from the key's next call).
  */
 export async function grantReadReachFor(
-  db: PrismaClient,
+  db: DbClient,
   auth: {
     appId?: string | null; appKeyId?: string | null; userId?: string | null; sessionId?: string | null; impersonation?: unknown;
     sessionBindingRefused?: boolean; clientId?: string | null;
@@ -312,7 +313,7 @@ function runIdOf(auth: { clientId?: string | null }): string | null {
  * Empty for every shape {@link grantReadReachFor} gives nothing.
  */
 export async function grantReadReachDetailFor(
-  db: PrismaClient,
+  db: DbClient,
   auth: Parameters<typeof grantReadReachFor>[1],
   onlyMemoryIds?: readonly string[],
 ): Promise<{ whole: Set<string>; branches: Map<string, string[]> }> {

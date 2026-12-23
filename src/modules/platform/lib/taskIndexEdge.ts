@@ -16,7 +16,7 @@
  * the composition fills with `taskCreateExtras.ts` beside this file; the input types are `core`'s, as the door's own.
  */
 import { GraphQLError } from 'graphql';
-import type { Context } from '../../core/api/graphql/schema/resolvers.helpers.js';
+import type { Context, ContextBase } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { refArgNotFoundError } from '../../core/api/graphql/schema/resolvers.helpers.js';
 import { resolveReadableAgentRefArg } from '../api/graphql/schema/resolvers.helpers.agentInstall.js';
 import { EntityNotFoundError } from '../../../shared/lib/entityRef/errors.js';
@@ -35,7 +35,7 @@ const refuse = (message: string, code: string) => new GraphQLError(message, { ex
 
 /** The inline edge (target = the Agent's tasks index node, name = the trigger) for a task created in `memoryId`. */
 export async function resolveTaskIndexEdge(
-  ctx: Context,
+  ctx: ContextBase,
   memoryId: string,
   index: TaskIndexInput,
 ): Promise<{ targetId: string; name: string }> {

@@ -63,6 +63,7 @@ import type { NextEdgeSelection } from '../lib/runner/selectNextEdge.js';
 import { type OwnerRef, isOwnedBy, orgIdOf, ownerColumns, personalAppRunsEnabled, requireOwnerRefOf } from '../../auth/lib/owner.js';
 import { assertRunAiConfigStillOpen, requestedAiConfigName, resolveRunAiConfig } from '../lib/runner/runAiConfig.js';
 import { EdgeConditionEvalError } from '../lib/runner/selectNextEdge.js';
+import type { DbClient } from '../../../shared/integrations/db/dbClient.js';
 import { jobStep, runJobPass } from '../../../shared/lib/telemetry/jobLine.js';
 
 export const RUN_REQUESTED_SUBJECT = 'run.requested.v1';
@@ -142,7 +143,7 @@ const QUOTA_WINDOW = 'day';
  * only the seed (PR-493 review, Gemini).
  */
 async function ensureQuotaRow(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -206,7 +207,7 @@ export function quotaScopeOf(owner: OwnerRef): { scopeKind: 'org' | 'user'; scop
  * unit given back when the owner refuses), then the token look-ahead for both. Throws `QUOTA_EXCEEDED`.
  */
 export async function consumeRunLaunchQuota(
-  db: PrismaClient,
+  db: DbClient,
   args: { appId: string; owner: OwnerRef },
 ): Promise<void> {
   const { scopeKind, scopeId } = quotaScopeOf(args.owner);
@@ -290,7 +291,7 @@ export async function setQuotaLimit(
  * Prisma's where cannot express.
  */
 export async function consumeQuota(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -380,7 +381,7 @@ export async function settleReservation(
 
 /** Stored-limit headroom check WITHOUT consuming (the launch gate's token look-ahead). */
 export async function hasQuotaHeadroom(
-  db: PrismaClient,
+  db: DbClient,
   scopeKind: QuotaScopeKind,
   scopeId: string,
   action: QuotaAction,
@@ -511,7 +512,7 @@ export interface MintAppRunArgs extends TriggerRunBudgets {
   scopeSnapshot?: unknown;
 }
 
-export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promise<AppRun> {
+export async function mintAppRun(db: DbClient, args: MintAppRunArgs): Promise<AppRun> {
   // 1. LAUNCH GATE (cor:acl:050:01). App live?
   const app = await db.app.findFirst({
     where: { id: args.appId, deletedAt: null },
@@ -656,7 +657,7 @@ export async function mintAppRun(db: PrismaClient, args: MintAppRunArgs): Promis
   let runKeyOwnerType: string | null = null;
   {
     try {
-      const resolvedConfig = await resolveRunAiConfig(db as PrismaClient, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
+      const resolvedConfig = await resolveRunAiConfig(db, requestedAiConfigName(args.eventData), { appId: args.appId, agentId: args.agentId ?? undefined, tenant });
       runModel = resolvedConfig.config.model ?? '';
       runKeyOwnerType = resolvedConfig.ownerType;
     } catch (err) {
@@ -793,7 +794,7 @@ async function logDerivedBlocks(db: PrismaClient, runId: string, hop: number, bl
 }
 
 /** Publish + stamp publishedAt on success; NULL keeps the sweep republishing. */
-export async function publishRunRequested(db: PrismaClient, runId: string): Promise<void> {
+export async function publishRunRequested(db: DbClient, runId: string): Promise<void> {
   try {
     const bus = await getBusClient();
     if (!bus) return; // sweep-only mode (D-2026-06-17-004)

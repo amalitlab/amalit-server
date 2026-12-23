@@ -5,7 +5,7 @@
  * Moved verbatim out of `core/api/graphql/schema/resolvers.helpers.ts` (#6153): no file of `auth`, `core` or `shared` uses
  * them, and an App is `platform`'s. The App helpers the memory layer's own gates still call stay in that file for now.
  */
-import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
+import { APP_OWNER_MEMBER_ROLE, type AppAdmission, type AppRow, type Context, type EagerAppAgentRow, isOrgMemberOrAdmin, isPlatformAdmin, liveOrgAppWhere, orgAppMemberRow, readPrimaryAppAgent, requireAppRead, type ContextBase, resolveRefArg, resolveRequiredRefArg } from '../../../../core/api/graphql/schema/resolvers.helpers.js';
 import { GraphQLError } from 'graphql';
 import { isAuthorizationDenial } from '../../../../auth/lib/auth/isAuthorizationDenial.js';
 import { Prisma } from '../../../../../generated/prisma/index.js';
@@ -13,6 +13,7 @@ import { appTenantRowFilter } from '../../../../core/lib/auth/appIdTenant.js';
 import { resolveAppRef } from '../../../lib/entityRef/appRef.js';
 import { log } from '../../../../../shared/lib/log/index.js';
 import { sharedUrnAgentSlug } from '../../../lib/sharedMemoryLegacyKey.js';
+import type { DbClient } from '../../../../../shared/integrations/db/dbClient.js';
 
 export const resolveAppRefArg = (
   db: Context['db'],
@@ -285,7 +286,7 @@ function appTeamSpaceColumnFilter(app: { id: string; organizationId: string | nu
  * The App's tenant (id and organization) for the team-space filters, read from the App row itself, never from a caller.
  * An unknown App answers null and the callers answer nothing (hadron-internal#95).
  */
-async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: string; organizationId: string | null } | null> {
+async function appTenantOf(db: DbClient, appId: string): Promise<{ id: string; organizationId: string | null } | null> {
   return db.app.findUnique({ where: { id: appId }, select: { id: true, organizationId: true } });
 }
 
@@ -326,7 +327,7 @@ async function appTenantOf(db: Context['db'], appId: string): Promise<{ id: stri
  * `getAppTeamSpaceAccess`, which answers the broader ACCESS question.
  */
 export async function resolveAppTeamSpaceMemoryIds(
-  db: Context['db'],
+  db: DbClient,
   appId: string,
 ): Promise<string[]> {
   const app = await appTenantOf(db, appId);
@@ -449,7 +450,7 @@ export function readAllAgentRecordsFromEager(
  * Never admits under impersonation — support sessions are read-only (#875).
  */
 export async function isNonReaderAppMember(
-  ctx: Context,
+  ctx: ContextBase,
   app: { id: string; ownerUserId: string | null },
 ): Promise<boolean> {
   if (ctx.impersonation || !ctx.userId || app.ownerUserId !== null) return false;
