@@ -147,8 +147,7 @@ describe('#7243 amalit_create_edge: a target in a soft-deleted memory answers as
 
 // The read-grant arms (#5321): an App that acts with no person behind it (a pure App key, a userless run) reads a memory
 // outside its own through a live `memory.read` grant. The gate judges the tombstone before that arm too (#7243), so a deleted
-// memory the grant still names is refused. The install-memory arm is not pinned here: the gate's comment no longer names it,
-// and an install memory has no soft-deleted form of its own to reach (its audience is the live App's participants).
+// memory the grant still names is refused.
 describe('#7243 the read-grant arms refuse a soft-deleted memory the grant still names', () => {
   let keyAuth: AuthContext;
   let runAuth: AuthContext;
@@ -178,4 +177,39 @@ describe('#7243 the read-grant arms refuse a soft-deleted memory the grant still
       expect([...await filterReadableMemoryIds(db, caller(), [doomedOrgMemoryId])]).toEqual([]);
     });
   }
+});
+
+// The install-memory arm (#2044, #7916): the content of an install memory is read by its live App's participants. The
+// memory can be soft-deleted while that App stays live, and the point gate's audience (`installedRow.audience`) does not
+// read `deletedAt`, so the gate's tombstone line is the only thing that refuses a participant there. The batch's read set
+// (`installedRow.readable`) filters deleted rows itself as well, so the batch holds with either one.
+describe('#7243 the install-memory arm refuses a soft-deleted memory to a participant of its live App', () => {
+  let participant: AuthContext;
+  let appId: string;
+  let installId: string;
+
+  beforeEach(async () => {
+    const agentId = (await db.agent.create({ data: { id: generateId(), organizationId: orgId, name: 'Agent', urn: `o7243-agent-${generateId()}` } })).id;
+    appId = (await db.app.create({ data: { id: generateId(), organizationId: orgId, name: 'App', urn: `o7243-app-${generateId()}` } as never })).id;
+    await db.appAgent.create({ data: { appId, agentId } });
+    installId = (await db.memory.create({ data: {
+      id: generateId(), class: 'system', name: 'install', urn: `o7243:${generateId()}`, organizationId: orgId,
+      appId, installOfAgentId: agentId, isInstallMemory: true,
+    } })).id;
+    const userId = await makeUser('participant', ['READER']);
+    await db.appMember.create({ data: { appId, userId, role: 'READER' } });
+    participant = auth(userId, ['READER']);
+  });
+
+  it('a participant: reads it while it is live, is refused once it is soft-deleted (point and batch), the App still live', async () => {
+    expect(await canReadMemory(db, participant, installId, EXPLICIT), 'live control').toBe(true);
+    expect(await canReadMemory(db, participant, installId), 'live control, no explicit ref').toBe(true);
+    expect([...await filterReadableMemoryIds(db, participant, [installId])], 'live control, batch').toEqual([installId]);
+    await softDelete(installId);
+    expect(await db.app.findUniqueOrThrow({ where: { id: appId }, select: { deletedAt: true, uninstalledAt: true } }), 'the App stays live')
+      .toEqual({ deletedAt: null, uninstalledAt: null });
+    expect(await canReadMemory(db, participant, installId, EXPLICIT)).toBe(false);
+    expect(await canReadMemory(db, participant, installId)).toBe(false);
+    expect([...await filterReadableMemoryIds(db, participant, [installId])]).toEqual([]);
+  });
 });
