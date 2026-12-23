@@ -25,9 +25,17 @@ import { isPlatformAdmin } from './platformRole.js';
 
 const callerKindBarred = new WeakMap<object, Promise<boolean>>();
 
+/**
+ * The first test of the caller kind, shared with `Organization.members` (hadron-internal#200): an App key, or a caller with
+ * no user (a run with none, an App's credential). Such a caller reads no person's record.
+ */
+export function isKeyOrUserlessCaller(ctx: Pick<AuthRequest, 'userId' | 'appKeyId'>): boolean {
+  return !!ctx.appKeyId || !ctx.userId;
+}
+
 /** True for a caller who may read nobody's memberships, their own included: an App key, or not a person as themselves. */
 async function decideCallerKindBarred(ctx: AuthRequest): Promise<boolean> {
-  if (ctx.appKeyId) return true;
+  if (isKeyOrUserlessCaller(ctx)) return true;
   const refused = new Error('Unsupported principal');
   try {
     await requirePersonAsThemselves(ctx, () => refused);

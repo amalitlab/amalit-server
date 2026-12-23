@@ -15,7 +15,8 @@ import { userUrn } from '../../../lib/userHandle.js';
 import { agentRowToRef, memoryRowToRef, publicOrgAgentScope, publicOrgMemoryScope } from './publicRefs.js';
 import { sharedOrganizations } from './sharedOrganizations.js';
 import { loadUserOrganizationMemberships } from '../../../lib/auth/userOrganizationMemberships.js';
-import { areOrganizationMembershipsWithheld } from '../../../lib/auth/userOrganizationMembershipsGate.js';
+import { areOrganizationMembershipsWithheld, isKeyOrUserlessCaller } from '../../../lib/auth/userOrganizationMembershipsGate.js';
+import { isPlatformAdmin } from '../../../lib/auth/platformRole.js';
 
 export const authTypeResolvers = {
   // #562: the current request's principal. `principalType`/`appId`/`agentId`
@@ -112,6 +113,15 @@ export const authTypeResolvers = {
       (await canSeeUserPersonalFields(ctx, u.id)) ? (u.githubId ?? null) : null,
   },
   Organization: {
+    // hadron-internal#200 (QXL B): the organization row is read by the caller the list scopes in; its roster is read by a person
+    // (a member, or a platform admin). An App key or a caller with no user gets an empty list, as the other lists of the
+    // organization answer it. The one test of the caller kind is shared with `User.organizationMemberships`.
+    // The rows are the parent's: preloaded (`ORG_OWN_INCLUDE`), or a function (the #6779 batcher's), which GraphQL's default
+    // field resolver would have called with these arguments.
+    members: (o: { members?: unknown }, args: unknown, ctx: AuthRequest, info: unknown) => {
+      if (isKeyOrUserlessCaller(ctx) && !isPlatformAdmin(ctx)) return [];
+      return typeof o.members === 'function' ? o.members(args, ctx, info) : o.members;
+    },
     hasGithubAppPrivateKey: (o: { githubAppPrivateKeyEncrypted?: string | null }) => !!o.githubAppPrivateKeyEncrypted,
     // 298: Canonicalize URN on read. Converts legacy single-colon hierarchy
     // to canonical spec-021 double-colon form for both legacy and migrated rows.
