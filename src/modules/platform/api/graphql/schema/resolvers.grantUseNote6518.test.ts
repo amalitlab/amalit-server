@@ -711,6 +711,29 @@ describe('#7806: a merged blanker reads as the account they became', () => {
     expect(await blankerAsManager(g, second)).toBeNull();
   });
 
+  it('a merged-away blanker is soft-deleted, which is why the read follows the merge instead of reading deletedAt', async () => {
+    const { g, second, helper } = await blankedBy();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: helper, targetUserId: target });
+    expect((await db.user.findUniqueOrThrow({ where: { id: helper } })).deletedAt).not.toBeNull();
+    expect((await db.user.findUniqueOrThrow({ where: { id: target } })).deletedAt).toBeNull();
+    expect(await blankerAsManager(g, second)).toBe(target);
+  });
+
+  it('one page with a merged, a never-merged and an erased blanker reads each as its own case', async () => {
+    const { g, first, second } = await grantWithTwoUses();
+    const third = await insertEvent(w, g, { action: 'USE', detail: 'third note' });
+    const [merged, plain, erased] = [await user('m'), await user('p'), await user('e')];
+    for (const u of [merged, plain, erased]) await db.orgMember.create({ data: { organizationId: w.orgId, userId: u, role: 'ADMIN' } });
+    for (const [u, e] of [[merged, first], [plain, second], [erased, third]] as const) expect((await post(await keyFor(u), null, BLANK, { e })).errors).toBeUndefined();
+    const target = await user('t');
+    await mergeUsers(db, { sourceUserId: merged, targetUserId: target });
+    await db.user.update({ where: { id: erased }, data: { deletedAt: new Date() } });
+    const page = (await post(managerKey, null, APP_GRANTS, { a: w.appId })).data.appGrants.items.find((i: any) => i.id === g).uses.items;
+    const read = (id: string) => page.find((i: any) => i.id === id).detailBlankedByUserId;
+    expect([read(first), read(second), read(third)]).toEqual([target, plain, null]);
+  });
+
   it('only a manager reads it: the holder worker\'s page still reads null after the merge, and shows no surviving id', async () => {
     const { g, second, helper } = await blankedBy();
     const target = await user('t');

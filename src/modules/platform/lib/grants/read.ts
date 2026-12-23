@@ -209,9 +209,8 @@ const useReaderAudience = new WeakSet<object>();
 export function markUseReader<T extends object>(row: T): T { useReaderAudience.add(row); return row; }
 export function isUseReader(row: object): boolean { return useReaderAudience.has(row); }
 
-/** #7806: where `id`'s merge chain ends in `links`, or null when the chain loops (it never ends). */
-function mergeEndOrNull(links: readonly { sourceUserId: string; targetUserId: string }[], id: string): string | null {
-  const next = new Map(links.map((l) => [l.sourceUserId, l.targetUserId]));
+/** #7806: where `id`'s merge chain ends in `next` (source to target), or null when the chain loops (it never ends). */
+function mergeEndOrNull(next: ReadonlyMap<string, string>, id: string): string | null {
   const seen = new Set<string>();
   let current = id;
   while (next.has(current)) {
@@ -251,15 +250,19 @@ export async function listGrantUses(db: Db, grantId: string, page: { take: numbe
   // the row is never rewritten. An erased account reads null, as an erased revoker does (cor:acl:140:08): the end of the chain must be a live
   // user, so a merged-away source (soft-deleted too) is followed, not read as erased. A loop (corrupt data: a merge refuses a deleted target)
   // reads null. Only a manager reads the blanker (the field resolver nulls it for anyone else), so only a manager's page looks it up.
+  // `mergeLinksFrom` is transitive (a recursive query that follows every link from these ids to the end of their chains) and ends on a loop
+  // (its UNION drops a row already seen); `user_merges.source_user_id` is the primary key, so a source has one link and `next` is well defined.
+  // The manager may read the surviving account's id by ruling QVN = A, whoever that account is (it is the person who blanked, as the stored
+  // id already was, and the test's target belongs to no org of the App).
   const blankers = asManager ? [...new Set(rows.map((r) => r.detailBlankedByUserId).filter((u): u is string => u !== null))] : [];
-  const links = await mergeLinksFrom(db, blankers);
-  const survivor = new Map(blankers.map((b) => [b, mergeEndOrNull(links, b)]));
+  const next = new Map((blankers.length === 0 ? [] : await mergeLinksFrom(db, blankers)).map((l) => [l.sourceUserId, l.targetUserId]));
+  const survivor = new Map(blankers.map((b) => [b, mergeEndOrNull(next, b)]));
   const ends = [...new Set([...survivor.values()].filter((u): u is string => u !== null))];
-  const live = new Set(ends.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: ends }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
+  const liveEnds = new Set(ends.length === 0 ? [] : (await db.user.findMany({ where: { id: { in: ends }, deletedAt: null }, select: { id: true } })).map((u) => u.id));
   return {
     items: rows.map((r) => {
-      const end = r.detailBlankedByUserId === null ? null : survivor.get(r.detailBlankedByUserId) ?? null;
-      const item = { ...r, detailBlankedByUserId: end !== null && live.has(end) ? end : null };
+      const end = r.detailBlankedByUserId === null ? null : survivor.get(r.detailBlankedByUserId);
+      const item = { ...r, detailBlankedByUserId: end != null && liveEnds.has(end) ? end : null };
       return asManager ? markManagerAudience(item) : item;
     }),
     total,
