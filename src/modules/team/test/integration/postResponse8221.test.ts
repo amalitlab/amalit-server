@@ -132,6 +132,13 @@ describe('#8221 acceptance 2: nothing else records a response', () => {
     expect((await answer(postTeam(session.id))).code).not.toBe('RESOLVED');
     expect(await responded(t.id)).toBeNull();
   });
+  it('a platform admin posting through the worker\'s session does not answer the worker\'s wake', async () => {
+    const t = await ticker(30);
+    await delivered(t.id, -10);
+    const admin = await db.user.create({ data: { id: generateId(), githubId: 822_800 + Math.floor(Math.random() * 1000), githubUsername: `a8221-${generateId().slice(-6)}`, roles: ['ADMIN'] } });
+    expect((await answer(postTeam(session.id, ctx({ userId: admin.id, roles: ['ADMIN'] })))).code).toBe('RESOLVED');
+    expect(await responded(t.id)).toBeNull();
+  });
   it('a retired worker\'s session is refused and records nothing', async () => {
     const t = await ticker(30);
     await delivered(t.id, -10);
@@ -191,7 +198,7 @@ describe('#8221 acceptance 4: an OVERDUE worker that posts is OK, with no dark-w
 
 describe('#8221 acceptance 5: a worker that only posts still gets its read-team-channel tick', () => {
   it('an unread mention and a post (no read): the tick is still due', async () => {
-    const t = await ticker(10, { reasons: ['read-team-channel'], anchorAt: new Date(Date.now() - 3600_000) });
+    await ticker(10, { reasons: ['read-team-channel'], anchorAt: new Date(Date.now() - 3600_000) });
     await db.workerWakeSettings.create({ data: { workerId: worker.id, mentions: 'OFF' } });
     const enc = await getMemoryEncryptionInfo(db, team.memoryId);
     await appendChatMessage(db, { id: team.chatRootNodeId, memoryId: team.memoryId, loc: team.loc }, enc, async ({ tx, seq, msgNum }) =>
@@ -201,6 +208,9 @@ describe('#8221 acceptance 5: a worker that only posts still gets its read-team-
     const page = await Q.dueWakes({}, { appRef: app.id }, ctx());
     const wake = page.wakes.find((w: any) => w.worker.id === worker.id);
     expect(wake?.reasons.map((r: any) => r.kind)).toContain('TICK');
-    expect(t.id).toBeTruthy();
+    // The contrast: a check (a read) is what removes the tick, a post is not one.
+    await stampChannelCheck(db, worker.id, team.id);
+    const after = await Q.dueWakes({}, { appRef: app.id }, ctx());
+    expect(after.wakes.find((w: any) => w.worker.id === worker.id)?.reasons.map((r: any) => r.kind) ?? []).not.toContain('TICK');
   });
 });
