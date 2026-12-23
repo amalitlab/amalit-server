@@ -13,6 +13,7 @@ import {
   pageEnvelope,
   type MemoryRecordReadBatch,
   getAccessibleMemoryIds,
+  accessibleMemoryIdsAmong,
   shareArmRefusedTo,
   resolveOrgScope,
   resolveReadableMemoryId,
@@ -819,11 +820,19 @@ export const memoryQueries = {
       // the graph consistent and total accurate, without changing delete
       // semantics. (A cross-memory edge's target may still fall outside this
       // memory's node page — that legitimate dangling is dropped client-side.)
+      // A row carries the raw id of its target, so a cross-memory edge is listed only when the caller may also read the
+      // target's memory: the rule Edge.target applies (#781), asked of the shared read gate for the memories named here.
+      const targetMemories = await ctx.db.node.findMany({
+        where: { deletedAt: null, incomingEdges: { some: { memoryId: resolvedId, deletedAt: null } } },
+        distinct: ['memoryId'],
+        select: { memoryId: true },
+      });
+      const readable = await accessibleMemoryIdsAmong(ctx, targetMemories.map((n) => n.memoryId).filter((id) => id !== resolvedId));
       const where = {
         memoryId: resolvedId,
         deletedAt: null,
         source: { deletedAt: null },
-        target: { deletedAt: null },
+        target: { deletedAt: null, memoryId: { in: [resolvedId, ...readable] } },
       };
       const [total, edges] = await Promise.all([
         ctx.db.edge.count({ where }),

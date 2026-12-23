@@ -7,9 +7,10 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { db } from '../../../../../shared/integrations/db/client.js';
 import { cleanDb, createDbNode } from '../../../../../shared/test/helpers.js';
 import { generateId } from '../../../../../shared/lib/id.js';
-import { resolvers, type Context } from '../../../../../composition/api/graphql/schema/resolvers.js';
+import { memoryQueries } from './resolvers.query.memory.js';
+import type { Context } from './resolvers.helpers.js';
 
-const memoryEdges = (args: Record<string, unknown>, c: Context) => (resolvers.Query as any).memoryEdges(null, args, c);
+const memoryEdges = (args: Record<string, unknown>, c: Context) => (memoryQueries as any).memoryEdges(null, args, c);
 const ctx = (userId: string): Context => ({ db, userId, roles: ['READER'] });
 
 let reader: { id: string }; // member of org A only
