@@ -745,6 +745,20 @@ async function runMergeTxn(
     // A share can become self-directed when either its owner or grantee moves.
     await tx.$executeRaw`DELETE FROM memory_shares WHERE grantee_id = ${targetUserId} AND grantor_id = ${targetUserId}`;
 
+    // #8086 LOCK ORDER: the source's sign-ins and keys are written BEFORE its workers, the order the worker session credential's
+    // in-transaction re-check locks in (sign-in, key, worker, session, credential). The reverse order deadlocks (40P01) against a
+    // credential write that holds the sign-in or key and waits for the worker. Keep this block above the workers update.
+    // #1897 (Bindi P2-1, #2116): what descends from a sign-in is bound to the
+    // sign-in's own user by composite FKs, and a sign-in's owner never changes,
+    // so a lineage key or code cannot follow the merge. The source's sign-ins
+    // end and its unspent lineage codes are dropped. All API keys stay on the
+    // source, and every live one is revoked (#5538; cor:api:010:02), regardless
+    // of lineage or the two accounts' roles.
+    // #6915: these predicates are shared with the preview's counts (lib/userMergeEffects.ts).
+    await tx.$executeRaw`UPDATE sign_ins SET ended_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), end_reason = 'user-merged'
+      WHERE ${openSignInsWhere(sourceUserId)}`;
+    await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+      WHERE ${liveApiKeysWhere(sourceUserId)}`;
     // #1050 — worker HOLDS move to the surviving account. Unlike most rows
     // here there is no uniqueness to collide on (one user may hold many names),
     // so this is a plain retarget with no pre-delete pass.
@@ -779,17 +793,6 @@ async function runMergeTxn(
     // source), not interpolated. See #665.
     const runWithIds = (sql: string) => tx.$executeRawUnsafe(sql, targetUserId, sourceUserId);
 
-    // #1897 (Bindi P2-1, #2116): what descends from a sign-in is bound to the
-    // sign-in's own user by composite FKs, and a sign-in's owner never changes,
-    // so a lineage key or code cannot follow the merge. The source's sign-ins
-    // end and its unspent lineage codes are dropped. All API keys stay on the
-    // source, and every live one is revoked (#5538; cor:api:010:02), regardless
-    // of lineage or the two accounts' roles.
-    // #6915: these predicates are shared with the preview's counts (lib/userMergeEffects.ts).
-    await tx.$executeRaw`UPDATE sign_ins SET ended_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), end_reason = 'user-merged'
-      WHERE ${openSignInsWhere(sourceUserId)}`;
-    await tx.$executeRaw`UPDATE user_api_keys SET revoked_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
-      WHERE ${liveApiKeysWhere(sourceUserId)}`;
     // #5712 (cor:api:010:02, ruling A extended): an unspent code is a key (or a login) not yet issued, so it is deleted whether or
     // not it descends from a sign-in; redeemed after the merge it would mint on the target from the source's consent. A SPENT
     // code with no sign-in keeps moving with the rest of DIRECT_USER_REFERENCES (its row is a record, not a credential).
