@@ -2326,12 +2326,12 @@ function fenceBetween(lines: string[], fenceLine: RegExp, from: number, to: numb
 const FENCE_LINE_HEAD = /^(?:[ ]{0,3}(?:>[ \t]*)+|[ ]{0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+|[ \t]*)(?:`{3,}|~{3,})/;
 
 /**
- * The fence run of a line `fenceLine` matched: `[1]` what precedes it, `[2]` the run, `[3]` the rest. A bare CR ends a line for the readers and `.` does
- * not match it, so the run is read on the line's first segment. `fenceLine` (FENCE_LINE_HEAD at every call) holds no CR before the run, so it is there.
+ * The fence run of a line `fenceLine` matched: `[1]` what precedes it, `[2]` the run, `[3]` the rest. A bare CR ends a line for the readers, so the run is read on the line's first
+ * segment; `[^]` (not `.`) so a U+2028 or U+2029 on the line, which `.` does not match either, cannot make the match fail. `fenceLine` (FENCE_LINE_HEAD at every call) holds no CR before the run, so it is there.
  */
 function fenceRunOf(l: string): RegExpExecArray {
   const end = l.indexOf('\r');
-  return /^(.*?)(`{3,}|~{3,})(.*)$/.exec(end === -1 ? l : l.slice(0, end))!;
+  return /^([^]*?)(`{3,}|~{3,})([^]*)$/.exec(end === -1 ? l : l.slice(0, end))!;
 }
 
 /**

@@ -35,6 +35,21 @@ describe('a bare CR after a fence run (hadron-internal#159)', () => {
   });
 });
 
+// U+2028 and U+2029 are no line end for the readers, and `.` does not match them: they must not make the pass throw either.
+const SEPARATORS: Record<string, string> = {
+  'LS in the opener, a later item, an indented last fence': '- ~~~\u2028x\n- a\n  ~~~',
+  'PS in the opener': '- ```\u2029x\n- a\n  ```\ncode',
+  'LS before the run': '-\u2028~~~\n- a\n  ~~~',
+  'LS and CR together': '- ~~~\u2028x\ry\n- a\n  ~~~',
+};
+
+describe('U+2028 and U+2029 on a fence line (hadron-internal#159)', () => {
+  it.each(Object.entries(SEPARATORS))('does not throw, and reads the separator as an ordinary character: %s', (_name, body) => {
+    const plain = (text: string): string => text.replace(/[\u2028\u2029]/g, ' ');
+    expect(plain(neutraliseBodyEnd(body))).toBe(neutraliseBodyEnd(plain(body)));
+  });
+});
+
 describe('Query.specDocument with such a body, written through the write path', () => {
   let admin: { id: string };
   let draft: { id: string };
