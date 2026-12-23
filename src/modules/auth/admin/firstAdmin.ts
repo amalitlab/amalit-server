@@ -1,5 +1,5 @@
 /**
- * Host-side first platform administrator (issue #7194; QQQ ruled `script`, 2026-12-19).
+ * Host-side first platform administrator (issue #7194; the `script` option, ruled 2026-12-19).
  *
  * A fresh `hadron-server` has users with the default platform role `[READER]`, and `updateUserRoles` needs an ADMIN,
  * so nobody can make the first one through the API. This is the operator's way in: run on the host, as the database
@@ -15,15 +15,16 @@
  * sign in once first); the user is soft-deleted; the user is a BILLING service user (BILLING stands alone, #5012 ruling
  * 10.1, and a service user is not a person).
  *
- * **A soft-deleted administrator does not count.** That is Vera's reading of cor:dmo:010:01 (a removed record is
- * hidden), NOT a ruling: on a server whose every administrator was deleted the script works again. If a deleted
+ * **A soft-deleted administrator does not count.** That follows cor:dmo:010:04 (a removed user is not-found from
+ * then on), and no spec rules on this script, so it is NOT a ruling (stated in #7194): on a server whose every administrator was deleted the script works again. If a deleted
  * administrator should block it, that is Holger's decision and the change is the `deletedAt: null` in the count below.
  *
  * **One transaction, under a lock.** The check and the write are one transaction. It takes a transaction-scoped advisory
  * lock on a constant key FIRST, counts the administrators under it, then takes the target user's authority anchor
  * (`updateUserRoles` takes the same one) and its row `FOR UPDATE`, and judges the row it will replace under those locks.
- * Two concurrent runs therefore cannot make two first administrators. `updateUserRoles` never takes the constant key, so
- * the two cannot cycle.
+ * Two concurrent runs therefore cannot make two first administrators. The lock serializes runs of this script only;
+ * no other path grants the first administrator (`updateUserRoles` needs an existing one, which this script refuses on), and
+ * it never takes the constant key, so the two cannot cycle.
  *
  * **Audit.** The existing `user.roles.changed` line (`logUserRolesChanged`) with `actor=host-script`, written once
  * after the commit, so a refusal or a rollback writes none. `users.updated_by` is `host-script` too: a script run has no
@@ -34,6 +35,7 @@
  * run on a production host needs its own register grant. The CLI wrapper is `scripts/admin-first-admin.ts`.
  */
 import { Prisma, type PrismaClient } from '../../../generated/prisma/index.js';
+import { escapePrismaLikePattern } from '../../../shared/integrations/db/likePattern.js';
 import { lockAuthorityAnchors } from '../lib/auth/authorityAnchors.js';
 import { logUserRolesChanged } from '../lib/auth/userRolesChanged.js';
 
@@ -69,7 +71,7 @@ export function parseFirstAdminArgs(argv: string[]): FirstAdminArgs {
       email = arg.slice(eq + 1);
     } else {
       const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) throw new FirstAdminError('Missing value for --email.');
+      if (next === undefined || next.startsWith('-')) throw new FirstAdminError('Missing value for --email.');
       email = next;
       i++;
     }
@@ -86,7 +88,7 @@ export interface FirstAdminResult {
 
 /** Make the user with this email the first platform administrator, or refuse. See the file header for the contract. */
 export async function promoteFirstAdmin(db: PrismaClient, input: { email: string }): Promise<FirstAdminResult> {
-  const email = (input.email ?? '').trim().toLowerCase();
+  const email = (input.email ?? '').trim();
   if (email.length === 0) throw new FirstAdminError('Specify --email <address>.');
 
   const result = await db.$transaction(
@@ -100,7 +102,24 @@ export async function promoteFirstAdmin(db: PrismaClient, input: { email: string
         );
       }
 
-      const found = await tx.user.findUnique({ where: { email }, select: { id: true } });
+      // Which person the address names (cor:api:140:00, the rule `resolveUserRefOrEmail` applies): the address as written
+      // first (the unique index on users.email is case-sensitive); else the one live account that matches with case
+      // ignored, where `%`, `_` and a backslash are ordinary characters (the match is ILIKE, so the address is escaped, or
+      // `a_b@x.test` would also promote `aXb@x.test`); two live accounts differing only by case are refused. A deleted
+      // account is not-found (cor:dmo:010:04), so it neither matches nor makes the match ambiguous.
+      const exact = await tx.user.findFirst({ where: { email, deletedAt: null }, select: { id: true } });
+      let found = exact;
+      if (!found) {
+        const matches = await tx.user.findMany({
+          where: { email: { equals: escapePrismaLikePattern(email), mode: 'insensitive' }, deletedAt: null },
+          select: { id: true },
+          take: 2,
+        });
+        if (matches.length > 1) {
+          throw new FirstAdminError('More than one user has this email, differing only by letter case; refusing to choose one.');
+        }
+        found = matches[0] ?? null;
+      }
       const unknown = () =>
         new FirstAdminError('No user has this email. They must sign in once first; this script never creates a user.');
       if (!found) throw unknown();
@@ -117,7 +136,8 @@ export async function promoteFirstAdmin(db: PrismaClient, input: { email: string
       await tx.user.update({ where: { id: user.id }, data: { roles: ['ADMIN'], updatedBy: FIRST_ADMIN_ACTOR } });
       return { user: { id: user.id }, before: user.roles as string[], after: ['ADMIN'] };
     },
-    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    // The lock wait is part of the transaction: a rival run holds the lock for a moment, so allow a wait well past the 5s default.
+    { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 15_000, timeout: 60_000 },
   );
 
   // After the commit, so a refusal or a rollback writes no line.
