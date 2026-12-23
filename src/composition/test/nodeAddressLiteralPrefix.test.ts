@@ -105,6 +105,7 @@ describe('node address prefix selection', () => {
     const plan = await discoverArchivePlan(db, memoryId, 'a_b');
     const archived = await db.$transaction((tx) => archiveTombstone(tx, { id: root.id, loc: 'a_b', memoryId }, plan));
     const all = (await db.node.findMany({ where: { memoryId }, select: { loc: true } })).map((n) => n.loc).sort();
+    expect(archived).not.toBe('a_b');
     expect(all).toEqual(['aXb', 'aXb:two', `${archived}:one`, archived].sort());
   });
 
@@ -119,7 +120,14 @@ describe('node address prefix selection', () => {
       ownerUserId: user.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING',
       entryNodeUrn: 'lit-owner:aXb:flow',
     } });
-    const preview = await M.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org.id, targetClass: 'knowledge', dryRun: true }, ctx);
-    expect(preview.dependents.find((d: { kind: string }) => d.kind === 'Active runs')).toMatchObject({ count: 0 });
+    const activeRuns = async () => (await M.transferMemoryOwnership(null, { memoryRef: mem.id, orgRef: org.id, targetClass: 'knowledge', dryRun: true }, ctx))
+      .dependents.find((d: { kind: string }) => d.kind === 'Active runs');
+    expect(await activeRuns()).toMatchObject({ count: 0 });
+    // Positive control: a run under the memory's own address is counted, so the fixture form is the one the preview reads.
+    await db.appRun.create({ data: {
+      id: generateId(), ownerUserId: user.id, appId: app.id, agentId: agent.id, triggerKind: 'MANUAL', status: 'RUNNING',
+      entryNodeUrn: 'lit-owner:a_b:flow',
+    } });
+    expect(await activeRuns()).toMatchObject({ count: 1 });
   });
 });
